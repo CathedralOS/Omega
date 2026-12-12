@@ -466,4 +466,9 @@ public machine test_cycle_invariant_const_inputs()
         @mutable worklist[..]
     );
     require_true(!broken);
+
+    require_true(!|ci|::should_run_cycle_const_discovery(false, false));
+    require_true(!|ci|::should_run_cycle_const_discovery(true, false));
+    require_true(!|ci|::should_run_cycle_const_discovery(false, true));
+    require_true(|ci|::should_run_cycle_const_discovery(true, true));
 }

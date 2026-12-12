@@ -242,25 +242,29 @@ machine bsearch_read_loop(
     rows: @[CompletedOperatorRead],
     lo: u64,
     hi: u64,
-    target: CompletedOperatorRead,
-    fuel: u64
+    target: CompletedOperatorRead
 ) -> bool
     requires lo <= hi
     requires hi <= rows.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let cur: CompletedOperatorRead = rows[mid];
-            match read_eq(cur, target) {
-                true -> true,
-                false ->
-                    match read_lt(cur, target) {
-                        true -> bsearch_read_loop(rows, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> bsearch_read_loop(rows, lo, mid, target, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
+                    let cur: CompletedOperatorRead = rows[mid];
+                    match read_eq(cur, target) {
+                        true -> true,
+                        false ->
+                            match read_lt(cur, target) {
+                                true -> bsearch_read_loop(rows, mid + 1u64, hi, target),
+                                false -> bsearch_read_loop(rows, lo, mid, target)
+                            }
                     }
+                }
             }
         }
     }
@@ -277,8 +281,7 @@ public machine contains_read(
 {
     match count == 0u64 {
         true -> false,
-        false ->
-            bsearch_read_loop(rows, 0u64, count, CompletedOperatorRead { owner_id: owner_id, expression_id: expression_id, occurrence: occurrence, }, 64u64)
+        false -> bsearch_read_loop(rows, 0u64, count, CompletedOperatorRead { owner_id: owner_id, expression_id: expression_id, occurrence: occurrence })
     }
 }
 
@@ -380,23 +383,27 @@ machine lower_bound_call_loop(
     count: u64,
     lo: u64,
     hi: u64,
-    target: CompletedOperatorRead,
-    fuel: u64
+    target: CompletedOperatorRead
 ) -> u64
     requires count <= calls.length
     requires lo <= hi
     requires hi <= count
     ensures result <= count
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let cur: CompletedOperatorRead = call_read_of(calls[mid]);
-            match read_lt(cur, target) {
-                true -> lower_bound_call_loop(calls, count, mid + 1u64, hi, target, fuel - 1u64),
-                false -> lower_bound_call_loop(calls, count, lo, mid, target, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> lo,
+                true -> {
+                    let cur: CompletedOperatorRead = call_read_of(calls[mid]);
+                    match read_lt(cur, target) {
+                        true -> lower_bound_call_loop(calls, count, mid + 1u64, hi, target),
+                        false -> lower_bound_call_loop(calls, count, lo, mid, target)
+                    }
+                }
             }
         }
     }
@@ -445,7 +452,7 @@ public machine lookup_completed_calls(
                 expression_id: expression_id,
                 occurrence: occurrence
             };
-            let start: u64 = lower_bound_call_loop(calls, count, 0u64, count, target, 64u64);
+            let start: u64 = lower_bound_call_loop(calls, count, 0u64, count, target);
             let len: u64 = count_matching_calls_loop(calls, count, start, target, 0u64);
             CallRange { start: start, len: len }
         }
@@ -585,25 +592,29 @@ machine bsearch_transition_loop(
     lo: u64,
     hi: u64,
     owner_id: u64,
-    statement_id: u64,
-    fuel: u64
+    statement_id: u64
 ) -> u8
     requires lo <= hi
     requires hi <= rows.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> TRANSITION_GUARD_AND_TARGET,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let cur: TransitionReadRow = rows[mid];
-            match cur.owner_id == owner_id && cur.statement_id == statement_id {
-                true -> cur.read,
-                false ->
-                    match transition_loc_lt(cur, owner_id, statement_id) {
-                        true -> bsearch_transition_loop(rows, mid + 1u64, hi, owner_id, statement_id, fuel - 1u64),
-                        false -> bsearch_transition_loop(rows, lo, mid, owner_id, statement_id, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> TRANSITION_GUARD_AND_TARGET,
+                true -> {
+                    let cur: TransitionReadRow = rows[mid];
+                    match cur.owner_id == owner_id && cur.statement_id == statement_id {
+                        true -> cur.read,
+                        false ->
+                            match transition_loc_lt(cur, owner_id, statement_id) {
+                                true -> bsearch_transition_loop(rows, mid + 1u64, hi, owner_id, statement_id),
+                                false -> bsearch_transition_loop(rows, lo, mid, owner_id, statement_id)
+                            }
                     }
+                }
             }
         }
     }
@@ -619,7 +630,7 @@ public machine transition_read_level(
 {
     match count == 0u64 {
         true -> TRANSITION_GUARD_AND_TARGET,
-        false -> bsearch_transition_loop(rows, 0u64, count, owner_id, statement_id, 64u64)
+        false -> bsearch_transition_loop(rows, 0u64, count, owner_id, statement_id)
     }
 }
 
@@ -720,25 +731,29 @@ machine bsearch_vacuous_loop(
     rows: @[VacuousRow],
     lo: u64,
     hi: u64,
-    target: VacuousRow,
-    fuel: u64
+    target: VacuousRow
 ) -> bool
     requires lo <= hi
     requires hi <= rows.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let cur: VacuousRow = rows[mid];
-            match vacuous_eq(cur, target) {
-                true -> true,
-                false ->
-                    match vacuous_lt(cur, target) {
-                        true -> bsearch_vacuous_loop(rows, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> bsearch_vacuous_loop(rows, lo, mid, target, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
+                    let cur: VacuousRow = rows[mid];
+                    match vacuous_eq(cur, target) {
+                        true -> true,
+                        false ->
+                            match vacuous_lt(cur, target) {
+                                true -> bsearch_vacuous_loop(rows, mid + 1u64, hi, target),
+                                false -> bsearch_vacuous_loop(rows, lo, mid, target)
+                            }
                     }
+                }
             }
         }
     }
@@ -754,6 +769,6 @@ public machine is_vacuous(
 {
     match count == 0u64 {
         true -> false,
-        false -> bsearch_vacuous_loop(rows, 0u64, count, VacuousRow { owner_id: owner_id, expression_id: expression_id }, 64u64)
+        false -> bsearch_vacuous_loop(rows, 0u64, count, VacuousRow { owner_id: owner_id, expression_id: expression_id })
     }
 }

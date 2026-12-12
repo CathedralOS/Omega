@@ -3404,7 +3404,7 @@ machine emit_place_byte_size(
     let bty: u16 = |psi|::strip_domains(prog, raw_ty);
     transition {
         bty == |psi|::TY_ARRAY && p.elem_type == |psi|::TY_ARRAY -> place_arr_bytes(prog, ir, pid),
-        bty == |psi|::TY_ARRAY -> arr_sz(prog, p.elem_type, p.field_count),
+        bty == |psi|::TY_ARRAY -> arr_sz(prog, |psi|::strip_domains(prog, p.elem_type), p.field_count),
         |psi|::is_atomic_type(bty) -> ls_sz(prog, |psi|::atomic_type_tid(bty)),
         |psi|::is_layout_storage_type(bty) -> ls_sz(prog, |psi|::layout_storage_tid(bty)),
         |psi|::is_data_type(bty) -> data_sz(prog, |psi|::data_decl_id(bty)),
@@ -3474,7 +3474,7 @@ machine emit_place_align(
     };
     let bty: u16 = |psi|::strip_domains(prog, raw_ty);
     transition {
-        bty == |psi|::TY_ARRAY -> |psi|::scalar_align(p.elem_type),
+        bty == |psi|::TY_ARRAY -> |psi|::scalar_align(|psi|::strip_domains(prog, p.elem_type)),
         |psi|::is_atomic_type(bty) -> ls_al(prog, |psi|::atomic_type_tid(bty)),
         |psi|::is_layout_storage_type(bty) -> ls_al(prog, |psi|::layout_storage_tid(bty)),
         |psi|::is_data_type(bty) -> data_al(prog, |psi|::data_decl_id(bty)),
@@ -3577,7 +3577,7 @@ public machine emit_byte_view_est(
         let s_off: u64 = place_off(ir, src_p);
         let h_off: u64 = place_off(ir, hdr_p);
         let sp: |psi|::Place = ir.places[src_p];
-        let ety: u16 = ir.places[hdr_p].elem_type;
+        let ety: u16 = |psi|::strip_domains(prog, ir.places[hdr_p].elem_type);
         let esz: u64 = |psi|::scalar_byte_size(ety);
         let tot_b: u64 = emit_place_byte_size(prog, ir, src_p);
         let vlen: u64 = match esz > 0 {

@@ -123,45 +123,59 @@ impl<'a> std::ops::Deref for ReplayTypeIndex<'a> {
     }
 }
 
-/// Rows a caller passed as a slice, sorted by machine identity so
-/// `Replay::machine` binary-searches instead of scanning every row. Rows a
-/// bundle shares already resolve through its sorted machine lookup and get
-/// no copy here.
-pub(crate) struct SliceRowsById<'a> {
-    /// Sorted by identity. A repeated identity keeps every row, so a lookup
-    /// sees the repeat and refuses it as the linear scan did.
-    rows: Box<[(MachineId, &'a DescriptorMachine)]>,
+/// A contiguous run of one-based machine identities can be probed directly.
+/// Sparse runs use the same sorted lookup for replay rows and mutable tables.
+fn machine_position<Row>(
+    rows: &[Row],
+    identity: MachineId,
+    key: impl Fn(&Row) -> MachineId,
+) -> Result<usize, usize> {
+    if let Ok(position) = usize::try_from(identity.get() - 1)
+        && rows.get(position).is_some_and(|row| key(row) == identity)
+    {
+        return Ok(position);
+    }
+    rows.binary_search_by_key(&identity, key)
+}
+
+fn unique_machine_row<Row>(
+    rows: &[Row],
+    identity: MachineId,
+    key: impl Fn(&Row) -> MachineId,
+) -> Option<&Row> {
+    let position = machine_position(rows, identity, &key).ok()?;
+    // Either lookup may hit the middle of a run of equal identities.
+    if (position > 0 && key(&rows[position - 1]) == identity)
+        || rows
+            .get(position + 1)
+            .is_some_and(|row| key(row) == identity)
+    {
+        return None;
+    }
+    Some(&rows[position])
+}
+
+/// Borrow ordered input directly. Reordered input needs just one reference
+/// per row and keeps duplicates visible for uniqueness checks.
+pub(crate) enum SliceRowsById<'a> {
+    Ordered(&'a [DescriptorMachine]),
+    Indexed(Box<[&'a DescriptorMachine]>),
 }
 
 impl<'a> SliceRowsById<'a> {
     pub(crate) fn new(rows: &'a [DescriptorMachine]) -> Self {
-        let mut rows: Box<[_]> = rows.iter().map(|row| (row.id, row)).collect();
-        if rows.len() > 1 && !rows.is_sorted_by_key(|(identity, _)| *identity) {
-            rows.sort_unstable_by_key(|(identity, _)| *identity);
+        if rows.is_sorted_by_key(|row| row.id) {
+            return Self::Ordered(rows);
         }
-        Self { rows }
+        let mut ordered: Box<[_]> = rows.iter().collect();
+        ordered.sort_unstable_by_key(|row| row.id);
+        Self::Indexed(ordered)
     }
 
-    /// The row with this identity when exactly one row has it.
     fn unique(&self, identity: MachineId) -> Option<&'a DescriptorMachine> {
-        if let Some(index) = usize::try_from(identity.get())
-            .ok()
-            .and_then(|value| value.checked_sub(1))
-            && let Some((found, row)) = self.rows.get(index)
-            && *found == identity
-        {
-            let prev_differs = index == 0 || self.rows[index - 1].0 != identity;
-            let next_differs = index + 1 == self.rows.len() || self.rows[index + 1].0 != identity;
-            return (prev_differs && next_differs).then_some(*row);
-        }
-        let start = self.rows.partition_point(|(row, _)| *row < identity);
-        match self.rows.get(start..)? {
-            [(first, row), rest @ ..]
-                if *first == identity && rest.first().is_none_or(|(next, _)| *next != identity) =>
-            {
-                Some(*row)
-            }
-            _ => None,
+        match self {
+            Self::Ordered(rows) => unique_machine_row(rows, identity, |row| row.id),
+            Self::Indexed(rows) => unique_machine_row(rows, identity, |row| row.id).copied(),
         }
     }
 }
@@ -210,22 +224,20 @@ impl<T> MachineTable<T> {
         self.rows.clear();
     }
 
+    fn position(&self, identity: MachineId) -> Result<usize, usize> {
+        machine_position(&self.rows, identity, |(key, _)| *key)
+    }
+
     pub(crate) fn contains_key(&self, id: &MachineId) -> bool {
-        self.rows.binary_search_by_key(id, |(key, _)| *key).is_ok()
+        self.position(*id).is_ok()
     }
 
     pub(crate) fn get(&self, id: &MachineId) -> Option<&T> {
-        self.rows
-            .binary_search_by_key(id, |(key, _)| *key)
-            .ok()
-            .map(|index| &self.rows[index].1)
+        self.position(*id).ok().map(|index| &self.rows[index].1)
     }
 
     pub(crate) fn get_mut(&mut self, id: &MachineId) -> Option<&mut T> {
-        self.rows
-            .binary_search_by_key(id, |(key, _)| *key)
-            .ok()
-            .map(|index| &mut self.rows[index].1)
+        self.position(*id).ok().map(|index| &mut self.rows[index].1)
     }
 
     pub(crate) fn insert(&mut self, id: MachineId, value: T) -> Option<T> {
@@ -233,7 +245,7 @@ impl<T> MachineTable<T> {
             self.rows.push((id, value));
             return None;
         }
-        match self.rows.binary_search_by_key(&id, |(key, _)| *key) {
+        match self.position(id) {
             Ok(index) => Some(std::mem::replace(&mut self.rows[index].1, value)),
             Err(index) => {
                 self.rows.insert(index, (id, value));

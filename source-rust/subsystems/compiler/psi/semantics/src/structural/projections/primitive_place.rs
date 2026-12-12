@@ -311,20 +311,44 @@ pub fn canonical_static_projection<'a>(
     Vec<CanonicalStructuralPathSegment>,
     &'a StructuralTypeDeclaration,
 )> {
-    let mut canonical = Some(Vec::with_capacity(path.len()));
-    let ProjectionTip::Declared(tip) =
-        walk_primitive_projection(declarations, root, path, plain_scalar_field, |step| match (
-            step,
-            &mut canonical,
-        ) {
-            (Some(segment), Some(canonical)) => canonical.push(segment),
-            (None, canonical) => *canonical = None,
-            (Some(_), None) => {}
-        })?
-    else {
-        return None;
-    };
-    Some((canonical?, tip))
+    let mut canonical = Vec::with_capacity(path.len());
+    let tip = walk_static_projection(declarations, root, path, |segment| canonical.push(segment))?;
+    Some((canonical, tip))
+}
+
+/// Validate the same static steps as canonical_static_projection without
+/// building a second path when the caller only needs the declaration.
+pub(crate) fn static_projection_tip<'a>(
+    declarations: impl StructuralDeclarations<'a>,
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Option<&'a StructuralTypeDeclaration> {
+    walk_static_projection(declarations, root, path, |_| {})
+}
+
+fn walk_static_projection<'a>(
+    declarations: impl StructuralDeclarations<'a>,
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    mut record: impl FnMut(CanonicalStructuralPathSegment),
+) -> Option<&'a StructuralTypeDeclaration> {
+    let mut is_static = true;
+    let tip =
+        walk_primitive_projection(
+            declarations,
+            root,
+            path,
+            plain_scalar_field,
+            |step| match step {
+                Some(segment) if is_static => record(segment),
+                None => is_static = false,
+                Some(_) => {}
+            },
+        )?;
+    match tip {
+        ProjectionTip::Declared(declaration) if is_static => Some(declaration),
+        _ => None,
+    }
 }
 
 /// The read projections of a path that may select an element at run time:
@@ -1406,6 +1430,23 @@ mod declaration_lookup_tests {
             Position::ScalarField(scalar) => format!("scalar {scalar:?}"),
             Position::ByteElement => "byte".to_owned(),
         })
+    }
+
+    #[test]
+    fn static_projection_tip_requires_unique_types_and_static_steps() {
+        let types = declarations();
+        let index = StructuralTypeIndex::new(&types);
+        let element = [field_step(2), StructuralPathSegment::FixedIndex(1)];
+        assert_eq!(
+            static_projection_tip(&index, id(1), &element).unwrap().id,
+            id(2)
+        );
+        assert!(static_projection_tip(&index, id(5), &[]).is_none());
+        assert!(static_projection_tip(types.iter(), id(5), &[]).is_none());
+        assert!(static_projection_tip(&index, id(3), &[view(1, None)]).is_none());
+        let mut duplicate_child = types.clone();
+        duplicate_child.push(types[1].clone());
+        assert!(static_projection_tip(duplicate_child.iter(), id(1), &element).is_none());
     }
 
     #[test]

@@ -42,19 +42,19 @@ public machine test_wholly_anonymous_root_fast_path_and_tree_walk()
     mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // Leaf anon int -> true with 0 stack pushes (root fast path!).
-    let r0: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 0u64, @mutable stack[..], 32u64);
+    let r0: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 0u64, @mutable stack[..]);
     expect_true(r0.is_anonymous && r0.stack_pushes == 0u64);
 
     // Policy binary -> false with 0 stack pushes (root fast path!).
-    let r3: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 3u64, @mutable stack[..], 32u64);
+    let r3: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 3u64, @mutable stack[..]);
     expect_true(!r3.is_anonymous && r3.stack_pushes == 0u64);
 
     // Exact binary over landed leaf -> false.
-    let r5: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 5u64, @mutable stack[..], 32u64);
+    let r5: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 5u64, @mutable stack[..]);
     expect_true(!r5.is_anonymous);
 
     // Nested exact binary over anonymous leaves -> true.
-    let r6: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 6u64, @mutable stack[..], 32u64);
+    let r6: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 6u64, @mutable stack[..]);
     expect_true(r6.is_anonymous && r6.stack_pushes > 0u64);
 }
 

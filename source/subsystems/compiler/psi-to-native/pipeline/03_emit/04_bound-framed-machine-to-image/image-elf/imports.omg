@@ -172,25 +172,60 @@ public machine canonical_referenced_imports(
     match slot_to_row.length >= symbols.length && reloc_counts.length >= imports.length && seen_identities.length >= imports.length && out_requests.length >= imports.length
             && imports.length < 4294967295u64 {
         false -> fail_imports(ELF_IMPORT_ERR_CAPACITY, 0u64),
-        true -> {
-            let _c1: u64 = clear_u32(slot_to_row, 0u64, symbols.length, ROW_UNSET);
-            let _c2: u64 = clear_u64(reloc_counts, 0u64, imports.length, 0u64);
-            let check_res: CanonicalImportsResult = validate_imports(image_arch, image_os, symbols, imports, slot_to_row, seen_identities, 0u64);
-            match check_res.status != ELF_IMPORT_OK {
-                true -> fail_imports(check_res.status, check_res.offending_row),
+        true ->
+            match imports.length == 0u64 {
+                true -> verify_no_import_relocations(symbols, relocations, 0u64),
                 false -> {
-                    let rel_res: CanonicalImportsResult = count_relocations(
-                        symbols,
-                        relocations,
-                        @slot_to_row[0..symbols.length],
-                        reloc_counts,
-                        imports.length,
-                        0u64
-                    );
-                    match rel_res.status != ELF_IMPORT_OK {
-                        true -> fail_imports(rel_res.status, rel_res.offending_row),
-                        false -> collect_referenced(imports, @reloc_counts[0..imports.length], out_requests, 0u64, 0u64)
+                    let _c1: u64 = clear_u32(slot_to_row, 0u64, symbols.length, ROW_UNSET);
+                    let _c2: u64 = clear_u64(reloc_counts, 0u64, imports.length, 0u64);
+                    let check_res: CanonicalImportsResult = validate_imports(image_arch, image_os, symbols, imports, slot_to_row, seen_identities, 0u64);
+                    match check_res.status != ELF_IMPORT_OK {
+                        true -> fail_imports(check_res.status, check_res.offending_row),
+                        false -> {
+                            let rel_res: CanonicalImportsResult = count_relocations(
+                                symbols,
+                                relocations,
+                                @slot_to_row[0..symbols.length],
+                                reloc_counts,
+                                imports.length,
+                                0u64
+                            );
+                            match rel_res.status != ELF_IMPORT_OK {
+                                true -> fail_imports(rel_res.status, rel_res.offending_row),
+                                false -> collect_referenced(imports, @reloc_counts[0..imports.length], out_requests, 0u64, 0u64)
+                            }
+                        }
                     }
+                }
+            }
+    }
+
+    machine verify_no_import_relocations(
+        syms: @[SymbolRecord],
+        rels: @[RelocationRow],
+        idx: u64
+    ) -> CanonicalImportsResult
+        requires idx <= rels.length
+        ensures result.request_count == 0u64
+        reaches none
+        terminates by rels.length - idx
+    {
+        transition idx < rels.length {
+            false -> CanonicalImportsResult {
+                    status: ELF_IMPORT_OK,
+                    request_count: 0u64,
+                    offending_row: 0u64
+                },
+            true -> {
+                let rel: RelocationRow = rels[idx];
+                let slot: u64 = rel.symbol_handle.slot as u64;
+                match is_valid_symbol(syms, rel.symbol_handle) && slot < syms.length {
+                    false -> verify_no_import_relocations(syms, rels, idx + 1u64),
+                    true ->
+                        match syms[slot].kind == SYM_KIND_IMPORT {
+                            true -> fail_imports(ELF_IMPORT_ERR_MISSING_IMPORT_ROW, idx),
+                            false -> verify_no_import_relocations(syms, rels, idx + 1u64)
+                        }
                 }
             }
         }

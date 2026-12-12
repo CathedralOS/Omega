@@ -102,7 +102,7 @@ data FindBlockResult [copy] {
     idx: u64;
 }
 
-machine find_block_by_id(
+machine find_block_by_id_linear(
     blocks: @[BlockTrampolineRow],
     target_id: u32,
     idx: u64
@@ -117,8 +117,19 @@ machine find_block_by_id(
         true ->
             match blocks[idx].block_id == target_id {
                 true -> FindBlockResult { found: true, idx: idx },
-                false -> find_block_by_id(blocks, target_id, idx + 1u64)
+                false -> find_block_by_id_linear(blocks, target_id, idx + 1u64)
             }
+    }
+}
+
+machine find_block_by_id(
+    blocks: @[BlockTrampolineRow],
+    target_id: u32
+) -> FindBlockResult {
+    let hint: u64 = target_id as u64;
+    match hint < blocks.length && blocks[hint].block_id == target_id {
+        true -> FindBlockResult { found: true, idx: hint },
+        false -> find_block_by_id_linear(blocks, target_id, 0u64)
     }
 }
 
@@ -157,7 +168,7 @@ machine init_states(
                     init_states(blocks, idx + 1u64, state_kind, state_next, exit_block, exit_offset)
                 },
                 true -> {
-                    let f: FindBlockResult = find_block_by_id(blocks, b.trampoline_target_block, 0u64);
+                    let f: FindBlockResult = find_block_by_id(blocks, b.trampoline_target_block);
                     match f.found {
                         false -> {
                             state_kind[idx] = STATE_CYCLE;
@@ -337,19 +348,26 @@ machine compress_all(
     trail: @mutable [u64]
 )
     requires idx <= count
+    requires count <= state_kind.length
     terminates by count - idx
 {
     match idx < count {
         false -> {
         },
         true -> {
-            let out: WalkOutcome = walk_chain(idx, state_kind, state_next, @exit_block[..], @exit_offset[..], trail, 0u64, count +% 1u64);
-            let tlen: u64 = out.trail_len;
-            match tlen <= trail.length {
+            match state_kind[idx] == STATE_FORWARD {
                 false -> {
                 },
                 true -> {
-                    write_back_trail(@trail[..], tlen, 0u64, out.kind, out.block_id, out.offset, state_kind, exit_block, exit_offset);
+                    let out: WalkOutcome = walk_chain(idx, state_kind, state_next, @exit_block[..], @exit_offset[..], trail, 0u64, count +% 1u64);
+                    let tlen: u64 = out.trail_len;
+                    match tlen <= trail.length {
+                        false -> {
+                        },
+                        true -> {
+                            write_back_trail(@trail[..], tlen, 0u64, out.kind, out.block_id, out.offset, state_kind, exit_block, exit_offset);
+                        }
+                    };
                 }
             };
             compress_all(count, idx + 1u64, state_kind, state_next, exit_block, exit_offset, trail)
@@ -525,7 +543,7 @@ public machine check_redirected_row(
     }
 }
 
-machine lookup_exit(
+machine lookup_exit_linear(
     blocks: @[BlockTrampolineRow],
     exits: @[TrampolineExit],
     target_id: u32,
@@ -543,8 +561,23 @@ machine lookup_exit(
         true ->
             match blocks[idx].block_id == target_id {
                 true -> exits[idx],
-                false -> lookup_exit(blocks, exits, target_id, idx + 1u64)
+                false -> lookup_exit_linear(blocks, exits, target_id, idx + 1u64)
             }
+    }
+}
+
+machine lookup_exit(
+    blocks: @[BlockTrampolineRow],
+    exits: @[TrampolineExit],
+    target_id: u32
+) -> TrampolineExit
+    requires
+    blocks.length <= exits.length
+{
+    let hint: u64 = target_id as u64;
+    match hint < blocks.length && blocks[hint].block_id == target_id {
+        true -> exits[hint],
+        false -> lookup_exit_linear(blocks, exits, target_id, 0u64)
     }
 }
 
@@ -581,7 +614,7 @@ machine validate_rows_loop(
                         commits: usage.commits,
                         validation_steps: usage.validation_steps
                     };
-                    let ex: TrampolineExit = lookup_exit(blocks, exits, src.target_block, 0u64);
+                    let ex: TrampolineExit = lookup_exit(blocks, exits, src.target_block);
                     match !ex.has_exit || ex.block_id == src.target_block || !src.reaches_rel8 {
                         true ->
                             match row_unchanged(src, dst) {

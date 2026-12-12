@@ -1,0 +1,217 @@
+use baseline_and_domain_encoding.omg as enc;
+
+public trait BaselineAndDomainEncodingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_restricted_build_request_and_terminal_authority()
+    satisfies BaselineAndDomainEncodingTests::run
+    crashes? Trap
+{
+    // Verify zero-allocation IPv4 stack formatter across 1-, 2-, and 3-digit octets.
+    let ip: |enc|::Ipv4StackBuf = |enc|::format_ipv4_stack([127u8, 0u8, 10u8, 254u8]);
+    assert_true(ip.len == 12u64);
+    assert_true(ip.bytes[0u64] == 49u8);
+    assert_true(ip.bytes[1u64] == 50u8);
+    assert_true(ip.bytes[2u64] == 55u8);
+    assert_true(ip.bytes[3u64] == 46u8);
+    assert_true(ip.bytes[4u64] == 48u8);
+    assert_true(ip.bytes[5u64] == 46u8);
+    assert_true(ip.bytes[6u64] == 49u8);
+    assert_true(ip.bytes[7u64] == 48u8);
+    assert_true(ip.bytes[8u64] == 46u8);
+    assert_true(ip.bytes[9u64] == 50u8);
+    assert_true(ip.bytes[10u64] == 53u8);
+    assert_true(ip.bytes[11u64] == 52u8);
+
+    mutable read_grants: [|enc|::RestrictedBuildGrant; 4];
+    read_grants[0u64] = |enc|::RestrictedBuildGrant {
+        root_kind: |enc|::GRANT_ROOT_OTHER,
+        other_identity: 77u32,
+        narrowed: true,
+        captured: false
+    };
+    let write_grants: [|enc|::RestrictedBuildGrant; 4];
+    let zero_sha: [u8; 32];
+    mutable peer_auth: [u8; 16];
+    peer_auth[0u64] = |enc|::AUTH_HOST_NETWORK_STACK;
+    peer_auth[1u64] = |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT;
+
+    let req: |enc|::RestrictedBuildRequest = |enc|::RestrictedBuildRequest {
+        operation_tag: |enc|::OP_SEND_DATAGRAM,
+        program_timeout_ms: 0u64,
+        program_image_sha256: zero_sha,
+        peer_ipv4: [127u8, 0u8, 10u8, 254u8],
+        max_datagram_bytes: 1200u32,
+        peer_authority: peer_auth,
+        peer_authority_count: 2u64,
+        read_grants: read_grants,
+        read_grant_count: 1u64,
+        write_grants: write_grants,
+        write_grant_count: 0u64,
+        bounds: |enc|::RestrictedBuildBounds {
+            has_fs_limits: true,
+            fs_limits: |enc|::FilesystemSponsorLimits {
+                maximum_entries: 16u64,
+                maximum_total_logical_bytes: 4096u64,
+                maximum_object_extent: 1024u64
+            },
+            has_eval_limits: false,
+            eval_limits: |enc|::EvaluationSponsorLimits {
+                work_budget: 0u64,
+                maximum_build_log_bytes: 0u64,
+                maximum_filesystem_operation_attempts: 0u64,
+                maximum_live_filesystem_handles: 0u64,
+                maximum_live_cells: 0u64,
+                maximum_live_text_bytes: 0u64,
+                maximum_result_cells: 0u64,
+                maximum_result_text_bytes: 0u64
+            },
+            required_output_count: 2u64,
+            artifact_only: true
+        },
+        has_build_profile: true,
+        build_profile_tag: 1u8,
+        has_target_profile: false,
+        target_profile_tag: 0u8
+    };
+
+    // Schema >= BASELINE_WITH_NETWORK_AUTHORITY includes 8-byte count + 2 authority bytes (10 bytes extra).
+    mutable buf_new_schema: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_restricted_build_request(@mutable buf_new_schema, req, |enc|::BASELINE_WITH_NETWORK_AUTHORITY);
+    assert_true(buf_new_schema.status == |enc|::ENC_OK);
+
+    mutable buf_old_schema: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_restricted_build_request(@mutable buf_old_schema, req, 68u16);
+    assert_true(buf_old_schema.status == |enc|::ENC_OK);
+    assert_true(buf_old_schema.len <= |enc|::MAX_WIRE_BYTES);
+    match buf_old_schema.len <= |enc|::MAX_WIRE_BYTES {
+        true -> assert_true(buf_new_schema.len == buf_old_schema.len + 10u64),
+        false -> assert_true(false)
+    };
+    assert_true(buf_new_schema.bytes[0u64] == |enc|::OP_SEND_DATAGRAM);
+    // Length prefix of "127.0.10.254" is 12 at offset 1.
+    assert_true(buf_new_schema.bytes[1u64] == 12u8);
+
+    // Reject non-canonical (unsorted/duplicate) physical authority classes.
+    mutable bad_auth: [u8; 16];
+    bad_auth[0u64] = |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT;
+    bad_auth[1u64] = |enc|::AUTH_HOST_NETWORK_STACK;
+    mutable bad_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_physical_classes(@mutable bad_buf, bad_auth, 2u64);
+    assert_true(bad_buf.status == |enc|::ENC_INVALID);
+}
+
+public machine test_semantic_dependency_and_domain_issuance_streaming()
+    satisfies BaselineAndDomainEncodingTests::run
+    crashes? Trap
+{
+    // Carried-type semantic dependency encodes tag 2 + 8-byte nominal + 32-byte digest + 1-byte exposure = 42 bytes.
+    mutable digest: [u8; 32];
+    digest[0u64] = 0xabu8;
+    digest[31u64] = 0xcdu8;
+    let carried: |enc|::SemanticDependency = |enc|::SemanticDependency {
+        is_carried_type: true,
+        consumer_is_callable: false,
+        consumer_nominal_id: 0u64,
+        dependency_nominal_id: 99u64,
+        supplier_sources: digest,
+        kind_tag: 0u8,
+        exposure_tag: |enc|::EXPOSURE_PUBLIC_INTERFACE
+    };
+    mutable dep_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_semantic_dependency(@mutable dep_buf, carried);
+    assert_true(dep_buf.status == |enc|::ENC_OK);
+    assert_true(dep_buf.len == 42u64);
+    assert_true(dep_buf.bytes[0u64] == |enc|::SEMDEP_CARRIED_TYPE);
+    assert_true(dep_buf.bytes[9u64] == 0xabu8);
+    assert_true(dep_buf.bytes[40u64] == 0xcdu8);
+    assert_true(dep_buf.bytes[41u64] == |enc|::EXPOSURE_PUBLIC_INTERFACE);
+
+    // Zero-allocation domain_issuance_row: 3 atoms, 2 restricted (indices 0 and 2), 1 unrestricted (index 1).
+    let zero_routes: [u64; 4];
+    mutable atoms: [|enc|::DomainRequirementAtom; 8];
+    atoms[0u64] = |enc|::DomainRequirementAtom {
+        declaration_nominal_id: 10u64,
+        has_issuance: true,
+        route_ids: [101u64, 0u64, 0u64, 0u64],
+        route_count: 1u64
+    };
+    atoms[1u64] = |enc|::DomainRequirementAtom {
+        declaration_nominal_id: 20u64,
+        has_issuance: false,
+        route_ids: zero_routes,
+        route_count: 0u64
+    };
+    atoms[2u64] = |enc|::DomainRequirementAtom {
+        declaration_nominal_id: 30u64,
+        has_issuance: true,
+        route_ids: [201u64, 202u64, 0u64, 0u64],
+        route_count: 2u64
+    };
+    let shape: |enc|::DomainShape = |enc|::DomainShape {
+        domain_nominal_id: 7u64,
+        has_issuance: false,
+        route_ids: zero_routes,
+        route_count: 0u64,
+        requirements_kind: |enc|::DOMAIN_REQ_INHERITED,
+        atoms: atoms,
+        atom_count: 3u64
+    };
+    mutable dom_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_domain_issuance_row(@mutable dom_buf, shape);
+    assert_true(dom_buf.status == |enc|::ENC_OK);
+    // 8 (domain) + 1 (no issuance) + 8 (restricted_count=2)
+    // + atom0: 8 (decl=10) + 1 (some) + 8 (count=1) + 8 (route=101) = 25
+    // + atom2: 8 (decl=30) + 1 (some) + 8 (count=2) + 16 (routes) = 33
+    // Total = 17 + 25 + 33 = 75 bytes.
+    assert_true(dom_buf.len == 75u64);
+    assert_true(dom_buf.bytes[9u64] == 2u8);
+    assert_true(dom_buf.bytes[17u64] == 10u8);
+    assert_true(dom_buf.bytes[42u64] == 30u8);
+
+    // Legacy requirements always emit 0 restricted requirements.
+    let legacy_shape: |enc|::DomainShape = |enc|::DomainShape {
+        domain_nominal_id: 7u64,
+        has_issuance: false,
+        route_ids: zero_routes,
+        route_count: 0u64,
+        requirements_kind: |enc|::DOMAIN_REQ_LEGACY,
+        atoms: atoms,
+        atom_count: 3u64
+    };
+    mutable legacy_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_domain_issuance_row(@mutable legacy_buf, legacy_shape);
+    assert_true(legacy_buf.status == |enc|::ENC_OK);
+    assert_true(legacy_buf.len == 17u64);
+    assert_true(legacy_buf.bytes[9u64] == 0u8);
+
+    // Domain uses sequence encoding.
+    mutable uses: [|enc|::DomainUse; 8];
+    uses[0u64] = |enc|::DomainUse {
+        owner_nominal_id: 55u64,
+        position_tag: |enc|::DOMAIN_USE_PREDICATE,
+        at_boundary_or_service: true
+    };
+    mutable uses_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::encode_domain_uses(@mutable uses_buf, uses, 1u64);
+    assert_true(uses_buf.status == |enc|::ENC_OK);
+    assert_true(uses_buf.len == 18u64);
+    assert_true(uses_buf.bytes[16u64] == |enc|::DOMAIN_USE_PREDICATE);
+    assert_true(uses_buf.bytes[17u64] == 1u8);
+}

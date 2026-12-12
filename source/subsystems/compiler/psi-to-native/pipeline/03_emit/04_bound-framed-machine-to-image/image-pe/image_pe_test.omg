@@ -518,3 +518,29 @@ public machine test_emit_pe_executable_and_dll_end_to_end()
     require_true(read_u32_le(@pe_buf[..], 264u64) == 8192u32 && read_u32_le(@pe_buf[..], 268u64) == 16u32); // export dir
     require_true(read_u32_le(@pe_buf[..], 288u64) == 8208u32 && read_u32_le(@pe_buf[..], 292u64) == 8u32); // exception dir
 }
+
+public machine test_pe_import_library_grouping_and_offsets()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    // Pool: "kernel32.dll" (0..12) + "ws2_32.dll" (12..22)
+    let pool: [u8; 22] = "kernel32.dllws2_32.dll";
+    let k32: |imp|::PeImportNameSpan = |imp|::PeImportNameSpan { offset: 0u64, length: 12u64 };
+    let ws2: |imp|::PeImportNameSpan = |imp|::PeImportNameSpan { offset: 12u64, length: 10u64 };
+    // Contiguous k32, k32, then ws2, then interleaved k32.
+    let imports: [|imp|::PeImportNameSpan; 4] = [k32, k32, ws2, k32];
+    mutable groups: [|imp|::PeLibraryGroup; 4];
+    mutable next_links: [u64; 4];
+    let plan: |imp|::PeGroupPlanResult = |imp|::group_pe_imports_by_library(@pool[..], @imports[..], @mutable groups[..], @mutable next_links[..]);
+
+    // 2 libraries => descriptor table = 3 * 20 = 60 -> aligned to 64.
+    // ILT: k32 has 3 members => 4 * 8 = 32 bytes (64..96), ws2 has 1 member => 2 * 8 = 16 bytes (96..112).
+    // IAT: 112..160 (size 48). DLL names: k32 at 160 (len 12+1=13), ws2 at 173 (len 10+1=11), end 184.
+    require_true(plan.ok && plan.library_count == 2u64 && plan.descriptor_table_size == 60u64);
+    require_true(plan.ilt_region_offset == 64u64 && plan.iat_region_offset == 112u64 && plan.iat_region_size == 48u64 && plan.dll_names_end == 184u64);
+    require_true(groups[0u64].member_count == 3u64 && groups[0u64].first_import == 0u64 && groups[0u64].last_import == 3u64);
+    require_true(groups[0u64].ilt_offset == 64u64 && groups[0u64].dll_name_offset == 160u64);
+    require_true(groups[1u64].member_count == 1u64 && groups[1u64].first_import == 2u64 && groups[1u64].last_import == 2u64);
+    require_true(groups[1u64].ilt_offset == 96u64 && groups[1u64].dll_name_offset == 173u64);
+    require_true(next_links[0u64] == 1u64 && next_links[1u64] == 3u64 && next_links[3u64] == |imp|::NO_NEXT_IMPORT && next_links[2u64] == |imp|::NO_NEXT_IMPORT);
+}

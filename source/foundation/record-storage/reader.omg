@@ -745,6 +745,48 @@ machine rr_gen_lower_bound(
     }
 }
 
+machine rr_gen_lookup_slot(
+    reader: @RecordReader,
+    count: u64,
+    domain_tag: u64,
+    original: u32
+) -> u64
+    requires count <= RR_MAX_GENS
+    ensures result <= count
+{
+    transition count == 0u64 {
+        true -> 0u64,
+        false -> {
+            transition rr_gen_less(reader.gen_entries[0u64], domain_tag, original) {
+                false -> 0u64,
+                true -> {
+                    let last_idx: u64 = count - 1u64;
+                    transition last_idx == 0u64 {
+                        true -> 1u64,
+                        false -> {
+                            let last: GenRemapEntry = reader.gen_entries[last_idx];
+                            transition last.domain_tag == domain_tag && last.original == original {
+                                true -> last_idx,
+                                false -> {
+                                    transition rr_gen_less(last, domain_tag, original) {
+                                        true -> count,
+                                        false -> {
+                                            transition last_idx == 1u64 {
+                                                true -> 1u64,
+                                                false -> rr_gen_lower_bound(reader, 1u64, last_idx, domain_tag, original)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine rr_gen_shift_right(
     reader: @mutable RecordReader,
     insert_position: u64,
@@ -779,7 +821,7 @@ public machine rr_define_generation(
                 value: 0u32
             },
         true -> {
-            let insert_position: u64 = rr_gen_lower_bound(r, 0u64, count, domain_tag, original);
+            let insert_position: u64 = rr_gen_lookup_slot(r, count, domain_tag, original);
             let exists: bool = match insert_position < count {
                 true -> {
                     let existing: GenRemapEntry = r.gen_entries[insert_position];
@@ -850,7 +892,7 @@ public machine rr_generation(
                     match rr_has_domain_loop(r, domain_tag, 0u64, domain_count) {
                         false -> ReadU32Res { status: |lim|::status_ok(r.position), value: original },
                         true -> {
-                            let entry_index: u64 = rr_gen_lower_bound(r, 0u64, count, domain_tag, original);
+                            let entry_index: u64 = rr_gen_lookup_slot(r, count, domain_tag, original);
                             match entry_index < count {
                                 true -> {
                                     let entry: GenRemapEntry = r.gen_entries[entry_index];

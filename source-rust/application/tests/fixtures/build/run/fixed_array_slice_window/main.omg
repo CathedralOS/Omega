@@ -31,6 +31,7 @@ machine accumulate(
     slice: @[f32], k: u64, acc: |simd|::Lanes<f32, 8>
 ) -> f32
 requires slice.length >= 8, k <= slice.length - 8
+crashes? Trap
 terminates by k {
     let window: @[f32; 8] = @slice[k..(k + 8u64)] as @[f32; 8];
     let lanes: |simd|::Lanes<f32, 8> = |f32x8|::load(window);

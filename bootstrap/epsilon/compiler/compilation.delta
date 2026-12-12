@@ -7,13 +7,45 @@
     ((EpsilonDeltaCompiled firstText)
       (match right
         ((EpsilonDeltaCompiled secondText)
-          (EpsilonDeltaCompiled (bytes_concat firstText secondText)))
+          (if (eq (bytes_length firstText) 0)
+            right
+            (if (eq (bytes_length secondText) 0)
+              left
+              (EpsilonDeltaCompiled (bytes_concat firstText secondText)))))
         ((EpsilonDeltaRejected reason offset) right)
         ((EpsilonDeltaUnsupported offset) right)
         ((EpsilonDeltaInternal offset) right)))
     ((EpsilonDeltaRejected reason offset) left)
     ((EpsilonDeltaUnsupported offset) left)
     ((EpsilonDeltaInternal offset) left)))
+
+(def epsilon_delta_declaration_count ((declarations EpsilonDeclarationList) (count Int)) Int
+  (match declarations
+    (NoEpsilonDeclarations count)
+    ((MoreEpsilonDeclarations declaration rest)
+      (epsilon_delta_declaration_count rest (+ count 1)))))
+
+(def epsilon_delta_declarations_drop ((declarations EpsilonDeclarationList) (count Int)) EpsilonDeclarationList
+  (if (eq count 0)
+    declarations
+    (match declarations
+      (NoEpsilonDeclarations NoEpsilonDeclarations)
+      ((MoreEpsilonDeclarations declaration rest)
+        (epsilon_delta_declarations_drop rest (- count 1))))))
+
+(def epsilon_delta_state_count ((states EpsilonStateList) (count Int)) Int
+  (match states
+    (NoEpsilonStates count)
+    ((MoreEpsilonStates state rest)
+      (epsilon_delta_state_count rest (+ count 1)))))
+
+(def epsilon_delta_states_drop ((states EpsilonStateList) (count Int)) EpsilonStateList
+  (if (eq count 0)
+    states
+    (match states
+      (NoEpsilonStates NoEpsilonStates)
+      ((MoreEpsilonStates state rest)
+        (epsilon_delta_states_drop rest (- count 1))))))
 
 (def epsilon_delta_compile ((source Bytes)) EpsilonDeltaProgramCompilation
   (let view EpsilonSourceView (epsilon_source_whole source)
@@ -37,34 +69,55 @@
                       (match program
                         ((EpsilonSyntaxProgram start end declarations)
                           (let runtime EpsilonDeltaRuntime (epsilon_delta_program_runtime declarations)
-                            (epsilon_delta_program_result runtime
-                              (epsilon_delta_append
-                                (match runtime
-                                  (EpsilonDeltaPureRuntime (epsilon_delta_type_declarations source declarations))
-                                  (EpsilonDeltaStoredRuntime (EpsilonDeltaCompiled "")))
+                            (let pool EpsilonDeltaPool (epsilon_delta_make_pool)
+                              (epsilon_delta_program_result runtime
                                 (epsilon_delta_append
-                                  (epsilon_delta_declarations source catalog declarations
-                                    (epsilon_runtime_index_references (epsilon_source_length source) locals fields callables control) runtime)
                                   (match runtime
-                                    (EpsilonDeltaPureRuntime (EpsilonDeltaCompiled ""))
-                                    (EpsilonDeltaStoredRuntime (epsilon_delta_program_entry source catalog declarations))))))))))))))))))))
+                                    (EpsilonDeltaPureRuntime (epsilon_delta_type_declarations source declarations))
+                                    (EpsilonDeltaStoredRuntime (EpsilonDeltaCompiled "")))
+                                  (epsilon_delta_append
+                                    (epsilon_delta_declarations source catalog declarations
+                                      (epsilon_runtime_index_references (epsilon_source_length source) locals fields callables control)
+                                      runtime pool)
+                                    (match runtime
+                                      (EpsilonDeltaPureRuntime (EpsilonDeltaCompiled ""))
+                                      (EpsilonDeltaStoredRuntime (epsilon_delta_program_entry source catalog declarations pool)))))))))))))))))))))
+
+; Split declaration ranges evenly so bytes_concat allocates O(N log N) bytes
+; instead of copying the growing suffix on every declaration. Evaluating the
+; left half first preserves exact leftmost error reporting.
+(def epsilon_delta_declarations_range
+  ((source EpsilonSourceView) (catalog EpsilonResolutionCatalog)
+   (declarations EpsilonDeclarationList) (count Int)
+   (references EpsilonRuntimeReferences) (runtime EpsilonDeltaRuntime)
+   (pool EpsilonDeltaPool)) EpsilonDeltaCompilation
+  (if (eq count 0)
+    (EpsilonDeltaCompiled "")
+    (match declarations
+      (NoEpsilonDeclarations (EpsilonDeltaCompiled ""))
+      ((MoreEpsilonDeclarations declaration rest)
+        (if (eq count 1)
+          (epsilon_delta_declaration
+            (EpsilonDeltaContextAt source catalog references declaration (epsilon_delta_declaration_writes declaration references) pool)
+            declaration runtime)
+          (let leftCount Int (/ count 2)
+            (match (epsilon_delta_declarations_range source catalog declarations leftCount references runtime pool)
+              ((EpsilonDeltaCompiled leftText)
+                (epsilon_delta_append (EpsilonDeltaCompiled leftText)
+                  (epsilon_delta_declarations_range source catalog
+                    (epsilon_delta_declarations_drop declarations leftCount)
+                    (- count leftCount) references runtime pool)))
+              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))
 
 (def epsilon_delta_declarations
   ((source EpsilonSourceView) (catalog EpsilonResolutionCatalog)
    (declarations EpsilonDeclarationList)
-   (references EpsilonRuntimeReferences) (runtime EpsilonDeltaRuntime)) EpsilonDeltaCompilation
-  (match declarations
-    (NoEpsilonDeclarations (EpsilonDeltaCompiled ""))
-    ((MoreEpsilonDeclarations declaration rest)
-      (match (epsilon_delta_declaration
-        (EpsilonDeltaContextAt source catalog references declaration (epsilon_delta_declaration_writes declaration references))
-        declaration runtime)
-        ((EpsilonDeltaCompiled text)
-          (epsilon_delta_append (EpsilonDeltaCompiled text)
-            (epsilon_delta_declarations source catalog rest references runtime)))
-        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
+   (references EpsilonRuntimeReferences) (runtime EpsilonDeltaRuntime)
+   (pool EpsilonDeltaPool)) EpsilonDeltaCompilation
+  (epsilon_delta_declarations_range source catalog declarations
+    (epsilon_delta_declaration_count declarations 0) references runtime pool))
 
 ; Data/boundary declarations have no authored executable body. Their resolved
 ; identities remain in the checked context; uses materialize runtime metadata.
@@ -79,7 +132,11 @@
 
 (def epsilon_delta_context_source ((context EpsilonDeltaContext)) EpsilonSourceView
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration writes) source)))
+    ((EpsilonDeltaContextAt source catalog references declaration writes pool) source)))
+
+(def epsilon_delta_context_pool ((context EpsilonDeltaContext)) EpsilonDeltaPool
+  (match context
+    ((EpsilonDeltaContextAt source catalog references declaration writes pool) pool)))
 
 (def epsilon_delta_program_result ((runtime EpsilonDeltaRuntime)
   (compilation EpsilonDeltaCompilation)) EpsilonDeltaProgramCompilation

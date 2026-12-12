@@ -171,6 +171,38 @@ machine make_section(
     }
 }
 
+machine align_pow2_fast(
+    cursor: u64,
+    align: u64
+) -> |cb|::OptU64
+    reaches none
+{
+    match align <= 1u64 {
+        true ->
+            match align == 1u64 {
+                true -> |cb|::OptU64 { some: true, value: cursor },
+                false -> |cb|::OptU64 { some: false, value: 0u64 }
+            },
+        false -> {
+            let mask: u64 = align - 1u64;
+            match (align & mask) != 0u64 {
+                true -> |cb|::OptU64 { some: false, value: 0u64 },
+                false -> {
+                    let rem: u64 = cursor & mask;
+                    match rem == 0u64 {
+                        true -> |cb|::OptU64 { some: true, value: cursor },
+                        false ->
+                            match rem >= align {
+                                true -> |cb|::OptU64 { some: false, value: 0u64 },
+                                false -> checked_add_u64(cursor, align - rem)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine place_one_section(
     sections: @mutable [PlannedSection; 14],
     idx: u64,
@@ -182,7 +214,7 @@ machine place_one_section(
 {
     let align: u64 = sections[idx].alignment;
     let sz: u64 = sections[idx].byte_size;
-    let aligned: |cb|::OptU64 = |se|::checked_align_u64(cursor, align);
+    let aligned: |cb|::OptU64 = align_pow2_fast(cursor, align);
     match !aligned.some {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
         false -> {
@@ -305,8 +337,8 @@ public machine plan_dynamic_layout(
             plan.sections[13] = make_section(SEC_SHSTRTAB, 59u32, SHT_STRTAB, 0u64, REGION_FILE_ONLY, COMPLETE_SECTION_NAME_TABLE_LEN, 0u32, 0u32, 1u64, 0u64);
 
             // Physical packing order:
-            // RO: 1, 2, 3, 4, 5, 6, 7, 11, 10 (max align = 8; header_end = 64 + 5*56 = 344).
-            let ro0: |cb|::OptU64 = |se|::checked_align_u64(344u64, 8u64);
+            // RO: 1, 2, 3, 4, 5, 6, 7, 11, 10 (max align = 8; header_end = 64 + 5*56 = 344, already 8-byte aligned).
+            let ro0: |cb|::OptU64 = |cb|::OptU64 { some: true, value: 344u64 };
             let ro1: |cb|::OptU64 = place_if(ro0, @mutable plan.sections, 1u64, true);
             let ro2: |cb|::OptU64 = place_if(ro1, @mutable plan.sections, 2u64, true);
             let ro3: |cb|::OptU64 = place_if(ro2, @mutable plan.sections, 3u64, true);
@@ -447,7 +479,7 @@ public machine plan_dynamic_layout(
     {
         match cur.some {
             false -> cur,
-            true -> |se|::checked_align_u64(cur.value, align)
+            true -> align_pow2_fast(cur.value, align)
         }
     }
 

@@ -1864,8 +1864,7 @@ fn folds_repeated_indexed_element_addresses_for_adjacent_blocks() {
         .filter(|k| {
             matches!(
                 k,
-                SelectedInstructionKind::WrappingMultiplyI64
-                    | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate: 64 }
             )
         })
         .count();
@@ -2265,8 +2264,7 @@ fn folds_paired_external_load64_through_local_slot_to_packed_load128_and_drops_d
         .filter(|k| {
             matches!(
                 k,
-                SelectedInstructionKind::WrappingMultiplyI64
-                    | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate: 16 }
             )
         })
         .count();
@@ -3259,6 +3257,113 @@ fn folds_incoming_loads_and_non_foreign_outgoing_slots_while_protecting_incoming
             )),
             "incoming slot store must never fold on {target:?}, got {kinds:?}"
         );
+    }
+}
+
+#[test]
+fn arm64_folds_signed_indexed_loads_only_when_all_users_extend_the_loaded_width() {
+    use selected_instruction_analyses::machine_effects::machine_semantic_kind;
+    use selected_instructions::SelectedInstructionKind as Kind;
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let instruction = |number, kind, registers: &[u32]| {
+        let constraint = keys.for_semantic(machine_semantic_kind(kind)).unwrap();
+        let row = environment.constraint(constraint).unwrap();
+        SelectedInstruction {
+            id: SelectedInstructionId(number),
+            kind,
+            constraint,
+            operands: registers
+                .iter()
+                .enumerate()
+                .map(|(index, &register)| op_from(row, index, VirtualRegisterId(register)))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    };
+    for (load, byte_size, scale, extension) in [
+        (Kind::Load8Indexed, 1, 1, Kind::SignExtendI8),
+        (Kind::Load16Indexed, 2, 2, Kind::SignExtendI16),
+        (Kind::Load32Indexed, 4, 4, Kind::SignExtendI32),
+        (
+            Kind::LoadIndexed {
+                byte_offset: 0,
+                byte_size: 4,
+                scale: 1,
+                signed: false,
+            },
+            4,
+            1,
+            Kind::SignExtendI32,
+        ),
+    ] {
+        for second_user in [extension, Kind::CopyI64, Kind::SignExtendI16] {
+            let instructions = vec![
+                instruction(0, load, &[0, 1, 2]),
+                instruction(1, extension, &[2, 3]),
+                instruction(2, second_user, &[2, 4]),
+            ];
+            let class = instructions[0].operands[2].class;
+            let mut registers: Vec<_> = (0..2)
+                .map(|index| {
+                    let mut register =
+                        make_vreg(VirtualRegisterId(index), class, SelectedInstructionId(0), 0);
+                    register.origin = VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(u64::from(index + 1)).unwrap(),
+                        parameter_index: index as usize,
+                    };
+                    register
+                })
+                .collect();
+            registers.extend([
+                make_vreg(VirtualRegisterId(2), class, SelectedInstructionId(0), 2),
+                make_vreg(VirtualRegisterId(3), class, SelectedInstructionId(1), 1),
+                make_vreg(VirtualRegisterId(4), class, SelectedInstructionId(2), 1),
+            ]);
+            let mut function = base_function(
+                Vec::new(),
+                registers,
+                instructions,
+                SelectedInstructionId(3),
+                keys.return_unit,
+            );
+            let changed = address_mode_fold::fold_load_store_addressing_modes_with_policy(
+                &mut function,
+                &environment,
+                &keys,
+                class,
+                |_| false,
+                true,
+            );
+            let instructions = &function.blocks[0].instructions;
+            assert_eq!(changed, second_user == extension);
+            if second_user == extension {
+                assert_eq!(
+                    instructions[0].kind,
+                    Kind::LoadIndexed {
+                        byte_offset: 0,
+                        byte_size,
+                        scale,
+                        signed: true
+                    }
+                );
+                assert_eq!(instructions[0].constraint, keys.load_indexed.unwrap());
+                assert!(
+                    instructions[1..]
+                        .iter()
+                        .all(|instruction| instruction.kind == Kind::CopyI64)
+                );
+            } else {
+                assert_eq!(instructions[0].kind, load);
+                assert_eq!(instructions[1].kind, extension);
+                assert_eq!(instructions[2].kind, second_user);
+            }
+        }
     }
 }
 

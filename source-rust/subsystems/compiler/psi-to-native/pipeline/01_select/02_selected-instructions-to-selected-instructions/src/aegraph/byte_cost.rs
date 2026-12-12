@@ -3,12 +3,37 @@
 //! later coalesce operands, choose higher registers or insert spills.
 use super::*;
 use register_environment::baseline_target_register_environment;
-use register_model::RegisterViewId;
+use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instruction_analyses::machine_effects::{
     machine_semantic_kind, prepared_machine_effect_catalog,
 };
-use selected_instructions::{MachineAlternativeApplicability, MachineBarrier, MachineMemoryEffect};
+use selected_instructions::{
+    MachineAlternativeApplicability, MachineAlternativeKey, MachineBarrier,
+    MachineEffectDeclaration, MachineMemoryEffect,
+};
 use target::NativeTarget;
+
+/// A synthetic definition must be distinct from every source. Canonical
+/// child identities preserve repeated operands when selecting an alias form.
+pub(super) fn node_bytes(graph: &AeGraph, rows: &EmitRows<'_>, node: ENode) -> Option<u32> {
+    if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
+        return Some(0);
+    }
+    let row = rows.build_instruction(
+        node,
+        VirtualRegisterId(u32::MAX),
+        SelectedInstructionId(0),
+        SelectedInstructionProvenance::default(),
+        |child| Some(VirtualRegisterId(graph.find_const(child).0)),
+    )?;
+    encoded_bytes(rows.arch, &row)
+}
+
+pub(super) fn sequence_bytes(arch: Architecture, rows: &[SelectedInstruction]) -> Option<u64> {
+    rows.iter().try_fold(0u64, |total, row| {
+        total.checked_add(u64::from(encoded_bytes(arch, row)?))
+    })
+}
 
 pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstruction) -> Option<u32> {
     // Pure DAG rows have no ABI operands. Use the same baseline environment
@@ -71,18 +96,7 @@ pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstructio
     {
         return None;
     }
-    let mut alternatives = declaration.alternatives.iter().filter(|alternative| {
-        matches!(
-            alternative.applicability,
-            MachineAlternativeApplicability::Always
-                | MachineAlternativeApplicability::ResultDistinctFromOperands { .. }
-        )
-    });
-    let key = alternatives.next()?.key;
-    if alternatives.next().is_some() {
-        return None;
-    }
-
+    let key = baseline_key(declaration, physical, views)?;
     let length = match arch {
         Architecture::X86_64 => {
             isa_x86_64::encode_x86_64_selected_form(physical, instruction.kind, key, views)
@@ -101,11 +115,70 @@ pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstructio
     u32::try_from(length).ok()
 }
 
+/// The pre-allocation model has no proof of dead flags or opt-in rules.
+/// Resolve baseline alternatives from the actual register footprints. An
+/// invalid predicate, ambiguity or missing alternative makes the row unpriced.
+fn baseline_key(
+    declaration: &MachineEffectDeclaration,
+    physical: &ValidatedPhysicalRegisterModel,
+    views: &[RegisterViewId],
+) -> Option<MachineAlternativeKey> {
+    use MachineAlternativeApplicability as Applies;
+    let view = |index: u16| views.get(usize::from(index)).copied();
+    let aliases = |left, right| Some(physical.model().aliases(view(left)?, view(right)?));
+    let mut chosen = None;
+    for alternative in declaration.alternatives.iter() {
+        let applicable = match alternative.applicability {
+            Applies::Always => true,
+            Applies::ResultAliasesOperand { result, operand } => aliases(result, operand)?,
+            Applies::ResultAliasesOperandAndDistinctFromOperand {
+                result,
+                aliased_operand,
+                distinct_operand,
+            } => {
+                (
+                    aliases(result, aliased_operand)?,
+                    aliases(result, distinct_operand)?,
+                ) == (true, false)
+            }
+            Applies::ResultAliasesOperands {
+                result,
+                left,
+                right,
+            } => (aliases(result, left)?, aliases(result, right)?) == (true, true),
+            Applies::ResultDistinctFromOperands {
+                result,
+                left,
+                right,
+            } => (aliases(result, left)?, aliases(result, right)?) == (false, false),
+            Applies::AtLeastOneOperandDoesNotAliasView {
+                left,
+                right,
+                excluded_view,
+            } => {
+                physical.model().view(excluded_view)?;
+                let operands = [view(left)?, view(right)?];
+                operands
+                    .into_iter()
+                    .any(|operand| !physical.model().aliases(operand, excluded_view))
+            }
+            Applies::OptimizationSelected { .. } => false,
+        };
+        if applicable && chosen.replace(alternative.key).is_some() {
+            return None;
+        }
+    }
+    chosen
+}
+
+#[cfg(test)]
+mod catalog;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn selected(target: NativeTarget, node: ENode) -> SelectedInstruction {
+    pub(super) fn selected(target: NativeTarget, node: ENode) -> SelectedInstruction {
         let environment = baseline_target_register_environment(target).unwrap();
         let rows = EmitRows::resolve(
             &environment,

@@ -228,6 +228,43 @@ machine test_fl_zii(
     s1 && lower_plain(@lt_fl_zii[..], prog, mono, d1, ts, ir) && ir.ok
 }
 
+machine lower_named_float_operations(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let signed: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: i32) -> f64 { |fp|::F64::from_i32(value) }";
+    require_true(|index|::scan_file(signed, ts, prog) && lower_plain(signed, prog, mono, 1, ts, ir) && ir.ok && ir.inst_count == 3 && ir.insts[2].op == |psi|::OP_FCVT
+        && ir.insts[2].imm == (|psi|::FCVT_I2F << 4) && ir.insts[2].type_id == |psi|::TY_F64 && ir.insts[2].arg0 == ir.insts[1].dst);
+    let unsigned: @[u8] = "use {omega}/language/core/float/float_operations.omg; machine convert(value: u32) -> f64 { |float_operations|::F64::from_u32(value) }";
+    require_true(|index|::scan_file(unsigned, ts, prog) && lower_plain(unsigned, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCVT);
+    let fused: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f64, addend: f64) -> f64 { |fp|::F64::fused_multiply_add(left, right, addend) }";
+    require_true(|index|::scan_file(fused, ts, prog) && lower_plain(fused, prog, mono, 1, ts, ir) && ir.ok && ir.insts[4].op == |psi|::OP_FFMA
+        && ir.insts[4].imm == ir.insts[3].dst);
+    let separate: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f64, addend: f64) -> f64 { |fp|::F64::multiply_then_add(left, right, addend) }";
+    require_true(|index|::scan_file(separate, ts, prog) && lower_plain(separate, prog, mono, 1, ts, ir) && ir.ok && ir.insts[4].op == |psi|::OP_FMUL
+        && ir.insts[5].op == |psi|::OP_FADD && ir.insts[5].arg0 == ir.insts[4].dst && ir.insts[5].arg1 == ir.insts[3].dst);
+    let wrong_type: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: u32) -> f64 { |fp|::F64::from_i32(value) }";
+    require_true(|index|::scan_file(wrong_type, ts, prog) && !lower_plain(wrong_type, prog, mono, 1, ts, ir));
+    let wrong_file: @[u8] = "use {omega}/language/core/math/math.omg as fp; machine convert(value: i32) -> f64 { |fp|::F64::from_i32(value) }";
+    require_true(|index|::scan_file(wrong_file, ts, prog) && !lower_plain(wrong_file, prog, mono, 1, ts, ir));
+    let extra: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: i32) -> f64 { |fp|::F64::from_i32(value, value) }";
+    require_true(|index|::scan_file(extra, ts, prog) && !lower_plain(extra, prog, mono, 1, ts, ir));
+    let unsupported: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine convert(value: u64) -> f64 { |fp|::F64::from_u64(value) }";
+    require_true(|index|::scan_file(unsupported, ts, prog) && !lower_plain(unsupported, prog, mono, 1, ts, ir));
+    let minimum: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::minimum(value, value) }";
+    require_true(|index|::scan_file(minimum, ts, prog) && !lower_plain(minimum, prog, mono, 1, ts, ir));
+    let square_root: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::square_root(value) }";
+    require_true(|index|::scan_file(square_root, ts, prog) && !lower_plain(square_root, prog, mono, 1, ts, ir));
+    let directed: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::fused_multiply_add_toward_zero(value, value, value) }";
+    require_true(|index|::scan_file(directed, ts, prog) && !lower_plain(directed, prog, mono, 1, ts, ir));
+}
+
 machine lower_named_fixed_record_layout(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -1966,6 +2003,65 @@ machine lower_qualified_domain_membership(
     require_true(|index|::resolve_layouts(@invalid[..], prog));
     let invalid_did: u64 = find_last_machine_did(prog);
     require_true(!lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && !ir.ok);
+}
+
+machine lower_qualified_integer_operands(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let valid: @[u8] = "machine advance(count: u64 in Trapping) crashes? Trap requires count <= 9 { transition count == 0 { true -> accept(count), _ -> accept(48 + count) } } machine accept(code: u64 in Trapping) requires code <= 57 {}";
+    require_true(|index|::scan_file(valid, tokens, program));
+    require_true(lower_plain(valid, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(|chk|::check_machine(program, ir, @mutable checker));
+
+    let reverse: @[u8] = "machine advance(count: u64 in Trapping) crashes? Trap requires count <= 9 { transition count == 0 { true -> accept(count), _ -> accept(count + 48) } } machine accept(code: u64 in Trapping) requires code <= 57 {}";
+    require_true(|index|::scan_file(reverse, tokens, program));
+    require_true(lower_plain(reverse, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(|chk|::check_machine(program, ir, @mutable checker));
+
+    let local: @[u8] = "machine advance(count: u64 in Trapping) crashes? Trap requires count <= 9 { let code: u64 in Trapping = 48 + count; accept(code); } machine accept(code: u64 in Trapping) requires code <= 57 {}";
+    require_true(|index|::scan_file(local, tokens, program));
+    require_true(lower_plain(local, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(|chk|::check_machine(program, ir, @mutable checker));
+
+    let suffix: @[u8] = "machine advance(count: u64 in Trapping) crashes? Trap requires count <= 9 { transition count == 0 { true -> accept(count), _ -> accept(48u32 + count) } } machine accept(code: u64 in Trapping) requires code <= 57 {}";
+    require_true(|index|::scan_file(suffix, tokens, program));
+    require_true(!lower_plain(suffix, program, mono, 1, tokens, ir) && !ir.ok);
+
+    let excess: @[u8] = "machine advance(count: u64 in Trapping) crashes? Trap requires count <= 9 { transition count == 0 { true -> accept(count), _ -> accept(49 + count) } } machine accept(code: u64 in Trapping) requires code <= 57 {}";
+    require_true(|index|::scan_file(excess, tokens, program));
+    require_true(lower_plain(excess, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(!|chk|::check_machine(program, ir, @mutable checker) && checker.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine lower_qualified_guard_before_arms(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine compare(steps: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping) -> bool { transition steps > best { true -> true, _ -> false } }";
+    require_true(|index|::scan_file(valid, ts, prog));
+    let valid_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(valid, prog, mono, valid_id, ts, ir) && ir.ok);
+    mutable checker: |cst|::CheckState;
+    require_true(|chk|::check_machine(prog, ir, @mutable checker));
+
+    let invalid: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine compare(steps: u64 in |numeric_policy|::Wrapping, best: u32 in |numeric_policy|::Wrapping) -> bool { transition steps > best { true -> true, _ -> false } }";
+    require_true(|index|::scan_file(invalid, ts, prog));
+    let invalid_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(invalid, prog, mono, invalid_id, ts, ir) && !ir.ok);
 }
 
 machine lower_contract_wrapping_arithmetic(

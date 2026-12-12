@@ -42,38 +42,37 @@ public data CallableInvocationSiteResult [copy] {
     action_ordinal: u64;
 }
 
-data U32Result [copy] {
-    ok: bool;
-    value: u32;
-}
-
 data FixupScanState [copy] {
     ok: bool;
     cursor: u64;
     any_fixup_changed: bool;
 }
 
-machine u32_at(
+machine u32_at_in_bounds(
     bytes: @[u8],
     offset: u64
-) -> U32Result {
-    match offset <= MAX_U64 - 4u64 {
-        false -> U32Result { ok: false, value: 0u32 },
-        true ->
-            match offset + 4u64 <= bytes.length {
-                false -> U32Result { ok: false, value: 0u32 },
-                true -> {
-                    let b0: u32 = bytes[offset] as u32;
-                    let b1: u32 = bytes[offset + 1u64] as u32;
-                    let b2: u32 = bytes[offset + 2u64] as u32;
-                    let b3: u32 = bytes[offset + 3u64] as u32;
-                    U32Result {
-                        ok: true,
-                        value: b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
-                    }
-                }
-            }
-    }
+) -> u32
+    requires bytes.length >= 4u64
+    requires offset <= bytes.length - 4u64
+{
+    let b0: u32 = bytes[offset] as u32;
+    let b1: u32 = bytes[offset + 1u64] as u32;
+    let b2: u32 = bytes[offset + 2u64] as u32;
+    let b3: u32 = bytes[offset + 3u64] as u32;
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+machine u32_eq_at(
+    a: @[u8],
+    b: @[u8],
+    offset: u64
+) -> bool
+    requires a.length >= 4u64
+    requires b.length >= 4u64
+    requires offset <= a.length - 4u64
+    requires offset <= b.length - 4u64
+{
+    a[offset] == b[offset] && a[offset + 1u64] == b[offset + 1u64] && a[offset + 2u64] == b[offset + 2u64] && a[offset + 3u64] == b[offset + 3u64]
 }
 
 machine range_equal_loop(
@@ -87,12 +86,21 @@ machine range_equal_loop(
     requires end <= b.length
     terminates by end - start
 {
-    match start >= end {
-        true -> true,
-        false ->
-            match a[start] == b[start] {
+    match end >= 8u64 && start <= end - 8u64 {
+        true ->
+            match a[start] == b[start] && a[start + 1u64] == b[start + 1u64] && a[start + 2u64] == b[start + 2u64] && a[start + 3u64] == b[start + 3u64]
+                    && a[start + 4u64] == b[start + 4u64] && a[start + 5u64] == b[start + 5u64] && a[start + 6u64] == b[start + 6u64] && a[start + 7u64] == b[start + 7u64] {
                 false -> false,
-                true -> range_equal_loop(a, b, start + 1u64, end)
+                true -> range_equal_loop(a, b, start + 8u64, end)
+            },
+        false ->
+            match start >= end {
+                true -> true,
+                false ->
+                    match a[start] == b[start] {
+                        false -> false,
+                        true -> range_equal_loop(a, b, start + 1u64, end)
+                    }
             }
     }
 }
@@ -103,33 +111,29 @@ public machine verify_entry_bridge_envelope(
     actual: @[u8],
     call_field_offset: u64
 ) -> u64 {
-    match actual.length != planned.length || call_field_offset > MAX_U64 - 4u64 {
+    match actual.length != planned.length || planned.length < 4u64 || call_field_offset > planned.length - 4u64 {
         true -> ERR_REPLAY_MISMATCH,
         false -> {
             let end: u64 = call_field_offset + 4u64;
-            match end > planned.length {
+            match !range_equal_loop(actual, planned, 0u64, call_field_offset) || !range_equal_loop(actual, planned, end, planned.length) {
                 true -> ERR_REPLAY_MISMATCH,
-                false ->
-                    match !range_equal_loop(actual, planned, 0u64, call_field_offset) || !range_equal_loop(actual, planned, end, planned.length) {
+                false -> {
+                    let arch_ok: bool = match arch == ARCH_AARCH64 {
+                        true -> {
+                            let w: u32 = u32_at_in_bounds(actual, call_field_offset);
+                            (w & 0xfc000000u32) == 0x94000000u32
+                        },
+                        false -> arch == ARCH_X86_64
+                    };
+                    match !arch_ok {
                         true -> ERR_REPLAY_MISMATCH,
-                        false -> {
-                            let arch_ok: bool = match arch == ARCH_AARCH64 {
-                                true -> {
-                                    let w: U32Result = u32_at(actual, call_field_offset);
-                                    w.ok && (w.value & 0xfc000000u32) == 0x94000000u32
-                                },
-                                false -> arch == ARCH_X86_64
-                            };
-                            match !arch_ok {
-                                true -> ERR_REPLAY_MISMATCH,
-                                false ->
-                                    match call_field_offset > 0xffffffffu64 {
-                                        true -> ERR_FRAME_OVERFLOW,
-                                        false -> STATUS_OK
-                                    }
+                        false ->
+                            match call_field_offset > 0xffffffffu64 {
+                                true -> ERR_FRAME_OVERFLOW,
+                                false -> STATUS_OK
                             }
-                        }
                     }
+                }
             }
         }
     }
@@ -143,6 +147,7 @@ machine verify_stack_switch_loop(
     state: FixupScanState
 ) -> FixupScanState
     requires planned.length == actual.length
+    requires planned.length >= 4u64
     requires state.cursor <= planned.length
     requires index <= fixup_fields.length
     terminates by fixup_fields.length - index
@@ -151,30 +156,26 @@ machine verify_stack_switch_loop(
         true -> state,
         false -> {
             let field: u64 = fixup_fields[index];
-            match field > MAX_U64 - 4u64 {
+            match field > MAX_U64 - 4u64 || field > planned.length - 4u64 || state.cursor > field {
                 true -> FixupScanState { ok: false, cursor: state.cursor, any_fixup_changed: false },
                 false -> {
                     let end: u64 = field + 4u64;
-                    match state.cursor > field || field > planned.length || end > planned.length {
+                    match !range_equal_loop(actual, planned, state.cursor, field) {
                         true -> FixupScanState { ok: false, cursor: state.cursor, any_fixup_changed: false },
-                        false ->
-                            match !range_equal_loop(actual, planned, state.cursor, field) {
-                                true -> FixupScanState { ok: false, cursor: state.cursor, any_fixup_changed: false },
-                                false -> {
-                                    let changed_here: bool = match
-                                    state.any_fixup_changed {
-                                        true -> true, false -> !range_equal_loop(actual, planned, field, end)
-                                    }
-                                    ;
-                                    verify_stack_switch_loop(
-                                        planned,
-                                        actual,
-                                        fixup_fields,
-                                        index + 1u64,
-                                        FixupScanState { ok: true, cursor: end, any_fixup_changed: changed_here }
-                                    )
-                                }
+                        false -> {
+                            let changed_here: bool = match
+                            state.any_fixup_changed {
+                                true -> true, false -> !u32_eq_at(actual, planned, field)
                             }
+                            ;
+                            verify_stack_switch_loop(
+                                planned,
+                                actual,
+                                fixup_fields,
+                                index + 1u64,
+                                FixupScanState { ok: true, cursor: end, any_fixup_changed: changed_here }
+                            )
+                        }
                     }
                 }
             }
@@ -189,23 +190,35 @@ public machine verify_stack_switch_envelope(
 ) -> StackSwitchEnvelopeResult {
     match actual.length != planned.length {
         true -> StackSwitchEnvelopeResult { status: ERR_REPLAY_MISMATCH, any_fixup_changed: false },
-        false -> {
-            let scan: FixupScanState = verify_stack_switch_loop(
-                planned,
-                actual,
-                fixup_fields,
-                0u64,
-                FixupScanState { ok: true, cursor: 0u64, any_fixup_changed: false }
-            );
-            match !scan.ok || scan.cursor > planned.length {
-                true -> StackSwitchEnvelopeResult { status: ERR_REPLAY_MISMATCH, any_fixup_changed: false },
-                false ->
-                    match !range_equal_loop(actual, planned, scan.cursor, planned.length) {
+        false ->
+            match fixup_fields.length == 0u64 {
+                true ->
+                    match !range_equal_loop(actual, planned, 0u64, planned.length) {
                         true -> StackSwitchEnvelopeResult { status: ERR_REPLAY_MISMATCH, any_fixup_changed: false },
-                        false -> StackSwitchEnvelopeResult { status: STATUS_OK, any_fixup_changed: scan.any_fixup_changed }
+                        false -> StackSwitchEnvelopeResult { status: STATUS_OK, any_fixup_changed: false }
+                    },
+                false ->
+                    match planned.length < 4u64 {
+                        true -> StackSwitchEnvelopeResult { status: ERR_REPLAY_MISMATCH, any_fixup_changed: false },
+                        false -> {
+                            let scan: FixupScanState = verify_stack_switch_loop(
+                                planned,
+                                actual,
+                                fixup_fields,
+                                0u64,
+                                FixupScanState { ok: true, cursor: 0u64, any_fixup_changed: false }
+                            );
+                            match !scan.ok || scan.cursor > planned.length {
+                                true -> StackSwitchEnvelopeResult { status: ERR_REPLAY_MISMATCH, any_fixup_changed: false },
+                                false ->
+                                    match !range_equal_loop(actual, planned, scan.cursor, planned.length) {
+                                        true -> StackSwitchEnvelopeResult { status: ERR_REPLAY_MISMATCH, any_fixup_changed: false },
+                                        false -> StackSwitchEnvelopeResult { status: STATUS_OK, any_fixup_changed: scan.any_fixup_changed }
+                                    }
+                            }
+                        }
                     }
             }
-        }
     }
 }
 

@@ -1,13 +1,5 @@
 pub(crate) use ::wire::codec_bytes::{write_u32, write_u64};
 
-pub(crate) fn write_be_u32(bytes: &mut Vec<u8>, value: u32) {
-    bytes.extend(value.to_be_bytes());
-}
-
-pub(crate) fn write_be_u64(bytes: &mut Vec<u8>, value: u64) {
-    bytes.extend(value.to_be_bytes());
-}
-
 pub(crate) fn write_fixed_string_16(bytes: &mut Vec<u8>, value: &str) {
     let value_bytes = value.as_bytes();
     assert!(

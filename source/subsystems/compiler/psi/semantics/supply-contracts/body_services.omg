@@ -17,226 +17,135 @@ public data CallEdgeRow [copy] {
     callee_idx: u64;
 }
 
-data CycleEntry [copy] {
-    node: u64;
-    leaving: bool;
-}
-
-machine check_strict_services_step(
+// A service is resolved once all of its parents are resolved. One bit per
+// service suffices, even when many services share the same ancestors.
+machine resolve_services(
     services: @[ServiceDeclRow],
-    idx: u64,
-    len: u64
-) -> bool
-    requires idx <= len
-    requires len <= services.length
-    terminates by len - idx
+    slot: u64,
+    resolved: u64
+) -> u64
+    requires slot <= services.length && services.length <= 64u64
+    terminates by services.length - slot
 {
-    transition len <= 1u64 {
-        true -> true,
-        false -> {
-            transition idx >= len - 1u64 {
-                true -> true,
-                false -> {
-                    transition services[idx].service_id < services[idx + 1u64].service_id {
-                        false -> false,
-                        true -> check_strict_services_step(services, idx + 1u64, len)
-                    }
-                }
-            }
-        }
+    transition slot < services.length {
+        true -> {
+            let parents: u64 = services[slot].parents_mask;
+            let next: u64 = match (parents & resolved) == parents {
+                true -> resolved | (1u64 << slot),
+                false -> resolved
+            };
+            resolve_services(services, slot + 1u64, next)
+        },
+        _ -> resolved
     }
 }
 
-data PushResult [copy] {
-    ok: bool;
-    sp: u64;
-}
-
-machine push_mask_children_step(
-    mask: u64,
-    bit: u64,
-    services_len: u64,
-    stack: @mutable [CycleEntry],
-    sp: u64
-) -> PushResult
-    requires bit <= services_len
-    requires services_len <= 64u64
-    requires sp <= stack.length
-    terminates by services_len - bit
-{
-    transition bit == services_len {
-        true -> PushResult { ok: true, sp: sp },
-        false -> {
-            let has_bit: bool = ((mask >> bit) & 1u64) != 0u64;
-            transition !has_bit {
-                true -> push_mask_children_step(mask, bit + 1u64, services_len, stack, sp),
-                false -> {
-                    transition sp < stack.length {
-                        false -> PushResult { ok: false, sp: sp },
-                        true -> {
-                            stack[sp] = CycleEntry { node: bit, leaving: false };
-                            push_mask_children_step(mask, bit + 1u64, services_len, stack, sp + 1u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine cycle_dfs_step(
+// A hierarchy ordered parents first finishes in one pass. Each additional
+// pass must resolve at least one more service or a cycle remains.
+machine check_dependencies(
     services: @[ServiceDeclRow],
-    services_len: u64,
-    colors: @mutable [u8],
-    stack: @mutable [CycleEntry],
-    sp: u64,
-    rem_white: u64
+    all_services: u64,
+    resolved: u64,
+    remaining: u64
 ) -> u8
-    requires services_len <= services.length
-    requires services_len <= colors.length
-    requires services_len <= 64u64
-    requires sp <= stack.length
-    requires stack.length <= 128u64
-    requires rem_white <= 64u64
-    terminates by 129u64 * rem_white + sp
+    requires services.length <= 64u64
+    terminates by remaining
 {
-    transition sp == 0u64 {
-        true -> BS_OK,
-        false -> {
-            let next_sp: u64 = sp - 1u64;
-            let top: CycleEntry = stack[next_sp];
-            transition top.node < services_len {
-                false -> BS_ERR_CAPACITY,
-                true -> {
-                    transition top.leaving {
-                        true -> {
-                            colors[top.node] = 2u8;
-                            cycle_dfs_step(services, services_len, colors, stack, next_sp, rem_white)
-                        },
-                        false -> {
-                            let c: u8 = colors[top.node];
-                            transition c == 1u8 {
-                                true -> BS_ERR_INHERITANCE_CYCLE,
-                                false -> {
-                                    transition c == 2u8 {
-                                        true -> cycle_dfs_step(services, services_len, colors, stack, next_sp, rem_white),
-                                        false -> {
-                                            transition rem_white == 0u64 {
-                                                true -> BS_ERR_CAPACITY,
-                                                false -> {
-                                                    let next_rem: u64 = rem_white - 1u64;
-                                                    colors[top.node] = 1u8;
-                                                    stack[next_sp] = CycleEntry { node: top.node, leaving: true };
-                                                    let pushed: PushResult = push_mask_children_step(
-                                                        services[top.node].parents_mask,
-                                                        0u64,
-                                                        services_len,
-                                                        stack,
-                                                        next_sp + 1u64
-                                                    );
-                                                    transition pushed.ok && pushed.sp <= stack.length && 129u64 * next_rem + pushed.sp < 129u64 * rem_white + sp {
-                                                        false -> BS_ERR_CAPACITY,
-                                                        true -> cycle_dfs_step(services, services_len, colors, stack, pushed.sp, next_rem)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    transition remaining > 0u64 && resolved != all_services {
+        true -> {
+            let next: u64 = resolve_services(services, 0u64, resolved);
+            transition next != resolved {
+                true -> check_dependencies(services, all_services, next, remaining - 1u64),
+                _ -> BS_ERR_INHERITANCE_CYCLE
+            }
+        },
+        _ -> {
+            match resolved == all_services {
+                true -> BS_OK,
+                false -> BS_ERR_INHERITANCE_CYCLE
             }
         }
     }
 }
 
-machine check_all_roots_acyclic_step(
+machine service_mask(
+    count: u64
+) -> u64
+    requires count <= 64u64
+{
+    match count > 0u64 {
+        true -> 18446744073709551615u64 >>(64u64 - count),
+        false -> 0u64
+    }
+}
+
+machine validate_declarations(
     services: @[ServiceDeclRow],
-    root: u64,
-    services_len: u64,
-    colors: @mutable [u8],
-    stack: @mutable [CycleEntry]
+    all_services: u64,
+    slot: u64,
+    referenced: u64
 ) -> u8
-    requires root <= services_len
-    requires services_len <= services.length
-    requires services_len <= colors.length
-    requires services_len <= 64u64
-    requires stack.length >= 1u64 && stack.length <= 128u64
-    terminates by services_len - root
+    requires slot <= services.length
+    terminates by services.length - slot
 {
-    transition root == services_len {
-        true -> BS_OK,
-        false -> {
-            transition colors[root] != 0u8 {
-                true -> check_all_roots_acyclic_step(services, root + 1u64, services_len, colors, stack),
-                false -> {
-                    stack[0u64] = CycleEntry { node: root, leaving: false };
-                    let st: u8 = cycle_dfs_step(services, services_len, colors, stack, 1u64, services_len);
-                    transition st != BS_OK {
-                        true -> st,
-                        false -> check_all_roots_acyclic_step(services, root + 1u64, services_len, colors, stack)
-                    }
-                }
+    transition slot < services.length {
+        true -> {
+            let service: ServiceDeclRow = services[slot];
+            transition service.service_id == 0u32 || (slot > 0u64 && services[slot - 1u64].service_id >= service.service_id) {
+                true -> BS_ERR_NON_CANONICAL_IDS,
+                _ -> validate_declarations(services, all_services, slot + 1u64, referenced | service.parents_mask)
+            }
+        },
+        _ -> {
+            match (referenced & all_services) == referenced {
+                true -> BS_OK,
+                false -> BS_ERR_BAD_CONTRACT_ROW
             }
         }
     }
 }
 
-// Mirrors service ordering + inheritance acyclicity checks in `body_service_reaches_with`.
 public machine validate_service_hierarchy(
     services: @[ServiceDeclRow],
     services_len: u64
 ) -> u8
     requires services_len <= services.length
 {
-    transition services_len > 64u64 {
-        true -> BS_ERR_CAPACITY,
-        false -> {
-            transition services_len > 1u64 && !check_strict_services_step(services, 0u64, services_len) {
-                true -> BS_ERR_NON_CANONICAL_IDS,
-                false -> {
-                    mutable colors: [u8; 64];
-                    mutable stack: [CycleEntry; 128];
-                    check_all_roots_acyclic_step(services, 0u64, services_len, @mutable colors[..], @mutable stack[..])
-                }
+    transition services_len <= 64u64 {
+        true -> {
+            let all_services: u64 = service_mask(services_len);
+            let status: u8 = validate_declarations(@services[0u64..services_len], all_services, 0u64, 0u64);
+            transition status == BS_OK {
+                true -> check_dependencies(@services[0u64..services_len], all_services, 0u64, services_len),
+                _ -> status
             }
-        }
+        },
+        _ -> BS_ERR_CAPACITY
     }
 }
 
-machine validate_row_parents_step(
+// Every selected service must include all of its direct parents.
+// Checking the whole row also covers transitive parents.
+machine check_row_parents(
     services: @[ServiceDeclRow],
-    idx: u64,
-    services_len: u64,
-    row_mask: u64
-) -> bool
-    requires idx <= services_len
-    requires services_len <= services.length
-    requires services_len <= 64u64
-    terminates by services_len - idx
+    row_mask: u64,
+    slot: u64
+) -> u8
+    requires slot <= services.length && services.length <= 64u64
+    terminates by services.length - slot
 {
-    transition idx == services_len {
-        true -> true,
-        false -> {
-            let present: bool = ((row_mask >> idx) & 1u64) != 0u64;
-            transition !present {
-                true -> validate_row_parents_step(services, idx + 1u64, services_len, row_mask),
-                false -> {
-                    let parents: u64 = services[idx].parents_mask;
-                    transition (row_mask & parents) == parents {
-                        false -> false,
-                        true -> validate_row_parents_step(services, idx + 1u64, services_len, row_mask)
-                    }
-                }
+    transition slot < services.length {
+        true -> {
+            let parents: u64 = services[slot].parents_mask;
+            transition (row_mask & (1u64 << slot)) != 0u64 && (row_mask & parents) != parents {
+                true -> BS_ERR_MISSING_PARENT,
+                _ -> check_row_parents(services, row_mask, slot + 1u64)
             }
-        }
+        },
+        _ -> BS_OK
     }
 }
 
-// Mirrors `validate_row` in `body_service_reaches_with`: every service in `row_mask`
-// must also include all its inherited parent services.
 public machine validate_service_contract_mask(
     services: @[ServiceDeclRow],
     services_len: u64,
@@ -244,124 +153,82 @@ public machine validate_service_contract_mask(
 ) -> u8
     requires services_len <= services.length
 {
-    transition services_len > 64u64 {
-        true -> BS_ERR_CAPACITY,
-        false -> {
-            transition validate_row_parents_step(services, 0u64, services_len, row_mask) {
-                true -> BS_OK,
-                false -> BS_ERR_MISSING_PARENT
+    transition services_len <= 64u64 {
+        true -> {
+            transition (row_mask & service_mask(services_len)) == row_mask {
+                true -> check_row_parents(@services[0u64..services_len], row_mask, 0u64),
+                _ -> BS_ERR_BAD_CONTRACT_ROW
             }
-        }
+        },
+        _ -> BS_ERR_CAPACITY
     }
 }
 
-machine propagate_edges_once_step(
+machine propagate_call_edges(
     edges: @[CallEdgeRow],
-    idx: u64,
-    edges_len: u64,
-    reaches: @mutable [u64],
-    machines_len: u64,
+    rows: @mutable [u64],
+    slot: u64,
     changed: bool
 ) -> bool
-    requires idx <= edges_len
-    requires edges_len <= edges.length
-    requires machines_len <=
-    reaches.length
-    terminates by edges_len - idx
+    requires slot <= edges.length
+    terminates by edges.length - slot
 {
-    transition idx == edges_len {
-        true -> changed,
-        false -> {
-            let e: CallEdgeRow = edges[idx];
-            transition e.caller_idx < machines_len && e.callee_idx < machines_len && e.caller_idx != e.callee_idx {
-                false -> propagate_edges_once_step(edges, idx + 1u64, edges_len, reaches, machines_len, changed),
+    transition slot < edges.length {
+        true -> {
+            let edge: CallEdgeRow = edges[slot];
+            let caller: u64 = edge.caller_idx;
+            let callee: u64 = edge.callee_idx;
+            let updated: bool = match caller < rows.length && callee < rows.length && caller != callee {
                 true -> {
-                    let prev: u64 = reaches [e.caller_idx];
-                    let next: u64 = prev | reaches [e.callee_idx];
-                    reaches [e.caller_idx] = next;
-                    propagate_edges_once_step(edges, idx + 1u64, edges_len, reaches, machines_len, changed || next != prev)
-                }
-            }
-        }
+                    let previous: u64 = rows[caller];
+                    let merged: u64 = previous | rows[callee];
+                    match merged != previous {
+                        true -> {
+                            rows[caller] = merged;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            };
+            propagate_call_edges(edges, rows, slot + 1u64, changed || updated)
+        },
+        _ -> changed
     }
 }
 
-machine unset_bits_64(
-    mask: u64
-) -> u64
-    ensures result <= 64u64
-{
-    let x1: u64 = mask -% ((mask >> 1u64) & 6148914691236517205u64);
-    let x2: u64 = (x1 & 3689348814741910323u64) +% ((x1 >> 2u64) & 3689348814741910323u64);
-    let x3: u64 = (x2 +% (x2 >> 4u64)) & 1085102592571150095u64;
-    let count: u64 = (x3 *% 72340172838076673u64) >> 56u64;
-    match count <= 64u64 {
-        true -> 64u64 - count,
-        false -> 0u64
-    }
-}
-
-machine total_unset_bits_step(
-    reaches: @[u64],
-    idx: u64,
-    machines_len: u64,
-    acc: u64
-) -> u64
-    requires idx <= machines_len
-    requires machines_len <=
-    reaches.length
-    requires machines_len <= 1024u64
-    requires acc <= 64u64 * idx
-    terminates by machines_len - idx
-{
-    transition idx == machines_len {
-        true -> acc,
-        false -> total_unset_bits_step(reaches, idx + 1u64, machines_len, acc + unset_bits_64(reaches [idx]))
-    }
-}
-
-machine propagate_fixed_point_step(
+// Each pass covers one more hop. A simple path visits at most
+// machine_count distinct machines and uses at most edge_count edges.
+machine propagate_service_paths(
     edges: @[CallEdgeRow],
-    edges_len: u64,
-    reaches: @mutable [u64],
-    machines_len: u64,
-    rem_unset: u64
+    rows: @mutable [u64],
+    remaining: u64
 ) -> u8
-    requires edges_len <= edges.length
-    requires machines_len <=
-    reaches.length
-    requires machines_len <= 1024u64
-    terminates by rem_unset
+    terminates by remaining
 {
-    let changed: bool = propagate_edges_once_step(edges, 0u64, edges_len, reaches, machines_len, false);
-    transition !changed {
-        true -> BS_OK,
-        false -> {
-            let next_unset: u64 = total_unset_bits_step(reaches, 0u64, machines_len, 0u64);
-            transition next_unset < rem_unset {
-                true -> propagate_fixed_point_step(edges, edges_len, reaches, machines_len, next_unset),
-                false -> BS_ERR_CAPACITY
-            }
-        }
+    transition remaining > 0u64 && propagate_call_edges(edges, rows, 0u64, false) {
+        true -> propagate_service_paths(edges, rows, remaining - 1u64),
+        _ -> BS_OK
     }
 }
 
-// Mirrors the fixed-point service-reach propagation in `body_service_reaches_with`.
 public machine propagate_body_service_reaches(
     edges: @[CallEdgeRow],
-    edges_len: u64,
-    reaches: @mutable [u64],
-    machines_len: u64
+    edge_count: u64,
+    rows: @mutable [u64],
+    machine_count: u64
 ) -> u8
-    requires edges_len <= edges.length
-    requires machines_len <=
-    reaches.length
+    requires edge_count <= edges.length && machine_count <= rows.length
 {
-    transition machines_len > 1024u64 {
-        true -> BS_ERR_CAPACITY,
-        false -> {
-            let init_unset: u64 = total_unset_bits_step(reaches, 0u64, machines_len, 0u64);
-            propagate_fixed_point_step(edges, edges_len, reaches, machines_len, init_unset)
-        }
+    transition machine_count > 1u64 && edge_count > 0u64 {
+        true -> {
+            let passes: u64 = match edge_count < machine_count {
+                true -> edge_count,
+                false -> machine_count - 1u64
+            };
+            propagate_service_paths(@edges[0u64..edge_count], @mutable rows[0u64..machine_count], passes)
+        },
+        _ -> BS_OK
     }
 }

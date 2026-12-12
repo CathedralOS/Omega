@@ -1,0 +1,10 @@
+machine recurse(
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition count == 0 {
+        true -> true,
+        false -> !recurse(count - 1)
+    }
+}

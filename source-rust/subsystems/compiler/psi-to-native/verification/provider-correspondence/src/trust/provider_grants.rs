@@ -11,6 +11,12 @@ fn application_key(plan: &ProviderPlan) -> (&str, &str) {
     )
 }
 
+type BindingRequirementEntry<'a> = (
+    (&'a str, &'a str),
+    usize,
+    &'a terminal_psi::CheckedBoundaryCallable,
+);
+
 fn check_requirement(
     grant: &AuthoredRootGrant,
     declaration: &str,
@@ -18,15 +24,32 @@ fn check_requirement(
     module: &terminal_psi::TerminalModule,
     target: target::TargetProfile,
     selected: &[native_binding_admission::NativeBindingInput<'_>],
+    binding_index: Option<&[BindingRequirementEntry<'_>]>,
 ) -> Result<(), &'static str> {
-    let mut matches = selected.iter().filter_map(|input| {
-        let boundary = module.boundary_machine(input.boundary)?;
-        let checked = boundary.declaration.as_ref()?;
-        (module.identities.text(checked.source.semantic_declaration) == Some(declaration)
-            && module.identities.text(checked.source.callable) == Some(callable))
-        .then_some((input, checked))
-    });
-    let (Some((input, checked)), None) = (matches.next(), matches.next()) else {
+    let (first, second) = if let Some(index) = binding_index {
+        let key = (declaration, callable);
+        let start = index.partition_point(|&(k, _, _)| k < key);
+        let len = index[start..].partition_point(|&(k, _, _)| k == key);
+        let matched = &index[start..start + len];
+        (
+            matched
+                .first()
+                .map(|&(_, pos, checked)| (&selected[pos], checked)),
+            matched
+                .get(1)
+                .map(|&(_, pos, checked)| (&selected[pos], checked)),
+        )
+    } else {
+        let mut matches = selected.iter().filter_map(|input| {
+            let boundary = module.boundary_machine(input.boundary)?;
+            let checked = boundary.declaration.as_ref()?;
+            (module.identities.text(checked.source.semantic_declaration) == Some(declaration)
+                && module.identities.text(checked.source.callable) == Some(callable))
+            .then_some((input, checked))
+        });
+        (matches.next(), matches.next())
+    };
+    let (Some((input, checked)), None) = (first, second) else {
         return Err("no unique native binding for its exact declaration and callable");
     };
     let receipt = input.binding.receipt();
@@ -60,10 +83,11 @@ pub fn selected_provider_grants<'grant, 'native>(
     if authored_grants.is_empty() {
         return Ok(Vec::new());
     }
-    let bindings = if authored_grants
+    let boundary_requirement_count = authored_grants
         .iter()
-        .any(|grant| matches!(&grant.subject, RootGrantSubject::BoundaryRequirement { .. }))
-    {
+        .filter(|grant| matches!(&grant.subject, RootGrantSubject::BoundaryRequirement { .. }))
+        .count();
+    let bindings = if boundary_requirement_count > 0 {
         native_bindings().map_err(|reason| {
             Diagnostic::error(reason)
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)
@@ -71,6 +95,25 @@ pub fn selected_provider_grants<'grant, 'native>(
     } else {
         Vec::new()
     };
+    let binding_index = (boundary_requirement_count > 1 && bindings.len() > 8).then(|| {
+        let mut index = bindings
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, input)| {
+                let boundary = module.boundary_machine(input.boundary)?;
+                let checked = boundary.declaration.as_ref()?;
+                let declaration = module
+                    .identities
+                    .text(checked.source.semantic_declaration)?;
+                let callable = module.identities.text(checked.source.callable)?;
+                Some(((declaration, callable), pos, checked))
+            })
+            .collect::<Vec<_>>();
+        if index.len() > 1 {
+            index.sort_unstable_by_key(|&(key, pos, _)| (key, pos));
+        }
+        index
+    });
     let selected_rows = if authored_grants
         .iter()
         .any(|grant| matches!(&grant.subject, RootGrantSubject::Provider { .. }))
@@ -105,8 +148,16 @@ pub fn selected_provider_grants<'grant, 'native>(
                 declaration,
                 callable,
             } => {
-                check_requirement(authored, declaration, callable, module, target, &bindings)
-                    .map_err(refusal)?;
+                check_requirement(
+                    authored,
+                    declaration,
+                    callable,
+                    module,
+                    target,
+                    &bindings,
+                    binding_index.as_deref(),
+                )
+                .map_err(refusal)?;
                 continue;
             }
             RootGrantSubject::AcceptedMachine { .. } => {

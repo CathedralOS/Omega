@@ -213,3 +213,27 @@ public machine select_alias_definition_reference_mode(
             }
     }
 }
+
+// Mirrors `assign_packed_trait_slot_arguments`: skip binary searching the slot
+// range table when the argument list is empty.
+public machine lookup_trait_slot_range_for_arguments(
+    ranges: @[TraitSlotRangeRow],
+    trait_symbol: u32,
+    argument_count: u64
+) -> TraitSlotRangeResult {
+    match argument_count == 0u64 {
+        true -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 },
+        false -> lookup_trait_slot_range(ranges, trait_symbol)
+    }
+}
+
+// Mirrors `DeclarationTypeScopes::of`: skip allocating/inserting an owned scope
+// entry for a nested machine whose parent introduces no lexical type parameters.
+public machine should_record_nested_machine_type_scope(
+    parent_type_param_count: u64,
+    parent_conformance_bound_count: u64,
+    parent_inherited_scope_count: u64,
+    parent_attached_data_param_count: u64
+) -> bool {
+    parent_type_param_count > 0u64 || parent_conformance_bound_count > 0u64 || parent_inherited_scope_count > 0u64 || parent_attached_data_param_count > 0u64
+}

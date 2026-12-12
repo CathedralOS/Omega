@@ -140,3 +140,19 @@ public machine lookup_machine_by_realization_symbol(
         }
     }
 }
+
+// Mirrors adaptive O(log B) boundary indexing in `declare/providers.rs::provider_candidates`:
+// build a sorted boundary symbol table only when `supplied_count > 1 && boundary_count > 8`.
+public machine should_build_boundary_lookup_index(
+    supplied_count: u64,
+    boundary_count: u64
+) -> bool {
+    supplied_count > 1u64 && boundary_count > 8u64
+}
+
+// Mirrors the empty `static_providers` skip in `declare/providers.rs::provider_candidates`.
+public machine should_probe_static_providers(
+    static_provider_count: u64
+) -> bool {
+    static_provider_count > 0u64
+}

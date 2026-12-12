@@ -30,16 +30,23 @@ fn lookup_replacement_value<'a>(
         std::cmp::Ordering::Equal => return Some(first),
         std::cmp::Ordering::Greater => {}
     }
-    let last = values.last()?;
+    let last_index = values.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = &values[last_index];
     match path.cmp(last.path.as_slice()) {
         std::cmp::Ordering::Greater => return None,
         std::cmp::Ordering::Equal => return Some(last),
         std::cmp::Ordering::Less => {}
     }
-    values
+    if last_index <= 1 {
+        return None;
+    }
+    values[1..last_index]
         .binary_search_by(|value| value.path.as_slice().cmp(path))
         .ok()
-        .map(|position| &values[position])
+        .map(|offset| &values[offset + 1])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

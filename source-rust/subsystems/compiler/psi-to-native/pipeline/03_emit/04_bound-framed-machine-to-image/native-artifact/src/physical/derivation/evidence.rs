@@ -196,6 +196,7 @@ fn derive_object_physical_evidence(
         }
     };
     let mut settlements = Vec::with_capacity(object.boundary_settlements().len());
+    let mut settlements_strictly_increasing = true;
     for installed in object.boundary_settlements() {
         let key = (
             installed.machine,
@@ -203,32 +204,43 @@ fn derive_object_physical_evidence(
             installed.settlement.boundary,
             installed.settlement.operation_ordinal,
         );
+        if let Some(&(prev_key, _)) = settlements.last()
+            && key <= prev_key
+        {
+            settlements_strictly_increasing = false;
+        }
         settlements.push((key, installed));
     }
-    settlements.sort_unstable_by_key(|(key, _)| *key);
-    if settlements.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("native physical evidence found duplicate boundary settlements");
-    }
-
-    let mut occurrence_keys: Vec<_> = projection
-        .boundary_occurrences()
-        .iter()
-        .map(|occurrence| {
-            (
-                occurrence.machine(),
-                occurrence.invocation_site(),
-                occurrence.boundary(),
-                occurrence.operation_ordinal(),
-            )
-        })
-        .collect();
-    occurrence_keys.sort_unstable();
-    occurrence_keys.dedup();
-    if settlements
-        .iter()
-        .any(|(key, _)| occurrence_keys.binary_search(key).is_err())
-    {
-        return Err("native physical evidence found a stale boundary settlement");
+    if !settlements.is_empty() {
+        if !settlements_strictly_increasing {
+            if !settlements.is_sorted_by_key(|(key, _)| *key) {
+                settlements.sort_unstable_by_key(|(key, _)| *key);
+            }
+            if settlements.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err("native physical evidence found duplicate boundary settlements");
+            }
+        }
+        let mut occurrence_keys: Vec<_> = projection
+            .boundary_occurrences()
+            .iter()
+            .map(|occurrence| {
+                (
+                    occurrence.machine(),
+                    occurrence.invocation_site(),
+                    occurrence.boundary(),
+                    occurrence.operation_ordinal(),
+                )
+            })
+            .collect();
+        if !occurrence_keys.is_sorted() {
+            occurrence_keys.sort_unstable();
+        }
+        if settlements
+            .iter()
+            .any(|(key, _)| occurrence_keys.binary_search(key).is_err())
+        {
+            return Err("native physical evidence found a stale boundary settlement");
+        }
     }
 
     let fragment_publication = match scope {
@@ -238,6 +250,7 @@ fn derive_object_physical_evidence(
         _ => None,
     };
     let mut foreign_calls: Vec<(_, _)> = Vec::with_capacity(object.foreign_calls().len());
+    let mut foreign_calls_strictly_increasing = true;
     for foreign in object.foreign_calls() {
         let invocation_site = match foreign.owner {
             CallSiteOwner::Operation(operation) => InvocationSite::Operation(operation),
@@ -260,57 +273,83 @@ fn derive_object_physical_evidence(
             }
         };
         let key = (foreign.machine, invocation_site);
+        if let Some(&(prev_key, _)) = foreign_calls.last()
+            && key <= prev_key
+        {
+            foreign_calls_strictly_increasing = false;
+        }
         foreign_calls.push((key, foreign));
     }
-    foreign_calls.sort_unstable_by_key(|(key, _)| *key);
-    if foreign_calls.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err("native physical evidence found duplicate normalized foreign calls");
-    }
-    let mut foreign_occurrence_keys: Vec<_> = projection
-        .boundary_occurrences()
-        .iter()
-        .map(|occurrence| (occurrence.machine(), occurrence.invocation_site()))
-        .collect();
-    foreign_occurrence_keys.sort_unstable();
-    foreign_occurrence_keys.dedup();
-    if foreign_calls
-        .iter()
-        .any(|(key, _)| foreign_occurrence_keys.binary_search(key).is_err())
-    {
-        return Err("native physical evidence found a stale normalized foreign call");
+    if !foreign_calls.is_empty() {
+        if !foreign_calls_strictly_increasing {
+            if !foreign_calls.is_sorted_by_key(|(key, _)| *key) {
+                foreign_calls.sort_unstable_by_key(|(key, _)| *key);
+            }
+            if foreign_calls.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err("native physical evidence found duplicate normalized foreign calls");
+            }
+        }
+        let mut foreign_occurrence_keys: Vec<_> = projection
+            .boundary_occurrences()
+            .iter()
+            .map(|occurrence| (occurrence.machine(), occurrence.invocation_site()))
+            .collect();
+        if !foreign_occurrence_keys.is_sorted() {
+            foreign_occurrence_keys.sort_unstable();
+        }
+        if foreign_calls
+            .iter()
+            .any(|(key, _)| foreign_occurrence_keys.binary_search(key).is_err())
+        {
+            return Err("native physical evidence found a stale normalized foreign call");
+        }
     }
 
-    let mut boundary_identities: Vec<_> = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .map(|boundary| {
-            (
+    let boundary_identities: Vec<_> = if projection.boundary_occurrences().is_empty() {
+        Vec::new()
+    } else {
+        let mut identities = Vec::with_capacity(module.interfaces.boundary_machines.len());
+        let mut strictly_increasing = true;
+        for boundary in &module.interfaces.boundary_machines {
+            let entry = (
                 boundary.id,
                 module
                     .identities
                     .text(boundary.identity)
                     .unwrap_or_default(),
-            )
-        })
-        .collect();
-    boundary_identities.sort_by_key(|(id, _)| *id);
-    let mut write = 0;
-    for read in 0..boundary_identities.len() {
-        if write > 0 && boundary_identities[write - 1].0 == boundary_identities[read].0 {
-            boundary_identities[write - 1] = boundary_identities[read];
-        } else {
-            boundary_identities[write] = boundary_identities[read];
-            write += 1;
+            );
+            if let Some(&(prev_id, _)) = identities.last()
+                && entry.0 <= prev_id
+            {
+                strictly_increasing = false;
+            }
+            identities.push(entry);
         }
-    }
-    boundary_identities.truncate(write);
+        if !strictly_increasing {
+            if !identities.is_sorted_by_key(|(id, _)| *id) {
+                identities.sort_by_key(|(id, _)| *id);
+            }
+            let mut write = 0;
+            for read in 0..identities.len() {
+                if write > 0 && identities[write - 1].0 == identities[read].0 {
+                    identities[write - 1] = identities[read];
+                } else {
+                    identities[write] = identities[read];
+                    write += 1;
+                }
+            }
+            identities.truncate(write);
+        }
+        identities
+    };
     let placement = PhysicalChildPlacement {
         projection: projection.identity(),
         image_text_offset,
         seal_digests,
     };
-    let mut children = Vec::new();
+    let mut children = Vec::with_capacity(
+        projection.boundary_occurrences().len() + projection.operator_occurrences().len(),
+    );
     let mut consumed_port_effects = vec![false; object.port_effects().len()];
     for occurrence in projection.boundary_occurrences() {
         let key = (
@@ -477,24 +516,87 @@ fn derive_object_physical_evidence(
             },
         ));
     }
-    for occurrence in projection.operator_occurrences() {
-        let Some(reference) = sole_match(
-            boundary_application_coverage
-                .references()
-                .iter()
-                .filter(|reference| reference.terminal_operation() == occurrence.operation()),
-        ) else {
-            return Err("D29 physical occurrence does not rejoin one coverage reference");
-        };
-        let Some(realization) = sole_match(
-            boundary_application_coverage
-                .realizations()
-                .rows()
-                .iter()
-                .filter(|realization| realization.terminal_operation() == occurrence.operation()),
-        ) else {
-            return Err("D29 physical occurrence does not rejoin one realization companion");
-        };
+    let operator_occurrences = projection.operator_occurrences();
+    let coverage_references = boundary_application_coverage.references();
+    let coverage_realizations = boundary_application_coverage.realizations().rows();
+    let index_operators = operator_occurrences.len() > 1;
+    let refs_sorted = index_operators
+        && coverage_references.is_sorted_by_key(|reference| reference.terminal_operation());
+    let refs_order: Vec<usize> = if index_operators && !refs_sorted {
+        let mut order: Vec<usize> = (0..coverage_references.len()).collect();
+        order.sort_unstable_by_key(|&idx| coverage_references[idx].terminal_operation());
+        order
+    } else {
+        Vec::new()
+    };
+    let reals_sorted = index_operators
+        && coverage_realizations.is_sorted_by_key(|realization| realization.terminal_operation());
+    let reals_order: Vec<usize> = if index_operators && !reals_sorted {
+        let mut order: Vec<usize> = (0..coverage_realizations.len()).collect();
+        order.sort_unstable_by_key(|&idx| coverage_realizations[idx].terminal_operation());
+        order
+    } else {
+        Vec::new()
+    };
+    for occurrence in operator_occurrences {
+        let operation = occurrence.operation();
+        let reference = if refs_sorted {
+            let pos = coverage_references
+                .partition_point(|candidate| candidate.terminal_operation() < operation);
+            coverage_references.get(pos).filter(|candidate| {
+                candidate.terminal_operation() == operation
+                    && coverage_references
+                        .get(pos + 1)
+                        .is_none_or(|next| next.terminal_operation() != operation)
+            })
+        } else if !refs_order.is_empty() {
+            let pos = refs_order
+                .partition_point(|&idx| coverage_references[idx].terminal_operation() < operation);
+            refs_order.get(pos).and_then(|&idx| {
+                let candidate = &coverage_references[idx];
+                (candidate.terminal_operation() == operation
+                    && refs_order.get(pos + 1).is_none_or(|&next_idx| {
+                        coverage_references[next_idx].terminal_operation() != operation
+                    }))
+                .then_some(candidate)
+            })
+        } else {
+            sole_match(
+                coverage_references
+                    .iter()
+                    .filter(|candidate| candidate.terminal_operation() == operation),
+            )
+        }
+        .ok_or("D29 physical occurrence does not rejoin one coverage reference")?;
+        let realization = if reals_sorted {
+            let pos = coverage_realizations
+                .partition_point(|candidate| candidate.terminal_operation() < operation);
+            coverage_realizations.get(pos).filter(|candidate| {
+                candidate.terminal_operation() == operation
+                    && coverage_realizations
+                        .get(pos + 1)
+                        .is_none_or(|next| next.terminal_operation() != operation)
+            })
+        } else if !reals_order.is_empty() {
+            let pos = reals_order.partition_point(|&idx| {
+                coverage_realizations[idx].terminal_operation() < operation
+            });
+            reals_order.get(pos).and_then(|&idx| {
+                let candidate = &coverage_realizations[idx];
+                (candidate.terminal_operation() == operation
+                    && reals_order.get(pos + 1).is_none_or(|&next_idx| {
+                        coverage_realizations[next_idx].terminal_operation() != operation
+                    }))
+                .then_some(candidate)
+            })
+        } else {
+            sole_match(
+                coverage_realizations
+                    .iter()
+                    .filter(|candidate| candidate.terminal_operation() == operation),
+            )
+        }
+        .ok_or("D29 physical occurrence does not rejoin one realization companion")?;
         let Some(span) = derive_operator_physical_span(
             occurrence,
             realization.realization(),

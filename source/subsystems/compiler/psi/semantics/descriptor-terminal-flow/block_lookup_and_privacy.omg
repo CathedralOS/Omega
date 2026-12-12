@@ -54,16 +54,17 @@ public machine derive_row_purpose(
 
 machine check_dense_block_ids_loop(
     block_ids: @[u64],
+    base_block_id: u64,
     block_index: u64
 ) -> bool
     requires block_index <= block_ids.length
     terminates by block_ids.length - block_index
 {
-    match block_index == block_ids.length {
-        true -> true,
-        false ->
-            match block_ids[block_index] == block_index + 1u64 {
-                true -> check_dense_block_ids_loop(block_ids, block_index + 1u64),
+    match block_index < block_ids.length {
+        false -> true,
+        true ->
+            match block_ids[block_index] >= base_block_id && block_ids[block_index] - base_block_id == block_index {
+                true -> check_dense_block_ids_loop(block_ids, base_block_id, block_index + 1u64),
                 false -> false
             }
     }
@@ -75,7 +76,7 @@ public machine classify_block_lookup_mode(
     match block_ids.length <= 8u64 {
         true -> LOOKUP_MODE_LINEAR,
         false ->
-            match check_dense_block_ids_loop(block_ids, 0u64) {
+            match check_dense_block_ids_loop(block_ids, block_ids[0u64], 0u64) {
                 true -> LOOKUP_MODE_DENSE,
                 false -> LOOKUP_MODE_SORTED
             }
@@ -155,27 +156,41 @@ public machine lookup_unique_block(
         false ->
             match lookup_mode == LOOKUP_MODE_DENSE {
                 true ->
-                    match target_block_id > 0u64 && target_block_id - 1u64 < block_ids.length {
-                        true -> BlockLookupResult { found: true, slot_index: target_block_id - 1u64 },
-                        false -> BlockLookupResult { found: false, slot_index: 0u64 }
-                    },
-                false -> {
-                    let found_position: u64 = sorted_binary_search_loop(sorted_pairs, target_block_id, 0u64, sorted_pairs.length);
-                    match found_position < sorted_pairs.length {
-                        false -> BlockLookupResult { found: false, slot_index: 0u64 },
-                        true -> {
-                            let duplicate_left: bool = found_position > 0u64 && sorted_pairs[found_position - 1u64].block_id == target_block_id;
-                            let duplicate_right: bool = found_position + 1u64 < sorted_pairs.length && sorted_pairs[found_position + 1u64].block_id == target_block_id;
-                            match duplicate_left || duplicate_right {
-                                true -> BlockLookupResult { found: false, slot_index: 0u64 },
-                                false -> BlockLookupResult {
-                                        found: true,
-                                        slot_index: sorted_pairs[found_position].slot_index
-                                    }
+                    match block_ids.length == 0u64 {
+                        true -> BlockLookupResult { found: false, slot_index: 0u64 },
+                        false -> {
+                            let base_block_id: u64 = block_ids[0u64];
+                            match target_block_id >= base_block_id && target_block_id - base_block_id < block_ids.length {
+                                true -> BlockLookupResult { found: true, slot_index: target_block_id - base_block_id },
+                                false -> BlockLookupResult { found: false, slot_index: 0u64 }
                             }
                         }
+                    },
+                false ->
+                    match sorted_pairs.length == 0u64 {
+                        true -> BlockLookupResult { found: false, slot_index: 0u64 },
+                        false ->
+                            match target_block_id < sorted_pairs[0u64].block_id || target_block_id > sorted_pairs[sorted_pairs.length - 1u64].block_id {
+                                true -> BlockLookupResult { found: false, slot_index: 0u64 },
+                                false -> {
+                                    let found_position: u64 = sorted_binary_search_loop(sorted_pairs, target_block_id, 0u64, sorted_pairs.length);
+                                    match found_position < sorted_pairs.length {
+                                        false -> BlockLookupResult { found: false, slot_index: 0u64 },
+                                        true -> {
+                                            let duplicate_left: bool = found_position > 0u64 && sorted_pairs[found_position - 1u64].block_id == target_block_id;
+                                            let duplicate_right: bool = found_position + 1u64 < sorted_pairs.length && sorted_pairs[found_position + 1u64].block_id == target_block_id;
+                                            match duplicate_left || duplicate_right {
+                                                true -> BlockLookupResult { found: false, slot_index: 0u64 },
+                                                false -> BlockLookupResult {
+                                                        found: true,
+                                                        slot_index: sorted_pairs[found_position].slot_index
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                     }
-                }
             }
     }
 }
@@ -265,6 +280,68 @@ public machine has_no_native_write_reach(
                 published_service_ceiling.length
             );
             !reaches_upgrade && !reaches_raw_write
+        }
+    }
+}
+
+machine advance_output_cursor(
+    sorted_outputs: @[u64],
+    output_cursor: u64,
+    target_slot: u64
+) -> u64
+    requires output_cursor <= sorted_outputs.length
+    ensures result >= output_cursor && result <= sorted_outputs.length
+    terminates by sorted_outputs.length - output_cursor
+{
+    match output_cursor < sorted_outputs.length {
+        false -> output_cursor,
+        true ->
+            match sorted_outputs[output_cursor] < target_slot {
+                true -> advance_output_cursor(sorted_outputs, output_cursor + 1u64, target_slot),
+                false -> output_cursor
+            }
+    }
+}
+
+// Mirrors `provider_outputs_cover_writable_slots_indexed`: O(N + M) sorted two-pointer check
+// verifying every required slot appears exactly once in `sorted_outputs`.
+public machine sorted_outputs_cover_unique_slots_u64(
+    sorted_slots: @[u64],
+    sorted_outputs: @[u64]
+) -> bool {
+    cover_unique_slots_loop(sorted_slots, 0u64, sorted_outputs, 0u64)
+}
+
+machine cover_unique_slots_loop(
+    sorted_slots: @[u64],
+    slot_cursor: u64,
+    sorted_outputs: @[u64],
+    output_cursor: u64
+) -> bool
+    requires slot_cursor <= sorted_slots.length
+    requires output_cursor <= sorted_outputs.length
+    terminates by sorted_slots.length - slot_cursor
+{
+    match slot_cursor < sorted_slots.length {
+        false -> true,
+        true -> {
+            let required_slot: u64 = sorted_slots[slot_cursor];
+            let matched_cursor: u64 = advance_output_cursor(sorted_outputs, output_cursor, required_slot);
+            match matched_cursor < sorted_outputs.length {
+                false -> false,
+                true ->
+                    match sorted_outputs[matched_cursor] == required_slot {
+                        false -> false,
+                        true -> {
+                            let next_cursor: u64 = matched_cursor + 1u64;
+                            let duplicated: bool = next_cursor < sorted_outputs.length && sorted_outputs[next_cursor] == required_slot;
+                            match duplicated {
+                                true -> false,
+                                false -> cover_unique_slots_loop(sorted_slots, slot_cursor + 1u64, sorted_outputs, next_cursor)
+                            }
+                        }
+                    }
+            }
         }
     }
 }

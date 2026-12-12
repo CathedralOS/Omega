@@ -170,6 +170,7 @@ pub(crate) fn emit_pe(
                 exports,
                 directory_rva,
             )?;
+            data_export_patches.reserve(patches.len());
             for (local_offset, sym_offset) in patches {
                 data_export_patches.push((aligned + local_offset, sym_offset));
             }

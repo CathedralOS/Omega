@@ -142,21 +142,43 @@ machine test_domain_sha256_envelope_and_retention(
     require_true(|bs|::verify_envelope(@mutable bufs.hasher, @bufs.key, @bufs.envelope[..], 90u64) == |bs|::ERR_INVALID_HEADER);
     require_true(|bs|::verify_envelope(@mutable bufs.hasher, @bufs.key, @bufs.envelope[..], 12u64) == |bs|::ERR_INVALID_HEADER);
 
-    // Flat sorted retention upsert maintains sorted order, updates in place, and serves binary-search loads.
+    // Flat sorted retention upsert maintains sorted order, updates in place, and serves fast-path loads.
+    let miss_empty: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, 0u64, 100u64);
+    require_true(!miss_empty.found);
     let l1: u64 = |bs|::retain_in_memory(@mutable bufs.retained, 0u64, 200u64, 2u64);
     require_true(l1 == 1u64);
+    let hit_single: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l1, 200u64);
+    require_true(hit_single.found && hit_single.revision == 2u64);
+    let miss_single_lo: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l1, 50u64);
+    require_true(!miss_single_lo.found);
+    let miss_single_hi: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l1, 250u64);
+    require_true(!miss_single_hi.found);
     let l2: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l1, 100u64, 1u64);
     require_true(l2 == 2u64);
+    let miss_two_mid: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l2, 150u64);
+    require_true(!miss_two_mid.found);
     let l3: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l2, 150u64, 5u64);
     require_true(l3 == 3u64);
-    let l4: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l3, 100u64, 9u64);
-    require_true(l4 == 3u64 && bufs.retained[0].key_tag == 100u64 && bufs.retained[0].revision == 9u64 && bufs.retained[1].key_tag == 150u64 && bufs.retained[1].revision == 5u64
-        && bufs.retained[2].key_tag == 200u64 && bufs.retained[2].revision == 2u64);
-    let hit_mid: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l4, 150u64);
-    require_true(hit_mid.found && hit_mid.revision == 5u64);
-    let miss_hi: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l4, 250u64);
+    let l3b: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l3, 300u64, 7u64);
+    require_true(l3b == 4u64);
+    let l3c: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l3b, 250u64, 8u64);
+    require_true(l3c == 5u64);
+    let l4: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l3c, 100u64, 9u64);
+    let l5: u64 = |bs|::retain_in_memory(@mutable bufs.retained, l4, 300u64, 11u64);
+    require_true(l5 == 5u64 && bufs.retained[0].key_tag == 100u64 && bufs.retained[0].revision == 9u64 && bufs.retained[1].key_tag == 150u64 && bufs.retained[1].revision == 5u64
+        && bufs.retained[2].key_tag == 200u64 && bufs.retained[2].revision == 2u64 && bufs.retained[3].key_tag == 250u64 && bufs.retained[3].revision == 8u64
+        && bufs.retained[4].key_tag == 300u64 && bufs.retained[4].revision == 11u64);
+    let hit_head: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 100u64);
+    require_true(hit_head.found && hit_head.revision == 9u64);
+    let hit_mid: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 250u64);
+    require_true(hit_mid.found && hit_mid.revision == 8u64);
+    let hit_tail: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 300u64);
+    require_true(hit_tail.found && hit_tail.revision == 11u64);
+    let miss_lo: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 50u64);
+    require_true(!miss_lo.found);
+    let miss_hi: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 350u64);
     require_true(!miss_hi.found);
-    let miss_gap: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l4, 125u64);
+    let miss_gap: |bs|::RetainedLookup = |bs|::load_retained_revision(@bufs.retained, l5, 125u64);
     require_true(!miss_gap.found);
 }
 

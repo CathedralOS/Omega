@@ -644,6 +644,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::ExactAddI64Immediate
         }
         SelectedInstructionKind::ExactSubtractI64 { .. } => MachineSemanticKind::ExactSubtractI64,
+        SelectedInstructionKind::ExactMultiplyI64Immediate { .. } => MachineSemanticKind::ExactMultiplyI64Immediate,
+        SelectedInstructionKind::WrappingMultiplyI64Immediate { .. } => MachineSemanticKind::WrappingMultiplyI64Immediate,
         SelectedInstructionKind::ExactSubtractI64Immediate { .. } => {
             MachineSemanticKind::ExactSubtractI64Immediate
         }

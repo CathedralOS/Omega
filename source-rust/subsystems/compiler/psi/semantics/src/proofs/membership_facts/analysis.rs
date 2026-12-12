@@ -399,8 +399,8 @@ pub(super) fn returned_binding(
                 Some(query) => query,
                 None => inhabitation.insert(
                     crate::inhabitation::Inhabitation::prepare(
-                        &crate::inhabitation::TerminalContracts::new(
-                            module.types.structural_types.iter(),
+                        &crate::inhabitation::TerminalContracts::from_slice(
+                            &module.types.structural_types,
                         ),
                     )
                     .map_err(|_| {
@@ -595,8 +595,10 @@ pub(super) fn analyze_observations(
             .iter()
             .map(|machine| machine.id)
             .collect::<Vec<_>>();
-        declared.sort_unstable();
-        declared.dedup();
+        if !declared.is_sorted_by(|left, right| left < right) {
+            declared.sort_unstable();
+            declared.dedup();
+        }
         if bodies.iter().any(|id| declared.binary_search(id).is_err()) {
             return Err(unavailable(
                 None,
@@ -613,6 +615,10 @@ pub(super) fn analyze_observations(
     // their own observation sites.
     let catalog = &module.types.scalar_qualifications;
     let mut bodies = bodies.to_vec();
+    if !bodies.is_sorted_by(|left, right| left < right) {
+        bodies.sort_unstable();
+        bodies.dedup();
+    }
     if tests.is_empty() {
         let mut observed = catalog
             .returns
@@ -642,8 +648,10 @@ pub(super) fn analyze_observations(
             .filter(|domain| domain.required_memberships.is_none())
             .map(|domain| domain.id)
             .collect::<Vec<_>>();
-        opaque_domains.sort_unstable();
-        opaque_domains.dedup();
+        if !opaque_domains.is_sorted_by(|left, right| left < right) {
+            opaque_domains.sort_unstable();
+            opaque_domains.dedup();
+        }
         if !opaque_domains.is_empty() {
             let mut opaque_sets = catalog
                 .sets
@@ -655,8 +663,10 @@ pub(super) fn analyze_observations(
                 })
                 .map(|set| set.id)
                 .collect::<Vec<_>>();
-            opaque_sets.sort_unstable();
-            opaque_sets.dedup();
+            if !opaque_sets.is_sorted_by(|left, right| left < right) {
+                opaque_sets.sort_unstable();
+                opaque_sets.dedup();
+            }
             observed.extend(module.machines.iter().filter_map(|machine| {
                 machine
                     .block_parameters()
@@ -695,9 +705,25 @@ pub(super) fn analyze_observations(
                 }
             }
         }
-        observed.sort_unstable();
-        observed.dedup();
-        bodies.retain(|machine| observed.binary_search(machine).is_ok());
+        if !observed.is_sorted_by(|left, right| left < right) {
+            observed.sort_unstable();
+            observed.dedup();
+        }
+        // Both `bodies` and `observed` are strictly ascending: intersect in
+        // place with a single linear two-pointer compaction pass.
+        let mut observed_cursor = 0usize;
+        let mut write_cursor = 0usize;
+        for read_cursor in 0..bodies.len() {
+            let body_id = bodies[read_cursor];
+            while observed_cursor < observed.len() && observed[observed_cursor] < body_id {
+                observed_cursor += 1;
+            }
+            if observed_cursor < observed.len() && observed[observed_cursor] == body_id {
+                bodies[write_cursor] = body_id;
+                write_cursor += 1;
+            }
+        }
+        bodies.truncate(write_cursor);
     }
     if bodies.is_empty() {
         return Ok(result);
@@ -713,24 +739,26 @@ pub(super) fn analyze_observations(
             )
         })?;
     let mut graphs_by_id = graphs.iter().collect::<Vec<_>>();
-    graphs_by_id.sort_unstable_by_key(|graph| graph.id);
+    if !graphs_by_id.is_sorted_by_key(|graph| graph.id) {
+        graphs_by_id.sort_unstable_by_key(|graph| graph.id);
+    }
     if graphs_by_id.windows(2).any(|pair| pair[0].id == pair[1].id) {
         return Err(unavailable(
             None,
             "runtime membership has duplicate machine storage graphs",
         ));
     }
-    bodies.sort_unstable();
-    bodies.dedup();
-    if bodies.iter().any(|id| {
-        graphs_by_id
-            .binary_search_by_key(id, |graph| graph.id)
-            .is_err()
-    }) {
-        return Err(unavailable(
-            None,
-            "membership checking names an absent body",
-        ));
+    let mut graph_cursor = 0usize;
+    for &body_id in &bodies {
+        while graph_cursor < graphs_by_id.len() && graphs_by_id[graph_cursor].id < body_id {
+            graph_cursor += 1;
+        }
+        if graph_cursor == graphs_by_id.len() || graphs_by_id[graph_cursor].id != body_id {
+            return Err(unavailable(
+                None,
+                "membership checking names an absent body",
+            ));
+        }
     }
     let mut storage = DescriptorAnalysis::with_reference_slots_indexed(
         &module.types.structural_types,
@@ -742,7 +770,9 @@ pub(super) fn analyze_observations(
         .structural_qualification_changes
         .iter()
         .collect();
-    changes_by_machine.sort_by_key(|change| change.machine);
+    if !changes_by_machine.is_sorted_by_key(|change| change.machine) {
+        changes_by_machine.sort_by_key(|change| change.machine);
+    }
     let mut inhabitation = None;
     for machine in &module.machines {
         if bodies.binary_search(&machine.id).is_err() {
@@ -881,24 +911,33 @@ pub(super) fn analyze_observations(
                 returns.insert(cut, binding);
             }
         }
-        entries.sort_unstable();
+        if !entries.is_sorted() {
+            entries.sort_unstable();
+        }
         let joins: Vec<_> = entries
             .chunk_by(|a, b| a == b)
             .filter(|incoming| incoming.len() > 1)
             .map(|incoming| (incoming[0], 0))
             .collect();
-        declarations.sort_by_key(|(root, _)| *root);
+        if !declarations.is_sorted_by_key(|(root, _)| *root) {
+            declarations.sort_by_key(|(root, _)| *root);
+        }
         let first_promise = promises.partition_point(|(id, _)| *id < machine.id);
         let end_promise = promises.partition_point(|(id, _)| *id <= machine.id);
         let machine_promises = &promises[first_promise..end_promise];
-        machine_facts.edges.sort_by_key(|(edge, _)| *edge);
-        machine_facts.edges.dedup_by(|later, earlier| {
-            if later.0 != earlier.0 {
-                return false;
-            }
-            *earlier = *later;
-            true
-        });
+        if !machine_facts
+            .edges
+            .is_sorted_by(|left, right| left.0 < right.0)
+        {
+            machine_facts.edges.sort_by_key(|(edge, _)| *edge);
+            machine_facts.edges.dedup_by(|later, earlier| {
+                if later.0 != earlier.0 {
+                    return false;
+                }
+                *earlier = *later;
+                true
+            });
+        }
         let mut entry = Facts::default();
         introduce(
             module,
@@ -939,8 +978,10 @@ pub(super) fn analyze_observations(
             }
             edge_facts.push((test.position, None));
         }
-        edge_facts.sort_unstable_by_key(|(position, _)| *position);
-        edge_facts.dedup_by_key(|(position, _)| *position);
+        if !edge_facts.is_sorted_by(|left, right| left.0 < right.0) {
+            edge_facts.sort_unstable_by_key(|(position, _)| *position);
+            edge_facts.dedup_by_key(|(position, _)| *position);
+        }
         let mut completed: PositionMap<bool> = PositionMap::new();
         let mut unsatisfied_calls: PositionMap<Option<CallSite>> = PositionMap::new();
         let terminates =
@@ -1268,14 +1309,19 @@ pub(super) fn analyze_observations(
                 });
             }
         }
-        machine_facts.cast_sources.sort_by_key(|source| source.key);
-        machine_facts.cast_sources.dedup_by(|later, earlier| {
-            if later.key != earlier.key {
-                return false;
-            }
-            std::mem::swap(earlier, later);
-            true
-        });
+        if !machine_facts
+            .cast_sources
+            .is_sorted_by(|left, right| left.key < right.key)
+        {
+            machine_facts.cast_sources.sort_by_key(|source| source.key);
+            machine_facts.cast_sources.dedup_by(|later, earlier| {
+                if later.key != earlier.key {
+                    return false;
+                }
+                std::mem::swap(earlier, later);
+                true
+            });
+        }
         for (test, answer) in tests.iter().zip(answers.iter_mut()) {
             let query = match &test.subject {
                 TestedMembership::Scalar { value, domain } => Fact {
@@ -1305,7 +1351,9 @@ pub(super) fn analyze_observations(
         result.machines.push(machine_facts);
         storage.release_storage_snapshots();
     }
-    result.machines.sort_unstable_by_key(|facts| facts.machine);
+    if !result.machines.is_sorted_by_key(|facts| facts.machine) {
+        result.machines.sort_unstable_by_key(|facts| facts.machine);
+    }
     Ok(result)
 }
 

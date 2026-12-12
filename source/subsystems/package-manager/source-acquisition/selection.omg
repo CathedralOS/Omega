@@ -322,6 +322,61 @@ machine shift_entries_right(
     }
 }
 
+machine lookup_capture_entry(
+    pool: @[u8],
+    entries: @[CaptureEntry],
+    target: PathSpan
+) -> PathSearchResult
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+{
+    match entries.length == 0u64 {
+        true -> PathSearchResult { found: false, index: 0u64 },
+        false -> {
+            let last_index: u64 = entries.length - 1u64;
+            let last_entry: PathSpan = entries[last_index].path;
+            match last_entry.start <= pool.length && last_entry.len <= pool.length - last_entry.start {
+                false -> search_capture_entries(pool, entries, target, 0u64, entries.length),
+                true -> {
+                    let last_ord: i8 = compare_path_spans_at(pool, last_entry, target, 0u64);
+                    match last_ord == 0i8 {
+                        true -> PathSearchResult { found: true, index: last_index },
+                        false ->
+                            match last_ord < 0i8 {
+                                true -> PathSearchResult { found: false, index: entries.length },
+                                false ->
+                                    match last_index == 0u64 {
+                                        true -> PathSearchResult { found: false, index: 0u64 },
+                                        false -> {
+                                            let first_entry: PathSpan = entries[0u64].path;
+                                            match first_entry.start <= pool.length && first_entry.len <= pool.length - first_entry.start {
+                                                false -> search_capture_entries(pool, entries, target, 0u64, last_index),
+                                                true -> {
+                                                    let first_ord: i8 = compare_path_spans_at(pool, first_entry, target, 0u64);
+                                                    match first_ord == 0i8 {
+                                                        true -> PathSearchResult { found: true, index: 0u64 },
+                                                        false ->
+                                                            match first_ord > 0i8 {
+                                                                true -> PathSearchResult { found: false, index: 0u64 },
+                                                                false ->
+                                                                    match last_index <= 1u64 {
+                                                                        true -> PathSearchResult { found: false, index: 1u64 },
+                                                                        false -> search_capture_entries(pool, entries, target, 1u64, last_index - 1u64)
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine register_capture_entry(
     pool: @[u8],
     entries: @mutable [CaptureEntry],
@@ -336,7 +391,7 @@ public machine register_capture_entry(
     match !source_snapshot_path_is_canonical(@pool[path.start..path.start + path.len], false) {
         true -> RequestInsertResult { status: REQ_ERR_NONCANONICAL, new_len: len },
         false -> {
-            let search: PathSearchResult = search_capture_entries(pool, @entries[0u64..len], path, 0u64, len);
+            let search: PathSearchResult = lookup_capture_entry(pool, @entries[0u64..len], path);
             match search.found {
                 true -> RequestInsertResult { status: REQ_ERR_DUPLICATE, new_len: len },
                 false ->

@@ -1,0 +1,531 @@
+// Durable build observation records and canonical 32-byte `BuildObservationIdentity`.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/{observations.rs,observation_identity.rs}` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
+
+public const BUILD_OBSERVATION_SCHEMA_VERSION: u32 = 86u32;
+
+// `declaration_role_tag` (`observation_identity.rs`).
+public const DECL_ROLE_NONE: u8 = 0u8;
+public const DECL_ROLE_PACKAGE: u8 = 1u8;
+public const DECL_ROLE_APPLICATION: u8 = 2u8;
+public const DECL_ROLE_WORKSPACE: u8 = 3u8;
+public const DECL_ROLE_SHARED_LIBRARY: u8 = 4u8;
+
+// `filesystem_provider_tag` (`observation_identity.rs`).
+public const FS_PROVIDER_VIRTUAL: u8 = 0u8;
+public const FS_PROVIDER_REAL_UNSCOPED: u8 = 1u8;
+public const FS_PROVIDER_REAL_SCOPED: u8 = 2u8;
+public const FS_PROVIDER_CAPTURED: u8 = 3u8;
+
+// `grant_access_tag` (`observation_identity.rs`).
+public const FS_GRANT_ACCESS_READ: u8 = 0u8;
+public const FS_GRANT_ACCESS_WRITE: u8 = 1u8;
+
+// `filesystem_root_tag` (`observation_identity.rs`).
+public const FS_ROOT_SOURCE: u8 = 0u8;
+public const FS_ROOT_OUTPUT: u8 = 1u8;
+public const FS_ROOT_MAPPED_DIRECTORIES: u8 = 2u8;
+
+// `logical_handle_kind_tag` (`observation_identity.rs`).
+public const FS_HANDLE_KIND_DESCRIPTOR: u8 = 0u8;
+public const FS_HANDLE_KIND_NATIVE: u8 = 1u8;
+public const FS_HANDLE_KIND_FIND: u8 = 2u8;
+
+// `BuildFilesystemLogicalHandleInputResolution` tags (`observation_identity.rs`).
+public const FS_HANDLE_RES_RESOLVED: u8 = 0u8;
+public const FS_HANDLE_RES_NULL: u8 = 1u8;
+public const FS_HANDLE_RES_UNKNOWN: u8 = 2u8;
+
+// `BuildFilesystemLogicalHandleOutputSource` tags (`observation_identity.rs`).
+public const FS_HANDLE_SRC_CREATED: u8 = 0u8;
+public const FS_HANDLE_SRC_DUPLICATED: u8 = 1u8;
+public const FS_HANDLE_SRC_BORROWED: u8 = 2u8;
+
+// `BuildFilesystemOperationResult` tags (`observation_identity.rs`).
+public const FS_OP_RESULT_SCALAR: u8 = 0u8;
+public const FS_OP_RESULT_LOGICAL_HANDLE: u8 = 1u8;
+
+// `grant_refusal_reason_tag` (`observation_identity.rs`).
+public const FS_REFUSAL_UNRESOLVABLE: u8 = 0u8;
+public const FS_REFUSAL_OUTSIDE_GRANTED_ROOTS: u8 = 1u8;
+public const FS_REFUSAL_UNREPRESENTABLE_ROOTED: u8 = 2u8;
+public const FS_REFUSAL_EVIDENCE_LIMIT_EXCEEDED: u8 = 3u8;
+
+public data BuildActivation [copy] {
+    has_root_package_identity: bool;
+    root_package_identity: [u8; 32];
+    root_role: u8;
+    has_build_execution_profile: bool;
+    build_execution_profile: u8;
+}
+
+public data CanonicalSourceMetadataIdentity [copy] {
+    present: bool;
+    policy_version: u32;
+    source_content_commitment: [u8; 32];
+}
+
+public data CapturedSourceInventory [copy] {
+    present: bool;
+    entry_count: u64;
+    file_bytes: u64;
+    policy_version: u32;
+    source_content_commitment: [u8; 32];
+}
+
+public data RetainedTreeSummary [copy] {
+    present: bool;
+    digest: [u8; 32];
+    entry_count: u64;
+    file_bytes: u64;
+}
+
+public data GeneratedSourceRow [copy] {
+    rel_start: u64;
+    rel_len: u64;
+    byte_len: u64;
+    digest: [u8; 32];
+}
+
+public data RequiredOutputSettlementRow [copy] {
+    rel_start: u64;
+    rel_len: u64;
+    staged_start: u64;
+    staged_len: u64;
+    sealed_attempt_ordinal: u64;
+}
+
+public data AuthorizedGrantEntryRow [copy] {
+    operand_ordinal: u8;
+    access: u8;
+    root: u8;
+    rel_start: u64;
+    rel_len: u64;
+}
+
+public data LogicalHandleInputRow [copy] {
+    operand_ordinal: u8;
+    kind: u8;
+    resolution: u8;
+    resolved_identity: u64;
+}
+
+public data LogicalHandleOutputRow [copy] {
+    present: bool;
+    kind: u8;
+    identity: u64;
+    source_kind: u8;
+    source_identity: u64;
+}
+
+public data GrantRefusalRow [copy] {
+    operand_ordinal: u8;
+    access: u8;
+    reason: u8;
+}
+
+public data FilesystemOperationAttemptRow [copy] {
+    operation_tag: u16;
+    provider: u8;
+    result_kind: u8;
+    result_scalar: i64;
+    result_handle: u64;
+    post_error: i32;
+    auth_start: u64;
+    auth_len: u64;
+    handle_in_start: u64;
+    handle_in_len: u64;
+    handle_output: LogicalHandleOutputRow;
+    retired_start: u64;
+    retired_len: u64;
+    refusal_start: u64;
+    refusal_len: u64;
+}
+
+public data BuildObservationHeader [copy] {
+    schema_version: u32;
+    filesystem_host_observed: bool;
+    filesystem_operation_schema_version: u32;
+    canonical_source_metadata: CanonicalSourceMetadataIdentity;
+    activation: BuildActivation;
+    captured_source_inventory: CapturedSourceInventory;
+    staged_output_tree: RetainedTreeSummary;
+    product_source_tree: RetainedTreeSummary;
+}
+
+public data ObservationIdentityResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+// @Volatile: Established serialized domain contract (`observation_identity.rs:16`);
+// the trailing `\\0` is intentionally the two literal bytes `\` (92) and `0` (48).
+machine observation_identity_domain(
+) -> [u8; 44] {
+    [
+        79u8,
+        77u8,
+        69u8,
+        71u8,
+        65u8,
+        45u8,
+        80u8,
+        65u8,
+        67u8,
+        75u8,
+        65u8,
+        71u8,
+        69u8,
+        45u8,
+        66u8,
+        85u8,
+        73u8,
+        76u8,
+        68u8,
+        45u8,
+        79u8,
+        66u8,
+        83u8,
+        69u8,
+        82u8,
+        86u8,
+        65u8,
+        84u8,
+        73u8,
+        79u8,
+        78u8,
+        45u8,
+        67u8,
+        79u8,
+        77u8,
+        80u8,
+        65u8,
+        82u8,
+        73u8,
+        83u8,
+        79u8,
+        78u8,
+        92u8,
+        48u8
+    ]
+}
+
+machine encode_retained_tree(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    tree: RetainedTreeSummary
+) {
+    match tree.present {
+        true -> {
+            |dde|::dde_byte(enc, 1u8);
+            |dde|::dde_raw(enc, @tree.digest[..]);
+            |dde|::dde_u64(enc, tree.entry_count);
+            |dde|::dde_u64(enc, tree.file_bytes);
+        },
+        _ -> |dde|::dde_byte(enc, 0u8)
+    }
+}
+
+// Computes the canonical 32-byte `BuildObservationIdentity` over every fact retained in a
+// `BuildObservationSummary` (`observation_identity.rs::BuildObservationSummary::identity`).
+public machine compute_build_observation_identity(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    header: BuildObservationHeader,
+    bytes_pool: @[u8],
+    generated_sources: @[GeneratedSourceRow],
+    settlements: @[RequiredOutputSettlementRow],
+    build_log: @[u8],
+    attempts: @[FilesystemOperationAttemptRow],
+    authorized_entries: @[AuthorizedGrantEntryRow],
+    handle_inputs: @[LogicalHandleInputRow],
+    retired_handles: @[u64],
+    grant_refusals: @[GrantRefusalRow]
+) -> ObservationIdentityResult {
+    let domain: [u8; 44] = observation_identity_domain();
+    |dde|::dde_init(enc, @domain[..]);
+    |dde|::dde_u32(enc, header.schema_version);
+    |dde|::dde_bool(enc, header.filesystem_host_observed);
+    |dde|::dde_u32(enc, header.filesystem_operation_schema_version);
+    match header.canonical_source_metadata.present {
+        true -> {
+            |dde|::dde_byte(enc, 1u8);
+            |dde|::dde_u32(enc, header.canonical_source_metadata.policy_version);
+            |dde|::dde_raw(enc, @header.canonical_source_metadata.source_content_commitment[..]);
+        },
+        _ -> |dde|::dde_byte(enc, 0u8)
+    };
+    match header.activation.has_root_package_identity {
+        true -> {
+            |dde|::dde_byte(enc, 1u8);
+            |dde|::dde_raw(enc, @header.activation.root_package_identity[..]);
+        },
+        _ -> |dde|::dde_byte(enc, 0u8)
+    };
+    |dde|::dde_byte(enc, header.activation.root_role);
+    match header.activation.has_build_execution_profile {
+        true -> {
+            |dde|::dde_byte(enc, 1u8);
+            let target_name: @[u8] = |tp|::profile_target_name(header.activation.build_execution_profile);
+            |dde|::dde_bytes(enc, target_name);
+        },
+        _ -> |dde|::dde_byte(enc, 0u8)
+    };
+    match header.captured_source_inventory.present {
+        true -> {
+            |dde|::dde_byte(enc, 1u8);
+            |dde|::dde_u64(enc, header.captured_source_inventory.entry_count);
+            |dde|::dde_u64(enc, header.captured_source_inventory.file_bytes);
+            |dde|::dde_u32(enc, header.captured_source_inventory.policy_version);
+            |dde|::dde_raw(enc, @header.captured_source_inventory.source_content_commitment[..]);
+        },
+        _ -> |dde|::dde_byte(enc, 0u8)
+    };
+    mutable empty_fail: ObservationIdentityResult;
+    |dde|::dde_u64(enc, generated_sources.length);
+    let ok_gen: bool = encode_generated(enc, bytes_pool, generated_sources, 0u64);
+    transition ok_gen {
+        false -> empty_fail,
+        _ -> {
+            |dde|::dde_u64(enc, settlements.length);
+            let ok_set: bool = encode_settlements(enc, bytes_pool, settlements, 0u64);
+            transition ok_set {
+                false -> empty_fail,
+                _ -> {
+                    encode_retained_tree(enc, header.staged_output_tree);
+                    encode_retained_tree(enc, header.product_source_tree);
+                    |dde|::dde_bytes(enc, build_log);
+                    |dde|::dde_u64(enc, attempts.length);
+                    let ok_att: bool = encode_attempts(enc, bytes_pool, attempts, authorized_entries, handle_inputs, retired_handles, grant_refusals, 0u64);
+                    match ok_att {
+                        true -> ObservationIdentityResult { ok: true, digest: |dde|::dde_finish(enc) },
+                        _ -> empty_fail
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_generated(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        rows: @[GeneratedSourceRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true -> {
+                let row: GeneratedSourceRow = rows[idx];
+                transition row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start {
+                    true -> {
+                        let end: u64 = row.rel_start + row.rel_len;
+                        |dde|::dde_bytes(enc, @pool[row.rel_start..end]);
+                        |dde|::dde_u64(enc, row.byte_len);
+                        |dde|::dde_raw(enc, @row.digest[..]);
+                        encode_generated(enc, pool, rows, idx + 1u64)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine encode_settlements(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        rows: @[RequiredOutputSettlementRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true -> {
+                let row: RequiredOutputSettlementRow = rows[idx];
+                transition row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start && row.staged_start <= pool.length && row.staged_len <= pool.length - row.staged_start {
+                    true -> {
+                        let rel_end: u64 = row.rel_start + row.rel_len;
+                        let stg_end: u64 = row.staged_start + row.staged_len;
+                        |dde|::dde_bytes(enc, @pool[row.rel_start..rel_end]);
+                        |dde|::dde_bytes(enc, @pool[row.staged_start..stg_end]);
+                        |dde|::dde_u64(enc, row.sealed_attempt_ordinal);
+                        encode_settlements(enc, pool, rows, idx + 1u64)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine encode_authorized(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        rows: @[AuthorizedGrantEntryRow],
+        idx: u64,
+        end: u64
+    ) -> bool
+        requires idx <= end && end <= rows.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                let row: AuthorizedGrantEntryRow = rows[idx];
+                transition row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start {
+                    true -> {
+                        let rel_end: u64 = row.rel_start + row.rel_len;
+                        |dde|::dde_byte(enc, row.operand_ordinal);
+                        |dde|::dde_byte(enc, row.access);
+                        |dde|::dde_byte(enc, row.root);
+                        |dde|::dde_bytes(enc, @pool[row.rel_start..rel_end]);
+                        encode_authorized(enc, pool, rows, idx + 1u64, end)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine encode_handle_inputs(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        rows: @[LogicalHandleInputRow],
+        idx: u64,
+        end: u64
+    )
+        requires idx <= end && end <= rows.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                let row: LogicalHandleInputRow = rows[idx];
+                |dde|::dde_byte(enc, row.operand_ordinal);
+                |dde|::dde_byte(enc, row.kind);
+                |dde|::dde_byte(enc, row.resolution);
+                match row.resolution == FS_HANDLE_RES_RESOLVED {
+                    true -> |dde|::dde_u64(enc, row.resolved_identity),
+                    _ -> {
+                    }
+                };
+                encode_handle_inputs(enc, rows, idx + 1u64, end)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine encode_retired(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        rows: @[u64],
+        idx: u64,
+        end: u64
+    )
+        requires idx <= end && end <= rows.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                |dde|::dde_u64(enc, rows[idx]);
+                encode_retired(enc, rows, idx + 1u64, end)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine encode_refusals(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        rows: @[GrantRefusalRow],
+        idx: u64,
+        end: u64
+    )
+        requires idx <= end && end <= rows.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                let row: GrantRefusalRow = rows[idx];
+                |dde|::dde_byte(enc, row.operand_ordinal);
+                |dde|::dde_byte(enc, row.access);
+                |dde|::dde_byte(enc, row.reason);
+                encode_refusals(enc, rows, idx + 1u64, end)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine encode_attempts(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        attempts: @[FilesystemOperationAttemptRow],
+        authorized_entries: @[AuthorizedGrantEntryRow],
+        handle_inputs: @[LogicalHandleInputRow],
+        retired_handles: @[u64],
+        grant_refusals: @[GrantRefusalRow],
+        idx: u64
+    ) -> bool
+        requires idx <= attempts.length
+        terminates by attempts.length - idx
+    {
+        transition idx < attempts.length {
+            true -> {
+                let att: FilesystemOperationAttemptRow = attempts[idx];
+                transition att.auth_start <= authorized_entries.length && att.auth_len <= authorized_entries.length - att.auth_start && att.handle_in_start <= handle_inputs.length
+                        && att.handle_in_len <= handle_inputs.length - att.handle_in_start && att.retired_start <= retired_handles.length && att.retired_len <= retired_handles.length - att.retired_start
+                        && att.refusal_start <= grant_refusals.length && att.refusal_len <= grant_refusals.length - att.refusal_start {
+                    true -> {
+                        |dde|::dde_u16(enc, att.operation_tag);
+                        |dde|::dde_byte(enc, att.provider);
+                        match att.result_kind == FS_OP_RESULT_SCALAR {
+                            true -> {
+                                |dde|::dde_byte(enc, 0u8);
+                                |dde|::dde_i64(enc, att.result_scalar);
+                            },
+                            _ -> {
+                                |dde|::dde_byte(enc, 1u8);
+                                |dde|::dde_u64(enc, att.result_handle);
+                            }
+                        };
+                        let err_bytes: [u8; 4] = |cb|::i32_to_le_bytes(att.post_error);
+                        |dde|::dde_raw(enc, @err_bytes[..]);
+                        |dde|::dde_u64(enc, att.auth_len);
+                        let ok_auth: bool = encode_authorized(enc, pool, authorized_entries, att.auth_start, att.auth_start + att.auth_len);
+                        transition ok_auth {
+                            true -> {
+                                |dde|::dde_u64(enc, att.handle_in_len);
+                                encode_handle_inputs(enc, handle_inputs, att.handle_in_start, att.handle_in_start + att.handle_in_len);
+                                match att.handle_output.present {
+                                    true -> {
+                                        |dde|::dde_byte(enc, 1u8);
+                                        |dde|::dde_byte(enc, att.handle_output.kind);
+                                        |dde|::dde_u64(enc, att.handle_output.identity);
+                                        |dde|::dde_byte(enc, att.handle_output.source_kind);
+                                        match att.handle_output.source_kind != FS_HANDLE_SRC_CREATED {
+                                            true -> |dde|::dde_u64(enc, att.handle_output.source_identity),
+                                            _ -> {
+                                            }
+                                        }
+                                    },
+                                    _ -> |dde|::dde_byte(enc, 0u8)
+                                };
+                                |dde|::dde_u64(enc, att.retired_len);
+                                encode_retired(enc, retired_handles, att.retired_start, att.retired_start + att.retired_len);
+                                |dde|::dde_u64(enc, att.refusal_len);
+                                encode_refusals(enc, grant_refusals, att.refusal_start, att.refusal_start + att.refusal_len);
+                                encode_attempts(enc, pool, attempts, authorized_entries, handle_inputs, retired_handles, grant_refusals, idx + 1u64)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}

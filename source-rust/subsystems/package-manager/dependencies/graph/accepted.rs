@@ -174,6 +174,42 @@ fn edge<'a>(
     checked_request(subject, requester.key(), purpose, ordinal, request)
 }
 
+fn lookup_dependency_request_index(
+    requests: &[CanonicalDependencySourceSelection],
+    requester: &PackageKey,
+    purpose: DependencyPurpose,
+    ordinal: usize,
+) -> Option<usize> {
+    let compare = |edge: &CanonicalDependencySourceSelection| {
+        edge.requester()
+            .cmp(requester)
+            .then(edge.purpose().cmp(&purpose))
+            .then(edge.dependency_index().cmp(&ordinal))
+    };
+    let first = requests.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = requests.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&requests[last_index]) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return None;
+    }
+    requests[1..last_index]
+        .binary_search_by(compare)
+        .ok()
+        .map(|offset| offset + 1)
+}
+
 fn checked_request<'a>(
     subject: &'a CanonicalSourceClosureSubject,
     requester: &PackageKey,
@@ -181,21 +217,16 @@ fn checked_request<'a>(
     ordinal: usize,
     request: &DependencySourceRequest,
 ) -> Result<&'a CanonicalDependencySourceSelection, AcceptedSourceError> {
-    let index = subject
-        .dependency_requests()
-        .binary_search_by(|edge| {
-            edge.requester()
-                .cmp(requester)
-                .then(edge.purpose().cmp(&purpose))
-                .then(edge.dependency_index().cmp(&ordinal))
-        })
-        .map_err(|_| {
+    let requests = subject.dependency_requests();
+    let index = lookup_dependency_request_index(requests, requester, purpose, ordinal).ok_or_else(
+        || {
             AcceptedSourceError::mismatch(
                 requester,
                 "authored request occurrence is absent from locked graph",
             )
-        })?;
-    let edge = &subject.dependency_requests()[index];
+        },
+    )?;
+    let edge = &requests[index];
     if edge.request() != request {
         return Err(AcceptedSourceError::mismatch(
             requester,

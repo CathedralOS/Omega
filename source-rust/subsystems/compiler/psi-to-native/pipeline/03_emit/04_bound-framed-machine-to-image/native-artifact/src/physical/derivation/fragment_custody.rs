@@ -147,9 +147,6 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
         }
         (None, None, None) => {
             let section = publication.text_section();
-            let fragment = section
-                .function(occurrence.machine())
-                .ok_or("kernel entry has no placed caller")?;
             let span = fragment
                 .instruction_span(record.instruction)
                 .ok_or("kernel entry has no placed instruction")?;
@@ -165,12 +162,30 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
             if start != foreign.text_offset {
                 return Err("kernel entry moved away from its selected instruction");
             }
-            let views = transport
-                .operand_views
-                .iter()
-                .copied()
-                .collect::<Option<Vec<_>>>()
-                .ok_or("kernel entry lacks fixed operand homes")?;
+            let mut inline_views;
+            let heap_views;
+            let views: &[_] = if transport.operand_views.is_empty() {
+                &[]
+            } else if transport.operand_views.len() <= 8 {
+                let first =
+                    transport.operand_views[0].ok_or("kernel entry lacks fixed operand homes")?;
+                inline_views = [first; 8];
+                for (slot, view) in inline_views[1..transport.operand_views.len()]
+                    .iter_mut()
+                    .zip(&transport.operand_views[1..])
+                {
+                    *slot = (*view).ok_or("kernel entry lacks fixed operand homes")?;
+                }
+                &inline_views[..transport.operand_views.len()]
+            } else {
+                heap_views = transport
+                    .operand_views
+                    .iter()
+                    .copied()
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or("kernel entry lacks fixed operand homes")?;
+                &heap_views
+            };
             let accesses = &transport.operand_accesses;
             if record.call.binding.table_dispatch().is_some() {
                 match section.target.architecture {
@@ -178,7 +193,7 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
                         target_x86_64::inspection::selected_table_call_effects(
                             record,
                             span.alternative,
-                            &views,
+                            views,
                             accesses,
                             bytes,
                         )
@@ -188,7 +203,7 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
                         target_aarch64::inspection::selected_table_call_effects(
                             record,
                             span.alternative,
-                            &views,
+                            views,
                             accesses,
                             bytes,
                         )
@@ -211,7 +226,7 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
                             target_x86_64::validated_x86_64_physical_register_model(),
                             instruction_kind,
                             span.alternative,
-                            &views,
+                            views,
                             accesses,
                             kernel.number,
                             bytes,
@@ -224,7 +239,7 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
                             target_aarch64::validated_aarch64_physical_register_model(),
                             instruction_kind,
                             span.alternative,
-                            &views,
+                            views,
                             accesses,
                             kernel.number,
                             bytes,
@@ -283,6 +298,9 @@ fn fragment_callback_materialization_rejoin(
         || foreign.callback_addresses.len() != plan.callback_materializations.len()
     {
         return false;
+    }
+    if record.call.callbacks.is_empty() {
+        return true;
     }
     record
         .call

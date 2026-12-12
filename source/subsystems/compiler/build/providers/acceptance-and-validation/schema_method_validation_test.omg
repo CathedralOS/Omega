@@ -218,3 +218,91 @@ machine test_calling_application_agreement_and_zero_commitment_scan()
     assert_true(!|schema_method_validation|::requirement_has_zero_calling_commitment(applications, 2u64, 100u64));
     assert_true(|schema_method_validation|::requirement_has_zero_calling_commitment(applications, 2u64, 200u64));
 }
+
+machine test_plan_header_row_bindings_and_coverage()
+    satisfies BuildProviderSchemaMethodValidationTests::run
+    crashes? Trap
+{
+    // 1. Plan header and service_reach validation.
+    let good_header: |schema_method_validation|::PlanHeaderCheck = |schema_method_validation|::PlanHeaderCheck {
+        has_provider_declaration: true,
+        provider_declaration_empty: false,
+        numeric_realization_count: 2u64,
+        row_count: 2u64,
+        receiver_roster_valid: true,
+        selection_name_empty: false,
+        trait_name_empty: false
+    };
+    assert_true(|schema_method_validation|::validate_plan_header(good_header) == |schema_method_validation|::PLAN_HEADER_OK);
+
+    mutable bad_numeric: |schema_method_validation|::PlanHeaderCheck = good_header;
+    bad_numeric.numeric_realization_count = 1u64;
+    assert_true(|schema_method_validation|::validate_plan_header(bad_numeric) == |schema_method_validation|::PLAN_HEADER_INCOMPLETE_NUMERIC_ROWS);
+
+    let ordered_reach: [u64; 3] = [10u64, 20u64, 30u64];
+    let dup_reach: [u64; 2] = [10u64, 10u64];
+    assert_true(|schema_method_validation|::validate_service_reach_ids(@ordered_reach[..]));
+    assert_true(!|schema_method_validation|::validate_service_reach_ids(@dup_reach[..]));
+
+    // 2. Per-row binding validation across Import, Syscall, VtableSlot, and CheckedAdapter.
+    let good_import_row: |schema_method_validation|::ProviderRowBindingCheck = |schema_method_validation|::ProviderRowBindingCheck {
+        declared_requirement_id: 10u64,
+        selected_requirement_id: 11u64,
+        has_calling_signature: true,
+        lifetime_partition_canonical: true,
+        binding_kind: |schema_method_validation|::BINDING_KIND_IMPORT,
+        target_matches: true,
+        function_field_requirement_matches: true,
+        syscall_number: 0i64,
+        intrinsic_machine_non_empty: false,
+        vtable_slot_index: 0i64,
+        table_name_non_empty: false,
+        field_name_non_empty: false,
+        adapter_machine_valid: false,
+        provider_type_non_empty: false,
+        adapter_package_matches: false
+    };
+    assert_true(|schema_method_validation|::validate_provider_row_binding(good_import_row) == |schema_method_validation|::ROW_OK);
+
+    mutable bad_syscall: |schema_method_validation|::ProviderRowBindingCheck = good_import_row;
+    bad_syscall.binding_kind = |schema_method_validation|::BINDING_KIND_SYSCALL;
+    bad_syscall.syscall_number = -1i64;
+    assert_true(|schema_method_validation|::validate_provider_row_binding(bad_syscall) == |schema_method_validation|::ROW_ERR_SYSCALL_NUMBER_RANGE);
+
+    mutable bad_vtable: |schema_method_validation|::ProviderRowBindingCheck = good_import_row;
+    bad_vtable.selected_requirement_id = 10u64;
+    bad_vtable.binding_kind = |schema_method_validation|::BINDING_KIND_VTABLE_SLOT;
+    bad_vtable.vtable_slot_index = -2i64;
+    assert_true(|schema_method_validation|::validate_provider_row_binding(bad_vtable) == |schema_method_validation|::ROW_ERR_NEGATIVE_VTABLE_SLOT);
+
+    mutable bad_adapter: |schema_method_validation|::ProviderRowBindingCheck = good_import_row;
+    bad_adapter.selected_requirement_id = 10u64;
+    bad_adapter.binding_kind = |schema_method_validation|::BINDING_KIND_CHECKED_ADAPTER;
+    bad_adapter.adapter_machine_valid = true;
+    bad_adapter.provider_type_non_empty = false;
+    bad_adapter.adapter_package_matches = true;
+    assert_true(|schema_method_validation|::validate_provider_row_binding(bad_adapter) == |schema_method_validation|::ROW_ERR_CHECKED_ADAPTER_INVALID);
+
+    // 3. 64-bit bound_mask coverage: skips `$T` templates, rejects unbound concrete methods and unknown rows.
+    let methods: [|schema_method_validation|::SchemaMethodSlot; 2] = [
+        |schema_method_validation|::SchemaMethodSlot {
+            requirement_identity: 10u64,
+            method_name_hash: 100u64,
+            is_generic_template: false
+        },
+        |schema_method_validation|::SchemaMethodSlot {
+            requirement_identity: 20u64,
+            method_name_hash: 200u64,
+            is_generic_template: true
+        }
+    ];
+    let rows_ok: [|schema_method_validation|::SelectedRowBinding; 1] = [|schema_method_validation|::SelectedRowBinding { declared_requirement_identity: 10u64, selected_requirement_identity: 10u64, method_name_hash: 100u64 }];
+    assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods[..], @rows_ok[..], true) == |schema_method_validation|::COVERAGE_OK);
+
+    let rows_empty: [|schema_method_validation|::SelectedRowBinding; 0] = [];
+    assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods[..], @rows_empty[..], true) == |schema_method_validation|::COVERAGE_ERR_UNBOUND_METHOD);
+    assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods[..], @rows_empty[..], false) == |schema_method_validation|::COVERAGE_OK);
+
+    let rows_unknown: [|schema_method_validation|::SelectedRowBinding; 1] = [|schema_method_validation|::SelectedRowBinding { declared_requirement_identity: 99u64, selected_requirement_identity: 99u64, method_name_hash: 999u64 }];
+    assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods[..], @rows_unknown[..], false) == |schema_method_validation|::COVERAGE_ERR_UNKNOWN_METHOD);
+}

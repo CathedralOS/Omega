@@ -1,0 +1,232 @@
+machine search(
+    remaining: u64,
+    key: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> false,
+        false -> {
+            transition remaining == key {
+                true -> true,
+                false -> search(remaining - 1, key)
+            }
+        }
+    }
+}
+
+machine lookup(
+    owners: u64,
+    record: u64
+) {
+    _ = search(owners, record);
+}
+
+machine repeated(
+    records: u64,
+    owners: u64
+)
+    requires records <= 16 && owners <= 32
+    terminates by records
+{
+    transition records == 0 {
+        true -> {
+        },
+        false -> {
+            lookup(owners, records);
+            repeated(records - 1, owners)
+        }
+    }
+}
+
+machine single(
+    records: u64,
+    owners: u64
+) {
+    lookup(owners, 0);
+    lookup(records, 0);
+}
+
+machine borrowed(
+    bytes: @[u8]
+) -> bool {
+    search(bytes.length, 0)
+}
+
+machine forward(
+    position: u64,
+    end: u64
+)
+    requires position <= end && end <= 16
+    terminates by end - position
+{
+    transition position < end {
+        true -> forward(position + 1, end),
+        false -> {
+        }
+    }
+}
+
+machine overflow() {
+    lookup(18446744073709551615u64, 0);
+}
+
+machine pairs(
+    items: u64
+)
+    requires items <= 16
+    terminates by items
+{
+    transition items == 0 {
+        true -> {
+        },
+        false -> {
+            lookup(items - 1, items);
+            pairs(items - 1)
+        }
+    }
+}
+
+data Ticket dropped by release {
+    value: u64;
+}
+machine release(
+    ticket: Ticket
+) {
+    let Ticket { value } = move ticket;
+}
+machine observe(
+    ticket: @Ticket
+) {
+}
+machine cleanup() {
+    observe(@Ticket { value: 7 });
+}
+
+machine clean_each(
+    count: u64
+)
+    terminates by count
+{
+    transition count == 0 {
+        true -> {
+        },
+        false -> {
+            observe(@Ticket { value: count });
+            clean_each(count - 1)
+        }
+    }
+}
+
+machine branch(
+    select: bool
+) {
+    transition select {
+        true -> {
+            cleanup();
+        },
+        false -> {
+            cleanup();
+            cleanup();
+        }
+    }
+}
+
+boundary trait Host {
+    machine wait()
+        reaches none
+        blocks?;
+    machine get(
+    ) -> u64
+        reaches none;
+}
+
+machine waiting()
+    blocks?
+{
+    blocks? Host::wait();
+}
+
+machine missing() {
+    _ = Host::get();
+}
+
+// An escape emits two bytes. A general-purpose copy helper still walks
+// the slice, but that inner count does not grow with the input.
+machine copy_bytes(
+    text: @[u8],
+    position: u64
+)
+    requires position <= text.length
+    terminates by text.length - position
+{
+    transition position < text.length {
+        true -> {
+            copy_bytes(text, position + 1)
+        },
+        false -> {}
+    }
+}
+
+machine append_bytes(text: @[u8]) {
+    copy_bytes(text, 0);
+}
+
+machine escape_lines(count: u64)
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> {
+            append_bytes("\\n");
+            escape_lines(count - 1)
+        }
+    }
+}
+
+machine variable_copy(count: u64, text: @[u8])
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> {
+            append_bytes(text);
+            variable_copy(count - 1, text)
+        }
+    }
+}
+
+machine mixed_copies(count: u64)
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> {
+            append_bytes("a");
+            append_bytes("wide");
+            mixed_copies(count - 1)
+        }
+    }
+}
+
+machine alternate(count: u64, first: @[u8])
+    terminates by count
+{
+    transition count == 0 {
+        true -> {},
+        false -> {
+            append_bytes(first);
+            alternate(count - 1, "wide")
+        }
+    }
+}
+
+machine changing_copy() {
+    alternate(4, "a");
+}
+
+machine main() {
+    repeated(4, 8);
+    pairs(16);
+    branch(false);
+}

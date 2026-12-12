@@ -1,0 +1,38 @@
+use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "computed_float" };
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::Magnitude::wide>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fabs" }
+        }
+    );
+    Build::bind_native::<|app|::Magnitude::wide>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libm.so.6", symbol: "fabs", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|app|::Magnitude::narrow>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_fabsf" }
+        }
+    );
+    Build::bind_native::<|app|::Magnitude::narrow>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libm.so.6", symbol: "fabsf", version: "GLIBC_2.17" }
+        }
+    );
+}

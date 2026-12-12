@@ -712,3 +712,104 @@ public machine format_specialized_definition_name(
     let after_dollar: u64 = append_byte_single(destination, after_args, 36u8);
     append_decimal_u64(destination, after_dollar, ordinal)
 }
+
+public data MonotonicInsertOutcome [copy] {
+    inserted_slot: u64;
+    used_tail_fast_path: bool;
+}
+
+public data DefinitionSelectionOutcome [copy] {
+    validation_error: u64;
+    cache_hit: bool;
+    needs_name_formatting: bool;
+    key_slot: u64;
+    instance: SymbolKey;
+    has_formula: bool;
+    formula: u64;
+}
+
+// 1:1 port of Stage 04 `GeneratedDefinitions::insert_at` O(1) monotonic-tail fast path:
+// newly generated mathematical-definition symbols arrive with strictly increasing
+// `(arena_index, generation)` keys, so appending to `by_instance` skips binary search
+// and shifting whenever the tail key is strictly less than `instance`.
+public machine insert_instance_index_monotonic(
+    by_instance: @mutable [InstanceIndexRow],
+    entry_count: u64,
+    instance: SymbolKey,
+    entry_index: u64
+) -> MonotonicInsertOutcome
+    requires entry_count < by_instance.length
+{
+    let append_tail: bool = match entry_count == 0u64 {
+        true -> true,
+        false -> compare_symbol_keys(by_instance[entry_count - 1u64].instance, instance) == ORDER_LESS
+    };
+    match append_tail {
+        true -> {
+            by_instance[entry_count] = InstanceIndexRow { instance: instance, entry_index: entry_index };
+            MonotonicInsertOutcome { inserted_slot: entry_count, used_tail_fast_path: true }
+        },
+        false -> {
+            let slot: u64 = instance_partition_point_loop(@by_instance[..entry_count], 0u64, entry_count, instance);
+            shift_instance_rows_right_loop(by_instance, slot, entry_count);
+            by_instance[slot] = InstanceIndexRow { instance: instance, entry_index: entry_index };
+            MonotonicInsertOutcome { inserted_slot: slot, used_tail_fast_path: false }
+        }
+    }
+}
+
+// 1:1 port of Stage 04 two-phase `select_parts`: validates Copy `BinderArgSpec` rows
+// and probes `GeneratedDefinitions` before formatting any specialized name paths so
+// cache hits skip name/path allocation completely.
+public machine plan_definition_selection_fast_path(
+    binder_count: u64,
+    argument_count: u64,
+    checks: @[BinderArgumentCheckRow],
+    entries: @mutable [GeneratedDefinitionEntry],
+    entry_count: u64,
+    actual_pool: @[SymbolKey],
+    by_key: @[u64],
+    query_template: SymbolKey,
+    query_actuals: @[SymbolKey]
+) -> DefinitionSelectionOutcome
+    requires argument_count <= checks.length
+    requires entry_count <= entries.length
+    requires entry_count <= by_key.length
+    requires argument_count <= query_actuals.length
+    ensures result.key_slot <= entry_count
+{
+    let empty_key: SymbolKey = SymbolKey { arena_index: 0u64, generation: 0u64 };
+    let err: u64 = validate_binder_application(binder_count, argument_count, checks);
+    match err != 0u64 {
+        true ->
+            DefinitionSelectionOutcome {
+                validation_error: err,
+                cache_hit: false,
+                needs_name_formatting: false,
+                key_slot: 0u64,
+                instance: empty_key,
+                has_formula: false,
+                formula: 0u64
+            },
+        false -> {
+            let lookup: DefinitionLookupOutcome = lookup_and_take_definition_formula(
+                entries,
+                entry_count,
+                actual_pool,
+                by_key,
+                query_template,
+                query_actuals,
+                argument_count
+            );
+            DefinitionSelectionOutcome {
+                validation_error: 0u64,
+                cache_hit: lookup.found,
+                needs_name_formatting: !lookup.found,
+                key_slot: lookup.key_slot,
+                instance: lookup.instance,
+                has_formula: lookup.has_formula,
+                formula: lookup.formula
+            }
+        }
+    }
+}

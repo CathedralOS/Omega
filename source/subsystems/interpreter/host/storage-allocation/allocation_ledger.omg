@@ -94,28 +94,50 @@ machine host_lower_bound(
     }
 }
 
-// O(log H) check whether any recorded opaque host address falls in `[start, end)`.
+// O(1) empty/endpoint/small-slice + narrowed O(log H) check whether any
+// recorded opaque host address falls in `[start, end)`.
 public machine host_range_overlaps(
     hosts: @[u64],
     host_count: u64,
     start: u64,
     end: u64
 ) -> bool {
-    match start < end && host_count <= hosts.length {
+    match start < end && host_count > 0u64 && host_count <= hosts.length {
         false -> false,
         true -> {
-            let pos: u64 = host_lower_bound(hosts, host_count, start, 0u64, host_count);
-            transition pos < host_count && pos < hosts.length {
-                false -> false,
-                true -> {
-                    hosts[pos] < end
+            let first: u64 = hosts[0u64];
+            match first >= start {
+                true -> first < end,
+                false -> {
+                    let last_index: u64 = host_count - 1u64;
+                    match last_index == 0u64 {
+                        true -> false,
+                        false -> {
+                            let last: u64 = hosts[last_index];
+                            match last < start {
+                                true -> false,
+                                false ->
+                                    match last_index <= 1u64 {
+                                        true -> last < end,
+                                        false -> {
+                                            let pos: u64 = host_lower_bound(hosts, host_count, start, 1u64, last_index - 1u64);
+                                            match pos < host_count && pos < hosts.length {
+                                                false -> false,
+                                                true -> hosts[pos] < end
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-// O(log H) membership test matching `AllocationValues::is_host_address`.
+// O(1) empty/endpoint/small-slice + narrowed O(log H) membership test
+// matching `AllocationValues::is_host_address`.
 public machine is_host_address(
     hosts: @[u64],
     host_count: u64,
@@ -123,20 +145,43 @@ public machine is_host_address(
 ) -> bool {
     transition address == 0u64 {
         true -> true,
-        false -> {
-            match host_count <= hosts.length {
+        false ->
+            match host_count > 0u64 && host_count <= hosts.length {
                 false -> false,
                 true -> {
-                    let pos: u64 = host_lower_bound(hosts, host_count, address, 0u64, host_count);
-                    transition pos < host_count && pos < hosts.length {
-                        false -> false,
-                        true -> {
-                            hosts[pos] == address
-                        }
+                    let first: u64 = hosts[0u64];
+                    match address == first {
+                        true -> true,
+                        false ->
+                            match address < first {
+                                true -> false,
+                                false -> {
+                                    let last_index: u64 = host_count - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let last: u64 = hosts[last_index];
+                                            match address == last {
+                                                true -> true,
+                                                false ->
+                                                    match address > last || last_index <= 1u64 {
+                                                        true -> false,
+                                                        false -> {
+                                                            let pos: u64 = host_lower_bound(hosts, host_count, address, 1u64, last_index - 1u64);
+                                                            match pos < host_count && pos < hosts.length {
+                                                                false -> false,
+                                                                true -> hosts[pos] == address
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                     }
                 }
             }
-        }
     }
 }
 
@@ -157,7 +202,8 @@ machine shift_u64_right(
     }
 }
 
-// O(log H) search + sorted insertion matching `AllocationValues::admit_host_address`.
+// O(1) empty/tail/head + narrowed O(log H) search + sorted insertion
+// matching `AllocationValues::admit_host_address`.
 public machine admit_host_address(
     state: LedgerState,
     hosts: @mutable [u64],
@@ -165,23 +211,52 @@ public machine admit_host_address(
 ) -> HostAdmitResult {
     transition address == 0u64 {
         true -> HostAdmitResult { err: LEDGER_OK, state: state },
-        false -> {
+        false ->
             match state.host_count <= hosts.length {
                 false -> HostAdmitResult { err: LEDGER_ERR_CAPACITY, state: state },
-                true -> {
-                    let pos: u64 = host_lower_bound(@hosts[..], state.host_count, address, 0u64, state.host_count);
-                    transition pos < state.host_count && pos < hosts.length {
-                        true -> {
-                            transition hosts[pos] == address {
-                                true -> HostAdmitResult { err: LEDGER_OK, state: state },
-                                false -> insert_host_address(state, hosts, pos, address)
+                true ->
+                    match state.host_count == 0u64 {
+                        true -> insert_host_address(state, hosts, 0u64, address),
+                        false -> {
+                            let last_index: u64 = state.host_count - 1u64;
+                            let last: u64 = hosts[last_index];
+                            match address > last {
+                                true -> insert_host_address(state, hosts, state.host_count, address),
+                                false ->
+                                    match address == last {
+                                        true -> HostAdmitResult { err: LEDGER_OK, state: state },
+                                        false -> {
+                                            let first: u64 = hosts[0u64];
+                                            match address < first {
+                                                true -> insert_host_address(state, hosts, 0u64, address),
+                                                false ->
+                                                    match address == first {
+                                                        true -> HostAdmitResult { err: LEDGER_OK, state: state },
+                                                        false ->
+                                                            match last_index <= 1u64 {
+                                                                true -> insert_host_address(state, hosts, 1u64, address),
+                                                                false -> {
+                                                                    let pos: u64 = host_lower_bound(
+                                                                        @hosts[..],
+                                                                        state.host_count,
+                                                                        address,
+                                                                        1u64,
+                                                                        last_index - 1u64
+                                                                    );
+                                                                    match pos < state.host_count && pos < hosts.length && hosts[pos] == address {
+                                                                        true -> HostAdmitResult { err: LEDGER_OK, state: state },
+                                                                        false -> insert_host_address(state, hosts, pos, address)
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
                             }
-                        },
-                        false -> insert_host_address(state, hosts, pos, address)
+                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -279,8 +354,8 @@ machine alloc_lower_bound(
 }
 
 // Mirrors `AllocationValues::backing_for_range`:
-// chooses the last allocation starting at or below `base`, so an empty range at
-// a shared endpoint belongs to an exact-base allocation rather than the prior end.
+// chooses the last allocation starting at or below `base`, with O(1) empty,
+// first/last endpoint, and small-slice fast paths.
 public machine backing_for_range(
     allocs: @[AllocationEntry],
     alloc_count: u64,
@@ -288,15 +363,33 @@ public machine backing_for_range(
     length: u64
 ) -> RangeLookupResult {
     let miss: RangeLookupResult = RangeLookupResult { found: false, index: 0u64 };
-    transition base <= 18446744073709551615u64 - length && alloc_count <= allocs.length {
+    transition base <= 18446744073709551615u64 - length && alloc_count > 0u64 && alloc_count <= allocs.length {
         false -> miss,
         true -> {
             let end: u64 = base + length;
-            let following: u64 = alloc_upper_bound(allocs, alloc_count, base, 0u64, alloc_count);
-            transition following == 0u64 {
+            let first: AllocationEntry = allocs[0u64];
+            match base < first.address {
                 true -> miss,
                 false -> {
-                    let idx: u64 = following - 1u64;
+                    let last_index: u64 = alloc_count - 1u64;
+                    let idx: u64 = match last_index == 0u64 {
+                        true -> 0u64,
+                        false ->
+                            match base >= allocs[last_index].address {
+                                true -> last_index,
+                                false ->
+                                    match last_index <= 1u64 {
+                                        true -> 0u64,
+                                        false -> {
+                                            let following: u64 = alloc_upper_bound(allocs, alloc_count, base, 1u64, last_index - 1u64);
+                                            match following == 0u64 {
+                                                true -> 0u64,
+                                                false -> following - 1u64
+                                            }
+                                        }
+                                    }
+                            }
+                    };
                     transition idx < alloc_count && idx < allocs.length {
                         false -> miss,
                         true -> {
@@ -370,7 +463,7 @@ public machine allocate(
                             transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
                                 false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
                                 true -> {
-                                    let pos: u64 = alloc_lower_bound(@allocs[..], state.alloc_count, address, 0u64, state.alloc_count);
+                                    let pos: u64 = find_alloc_insert_pos(@allocs[..], state.alloc_count, address);
                                     transition pos <= state.alloc_count {
                                         false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
                                         true -> {
@@ -451,7 +544,7 @@ public machine wasm_grow_pages(
                                     transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
                                         false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
                                         true -> {
-                                            let pos: u64 = alloc_lower_bound(@allocs[..], state.alloc_count, address, 0u64, state.alloc_count);
+                                            let pos: u64 = find_alloc_insert_pos(@allocs[..], state.alloc_count, address);
                                             transition pos <= state.alloc_count {
                                                 false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
                                                 true -> {
@@ -486,6 +579,67 @@ public machine wasm_grow_pages(
     }
 }
 
+machine find_alloc_insert_pos(
+    allocs: @[AllocationEntry],
+    alloc_count: u64,
+    address: u64
+) -> u64
+    requires alloc_count <= allocs.length
+{
+    match alloc_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last_index: u64 = alloc_count - 1u64;
+            match allocs[last_index].address < address {
+                true -> alloc_count,
+                false ->
+                    match address <= allocs[0u64].address {
+                        true -> 0u64,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> 1u64,
+                                false -> alloc_lower_bound(allocs, alloc_count, address, 1u64, last_index - 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine find_alloc_exact(
+    allocs: @[AllocationEntry],
+    alloc_count: u64,
+    address: u64
+) -> u64
+    requires alloc_count <= allocs.length
+{
+    match alloc_count == 0u64 {
+        true -> alloc_count,
+        false -> {
+            let last_index: u64 = alloc_count - 1u64;
+            let last: u64 = allocs[last_index].address;
+            match address == last {
+                true -> last_index,
+                false ->
+                    match address > last || last_index == 0u64 {
+                        true -> alloc_count,
+                        false -> {
+                            let first: u64 = allocs[0u64].address;
+                            match address == first {
+                                true -> 0u64,
+                                false ->
+                                    match address < first || last_index <= 1u64 {
+                                        true -> alloc_count,
+                                        false -> alloc_lower_bound(allocs, alloc_count, address, 1u64, last_index - 1u64)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 // Mirrors `AllocationValues::release`: retires the exact allocation without
 // recycling its address, refusing unknown addresses and double frees.
 public machine release(
@@ -499,7 +653,7 @@ public machine release(
             match alloc_count <= allocs.length {
                 false -> LEDGER_ERR_UNKNOWN_FREE,
                 true -> {
-                    let pos: u64 = alloc_lower_bound(@allocs[..], alloc_count, address, 0u64, alloc_count);
+                    let pos: u64 = find_alloc_exact(@allocs[..], alloc_count, address);
                     transition pos < alloc_count && pos < allocs.length {
                         false -> LEDGER_ERR_UNKNOWN_FREE,
                         true -> {

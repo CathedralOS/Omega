@@ -1,4 +1,5 @@
 use control_flow_and_terminators.omg as cft;
+use branch_plan.omg as bp;
 
 public trait ControlFlowAndTerminatorsTests {
     machine run()
@@ -75,4 +76,222 @@ public machine test_op_control_process_exit_and_no_normal()
     assert_true(!|cft|::plan_no_normal_result_operands(true, true, true, 0u64, true).ok);
     let reg: |cft|::NoNormalResultPlan = |cft|::plan_no_normal_result_operands(true, false, false, 2u64, true);
     assert_true(reg.ok && !reg.adds_local_slot && reg.extra_operands == 2u64);
+}
+
+public machine test_branch_use_summary_and_suffix_fusion()
+    satisfies ControlFlowAndTerminatorsTests::run
+    crashes? Trap
+{
+    let empty_summary: |bp|::ValueUseSummary = |bp|::empty_value_use_summary();
+    mutable summaries: [|bp|::ValueUseSummary; 8] = [
+        empty_summary,
+        empty_summary,
+        empty_summary,
+        empty_summary,
+        empty_summary,
+        empty_summary,
+        empty_summary,
+        empty_summary
+    ];
+    // Value 1: Compare(<=) result consumed only by BooleanGuard at (block 1, index 2).
+    // Value 2: Guard constant consumed twice inside same instruction (block 1, index 2) -> still INST_USE_ONE!
+    // Value 3: Guard result consumed only by BooleanNot at (block 1, index 3).
+    // Value 4: Final condition consumed by block 1's terminator twice -> still TERM_USE_ONE!
+    |bp|::record_instruction_use(@mutable summaries[..], 1u64, 1u64, 2u64);
+    |bp|::record_instruction_use(@mutable summaries[..], 2u64, 1u64, 2u64);
+    |bp|::record_instruction_use(@mutable summaries[..], 2u64, 1u64, 2u64);
+    |bp|::record_instruction_use(@mutable summaries[..], 3u64, 1u64, 3u64);
+    |bp|::record_terminator_use(@mutable summaries[..], 4u64, 1u64);
+    |bp|::record_terminator_use(@mutable summaries[..], 4u64, 1u64);
+
+    assert_true(|bp|::value_only_consumed_by(@summaries[..], 1u64, 2u64, 2u64));
+    assert_true(!|bp|::has_external_live_use(@summaries[..], 4u64, 1u64, 4u64, true));
+    assert_true(|bp|::has_external_live_use(@summaries[..], 4u64, 1u64, 4u64, false));
+
+    let rows: [|bp|::BranchInstructionRow; 4] = [
+        // 0: Compare(<=) -> value 1
+        |bp|::BranchInstructionRow {
+            operation_id: 10u64,
+            has_result: true,
+            result_value_id: 1u64,
+            result_is_boolean: true,
+            is_dead_elidable_scalar: false,
+            row_kind: |bp|::ROW_KIND_COMPARE_LE,
+            operand_types_match: true,
+            operand_bits: 64u64,
+            guard_operand_value_id: 0u64,
+            guard_constant_value_id: 0u64,
+            guard_constant_operation_id: 0u64,
+            guard_inverts: false
+        },
+        // 1: Constant literal (operation 11) -> value 2, absorbed by guard at index 2
+        |bp|::BranchInstructionRow {
+            operation_id: 11u64,
+            has_result: true,
+            result_value_id: 2u64,
+            result_is_boolean: true,
+            is_dead_elidable_scalar: false,
+            row_kind: |bp|::ROW_KIND_OTHER,
+            operand_types_match: true,
+            operand_bits: 1u64,
+            guard_operand_value_id: 0u64,
+            guard_constant_value_id: 0u64,
+            guard_constant_operation_id: 0u64,
+            guard_inverts: false
+        },
+        // 2: BooleanGuard(operand=1, const=2, const_op=11, inverts=true) -> value 3
+        |bp|::BranchInstructionRow {
+            operation_id: 12u64,
+            has_result: true,
+            result_value_id: 3u64,
+            result_is_boolean: true,
+            is_dead_elidable_scalar: false,
+            row_kind: |bp|::ROW_KIND_BOOLEAN_GUARD,
+            operand_types_match: true,
+            operand_bits: 1u64,
+            guard_operand_value_id: 1u64,
+            guard_constant_value_id: 2u64,
+            guard_constant_operation_id: 11u64,
+            guard_inverts: true
+        },
+        // 3: BooleanNot(operand=3) -> value 4
+        |bp|::BranchInstructionRow {
+            operation_id: 13u64,
+            has_result: true,
+            result_value_id: 4u64,
+            result_is_boolean: true,
+            is_dead_elidable_scalar: false,
+            row_kind: |bp|::ROW_KIND_BOOLEAN_NOT,
+            operand_types_match: true,
+            operand_bits: 1u64,
+            guard_operand_value_id: 3u64,
+            guard_constant_value_id: 0u64,
+            guard_constant_operation_id: 0u64,
+            guard_inverts: true
+        }
+    ];
+    // Short-circuit Boolean binding of condition value 4 still allows full fusion.
+    let bool_edge: [|bp|::ConditionalEdgeBinding; 1] = [|bp|::ConditionalEdgeBinding { parameter_is_required: true, argument_value_id: 4u64, is_boolean_scalar: true, is_structural_index_use: false }];
+    mutable absorbed: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let plan: |bp|::BranchPlanResult = |bp|::plan_branch_with_uses(
+        1u64,
+        true,
+        4u64,
+        @rows[..],
+        @bool_edge[..],
+        @summaries[..],
+        true,
+        @mutable absorbed[..],
+        4u64
+    );
+    assert_true(plan.suffix_start == 0u64 && plan.has_comparison && plan.comparison_index == 0u64);
+    assert_true(!plan.inverted && plan.guard_count == 2u64 && plan.absorbed_constant_count == 1u64);
+    assert_true(absorbed[0u64] == 11u64 && !plan.has_materialized_compare);
+
+    // Add an external live use of value 1 in block 2: fusion stops before Compare(<=),
+    // skips absorbed constant at index 1, and records materialized_compare_index == 0!
+    |bp|::record_instruction_use(@mutable summaries[..], 1u64, 2u64, 0u64);
+    let partial: |bp|::BranchPlanResult = |bp|::plan_branch_with_uses(
+        1u64,
+        true,
+        4u64,
+        @rows[..],
+        @bool_edge[..],
+        @summaries[..],
+        true,
+        @mutable absorbed[..],
+        4u64
+    );
+    assert_true(partial.suffix_start == 2u64 && !partial.has_comparison);
+    assert_true(partial.has_base_value && partial.base_value_id == 1u64);
+    assert_true(partial.has_materialized_compare && partial.materialized_compare_index == 0u64);
+
+    // Non-Boolean edge binding of condition blocks fusion completely.
+    let blocking_edge: [|bp|::ConditionalEdgeBinding; 1] = [|bp|::ConditionalEdgeBinding { parameter_is_required: true, argument_value_id: 4u64, is_boolean_scalar: false, is_structural_index_use: false }];
+    let blocked: |bp|::BranchPlanResult = |bp|::plan_branch_with_uses(
+        1u64,
+        true,
+        4u64,
+        @rows[..],
+        @blocking_edge[..],
+        @summaries[..],
+        true,
+        @mutable absorbed[..],
+        4u64
+    );
+    assert_true(blocked.suffix_start == 4u64 && !blocked.has_comparison && blocked.base_value_id == 4u64);
+
+    // Float comparison fusion respects `float_branch_fusion_enabled`.
+    let float_rows: [|bp|::BranchInstructionRow; 1] = [|bp|::BranchInstructionRow { operation_id: 20u64, has_result: true, result_value_id: 5u64, result_is_boolean: true, is_dead_elidable_scalar: false, row_kind: |bp|::ROW_KIND_FUSABLE_FLOAT_COMPARE, operand_types_match: true, operand_bits: 64u64, guard_operand_value_id: 0u64, guard_constant_value_id: 0u64, guard_constant_operation_id: 0u64, guard_inverts: false }];
+    let no_edge: [|bp|::ConditionalEdgeBinding; 1] = [|bp|::ConditionalEdgeBinding { parameter_is_required: false, argument_value_id: 0u64, is_boolean_scalar: true, is_structural_index_use: false }];
+    let float_on: |bp|::BranchPlanResult = |bp|::plan_branch_with_uses(
+        1u64,
+        true,
+        5u64,
+        @float_rows[..],
+        @no_edge[0u64..0u64],
+        @summaries[..],
+        true,
+        @mutable absorbed[..],
+        4u64
+    );
+    let float_off: |bp|::BranchPlanResult = |bp|::plan_branch_with_uses(
+        1u64,
+        true,
+        5u64,
+        @float_rows[..],
+        @no_edge[0u64..0u64],
+        @summaries[..],
+        false,
+        @mutable absorbed[..],
+        4u64
+    );
+    assert_true(float_on.suffix_start == 0u64 && float_on.has_comparison);
+    assert_true(float_off.suffix_start == 1u64 && !float_off.has_comparison);
+
+    // Live-flag reuse decision.
+    let eq_flags: |bp|::LiveFlagDecision = |bp|::select_live_flag_predicate(true, true, |bp|::LAST_EMITTED_MATERIALIZE_BOOL_EQ);
+    let i64_lt_flags: |bp|::LiveFlagDecision = |bp|::select_live_flag_predicate(true, true, |bp|::LAST_EMITTED_MATERIALIZE_BOOL_I64_LT);
+    let u64_le_flags: |bp|::LiveFlagDecision = |bp|::select_live_flag_predicate(true, true, |bp|::LAST_EMITTED_MATERIALIZE_BOOL_U64_LE);
+    let fallback_flags: |bp|::LiveFlagDecision = |bp|::select_live_flag_predicate(true, false, |bp|::LAST_EMITTED_MATERIALIZE_BOOL_EQ);
+    assert_true(eq_flags.reuses_live_flags && eq_flags.predicate == |cft|::BPRED_EQUAL && !eq_flags.flip_invert);
+    assert_true(i64_lt_flags.reuses_live_flags && i64_lt_flags.predicate == |cft|::BPRED_LESS_THAN && i64_lt_flags.signed);
+    assert_true(u64_le_flags.reuses_live_flags && u64_le_flags.predicate == |cft|::BPRED_U64_LESS_OR_EQUAL && !u64_le_flags.signed);
+    assert_true(!fallback_flags.reuses_live_flags && fallback_flags.flip_invert);
+}
+
+public machine test_value_definition_table_and_pinned_integer_operands()
+    satisfies ControlFlowAndTerminatorsTests::run
+    crashes? Trap
+{
+    let empty_slot: |cft|::ValueDefinitionSlot = |cft|::ValueDefinitionSlot { occupied: false, virtual_register_id: 0u32 };
+    mutable table: [|cft|::ValueDefinitionSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
+
+    // First insert succeeds; second insert for same ValueId preserves first definition.
+    assert_true(|cft|::insert_first_value_definition(@mutable table[..], 2u64, 41u32));
+    assert_true(!|cft|::insert_first_value_definition(@mutable table[..], 2u64, 99u32));
+    let found: |cft|::ValueDefinitionSlot = |cft|::lookup_value_definition(@table[..], 2u64);
+    assert_true(found.occupied && found.virtual_register_id == 41u32);
+    assert_true(!|cft|::lookup_value_definition(@table[..], 1u64).occupied);
+    assert_true(!|cft|::lookup_value_definition(@table[..], 9u64).occupied);
+
+    // Unpinned integer operands take the zero-allocation direct emission fast path.
+    let unpinned: [|cft|::OperandConstraintSummary; 3] = [
+        |cft|::OperandConstraintSummary { is_use_access: true, has_fixed_view: false },
+        |cft|::OperandConstraintSummary { is_use_access: true, has_fixed_view: false },
+        |cft|::OperandConstraintSummary { is_use_access: false, has_fixed_view: true }
+    ];
+    assert_true(!|cft|::has_any_pinned_use_operand(@unpinned[..]));
+
+    // Fixed-view Use operand triggers pinned-operand copy path.
+    let pinned: [|cft|::OperandConstraintSummary; 2] = [
+        |cft|::OperandConstraintSummary { is_use_access: true, has_fixed_view: false },
+        |cft|::OperandConstraintSummary { is_use_access: true, has_fixed_view: true }
+    ];
+    assert_true(|cft|::has_any_pinned_use_operand(@pinned[..]));
+
+    assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_INSTRUCTION_SCRATCH) == |cft|::PINNED_OPERAND_ACTION_KEEP);
+    assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_SOURCE_VALUE) == |cft|::PINNED_OPERAND_ACTION_COPY_SOURCE_VALUE);
+    assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_TRANSPORT_OR_ADDRESS) == |cft|::PINNED_OPERAND_ACTION_COPY_SCRATCH);
+    assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_ACTIVATION_OWNER) == |cft|::PINNED_OPERAND_ACTION_REJECT);
 }

@@ -78,54 +78,63 @@ pub(super) fn examine_with_retention(
             ))
         })?;
     // Diagnose a bad reference recast before descriptor replay reports a downstream use.
-    for machine in &elaboration.module.machines {
-        for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
-            let terminal_psi::OperationKind::EstablishReference {
-                storage: Some(storage),
-                ..
-            } = &operation.kind
-            else {
-                continue;
-            };
-            let Some(result) = operation.result.as_structural() else {
-                continue;
-            };
-            let reference = result.structural_type;
-            let Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) = elaboration
-                .module
-                .structural_type(reference)
-                .map(|row| &row.shape)
-            else {
-                continue;
-            };
-            if elaboration
-                .module
-                .structural_type(*referent)
-                .is_some_and(|row| {
-                    matches!(
-                        row.shape,
-                        terminal_psi::StructuralTypeShape::TargetSum { .. }
+    let has_target_sum = elaboration.module.types.structural_types.iter().any(|row| {
+        matches!(
+            row.shape,
+            terminal_psi::StructuralTypeShape::TargetSum { .. }
+        )
+    });
+    if has_target_sum {
+        for machine in &elaboration.module.machines {
+            for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
+                let terminal_psi::OperationKind::EstablishReference {
+                    storage: Some(storage),
+                    ..
+                } = &operation.kind
+                else {
+                    continue;
+                };
+                let Some(result) = operation.result.as_structural() else {
+                    continue;
+                };
+                let reference = result.structural_type;
+                let Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) =
+                    elaboration
+                        .module
+                        .structural_type(reference)
+                        .map(|row| &row.shape)
+                else {
+                    continue;
+                };
+                if elaboration
+                    .module
+                    .structural_type(*referent)
+                    .is_some_and(|row| {
+                        matches!(
+                            row.shape,
+                            terminal_psi::StructuralTypeShape::TargetSum { .. }
+                        )
+                    })
+                {
+                    terminal_semantics::validate_reference_view_target(
+                        &elaboration.module,
+                        reference,
+                        storage.stored_scalar,
                     )
-                })
-            {
-                terminal_semantics::validate_reference_view_target(
-                    &elaboration.module,
-                    reference,
-                    storage.stored_scalar,
-                )
-                .map_err(|detail| {
-                    let reason = if detail.contains("lost its declaration") {
-                        RefusalReason::ForeignIdentity
-                    } else {
-                        RefusalReason::Violation
-                    };
-                    fall_back_or_defect(Roster::of(&elaboration).locate(refusal(
-                        reason,
-                        machine.id,
-                        Construct::Operation(operation.id),
-                        detail,
-                    )))
-                })?;
+                    .map_err(|detail| {
+                        let reason = if detail.contains("lost its declaration") {
+                            RefusalReason::ForeignIdentity
+                        } else {
+                            RefusalReason::Violation
+                        };
+                        fall_back_or_defect(Roster::of(&elaboration).locate(refusal(
+                            reason,
+                            machine.id,
+                            Construct::Operation(operation.id),
+                            detail,
+                        )))
+                    })?;
+                }
             }
         }
     }

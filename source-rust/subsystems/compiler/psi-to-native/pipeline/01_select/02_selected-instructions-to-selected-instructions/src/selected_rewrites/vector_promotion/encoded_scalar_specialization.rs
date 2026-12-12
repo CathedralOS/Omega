@@ -1,5 +1,6 @@
 use super::*;
 use register_model::RegisterViewId;
+use selected_instructions::scratch::StampMap;
 use semantic_vocabulary::MachineId;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -84,10 +85,10 @@ struct DirectCallInfo {
 }
 
 struct FuncAnalysis {
-    const_gpr: FlatMap<VirtualRegisterId, u64>,
-    ptr_origin: FlatMap<VirtualRegisterId, PtrOriginKind>,
+    const_gpr: VregMap<u64>,
+    ptr_origin: VregMap<PtrOriginKind>,
     /// For SSA vregs loaded via `Load64`, records the symbolic source of the qword.
-    vreg_qword: FlatMap<VirtualRegisterId, QwordSource>,
+    vreg_qword: VregMap<QwordSource>,
     /// Uniform qword value written to `(LocalStorageSlotId, offset)` across the function,
     /// before checking whether callees could overwrite it.
     local_qwords: FlatMap<(LocalStorageSlotId, u32), QwordLattice>,
@@ -129,7 +130,7 @@ fn analyze_function(
     function: &SelectedFunction,
     machine_to_idx: &FlatMap<MachineId, usize>,
 ) -> FuncAnalysis {
-    let mut def_count: FlatMap<VirtualRegisterId, u32> = FlatMap::new();
+    let mut def_count: StampMap<u32> = StampMap::with_capacity(function.virtual_registers.len());
     let mut has_encoded_scalar = false;
     for reg in &function.virtual_registers {
         if reg.entry_fixed_view.is_some()
@@ -140,7 +141,8 @@ fn analyze_function(
                     | VirtualRegisterOrigin::BlockParameter { .. }
             )
         {
-            *def_count.entry(reg.id).or_insert(0) += 1;
+            let next = def_count.get(reg.id.0).copied().unwrap_or(0) + 1;
+            def_count.insert(reg.id.0, next);
         }
     }
     for block in &function.blocks {
@@ -157,15 +159,16 @@ fn analyze_function(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    *def_count.entry(op.virtual_register).or_insert(0) += 1;
+                    let next = def_count.get(op.virtual_register.0).copied().unwrap_or(0) + 1;
+                    def_count.insert(op.virtual_register.0, next);
                 }
             }
         }
     }
-    let is_ssa = |v: VirtualRegisterId| def_count.get(&v).copied().unwrap_or(0) <= 1;
+    let is_ssa = |v: VirtualRegisterId| def_count.get(v.0).copied().unwrap_or(0) <= 1;
 
-    let mut const_gpr: FlatMap<VirtualRegisterId, u64> = FlatMap::new();
-    let mut ptr_origin: FlatMap<VirtualRegisterId, PtrOriginKind> = FlatMap::new();
+    let mut const_gpr: VregMap<u64> = VregMap::new();
+    let mut ptr_origin: VregMap<PtrOriginKind> = VregMap::new();
     for reg in &function.virtual_registers {
         if let Some(view) = reg.entry_fixed_view
             && is_ssa(reg.id)
@@ -174,112 +177,136 @@ fn analyze_function(
         }
     }
 
-    // Two-pass SSA propagation of constants and pointer origins across blocks.
-    for _ in 0..2 {
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                #[allow(clippy::wildcard_enum_match_arm)]
-                match inst.kind {
-                    SelectedInstructionKind::MaterializeI64 { value }
-                        if inst.operands.len() == 1 =>
+    let apply_ptr_offset = |orig: PtrOriginKind, byte_offset: u32| -> Option<PtrOriginKind> {
+        match orig {
+            PtrOriginKind::Local { slot, offset } => offset
+                .checked_add(byte_offset)
+                .map(|o| PtrOriginKind::Local { slot, offset: o }),
+            PtrOriginKind::EntryView { view, offset } => offset
+                .checked_add(byte_offset)
+                .map(|o| PtrOriginKind::EntryView { view, offset: o }),
+            PtrOriginKind::Incoming {
+                parameter_index,
+                offset,
+            } => offset
+                .checked_add(byte_offset)
+                .map(|o| PtrOriginKind::Incoming {
+                    parameter_index,
+                    offset: o,
+                }),
+            PtrOriginKind::IncomingDeref {
+                parameter_index,
+                offset,
+            } => offset
+                .checked_add(byte_offset)
+                .map(|o| PtrOriginKind::IncomingDeref {
+                    parameter_index,
+                    offset: o,
+                }),
+        }
+    };
+
+    // Pass 1 collects roots and propagates in-order while recording CopyI64/AddressOffset
+    // edges; pass 2 replays only those edges for cross-block / backward-ordered propagation.
+    let mut prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, Option<u32>)> = Vec::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            match inst.kind {
+                SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
+                    let dst = inst.operands[0].virtual_register;
+                    if is_ssa(dst)
+                        && let Some(bits) = integer_value_to_u64(value)
                     {
-                        let dst = inst.operands[0].virtual_register;
-                        if is_ssa(dst)
-                            && let Some(bits) = integer_value_to_u64(value)
-                        {
-                            const_gpr.insert(dst, bits);
-                        }
+                        const_gpr.insert(dst, bits);
                     }
-                    SelectedInstructionKind::FrameAddress { slot, byte_offset }
-                        if inst.operands.len() == 1 =>
-                    {
-                        let dst = inst.operands[0].virtual_register;
-                        if is_ssa(dst) {
-                            match slot {
-                                FrameStorageSlotId::Local(local) => {
-                                    ptr_origin.insert(
-                                        dst,
-                                        PtrOriginKind::Local {
-                                            slot: local,
-                                            offset: byte_offset,
-                                        },
-                                    );
-                                }
-                                FrameStorageSlotId::Incoming {
-                                    parameter_index, ..
-                                } => {
-                                    ptr_origin.insert(
-                                        dst,
-                                        PtrOriginKind::Incoming {
-                                            parameter_index,
-                                            offset: byte_offset,
-                                        },
-                                    );
-                                }
-                                FrameStorageSlotId::ActivationBase
-                                | FrameStorageSlotId::Outgoing(_) => {}
+                }
+                SelectedInstructionKind::FrameAddress { slot, byte_offset }
+                    if inst.operands.len() == 1 =>
+                {
+                    let dst = inst.operands[0].virtual_register;
+                    if is_ssa(dst) {
+                        match slot {
+                            FrameStorageSlotId::Local(local) => {
+                                ptr_origin.insert(
+                                    dst,
+                                    PtrOriginKind::Local {
+                                        slot: local,
+                                        offset: byte_offset,
+                                    },
+                                );
                             }
-                        }
-                    }
-                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if is_ssa(dst) {
-                            if let Some(&c) = const_gpr.get(&src) {
-                                const_gpr.insert(dst, c);
-                            }
-                            if let Some(&orig) = ptr_origin.get(&src) {
-                                ptr_origin.insert(dst, orig);
-                            }
-                        }
-                    }
-                    SelectedInstructionKind::AddressOffset { byte_offset }
-                        if inst.operands.len() == 2 =>
-                    {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if is_ssa(dst)
-                            && let Some(&orig) = ptr_origin.get(&src)
-                        {
-                            let shifted = match orig {
-                                PtrOriginKind::Local { slot, offset } => offset
-                                    .checked_add(byte_offset)
-                                    .map(|o| PtrOriginKind::Local { slot, offset: o }),
-                                PtrOriginKind::EntryView { view, offset } => offset
-                                    .checked_add(byte_offset)
-                                    .map(|o| PtrOriginKind::EntryView { view, offset: o }),
-                                PtrOriginKind::Incoming {
-                                    parameter_index,
-                                    offset,
-                                } => offset.checked_add(byte_offset).map(|o| {
+                            FrameStorageSlotId::Incoming {
+                                parameter_index, ..
+                            } => {
+                                ptr_origin.insert(
+                                    dst,
                                     PtrOriginKind::Incoming {
                                         parameter_index,
-                                        offset: o,
-                                    }
-                                }),
-                                PtrOriginKind::IncomingDeref {
-                                    parameter_index,
-                                    offset,
-                                } => offset.checked_add(byte_offset).map(|o| {
-                                    PtrOriginKind::IncomingDeref {
-                                        parameter_index,
-                                        offset: o,
-                                    }
-                                }),
-                            };
-                            if let Some(shifted) = shifted {
-                                ptr_origin.insert(dst, shifted);
+                                        offset: byte_offset,
+                                    },
+                                );
                             }
+                            FrameStorageSlotId::ActivationBase
+                            | FrameStorageSlotId::Outgoing(_) => {}
                         }
                     }
-                    _ => {}
+                }
+                SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if is_ssa(dst) {
+                        if let Some(&c) = const_gpr.get(&src) {
+                            const_gpr.insert(dst, c);
+                        }
+                        if let Some(&orig) = ptr_origin.get(&src) {
+                            ptr_origin.insert(dst, orig);
+                        }
+                        prop_edges.push((src, dst, None));
+                    }
+                }
+                SelectedInstructionKind::AddressOffset { byte_offset }
+                    if inst.operands.len() == 2 =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if is_ssa(dst) {
+                        if let Some(&orig) = ptr_origin.get(&src)
+                            && let Some(shifted) = apply_ptr_offset(orig, byte_offset)
+                        {
+                            ptr_origin.insert(dst, shifted);
+                        }
+                        prop_edges.push((src, dst, Some(byte_offset)));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if !prop_edges.is_empty() && (const_gpr.len() > 0 || ptr_origin.len() > 0) {
+        for &(src, dst, maybe_offset) in &prop_edges {
+            match maybe_offset {
+                None => {
+                    if let Some(&c) = const_gpr.get(&src) {
+                        const_gpr.insert(dst, c);
+                    }
+                    if let Some(&orig) = ptr_origin.get(&src) {
+                        ptr_origin.insert(dst, orig);
+                    }
+                }
+                Some(byte_offset) => {
+                    if let Some(&orig) = ptr_origin.get(&src)
+                        && let Some(shifted) = apply_ptr_offset(orig, byte_offset)
+                    {
+                        ptr_origin.insert(dst, shifted);
+                    }
                 }
             }
         }
     }
 
     // Track SSA qword loads and register-passed entry params.
-    let mut vreg_qword: FlatMap<VirtualRegisterId, QwordSource> = FlatMap::new();
+    let mut vreg_qword: VregMap<QwordSource> = VregMap::new();
     for reg in &function.virtual_registers {
         if let Some(view) = reg.entry_fixed_view
             && is_ssa(reg.id)
@@ -287,19 +314,21 @@ fn analyze_function(
             vreg_qword.insert(reg.id, QwordSource::EntryDirect(view));
         }
     }
-    for (&v, &c) in const_gpr.iter() {
+    for (v, &c) in const_gpr.iter() {
         vreg_qword.insert(v, QwordSource::Const(c));
     }
-    for _ in 0..2 {
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                #[allow(clippy::wildcard_enum_match_arm)]
-                match inst.kind {
-                    SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
-                        let ptr = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if is_ssa(dst)
-                            && let Some(&orig) = ptr_origin.get(&ptr)
+    let mut load64_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
+    let mut any_incoming_deref = false;
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            match inst.kind {
+                SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
+                    let ptr = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if is_ssa(dst) {
+                        load64_edges.push((ptr, dst, byte_offset));
+                        if let Some(&orig) = ptr_origin.get(&ptr)
                             && let Some(total_off) = match orig {
                                 PtrOriginKind::Local { offset, .. }
                                 | PtrOriginKind::EntryView { offset, .. }
@@ -332,6 +361,7 @@ fn analyze_function(
                                             offset: 0,
                                         },
                                     );
+                                    any_incoming_deref = true;
                                 }
                                 PtrOriginKind::IncomingDeref {
                                     parameter_index, ..
@@ -343,49 +373,106 @@ fn analyze_function(
                             }
                         }
                     }
-                    SelectedInstructionKind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(slot),
-                        byte_offset,
-                    } if !inst.operands.is_empty() => {
-                        let dst = inst.operands[0].virtual_register;
-                        if is_ssa(dst) {
-                            vreg_qword.insert(dst, QwordSource::LocalSlot(slot, byte_offset));
-                        }
-                    }
-                    SelectedInstructionKind::Load64Frame {
-                        slot:
-                            FrameStorageSlotId::Incoming {
-                                parameter_index, ..
-                            },
-                        byte_offset,
-                    } if !inst.operands.is_empty() => {
-                        let dst = inst.operands[0].virtual_register;
-                        if is_ssa(dst) {
-                            if byte_offset == 8 {
-                                vreg_qword
-                                    .insert(dst, QwordSource::IncomingDirect8(parameter_index));
-                            } else if byte_offset == 0 {
-                                ptr_origin.insert(
-                                    dst,
-                                    PtrOriginKind::IncomingDeref {
-                                        parameter_index,
-                                        offset: 0,
-                                    },
-                                );
-                            }
-                        }
-                    }
-                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if is_ssa(dst)
-                            && let Some(&qw) = vreg_qword.get(&src)
-                        {
-                            vreg_qword.insert(dst, qw);
-                        }
-                    }
-                    _ => {}
                 }
+                SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } if !inst.operands.is_empty() => {
+                    let dst = inst.operands[0].virtual_register;
+                    if is_ssa(dst) {
+                        vreg_qword.insert(dst, QwordSource::LocalSlot(slot, byte_offset));
+                    }
+                }
+                SelectedInstructionKind::Load64Frame {
+                    slot:
+                        FrameStorageSlotId::Incoming {
+                            parameter_index, ..
+                        },
+                    byte_offset,
+                } if !inst.operands.is_empty() => {
+                    let dst = inst.operands[0].virtual_register;
+                    if is_ssa(dst) {
+                        if byte_offset == 8 {
+                            vreg_qword.insert(dst, QwordSource::IncomingDirect8(parameter_index));
+                        } else if byte_offset == 0 {
+                            ptr_origin.insert(
+                                dst,
+                                PtrOriginKind::IncomingDeref {
+                                    parameter_index,
+                                    offset: 0,
+                                },
+                            );
+                            any_incoming_deref = true;
+                        }
+                    }
+                }
+                SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if is_ssa(dst)
+                        && let Some(&qw) = vreg_qword.get(&src)
+                    {
+                        vreg_qword.insert(dst, qw);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    // Second pass: only replay Load64 (if an IncomingDeref pointer was discovered) and CopyI64.
+    if any_incoming_deref {
+        for &(ptr, dst, byte_offset) in &load64_edges {
+            if let Some(&orig) = ptr_origin.get(&ptr)
+                && let Some(total_off) = match orig {
+                    PtrOriginKind::Local { offset, .. }
+                    | PtrOriginKind::EntryView { offset, .. }
+                    | PtrOriginKind::Incoming { offset, .. }
+                    | PtrOriginKind::IncomingDeref { offset, .. } => {
+                        offset.checked_add(byte_offset)
+                    }
+                }
+            {
+                match orig {
+                    PtrOriginKind::Local { slot, .. } => {
+                        vreg_qword.insert(dst, QwordSource::LocalSlot(slot, total_off));
+                    }
+                    PtrOriginKind::EntryView { view, .. } if total_off == 8 => {
+                        vreg_qword.insert(dst, QwordSource::EntryDeref8(view));
+                    }
+                    PtrOriginKind::Incoming {
+                        parameter_index, ..
+                    } if total_off == 8 => {
+                        vreg_qword.insert(dst, QwordSource::IncomingDirect8(parameter_index));
+                    }
+                    PtrOriginKind::Incoming {
+                        parameter_index, ..
+                    } if total_off == 0 => {
+                        ptr_origin.insert(
+                            dst,
+                            PtrOriginKind::IncomingDeref {
+                                parameter_index,
+                                offset: 0,
+                            },
+                        );
+                    }
+                    PtrOriginKind::IncomingDeref {
+                        parameter_index, ..
+                    } if total_off == 8 => {
+                        vreg_qword.insert(dst, QwordSource::IncomingDeref8(parameter_index));
+                    }
+                    PtrOriginKind::EntryView { .. }
+                    | PtrOriginKind::Incoming { .. }
+                    | PtrOriginKind::IncomingDeref { .. } => {}
+                }
+            }
+        }
+    }
+    if vreg_qword.len() > 0 && !prop_edges.is_empty() {
+        for &(src, dst, maybe_offset) in &prop_edges {
+            if maybe_offset.is_none()
+                && let Some(&qw) = vreg_qword.get(&src)
+            {
+                vreg_qword.insert(dst, qw);
             }
         }
     }
@@ -433,7 +520,8 @@ fn analyze_function(
         }
     }
 
-    let record_local_store =
+    let mut overlapping_keys_scratch: Vec<(LocalStorageSlotId, u32)> = Vec::new();
+    let mut record_local_store =
         |slot: LocalStorageSlotId,
          offset: u32,
          byte_size: u32,
@@ -452,12 +540,14 @@ fn analyze_function(
                 // Any non-8-byte or unknown store invalidates overlapping qword entries,
                 // or conservatively marks the slot escaped if offset overlaps tracked qwords.
                 let end = offset.saturating_add(byte_size);
-                let overlapping: Vec<(LocalStorageSlotId, u32)> = local_qwords
-                    .keys()
-                    .filter(|&(s, off)| s == slot && off < end && offset < off.saturating_add(8))
-                    .collect();
-                let touched = !overlapping.is_empty();
-                for key in overlapping {
+                overlapping_keys_scratch.clear();
+                overlapping_keys_scratch.extend(
+                    local_qwords.keys().filter(|&(s, off)| {
+                        s == slot && off < end && offset < off.saturating_add(8)
+                    }),
+                );
+                let touched = !overlapping_keys_scratch.is_empty();
+                for &key in &overlapping_keys_scratch {
                     local_qwords.insert(key, QwordLattice::Top);
                 }
                 if !touched && byte_size == 8 {
@@ -882,23 +972,25 @@ pub(super) fn specialize_encoded_scalar_codecs(
         .iter()
         .map(|a| a.entry_view_mutated_at_8.clone())
         .collect();
-    loop {
-        let mut changed = false;
-        for i in 0..n {
-            for (&caller_view, targets) in analyses[i].entry_view_forwarded.iter() {
-                if view_mutated_at_8[i].contains(&caller_view) {
-                    continue;
-                }
-                if targets.iter().any(|&(callee_idx, callee_view)| {
-                    view_mutated_at_8[callee_idx].contains(&callee_view)
-                }) {
-                    view_mutated_at_8[i].insert(caller_view);
-                    changed = true;
+    if analyses.iter().any(|a| !a.entry_view_forwarded.is_empty()) {
+        loop {
+            let mut changed = false;
+            for i in 0..n {
+                for (&caller_view, targets) in analyses[i].entry_view_forwarded.iter() {
+                    if view_mutated_at_8[i].contains(&caller_view) {
+                        continue;
+                    }
+                    if targets.iter().any(|&(callee_idx, callee_view)| {
+                        view_mutated_at_8[callee_idx].contains(&callee_view)
+                    }) {
+                        view_mutated_at_8[i].insert(caller_view);
+                        changed = true;
+                    }
                 }
             }
-        }
-        if !changed {
-            break;
+            if !changed {
+                break;
+            }
         }
     }
 
@@ -1059,67 +1151,22 @@ pub(super) fn specialize_encoded_scalar_codecs(
         }
     };
 
-    for _ in 0..8 {
-        let mut changed = false;
-        for (caller_idx, caller_analysis) in analyses.iter().enumerate() {
-            for call in &caller_analysis.direct_calls {
-                let callee = call.callee_idx;
-                if externally_callable[callee] {
-                    continue;
-                }
-                for &(view, arg_vreg) in &call.reg_args {
-                    let direct_val = caller_analysis.vreg_qword.get(&arg_vreg).copied().map_or(
-                        ConstLattice::Top,
-                        |src| {
-                            resolve_qword(
-                                caller_idx,
-                                src,
-                                &param_direct,
-                                &param_deref8,
-                                &incoming_direct8,
-                                &incoming_deref8,
-                                4,
-                            )
-                        },
-                    );
-                    let cur_direct = param_direct[callee]
-                        .get(&view)
-                        .copied()
-                        .unwrap_or(ConstLattice::Bottom);
-                    let next_direct = cur_direct.join(direct_val);
-                    if next_direct != cur_direct {
-                        param_direct[callee].insert(view, next_direct);
-                        changed = true;
+    let has_internal_callee = externally_callable.iter().any(|&ext| !ext)
+        && analyses.iter().any(|a| !a.direct_calls.is_empty());
+    if has_internal_callee {
+        for _ in 0..8 {
+            let mut changed = false;
+            for (caller_idx, caller_analysis) in analyses.iter().enumerate() {
+                for call in &caller_analysis.direct_calls {
+                    let callee = call.callee_idx;
+                    if externally_callable[callee] {
+                        continue;
                     }
-
-                    let deref8_val = caller_analysis.ptr_origin.get(&arg_vreg).copied().map_or(
-                        ConstLattice::Top,
-                        |orig| {
-                            resolve_ptr_deref8(
-                                caller_idx,
-                                orig,
-                                &param_direct,
-                                &param_deref8,
-                                &incoming_direct8,
-                                &incoming_deref8,
-                            )
-                        },
-                    );
-                    let cur_deref8 = param_deref8[callee]
-                        .get(&view)
-                        .copied()
-                        .unwrap_or(ConstLattice::Bottom);
-                    let next_deref8 = cur_deref8.join(deref8_val);
-                    if next_deref8 != cur_deref8 {
-                        param_deref8[callee].insert(view, next_deref8);
-                        changed = true;
-                    }
-                }
-                for &site in &call.invocation_sites {
-                    for (&(s, arg_idx, off), &lat) in caller_analysis.outgoing_qwords.iter() {
-                        if s == site && off == 8 {
-                            let val = match lat {
-                                QwordLattice::Known(src) => resolve_qword(
+                    for &(view, arg_vreg) in &call.reg_args {
+                        let direct_val = caller_analysis.vreg_qword.get(&arg_vreg).copied().map_or(
+                            ConstLattice::Top,
+                            |src| {
+                                resolve_qword(
                                     caller_idx,
                                     src,
                                     &param_direct,
@@ -1127,23 +1174,22 @@ pub(super) fn specialize_encoded_scalar_codecs(
                                     &incoming_direct8,
                                     &incoming_deref8,
                                     4,
-                                ),
-                                QwordLattice::Bottom | QwordLattice::Top => ConstLattice::Top,
-                            };
-                            let cur = incoming_direct8[callee]
-                                .get(&arg_idx)
-                                .copied()
-                                .unwrap_or(ConstLattice::Bottom);
-                            let next = cur.join(val);
-                            if next != cur {
-                                incoming_direct8[callee].insert(arg_idx, next);
-                                changed = true;
-                            }
+                                )
+                            },
+                        );
+                        let cur_direct = param_direct[callee]
+                            .get(&view)
+                            .copied()
+                            .unwrap_or(ConstLattice::Bottom);
+                        let next_direct = cur_direct.join(direct_val);
+                        if next_direct != cur_direct {
+                            param_direct[callee].insert(view, next_direct);
+                            changed = true;
                         }
-                    }
-                    for (&(s, arg_idx), &maybe_orig) in caller_analysis.outgoing_ptrs.iter() {
-                        if s == site {
-                            let val = maybe_orig.map_or(ConstLattice::Top, |orig| {
+
+                        let deref8_val = caller_analysis.ptr_origin.get(&arg_vreg).copied().map_or(
+                            ConstLattice::Top,
+                            |orig| {
                                 resolve_ptr_deref8(
                                     caller_idx,
                                     orig,
@@ -1152,23 +1198,87 @@ pub(super) fn specialize_encoded_scalar_codecs(
                                     &incoming_direct8,
                                     &incoming_deref8,
                                 )
-                            });
-                            let cur = incoming_deref8[callee]
-                                .get(&arg_idx)
-                                .copied()
-                                .unwrap_or(ConstLattice::Bottom);
-                            let next = cur.join(val);
-                            if next != cur {
-                                incoming_deref8[callee].insert(arg_idx, next);
-                                changed = true;
+                            },
+                        );
+                        let cur_deref8 = param_deref8[callee]
+                            .get(&view)
+                            .copied()
+                            .unwrap_or(ConstLattice::Bottom);
+                        let next_deref8 = cur_deref8.join(deref8_val);
+                        if next_deref8 != cur_deref8 {
+                            param_deref8[callee].insert(view, next_deref8);
+                            changed = true;
+                        }
+                    }
+                    let has_out_qwords = !caller_analysis.outgoing_qwords.is_empty();
+                    let has_out_ptrs = !caller_analysis.outgoing_ptrs.is_empty();
+                    if has_out_qwords || has_out_ptrs {
+                        for &site in &call.invocation_sites {
+                            if has_out_qwords {
+                                for (&(s, arg_idx, off), &lat) in
+                                    caller_analysis.outgoing_qwords.iter()
+                                {
+                                    if s == site && off == 8 {
+                                        let val = match lat {
+                                            QwordLattice::Known(src) => resolve_qword(
+                                                caller_idx,
+                                                src,
+                                                &param_direct,
+                                                &param_deref8,
+                                                &incoming_direct8,
+                                                &incoming_deref8,
+                                                4,
+                                            ),
+                                            QwordLattice::Bottom | QwordLattice::Top => {
+                                                ConstLattice::Top
+                                            }
+                                        };
+                                        let cur = incoming_direct8[callee]
+                                            .get(&arg_idx)
+                                            .copied()
+                                            .unwrap_or(ConstLattice::Bottom);
+                                        let next = cur.join(val);
+                                        if next != cur {
+                                            incoming_direct8[callee].insert(arg_idx, next);
+                                            changed = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if has_out_ptrs {
+                                for (&(s, arg_idx), &maybe_orig) in
+                                    caller_analysis.outgoing_ptrs.iter()
+                                {
+                                    if s == site {
+                                        let val = maybe_orig.map_or(ConstLattice::Top, |orig| {
+                                            resolve_ptr_deref8(
+                                                caller_idx,
+                                                orig,
+                                                &param_direct,
+                                                &param_deref8,
+                                                &incoming_direct8,
+                                                &incoming_deref8,
+                                            )
+                                        });
+                                        let cur = incoming_deref8[callee]
+                                            .get(&arg_idx)
+                                            .copied()
+                                            .unwrap_or(ConstLattice::Bottom);
+                                        let next = cur.join(val);
+                                        if next != cur {
+                                            incoming_deref8[callee].insert(arg_idx, next);
+                                            changed = true;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        if !changed {
-            break;
+            if !changed {
+                break;
+            }
         }
     }
 

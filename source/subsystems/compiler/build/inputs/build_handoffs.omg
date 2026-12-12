@@ -249,6 +249,48 @@ machine find_instance_slot(
     }
 }
 
+machine lookup_instance_slot(
+    entries: @[HandoffInstanceKey],
+    target: HandoffInstanceKey
+) -> u64
+    reaches none
+    ensures result <= entries.length
+{
+    let count: u64 = entries.length;
+    transition count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first_cmp: i8 = compare_instance_key(entries[0u64], target);
+            transition first_cmp >= 0i8 {
+                true -> 0u64,
+                false -> {
+                    let last_idx: u64 = count - 1u64;
+                    transition last_idx == 0u64 {
+                        true -> 1u64,
+                        false -> {
+                            let last_cmp: i8 = compare_instance_key(entries[last_idx], target);
+                            transition last_cmp == 0i8 {
+                                true -> last_idx,
+                                false -> {
+                                    transition last_cmp < 0i8 {
+                                        true -> count,
+                                        false -> {
+                                            transition last_idx == 1u64 {
+                                                true -> 1u64,
+                                                false -> find_instance_slot(entries, target, 1u64, last_idx - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine shift_instances_right(
     table: @mutable RequiredInstanceTable,
     insert_index: u64,
@@ -297,7 +339,7 @@ machine insert_required_instance(
             }
         },
         _ -> {
-            let slot_index: u64 = find_instance_slot(@table.entries[0u64..count], key, 0u64, count);
+            let slot_index: u64 = lookup_instance_slot(@table.entries[0u64..count], key);
             let already_present: bool = match slot_index < count {
                 true -> compare_instance_key(table.entries[slot_index], key) == 0i8,
                 false -> false
@@ -333,7 +375,7 @@ public machine required_table_contains(
         true -> table.entry_count,
         false -> MAX_HANDOFF_INSTANCES
     };
-    let slot_index: u64 = find_instance_slot(@table.entries[0u64..count], key, 0u64, count);
+    let slot_index: u64 = lookup_instance_slot(@table.entries[0u64..count], key);
     match slot_index < count {
         true -> compare_instance_key(table.entries[slot_index], key) == 0i8,
         false -> false

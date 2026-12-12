@@ -28,6 +28,19 @@ pub(crate) struct FrameTypeMap {
 }
 
 fn map_insert<K: Copy + Ord, V>(table: &mut Vec<(K, V)>, key: K, value: V) {
+    if let Some(last) = table.last_mut() {
+        match last.0.cmp(&key) {
+            std::cmp::Ordering::Less => {
+                table.push((key, value));
+                return;
+            }
+            std::cmp::Ordering::Equal => {
+                last.1 = value;
+                return;
+            }
+            std::cmp::Ordering::Greater => {}
+        }
+    }
     match table.binary_search_by_key(&key, |(existing, _)| *existing) {
         Ok(slot) => table[slot].1 = value,
         Err(slot) => table.insert(slot, (key, value)),
@@ -103,6 +116,15 @@ impl FrameTypeMap {
 
     pub(crate) fn rebind_proposition(&self, clause: &mut Proposition) {
         if self.fields.is_empty() && self.cases.is_empty() {
+            return;
+        }
+        if let Proposition::StructuralCaseMembership { subject, case } = clause {
+            if self.path_changes(subject.path()) {
+                let mut path = subject.path().to_vec();
+                self.rebind_path(&mut path);
+                *subject = StructuralCaseSubject::new(subject.root(), path);
+            }
+            *case = self.case(*case);
             return;
         }
         let mut clauses = vec![clause];

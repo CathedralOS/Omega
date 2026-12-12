@@ -566,6 +566,32 @@ fn check_only_subject(
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, None))
 }
 
+fn contains_sorted_source_id(build_sources: &[source_text::SourceId], target: usize) -> bool {
+    let Some(first) = build_sources.first() else {
+        return false;
+    };
+    match first.0.cmp(&target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = build_sources.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match build_sources[last_index].0.cmp(&target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return false;
+    }
+    build_sources[1..last_index]
+        .binary_search_by_key(&target, |id| id.0)
+        .is_ok()
+}
+
 fn requires_provisional_subject_check(
     typed: &source_compiler::representations::source_state::TypedTrees,
     build_sources: &[source_text::SourceId],
@@ -575,9 +601,7 @@ fn requires_provisional_subject_check(
         return true;
     };
     let is_user_build = |span: source_text::SourceSpan| {
-        build_sources
-            .binary_search_by_key(&span.source_id.0, |id| id.0)
-            .is_ok()
+        contains_sorted_source_id(build_sources, span.source_id.0)
             && sources
                 .get(span.source_id)
                 .is_some_and(|file| file.origin == source_admission::SourceOrigin::User)

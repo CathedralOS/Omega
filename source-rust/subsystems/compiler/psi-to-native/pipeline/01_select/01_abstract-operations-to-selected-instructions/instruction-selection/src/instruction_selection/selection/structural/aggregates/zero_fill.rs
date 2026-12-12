@@ -114,6 +114,7 @@ pub(crate) fn emit_zero_chunks(
             _ => needs_gpr = true,
         }
     }
+    let row_provenance = provenance(row);
     let zero_vec256 = if needs_vec256 {
         let (mat_zero_key, store_256_key) =
             vector256_zero_keys(builder).ok_or_else(SelectedInstructionError::custody)?;
@@ -122,7 +123,7 @@ pub(crate) fn emit_zero_chunks(
             SelectedInstructionKind::PackedMaterializeZero256,
             mat_zero_key,
             &[reg],
-            provenance(row),
+            row_provenance.clone(),
         )?;
         Some((reg, store_256_key))
     } else {
@@ -136,7 +137,7 @@ pub(crate) fn emit_zero_chunks(
             SelectedInstructionKind::PackedMaterializeZero,
             mat_zero_key,
             &[reg],
-            provenance(row),
+            row_provenance.clone(),
         )?;
         Some((reg, store_128_key))
     } else {
@@ -144,7 +145,7 @@ pub(crate) fn emit_zero_chunks(
     };
     let zero_gpr = if needs_gpr {
         let reg = transport_register(builder, place, 0)?;
-        builder.emit_materialize_i64(IntegerValue::Unsigned(0), reg, provenance(row))?;
+        builder.emit_materialize_i64(IntegerValue::Unsigned(0), reg, row_provenance.clone())?;
         Some(reg)
     } else {
         None
@@ -161,7 +162,7 @@ pub(crate) fn emit_zero_chunks(
                 },
                 store_256_key,
                 &[ptr, reg],
-                provenance(row),
+                row_provenance.clone(),
             )?;
         } else if width == 16 {
             let (reg, store_128_key) = zero_vec128.ok_or_else(SelectedInstructionError::custody)?;
@@ -171,11 +172,11 @@ pub(crate) fn emit_zero_chunks(
                 },
                 store_128_key,
                 &[ptr, reg],
-                provenance(row),
+                row_provenance.clone(),
             )?;
         } else {
             let reg = zero_gpr.ok_or_else(SelectedInstructionError::custody)?;
-            builder.emit_store(displacement, width, ptr, reg, provenance(row))?;
+            builder.emit_store(displacement, width, ptr, reg, row_provenance.clone())?;
         }
     }
     Ok(())
@@ -210,11 +211,12 @@ pub(crate) fn whole_home(
         }
         return emit_zero_chunks(builder, row, place, pointer, &chunks[..len], role);
     }
+    let row_provenance = provenance(row);
     let count = transport_register(builder, place, 0)?;
     builder.emit_materialize_i64(
         IntegerValue::Unsigned(u128::from(byte_size)),
         count,
-        provenance(row),
+        row_provenance.clone(),
     )?;
     let cursor = super::super::byte_field_store::scratch(builder, 2)?;
     memory(builder, row, place, 0, byte_size, role)?;
@@ -226,6 +228,6 @@ pub(crate) fn whole_home(
             .zero_bytes
             .ok_or(SelectedInstructionError::custody())?,
         &[pointer, count, cursor],
-        provenance(row),
+        row_provenance,
     )
 }

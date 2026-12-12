@@ -55,9 +55,10 @@ public machine test_provider_execution_host_binding_dedup_and_settlement()
     );
     require_true(deduped_again.status == |provider_execution|::ADMISSION_OK && deduped_again.unique_count == 3u64);
 
-    let demanded_imports: [u64; 3] = [10u64, 25u64, 30u64];
-    let sorted_awaited: [u64; 2] = [15u64, 25u64];
-    mutable settled_out: [|provider_execution|::BoundaryHostBinding; 3] = [
+    let demanded_imports: [u64; 4] = [10u64, 20u64, 25u64, 30u64];
+    let sorted_awaited: [u64; 4] = [15u64, 22u64, 25u64, 40u64];
+    mutable settled_out: [|provider_execution|::BoundaryHostBinding; 4] = [
+        |provider_execution|::BoundaryHostBinding { boundary_identity: 0u64, binding_kind: 0u8 },
         |provider_execution|::BoundaryHostBinding { boundary_identity: 0u64, binding_kind: 0u8 },
         |provider_execution|::BoundaryHostBinding { boundary_identity: 0u64, binding_kind: 0u8 },
         |provider_execution|::BoundaryHostBinding { boundary_identity: 0u64, binding_kind: 0u8 }
@@ -65,34 +66,36 @@ public machine test_provider_execution_host_binding_dedup_and_settlement()
     let settled: |provider_execution|::SettledHostBindingsResult = |provider_execution|::settle_demanded_host_bindings(
         0u64,
         @demanded_imports[..],
-        3u64,
+        4u64,
         @sorted_awaited[..],
-        2u64,
+        4u64,
         @sorted_bindings[..],
         3u64,
         @mutable settled_out[..]
     );
     require_true(settled.status == |provider_execution|::ADMISSION_OK);
-    require_true(settled.settled_count == 2u64);
+    require_true(settled.settled_count == 3u64);
     require_true(settled_out[0u64].boundary_identity == 10u64);
     require_true(settled_out[0u64].binding_kind == |provider_execution|::HOST_BINDING_REQUEST);
-    require_true(settled_out[1u64].boundary_identity == 30u64);
-    require_true(settled_out[1u64].binding_kind == |provider_execution|::HOST_BINDING_FILESYSTEM);
+    require_true(settled_out[1u64].boundary_identity == 20u64);
+    require_true(settled_out[1u64].binding_kind == |provider_execution|::HOST_BINDING_BINDING);
+    require_true(settled_out[2u64].boundary_identity == 30u64);
+    require_true(settled_out[2u64].binding_kind == |provider_execution|::HOST_BINDING_FILESYSTEM);
 
-    // Below-first (5) and above-last (99) misses exercise O(1) range rejection.
-    let missing_demanded: [u64; 3] = [5u64, 10u64, 99u64];
+    // Below-first (5), interior-gap (23), and above-last (99) misses exercise O(1) range rejection and narrowed interior search.
+    let missing_demanded: [u64; 4] = [5u64, 10u64, 23u64, 99u64];
     let missing_result: |provider_execution|::SettledHostBindingsResult = |provider_execution|::settle_demanded_host_bindings(
         1u64,
         @missing_demanded[..],
-        3u64,
+        4u64,
         @sorted_awaited[..],
-        2u64,
+        4u64,
         @sorted_bindings[..],
         3u64,
         @mutable settled_out[..]
     );
     require_true(missing_result.status == |provider_execution|::ADMISSION_MISSING_PROVIDER_OR_BINDING);
-    require_true(missing_result.missing_count == 3u64);
+    require_true(missing_result.missing_count == 4u64);
 
     mutable conflicting_bindings: [|provider_execution|::BoundaryHostBinding; 2] = [
         |provider_execution|::BoundaryHostBinding {

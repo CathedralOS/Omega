@@ -84,10 +84,15 @@ pub(super) fn validate_x86_64(
     {
         return Err(invalid());
     }
+    const MAX_X86_64_RECEIVER_RECIPES: usize = 6;
+    if private_entry_ram.len() > MAX_X86_64_RECEIVER_RECIPES {
+        return Err(invalid());
+    }
     let mut offset = 14;
     let mut end = receiver;
-    let mut residences = Vec::with_capacity(private_entry_ram.len());
-    for recipe in private_entry_ram {
+    let mut residences = [(0u64, 0u64); MAX_X86_64_RECEIVER_RECIPES];
+    let mut headers: [Vec<u8>; MAX_X86_64_RECEIVER_RECIPES] = std::array::from_fn(|_| Vec::new());
+    for (recipe_index, recipe) in private_entry_ram.iter().enumerate() {
         let alignment = recipe.alignment();
         if !alignment.is_power_of_two() {
             return Err(invalid());
@@ -99,10 +104,12 @@ pub(super) fn validate_x86_64(
         let header = start
             .checked_add(recipe.contents().len() as u64)
             .ok_or_else(invalid)?;
+        let header_bytes = recipe.observation_header();
         end = header
-            .checked_add(recipe.observation_header().len() as u64)
+            .checked_add(header_bytes.len() as u64)
             .ok_or_else(invalid)?;
-        residences.push((start, header));
+        residences[recipe_index] = (start, header);
+        headers[recipe_index] = header_bytes;
         for (index, byte) in recipe.contents().iter().enumerate() {
             if bytes.get(offset..offset + 2) != Some(&[0xc6, 0x05])
                 || bytes.get(offset + 6) != Some(byte)
@@ -129,14 +136,11 @@ pub(super) fn validate_x86_64(
         (0x4c, 0x05),
         (0x4c, 0x0d),
     ];
-    for ordinal in 0..private_entry_ram.len() {
+    let count = private_entry_ram.len();
+    for (ordinal, &(rex, modrm)) in argument_encodings[..count].iter().enumerate() {
         let index =
             recipe_index_for_runtime_position(private_entry_ram, ordinal).ok_or_else(invalid)?;
         let expected = residences[index].0;
-        let (rex, modrm) = argument_encodings
-            .get(ordinal)
-            .copied()
-            .ok_or_else(invalid)?;
         if bytes.get(offset..offset + 3) != Some(&[rex, 0x8d, modrm])
             || rip_relative(bytes, address, offset + 3) != Some(expected)
         {
@@ -150,8 +154,11 @@ pub(super) fn validate_x86_64(
         return Err(invalid());
     }
     offset += 5;
-    for (recipe, &(original, header_address)) in private_entry_ram.iter().zip(&residences) {
-        let header = recipe.observation_header();
+    for ((recipe, &(original, header_address)), header) in private_entry_ram
+        .iter()
+        .zip(&residences[..count])
+        .zip(&headers[..count])
+    {
         for (index, byte) in header.iter().enumerate() {
             if bytes.get(offset..offset + 2) != Some(&[0xc6, 0x05])
                 || bytes.get(offset + 6) != Some(byte)
@@ -166,17 +173,19 @@ pub(super) fn validate_x86_64(
             (header_address, header.len()),
             (original, recipe.contents().len()),
         ] {
-            if bytes.get(offset..offset + 10) != Some(&[0xb8, 1, 0, 0, 0, 0xbf, 3, 0, 0, 0])
-                || bytes.get(offset + 10..offset + 13) != Some(&[0x48, 0x8d, 0x35])
+            let chunk = bytes.get(offset..offset + 46).ok_or_else(invalid)?;
+            let length_bytes = (length as u32).to_le_bytes();
+            if chunk[0..10] != [0xb8, 1, 0, 0, 0, 0xbf, 3, 0, 0, 0]
+                || chunk[10..13] != [0x48, 0x8d, 0x35]
                 || rip_relative(bytes, address, offset + 13) != Some(source)
-                || bytes.get(offset + 17) != Some(&0xba)
-                || bytes.get(offset + 18..offset + 22) != Some(&(length as u32).to_le_bytes())
-                || bytes.get(offset + 22..offset + 26) != Some(&[0x0f, 0x05, 0x48, 0x3d])
-                || bytes.get(offset + 26..offset + 30) != Some(&(length as u32).to_le_bytes())
-                || bytes.get(offset + 30..offset + 46)
-                    != Some(&[
+                || chunk[17] != 0xba
+                || chunk[18..22] != length_bytes
+                || chunk[22..26] != [0x0f, 0x05, 0x48, 0x3d]
+                || chunk[26..30] != length_bytes
+                || chunk[30..46]
+                    != [
                         0x74, 14, 0xbf, 200, 0, 0, 0, 0xb8, 0xe7, 0, 0, 0, 0x0f, 0x05, 0x0f, 0x0b,
-                    ])
+                    ]
             {
                 return Err(invalid());
             }

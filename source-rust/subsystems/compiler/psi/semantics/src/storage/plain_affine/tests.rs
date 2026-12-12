@@ -397,6 +397,94 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
 }
 
 #[test]
+fn return_claim_masks_reset_and_cover_word_boundaries() {
+    use terminal_psi::{StructuralPathSegment as Path, StructuralResultClaimBinding as Binding};
+    for count in [64, 65] {
+        let mut catalogue = (1..count)
+            .map(|case| vec![Path::Case(id(case))])
+            .collect::<Vec<_>>();
+        let required = vec![Path::FixedIndex(0)];
+        catalogue.push(required.clone());
+        let optional = Binding {
+            claim: id(1),
+            path: catalogue[0].clone(),
+        };
+        let mandatory = Binding {
+            claim: id(2),
+            path: required.clone(),
+        };
+        let duplicate = Binding {
+            claim: id(3),
+            path: required,
+        };
+        let both = [optional.clone(), mandatory.clone()];
+        let repeated = [mandatory.clone(), duplicate];
+        for _ in 0..2 {
+            assert!(crate::result_claim_paths_match_returns(
+                &catalogue,
+                [both.as_slice(), std::slice::from_ref(&mandatory)]
+            ));
+            assert!(!crate::result_claim_paths_match_returns(
+                &catalogue,
+                [both.as_slice(), std::slice::from_ref(&optional)]
+            ));
+            assert!(!crate::result_claim_paths_match_returns(
+                &catalogue,
+                [repeated.as_slice()]
+            ));
+            catalogue.reverse();
+        }
+        catalogue.push(catalogue[0].clone());
+        assert!(!crate::result_claim_paths_match_returns(
+            &catalogue,
+            [both.as_slice()]
+        ));
+    }
+}
+
+#[test]
+fn typed_claim_catalogues_check_prefixes_in_any_order() {
+    use terminal_psi::{
+        ArrayExtent, StructuralPathSegment as Path, StructuralResultClaimBinding as Binding,
+    };
+    for count in [3, 10] {
+        let mut types = transfer_only_types(true);
+        types[0].shape = StructuralTypeShape::FixedArray {
+            element: id(3),
+            length: ArrayExtent::Literal(count),
+        };
+        let bindings = (0..count)
+            .map(|index| Binding {
+                claim: id(index + 1),
+                path: vec![Path::FixedIndex(index)],
+            })
+            .collect::<Vec<_>>();
+        let validate = |paths: &[Binding]| {
+            crate::validate_result_claim_catalog(types.iter(), id(1), paths, [bindings.as_slice()])
+        };
+        validate(&bindings).unwrap();
+        let mut reordered = bindings.clone();
+        reordered.rotate_left(1);
+        validate(&reordered).unwrap();
+        reordered.last_mut().unwrap().path = bindings[1].path.clone();
+        assert_eq!(
+            validate(&reordered),
+            Err(crate::ResultClaimCatalogError::OverlappingPaths)
+        );
+        reordered.last_mut().unwrap().path.clear();
+        assert_eq!(
+            validate(&reordered),
+            Err(crate::ResultClaimCatalogError::OverlappingPaths)
+        );
+        reordered.rotate_right(1);
+        assert_eq!(
+            validate(&reordered),
+            Err(crate::ResultClaimCatalogError::OverlappingPaths)
+        );
+    }
+}
+
+#[test]
 fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
     let mut types = transfer_only_types(false);
     types[2].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
@@ -2490,6 +2578,70 @@ fn reconvergence_scopes_keep_reverse_declaration_order_across_regions() {
 }
 
 #[test]
+fn direct_array_moves_keep_high_indices_and_reverse_order() {
+    use terminal_psi::{ArrayExtent, StructuralPathSegment as Path, StructuralTypeShape};
+    let mut types = reconvergence_types();
+    let element = StructuralTypeId::new(2).unwrap();
+    types[0].shape = StructuralTypeShape::FixedArray {
+        element,
+        length: ArrayExtent::Literal(64),
+    };
+    let root = StructuralTypeId::new(1).unwrap();
+    let moved = [vec![Path::FixedIndex(1)]];
+    let scope = [0, 1, 2, 63].map(|index| vec![Path::FixedIndex(index)]);
+    let expected = [63, 2, 0].map(|index| (vec![Path::FixedIndex(index)], element));
+    let partition =
+        |limit| crate::partial_affine_residuals_in_regions(&types, root, &moved, &scope, limit);
+    assert_eq!(partition(3).unwrap(), expected);
+    assert!(partition(2).is_none());
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &moved, &moved, 0)
+            .unwrap()
+            .is_empty()
+    );
+    let remaining = crate::partial_affine_residuals(&types, root, &moved, 63).unwrap();
+    assert_eq!(remaining.len(), 63);
+    assert_eq!(remaining[0], expected[0]);
+    assert_eq!(remaining[62], expected[2]);
+}
+
+#[test]
+fn nested_array_moves_preserve_the_prefix_and_whole_sibling() {
+    use terminal_psi::{ArrayExtent, StructuralPathSegment as Path, StructuralTypeShape};
+    let mut types = reconvergence_types();
+    let root = types[0].id;
+    let inner = types[1].id;
+    let element = types[2].id;
+    types[0].shape = StructuralTypeShape::FixedArray {
+        element: inner,
+        length: ArrayExtent::Literal(2),
+    };
+    types[1].shape = StructuralTypeShape::FixedArray {
+        element,
+        length: ArrayExtent::Literal(3),
+    };
+    let moved = [vec![Path::FixedIndex(0), Path::FixedIndex(1)]];
+    assert_eq!(
+        crate::partial_affine_residuals(&types, root, &moved, 3).unwrap(),
+        [
+            (vec![Path::FixedIndex(1)], inner),
+            (vec![Path::FixedIndex(0), Path::FixedIndex(2)], element),
+            (vec![Path::FixedIndex(0), Path::FixedIndex(0)], element),
+        ]
+    );
+    assert!(crate::partial_affine_residuals(&types, root, &moved, 2).is_none());
+    let same_element = [0, 2].map(|index| vec![Path::FixedIndex(0), Path::FixedIndex(index)]);
+    assert_eq!(
+        crate::partial_affine_residuals(&types, root, &same_element, 2).unwrap(),
+        [
+            (vec![Path::FixedIndex(1)], inner),
+            (vec![Path::FixedIndex(0), Path::FixedIndex(1)], element),
+        ]
+    );
+    assert!(crate::partial_affine_residuals(&types, root, &same_element, 1).is_none());
+}
+
+#[test]
 fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
     use terminal_psi::{
         ArrayExtent, StructuralPathSegment as Path, StructuralTypeShape,
@@ -2510,8 +2662,98 @@ fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
             StructuralTypeId::new(3).unwrap()
         ),]
     );
+    let high_index = u64::MAX - 1;
+    let field_at = |index, field| vec![Path::FixedIndex(index), Path::Field(Identity(field))];
+    let scope = [
+        field_at(1, 3),
+        field_at(1, 4),
+        vec![Path::FixedIndex(high_index)],
+    ];
+    let moved_once = [field_at(1, 3), field_at(high_index, 4)];
+    let leaf = types[2].id;
+    assert_eq!(
+        crate::partial_affine_residuals_in_regions(&types, root, &moved_once, &scope, 2).unwrap(),
+        [(field_at(high_index, 3), leaf), (field_at(1, 4), leaf)]
+    );
+    let fully_moved = [field_at(1, 3), field_at(1, 4), field_at(high_index, 4)];
+    assert_eq!(
+        crate::partial_affine_residuals_in_regions(&types, root, &fully_moved, &scope, 1).unwrap(),
+        [(field_at(high_index, 3), leaf)]
+    );
+    let invalid = [field_at(u64::MAX, 3)];
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &invalid, &scope, 4).is_none()
+    );
+
     let whole = vec![Vec::new()];
     assert!(crate::partial_affine_residuals_in_regions(&types, root, &moved, &whole, 1).is_none());
+}
+
+#[test]
+fn vacancy_requires_exact_or_complete_disjoint_coverage() {
+    use terminal_psi::{StructuralPathSegment as Path, TerminalIdentityIndex as Identity};
+
+    let types = reconvergence_types();
+    let root = StructuralTypeId::new(1).unwrap();
+    let field_path = |identity| Path::Field(Identity(identity));
+    let vacant = |missing: &[Vec<Path>], region: &[Path]| {
+        crate::structural_region_is_vacant(&types, root, missing, region, &|_, _| false)
+    };
+    let missing = [
+        vec![field_path(1)],
+        vec![field_path(2), field_path(3)],
+        vec![field_path(2), field_path(4)],
+    ];
+    assert!(vacant(&missing, &[]));
+    assert!(!vacant(&missing[..2], &[]));
+    assert!(vacant(&missing, &[field_path(1)]));
+    assert!(vacant(&missing, &[field_path(2)]));
+    assert!(!vacant(&missing[..2], &[field_path(2)]));
+    assert!(!vacant(&missing, &[field_path(1), field_path(3)]));
+    assert!(!vacant(&missing, &[field_path(9)]));
+    let overlapping = [Vec::new(), vec![field_path(1)]];
+    assert!(!vacant(&overlapping, &[field_path(1)]));
+    assert!(vacant(&overlapping, &[]));
+}
+
+#[test]
+fn nested_vacancy_uses_case_evidence_for_the_receiving_path() {
+    use semantic_vocabulary::StructuralCaseId;
+    use terminal_psi::{
+        StructuralCaseDeclaration, StructuralPathSegment as Path, StructuralTypeShape,
+        TerminalIdentityIndex as Identity,
+    };
+    let mut types = reconvergence_types();
+    let selected = StructuralCaseId::new(1).unwrap();
+    types[1].shape = StructuralTypeShape::Mixed {
+        fields: types[1].shape.direct_fields().unwrap().to_vec(),
+        cases: vec![StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id: selected,
+            identity: Identity(10),
+            fields: Vec::new(),
+        }],
+    };
+    let root = StructuralTypeId::new(1).unwrap();
+    let region = [Path::Field(Identity(1))];
+    let missing = [
+        vec![Path::Field(Identity(1)), Path::Field(Identity(3))],
+        vec![Path::Field(Identity(1)), Path::Field(Identity(4))],
+    ];
+    assert!(!crate::structural_region_is_vacant(
+        &types,
+        root,
+        &missing,
+        &region,
+        &|_, _| false,
+    ));
+    assert!(crate::structural_region_is_vacant(
+        &types,
+        root,
+        &missing,
+        &region,
+        &|path, case| path == region && case == selected,
+    ));
 }
 
 #[test]
@@ -2591,6 +2833,109 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
             StructuralTypeId::new(3).unwrap()
         ),]
     );
+
+    // Payload and common fields share the same nested record shape.
+    // Their cleanup paths must stay distinct and preserve payload-first order.
+    let selected = Path::Case(StructuralCaseId::new(1).unwrap());
+    let combined_scope = [payload[0].clone(), common[0].clone()];
+    let reversed_scope = [common[0].clone(), payload[0].clone()];
+    let overlapping_scope = [payload[0].clone(), moved[0].clone()];
+    let repeated_scope = [payload[0].clone(), payload[0].clone()];
+    for invalid in [reversed_scope, overlapping_scope, repeated_scope] {
+        assert!(
+            crate::partial_affine_residuals_in_regions(&types, root, &moved, &invalid, 3).is_none()
+        );
+    }
+    let combined_moves = [
+        moved[0].clone(),
+        vec![Path::Field(Identity(1)), Path::Field(Identity(3))],
+    ];
+    let leaf = StructuralTypeId::new(3).unwrap();
+    assert_eq!(
+        crate::partial_affine_residuals_in_regions(
+            &types,
+            root,
+            &combined_moves,
+            &combined_scope,
+            2
+        )
+        .unwrap(),
+        [
+            (
+                vec![
+                    selected.clone(),
+                    Path::Field(Identity(2)),
+                    Path::Field(Identity(4))
+                ],
+                leaf
+            ),
+            (
+                vec![Path::Field(Identity(1)), Path::Field(Identity(4))],
+                leaf
+            ),
+        ]
+    );
+    let repeated = [
+        moved[0].clone(),
+        vec![selected, Path::Field(Identity(2)), Path::Field(Identity(4))],
+    ];
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &repeated, &payload, 0)
+            .unwrap()
+            .is_empty()
+    );
+    let conflicting = [
+        payload[0].clone(),
+        vec![
+            Path::Case(StructuralCaseId::new(2).unwrap()),
+            Path::Field(Identity(5)),
+        ],
+    ];
+    assert!(crate::partial_affine_residuals(&types, root, &conflicting, 2).is_none());
+    // A different case may occupy the same storage even after an exact match.
+    assert!(!crate::structural_region_is_vacant(
+        &types,
+        root,
+        &conflicting,
+        &payload[0],
+        &|_, _| false,
+    ));
+}
+
+#[test]
+fn whole_and_nested_field_scopes_preserve_reverse_declaration_order() {
+    use terminal_psi::{
+        StructuralPathSegment as Path, StructuralTypeShape, TerminalIdentityIndex as Identity,
+    };
+    let mut types = reconvergence_types();
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields.reverse();
+    let root = StructuralTypeId::new(1).unwrap();
+    let field_path = |identity| Path::Field(Identity(identity));
+    let selected = [
+        vec![field_path(1)],
+        vec![field_path(2), field_path(3)],
+        vec![field_path(2), field_path(4)],
+    ];
+    let moved = [vec![field_path(2), field_path(4)]];
+    assert_eq!(
+        crate::partial_affine_residuals_in_regions(&types, root, &moved, &selected, 2).unwrap(),
+        [
+            (selected[0].clone(), StructuralTypeId::new(2).unwrap()),
+            (selected[1].clone(), StructuralTypeId::new(3).unwrap()),
+        ]
+    );
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &moved, &selected, 1).is_none()
+    );
+    let whole = [vec![field_path(1)], vec![field_path(2)]];
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &whole, &selected, 0)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -2627,6 +2972,9 @@ fn scoped_cleanup_does_not_inspect_an_unrequested_erased_field() {
         ),]
     );
     let erased = vec![vec![Path::Field(Identity(50))]];
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &erased, &erased, 0).is_none()
+    );
     assert!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &erased, 1).is_none(),
         "scoping cannot create runtime custody for an erased field"
@@ -3431,6 +3779,51 @@ fn copyable_home_retires_only_on_the_branch_that_establishes_it() {
         .unwrap();
     skipped_cleanup.clear();
     verify(&machine, &types).unwrap();
+}
+
+#[test]
+fn cleanup_checks_every_root_before_reporting_an_edge_mismatch() {
+    use TerminalAffineCleanupAction::RetireHome;
+    let verify_roster = |places: &[u64]| {
+        let mut machine = transferring(&[id(1); 4], &[], Vec::new());
+        let (_, actions) = machine.blocks[0]
+            .terminator
+            .cleanup_rosters_mut()
+            .next()
+            .unwrap();
+        actions.extend(places.iter().map(|&place| RetireHome(id(place))));
+        let mut plan = Plan::default();
+        for root in [id(1), id(2)] {
+            plan.affine_roots.insert(root);
+            plan.scheduled_roots.insert(root);
+        }
+        plan.copyable_owned_roots.insert(id(3));
+        plan.cleanup
+            .push((id(1), vec![RetireHome(id(2)), RetireHome(id(1))]));
+        verify_schedule(&machine, plan)
+    };
+
+    verify_roster(&[2, 3, 1]).expect("copyable retirement does not consume a scheduled action");
+    for roster in [&[2][..], &[1, 2], &[2, 1, 1]] {
+        assert!(matches!(
+            verify_roster(roster),
+            Err(Error::Malformed {
+                detail: "normal edge affine disposal differs from its canonical schedule",
+                site: None
+            })
+        ));
+    }
+    assert!(matches!(verify_roster(&[1, 2, 4]), Err(Error::Malformed {
+        detail: "disposal of storage the affine schedule does not own",
+        site: Some(Site::Edge(edge))
+    }) if edge == id(1)));
+    assert!(matches!(
+        verify_roster(&[1, 2, 5]),
+        Err(Error::Malformed {
+            detail: "cleanup root is outside the machine",
+            site: None
+        })
+    ));
 }
 
 #[test]

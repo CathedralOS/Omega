@@ -183,31 +183,31 @@ public machine collect_crossed_unit_writes(
     }
 }
 
-machine binary_search_u64_loop(
+machine binary_search_u64_span(
     buf: @[u64],
-    len: u64,
     target: u64,
     lo: u64,
-    hi: u64,
-    budget: u64
+    span: u64
 ) -> bool
-    requires len <= buf.length && lo <= hi && hi <= len
-    terminates by budget
+    requires lo <= buf.length && span <= buf.length - lo
+    terminates by span
 {
-    match lo < hi && budget > 0u64 {
-        false -> false,
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi {
+    match span == 0u64 {
+        true -> false,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < buf.length - lo {
                 false -> false,
                 true -> {
+                    let mid: u64 = lo + half;
                     let cur: u64 = buf[mid];
                     match cur == target {
                         true -> true,
                         false -> {
                             match cur < target {
-                                true -> binary_search_u64_loop(buf, len, target, mid + 1u64, hi, budget - 1u64),
-                                false -> binary_search_u64_loop(buf, len, target, lo, mid, budget - 1u64)
+                                true -> binary_search_u64_span(buf, target, mid + 1u64, span_m1 - half),
+                                false -> binary_search_u64_span(buf, target, lo, half)
                             }
                         }
                     }
@@ -234,9 +234,18 @@ machine build_span_closes_loop(
         false -> written,
         true -> {
             let inst: InstUnitSummary = insts[idx];
-            let writes_class: bool = (inst.written_unit_mask & class_units_mask) != 0u64;
-            let is_crossed: bool = binary_search_u64_loop(crossed, crossed_len, idx, 0u64, crossed_len, crossed_len);
-            let closes_here: bool = inst.is_redefinition || (writes_class && !is_crossed);
+            let closes_here: bool = match inst.is_redefinition {
+                true -> true,
+                false ->
+                    match (inst.written_unit_mask & class_units_mask) == 0u64 {
+                        true -> false,
+                        false ->
+                            match crossed_len == 0u64 {
+                                true -> true,
+                                false -> !binary_search_u64_span(crossed, idx, 0u64, crossed_len)
+                            }
+                    }
+            };
             match closes_here {
                 true -> {
                     out_closes[written] = idx;

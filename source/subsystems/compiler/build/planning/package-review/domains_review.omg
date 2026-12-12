@@ -328,6 +328,46 @@ machine search_governed_field(
     }
 }
 
+machine search_governed_field_fast(
+    fields: @[GovernedFieldRow],
+    handle: u32
+) -> u64 {
+    match fields.length == 0u64 {
+        true -> fields.length,
+        false -> {
+            let first: u32 = fields[0u64].handle;
+            match first == handle {
+                true -> 0u64,
+                false ->
+                    match handle < first {
+                        true -> fields.length,
+                        false -> {
+                            let last_index: u64 = fields.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> fields.length,
+                                false -> {
+                                    let last: u32 = fields[last_index].handle;
+                                    match last == handle {
+                                        true -> last_index,
+                                        false ->
+                                            match last < handle {
+                                                true -> fields.length,
+                                                false ->
+                                                    match last_index > 1u64 {
+                                                        true -> search_governed_field(fields, handle, 1u64, last_index - 1u64),
+                                                        false -> fields.length
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 // Mirrors `domains.rs::domain_access_plan::{field_identity, region_of}`.
 public machine resolve_domain_access_region(
     schema_root: u32,
@@ -343,7 +383,7 @@ public machine resolve_domain_access_region(
                 field_name_id: 0u32
             },
         _ -> {
-            let idx: u64 = search_governed_field(governed_fields, handle, 0u64, governed_fields.length);
+            let idx: u64 = search_governed_field_fast(governed_fields, handle);
             match idx < governed_fields.length {
                 true -> {
                     let f: GovernedFieldRow = governed_fields[idx];
@@ -465,6 +505,46 @@ machine find_decl_row(
             }
         },
         _ -> decls.length
+    }
+}
+
+machine find_decl_row_fast(
+    decls: @[DomainDeclGraphRow],
+    symbol_id: u32
+) -> u64 {
+    match decls.length == 0u64 {
+        true -> decls.length,
+        false -> {
+            let first: u32 = decls[0u64].symbol_id;
+            match first == symbol_id {
+                true -> 0u64,
+                false ->
+                    match symbol_id < first {
+                        true -> decls.length,
+                        false -> {
+                            let last_index: u64 = decls.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> decls.length,
+                                false -> {
+                                    let last: u32 = decls[last_index].symbol_id;
+                                    match last == symbol_id {
+                                        true -> last_index,
+                                        false ->
+                                            match last < symbol_id {
+                                                true -> decls.length,
+                                                false ->
+                                                    match last_index > 1u64 {
+                                                        true -> find_decl_row(decls, symbol_id, 1u64, last_index - 1u64),
+                                                        false -> decls.length
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -688,7 +768,7 @@ public machine expand_domain_requirements(
                             true -> {
                                 included[included_len] = item;
                                 let next_inc: u64 = included_len + 1u64;
-                                let didx: u64 = find_decl_row(ds, item.symbol_id, 0u64, ds.length);
+                                let didx: u64 = find_decl_row_fast(ds, item.symbol_id);
                                 match didx < ds.length {
                                     true -> {
                                         let decl: DomainDeclGraphRow = ds[didx];

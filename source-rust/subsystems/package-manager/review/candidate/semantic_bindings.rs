@@ -63,25 +63,41 @@ fn lookup_consumer_bindings(
     consumer: &PackageKey,
     purpose: DependencyPurpose,
 ) -> Result<usize, usize> {
-    if let Some(((last_consumer, last_purpose), _)) = groups.last() {
-        match last_consumer
-            .cmp(consumer)
-            .then_with(|| (*last_purpose).cmp(&purpose))
-        {
-            std::cmp::Ordering::Less => return Err(groups.len()),
-            std::cmp::Ordering::Equal => return Ok(groups.len() - 1),
-            std::cmp::Ordering::Greater => {
-                return groups[..groups.len() - 1].binary_search_by(
-                    |((existing_consumer, existing_purpose), _)| {
-                        existing_consumer
-                            .cmp(consumer)
-                            .then_with(|| (*existing_purpose).cmp(&purpose))
-                    },
-                );
-            }
-        }
+    let Some(((last_consumer, last_purpose), _)) = groups.last() else {
+        return Err(0);
+    };
+    let last_index = groups.len() - 1;
+    match last_consumer
+        .cmp(consumer)
+        .then_with(|| (*last_purpose).cmp(&purpose))
+    {
+        std::cmp::Ordering::Less => return Err(groups.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
     }
-    Err(0)
+    if last_index == 0 {
+        return Err(0);
+    }
+    let ((first_consumer, first_purpose), _) = &groups[0];
+    match first_consumer
+        .cmp(consumer)
+        .then_with(|| (*first_purpose).cmp(&purpose))
+    {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match groups[1..last_index].binary_search_by(|((existing_consumer, existing_purpose), _)| {
+        existing_consumer
+            .cmp(consumer)
+            .then_with(|| (*existing_purpose).cmp(&purpose))
+    }) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
 }
 
 pub(super) fn semantic_bindings_by_consumer(

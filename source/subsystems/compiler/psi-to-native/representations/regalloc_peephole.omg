@@ -510,7 +510,7 @@ public machine inst_clobber_gpr_mask(
                         _ -> 0
                     },
                 19 ->
-                    match ins.imm != 0 {
+                    match !x64_register_product(ins) {
                         true -> 774,
                         _ -> 0
                     },
@@ -534,6 +534,14 @@ public machine inst_clobber_gpr_mask(
                 _ -> 0
             }
     }
+}
+
+// Only full-width wrapping products can reuse exact IMUL without a
+// narrower result normalization. Saturation and traps use the policy path.
+public machine x64_register_product(
+    ins: |psi|::Inst
+) -> bool {
+    ins.op == |psi|::OP_MUL_TRAP && (ins.imm == |psi|::ARITH_EXACT || (ins.imm == |psi|::ARITH_WRAP && (ins.type_id == |psi|::TY_U64 || ins.type_id == |psi|::TY_I64)))
 }
 
 public machine op_is_reg_aware(
@@ -617,7 +625,7 @@ public machine op_is_reg_aware(
                 11 -> true,
                 12 -> true,
                 13 -> true,
-                19 -> (ins.imm == 0),
+                19 -> x64_register_product(ins),
                 20 -> (ins.imm == 0),
                 21 -> (ins.imm == 0),
                 22 -> true,
@@ -1103,7 +1111,7 @@ public machine detect_foldable_consts(
         let ins: |psi|::Inst = ir.insts[d];
         let bits: u64 = const_signed_bits(ins);
         let fits: bool = ins.op == |psi|::OP_CONST_INT && (val_flags[v] & VF_PIN_STACK) == 0 && match arch == ARCH_A64 {
-            true -> fits_a64_uimm12(bits),
+            true -> fits_a64_uimm12(bits) || ((bits & 4095) == 0 && fits_a64_uimm12(bits >> 12u64)),
             _ -> fits_simm32(bits)
         };
         val_flags[v] = match fits {
@@ -1193,6 +1201,7 @@ public machine detect_foldable_consts(
         let op: u8 = ins.op;
         let a0: u64 = ins.arg0;
         let a1: u64 = ins.arg1;
+        let product: bool = arch != ARCH_A64 && x64_register_product(ins);
         let is_rhs_foldable: bool = match arch == ARCH_A64 {
             true -> (op == 4 || op == 5 || op == 33 || op == 34 || (op >= 7 && op <= 10)),
             _ ->
@@ -1202,11 +1211,11 @@ public machine detect_foldable_consts(
         let is_shift_foldable: bool = (op == 26 || op == 27) && ins.imm == 0 && is_ci_flag(val_flags, a1) && val_cb(ir, val_def, a1) < 64;
         let is_pow2_divmod: bool = (op == 20 || op == 21) && ins.imm == 0 && !|psi|::is_signed_type(ins.type_id) && is_ci_flag(val_flags, a1)
             && is_pow2_u64(val_cb(ir, val_def, a1));
-        let rhs_hits: bool = (is_rhs_foldable && is_ci_flag(val_flags, a1)) || is_shift_foldable || is_pow2_divmod;
-        let lhs_cmp_hits: bool = !rhs_hits && (op >= 7 && op <= 10) && is_ci_flag(val_flags, a0);
+        let rhs_hits: bool = ((is_rhs_foldable || product) && is_ci_flag(val_flags, a1)) || is_shift_foldable || is_pow2_divmod;
+        let lhs_hits: bool = !rhs_hits && (product || (op >= 7 && op <= 10)) && is_ci_flag(val_flags, a0);
         transition {
             rhs_hits -> inc_fu(a1, fold_uses),
-            lhs_cmp_hits -> inc_fu(a0, fold_uses),
+            lhs_hits -> inc_fu(a0, fold_uses),
             _ -> true
         }
     }

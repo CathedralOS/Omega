@@ -16,6 +16,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as a64words;
 use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as lp;
 
 public trait LayoutStorageEmitTests {
@@ -299,6 +300,237 @@ machine check_hosted_targets(
         },
         _ -> {
         }
+    }
+}
+
+machine arm64_materialization_emit(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    out.len = 0;
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0xffffffff00000000u64));
+    require_true(out.len == 4 && |lp|::read_u32_le(@out.bytes[..], 0) == 0xB2607FE1u32);
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x5555555555555555u64));
+    require_true(out.len == 8 && |lp|::read_u32_le(@out.bytes[..], 4) == 0xB200F3E1u32);
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x55555555u64));
+    require_true(out.len == 12 && |lp|::read_u32_le(@out.bytes[..], 8) == 0x3200F3E1u32);
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0xffff1234u64));
+    require_true(out.len == 16 && |lp|::read_u32_le(@out.bytes[..], 12) == 0x129DB961u32);
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x1234ffffu64));
+    require_true(out.len == 20 && |lp|::read_u32_le(@out.bytes[..], 16) == 0x12BDB961u32);
+    out.len = 0;
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x155555555u64));
+    require_true(out.len == 8);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0x3200F3E1u32);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2C00021u32);
+    out.len = 0;
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x1FFFF1234u64));
+    require_true(out.len == 8);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0x129DB961u32);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2C00021u32);
+    out.len = 0;
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x1234555555555555u64));
+    require_true(out.len == 8);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0xB200F3E1u32);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2E24681u32);
+    out.len = 0;
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x5555123455559ABCu64));
+    require_true(out.len == 12);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 0) == 0xB200F3E1u32);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 4) == 0xF2935781u32);
+    require_true(|lp|::read_u32_le(@out.bytes[..], 8) == 0xF2C24681u32);
+    out.len = 0;
+    require_true(|a64words|::emit_mov_imm64(out, 31, 0x55555555u64));
+    require_true(out.len == 8);
+    require_true(|a64words|::emit_mov_imm64(out, 31, 0x1234555555555555u64));
+    require_true(out.len == 24);
+}
+
+machine arm64_shifted_arithmetic_emit(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decls[10].kind = |arena|::DECL_MACHINE;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+    mutable plan: |ra|::RegAllocPlan;
+    check_arm64_immediate(prog, ir, cs, @mutable plan, out, 2, |psi|::OP_ADD_TRAP, 4096, 0x91400400u32, true);
+    check_arm64_immediate(prog, ir, cs, @mutable plan, out, 3, |psi|::OP_SUB_WRAP, 16773120, 0xD17FFC00u32, true);
+    check_arm64_immediate(prog, ir, cs, @mutable plan, out, 5, |psi|::OP_CMP_EQ, 8192, 0xF140081Fu32, true);
+    check_arm64_immediate(prog, ir, cs, @mutable plan, out, 2, |psi|::OP_ADD_TRAP, 4097, 0x91400400u32, false);
+    check_arm64_immediate(prog, ir, cs, @mutable plan, out, 3, |psi|::OP_SUB_WRAP, 16777216, 0xD17FFC00u32, false);
+    check_arm64_immediate(prog, ir, cs, @mutable plan, out, 5, |psi|::OP_CMP_EQ, 8193, 0xF140081Fu32, false);
+}
+
+machine check_arm64_immediate(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer,
+    target: u8,
+    operation: u8,
+    value: u64,
+    expected: u32,
+    folded: bool
+)
+    crashes? Trap
+{
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    |obuf|::reset_output(out);
+    ir.decl_id = 10;
+    let result_type: u16 = match operation == |psi|::OP_CMP_EQ {
+        true -> |psi|::TY_BOOL,
+        _ -> |psi|::TY_U64
+    };
+    ir.ret_type = result_type;
+    ir.ok = true;
+    let source: u64 = read_operand(ir, |psi|::TY_U64, 1);
+    let constant: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: constant, arg0: 0, arg1: 0, imm: value, src_tok: 0 }, 0);
+    let result_value: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: result_type, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: operation, type_id: result_type, dst: result_value, arg0: source, arg1: constant, imm: 0, src_tok: 0 }, 0);
+    let last: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: result_type, dst: 0, arg0: result_value, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    require_true(|native|::emit_body_with_plan(target, prog, ir, cs, plan, out));
+    require_true(|ra|::is_folded_all(plan, constant) == folded);
+    let mask: u32 = match operation == |psi|::OP_CMP_EQ {
+        true -> 0xFFFFFC1Fu32,
+        _ -> 0xFFFFFC00u32
+    };
+    require_true(has_arm64_immediate(out, 0, mask, expected) == folded);
+}
+
+machine has_arm64_immediate(
+    out: @|obuf|::OutputBuffer,
+    offset: u64,
+    mask: u32,
+    expected: u32
+) -> bool
+    requires offset <= 65536u64
+    terminates by 65536u64 - offset
+{
+    transition offset <= 65532 && offset + 4 <= out.len {
+        true ->
+            match (|lp|::read_u32_le(@out.bytes[..], offset) & mask) == expected {
+                true -> true,
+                _ -> has_arm64_immediate(out, offset + 4, mask, expected)
+            },
+        _ -> false
+    }
+}
+
+// Decode an IMUL with a signed byte (0x6B) or signed 32-bit immediate (0x69).
+// Zero denotes a case that must keep the factor materialized.
+machine product_immediate_x64_emit(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decls[10].kind = |arena|::DECL_MACHINE;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+    mutable plan: |ra|::RegAllocPlan;
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 1, |psi|::TY_U64, |psi|::ARITH_EXACT, 127, false, 107);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 4, |psi|::TY_U64, |psi|::ARITH_WRAP, 128, true, 105);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 6, |psi|::TY_I64, |psi|::ARITH_WRAP, 18446744073709551488, false, 107);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 4, |psi|::TY_I64, |psi|::ARITH_EXACT, 18446744073709551487, true, 105);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 1, |psi|::TY_U64, |psi|::ARITH_WRAP, 4294967295, false, 0);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 4, |psi|::TY_U32, |psi|::ARITH_WRAP, 127, false, 0);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 1, |psi|::TY_U64, |psi|::ARITH_SAT, 127, false, 0);
+    check_immediate_product(prog, ir, cs, @mutable plan, out, 4, |psi|::TY_U64, |psi|::ARITH_TRAP, 127, false, 0);
+}
+
+machine check_immediate_product(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer,
+    target: u8,
+    carrier: u16,
+    policy: u64,
+    factor: u64,
+    constant_first: bool,
+    opcode: u8
+)
+    crashes? Trap
+{
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    |obuf|::reset_output(out);
+    ir.decl_id = 10;
+    ir.ret_type = carrier;
+    ir.ok = true;
+    let source: u64 = read_operand(ir, carrier, 1);
+    let constant: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: carrier, def_inst: 2, src_tok: 0 }, 0);
+    let negative: u64 = match carrier == |psi|::TY_I64 && factor >= 9223372036854775808u64 {
+        true -> 1,
+        _ -> 0
+    };
+    let magnitude: u64 = match negative == 1 && factor > 0 {
+        true -> (18446744073709551615u64 - factor) + 1u64,
+        _ -> factor
+    };
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: carrier, dst: constant, arg0: negative, arg1: 0, imm: magnitude, src_tok: 0 }, 0);
+    let left: u64 = match constant_first {
+        true -> constant,
+        _ -> source
+    };
+    let right: u64 = match constant_first {
+        true -> source,
+        _ -> constant
+    };
+    let product: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: carrier, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MUL_TRAP, type_id: carrier, dst: product, arg0: left, arg1: right, imm: policy, src_tok: 0 }, 0);
+    let last: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: carrier, dst: 0, arg0: product, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    require_true(|native|::emit_body_with_plan(target, prog, ir, cs, plan, out));
+    require_true(|ra|::is_folded_all(plan, constant) == (opcode != 0));
+    require_true(has_immediate_product(out, 0, 107, factor) == (opcode == 107));
+    require_true(has_immediate_product(out, 0, 105, factor) == (opcode == 105));
+}
+
+machine has_immediate_product(
+    out: @|obuf|::OutputBuffer,
+    offset: u64,
+    opcode: u8,
+    factor: u64
+) -> bool
+    requires offset <= 65536u64
+    terminates by 65536u64 - offset
+{
+    transition offset <= 65532 && offset + 4 <= out.len {
+        true -> {
+            let product: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
+            let expected: u32 = 0x00C00048u32 | ((opcode as u32) << 8u32) | (((factor & 255) as u32) << 24u32);
+            transition {
+                (product & 0xFFC0FFF8u32) != expected -> has_immediate_product(out, offset + 1, opcode, factor),
+                opcode == 107 -> true,
+                offset <= 65529 && offset + 7 <= out.len -> |lp|::read_u32_le(@out.bytes[..], offset + 3) == ((factor & 4294967295) as u32),
+                _ -> false
+            }
+        },
+        _ -> false
     }
 }
 
@@ -682,40 +914,158 @@ machine x64_case_payload_keeps_tag(
         },
         _ -> require_true(false)
     }
-    machine save_code(
-        a: @[u8],
-        b: @mutable [u8],
-        size: u64,
-        i: u64
-    )
-        requires i <= size
-        terminates by size - i
-    {
-        transition i < size && i < a.length && i < b.length {
-            true -> {
-                b[i] = a[i];
-                save_code(a, b, size, i + 1)
-            },
-            _ -> {
-            }
-        }
-    }
+}
 
-    machine same_code(
-        a: @[u8],
-        b: @[u8],
-        size: u64,
-        i: u64
-    ) -> bool
-        requires i <= size
-        terminates by size - i
-    {
-        transition {
-            i >= size -> true,
-            i < a.length && i < b.length && a[i] == b[i] -> same_code(a, b, size, i + 1),
-            _ -> false
+machine save_code(
+    a: @[u8],
+    b: @mutable [u8],
+    size: u64,
+    i: u64
+)
+    requires i <= size
+    terminates by size - i
+{
+    transition i < size && i < a.length && i < b.length {
+        true -> {
+            b[i] = a[i];
+            save_code(a, b, size, i + 1)
+        },
+        _ -> {
         }
     }
+}
+
+machine same_code(
+    a: @[u8],
+    b: @[u8],
+    size: u64,
+    i: u64
+) -> bool
+    requires i <= size
+    terminates by size - i
+{
+    transition {
+        i >= size -> true,
+        i < a.length && i < b.length && a[i] == b[i] -> same_code(a, b, size, i + 1),
+        _ -> false
+    }
+}
+
+// Make a subslice, read from the old slice, and write back one element.
+// Applying a numeric policy keeps both the scale and the load/store width.
+machine qualified_slice_elements(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decls[1].kind = |arena|::DECL_MACHINE;
+    let wrapped: u16 = |psi|::intern_qual_type(prog, |psi|::TY_I32, |arena|::DOM_MASK_WRAPPING, 0);
+    require_true(wrapped != |psi|::TY_I32 && |psi|::strip_domains(prog, wrapped) == |psi|::TY_I32);
+    check_slice_carrier(prog, ir, cs, out, wrapped, 1)
+}
+
+machine check_slice_carrier(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    wrapped: u16,
+    target: u8
+)
+    requires target <= 7
+    crashes? Trap
+    terminates by 7u64 - (target as u64)
+{
+    transition target <= 6 {
+        true -> {
+            mutable expected: [u8; 512];
+            require_true(emit_slice_access(prog, ir, cs, out, |psi|::TY_I32, target));
+            let size: u64 = out.len;
+            require_true(size > 0 && size <= expected.length);
+            save_code(@out.bytes[..], @mutable expected[..], size, 0);
+            require_true(emit_slice_access(prog, ir, cs, out, wrapped, target));
+            require_true(out.len == size && same_code(@expected[..], @out.bytes[..], size, 0));
+            require_true(emit_slice_access(prog, ir, cs, out, |psi|::TY_U8, target));
+            require_true(out.len != size || !same_code(@expected[..], @out.bytes[..], size, 0));
+            check_slice_carrier(prog, ir, cs, out, wrapped, target + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine emit_slice_access(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    element: u16,
+    target: u8
+) -> bool {
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    |obuf|::reset_output(out);
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    let source: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 1,
+            copy_kind: |arena|::COPY_COPY,
+            type_id: |psi|::TY_SLICE,
+            elem_type: element,
+            field_count: 2,
+            ..
+        },
+        0
+    );
+    let header: u64 = |psi|::push_place_sized(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: |arena|::COPY_COPY,
+            type_id: |psi|::TY_SLICE,
+            elem_type: element,
+            field_count: 2,
+            ..
+        },
+        16,
+        8,
+        0
+    );
+    let lower: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: lower, imm: 1,.. }, 0);
+    let upper: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 2,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: upper, imm: 3,.. }, 0);
+    let window: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_SLICE, def_inst: 3,.. }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_MAKE_SUBSLICE,
+            type_id: |psi|::TY_SLICE,
+            dst: window,
+            arg0: source,
+            arg1: header,
+            imm: ((lower & 65535) << 16) | (upper & 65535),
+            ..
+        },
+        0
+    );
+    let value: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: element, def_inst: 4,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SLICE_READ, type_id: element, dst: value, arg0: source, arg1: lower,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SLICE_WRITE, type_id: element, dst: source, arg0: lower, arg1: value,.. }, 0);
+    let last: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    ir.ok = last == 6 && ir.place_count == 2 && ir.val_count == 4 && ir.block_count == 1;
+    cs.ok = true;
+    |native|::emit_body(target, prog, ir, cs, out)
 }
 
 machine nested_array_place_extent(

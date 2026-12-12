@@ -109,6 +109,9 @@ pub(crate) fn expand_unmatched_sums(
     only_machines: Option<&[usize]>,
     parallel: bool,
 ) -> Checked<(Option<ReusableModuleAnalyses>, Vec<usize>)> {
+    if only_machines.is_some_and(<[usize]>::is_empty) {
+        return Ok((carried, dirty));
+    }
     let type_has = type_contains_case_cleanup(&module.types.structural_types);
     if let Some(flags) = &type_has
         && !flags.iter().any(|&flag| flag)

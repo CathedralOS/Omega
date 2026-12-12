@@ -399,9 +399,7 @@ impl<T: Default> PagedArenaSet<T> {
             generation > self.first_generation,
             "split generation must exceed first generation"
         );
-        let split = self
-            .additional_pages
-            .partition_point(|(page_generation, _)| *page_generation < generation);
+        let split = first_page_at_or_after(&self.additional_pages, generation);
         let mut taken = Self::with_generation(self.first_generation);
         taken.current_generation = self.current_generation.max(generation);
         if split == self.additional_pages.len() {
@@ -822,15 +820,65 @@ impl<T: Default> PagedArenaSet<T> {
             self.remember_page_index(generation, page_index);
             return page_index;
         }
-        match self
-            .additional_pages
-            .binary_search_by_key(&generation, |(page_generation, _)| *page_generation)
-        {
+        let last_index = self.additional_pages.len() - 1;
+        match search_generation_page(&self.additional_pages[..last_index], generation) {
             Ok(_) => panic!("paged arena generation {generation} already exists"),
             Err(page_index) => {
                 self.additional_pages.insert(page_index, (generation, page));
                 self.rebuild_generation_page_indexes();
                 page_index
+            }
+        }
+    }
+}
+
+#[inline]
+fn first_page_at_or_after<P>(pages: &[(u32, P)], generation: u32) -> usize {
+    let Some((first_generation, _)) = pages.first() else {
+        return 0;
+    };
+    if *first_generation >= generation {
+        return 0;
+    }
+    let last_index = pages.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if pages[last_index].0 < generation {
+        return pages.len();
+    }
+    if last_index == 1 || pages[last_index - 1].0 < generation {
+        return last_index;
+    }
+    1 + pages[1..last_index].partition_point(|(page_generation, _)| *page_generation < generation)
+}
+
+#[inline]
+fn search_generation_page<P>(pages: &[(u32, P)], generation: u32) -> Result<usize, usize> {
+    let Some((first_generation, _)) = pages.first() else {
+        return Err(0);
+    };
+    match first_generation.cmp(&generation) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = pages.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match pages[last_index].0.cmp(&generation) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(pages.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match pages[1..last_index]
+                .binary_search_by_key(&generation, |(page_generation, _)| *page_generation)
+            {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
             }
         }
     }

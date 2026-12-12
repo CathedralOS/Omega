@@ -1,0 +1,487 @@
+// Self-host Omega port of `fold_x86_scalar_memory_alu_operands` in
+// `selected_rewrites/vector_promotion/address_mode_fold.rs`:
+// folds single-use `Load64` / `Load8` into x86-64 memory-operand
+// `CompareMemI64`, `CompareMemI64Immediate`, and `AddMemI64` while
+// preserving foreign-call provenance, trap/memory ordering, and RFLAGS liveness.
+
+public const INST_OTHER: u8 = 0u8;
+public const INST_LOAD64: u8 = 1u8;
+public const INST_LOAD8: u8 = 2u8;
+public const INST_COMPARE_I64: u8 = 3u8;
+public const INST_COMPARE_I64_IMM: u8 = 4u8;
+public const INST_ADD_I64: u8 = 5u8;
+public const INST_COMPARE_MEM_I64: u8 = 6u8;
+public const INST_COMPARE_MEM_I64_IMM: u8 = 7u8;
+public const INST_ADD_MEM_I64: u8 = 8u8;
+public const INST_MAT_BOOL_EQ_OR_UNSIGNED: u8 = 9u8;
+public const INST_MAT_BOOL_SIGNED: u8 = 10u8;
+
+public const TERM_OTHER: u8 = 0u8;
+public const TERM_RETURN: u8 = 1u8;
+public const TERM_BRANCH_EQ_OR_UNSIGNED: u8 = 2u8;
+public const TERM_BRANCH_SIGNED: u8 = 3u8;
+
+public const I32_MAX_U32: u32 = 2147483647u32;
+
+public data X86MemAluInst [copy] {
+    kind: u8;
+    operand_0: u32;
+    operand_1: u32;
+    operand_2: u32;
+    operand_count: u8;
+    byte_offset: u32;
+    byte_size: u8;
+    mem_on_left: bool;
+    immediate_fits_i32: bool;
+    immediate_fits_u8: bool;
+    has_fixed_or_tied: bool;
+    is_protected_foreign: bool;
+    is_trap_and_memory_free: bool;
+    reads_flags: bool;
+    writes_or_clobbers_flags: bool;
+    defines_operand_0: bool;
+    defines_operand_1: bool;
+    defines_operand_2: bool;
+}
+
+public data X86MemAluCapabilities [copy] {
+    has_cmp_mem_i64: bool;
+    has_cmp_mem_i64_imm: bool;
+    has_add_mem_i64: bool;
+}
+
+public data X86MemAluFoldSummary [copy] {
+    folded_count: u32;
+    cmp_mem_folds: u32;
+    cmp_mem_imm_folds: u32;
+    add_mem_folds: u32;
+}
+
+machine count_uses_of_register(
+    inst: X86MemAluInst,
+    register_id: u32
+) -> u8 {
+    let use_0: u8 = match inst.operand_count >= 1u8 && !inst.defines_operand_0 && inst.operand_0 == register_id {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let use_1: u8 = match inst.operand_count >= 2u8 && !inst.defines_operand_1 && inst.operand_1 == register_id {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let use_2: u8 = match inst.operand_count >= 3u8 && !inst.defines_operand_2 && inst.operand_2 == register_id {
+        true -> 1u8,
+        false -> 0u8
+    };
+    use_0 + use_1 + use_2
+}
+
+machine instruction_defines_register(
+    inst: X86MemAluInst,
+    register_id: u32
+) -> bool {
+    (inst.operand_count >= 1u8 && inst.defines_operand_0 && inst.operand_0 == register_id) || (inst.operand_count >= 2u8 && inst.defines_operand_1
+        && inst.operand_1 == register_id) || (inst.operand_count >= 3u8 && inst.defines_operand_2 && inst.operand_2 == register_id)
+}
+
+machine find_sole_safe_consumer(
+    instructions: @[X86MemAluInst],
+    removed: @[bool],
+    loaded_register: u32,
+    base_register: u32,
+    probe_index: u64
+) -> u64
+    requires probe_index <= instructions.length
+    ensures result <= instructions.length
+    terminates by instructions.length - probe_index
+{
+    transition (probe_index < instructions.length) {
+        false -> instructions.length,
+        true -> {
+            let is_removed: bool = match probe_index < removed.length {
+                true -> removed[probe_index],
+                false -> false
+            };
+            match is_removed {
+                true -> find_sole_safe_consumer(instructions, removed, loaded_register, base_register, probe_index + 1u64),
+                false -> {
+                    let mid: X86MemAluInst = instructions[probe_index];
+                    let uses_loaded: u8 = count_uses_of_register(mid, loaded_register);
+                    match uses_loaded > 0u8 {
+                        true -> {
+                            match uses_loaded == 1u8 && !mid.has_fixed_or_tied && !mid.is_protected_foreign {
+                                true -> probe_index,
+                                false -> instructions.length
+                            }
+                        },
+                        false -> {
+                            match !mid.is_trap_and_memory_free || instruction_defines_register(mid, base_register) {
+                                true -> instructions.length,
+                                false -> find_sole_safe_consumer(instructions, removed, loaded_register, base_register, probe_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine flags_only_unsigned_or_eq_after(
+    instructions: @[X86MemAluInst],
+    removed: @[bool],
+    terminator_kind: u8,
+    probe_index: u64
+) -> bool
+    requires probe_index <= instructions.length
+    terminates by instructions.length - probe_index
+{
+    transition (probe_index < instructions.length) {
+        false -> {
+            terminator_kind == TERM_BRANCH_EQ_OR_UNSIGNED
+        },
+        true -> {
+            let is_removed: bool = match probe_index < removed.length {
+                true -> removed[probe_index],
+                false -> false
+            };
+            match is_removed {
+                true -> flags_only_unsigned_or_eq_after(instructions, removed, terminator_kind, probe_index + 1u64),
+                false -> {
+                    let after: X86MemAluInst = instructions[probe_index];
+                    match after.reads_flags && after.kind != INST_MAT_BOOL_EQ_OR_UNSIGNED {
+                        true -> false,
+                        false -> {
+                            match after.writes_or_clobbers_flags {
+                                true -> true,
+                                false -> flags_only_unsigned_or_eq_after(instructions, removed, terminator_kind, probe_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine flags_provably_dead_after(
+    instructions: @[X86MemAluInst],
+    removed: @[bool],
+    terminator_kind: u8,
+    terminator_reads_flags: bool,
+    probe_index: u64
+) -> bool
+    requires probe_index <= instructions.length
+    terminates by instructions.length - probe_index
+{
+    transition (probe_index < instructions.length) {
+        false -> {
+            !terminator_reads_flags && terminator_kind == TERM_RETURN
+        },
+        true -> {
+            let is_removed: bool = match probe_index < removed.length {
+                true -> removed[probe_index],
+                false -> false
+            };
+            match is_removed {
+                true -> flags_provably_dead_after(instructions, removed, terminator_kind, terminator_reads_flags, probe_index + 1u64),
+                false -> {
+                    let after: X86MemAluInst = instructions[probe_index];
+                    match after.reads_flags {
+                        true -> false,
+                        false -> {
+                            match after.writes_or_clobbers_flags {
+                                true -> true,
+                                false -> flags_provably_dead_after(instructions, removed, terminator_kind, terminator_reads_flags, probe_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine saturating_add_u32(
+    left: u32,
+    right: u32
+) -> u32 {
+    let limit: u32 = 4294967295u32 - right;
+    match left <= limit {
+        true -> left + right,
+        false -> 4294967295u32
+    }
+}
+
+machine init_bool_slice(
+    flags: @mutable [bool],
+    flag_index: u64
+)
+    requires flag_index <= flags.length
+    terminates by flags.length - flag_index
+{
+    transition (flag_index < flags.length) {
+        false -> {
+        },
+        true -> {
+            flags[flag_index] = false;
+            init_bool_slice(flags, flag_index + 1u64)
+        }
+    }
+}
+
+machine fold_x86_memory_alu_step(
+    instructions: @mutable [X86MemAluInst],
+    removed: @mutable [bool],
+    use_counts: @[u8],
+    multi_def: @[bool],
+    capabilities: X86MemAluCapabilities,
+    terminator_kind: u8,
+    terminator_reads_flags: bool,
+    load_index: u64,
+    cmp_mem_acc: u32,
+    cmp_mem_imm_acc: u32,
+    add_mem_acc: u32
+) -> X86MemAluFoldSummary
+    requires load_index <= instructions.length
+    terminates by instructions.length - load_index
+{
+    transition (load_index < instructions.length) {
+        false ->
+            X86MemAluFoldSummary {
+                folded_count: saturating_add_u32(saturating_add_u32(cmp_mem_acc, cmp_mem_imm_acc), add_mem_acc),
+                cmp_mem_folds: cmp_mem_acc,
+                cmp_mem_imm_folds: cmp_mem_imm_acc,
+                add_mem_folds: add_mem_acc
+            },
+        true -> {
+            let already_removed: bool = match load_index < removed.length {
+                true -> removed[load_index],
+                false -> false
+            };
+            let load: X86MemAluInst = instructions[load_index];
+            let load_width: u8 = match load.kind == INST_LOAD64 {
+                true -> 8u8,
+                false ->
+                    match load.kind == INST_LOAD8 {
+                        true -> 1u8,
+                        false -> 0u8
+                    }
+            };
+            let base: u32 = load.operand_0;
+            let loaded: u32 = load.operand_1;
+            let base_u64: u64 = base as u64;
+            let loaded_u64: u64 = loaded as u64;
+            let base_multi: bool = match base_u64 < multi_def.length {
+                true -> multi_def[base_u64],
+                false -> true
+            };
+            let loaded_multi: bool = match loaded_u64 < multi_def.length {
+                true -> multi_def[loaded_u64],
+                false -> true
+            };
+            let loaded_uses: u8 = match loaded_u64 < use_counts.length {
+                true -> use_counts[loaded_u64],
+                false -> 0u8
+            };
+            let load_eligible: bool = !already_removed && load_width != 0u8 && load.operand_count == 2u8 && !load.has_fixed_or_tied && !load.is_protected_foreign
+                && load.byte_offset <= I32_MAX_U32 && base != loaded && !base_multi && !loaded_multi && loaded_uses == 1u8;
+
+            mutable next_cmp: u32 = cmp_mem_acc;
+            mutable next_cmp_imm: u32 = cmp_mem_imm_acc;
+            mutable next_add: u32 = add_mem_acc;
+
+            match load_eligible {
+                true -> {
+                    let use_index: u64 = find_sole_safe_consumer(instructions, removed, loaded, base, load_index + 1u64);
+                    match use_index < instructions.length {
+                        true -> {
+                            let consumer: X86MemAluInst = instructions[use_index];
+                            match consumer.kind == INST_COMPARE_I64 && load_width == 8u8 && capabilities.has_cmp_mem_i64 && consumer.operand_count == 2u8 {
+                                true -> {
+                                    let left_is_loaded: bool = consumer.operand_0 == loaded && consumer.operand_1 != loaded;
+                                    let right_is_loaded: bool = consumer.operand_1 == loaded && consumer.operand_0 != loaded;
+                                    match left_is_loaded || right_is_loaded {
+                                        true -> {
+                                            let reg_operand: u32 = match left_is_loaded {
+                                                true -> consumer.operand_1,
+                                                false -> consumer.operand_0
+                                            };
+                                            instructions[use_index] = X86MemAluInst {
+                                                kind: INST_COMPARE_MEM_I64,
+                                                operand_0: reg_operand,
+                                                operand_1: base,
+                                                operand_2: 0u32,
+                                                operand_count: 2u8,
+                                                byte_offset: load.byte_offset,
+                                                byte_size: 8u8,
+                                                mem_on_left: left_is_loaded,
+                                                immediate_fits_i32: false,
+                                                immediate_fits_u8: false,
+                                                has_fixed_or_tied: false,
+                                                is_protected_foreign: false,
+                                                is_trap_and_memory_free: false,
+                                                reads_flags: false,
+                                                writes_or_clobbers_flags: true,
+                                                defines_operand_0: false,
+                                                defines_operand_1: false,
+                                                defines_operand_2: false
+                                            };
+                                            match load_index < removed.length {
+                                                true -> {
+                                                    removed[load_index] = true;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            next_cmp = saturating_add_u32(next_cmp, 1u32);
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                    match consumer.kind == INST_COMPARE_I64_IMM && capabilities.has_cmp_mem_i64_imm && consumer.operand_count == 1u8 {
+                                        true -> {
+                                            let can_fold_imm: bool = match load_width == 8u8 {
+                                                true -> consumer.immediate_fits_i32,
+                                                false ->
+                                                    consumer.immediate_fits_u8 && flags_only_unsigned_or_eq_after(
+                                                        instructions,
+                                                        removed,
+                                                        terminator_kind,
+                                                        use_index + 1u64
+                                                    )
+                                            };
+                                            match can_fold_imm {
+                                                true -> {
+                                                    instructions[use_index] = X86MemAluInst {
+                                                        kind: INST_COMPARE_MEM_I64_IMM,
+                                                        operand_0: base,
+                                                        operand_1: 0u32,
+                                                        operand_2: 0u32,
+                                                        operand_count: 1u8,
+                                                        byte_offset: load.byte_offset,
+                                                        byte_size: load_width,
+                                                        mem_on_left: true,
+                                                        immediate_fits_i32: consumer.immediate_fits_i32,
+                                                        immediate_fits_u8: consumer.immediate_fits_u8,
+                                                        has_fixed_or_tied: false,
+                                                        is_protected_foreign: false,
+                                                        is_trap_and_memory_free: false,
+                                                        reads_flags: false,
+                                                        writes_or_clobbers_flags: true,
+                                                        defines_operand_0: false,
+                                                        defines_operand_1: false,
+                                                        defines_operand_2: false
+                                                    };
+                                                    match load_index < removed.length {
+                                                        true -> {
+                                                            removed[load_index] = true;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    next_cmp_imm = saturating_add_u32(next_cmp_imm, 1u32);
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                            match consumer.kind == INST_ADD_I64 && load_width == 8u8 && capabilities.has_add_mem_i64 && consumer.operand_count == 3u8 {
+                                                true -> {
+                                                    let flags_dead: bool = flags_provably_dead_after(
+                                                        instructions,
+                                                        removed,
+                                                        terminator_kind,
+                                                        terminator_reads_flags,
+                                                        use_index + 1u64
+                                                    );
+                                                    let left_is_loaded: bool = consumer.operand_0 == loaded && consumer.operand_1 != loaded;
+                                                    let right_is_loaded: bool = consumer.operand_1 == loaded && consumer.operand_0 != loaded;
+                                                    match flags_dead && (left_is_loaded || right_is_loaded) {
+                                                        true -> {
+                                                            let reg_operand: u32 = match left_is_loaded {
+                                                                true -> consumer.operand_1,
+                                                                false -> consumer.operand_0
+                                                            };
+                                                            instructions[use_index] = X86MemAluInst {
+                                                                kind: INST_ADD_MEM_I64,
+                                                                operand_0: reg_operand,
+                                                                operand_1: base,
+                                                                operand_2: consumer.operand_2,
+                                                                operand_count: 3u8,
+                                                                byte_offset: load.byte_offset,
+                                                                byte_size: 8u8,
+                                                                mem_on_left: false,
+                                                                immediate_fits_i32: false,
+                                                                immediate_fits_u8: false,
+                                                                has_fixed_or_tied: false,
+                                                                is_protected_foreign: false,
+                                                                is_trap_and_memory_free: false,
+                                                                reads_flags: false,
+                                                                writes_or_clobbers_flags: true,
+                                                                defines_operand_0: false,
+                                                                defines_operand_1: false,
+                                                                defines_operand_2: true
+                                                            };
+                                                            match load_index < removed.length {
+                                                                true -> {
+                                                                    removed[load_index] = true;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                            next_add = saturating_add_u32(next_add, 1u32);
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+
+            fold_x86_memory_alu_step(
+                instructions,
+                removed,
+                use_counts,
+                multi_def,
+                capabilities,
+                terminator_kind,
+                terminator_reads_flags,
+                load_index + 1u64,
+                next_cmp,
+                next_cmp_imm,
+                next_add
+            )
+        }
+    }
+}
+
+// 1:1 block driver mirroring `fold_x86_scalar_memory_alu_operands`.
+public machine fold_x86_memory_alu_block(
+    instructions: @mutable [X86MemAluInst],
+    removed: @mutable [bool],
+    use_counts: @[u8],
+    multi_def: @[bool],
+    capabilities: X86MemAluCapabilities,
+    terminator_kind: u8,
+    terminator_reads_flags: bool
+) -> X86MemAluFoldSummary {
+    init_bool_slice(removed, 0u64);
+    fold_x86_memory_alu_step(instructions, removed, use_counts, multi_def, capabilities, terminator_kind, terminator_reads_flags, 0u64, 0u32, 0u32, 0u32)
+}

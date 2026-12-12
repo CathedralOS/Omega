@@ -235,7 +235,11 @@ public machine test_flat_expected_entry_table_verification()
     let t10_dup: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 10u64);
     require_true(!t10_dup.found);
 
-    // Negative twin: unexpected key fails closed.
+    // Negative twins: below-first, interior, and after-last unexpected keys fail closed.
+    let t5: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 5u64);
+    require_true(!t5.found);
+    let t25: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 25u64);
+    require_true(!t25.found);
     let t99: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 99u64);
     require_true(!t99.found);
 

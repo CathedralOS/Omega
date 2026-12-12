@@ -102,14 +102,51 @@ impl Sources {
         format: semantic_vocabulary::IeeeFloatFormat,
     ) -> Result<&FloatMeaningSource, &'static str> {
         let position = self
-            .values
-            .binary_search_by_key(&id, |(value, _)| *value)
-            .map_err(|_| "float meaning projection has no actual scalar producer")?;
+            .find_value_position(id)
+            .ok_or("float meaning projection has no actual scalar producer")?;
         let source = &self.values[position].1;
         if source.format() != format {
             return Err("float meaning projection changes its actual source format");
         }
         Ok(source)
+    }
+
+    fn find_value_position(&self, id: ValueId) -> Option<usize> {
+        let first = self.values.first()?.0;
+        if id <= first {
+            return (id == first).then_some(0);
+        }
+        let last_index = self.values.len() - 1;
+        let last = self.values[last_index].0;
+        if id >= last {
+            return (id == last).then_some(last_index);
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        if let Some(slot) = id
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && self.values.get(slot).is_some_and(|(value, _)| *value == id)
+        {
+            return Some(slot);
+        }
+        if let Some(offset) = id
+            .get()
+            .checked_sub(first.get())
+            .and_then(|slot| usize::try_from(slot).ok())
+            && self
+                .values
+                .get(offset)
+                .is_some_and(|(value, _)| *value == id)
+        {
+            return Some(offset);
+        }
+        self.values[1..last_index]
+            .binary_search_by_key(&id, |(value, _)| *value)
+            .ok()
+            .map(|offset| 1 + offset)
     }
 
     pub fn source(&self, term: &ScalarTerm) -> Result<FloatMeaningSource, &'static str> {

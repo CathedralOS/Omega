@@ -103,12 +103,35 @@ enum ShownType {
     NeedsTyping,
 }
 
+fn landed_integer_type_name(
+    landed_type: numeric_literals::LandedIntegerType,
+) -> std::borrow::Cow<'static, str> {
+    use numeric_literals::LandedIntegerType;
+    use numerics::integer_carrier::IntegerSign;
+    match landed_type {
+        LandedIntegerType::Fixed(carrier) => match (carrier.is_signed(), carrier.width()) {
+            (false, 8) => std::borrow::Cow::Borrowed("u8"),
+            (false, 16) => std::borrow::Cow::Borrowed("u16"),
+            (false, 32) => std::borrow::Cow::Borrowed("u32"),
+            (false, 64) => std::borrow::Cow::Borrowed("u64"),
+            (false, 128) => std::borrow::Cow::Borrowed("u128"),
+            (true, 8) => std::borrow::Cow::Borrowed("i8"),
+            (true, 16) => std::borrow::Cow::Borrowed("i16"),
+            (true, 32) => std::borrow::Cow::Borrowed("i32"),
+            (true, 64) => std::borrow::Cow::Borrowed("i64"),
+            (true, 128) => std::borrow::Cow::Borrowed("i128"),
+            _ => std::borrow::Cow::Owned(carrier.to_string()),
+        },
+        LandedIntegerType::Addr => std::borrow::Cow::Borrowed("address"),
+        LandedIntegerType::Unbounded(IntegerSign::Signed) => std::borrow::Cow::Borrowed("i"),
+        LandedIntegerType::Unbounded(IntegerSign::Unsigned) => std::borrow::Cow::Borrowed("u"),
+    }
+}
+
 fn shown_type(syntax_trees: &SyntaxTrees, expression: ExpressionHandle) -> ShownType {
     match syntax_trees.expressions.expression(expression) {
         ExpressionNode::Integer(literal) => match literal.landing() {
-            Some(landing) => {
-                ShownType::Named(std::borrow::Cow::Owned(landing.landed_type.to_string()))
-            }
+            Some(landing) => ShownType::Named(landed_integer_type_name(landing.landed_type)),
             None => ShownType::Anonymous,
         },
         ExpressionNode::Float(spelling) => match spelling

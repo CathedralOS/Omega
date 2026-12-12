@@ -173,16 +173,17 @@ machine claim_bsearch_loop(
 
 machine probe_claim_at(
     live: @[ActivationClaim],
-    live_len: u64,
+    last_idx: u64,
     probe_index: u64,
     id: u64
 ) -> ClaimLookupResult
-    requires live_len <= live.length
-    requires probe_index < live_len
+    requires last_idx < live.length
+    requires 1u64 <= last_idx
+    requires probe_index < last_idx
 {
     match live[probe_index].id == id {
         true -> ClaimLookupResult { found: true, index: probe_index },
-        false -> claim_bsearch_loop(live, live_len, 0u64, live_len, id)
+        false -> claim_bsearch_loop(live, last_idx, 1u64, last_idx - 1u64, id)
     }
 }
 
@@ -210,13 +211,17 @@ public machine ledger_find_claim(
                                 false ->
                                     match id == first_id {
                                         true -> ClaimLookupResult { found: true, index: 0u64 },
-                                        false -> {
-                                            let offset: u64 = id - first_id;
-                                            match offset < live_len {
-                                                true -> probe_claim_at(live, live_len, offset, id),
-                                                false -> claim_bsearch_loop(live, live_len, 0u64, live_len, id)
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> ClaimLookupResult { found: false, index: 1u64 },
+                                                false -> {
+                                                    let offset: u64 = id - first_id;
+                                                    match offset < last_idx {
+                                                        true -> probe_claim_at(live, last_idx, offset, id),
+                                                        false -> claim_bsearch_loop(live, last_idx, 1u64, last_idx - 1u64, id)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }

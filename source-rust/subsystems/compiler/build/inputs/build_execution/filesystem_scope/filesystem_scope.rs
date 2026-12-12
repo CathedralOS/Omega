@@ -628,7 +628,7 @@ impl BuildMachineFilesystemScope {
         let mut completed_rest = sorted_completed.as_slice();
         for name in &self.required_outputs {
             let found = if completed.len() > 8 {
-                if let Ok(offset) = completed_rest.binary_search(&name.as_slice()) {
+                if let Some(offset) = lookup_sorted(completed_rest, &name.as_slice()) {
                     completed_rest = &completed_rest[offset + 1..];
                     true
                 } else {
@@ -686,6 +686,31 @@ impl BuildMachineFilesystemScope {
             return Ok(None);
         };
         capture(&self.build_dir, sponsor).map(Some)
+    }
+}
+
+fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
+    let first = slice.first()?;
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search(target)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }
 

@@ -514,6 +514,50 @@ public machine test_rankings_acyclic_and_settle()
     );
     assert_eq_u8(rc2, |r|::SETTLE_EQUAL_CIRCUIT);
     assert_eq_u8(verdicts_eq[1u64], |r|::EDGE_VERDICT_EQUAL_CIRCUIT);
+
+    // Zero-retained-edges fast path returns 1u8 without touching in_degree scratch.
+    let zero_mask: [u8; 2] = [0u8, 0u8];
+    mutable sentinel_in_deg: [u64; 2] = [77u64, 88u64];
+    let rc_zero: u8 = |r|::is_acyclic_rank_subgraph(
+        2u64,
+        @rank_blocks[..],
+        2u64,
+        @edges_ok[..],
+        @zero_mask[..],
+        @mutable sentinel_in_deg[..],
+        @mutable out_off[..],
+        @mutable out_cur[..],
+        @mutable out_tgt[..],
+        @mutable queue[..]
+    );
+    assert_eq_u8(rc_zero, 1u8);
+    assert_eq_u64(sentinel_in_deg[0u64], 77u64);
+
+    // Dense 1-based callee probe hits slot 0 for machine_id == 1u64 and slot 1 for machine_id == 2u64.
+    let dense_callees: [|r|::CalleeContractSummary; 2] = [
+        |r|::CalleeContractSummary {
+            machine_id: 1u64,
+            structural_param_count: 0u64,
+            termination: |r|::TERM_TERMINATES,
+            published_may_suspend: false,
+            published_may_block: false,
+            crash_route_count: 0u64,
+            service_ceiling_count: 0u64,
+            sync_entry_count: 0u64
+        },
+        |r|::CalleeContractSummary {
+            machine_id: 2u64,
+            structural_param_count: 1u64,
+            termination: |r|::TERM_TERMINATES,
+            published_may_suspend: false,
+            published_may_block: false,
+            crash_route_count: 0u64,
+            service_ceiling_count: 0u64,
+            sync_entry_count: 0u64
+        }
+    ];
+    assert_eq_u8(|r|::admit_pure_callee(5u64, 1u64, @dense_callees[..], 2u64), |r|::CALLEE_OK);
+    assert_eq_u8(|r|::admit_pure_callee(5u64, 2u64, @dense_callees[..], 2u64), |r|::CALLEE_ERR_IMPURE);
 }
 
 public machine test_rankings_lexicographic_goal()
@@ -553,4 +597,135 @@ public machine test_rankings_lexicographic_goal()
     assert_eq_u64(nodes[4u64].right, 3u64);
     assert_eq_u8(nodes[3u64].kind, |r|::GOAL_EQ);
     assert_eq_u64(nodes[3u64].left, 103u64);
+}
+
+public machine test_graph_dag_fast_path_and_self_dominance()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+{
+    // 4-block diamond DAG: 1 -> 2, 1 -> 3, 2 -> 4, 3 -> 4 (no backedges).
+    let dag_edges: [|g|::EdgeRow; 4] = [
+        |g|::EdgeRow { source_block: 1u64, target_block: 2u64 },
+        |g|::EdgeRow { source_block: 1u64, target_block: 3u64 },
+        |g|::EdgeRow { source_block: 2u64, target_block: 4u64 },
+        |g|::EdgeRow { source_block: 3u64, target_block: 4u64 }
+    ];
+    mutable succ_off: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable succ_tgt: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable pred_off: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pred_src: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable inc_edge: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable succ_cur: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable pred_cur: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_eq_u8(
+        |g|::build_csr_topology(
+            4u64,
+            4u64,
+            @dag_edges[..],
+            @mutable succ_off[..],
+            @mutable succ_tgt[..],
+            @mutable pred_off[..],
+            @mutable pred_src[..],
+            @mutable inc_edge[..],
+            @mutable succ_cur[..],
+            @mutable pred_cur[..]
+        ),
+        |g|::TOPO_OK
+    );
+
+    mutable visited: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let zf: |g|::DfsFrame = |g|::DfsFrame { slot: 0u64, next_edge: 0u64 };
+    mutable stack: [|g|::DfsFrame; 4] = [zf, zf, zf, zf];
+    mutable ordered: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_eq_u64(|g|::ordered_blocks(4u64, 0u64, @succ_off[..], @succ_tgt[..], @mutable visited[..], @mutable stack[..], @mutable ordered[..]), 4u64);
+
+    // Pre-fill assigned with sentinel 9u8 to confirm DAG fast path skips Kosaraju completely.
+    mutable assigned: [u8; 4] = [9u8, 9u8, 9u8, 9u8];
+    mutable comp_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable pending: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable cyclic: [u8; 4] = [1u8, 1u8, 1u8, 1u8];
+    |g|::cyclic_blocks(
+        4u64,
+        @succ_off[..],
+        @succ_tgt[..],
+        @pred_off[..],
+        @pred_src[..],
+        @ordered[..],
+        @mutable assigned[..],
+        @mutable comp_buf[..],
+        @mutable pending[..],
+        @mutable cyclic[..]
+    );
+    assert_eq_u8(cyclic[0u64], 0u8);
+    assert_eq_u8(cyclic[1u64], 0u8);
+    assert_eq_u8(cyclic[2u64], 0u8);
+    assert_eq_u8(cyclic[3u64], 0u8);
+    assert_eq_u8(assigned[0u64], 9u8);
+
+    // Self-loop on block 1 must trigger Kosaraju and mark block 1 cyclic.
+    let loop_edges: [|g|::EdgeRow; 1] = [|g|::EdgeRow { source_block: 1u64, target_block: 1u64 }];
+    mutable l_succ_off: [u64; 2] = [0u64, 0u64];
+    mutable l_succ_tgt: [u64; 1] = [0u64];
+    mutable l_pred_off: [u64; 2] = [0u64, 0u64];
+    mutable l_pred_src: [u64; 1] = [0u64];
+    mutable l_inc_edge: [u64; 1] = [0u64];
+    mutable l_succ_cur: [u64; 1] = [0u64];
+    mutable l_pred_cur: [u64; 1] = [0u64];
+    assert_eq_u8(
+        |g|::build_csr_topology(
+            1u64,
+            1u64,
+            @loop_edges[..],
+            @mutable l_succ_off[..],
+            @mutable l_succ_tgt[..],
+            @mutable l_pred_off[..],
+            @mutable l_pred_src[..],
+            @mutable l_inc_edge[..],
+            @mutable l_succ_cur[..],
+            @mutable l_pred_cur[..]
+        ),
+        |g|::TOPO_OK
+    );
+    let l_ord: [u64; 1] = [0u64];
+    mutable l_assigned: [u8; 1] = [0u8];
+    mutable l_comp: [u64; 1] = [0u64];
+    mutable l_pend: [u64; 1] = [0u64];
+    mutable l_cyc: [u8; 1] = [0u8];
+    |g|::cyclic_blocks(
+        1u64,
+        @l_succ_off[..],
+        @l_succ_tgt[..],
+        @l_pred_off[..],
+        @l_pred_src[..],
+        @l_ord[..],
+        @mutable l_assigned[..],
+        @mutable l_comp[..],
+        @mutable l_pend[..],
+        @mutable l_cyc[..]
+    );
+    assert_eq_u8(l_cyc[0u64], 1u8);
+
+    // Equal-point dominance returns DOM_OK_TRUE for valid point and DOM_ERR_FOREIGN for foreign point.
+    let ops: [|g|::OpLocation; 1] = [|g|::OpLocation { present: true, block_slot: 0u64, pos: 0u64 }];
+    let cleanups: [u64; 1] = [0u64];
+    let block_ends: [u64; 1] = [1u64];
+    let doms: [|g|::DominanceInterval; 1] = [|g|::DominanceInterval { start: 0u64, end: 1u64, depth: 1u64 }];
+    let valid_pt: |g|::ProgramPoint = |g|::ProgramPoint {
+        kind: |g|::POINT_BLOCK_ENTRY,
+        primary_id: 1u64,
+        ordinal: 0u64
+    };
+    let foreign_pt: |g|::ProgramPoint = |g|::ProgramPoint {
+        kind: |g|::POINT_BLOCK_ENTRY,
+        primary_id: 9u64,
+        ordinal: 0u64
+    };
+    assert_eq_u8(
+        |g|::dominates_program_point(valid_pt, valid_pt, 1u64, @ops[..], @loop_edges[..], @cleanups[..], @block_ends[..], @l_pred_off[..], @doms[..]),
+        |g|::DOM_OK_TRUE
+    );
+    assert_eq_u8(
+        |g|::dominates_program_point(foreign_pt, foreign_pt, 1u64, @ops[..], @loop_edges[..], @cleanups[..], @block_ends[..], @l_pred_off[..], @doms[..]),
+        |g|::DOM_ERR_FOREIGN
+    );
 }

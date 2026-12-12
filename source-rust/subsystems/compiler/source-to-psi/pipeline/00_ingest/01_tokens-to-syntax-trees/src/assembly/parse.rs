@@ -29,11 +29,11 @@ pub(crate) fn parse_asm_block_statement_handles<'tokens, 'source>(
         let label = if assembly_label_starts(input) {
             let (name, rest) = input.take_identifier()?;
             input = rest;
-            while input.at_contextual("requires") || input.at_contextual("ensures") {
-                let clause = input.at_contextual("requires");
-                input = input.take_contextual(if clause { "requires" } else { "ensures" })?;
+            while let Some(clause_word @ ("requires" | "ensures")) = input.current_word_spelling() {
+                let is_requires = clause_word == "requires";
+                input = input.take_contextual(clause_word)?;
                 let (expression, rest) = parse_expression_handle(syntax, input)?;
-                if clause {
+                if is_requires {
                     requires.push(expression);
                 } else {
                     ensures.push(expression);
@@ -254,10 +254,10 @@ fn parse_instruction<'tokens, 'source>(
     // A jump to a state accepts the same call/acknowledgement syntax as a transition.
     // A single bare identifier remains an ordinary operand for local label resolution.
     let is_transfer = matches!(mnemonic.as_str(syntax), "jmp" | "b");
-    let bare_identifier = input
-        .take_identifier()
-        .is_ok_and(|(_, rest)| instruction_end(rest));
-    let operands = if is_transfer && !bare_identifier && !instruction_end(input) {
+    let operands = if is_transfer
+        && !instruction_end(input)
+        && !(input.at_name_like() && instruction_end(input.restarted_after_first()))
+    {
         let (target, rest) = parse_transition_block_target_handle(syntax, input)?;
         input = rest;
         AssemblyOperands::Transition(target)
@@ -293,15 +293,19 @@ fn parse_instruction<'tokens, 'source>(
 }
 
 fn instruction_end(input: Input<'_, '_>) -> bool {
-    input.at_punctuation(PunctuationKind::Semicolon)
-        || input.at_punctuation(PunctuationKind::RightBrace)
+    matches!(
+        input.first_punctuation(),
+        Some(PunctuationKind::Semicolon | PunctuationKind::RightBrace)
+    )
 }
 
 fn assembly_label_starts(input: Input<'_, '_>) -> bool {
-    input.take_identifier().is_ok_and(|(_, rest)| {
-        rest.at_punctuation(PunctuationKind::Colon)
-            || matches!(rest.current_word_spelling(), Some("requires" | "ensures"))
-    })
+    if !input.at_name_like() {
+        return false;
+    }
+    let rest = input.restarted_after_first();
+    rest.at_punctuation(PunctuationKind::Colon)
+        || matches!(rest.current_word_spelling(), Some("requires" | "ensures"))
 }
 
 /// Only a nested `asm machine` block is a loop head that can rank itself.
@@ -452,13 +456,13 @@ fn parse_asm_contract<'tokens, 'source>(
                 if input.at_contextual("none") {
                     input = input.take_contextual("none")?;
                 } else {
-                    while !input.at_punctuation(PunctuationKind::LeftBrace)
-                        && !input.at_punctuation(PunctuationKind::Semicolon)
-                        && !matches!(
-                            input.current_word_spelling(),
-                            Some("requires" | "ensures" | "clobbers" | "registers" | "terminates")
-                        )
-                    {
+                    while !matches!(
+                        input.first_punctuation(),
+                        Some(PunctuationKind::LeftBrace | PunctuationKind::Semicolon)
+                    ) && !matches!(
+                        input.current_word_spelling(),
+                        Some("requires" | "ensures" | "clobbers" | "registers" | "terminates")
+                    ) {
                         let (register, rest) = input.take_identifier()?;
                         declared.push(register);
                         input = rest;

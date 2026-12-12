@@ -719,6 +719,10 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::LoadFloat64Frame => return self.rows.load_float64_frame,
             MachineSemanticKind::StoreFloat64Frame => return self.rows.store_float64_frame,
+            MachineSemanticKind::ExactMultiplyI64Immediate
+            | MachineSemanticKind::WrappingMultiplyI64Immediate => {
+                return self.rows.multiply_i64_immediate;
+            }
             MachineSemanticKind::MultiplyAddI64 => return self.rows.multiply_add_i64,
             MachineSemanticKind::CompareShiftedI64
             | MachineSemanticKind::TestShiftedI64

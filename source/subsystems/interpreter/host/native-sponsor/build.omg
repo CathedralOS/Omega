@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use native_sponsor_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_sponsor" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../native-worker" }));
+    _ = builder.tests.group::<|test|::NativeSponsorTests::run>();
+}

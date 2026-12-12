@@ -394,3 +394,61 @@ public machine collect_unique_missing_owned_rows(
         }
     }
 }
+
+public data ConformanceAritySummary [copy] {
+    type_parameter_count: u64;
+    lifetime_parameter_count: u64;
+}
+
+machine has_lifetime_free_generic_conformance_loop(
+    conformances: @[ConformanceAritySummary],
+    conformance_index: u64
+) -> bool
+    requires conformance_index <= conformances.length
+    terminates by conformances.length - conformance_index
+{
+    transition conformance_index < conformances.length {
+        false -> false,
+        true -> {
+            let entry: ConformanceAritySummary = conformances[conformance_index];
+            match entry.type_parameter_count > 0u64 && entry.lifetime_parameter_count == 0u64 {
+                true -> true,
+                false -> has_lifetime_free_generic_conformance_loop(conformances, conformance_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors the early-exit gate in `named_conformances::prepare_applied_implementation_arguments`.
+public machine has_lifetime_free_generic_conformance(
+    conformances: @[ConformanceAritySummary]
+) -> bool {
+    has_lifetime_free_generic_conformance_loop(conformances, 0u64)
+}
+
+public machine collect_all_applied_implementation_targets_gated(
+    conformances: @[ConformanceAritySummary],
+    headers: @[ApplicationHeader],
+    parameters: @[ParameterSlot],
+    argument_handles: @[u64],
+    type_refs: @[TypeRefDescriptor],
+    targets: @mutable [AppliedImplementationTarget]
+) -> u64
+    ensures result <= targets.length
+{
+    match has_lifetime_free_generic_conformance(conformances) {
+        false -> 0u64,
+        true -> collect_all_applied_implementation_targets(headers, parameters, argument_handles, type_refs, targets)
+    }
+}
+
+// Mirrors the fast-path row skip in `conformance_headers.rs` when `root.keeps_declared_signatures`
+// holds for either an entire leaf trait conformance or an own-trait row.
+public machine should_skip_conformance_header_row(
+    root_keeps_declared: bool,
+    root_has_parents: bool,
+    root_trait_symbol: u64,
+    row_declaring_trait_symbol: u64
+) -> bool {
+    root_keeps_declared && (!root_has_parents || row_declaring_trait_symbol == root_trait_symbol)
+}

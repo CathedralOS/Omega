@@ -251,8 +251,16 @@ public machine test_snapshot_ordering_and_contiguous_extraction()
         false -> fail()
     };
 
+    let st_head: u8 = |sr|::extract_fixed_byte_array(@cells[..], 6u64, 1u64, 1u64, @mutable extracted[..]);
+    match st_head == |sr|::SNAP_OK && extracted[0u64] == 79u8 {
+        true -> {
+        },
+        false -> fail()
+    };
+
+    let st_below: u8 = |sr|::extract_fixed_byte_array(@cells[..], 6u64, 0u64, 1u64, @mutable extracted[..]);
     let st_missing: u8 = |sr|::extract_fixed_byte_array(@cells[..], 6u64, 99u64, 2u64, @mutable extracted[..]);
-    match st_missing == |sr|::SNAP_ERR_MISSING_CELL {
+    match st_below == |sr|::SNAP_ERR_MISSING_CELL && st_missing == |sr|::SNAP_ERR_MISSING_CELL {
         true -> {
         },
         false -> fail()

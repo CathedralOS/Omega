@@ -170,6 +170,8 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::ExactShiftRightI64 { .. } => (Family::ExactShiftRightI64, 3, 0),
         Kind::ExactShiftRightU64 { .. } => (Family::ExactShiftRightU64, 3, 0),
         Kind::ExactAddI64Immediate { .. } => (Family::ExactAddI64Immediate, 2, 0),
+        Kind::ExactMultiplyI64Immediate { .. } => (Family::ExactMultiplyI64Immediate, 2, 0),
+        Kind::WrappingMultiplyI64Immediate { .. } => (Family::WrappingMultiplyI64Immediate, 2, 0),
         Kind::ExactSubtractI64Immediate { .. } => (Family::ExactSubtractI64Immediate, 2, 0),
         Kind::WrappingSubtractI64Immediate { .. } => (Family::WrappingSubtractI64Immediate, 2, 0),
         Kind::ShiftLeftI64Immediate { .. } => (Family::ShiftLeftI64Immediate, 2, 0),
@@ -276,6 +278,20 @@ pub(crate) fn resolve_registers(
         .iter()
         .map(|&id| resolve_gpr64_code(physical, id))
         .collect()
+}
+
+pub(crate) fn resolve_exact_gpr64_codes<const N: usize>(
+    physical: &ValidatedPhysicalRegisterModel,
+    operands: &[RegisterViewId],
+) -> Result<[u8; N], Error> {
+    if operands.len() != N {
+        return Err(Error::OperandCountMismatch);
+    }
+    let mut codes = [0u8; N];
+    for (slot_index, &id) in operands.iter().enumerate() {
+        codes[slot_index] = resolve_gpr64_code(physical, id)?;
+    }
+    Ok(codes)
 }
 
 pub(crate) fn validate_alias_partition(

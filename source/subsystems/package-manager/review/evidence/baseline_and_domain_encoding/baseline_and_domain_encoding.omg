@@ -1,0 +1,741 @@
+// 1:1 port of review-evidence canonical encoders:
+//   - encoding/encode/baseline.rs (restricted build requests, grants, sponsor bounds, semantic dependencies, stack IpAddressBuffer)
+//   - encoding/encode/terminal_permissions.rs (physical terminal authority class sequence encoding)
+//   - encoding/encode/public_api/declarations.rs (zero-allocation streaming domain_issuance_row & encode_domain_uses)
+
+public const BASELINE_WITH_NETWORK_AUTHORITY: u16 = 69u16;
+
+public const OP_SCOPED_FILESYSTEM_EXECUTION: u8 = 0u8;
+public const OP_UNSCOPED_FILESYSTEM_EXECUTION: u8 = 1u8;
+public const OP_PROGRAM_LAUNCH: u8 = 2u8;
+public const OP_SEND_DATAGRAM: u8 = 3u8;
+public const OP_RECEIVE_DATAGRAM_REPLY: u8 = 4u8;
+
+public const GRANT_ROOT_SOURCE_INVENTORY: u8 = 0u8;
+public const GRANT_ROOT_STAGED_OUTPUT: u8 = 1u8;
+public const GRANT_ROOT_OTHER: u8 = 2u8;
+
+public const SEMDEP_CONSUMER_CALLABLE: u8 = 0u8;
+public const SEMDEP_CONSUMER_PACKAGE_IMPL: u8 = 1u8;
+public const SEMDEP_CARRIED_TYPE: u8 = 2u8;
+
+public const SEMDEP_KIND_NOMINAL_IDENTITY: u8 = 0u8;
+public const SEMDEP_KIND_LAYOUT: u8 = 1u8;
+public const SEMDEP_KIND_OWNERSHIP_BEHAVIOR: u8 = 2u8;
+public const SEMDEP_KIND_AUTOMATIC_CLEANUP: u8 = 3u8;
+public const SEMDEP_KIND_AUTOMATIC_CLEANUP_MACHINE: u8 = 4u8;
+
+public const EXPOSURE_PRIVATE_IMPLEMENTATION: u8 = 0u8;
+public const EXPOSURE_PUBLIC_INTERFACE: u8 = 1u8;
+
+public const AUTH_FILESYSTEM_CONTENT_READ: u8 = 0u8;
+public const AUTH_FILESYSTEM_CONTENT_WRITE: u8 = 1u8;
+public const AUTH_FILESYSTEM_METADATA_QUERY: u8 = 2u8;
+public const AUTH_DIRECTORY_ENUMERATION: u8 = 3u8;
+public const AUTH_FILESYSTEM_NAMESPACE_MUTATION: u8 = 4u8;
+public const AUTH_FILESYSTEM_METADATA_MUTATION: u8 = 5u8;
+public const AUTH_PROCESS_OUTPUT: u8 = 6u8;
+public const AUTH_PROCESS_TERMINATION: u8 = 7u8;
+public const AUTH_MACHINE_CONTROL: u8 = 8u8;
+public const AUTH_PORT_IO: u8 = 9u8;
+public const AUTH_INTERRUPT_CONTROL: u8 = 10u8;
+public const AUTH_INTERRUPT_ENTRY: u8 = 11u8;
+public const AUTH_ROOT_MEMORY_ACCESS: u8 = 12u8;
+public const AUTH_PROCESS_INPUT: u8 = 13u8;
+public const AUTH_HOST_NETWORK_STACK: u8 = 14u8;
+public const AUTH_OFF_MACHINE_NETWORK_TRANSMIT: u8 = 15u8;
+public const AUTH_CLASS_COUNT: u8 = 16u8;
+
+public const DOMAIN_USE_PARAMETER: u8 = 0u8;
+public const DOMAIN_USE_RESULT: u8 = 1u8;
+public const DOMAIN_USE_FIELD: u8 = 2u8;
+public const DOMAIN_USE_PREDICATE: u8 = 3u8;
+
+public const DOMAIN_REQ_LEGACY: u8 = 0u8;
+public const DOMAIN_REQ_INHERITED: u8 = 1u8;
+public const DOMAIN_REQ_ALIAS: u8 = 2u8;
+
+public const MAX_WIRE_BYTES: u64 = 1024u64;
+public const ENC_OK: u8 = 0u8;
+public const ENC_OVERFLOW: u8 = 1u8;
+public const ENC_INVALID: u8 = 2u8;
+
+public data WireBuf [copy] {
+    bytes: [u8; 1024];
+    len: u64;
+    max_bytes: u64;
+    status: u8;
+}
+
+public data Ipv4StackBuf [copy] {
+    bytes: [u8; 16];
+    len: u64;
+}
+
+public data RestrictedBuildGrant [copy] {
+    root_kind: u8;
+    other_identity: u32;
+    narrowed: bool;
+    captured: bool;
+}
+
+public data FilesystemSponsorLimits [copy] {
+    maximum_entries: u64;
+    maximum_total_logical_bytes: u64;
+    maximum_object_extent: u64;
+}
+
+public data EvaluationSponsorLimits [copy] {
+    work_budget: u64;
+    maximum_build_log_bytes: u64;
+    maximum_filesystem_operation_attempts: u64;
+    maximum_live_filesystem_handles: u64;
+    maximum_live_cells: u64;
+    maximum_live_text_bytes: u64;
+    maximum_result_cells: u64;
+    maximum_result_text_bytes: u64;
+}
+
+public data RestrictedBuildBounds [copy] {
+    has_fs_limits: bool;
+    fs_limits: FilesystemSponsorLimits;
+    has_eval_limits: bool;
+    eval_limits: EvaluationSponsorLimits;
+    required_output_count: u64;
+    artifact_only: bool;
+}
+
+public data RestrictedBuildRequest [copy] {
+    operation_tag: u8;
+    program_timeout_ms: u64;
+    program_image_sha256: [u8; 32];
+    peer_ipv4: [u8; 4];
+    max_datagram_bytes: u32;
+    peer_authority: [u8; 16];
+    peer_authority_count: u64;
+    read_grants: [RestrictedBuildGrant; 4];
+    read_grant_count: u64;
+    write_grants: [RestrictedBuildGrant; 4];
+    write_grant_count: u64;
+    bounds: RestrictedBuildBounds;
+    has_build_profile: bool;
+    build_profile_tag: u8;
+    has_target_profile: bool;
+    target_profile_tag: u8;
+}
+
+public data SemanticDependency [copy] {
+    is_carried_type: bool;
+    consumer_is_callable: bool;
+    consumer_nominal_id: u64;
+    dependency_nominal_id: u64;
+    supplier_sources: [u8; 32];
+    kind_tag: u8;
+    exposure_tag: u8;
+}
+
+public data DomainRequirementAtom [copy] {
+    declaration_nominal_id: u64;
+    has_issuance: bool;
+    route_ids: [u64; 4];
+    route_count: u64;
+}
+
+public data DomainShape [copy] {
+    domain_nominal_id: u64;
+    has_issuance: bool;
+    route_ids: [u64; 4];
+    route_count: u64;
+    requirements_kind: u8;
+    atoms: [DomainRequirementAtom; 8];
+    atom_count: u64;
+}
+
+public data DomainUse [copy] {
+    owner_nominal_id: u64;
+    position_tag: u8;
+    at_boundary_or_service: bool;
+}
+
+public machine wire_buf_new(
+    max_bytes: u64
+) -> WireBuf
+    requires max_bytes <= MAX_WIRE_BYTES
+{
+    let empty_bytes: [u8; 1024];
+    WireBuf {
+        bytes: empty_bytes,
+        len: 0u64,
+        max_bytes: max_bytes,
+        status: ENC_OK
+    }
+}
+
+public machine wire_push_u8(
+    buf: @mutable WireBuf,
+    v: u8
+) {
+    match buf.status != ENC_OK {
+        true -> {
+        },
+        false ->
+            match buf.len >= buf.max_bytes || buf.len >= MAX_WIRE_BYTES {
+                true -> {
+                    buf.status = ENC_OVERFLOW;
+                },
+                false -> {
+                    let pos: u64 = buf.len;
+                    buf.bytes[pos] = v;
+                    buf.len = pos + 1u64;
+                }
+            }
+    }
+}
+
+public machine wire_push_bool(
+    buf: @mutable WireBuf,
+    v: bool
+) {
+    match v {
+        true -> wire_push_u8(buf, 1u8),
+        false -> wire_push_u8(buf, 0u8)
+    }
+}
+
+public machine wire_push_u16_le(
+    buf: @mutable WireBuf,
+    v: u16
+) {
+    wire_push_u8(buf, (v & 0xffu16) as u8);
+    wire_push_u8(buf, ((v >> 8u16) & 0xffu16) as u8);
+}
+
+public machine wire_push_u32_le(
+    buf: @mutable WireBuf,
+    v: u32
+) {
+    wire_push_u8(buf, (v & 0xffu32) as u8);
+    wire_push_u8(buf, ((v >> 8u32) & 0xffu32) as u8);
+    wire_push_u8(buf, ((v >> 16u32) & 0xffu32) as u8);
+    wire_push_u8(buf, ((v >> 24u32) & 0xffu32) as u8);
+}
+
+public machine wire_push_u64_le(
+    buf: @mutable WireBuf,
+    v: u64
+) {
+    wire_push_u32_le(buf, (v & 0xffffffffu64) as u32);
+    wire_push_u32_le(buf, ((v >> 32u64) & 0xffffffffu64) as u32);
+}
+
+machine wire_push_digest32_loop(
+    buf: @mutable WireBuf,
+    digest: [u8; 32],
+    idx: u64,
+    remaining: u64
+)
+    requires idx <= 32u64
+    requires remaining <= 32u64
+    requires idx + remaining <= 32u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            wire_push_u8(buf, digest[idx]);
+            wire_push_digest32_loop(buf, digest, idx + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+public machine wire_push_digest32(
+    buf: @mutable WireBuf,
+    digest: [u8; 32]
+) {
+    wire_push_digest32_loop(buf, digest, 0u64, 32u64);
+}
+
+// Zero-allocation stack IPv4 decimal formatter (1:1 with IpAddressBuffer in baseline.rs).
+machine push_octet_digits(
+    out: @mutable Ipv4StackBuf,
+    octet: u8
+)
+    requires out.len <= 16u64
+    ensures out.len <= 16u64
+{
+    match out.len > 13u64 {
+        true -> {
+        },
+        false -> {
+            let v: u16 = octet as u16;
+            let hundreds: u16 = v / 100u16;
+            let rem: u16 = v % 100u16;
+            let tens: u16 = rem / 10u16;
+            let ones: u16 = rem % 10u16;
+            let d0: u8 = (48u16 + hundreds) as u8;
+            let d1: u8 = (48u16 + tens) as u8;
+            let d2: u8 = (48u16 + ones) as u8;
+            match hundreds > 0u16 {
+                true -> {
+                    let p0: u64 = out.len;
+                    out.bytes[p0] = d0;
+                    out.bytes[p0 + 1u64] = d1;
+                    out.bytes[p0 + 2u64] = d2;
+                    out.len = p0 + 3u64;
+                },
+                false ->
+                    match tens > 0u16 {
+                        true -> {
+                            let p0: u64 = out.len;
+                            out.bytes[p0] = d1;
+                            out.bytes[p0 + 1u64] = d2;
+                            out.len = p0 + 2u64;
+                        },
+                        false -> {
+                            let p0: u64 = out.len;
+                            out.bytes[p0] = d2;
+                            out.len = p0 + 1u64;
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine push_ip_dot(
+    out: @mutable Ipv4StackBuf
+)
+    requires out.len <= 16u64
+    ensures out.len <= 16u64
+{
+    match out.len >= 16u64 {
+        true -> {
+        },
+        false -> {
+            let p0: u64 = out.len;
+            out.bytes[p0] = 46u8;
+            out.len = p0 + 1u64;
+        }
+    }
+}
+
+public machine format_ipv4_stack(
+    octets: [u8; 4]
+) -> Ipv4StackBuf
+    ensures result.len <= 16u64
+{
+    let zero_ip: [u8; 16];
+    mutable out: Ipv4StackBuf = Ipv4StackBuf { bytes: zero_ip, len: 0u64 };
+    push_octet_digits(@mutable out, octets[0u64]);
+    push_ip_dot(@mutable out);
+    push_octet_digits(@mutable out, octets[1u64]);
+    push_ip_dot(@mutable out);
+    push_octet_digits(@mutable out, octets[2u64]);
+    push_ip_dot(@mutable out);
+    push_octet_digits(@mutable out, octets[3u64]);
+    out
+}
+
+machine wire_push_ipv4_bytes_loop(
+    buf: @mutable WireBuf,
+    ip: Ipv4StackBuf,
+    idx: u64,
+    remaining: u64
+)
+    requires idx <= 16u64
+    requires remaining <= 16u64
+    requires idx + remaining <= 16u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            wire_push_u8(buf, ip.bytes[idx]);
+            wire_push_ipv4_bytes_loop(buf, ip, idx + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+// 1:1 port of `terminal_permissions.rs::physical_classes` with canonical ordering check.
+machine encode_physical_classes_loop(
+    buf: @mutable WireBuf,
+    classes: [u8; 16],
+    idx: u64,
+    remaining: u64,
+    has_prev: bool,
+    prev: u8
+)
+    requires idx <= 16u64
+    requires remaining <= 16u64
+    requires idx + remaining <= 16u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            let tag: u8 = classes[idx];
+            match tag >= AUTH_CLASS_COUNT || (has_prev && prev >= tag) {
+                true -> {
+                    buf.status = ENC_INVALID;
+                },
+                false -> {
+                    wire_push_u8(buf, tag);
+                    encode_physical_classes_loop(buf, classes, idx + 1u64, remaining - 1u64, true, tag)
+                }
+            }
+        }
+    }
+}
+
+public machine encode_physical_classes(
+    buf: @mutable WireBuf,
+    classes: [u8; 16],
+    count: u64
+)
+    requires count <= 16u64
+{
+    wire_push_u64_le(buf, count);
+    encode_physical_classes_loop(buf, classes, 0u64, count, false, 0u8);
+}
+
+// 1:1 port of `baseline.rs::grant`.
+public machine encode_grant(
+    buf: @mutable WireBuf,
+    grant: RestrictedBuildGrant
+) {
+    match grant.root_kind {
+        0u8 -> wire_push_u8(buf, GRANT_ROOT_SOURCE_INVENTORY),
+        1u8 -> wire_push_u8(buf, GRANT_ROOT_STAGED_OUTPUT),
+        2u8 -> {
+            wire_push_u8(buf, GRANT_ROOT_OTHER);
+            wire_push_u32_le(buf, grant.other_identity);
+        },
+        _ -> {
+            buf.status = ENC_INVALID;
+        }
+    };
+    wire_push_bool(buf, grant.narrowed);
+    wire_push_bool(buf, grant.captured);
+}
+
+machine encode_grants_loop(
+    buf: @mutable WireBuf,
+    grants: [RestrictedBuildGrant; 4],
+    idx: u64,
+    remaining: u64
+)
+    requires idx <= 4u64
+    requires remaining <= 4u64
+    requires idx + remaining <= 4u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            encode_grant(buf, grants[idx]);
+            encode_grants_loop(buf, grants, idx + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+// 1:1 port of `baseline.rs::bounds`, `filesystem_sponsor_limits`, `evaluation_sponsor_limits`.
+public machine encode_bounds(
+    buf: @mutable WireBuf,
+    bounds: RestrictedBuildBounds
+) {
+    wire_push_bool(buf, bounds.has_fs_limits);
+    match bounds.has_fs_limits {
+        true -> {
+            wire_push_u64_le(buf, bounds.fs_limits.maximum_entries);
+            wire_push_u64_le(buf, bounds.fs_limits.maximum_total_logical_bytes);
+            wire_push_u64_le(buf, bounds.fs_limits.maximum_object_extent);
+        },
+        false -> {
+        }
+    };
+    wire_push_bool(buf, bounds.has_eval_limits);
+    match bounds.has_eval_limits {
+        true -> {
+            wire_push_u64_le(buf, bounds.eval_limits.work_budget);
+            wire_push_u64_le(buf, bounds.eval_limits.maximum_build_log_bytes);
+            wire_push_u64_le(buf, bounds.eval_limits.maximum_filesystem_operation_attempts);
+            wire_push_u64_le(buf, bounds.eval_limits.maximum_live_filesystem_handles);
+            wire_push_u64_le(buf, bounds.eval_limits.maximum_live_cells);
+            wire_push_u64_le(buf, bounds.eval_limits.maximum_live_text_bytes);
+            wire_push_u64_le(buf, bounds.eval_limits.maximum_result_cells);
+            wire_push_u64_le(buf, bounds.eval_limits.maximum_result_text_bytes);
+        },
+        false -> {
+        }
+    };
+    wire_push_u64_le(buf, bounds.required_output_count);
+    wire_push_bool(buf, bounds.artifact_only);
+}
+
+// 1:1 port of `baseline.rs::request` including schema-gated network authority and zero-alloc peer address formatting.
+public machine encode_restricted_build_request(
+    buf: @mutable WireBuf,
+    req: RestrictedBuildRequest,
+    schema: u16
+)
+    requires req.peer_authority_count <= 16u64
+    requires req.read_grant_count <= 4u64
+    requires req.write_grant_count <= 4u64
+{
+    match req.operation_tag > OP_RECEIVE_DATAGRAM_REPLY {
+        true -> {
+            buf.status = ENC_INVALID;
+        },
+        false -> {
+            wire_push_u8(buf, req.operation_tag);
+            match req.operation_tag == OP_PROGRAM_LAUNCH {
+                true -> {
+                    wire_push_digest32(buf, req.program_image_sha256);
+                    wire_push_u64_le(buf, req.program_timeout_ms);
+                },
+                false -> {
+                }
+            };
+            match req.operation_tag == OP_SEND_DATAGRAM || req.operation_tag == OP_RECEIVE_DATAGRAM_REPLY {
+                true -> {
+                    let ip: Ipv4StackBuf = format_ipv4_stack(req.peer_ipv4);
+                    wire_push_u64_le(buf, ip.len);
+                    wire_push_ipv4_bytes_loop(buf, ip, 0u64, ip.len);
+                    wire_push_u32_le(buf, req.max_datagram_bytes);
+                    match schema >= BASELINE_WITH_NETWORK_AUTHORITY {
+                        true -> encode_physical_classes(buf, req.peer_authority, req.peer_authority_count),
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            wire_push_u64_le(buf, req.read_grant_count);
+            encode_grants_loop(buf, req.read_grants, 0u64, req.read_grant_count);
+            wire_push_u64_le(buf, req.write_grant_count);
+            encode_grants_loop(buf, req.write_grants, 0u64, req.write_grant_count);
+            encode_bounds(buf, req.bounds);
+            wire_push_bool(buf, req.has_build_profile);
+            match req.has_build_profile {
+                true -> wire_push_u8(buf, req.build_profile_tag),
+                false -> {
+                }
+            };
+            wire_push_bool(buf, req.has_target_profile);
+            match req.has_target_profile {
+                true -> wire_push_u8(buf, req.target_profile_tag),
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `baseline.rs::semantic_dependency`.
+public machine encode_semantic_dependency(
+    buf: @mutable WireBuf,
+    dep: SemanticDependency
+) {
+    match dep.is_carried_type {
+        true -> {
+            wire_push_u8(buf, SEMDEP_CARRIED_TYPE);
+            wire_push_u64_le(buf, dep.dependency_nominal_id);
+            wire_push_digest32(buf, dep.supplier_sources);
+        },
+        false -> {
+            match dep.consumer_is_callable {
+                true -> {
+                    wire_push_u8(buf, SEMDEP_CONSUMER_CALLABLE);
+                    wire_push_u64_le(buf, dep.consumer_nominal_id);
+                },
+                false -> wire_push_u8(buf, SEMDEP_CONSUMER_PACKAGE_IMPL)
+            };
+            wire_push_u64_le(buf, dep.dependency_nominal_id);
+            match dep.kind_tag > SEMDEP_KIND_AUTOMATIC_CLEANUP_MACHINE {
+                true -> {
+                    buf.status = ENC_INVALID;
+                },
+                false -> wire_push_u8(buf, dep.kind_tag)
+            }
+        }
+    };
+    match dep.exposure_tag > EXPOSURE_PUBLIC_INTERFACE {
+        true -> {
+            buf.status = ENC_INVALID;
+        },
+        false -> wire_push_u8(buf, dep.exposure_tag)
+    }
+}
+
+// 1:1 port of `public_api/declarations.rs::encode_domain_issuance` & zero-alloc `domain_issuance_row`.
+machine encode_routes_loop(
+    buf: @mutable WireBuf,
+    routes: [u64; 4],
+    idx: u64,
+    remaining: u64
+)
+    requires idx <= 4u64
+    requires remaining <= 4u64
+    requires idx + remaining <= 4u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            wire_push_u64_le(buf, routes[idx]);
+            encode_routes_loop(buf, routes, idx + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine encode_domain_issuance(
+    buf: @mutable WireBuf,
+    has_issuance: bool,
+    routes: [u64; 4],
+    route_count: u64
+)
+    requires route_count <= 4u64
+{
+    wire_push_bool(buf, has_issuance);
+    match has_issuance {
+        true -> {
+            wire_push_u64_le(buf, route_count);
+            encode_routes_loop(buf, routes, 0u64, route_count);
+        },
+        false -> {
+        }
+    }
+}
+
+machine count_restricted_atoms_loop(
+    atoms: [DomainRequirementAtom; 8],
+    idx: u64,
+    remaining: u64,
+    acc: u64
+) -> u64
+    requires idx <= 8u64
+    requires remaining <= 8u64
+    requires idx + remaining <= 8u64
+    requires acc <= 8u64
+    requires acc + remaining <= 8u64
+    ensures result <= 8u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match atoms[idx].has_issuance {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_restricted_atoms_loop(atoms, idx + 1u64, remaining - 1u64, next_acc)
+        }
+    }
+}
+
+machine stream_restricted_atoms_loop(
+    buf: @mutable WireBuf,
+    atoms: [DomainRequirementAtom; 8],
+    idx: u64,
+    remaining: u64
+)
+    requires idx <= 8u64
+    requires remaining <= 8u64
+    requires idx + remaining <= 8u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            let atom: DomainRequirementAtom = atoms[idx];
+            match atom.has_issuance {
+                true ->
+                    match atom.route_count > 4u64 {
+                        true -> {
+                            buf.status = ENC_INVALID;
+                        },
+                        false -> {
+                            wire_push_u64_le(buf, atom.declaration_nominal_id);
+                            encode_domain_issuance(buf, true, atom.route_ids, atom.route_count);
+                        }
+                    },
+                false -> {
+                }
+            };
+            stream_restricted_atoms_loop(buf, atoms, idx + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+public machine encode_domain_issuance_row(
+    buf: @mutable WireBuf,
+    shape: DomainShape
+)
+    requires shape.route_count <= 4u64
+    requires shape.atom_count <= 8u64
+{
+    wire_push_u64_le(buf, shape.domain_nominal_id);
+    encode_domain_issuance(buf, shape.has_issuance, shape.route_ids, shape.route_count);
+    match shape.requirements_kind == DOMAIN_REQ_LEGACY {
+        true -> wire_push_u64_le(buf, 0u64),
+        false -> {
+            let restricted_count: u64 = count_restricted_atoms_loop(shape.atoms, 0u64, shape.atom_count, 0u64);
+            wire_push_u64_le(buf, restricted_count);
+            match restricted_count == 0u64 {
+                true -> {
+                },
+                false -> stream_restricted_atoms_loop(buf, shape.atoms, 0u64, shape.atom_count)
+            }
+        }
+    }
+}
+
+// 1:1 port of `public_api/declarations.rs::encode_domain_uses`.
+machine encode_domain_uses_loop(
+    buf: @mutable WireBuf,
+    uses: [DomainUse; 8],
+    idx: u64,
+    remaining: u64
+)
+    requires idx <= 8u64
+    requires remaining <= 8u64
+    requires idx + remaining <= 8u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            let u: DomainUse = uses[idx];
+            wire_push_u64_le(buf, u.owner_nominal_id);
+            match u.position_tag > DOMAIN_USE_PREDICATE {
+                true -> {
+                    buf.status = ENC_INVALID;
+                },
+                false -> {
+                    wire_push_u8(buf, u.position_tag);
+                    wire_push_bool(buf, u.at_boundary_or_service);
+                }
+            };
+            encode_domain_uses_loop(buf, uses, idx + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+public machine encode_domain_uses(
+    buf: @mutable WireBuf,
+    uses: [DomainUse; 8],
+    count: u64
+)
+    requires count <= 8u64
+{
+    wire_push_u64_le(buf, count);
+    encode_domain_uses_loop(buf, uses, 0u64, count);
+}

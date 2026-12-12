@@ -102,30 +102,48 @@ public machine check_address_loan(
     slot_id: u32,
     is_spill: bool
 ) -> bool {
-    let found: bool = bsearch_loan(loans, 0u64, loans.length, 32u64, slot_id);
+    let found: bool = bsearch_loan(loans, 0u64, loans.length, slot_id);
     found != is_spill
 
     machine bsearch_loan(
         loans: @[u32],
         lo: u64,
-        hi: u64,
-        rem: u64,
+        span: u64,
         target: u32
     ) -> bool
-        requires lo <= hi && hi <= loans.length
-        terminates by rem
+        requires lo <= loans.length && span <= loans.length - lo
+        terminates by span
     {
-        transition lo < hi && rem > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let v: u32 = loans[mid];
-                match v == target {
-                    true -> true,
-                    _ ->
-                        match v < target {
-                            true -> bsearch_loan(loans, mid + 1u64, hi, rem - 1u64, target),
-                            _ -> bsearch_loan(loans, lo, mid, rem - 1u64, target)
+                let half: u64 = span >> 1u64;
+                match half < span && half < loans.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < loans.length && rem >= 1u64 {
+                            true -> {
+                                let v: u32 = loans[mid];
+                                match v == target {
+                                    true -> true,
+                                    _ ->
+                                        match v < target {
+                                            true -> {
+                                                let right_lo: u64 = mid + 1u64;
+                                                let right_span: u64 = rem - 1u64;
+                                                match right_lo <= loans.length && right_span <= loans.length - right_lo && right_span < span {
+                                                    true -> bsearch_loan(loans, right_lo, right_span, target),
+                                                    _ -> false
+                                                }
+                                            },
+                                            _ -> bsearch_loan(loans, lo, half, target)
+                                        }
+                                }
+                            },
+                            _ -> false
                         }
+                    },
+                    _ -> false
                 }
             },
             _ -> false
@@ -263,15 +281,29 @@ public machine validate_frame_layout(
                             true -> loc.alignment_bytes as u64,
                             _ -> spec.abi_stack_alignment_bytes as u64
                         };
-                        match (loc.frame_offset_bytes % eff_align) != 0u64 || loc.frame_offset_bytes < local_end || (loc.frame_offset_bytes - local_end) >= eff_align {
+                        match (loc.frame_offset_bytes & (eff_align - 1u64)) != 0u64 || loc.frame_offset_bytes < local_end || (loc.frame_offset_bytes - local_end) >= eff_align {
                             true -> LocalWalkRes { status: FRAME_ERR_LOCAL_ALIGNMENT, local_end: 0u64 },
                             _ -> {
-                                let slot: u64 = find_id_slot(sorted_ids, 0u64, i, loc.id);
-                                match slot < i && sorted_ids[slot] == loc.id {
+                                let dup: bool = match i == 0u64 || sorted_ids[i - 1u64] < loc.id {
+                                    true -> {
+                                        sorted_ids[i] = loc.id;
+                                        false
+                                    },
+                                    _ -> {
+                                        let slot: u64 = find_id_slot(sorted_ids, 0u64, i, loc.id);
+                                        match slot < i && sorted_ids[slot] == loc.id {
+                                            true -> true,
+                                            _ -> {
+                                                shift_ids(sorted_ids, slot, i);
+                                                sorted_ids[slot] = loc.id;
+                                                false
+                                            }
+                                        }
+                                    }
+                                };
+                                match dup {
                                     true -> LocalWalkRes { status: FRAME_ERR_DUPLICATE_LOCAL, local_end: 0u64 },
                                     _ -> {
-                                        shift_ids(sorted_ids, slot, i);
-                                        sorted_ids[slot] = loc.id;
                                         let res_sz: u64 = reserved_size_bytes(loc.size_bytes, loc.alignment_bytes, spec.abi_stack_alignment_bytes);
                                         match res_sz > 18446744073709551615u64 - loc.frame_offset_bytes {
                                             true -> LocalWalkRes { status: FRAME_ERR_BOUNDS, local_end: 0u64 },
@@ -302,14 +334,19 @@ public machine validate_frame_layout(
     ) -> u8
         requires id_count <= MAX_LOCAL_SLOTS
     {
-        let ordered: bool = check_strict_order(loans, 0u64);
-        match !ordered {
-            true -> FRAME_ERR_LOAN_ORDER,
-            _ ->
-                match loans.length > id_count {
-                    true -> FRAME_ERR_UNKNOWN_LOAN,
-                    _ -> merge_subset(loans, 0u64, sorted_ids, 0u64, id_count, 64u64)
+        match loans.length == 0u64 {
+            true -> FRAME_OK,
+            _ -> {
+                let ordered: bool = check_strict_order(loans, 0u64);
+                match !ordered {
+                    true -> FRAME_ERR_LOAN_ORDER,
+                    _ ->
+                        match loans.length > id_count {
+                            true -> FRAME_ERR_UNKNOWN_LOAN,
+                            _ -> merge_subset(loans, 0u64, sorted_ids, 0u64, id_count)
+                        }
                 }
+            }
         }
 
         machine check_strict_order(
@@ -334,31 +371,26 @@ public machine validate_frame_layout(
             li: u64,
             ids: @[u32; 32],
             ii: u64,
-            id_count: u64,
-            rem: u64
+            id_count: u64
         ) -> u8
             requires li <= loans.length && ii <= id_count && id_count <= MAX_LOCAL_SLOTS
-            terminates by rem
+            terminates by id_count - ii
         {
-            transition li < loans.length && rem > 0u64 {
+            transition li < loans.length {
                 true ->
                     match ii < id_count {
                         false -> FRAME_ERR_UNKNOWN_LOAN,
                         _ ->
                             match ids[ii] < loans[li] {
-                                true -> merge_subset(loans, li, ids, ii + 1u64, id_count, rem - 1u64),
+                                true -> merge_subset(loans, li, ids, ii + 1u64, id_count),
                                 _ ->
                                     match ids[ii] == loans[li] {
-                                        true -> merge_subset(loans, li + 1u64, ids, ii + 1u64, id_count, rem - 1u64),
+                                        true -> merge_subset(loans, li + 1u64, ids, ii + 1u64, id_count),
                                         _ -> FRAME_ERR_UNKNOWN_LOAN
                                     }
                             }
                     },
-                _ ->
-                    match li == loans.length {
-                        true -> FRAME_OK,
-                        _ -> FRAME_ERR_UNKNOWN_LOAN
-                    }
+                _ -> FRAME_OK
             }
         }
     }

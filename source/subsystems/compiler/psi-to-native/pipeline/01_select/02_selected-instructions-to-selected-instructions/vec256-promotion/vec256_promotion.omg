@@ -563,17 +563,19 @@ machine liveness_fixpoint(
     use_masks: @[u64],
     kill_masks: @[u64],
     live_in: @mutable [u64],
-    fuel: u64
+    iter: u64,
+    max_iters: u64
 ) -> u64
-    terminates by fuel
+    requires iter <= max_iters
+    terminates by max_iters - iter
 {
-    transition (fuel > 0u64) {
+    transition (iter < max_iters) {
         false -> 0u64,
         true -> {
             let changed: bool = liveness_sweep(blocks, use_masks, kill_masks, live_in, 0u64, false);
             match changed {
-                false -> fuel,
-                true -> liveness_fixpoint(blocks, use_masks, kill_masks, live_in, fuel - 1u64)
+                false -> max_iters - iter,
+                true -> liveness_fixpoint(blocks, use_masks, kill_masks, live_in, iter + 1u64, max_iters)
             }
         }
     }
@@ -596,7 +598,7 @@ public machine compute_vec256_chunk_liveness(
         true -> blocks.length + 2u64,
         false -> 66u64
     };
-    _ = liveness_fixpoint(blocks, use_masks, kill_masks, live_in, max_iters);
+    _ = liveness_fixpoint(blocks, use_masks, kill_masks, live_in, 0u64, max_iters);
 }
 
 machine find_chunk(

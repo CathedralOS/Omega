@@ -149,16 +149,23 @@ impl TerminalOriginalStorageLoan {
                 std::cmp::Ordering::Equal => return Some(first.1.clone()),
                 std::cmp::Ordering::Greater => {}
             }
-            let last = projection.last()?;
+            let last_index = projection.len() - 1;
+            if last_index == 0 {
+                return None;
+            }
+            let last = &projection[last_index];
             match view_path.cmp(last.0.as_slice()) {
                 std::cmp::Ordering::Greater => return None,
                 std::cmp::Ordering::Equal => return Some(last.1.clone()),
                 std::cmp::Ordering::Less => {}
             }
-            let position = projection
+            if last_index <= 1 {
+                return None;
+            }
+            let offset = projection[1..last_index]
                 .binary_search_by(|(path, _)| path.as_slice().cmp(view_path))
                 .ok()?;
-            Some(projection[position].1.clone())
+            Some(projection[offset + 1].1.clone())
         } else {
             let mut path = Vec::with_capacity(self.referent.len() + view_path.len());
             path.extend_from_slice(&self.referent);

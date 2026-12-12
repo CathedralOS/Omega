@@ -129,7 +129,7 @@ fn host_services(
             continue;
         };
         let lookup = input.nominal(slot.symbol)?.into();
-        let Ok(slot_idx) = services.binary_search(&lookup) else {
+        let Some(slot_idx) = lookup_sorted(&services, &lookup) else {
             continue;
         };
         let service = &services[slot_idx];
@@ -198,4 +198,29 @@ pub(in crate::planning::package_review) fn candidates(
         rows.sort_by_key(|row| row.binding().role());
     }
     Ok(rows)
+}
+
+fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
+    let first = slice.first()?;
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search(target)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
 }

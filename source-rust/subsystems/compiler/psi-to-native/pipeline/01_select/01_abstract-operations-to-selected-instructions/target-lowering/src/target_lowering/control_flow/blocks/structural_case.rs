@@ -160,23 +160,21 @@ fn case_projection(
     let invalid = || LoweringError::UnknownStructuralType(identity);
     let projection = descriptor_source_geometry_at(identity, formal, path, &types.projections)
         .ok_or_else(invalid)?;
-    if !projection.readable
-        || projection
-            .pointer_slots
-            .iter()
-            .any(|slot| slot.scalar_descriptor)
-    {
+    if !projection.readable {
         return Err(invalid());
     }
     let pointer_slots = projection
         .pointer_slots
         .into_iter()
         .map(|slot| {
+            if slot.scalar_descriptor {
+                return Err(invalid());
+            }
             Ok(target_operations::TargetCasePointerSlot {
                 byte_offset: slot.byte_offset,
                 index_start: u32::try_from(slot.indices.start).map_err(|_| invalid())?,
                 index_end: u32::try_from(slot.indices.end).map_err(|_| invalid())?,
-                scalar_descriptor: slot.scalar_descriptor,
+                scalar_descriptor: false,
             })
         })
         .collect::<Result<_, LoweringError>>()?;
@@ -212,6 +210,9 @@ fn prepared_pointer_slots(
     let mut end = 0u32;
     let mut prepared = Vec::with_capacity(slots.len());
     for slot in slots {
+        if slot.scalar_descriptor {
+            return None;
+        }
         let start = end;
         let count = u32::try_from(slot.indices.len()).ok()?;
         end = start.checked_add(count)?;
@@ -219,7 +220,7 @@ fn prepared_pointer_slots(
             byte_offset: slot.byte_offset,
             index_start: start,
             index_end: end,
-            scalar_descriptor: slot.scalar_descriptor,
+            scalar_descriptor: false,
         });
     }
     Some(prepared)
@@ -245,12 +246,7 @@ pub(crate) fn lower(
     let home = case_source(function, prepared, live, structural_types, *source)?;
     let regions = reference_projection_regions(home.structural_type(), path, structural_types)
         .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-    if !regions.readable
-        || regions
-            .pointer_slots
-            .iter()
-            .any(|slot| slot.scalar_descriptor)
-    {
+    if !regions.readable {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let pointer_slots = prepared_pointer_slots(&regions.pointer_slots)
@@ -299,7 +295,14 @@ pub(crate) fn lower(
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let mut lowered = Vec::with_capacity(cases.len());
-    let mut reference_exits = Vec::with_capacity(cases.len());
+    let all_cases_trivial = cases
+        .iter()
+        .all(|case| case.structural_bindings.is_empty() && case.cleanup_actions.is_empty());
+    let mut reference_exits = if all_cases_trivial {
+        Vec::new()
+    } else {
+        Vec::with_capacity(cases.len())
+    };
     let mut fields = Vec::new();
     for (case_ordinal, (case, declared)) in cases.iter().zip(declared_cases).enumerate() {
         let target = function
@@ -311,31 +314,37 @@ pub(crate) fn lower(
         {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
-        let structural_indices = super::binding_indices(
-            &case.structural_bindings,
-            function,
-            structural_types,
-            prepared,
-            live,
-        )?;
-        if case.structural_bindings.is_empty() && case.cleanup_actions.is_empty() {
-            reference_exits.push(live.reference_edge_exit(case.target));
+        let structural_indices = if case.structural_bindings.is_empty() {
+            Vec::new()
         } else {
-            let mut edge_live = live.clone();
-            super::transfers::re_home_bound_references(
-                function,
-                structural_types,
+            super::binding_indices(
                 &case.structural_bindings,
-                &target.structural_parameters,
-                &mut edge_live,
-            )?;
-            plain_home_cleanup(
                 function,
-                &mut edge_live,
                 structural_types,
-                &case.cleanup_actions,
-            )?;
-            reference_exits.push(edge_live.reference_edge_exit(case.target));
+                prepared,
+                live,
+            )?
+        };
+        if !all_cases_trivial {
+            if case.structural_bindings.is_empty() && case.cleanup_actions.is_empty() {
+                reference_exits.push(live.reference_edge_exit(case.target));
+            } else {
+                let mut edge_live = live.clone();
+                super::transfers::re_home_bound_references(
+                    function,
+                    structural_types,
+                    &case.structural_bindings,
+                    &target.structural_parameters,
+                    &mut edge_live,
+                )?;
+                plain_home_cleanup(
+                    function,
+                    &mut edge_live,
+                    structural_types,
+                    &case.cleanup_actions,
+                )?;
+                reference_exits.push(edge_live.reference_edge_exit(case.target));
+            }
         }
         let mut payloads = Vec::with_capacity(case.payloads.len());
         if case.payloads.is_empty() {
@@ -415,7 +424,9 @@ pub(crate) fn lower(
             cleanup_actions: case.cleanup_actions.clone(),
         });
     }
-    live.finish_reference_edges(reference_exits);
+    if !all_cases_trivial {
+        live.finish_reference_edges(reference_exits);
+    }
     provenance
         .edges
         .extend(cases.iter().map(|case| case.psi_edge));

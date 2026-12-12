@@ -1,4 +1,5 @@
 use external_coalescing.omg as ec;
+use copy_oct_and_rewrite.omg as co;
 
 public trait ExternalCoalescingTests {
     machine run()
@@ -242,4 +243,256 @@ public machine test_16byte_copy_quad_matching_and_slot_propagation()
     let final_mask: u64 = |ec|::propagate_vector_slot_mask(@src_slots[..], @dst_slots[..], 3u64, 1u64);
     // Slots {0, 2, 5, 7} => 1 + 4 + 32 + 128 = 165.
     assert_eq_u64(final_mask, 165u64);
+}
+
+machine make_copy_addr(
+    slot_id: u32,
+    offset: u32
+) -> |ec|::CopyAddr {
+    |ec|::CopyAddr {
+        is_frame: true,
+        is_local_frame: true,
+        slot_or_base: slot_id,
+        offset: offset
+    }
+}
+
+public machine test_32byte_copy_oct_pairing_and_block_rewrite()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+{
+    // Block with 8 instructions for a 32-byte batched copy (4 loads [0..3], 4 stores [4..7])
+    // plus 4 instructions for a 16-byte copy (2 loads [8..9], 2 stores [10..11]).
+    mutable insts: [|co|::CopyBlockInst; 16];
+    // 32-byte oct loads (indices 0,1,2,3) with prov bits 1,2,4,8 and mem_access_bytes=8.
+    insts[0u64] = |co|::CopyBlockInst {
+        instruction_id: 1u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 0u32,
+        ptr_vreg: 10u32,
+        val_vreg: 20u32,
+        has_def: true,
+        def_vreg: 20u32,
+        provenance_mask: 1u64,
+        mem_access_bytes: 8u32
+    };
+    insts[1u64] = |co|::CopyBlockInst {
+        instruction_id: 2u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 8u32,
+        ptr_vreg: 10u32,
+        val_vreg: 21u32,
+        has_def: true,
+        def_vreg: 21u32,
+        provenance_mask: 2u64,
+        mem_access_bytes: 8u32
+    };
+    insts[2u64] = |co|::CopyBlockInst {
+        instruction_id: 3u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 16u32,
+        ptr_vreg: 10u32,
+        val_vreg: 22u32,
+        has_def: true,
+        def_vreg: 22u32,
+        provenance_mask: 4u64,
+        mem_access_bytes: 8u32
+    };
+    insts[3u64] = |co|::CopyBlockInst {
+        instruction_id: 4u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 24u32,
+        ptr_vreg: 10u32,
+        val_vreg: 23u32,
+        has_def: true,
+        def_vreg: 23u32,
+        provenance_mask: 8u64,
+        mem_access_bytes: 8u32
+    };
+    // 32-byte oct stores (indices 4,5,6,7) with prov bits 16,32,64,128.
+    insts[4u64] = |co|::CopyBlockInst {
+        instruction_id: 5u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 0u32,
+        ptr_vreg: 11u32,
+        val_vreg: 20u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 16u64,
+        mem_access_bytes: 8u32
+    };
+    insts[5u64] = |co|::CopyBlockInst {
+        instruction_id: 6u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 8u32,
+        ptr_vreg: 11u32,
+        val_vreg: 21u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 32u64,
+        mem_access_bytes: 8u32
+    };
+    insts[6u64] = |co|::CopyBlockInst {
+        instruction_id: 7u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 16u32,
+        ptr_vreg: 11u32,
+        val_vreg: 22u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 64u64,
+        mem_access_bytes: 8u32
+    };
+    insts[7u64] = |co|::CopyBlockInst {
+        instruction_id: 8u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 24u32,
+        ptr_vreg: 11u32,
+        val_vreg: 23u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 128u64,
+        mem_access_bytes: 8u32
+    };
+    // 16-byte quad loads [8,9] + stores [10,11].
+    insts[8u64] = |co|::CopyBlockInst {
+        instruction_id: 9u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 0u32,
+        ptr_vreg: 12u32,
+        val_vreg: 24u32,
+        has_def: true,
+        def_vreg: 24u32,
+        provenance_mask: 256u64,
+        mem_access_bytes: 8u32
+    };
+    insts[9u64] = |co|::CopyBlockInst {
+        instruction_id: 10u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 8u32,
+        ptr_vreg: 12u32,
+        val_vreg: 25u32,
+        has_def: true,
+        def_vreg: 25u32,
+        provenance_mask: 512u64,
+        mem_access_bytes: 8u32
+    };
+    insts[10u64] = |co|::CopyBlockInst {
+        instruction_id: 11u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 16u32,
+        ptr_vreg: 13u32,
+        val_vreg: 24u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 1024u64,
+        mem_access_bytes: 8u32
+    };
+    insts[11u64] = |co|::CopyBlockInst {
+        instruction_id: 12u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 24u32,
+        ptr_vreg: 13u32,
+        val_vreg: 25u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 2048u64,
+        mem_access_bytes: 8u32
+    };
+
+    // Put upper half q1 FIRST in quads to test descending-order oct pairing!
+    mutable quads: [|co|::CopyQuad; 8];
+    quads[0u64] = |co|::CopyQuad {
+        lo: |ec|::CopyHalf {
+            load_idx: 2u64,
+            store_idx: 6u64,
+            src: make_copy_addr(1u32, 16u32),
+            dst: make_copy_addr(2u32, 16u32),
+            load_off: 16u32,
+            store_off: 16u32
+        },
+        hi: |ec|::CopyHalf {
+            load_idx: 3u64,
+            store_idx: 7u64,
+            src: make_copy_addr(1u32, 24u32),
+            dst: make_copy_addr(2u32, 24u32),
+            load_off: 24u32,
+            store_off: 24u32
+        },
+        load_ptr: 10u32,
+        store_ptr: 11u32,
+        is_vec256: true
+    };
+    quads[1u64] = |co|::CopyQuad {
+        lo: |ec|::CopyHalf {
+            load_idx: 0u64,
+            store_idx: 4u64,
+            src: make_copy_addr(1u32, 0u32),
+            dst: make_copy_addr(2u32, 0u32),
+            load_off: 0u32,
+            store_off: 0u32
+        },
+        hi: |ec|::CopyHalf {
+            load_idx: 1u64,
+            store_idx: 5u64,
+            src: make_copy_addr(1u32, 8u32),
+            dst: make_copy_addr(2u32, 8u32),
+            load_off: 8u32,
+            store_off: 8u32
+        },
+        load_ptr: 10u32,
+        store_ptr: 11u32,
+        is_vec256: true
+    };
+    quads[2u64] = |co|::CopyQuad {
+        lo: |ec|::CopyHalf {
+            load_idx: 8u64,
+            store_idx: 10u64,
+            src: make_copy_addr(3u32, 0u32),
+            dst: make_copy_addr(4u32, 16u32),
+            load_off: 0u32,
+            store_off: 16u32
+        },
+        hi: |ec|::CopyHalf {
+            load_idx: 9u64,
+            store_idx: 11u64,
+            src: make_copy_addr(3u32, 8u32),
+            dst: make_copy_addr(4u32, 24u32),
+            load_off: 8u32,
+            store_off: 24u32
+        },
+        load_ptr: 12u32,
+        store_ptr: 13u32,
+        is_vec256: false
+    };
+
+    let res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@insts, 12u64, @quads, 3u64, false, 100u32, 50u32);
+    // 12 instructions compacted to 4: [0] Load256, [1] Store256, [2] Load128, [3] Store128.
+    assert_eq_bool(res.changed, true);
+    assert_eq_u64(res.oct_count, 1u64);
+    assert_eq_u64(res.quad128_count, 1u64);
+    assert_eq_u64(res.instruction_count, 4u64);
+    require_true(res.instructions[0u64].kind_tag == |co|::INST_PACKED_LOAD256 && res.instructions[0u64].provenance_mask == 15u64 && res.instructions[0u64].mem_access_bytes == 32u32
+        && res.instructions[1u64].kind_tag == |co|::INST_PACKED_STORE256 && res.instructions[1u64].provenance_mask == 240u64 && res.instructions[1u64].mem_access_bytes == 32u32
+        && res.instructions[2u64].kind_tag == |co|::INST_PACKED_LOAD128 && res.instructions[2u64].provenance_mask == 768u64 && res.instructions[2u64].mem_access_bytes == 16u32
+        && res.instructions[3u64].kind_tag == |co|::INST_PACKED_STORE128 && res.instructions[3u64].provenance_mask == 3072u64 && res.instructions[3u64].mem_access_bytes == 16u32);
+
+    // Check span hazard: inserting an impure instruction between load and store blocks oct pairing.
+    mutable hazard_insts: [|co|::CopyBlockInst; 16] = insts;
+    hazard_insts[12u64] = hazard_insts[7u64];
+    hazard_insts[7u64] = |co|::CopyBlockInst {
+        instruction_id: 99u32,
+        kind_tag: |co|::INST_OTHER_IMPURE,
+        byte_offset: 0u32,
+        ptr_vreg: 0u32,
+        val_vreg: 0u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 0u64,
+        mem_access_bytes: 0u32
+    };
+    mutable q0_hazard: |co|::CopyQuad = quads[0u64];
+    q0_hazard.hi.store_idx = 12u64;
+    let blocked: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q0_hazard, quads[1u64], @hazard_insts, 13u64, false);
+    assert_eq_bool(blocked.matched, false);
 }

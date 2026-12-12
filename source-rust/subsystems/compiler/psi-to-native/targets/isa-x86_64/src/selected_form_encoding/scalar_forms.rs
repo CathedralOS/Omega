@@ -28,6 +28,61 @@ const JAE: u8 = 0x73;
 const JE: u8 = 0x74;
 const JNE: u8 = 0x75;
 
+fn append_input_copy(bytes: &mut Vec<u8>, wide: bool, source: u8, destination: u8) {
+    if source == destination {
+        return;
+    }
+    let prefix = rex(wide, source, 0, destination);
+    if prefix != 0x40 {
+        bytes.push(prefix);
+    }
+    bytes.extend([0x89, modrm(3, source, destination)]);
+}
+
+fn append_bitwise_immediate(
+    bytes: &mut Vec<u8>,
+    source: u8,
+    destination: u8,
+    extension: u8,
+    immediate: i32,
+) {
+    // AND with a nonnegative imm32 clears bits 31..63. Writing the
+    // 32-bit destination zero-extends, and SF is zero at either width.
+    // OR, XOR and sign-extended negative masks still use the upper half.
+    let wide = extension != 4 || immediate < 0;
+    append_input_copy(bytes, wide, source, destination);
+    let prefix = rex(wide, 0, 0, destination);
+    if prefix != 0x40 {
+        bytes.push(prefix);
+    }
+    if let Ok(short) = i8::try_from(immediate) {
+        bytes.extend([0x83, modrm(3, extension, destination), short as u8]);
+    } else {
+        if destination == 0 {
+            // Accumulator opcodes 0D, 25 and 35 omit the ModRM byte.
+            bytes.push(0x05 | (extension << 3));
+        } else {
+            bytes.extend([0x81, modrm(3, extension, destination)]);
+        }
+        bytes.extend(immediate.to_le_bytes());
+    }
+}
+
+// Group 2 has a count-one opcode with the same flag semantics as C1 /n, 1.
+// A 32-bit operation needs a prefix only for the high register bank.
+fn append_immediate_shift(bytes: &mut Vec<u8>, wide: bool, register: u8, operation: u8, count: u8) {
+    let prefix = rex(wide, 0, 0, register);
+    if prefix != 0x40 {
+        bytes.push(prefix);
+    }
+    let operand = modrm(3, operation, register);
+    if count == 1 {
+        bytes.extend([0xd1, operand]);
+    } else {
+        bytes.extend([0xc1, operand, count]);
+    }
+}
+
 fn integer_bits(value: IntegerValue) -> Result<u64, Error> {
     match value {
         IntegerValue::Signed(v) => i64::try_from(v)
@@ -522,15 +577,12 @@ pub(crate) fn encode_unchecked(
         Kind::ExtendIntegerWord(extension) => {
             let result = regs[1];
             let count = 64 - extension.bits();
-            rr64(&mut bytes, 0x89, regs[0], result);
+            if regs[0] != result {
+                rr64(&mut bytes, 0x89, regs[0], result);
+            }
             // Shift out the padding, then restore the low bits with the declared sign.
             for operation in [4, if extension.is_signed() { 7 } else { 5 }] {
-                bytes.extend([
-                    rex64(0, 0, result),
-                    0xc1,
-                    modrm(3, operation, result),
-                    count,
-                ]);
+                append_immediate_shift(&mut bytes, true, result, operation, count);
             }
         }
         // A copy whose source and destination got the same register is
@@ -745,47 +797,40 @@ pub(crate) fn encode_unchecked(
             if !(1..=63).contains(&shift) {
                 return Err(Error::EncodedFormMismatch);
             }
-            if regs[1] != regs[0] {
-                rr64(&mut bytes, 0x89, regs[0], regs[1]);
-            }
+            append_input_copy(&mut bytes, true, regs[0], regs[1]);
             let ext = match kind {
                 Kind::ShiftLeftI64Immediate { .. } => 4,
                 Kind::ShiftRightU64Immediate { .. } => 5,
                 Kind::ShiftRightI64Immediate { .. } => 7,
                 _ => 1,
             };
-            bytes.extend([rex64(0, 0, regs[1]), 0xc1, modrm(3, ext, regs[1]), shift]);
+            append_immediate_shift(&mut bytes, true, regs[1], ext, shift);
         }
         Kind::RotateRightI32Immediate { shift } => {
             if !(1..=31).contains(&shift) {
                 return Err(Error::EncodedFormMismatch);
             }
-            if regs[1] != regs[0] {
-                let mov_rex = rex(false, regs[0], 0, regs[1]);
-                if mov_rex != 0x40 {
-                    bytes.push(mov_rex);
-                }
-                bytes.extend([0x89, modrm(3, regs[0], regs[1])]);
-            }
-            let ror_rex = rex(false, 0, 0, regs[1]);
-            if ror_rex != 0x40 {
-                bytes.push(ror_rex);
-            }
-            bytes.extend([0xc1, modrm(3, 1, regs[1]), shift]);
+            append_input_copy(&mut bytes, false, regs[0], regs[1]);
+            append_immediate_shift(&mut bytes, false, regs[1], 1, shift);
         }
         Kind::BitwiseAndI64Mask { width } => {
             if !(1..=31).contains(&width) {
                 return Err(Error::EncodedFormMismatch);
             }
-            if regs[1] != regs[0] {
-                rr64(&mut bytes, 0x89, regs[0], regs[1]);
-            }
-            let mask = (1u32 << width) - 1;
-            if mask <= 127 {
-                bytes.extend([rex64(0, 0, regs[1]), 0x83, modrm(3, 4, regs[1]), mask as u8]);
+            let mask = ((1u32 << width) - 1) as i32;
+            append_bitwise_immediate(&mut bytes, regs[0], regs[1], 4, mask);
+        }
+        Kind::ExactMultiplyI64Immediate { immediate, .. }
+        | Kind::WrappingMultiplyI64Immediate { immediate } => {
+            let source = regs[0];
+            let destination = regs[1];
+            let prefix = rex64(destination, 0, source);
+            let operands = modrm(3, destination, source);
+            if let Ok(short) = i8::try_from(immediate) {
+                bytes.extend([prefix, 0x6b, operands, short as u8]);
             } else {
-                bytes.extend([rex64(0, 0, regs[1]), 0x81, modrm(3, 4, regs[1])]);
-                bytes.extend(mask.to_le_bytes());
+                bytes.extend([prefix, 0x69, operands]);
+                bytes.extend(immediate.to_le_bytes());
             }
         }
         Kind::BitwiseAndI64Immediate { mask }
@@ -794,26 +839,13 @@ pub(crate) fn encode_unchecked(
             let Ok(imm32) = i32::try_from(mask as i64) else {
                 return Err(Error::EncodedFormMismatch);
             };
-            if regs[1] != regs[0] {
-                rr64(&mut bytes, 0x89, regs[0], regs[1]);
-            }
             let ext = match kind {
                 Kind::BitwiseAndI64Immediate { .. } => 4,
                 Kind::BitwiseOrI64Immediate { .. } => 1,
                 Kind::BitwiseXorI64Immediate { .. } => 6,
                 _ => unreachable!(),
             };
-            if let Ok(imm8) = i8::try_from(imm32) {
-                bytes.extend([
-                    rex64(0, 0, regs[1]),
-                    0x83,
-                    modrm(3, ext, regs[1]),
-                    imm8 as u8,
-                ]);
-            } else {
-                bytes.extend([rex64(0, 0, regs[1]), 0x81, modrm(3, ext, regs[1])]);
-                bytes.extend(imm32.to_le_bytes());
-            }
+            append_bitwise_immediate(&mut bytes, regs[0], regs[1], ext, imm32);
         }
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 => match alternative.variant {
             0 => append_self_clear(&mut bytes, regs[2]),
@@ -984,6 +1016,8 @@ pub(crate) fn footprint(
         | Kind::RotateRightI64Immediate { .. }
         | Kind::RotateRightI32Immediate { .. }
         | Kind::BitwiseAndI64Mask { .. }
+        | Kind::ExactMultiplyI64Immediate { .. }
+        | Kind::WrappingMultiplyI64Immediate { .. }
         | Kind::BitwiseAndI64Immediate { .. }
         | Kind::BitwiseOrI64Immediate { .. }
         | Kind::BitwiseXorI64Immediate { .. } => (vec![0], vec![1], true),

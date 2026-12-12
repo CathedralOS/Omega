@@ -258,12 +258,22 @@ public machine validate_origin_inventory(
     ws: @mutable OriginWorkspace
 ) -> bool {
     match node_count <= MAX_ORIGIN_NODES {
-        true -> {
-            _ = clear_bool_buf(@mutable ws.reached, node_count, 0u64);
-            _ = seed_origins_loop(origins, node_count, @mutable ws.reached, 0u64);
-            _ = fixpoint_origin_loop(edges, node_count, @mutable ws.reached, node_count);
-            all_reached_loop(@ws.reached, node_count, 0u64)
-        },
+        true ->
+            match node_count == 0u64 {
+                true -> true,
+                false -> {
+                    _ = clear_bool_buf(@mutable ws.reached, node_count, 0u64);
+                    _ = seed_origins_loop(origins, node_count, @mutable ws.reached, 0u64);
+                    match edges.length > 0u64 {
+                        true -> {
+                            _ = fixpoint_origin_loop(edges, node_count, @mutable ws.reached, node_count);
+                        },
+                        false -> {
+                        }
+                    };
+                    all_reached_loop(@ws.reached, node_count, 0u64)
+                }
+            },
         _ -> false
     }
 }
@@ -272,30 +282,32 @@ machine push_non_width_children_loop(
     edges: @[OriginDepEdge],
     parent: u64,
     node_count: u64,
-    stack: @mutable [u64; 64],
-    sp: u64,
+    seen: @mutable [bool; 64],
+    queue: @mutable [u64; 64],
+    q_tail: u64,
     idx: u64
 ) -> u64
-    requires node_count <= 64u64 && sp <= 64u64 && idx <= edges.length
+    requires node_count <= 64u64 && q_tail <= 64u64 && idx <= edges.length
     ensures result <= 64u64
     terminates by edges.length - idx
 {
     transition idx < edges.length {
         true -> {
             let e: OriginDepEdge = edges[idx];
-            match e.parent == parent && !e.is_scalar_width_edge && e.child < node_count && sp < 64u64 {
+            match e.parent == parent && !e.is_scalar_width_edge && e.child < node_count && !seen[e.child] && q_tail < 64u64 {
                 true -> {
-                    stack[sp] = e.child;
-                    push_non_width_children_loop(edges, parent, node_count, stack, sp + 1u64, idx + 1u64)
+                    seen[e.child] = true;
+                    queue[q_tail] = e.child;
+                    push_non_width_children_loop(edges, parent, node_count, seen, queue, q_tail + 1u64, idx + 1u64)
                 },
-                _ -> push_non_width_children_loop(edges, parent, node_count, stack, sp, idx + 1u64)
+                _ -> push_non_width_children_loop(edges, parent, node_count, seen, queue, q_tail, idx + 1u64)
             }
         },
-        _ -> sp
+        _ -> q_tail
     }
 }
 
-machine collect_origins_dfs_loop(
+machine collect_origins_bfs_loop(
     node_count: u64,
     edges: @[OriginDepEdge],
     has_width: @[bool],
@@ -303,63 +315,52 @@ machine collect_origins_dfs_loop(
     is_unknown: @[bool],
     is_storage_origin: @[bool],
     ws: @mutable OriginWorkspace,
-    sp: u64,
+    q_head: u64,
+    q_tail: u64,
     w_count: u64,
-    s_count: u64,
-    budget: u64
+    s_count: u64
 ) -> ScalarOriginsResult
     requires node_count <= 64u64
         && has_width.length == node_count
         && widths.length == node_count
         && is_unknown.length == node_count
         && is_storage_origin.length == node_count
-        && sp <= 64u64
+        && q_head <= q_tail
+        && q_tail <= 64u64
         && w_count <= 64u64
         && s_count <= 64u64
-    terminates by budget
+    terminates by 64u64 - q_head
 {
-    transition budget > 0u64 && sp > 0u64 {
+    transition q_head < q_tail {
         true -> {
-            let next_sp: u64 = sp - 1u64;
-            let node: u64 = ws.stack[next_sp];
+            let node: u64 = ws.stack[q_head];
+            let next_head: u64 = q_head + 1u64;
             match node < node_count {
                 true -> {
-                    match ws.seen[node] {
-                        true ->
-                            collect_origins_dfs_loop(
-                                node_count,
-                                edges,
-                                has_width,
-                                widths,
-                                is_unknown,
-                                is_storage_origin,
-                                ws,
-                                next_sp,
-                                w_count,
-                                s_count,
-                                budget - 1u64
-                            ),
+                    match is_unknown[node] {
+                        true -> ScalarOriginsResult { unknown: true, width_count: 0u64, source_count: 0u64 },
                         _ -> {
-                            ws.seen[node] = true;
-                            match is_unknown[node] {
-                                true -> ScalarOriginsResult { unknown: true, width_count: 0u64, source_count: 0u64 },
-                                _ -> {
-                                    let next_w: u64 = match has_width[node] && w_count < 64u64 {
-                                        true -> {
-                                            ws.out_widths[w_count] = widths[node];
-                                            w_count + 1u64
-                                        },
-                                        _ -> w_count
-                                    };
-                                    let next_s: u64 = match is_storage_origin[node] && s_count < 64u64 {
-                                        true -> {
-                                            ws.out_sources[s_count] = node;
-                                            s_count + 1u64
-                                        },
-                                        _ -> s_count
-                                    };
-                                    let pushed_sp: u64 = push_non_width_children_loop(edges, node, node_count, @mutable ws.stack, next_sp, 0u64);
-                                    collect_origins_dfs_loop(
+                            let next_w: u64 = match has_width[node] && w_count < 64u64 {
+                                true -> {
+                                    ws.out_widths[w_count] = widths[node];
+                                    w_count + 1u64
+                                },
+                                _ -> w_count
+                            };
+                            let next_s: u64 = match is_storage_origin[node] && s_count < 64u64 {
+                                true -> {
+                                    ws.out_sources[s_count] = node;
+                                    s_count + 1u64
+                                },
+                                _ -> s_count
+                            };
+                            let pushed_tail: u64 = match edges.length == 0u64 {
+                                true -> q_tail,
+                                false -> push_non_width_children_loop(edges, node, node_count, @mutable ws.seen, @mutable ws.stack, q_tail, 0u64)
+                            };
+                            match next_head <= pushed_tail {
+                                true ->
+                                    collect_origins_bfs_loop(
                                         node_count,
                                         edges,
                                         has_width,
@@ -367,25 +368,25 @@ machine collect_origins_dfs_loop(
                                         is_unknown,
                                         is_storage_origin,
                                         ws,
-                                        pushed_sp,
+                                        next_head,
+                                        pushed_tail,
                                         next_w,
-                                        next_s,
-                                        budget - 1u64
-                                    )
-                                }
+                                        next_s
+                                    ),
+                                false -> ScalarOriginsResult { unknown: false, width_count: next_w, source_count: next_s }
                             }
                         }
                     }
                 },
-                _ -> collect_origins_dfs_loop(node_count, edges, has_width, widths, is_unknown, is_storage_origin, ws, next_sp, w_count, s_count, budget - 1u64)
+                _ -> collect_origins_bfs_loop(node_count, edges, has_width, widths, is_unknown, is_storage_origin, ws, next_head, q_tail, w_count, s_count)
             }
         },
         _ -> ScalarOriginsResult { unknown: false, width_count: w_count, source_count: s_count }
     }
 }
 
-// Mirrors scalar_storage_origins DFS traversal from root coordinate 0 using
-// dense boolean visitation instead of a BTreeSet.
+// Mirrors scalar_storage_origins traversal from root coordinate 0 using
+// dense boolean visitation and a zero-fuel FIFO worklist instead of a BTreeSet.
 public machine collect_scalar_storage_origins(
     node_count: u64,
     edges: @[OriginDepEdge],
@@ -401,8 +402,9 @@ public machine collect_scalar_storage_origins(
         true -> ScalarOriginsResult { unknown: false, width_count: 0u64, source_count: 0u64 },
         _ -> {
             _ = clear_bool_buf(@mutable ws.seen, node_count, 0u64);
+            ws.seen[0u64] = true;
             ws.stack[0u64] = 0u64;
-            collect_origins_dfs_loop(node_count, edges, has_width, widths, is_unknown, is_storage_origin, ws, 1u64, 0u64, 0u64, 256u64)
+            collect_origins_bfs_loop(node_count, edges, has_width, widths, is_unknown, is_storage_origin, ws, 0u64, 1u64, 0u64, 0u64)
         }
     }
 }

@@ -2,65 +2,94 @@ use super::*;
 use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use terminal_psi::BoundaryReferenceDestination;
 
+struct WritableSlot<'a> {
+    path: &'a [DescriptorPathSegment],
+    covered: bool,
+}
+
+// All locations for this parameter share a root. Keep only borrowed paths and
+// consume each one once, even when references and views arrive in separate runs.
+fn parameter_outputs_cover_slots(
+    slots: &mut [WritableSlot<'_>],
+    outputs: impl Iterator<Item = Option<DescriptorLocation>>,
+) -> bool {
+    if !slots.is_sorted_by(|left, right| left.path < right.path) {
+        slots.sort_unstable_by_key(|slot| slot.path);
+        if slots.windows(2).any(|pair| pair[0].path == pair[1].path) {
+            return false;
+        }
+    }
+    let mut matched = 0;
+    for output in outputs {
+        let Some(location) = output else {
+            return false;
+        };
+        let Some(next) = slots.get(matched) else {
+            return false;
+        };
+        let index = if next.path == location.path {
+            matched
+        } else if let Ok(index) =
+            slots.binary_search_by_key(&location.path.as_slice(), |slot| slot.path)
+        {
+            index
+        } else {
+            return false;
+        };
+        if slots[index].covered {
+            return false;
+        }
+        slots[index].covered = true;
+        matched += 1;
+    }
+    matched == slots.len()
+}
+
 pub(crate) fn provider_outputs_cover_writable_slots_indexed(
     types: &StructuralTypeIndex<'_>,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
 ) -> bool {
-    let mut slots = Vec::new();
-    let mut output_locations = Vec::new();
-    declaration
-        .structural_parameters
-        .iter()
-        .enumerate()
-        .all(|(position, parameter)| {
-            slots.clear();
-            for kind in [DescriptorSlotKind::References, DescriptorSlotKind::Views] {
-                let Some(writable) = kind.writable_slots_indexed(
-                    types,
-                    parameter.place,
-                    parameter.structural_type,
-                    parameter.access,
-                ) else {
-                    return false;
-                };
-                slots.extend(writable);
-            }
-            let target = BoundaryReferenceDestination::Parameter(position as u32);
-            let output_count = declaration
-                .reference_outputs
-                .iter()
-                .filter(|output| output.destination == target)
-                .count();
-            if slots.len() != output_count {
+    let mut slots = Vec::with_capacity(declaration.reference_outputs.len());
+    for (position, parameter) in declaration.structural_parameters.iter().enumerate() {
+        slots.clear();
+        for kind in [DescriptorSlotKind::References, DescriptorSlotKind::Views] {
+            let visited = kind.visit_writable_paths_indexed(
+                types,
+                parameter.structural_type,
+                parameter.access,
+                |path, unknown| {
+                    if unknown.is_some() || slots.len() == declaration.reference_outputs.len() {
+                        return None;
+                    }
+                    slots.push(WritableSlot {
+                        path,
+                        covered: false,
+                    });
+                    Some(())
+                },
+            );
+            if visited.is_none() {
                 return false;
             }
-            if slots.is_empty() {
-                return true;
-            }
-            output_locations.clear();
-            for output in declaration
-                .reference_outputs
-                .iter()
-                .filter(|output| output.destination == target)
-            {
-                let Some(location) = types.descriptor_location(
+        }
+        let target = BoundaryReferenceDestination::Parameter(position as u32);
+        let outputs = declaration
+            .reference_outputs
+            .iter()
+            .filter(|output| output.destination == target)
+            .map(|output| {
+                types.descriptor_location(
                     parameter.place,
                     parameter.structural_type,
                     &output.path,
                     None,
-                ) else {
-                    return false;
-                };
-                output_locations.push(location);
-            }
-            if output_locations.len() > 1 {
-                output_locations.sort_unstable();
-            }
-            slots.iter().all(|slot| {
-                let lo = output_locations.partition_point(|loc| loc < slot);
-                output_locations.get(lo) == Some(slot) && output_locations.get(lo + 1) != Some(slot)
-            })
-        })
+                )
+            });
+        if !parameter_outputs_cover_slots(&mut slots, outputs) {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn provider_outputs_cover_writable_slots(
@@ -95,6 +124,17 @@ pub fn provider_invocation(
     )
 }
 
+fn provider_shape_matches(
+    slot_kind: DescriptorSlotKind,
+    declaration: &terminal_psi::BoundaryMachineDeclaration,
+    actuals: &[StructuralArgument],
+    result: Option<&terminal_psi::StructuralOperationResult>,
+) -> bool {
+    slot_kind != DescriptorSlotKind::AccessOrigins
+        && actuals.len() == declaration.structural_parameters.len()
+        && (declaration.result_reference_regions.is_empty() || result.is_some())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_invocation_with_write_effect(
     operation: semantic_vocabulary::OperationId,
@@ -106,9 +146,7 @@ pub(crate) fn provider_invocation_with_write_effect(
     place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
     write_effect: ProviderWriteEffect,
 ) -> Option<DescriptorInvocation> {
-    if actuals.len() != declaration.structural_parameters.len()
-        || slot_kind == DescriptorSlotKind::AccessOrigins
-    {
+    if !provider_shape_matches(slot_kind, declaration, actuals, result) {
         return None;
     }
     let type_index = StructuralTypeIndex::new(types);
@@ -127,7 +165,7 @@ pub(crate) fn provider_invocation_with_write_effect(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_invocation_with_write_effect_indexed(
     operation: semantic_vocabulary::OperationId,
-    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    types: &StructuralTypeIndex<'_>,
     slot_kind: DescriptorSlotKind,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
     actuals: &[StructuralArgument],
@@ -135,9 +173,7 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
     place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
     write_effect: ProviderWriteEffect,
 ) -> Option<DescriptorInvocation> {
-    if actuals.len() != declaration.structural_parameters.len()
-        || slot_kind == DescriptorSlotKind::AccessOrigins
-    {
+    if !provider_shape_matches(slot_kind, declaration, actuals, result) {
         return None;
     }
     let mut arguments = Vec::with_capacity(actuals.len());
@@ -156,26 +192,19 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
             &actual.path,
             None,
         ));
-        if write_effect != ProviderWriteEffect::None {
-            invalidates_contents |=
+        if !invalidates_contents && write_effect != ProviderWriteEffect::None {
+            invalidates_contents =
                 slot_kind.may_write_indirect_contents_indexed(types, root, actual);
         }
     }
     let mut effects = Vec::new();
     for (output_index, output) in declaration.reference_outputs.iter().enumerate() {
-        let (place, root_type) = match output.destination {
-            BoundaryReferenceDestination::Parameter(position) => {
-                let formal = declaration
-                    .structural_parameters
-                    .get(usize::try_from(position).ok()?)?;
-                (formal.place, formal.structural_type)
-            }
-        };
-        let location = types.descriptor_location(place, root_type, &output.path, None)?;
-        if !slot_kind
-            .owned_slots_indexed(types, place, root_type)?
-            .contains(&location)
-        {
+        let BoundaryReferenceDestination::Parameter(position) = output.destination;
+        let parameter = usize::try_from(position).ok()?;
+        let formal = declaration.structural_parameters.get(parameter)?;
+        let location =
+            types.descriptor_location(formal.place, formal.structural_type, &output.path, None)?;
+        if !slot_kind.contains_owned_slot_indexed(types, formal.structural_type, &location.path)? {
             continue;
         }
         let lifetime_dependencies = crate::references::provider_lifetime_debts(
@@ -192,19 +221,15 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
             lifetime_dependencies,
             is_access_view: false,
         })];
-        match output.destination {
-            BoundaryReferenceDestination::Parameter(position) => {
-                effects.push(DescriptorStoredEffect {
-                    parameter: usize::try_from(position).ok()?,
-                    steps: location
-                        .path
-                        .into_iter()
-                        .map(DescriptorContentsStep::Address)
-                        .collect(),
-                    origins,
-                })
-            }
-        }
+        effects.push(DescriptorStoredEffect {
+            parameter,
+            steps: location
+                .path
+                .into_iter()
+                .map(DescriptorContentsStep::Address)
+                .collect(),
+            origins,
+        });
     }
     let results = if !declaration.result_reference_regions.is_empty() {
         super::public_result_slots_indexed(types, slot_kind, declaration, result?.place)?
@@ -213,8 +238,9 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
     } else {
         Vec::new()
     };
-    let result = (!results.is_empty())
-        .then(|| crate::descriptor_lifetimes::DescriptorLocation::whole(result.unwrap().place));
+    let result = result
+        .filter(|_| !results.is_empty())
+        .map(|result| DescriptorLocation::whole(result.place));
     Some(DescriptorInvocation {
         native_address_arguments: Vec::new(),
         scalar_arguments: Vec::new(),
@@ -454,4 +480,34 @@ pub fn owned_activation_prepare_invocation(
         },
         result: Some(DescriptorLocation::whole(out.place)),
     })
+}
+
+#[test]
+fn provider_coverage_requires_one_distinct_output_per_writable_path() {
+    let covers = |indices: &[u64], outputs: &[u64]| {
+        let paths = indices
+            .iter()
+            .map(|&index| [DescriptorPathSegment::FixedIndex(index)])
+            .collect::<Vec<_>>();
+        let mut slots = paths
+            .iter()
+            .map(|path| WritableSlot {
+                path,
+                covered: false,
+            })
+            .collect::<Vec<_>>();
+        let locations = outputs.iter().map(|&index| {
+            Some(DescriptorLocation {
+                root: PlaceId::new(1).unwrap(),
+                path: vec![DescriptorPathSegment::FixedIndex(index)],
+            })
+        });
+        parameter_outputs_cover_slots(&mut slots, locations)
+    };
+    assert!(covers(&[], &[]));
+    assert!(covers(&[20, 10, 30], &[30, 10, 20]));
+    assert!(!covers(&[20, 10, 10], &[10, 20, 30]));
+    assert!(!covers(&[10, 20], &[20, 20]));
+    assert!(!covers(&[10, 20], &[10]));
+    assert!(!covers(&[10], &[10, 20]));
 }

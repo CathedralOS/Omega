@@ -2069,3 +2069,69 @@ public machine test_installed_interrupts_late_static_selection_collection()
     require_true(fcnt == 3u64);
     require_true(finalized[0u64].occurrence == 0u32 && finalized[1u64].occurrence == 1u32 && finalized[2u64].occurrence == 3u32);
 }
+
+public machine test_conformance_header_pre_enqueue_closed_filter()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let rows: [|hsrf|::ConformanceRowDecl; 4] = [
+        |hsrf|::ConformanceRowDecl {
+            declaring_trait: 1u32,
+            requirement: 2u32,
+            realization_machine: 10u32,
+            requirement_has_type_params: false,
+            keeps_declared_signatures: false,
+            operands_ok: true
+        },
+        |hsrf|::ConformanceRowDecl {
+            declaring_trait: 1u32,
+            requirement: 3u32,
+            realization_machine: 11u32,
+            requirement_has_type_params: false,
+            keeps_declared_signatures: false,
+            operands_ok: true
+        },
+        |hsrf|::ConformanceRowDecl {
+            declaring_trait: 1u32,
+            requirement: 4u32,
+            realization_machine: 12u32,
+            requirement_has_type_params: true,
+            keeps_declared_signatures: false,
+            operands_ok: true
+        },
+        |hsrf|::ConformanceRowDecl {
+            declaring_trait: 1u32,
+            requirement: 5u32,
+            realization_machine: 13u32,
+            requirement_has_type_params: false,
+            keeps_declared_signatures: false,
+            operands_ok: true
+        }
+    ];
+    // Bit 3 set: requirement 3 is already closed in scope and skipped before allocating environment.
+    let closed_mask: u64 = 1u64 << 3u64;
+    mutable out: [|hsrf|::HeaderRequest; 4];
+    let res: |hsrf|::HeaderPrefilterResult = |hsrf|::filter_open_header_requests_before_alloc(99u32, @rows[..], closed_mask, @mutable out[..]);
+    require_true(res.enqueued_count == 2u64);
+    require_true(res.skipped_closed_count == 1u64);
+    require_true(res.skipped_ineligible_count == 1u64);
+    require_true(out[0u64].supplying_owner == 99u32 && out[0u64].requirement == 2u32);
+    require_true(out[1u64].supplying_owner == 99u32 && out[1u64].requirement == 5u32);
+}
+
+public machine test_domain_apply_empty_facts_and_cleanup_arg_gating()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let own: |dom|::DomainApplyWorkPlan = |dom|::classify_domain_apply_work(true, true, 3u32, true, 2u32, 1u32);
+    require_true(!own.needs_subject_generation && !own.needs_facts_substitution);
+    require_true(!own.needs_cleanup_arg_substitution && !own.needs_cleanup_lifetime_copy);
+
+    let no_facts_or_args: |dom|::DomainApplyWorkPlan = |dom|::classify_domain_apply_work(false, true, 0u32, true, 0u32, 0u32);
+    require_true(no_facts_or_args.needs_subject_generation && !no_facts_or_args.needs_facts_substitution);
+    require_true(!no_facts_or_args.needs_cleanup_arg_substitution && !no_facts_or_args.needs_cleanup_lifetime_copy);
+
+    let full: |dom|::DomainApplyWorkPlan = |dom|::classify_domain_apply_work(false, true, 2u32, true, 1u32, 2u32);
+    require_true(full.needs_subject_generation && full.needs_facts_substitution);
+    require_true(full.needs_cleanup_arg_substitution && full.needs_cleanup_lifetime_copy);
+}

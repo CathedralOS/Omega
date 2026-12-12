@@ -1,4 +1,6 @@
 use observations_and_references.omg as oar;
+use stored_calls.omg as sc;
+use views_and_backings.omg as vb;
 
 public trait ObservationsAndReferencesTests {
     machine run()
@@ -387,4 +389,268 @@ public machine test_observations_and_shared_owner_byte_views()
     mutable claims_q: |oar|::SharedOwnerViewQuery = valid_q;
     claims_q.home_has_claims_or_quals = true;
     require_true(|oar|::check_shared_owner_view(claims_q) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
+}
+
+public machine test_stored_calls_catalog_and_staging_policies()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+{
+    // Access subsumption table.
+    require_true(|sc|::structural_access_covers(|oar|::ACCESS_OWNED, |oar|::ACCESS_MUTABLE_BORROW));
+    require_true(|sc|::structural_access_covers(|oar|::ACCESS_MUTABLE_BORROW, |oar|::ACCESS_SHARED_BORROW));
+    require_true(|sc|::structural_access_covers(|oar|::ACCESS_MUTABLE_BORROW, |oar|::ACCESS_WRITE_ONLY_BORROW));
+    require_true(!|sc|::structural_access_covers(|oar|::ACCESS_MUTABLE_BORROW, |oar|::ACCESS_OWNED));
+    require_true(!|sc|::structural_access_covers(|oar|::ACCESS_SHARED_BORROW, |oar|::ACCESS_MUTABLE_BORROW));
+    require_true(|sc|::structural_access_covers(|oar|::ACCESS_WRITE_ONLY_BORROW, |oar|::ACCESS_WRITE_ONLY_BORROW));
+
+    // Provider origin validation.
+    require_true(|sc|::validate_provider_origin(|sc|::ProviderOriginRequest {
+        has_stored_output: true,
+        output_declared_in_catalog: true,
+        invocation_count: 1u64,
+        projection_exact: true,
+        projection_indirect: false,
+        projection_has_window: false,
+        projection_has_captured_at: false
+    }));
+    require_true(!|sc|::validate_provider_origin(|sc|::ProviderOriginRequest {
+        has_stored_output: true,
+        output_declared_in_catalog: true,
+        invocation_count: 0u64,
+        projection_exact: true,
+        projection_indirect: false,
+        projection_has_window: false,
+        projection_has_captured_at: false
+    }));
+    require_true(!|sc|::validate_provider_origin(|sc|::ProviderOriginRequest {
+        has_stored_output: true,
+        output_declared_in_catalog: true,
+        invocation_count: 1u64,
+        projection_exact: true,
+        projection_indirect: true,
+        projection_has_window: false,
+        projection_has_captured_at: false
+    }));
+
+    // Native root extent and projection step classification.
+    require_true(|sc|::classify_native_root_extent(true, false) == |sc|::EXTENT_PROJECTED);
+    require_true(|sc|::classify_native_root_extent(true, true) == |sc|::EXTENT_WITHIN_REGION);
+    require_true(|sc|::classify_native_root_extent(false, false) == |sc|::EXTENT_WITHIN_REGION);
+    require_true(|sc|::classify_projection_step(true) == |sc|::PROJECTION_STEP_ELEMENT);
+    require_true(|sc|::classify_projection_step(false) == |sc|::PROJECTION_STEP_EXACT);
+
+    // Preserved boundary call validation.
+    let actual_accesses: [u8; 2] = [|oar|::ACCESS_SHARED_BORROW, |oar|::ACCESS_MUTABLE_BORROW];
+    let formal_accesses: [u8; 2] = [|oar|::ACCESS_SHARED_BORROW, |oar|::ACCESS_MUTABLE_BORROW];
+    let mismatched_accesses: [u8; 2] = [|oar|::ACCESS_SHARED_BORROW, |oar|::ACCESS_SHARED_BORROW];
+    require_true(|sc|::validate_preserved_boundary_call(false, false, false, true, 3u64, 3u64, @actual_accesses[..], @formal_accesses[..]));
+    require_true(!|sc|::validate_preserved_boundary_call(true, false, false, true, 3u64, 3u64, @actual_accesses[..], @formal_accesses[..]));
+    require_true(!|sc|::validate_preserved_boundary_call(false, false, false, false, 3u64, 3u64, @actual_accesses[..], @formal_accesses[..]));
+    require_true(!|sc|::validate_preserved_boundary_call(false, false, false, true, 3u64, 3u64, @actual_accesses[..], @mismatched_accesses[..]));
+
+    // Stored origin effect classification.
+    require_true(|sc|::classify_stored_origin_effect(|sc|::StoredOriginEffectRequest {
+        origin_kind: |sc|::ORIGIN_KIND_PARAMETER,
+        projection_exact: true,
+        projection_indirect: false,
+        projection_has_window: false,
+        projection_has_captured_at: false,
+        projection_path_empty: false,
+        source_access: |oar|::ACCESS_MUTABLE_BORROW,
+        destination_reference_access: |oar|::ACCESS_SHARED_BORROW,
+        provider_resolved: false,
+        parameter_available: true,
+        destination_carrier_is_reference: true
+    }) == |sc|::EFFECT_ACTION_BACKING);
+    require_true(|sc|::classify_stored_origin_effect(|sc|::StoredOriginEffectRequest {
+        origin_kind: |sc|::ORIGIN_KIND_PARAMETER,
+        projection_exact: true,
+        projection_indirect: false,
+        projection_has_window: false,
+        projection_has_captured_at: false,
+        projection_path_empty: false,
+        source_access: |oar|::ACCESS_SHARED_BORROW,
+        destination_reference_access: |oar|::ACCESS_MUTABLE_BORROW,
+        provider_resolved: false,
+        parameter_available: true,
+        destination_carrier_is_reference: true
+    }) == |sc|::EFFECT_ACTION_REJECT);
+    require_true(|sc|::classify_stored_origin_effect(|sc|::StoredOriginEffectRequest {
+        origin_kind: |sc|::ORIGIN_KIND_NATIVE_ADDRESS,
+        projection_exact: true,
+        projection_indirect: false,
+        projection_has_window: false,
+        projection_has_captured_at: false,
+        projection_path_empty: true,
+        source_access: |oar|::ACCESS_SHARED_BORROW,
+        destination_reference_access: |oar|::ACCESS_SHARED_BORROW,
+        provider_resolved: false,
+        parameter_available: false,
+        destination_carrier_is_reference: false
+    }) == |sc|::EFFECT_ACTION_NATIVE);
+    require_true(|sc|::classify_stored_origin_effect(|sc|::StoredOriginEffectRequest {
+        origin_kind: |sc|::ORIGIN_KIND_NATIVE_ADDRESS,
+        projection_exact: true,
+        projection_indirect: false,
+        projection_has_window: false,
+        projection_has_captured_at: false,
+        projection_path_empty: false,
+        source_access: |oar|::ACCESS_SHARED_BORROW,
+        destination_reference_access: |oar|::ACCESS_SHARED_BORROW,
+        provider_resolved: false,
+        parameter_available: false,
+        destination_carrier_is_reference: false
+    }) == |sc|::EFFECT_ACTION_REJECT);
+    require_true(|sc|::classify_stored_origin_effect(|sc|::StoredOriginEffectRequest {
+        origin_kind: |sc|::ORIGIN_KIND_EMPTY,
+        projection_exact: false,
+        projection_indirect: false,
+        projection_has_window: false,
+        projection_has_captured_at: false,
+        projection_path_empty: true,
+        source_access: |oar|::ACCESS_OWNED,
+        destination_reference_access: |oar|::ACCESS_SHARED_BORROW,
+        provider_resolved: false,
+        parameter_available: false,
+        destination_carrier_is_reference: false
+    }) == |sc|::EFFECT_ACTION_IGNORE_EMPTY);
+
+    // Staged write destination & multi-destination selection validation.
+    require_true(|sc|::validate_staged_write_candidate(|sc|::StagedWriteValidationRequest {
+        destination_overlaps_previous: false,
+        destination_is_reference: true,
+        source_referent_matches: true,
+        source_access: |oar|::ACCESS_MUTABLE_BORROW,
+        requested_access: |oar|::ACCESS_SHARED_BORROW,
+        destination_count: 2u64,
+        candidate_count: 1u64,
+        has_previous_reference: true,
+        previous_carrier_matches: true,
+        previous_referent_matches: true
+    }));
+    require_true(!|sc|::validate_staged_write_candidate(|sc|::StagedWriteValidationRequest {
+        destination_overlaps_previous: false,
+        destination_is_reference: true,
+        source_referent_matches: true,
+        source_access: |oar|::ACCESS_MUTABLE_BORROW,
+        requested_access: |oar|::ACCESS_SHARED_BORROW,
+        destination_count: 2u64,
+        candidate_count: 0u64,
+        has_previous_reference: true,
+        previous_carrier_matches: true,
+        previous_referent_matches: true
+    }));
+    require_true(!|sc|::validate_staged_write_candidate(|sc|::StagedWriteValidationRequest {
+        destination_overlaps_previous: true,
+        destination_is_reference: true,
+        source_referent_matches: true,
+        source_access: |oar|::ACCESS_MUTABLE_BORROW,
+        requested_access: |oar|::ACCESS_SHARED_BORROW,
+        destination_count: 1u64,
+        candidate_count: 1u64,
+        has_previous_reference: false,
+        previous_carrier_matches: false,
+        previous_referent_matches: false
+    }));
+}
+
+public machine test_byte_and_element_views_and_backings()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+    reaches none
+{
+    let borrowed_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BorrowedView, 0u64);
+    require_true(borrowed_size.valid && borrowed_size.value == 16u64);
+    let bounded_view_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BoundedView, 64u64);
+    require_true(bounded_view_size.valid && bounded_view_size.value == 8u64);
+    let bounded_owned_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BoundedOwned, 32u64);
+    require_true(bounded_owned_size.valid && bounded_owned_size.value == 40u64);
+    let overflow_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BoundedOwned, |vb|::U32_LIMIT);
+    require_true(!overflow_size.valid);
+
+    let len_fixed: |vb|::ByteLengthMode = |vb|::resolve_byte_sequence_length_mode(true, 64u64, |vb|::ByteSequenceCarrierKind::FixedByteArray);
+    require_true(
+        match len_fixed {
+            |vb|::ByteLengthMode::ImmediateCapacity -> true,
+            _ -> false
+        }
+    );
+    let len_owned: |vb|::ByteLengthMode = |vb|::resolve_byte_sequence_length_mode(true, 64u64, |vb|::ByteSequenceCarrierKind::BoundedOwned);
+    require_true(
+        match len_owned {
+            |vb|::ByteLengthMode::RuntimeAtOffsetZero -> true,
+            _ -> false
+        }
+    );
+    let len_borrowed: |vb|::ByteLengthMode = |vb|::resolve_byte_sequence_length_mode(true, 64u64, |vb|::ByteSequenceCarrierKind::BorrowedView);
+    require_true(
+        match len_borrowed {
+            |vb|::ByteLengthMode::RuntimeAtOffsetEight -> true,
+            _ -> false
+        }
+    );
+    let len_bad: |vb|::ByteLengthMode = |vb|::resolve_byte_sequence_length_mode(false, 64u64, |vb|::ByteSequenceCarrierKind::BorrowedView);
+    require_true(
+        match len_bad {
+            |vb|::ByteLengthMode::Rejected -> true,
+            _ -> false
+        }
+    );
+
+    require_true(|vb|::validate_byte_sequence_read_request(true, 8u64, true, 64u64, true, true));
+    require_true(|vb|::validate_byte_sequence_read_request(true, 64u64, true, 64u64, true, true));
+    require_true(!|vb|::validate_byte_sequence_read_request(true, 16u64, true, 64u64, true, true));
+    require_true(!|vb|::validate_byte_sequence_read_request(false, 8u64, true, 64u64, true, true));
+
+    let sub_shared: |vb|::SubsliceAccessResolution = |vb|::resolve_byte_subslice_access(|oar|::MULTIPLICITY_UNRESTRICTED, |oar|::ACCESS_MUTABLE_BORROW);
+    require_true(sub_shared.valid && sub_shared.access == |oar|::ACCESS_SHARED_BORROW);
+    let sub_mut: |vb|::SubsliceAccessResolution = |vb|::resolve_byte_subslice_access(|oar|::MULTIPLICITY_AFFINE, |oar|::ACCESS_MUTABLE_BORROW);
+    require_true(sub_mut.valid && sub_mut.access == |oar|::ACCESS_MUTABLE_BORROW);
+    let sub_bad: |vb|::SubsliceAccessResolution = |vb|::resolve_byte_subslice_access(|oar|::MULTIPLICITY_AFFINE, |oar|::ACCESS_SHARED_BORROW);
+    require_true(!sub_bad.valid);
+
+    let elem_ok: |vb|::SubsliceAccessResolution = |vb|::resolve_element_subslice_access(
+        |oar|::MULTIPLICITY_AFFINE,
+        |oar|::ACCESS_MUTABLE_BORROW,
+        true,
+        true,
+        |oar|::ACCESS_MUTABLE_BORROW
+    );
+    require_true(elem_ok.valid && elem_ok.access == |oar|::ACCESS_MUTABLE_BORROW);
+    let elem_ceiling_reject: |vb|::SubsliceAccessResolution = |vb|::resolve_element_subslice_access(
+        |oar|::MULTIPLICITY_AFFINE,
+        |oar|::ACCESS_MUTABLE_BORROW,
+        true,
+        true,
+        |oar|::ACCESS_SHARED_BORROW
+    );
+    require_true(!elem_ceiling_reject.valid);
+
+    require_true(|vb|::validate_activation_claim_backing(true, |oar|::ACCESS_OWNED, true, true, true));
+    require_true(!|vb|::validate_activation_claim_backing(true, |oar|::ACCESS_MUTABLE_BORROW, true, true, true));
+    require_true(|vb|::validate_live_aggregate_backing(true, |oar|::ACCESS_OWNED, |oar|::MULTIPLICITY_AFFINE, false));
+    require_true(!|vb|::validate_live_aggregate_backing(true, |oar|::ACCESS_OWNED, |oar|::MULTIPLICITY_AFFINE, true));
+
+    // Single-pass producer precedence: duplicate owned producers (count = 2) fall through to next candidate.
+    let dup_owned: |vb|::ByteViewProducerKind = |vb|::select_byte_view_producer(false, 2u64, false, false, true, true);
+    require_true(
+        match dup_owned {
+            |vb|::ByteViewProducerKind::ArrivalParameter -> true,
+            _ -> false
+        }
+    );
+    let unique_owned: |vb|::ByteViewProducerKind = |vb|::select_byte_view_producer(false, 1u64, true, true, true, true);
+    require_true(
+        match unique_owned {
+            |vb|::ByteViewProducerKind::OwnedResult -> true,
+            _ -> false
+        }
+    );
+    let elem_prod: |vb|::ElementViewProducerKind = |vb|::select_element_view_producer(false, false, false, true, true);
+    require_true(
+        match elem_prod {
+            |vb|::ElementViewProducerKind::StructuralParameter -> true,
+            _ -> false
+        }
+    );
 }

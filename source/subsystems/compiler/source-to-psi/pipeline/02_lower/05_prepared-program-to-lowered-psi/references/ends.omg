@@ -882,29 +882,24 @@ machine binary_search_relocated_step(
     count: u64,
     target: ProgramPoint,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo == hi {
+    match lo == hi {
         true -> count,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid < relocated.length {
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < relocated.length {
                 true -> {
                     let mid_pt: ProgramPoint = relocated[mid].before;
                     match point_eq(mid_pt, target) {
                         true -> mid,
                         false ->
                             match point_lt(mid_pt, target) {
-                                true ->
-                                    match mid < hi {
-                                        true -> binary_search_relocated_step(relocated, count, target, mid + 1u64, hi, fuel - 1u64),
-                                        false -> count
-                                    },
-                                false -> binary_search_relocated_step(relocated, count, target, lo, mid, fuel - 1u64)
+                                true -> binary_search_relocated_step(relocated, count, target, mid + 1u64, hi),
+                                false -> binary_search_relocated_step(relocated, count, target, lo, mid)
                             }
                     }
                 },
@@ -930,7 +925,7 @@ machine relocate_obligations_inplace_step(
             let ob: ObligationEntry = obligations[idx];
             match ob.precedes_execution {
                 true -> {
-                    let found: u64 = binary_search_relocated_step(relocated, reloc_count, ob.created_at, 0u64, reloc_count, 64u64);
+                    let found: u64 = binary_search_relocated_step(relocated, reloc_count, ob.created_at, 0u64, reloc_count);
                     match found < reloc_count && found < relocated.length {
                         true -> {
                             obligations[idx] = ObligationEntry { precedes_execution: true, created_at: relocated[found].after };
@@ -960,7 +955,7 @@ machine relocate_contracts_inplace_step(
         true -> contracts.length,
         false -> {
             let c: CollectionContractEntry = contracts[idx];
-            let found: u64 = binary_search_relocated_step(relocated, reloc_count, c.point, 0u64, reloc_count, 64u64);
+            let found: u64 = binary_search_relocated_step(relocated, reloc_count, c.point, 0u64, reloc_count);
             match found < reloc_count && found < relocated.length {
                 true -> {
                     contracts[idx] = CollectionContractEntry { point: relocated[found].after };
@@ -1071,6 +1066,74 @@ public machine install_machine_reference_ends(
                             }
                         }
                     }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `references/ends.rs::install`: skip planning and source-table
+// staging completely when no machine has pending reference-end candidates.
+public machine should_plan_reference_ends(
+    active_machine_count: u64
+) -> bool {
+    active_machine_count > 0u64
+}
+
+public const LOAN_MATCH_ABSENT: u8 = 0u8;
+public const LOAN_MATCH_UNIQUE: u8 = 1u8;
+public const LOAN_MATCH_AMBIGUOUS: u8 = 2u8;
+
+public data IndexedFormationLoan [copy] {
+    obligation_id: u64;
+    access: u8;
+    root_place: u64;
+    path_hash: u64;
+}
+
+public data UniqueLoanMatch [copy] {
+    status: u8;
+    obligation_id: u64;
+}
+
+// Mirrors Rust `references/results.rs::publish_parents`: zero-allocation
+// unique-match scan over loans formed at a program point, refusing both 0 and
+// >= 2 matching loans.
+public machine find_unique_formation_loan(
+    loans: @[IndexedFormationLoan],
+    expected_access: u8,
+    root_place: u64,
+    path_hash: u64
+) -> UniqueLoanMatch {
+    scan(loans, 0u64, expected_access, root_place, path_hash, false, 0u64)
+
+    machine scan(
+        loans: @[IndexedFormationLoan],
+        idx: u64,
+        expected_access: u8,
+        root_place: u64,
+        path_hash: u64,
+        has_match: bool,
+        matched_id: u64
+    ) -> UniqueLoanMatch
+        requires idx <= loans.length
+        terminates by loans.length - idx
+    {
+        match idx >= loans.length {
+            true ->
+                match has_match {
+                    true -> UniqueLoanMatch { status: LOAN_MATCH_UNIQUE, obligation_id: matched_id },
+                    false -> UniqueLoanMatch { status: LOAN_MATCH_ABSENT, obligation_id: 0u64 }
+                },
+            false -> {
+                let row: IndexedFormationLoan = loans[idx];
+                match (row.access == expected_access) && (row.root_place == root_place) && (row.path_hash == path_hash) {
+                    false -> scan(loans, idx + 1u64, expected_access, root_place, path_hash, has_match, matched_id),
+                    true ->
+                        match has_match {
+                            true -> UniqueLoanMatch { status: LOAN_MATCH_AMBIGUOUS, obligation_id: 0u64 },
+                            false -> scan(loans, idx + 1u64, expected_access, root_place, path_hash, true, row.obligation_id)
+                        }
+                }
             }
         }
     }

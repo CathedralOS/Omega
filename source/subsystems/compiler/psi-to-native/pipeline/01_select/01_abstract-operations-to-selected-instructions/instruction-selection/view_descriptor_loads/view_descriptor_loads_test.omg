@@ -1,3 +1,5 @@
+use float_constant_hoist.omg as fch;
+use hoist_and_pure_cse.omg as hpc;
 use view_descriptor_loads.omg as vdl;
 
 public trait ViewDescriptorLoadsTests {
@@ -156,4 +158,436 @@ public machine test_dominators_loops_call_free_and_invalidation()
     // WritePlace(1) evicts Entry 0.
     let c2: u64 = |vdl|::invalidate_descriptor_words(@mutable avail[..], c1, false, 0u32, |vdl|::EVENT_WRITE_PLACE, 1u32);
     require_true(c2 == 0u64);
+}
+
+public machine test_base_view_propagation_hoist_and_alias_mutability()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // Base view propagation through CopyI64 and uniform edge parameter (with self-loop),
+    // rejecting a non-uniform edge parameter.
+    let none_view: |hpc|::BaseViewBinding = |hpc|::BaseViewBinding {
+        valid: false,
+        place_id: 0u32,
+        has_local_slot: false,
+        local_slot: 0u32
+    };
+    mutable base_views: [|hpc|::BaseViewBinding; 6] = [
+        |hpc|::BaseViewBinding {
+            valid: true,
+            place_id: 10u32,
+            has_local_slot: false,
+            local_slot: 0u32
+        },
+        none_view,
+        none_view,
+        |hpc|::BaseViewBinding {
+            valid: true,
+            place_id: 20u32,
+            has_local_slot: true,
+            local_slot: 2u32
+        },
+        none_view,
+        none_view
+    ];
+    let copy_edges: [|hpc|::CopyEdge; 2] = [
+        |hpc|::CopyEdge { source_register: 0u32, destination_register: 1u32 },
+        |hpc|::CopyEdge { source_register: 2u32, destination_register: 5u32 }
+    ];
+    // Param 2 gets v1 and self-loop v2 -> uniform place 10.
+    // Param 4 gets v0 (place 10) and v3 (place 20) -> non-uniform -> stays invalid.
+    let edge_bindings: [|hpc|::EdgeParameterBinding; 4] = [
+        |hpc|::EdgeParameterBinding { parameter_register: 2u32, argument_register: 1u32 },
+        |hpc|::EdgeParameterBinding { parameter_register: 2u32, argument_register: 2u32 },
+        |hpc|::EdgeParameterBinding { parameter_register: 4u32, argument_register: 0u32 },
+        |hpc|::EdgeParameterBinding { parameter_register: 4u32, argument_register: 3u32 }
+    ];
+    let rounds: u64 = |hpc|::propagate_base_views(@copy_edges[..], @edge_bindings[..], @mutable base_views[..]);
+    require_true(rounds >= 2u64);
+    require_true(base_views[1u64].valid && base_views[1u64].place_id == 10u32);
+    require_true(base_views[2u64].valid && base_views[2u64].place_id == 10u32);
+    require_true(base_views[5u64].valid && base_views[5u64].place_id == 10u32);
+    require_true(!base_views[4u64].valid);
+
+    // Entry-parameter descriptor hoist selection:
+    // Param 0 offset 0: loaded in entry -> do NOT hoist.
+    // Param 0 offset 8: loaded once in loop -> DO hoist.
+    // Param 1 offset 0: loaded in two distinct non-entry blocks -> DO hoist.
+    // Param 1 offset 8: loaded twice in the same non-entry block -> do NOT hoist.
+    let load_events: [|hpc|::HoistLoadEvent; 6] = [
+        |hpc|::HoistLoadEvent {
+            block_index: 0u32,
+            is_entry_block: true,
+            is_loop_block: false,
+            entry_param_index: 0u32,
+            word_offset: 0u32
+        },
+        |hpc|::HoistLoadEvent {
+            block_index: 2u32,
+            is_entry_block: false,
+            is_loop_block: true,
+            entry_param_index: 0u32,
+            word_offset: 8u32
+        },
+        |hpc|::HoistLoadEvent {
+            block_index: 1u32,
+            is_entry_block: false,
+            is_loop_block: false,
+            entry_param_index: 1u32,
+            word_offset: 0u32
+        },
+        |hpc|::HoistLoadEvent {
+            block_index: 3u32,
+            is_entry_block: false,
+            is_loop_block: false,
+            entry_param_index: 1u32,
+            word_offset: 0u32
+        },
+        |hpc|::HoistLoadEvent {
+            block_index: 1u32,
+            is_entry_block: false,
+            is_loop_block: false,
+            entry_param_index: 1u32,
+            word_offset: 8u32
+        },
+        |hpc|::HoistLoadEvent {
+            block_index: 1u32,
+            is_entry_block: false,
+            is_loop_block: false,
+            entry_param_index: 1u32,
+            word_offset: 8u32
+        }
+    ];
+    mutable candidates: [|hpc|::HoistCandidateSlot; 4];
+    mutable hoist_selected: [bool; 4];
+    let selected_count: u64 = |hpc|::collect_and_select_hoist_candidates(@load_events[..], 2u64, @mutable candidates[..], @mutable hoist_selected[..]);
+    require_true(selected_count == 2u64);
+    require_true(!hoist_selected[0u64] && hoist_selected[1u64] && hoist_selected[2u64] && !hoist_selected[3u64]);
+
+    // Alias-aware written-place expansion and immutability.
+    let aliases: [|hpc|::DescriptorAlias; 1] = [|hpc|::DescriptorAlias { access_place: 11u32, root_place: 10u32 }];
+    mutable written_places: [u32; 4] = [11u32, 0u32, 0u32, 0u32];
+    let expanded_count: u64 = |hpc|::expand_aliased_written_places(@aliases[..], @mutable written_places[..], 1u64, false);
+    require_true(expanded_count == 2u64);
+    let written_slots: [u32; 1] = [5u32];
+    require_true(!|hpc|::is_descriptor_function_immutable(10u32, false, 0u32, false, false, @written_places[..], expanded_count, @written_slots[..], 1u64));
+    require_true(|hpc|::is_descriptor_function_immutable(12u32, false, 0u32, false, true, @written_places[..], expanded_count, @written_slots[..], 1u64));
+    require_true(!|hpc|::is_descriptor_function_immutable(12u32, true, 4u32, false, true, @written_places[..], expanded_count, @written_slots[..], 1u64));
+    require_true(|hpc|::is_descriptor_function_immutable(12u32, true, 4u32, false, false, @written_places[..], expanded_count, @written_slots[..], 1u64));
+    require_true(!|hpc|::is_descriptor_function_immutable(12u32, true, 5u32, false, false, @written_places[..], expanded_count, @written_slots[..], 1u64));
+}
+
+public machine test_pure_cse_cross_call_fp_and_substitutions()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // Substitution chain compression + cycle safety.
+    let subst_chain: [u32; 5] = [|hpc|::NO_SUBSTITUTION, 0u32, 1u32, 4u32, 3u32];
+    require_true(|hpc|::resolve_substitution_chain(@subst_chain[..], 2u32) == 0u32);
+    require_true(|hpc|::resolve_substitution_chain(@subst_chain[..], 0u32) == 0u32);
+    let cyc_res: u32 = |hpc|::resolve_substitution_chain(@subst_chain[..], 3u32);
+    require_true(cyc_res == 3u32 || cyc_res == 4u32);
+
+    // Block with:
+    // 0: AddI64(v1, v0) -> v2 (canonicalized to AddI64(0, 1))
+    // 1: AddI64(v0, v1) -> v3 (reuses v2!)
+    // 2: MaterializeI64(0x3ff0000000000000) -> v4
+    // 3: BitsToFloat64(v4) -> v5 (FP const key (1, 0x3ff0...))
+    // 4: Ordinary Call barrier (clears dom_exprs/local_exprs, bumps call_epoch -> 1)
+    // 5: MaterializeScalarFloatImm(fmt=1, 0x3ff0000000000000) -> v6 (reuses v5 across call within budget 1!)
+    // 6: MaterializeScalarFloatImm(fmt=1, 0x4000000000000000) -> v7 (recorded at epoch 1)
+    // 7: Ordinary Call barrier (call_epoch -> 2)
+    // 8: MaterializeScalarFloatImm(fmt=1, 0x4000000000000000) -> v8 (budget 1 exhausted by v5 -> NOT reused!)
+    let insts: [|hpc|::PureCseInst; 9] = [
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_ADD_I64,
+            operand0: 1u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 0u64,
+            float_format_tag: 0u8,
+            destination_register: 2u32,
+            destination_type_tag: 1u8,
+            can_substitute_destination: true
+        },
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_ADD_I64,
+            operand0: 0u32,
+            operand1: 1u32,
+            operand2: 0u32,
+            immediate: 0u64,
+            float_format_tag: 0u8,
+            destination_register: 3u32,
+            destination_type_tag: 1u8,
+            can_substitute_destination: true
+        },
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_MATERIALIZE_I64,
+            operand0: 0u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 4607182418800017408u64,
+            float_format_tag: 0u8,
+            destination_register: 4u32,
+            destination_type_tag: 1u8,
+            can_substitute_destination: true
+        },
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_BITS_TO_FLOAT64,
+            operand0: 4u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 0u64,
+            float_format_tag: 1u8,
+            destination_register: 5u32,
+            destination_type_tag: 2u8,
+            can_substitute_destination: true
+        },
+        |hpc|::PureCseInst {
+            is_call_barrier: true,
+            is_ordinary_call: true,
+            is_pure_expr: false,
+            expr_kind: 0u8,
+            operand0: 0u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 0u64,
+            float_format_tag: 0u8,
+            destination_register: 0u32,
+            destination_type_tag: 0u8,
+            can_substitute_destination: false
+        },
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_MATERIALIZE_FLOAT_IMM,
+            operand0: 0u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 4607182418800017408u64,
+            float_format_tag: 1u8,
+            destination_register: 6u32,
+            destination_type_tag: 2u8,
+            can_substitute_destination: true
+        },
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_MATERIALIZE_FLOAT_IMM,
+            operand0: 0u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 4611686018427387904u64,
+            float_format_tag: 1u8,
+            destination_register: 7u32,
+            destination_type_tag: 2u8,
+            can_substitute_destination: true
+        },
+        |hpc|::PureCseInst {
+            is_call_barrier: true,
+            is_ordinary_call: true,
+            is_pure_expr: false,
+            expr_kind: 0u8,
+            operand0: 0u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 0u64,
+            float_format_tag: 0u8,
+            destination_register: 0u32,
+            destination_type_tag: 0u8,
+            can_substitute_destination: false
+        },
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_MATERIALIZE_FLOAT_IMM,
+            operand0: 0u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 4611686018427387904u64,
+            float_format_tag: 1u8,
+            destination_register: 8u32,
+            destination_type_tag: 2u8,
+            can_substitute_destination: true
+        }
+    ];
+    mutable dom_exprs: [|hpc|::PureCseBinding; 8];
+    mutable local_exprs: [|hpc|::PureCseBinding; 8];
+    mutable imm64_of_vreg: [|hpc|::Imm64Binding; 8];
+    mutable cross_call_fp_consts: [|hpc|::CrossCallFpBinding; 8];
+    mutable extended_fp_consts: [u32; 4];
+    mutable substitutions: [u32; 10] = [
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION
+    ];
+
+    let cse_res: |hpc|::PureCseBlockResult = |hpc|::scan_block_pure_cse(
+        @insts[..],
+        true,
+        1u64,
+        @mutable dom_exprs[..],
+        0u64,
+        @mutable local_exprs[..],
+        @mutable imm64_of_vreg[..],
+        @mutable cross_call_fp_consts[..],
+        @mutable extended_fp_consts[..],
+        @mutable substitutions[..]
+    );
+    require_true(cse_res.reused_count == 2u64);
+    require_true(cse_res.extended_fp_count == 1u64);
+    require_true(substitutions[3u64] == 2u32);
+    require_true(substitutions[6u64] == 5u32);
+    require_true(substitutions[8u64] == |hpc|::NO_SUBSTITUTION);
+}
+
+public machine test_float_constant_hoist_liveness_budget_and_selection()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // 1. Target FP headroom budgets.
+    // AArch64 (8 callee-saved FP): with call and 2 live across call -> min(8-1-2, 4) = 4.
+    require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 2u64) == 4u64);
+    // AArch64 with call and 5 live across call -> 8-1-5 = 2.
+    require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 5u64) == 2u64);
+    // x86-64 SysV (0 callee-saved FP): call-free with 6 peak live -> (12-4)-6 = 2.
+    require_true(|fch|::compute_float_hoist_budget(false, 0u64, 6u64, 0u64) == 2u64);
+    // x86-64 SysV with call -> 0.
+    require_true(|fch|::compute_float_hoist_budget(true, 0u64, 0u64, 0u64) == 0u64);
+
+    // 2. Preheader check + loop FP liveness & peak across call.
+    // CFG: B0 (preheader Jump) -> B1 (header) -> B2 (latch) -> B1.
+    let blocks: [|vdl|::BlockEdges; 3] = [
+        |vdl|::BlockEdges {
+            succ_start: 0u64,
+            succ_count: 1u64,
+            pred_start: 0u64,
+            pred_count: 0u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 1u64,
+            succ_count: 1u64,
+            pred_start: 0u64,
+            pred_count: 2u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 2u64,
+            succ_count: 1u64,
+            pred_start: 2u64,
+            pred_count: 1u64
+        }
+    ];
+    let succ_pool: [u64; 3] = [1u64, 2u64, 1u64];
+    let pred_pool: [u64; 3] = [0u64, 2u64, 1u64];
+    let idom: [u64; 3] = [0u64, 0u64, 1u64];
+    let in_loop: [bool; 3] = [false, true, true];
+    let is_jump: [bool; 3] = [true, false, true];
+    require_true(|fch|::find_unique_jump_preheader(1u64, 0u64, @blocks[..], @pred_pool[..], @idom[..], @in_loop[..], @is_jump[..]) == 0u64);
+
+    // B1 uses FP reg 0 (bit 0) and calls (while FP reg 1 bit 1 is live into B2).
+    // B2 uses FP reg 1 (bit 1) and defines FP reg 2 (bit 2).
+    let loop_blocks: [|fch|::LoopBlockLivenessInfo; 2] = [
+        |fch|::LoopBlockLivenessInfo {
+            block_index: 1u64,
+            block_param_mask: 0u64,
+            block_use_mask: 1u64,
+            block_def_mask: 0u64,
+            edge_arg_mask: 0u64,
+            term_use_mask: 0u64,
+            inst_start: 0u32,
+            inst_count: 2u32
+        },
+        |fch|::LoopBlockLivenessInfo {
+            block_index: 2u64,
+            block_param_mask: 0u64,
+            block_use_mask: 2u64,
+            block_def_mask: 4u64,
+            edge_arg_mask: 0u64,
+            term_use_mask: 0u64,
+            inst_start: 2u32,
+            inst_count: 1u32
+        }
+    ];
+    let fp_insts: [|fch|::LoopFpInst; 3] = [
+        |fch|::LoopFpInst { is_machine_call: false, def_mask: 0u64, use_mask: 1u64 },
+        |fch|::LoopFpInst { is_machine_call: true, def_mask: 0u64, use_mask: 0u64 },
+        |fch|::LoopFpInst { is_machine_call: false, def_mask: 4u64, use_mask: 2u64 }
+    ];
+    mutable live_in: [u64; 3];
+    mutable live_out: [u64; 3];
+    let peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks(
+        @blocks[..],
+        @succ_pool[..],
+        @in_loop[..],
+        @loop_blocks[..],
+        @fp_insts[..],
+        @mutable live_in[..],
+        @mutable live_out[..]
+    );
+    // Across the call in B1, reg 1 (live into B2) is live (and reg 0 is also live back around the loop!) -> 2 live across call, 2 peak live!
+    require_true(peaks.peak_live_across_call == 2u64 && peaks.peak_live_fp == 2u64);
+
+    // 3. Candidate prioritization & budget=1 deduplication:
+    // cand 0: single-inst immediate (bits=0x3ff0...), uses=5
+    // cand 1: MaterializeI64+BitsToFloat64 pair (bits=0x4000...), uses=1 -> prioritized FIRST!
+    // cand 2: single-inst immediate (bits=0x4000...), uses=2 -> deduplicated onto cand 1 (ACTION_REUSE)!
+    let candidates: [|fch|::FloatConstCandidate; 3] = [
+        |fch|::FloatConstCandidate {
+            block_index: 1u32,
+            has_materialize_i64: false,
+            conv_pos: 0u32,
+            use_count: 5u32,
+            format_tag: 1u8,
+            bits: 4607182418800017408u64,
+            class_and_type_tag: 1u32,
+            dest_register: 10u32
+        },
+        |fch|::FloatConstCandidate {
+            block_index: 2u32,
+            has_materialize_i64: true,
+            conv_pos: 1u32,
+            use_count: 1u32,
+            format_tag: 1u8,
+            bits: 4611686018427387904u64,
+            class_and_type_tag: 1u32,
+            dest_register: 11u32
+        },
+        |fch|::FloatConstCandidate {
+            block_index: 2u32,
+            has_materialize_i64: false,
+            conv_pos: 3u32,
+            use_count: 2u32,
+            format_tag: 1u8,
+            bits: 4611686018427387904u64,
+            class_and_type_tag: 1u32,
+            dest_register: 12u32
+        }
+    ];
+    mutable actions: [|fch|::FloatHoistAction; 3];
+    let action_count: u64 = |fch|::select_hoisted_float_constants(@candidates[..], 1u64, @mutable actions[..]);
+    require_true(action_count == 2u64);
+    require_true(actions[0u64].action_kind == |fch|::ACTION_HOIST && actions[0u64].candidate_index == 1u64);
+    require_true(actions[1u64].action_kind == |fch|::ACTION_REUSE && actions[1u64].candidate_index == 2u64 && actions[1u64].reuse_register == 11u32);
 }

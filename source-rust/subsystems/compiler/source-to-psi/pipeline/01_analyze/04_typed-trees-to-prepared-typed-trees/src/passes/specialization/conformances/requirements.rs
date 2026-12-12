@@ -98,20 +98,25 @@ pub(super) fn bind_requirement(
             "a requirement call needs one argument for each declared binder",
         ));
     }
-    let parameters = param_slice.to_vec();
-    let supplying_owner = program
-        .expression_table
-        .static_machine_application(applied.application)
-        .lexical_owner;
-    let mut operands = Vec::with_capacity(parameters.len());
-    for (parameter, argument) in parameters.iter().zip(arguments) {
-        operands.push(Operand::read(
-            program,
-            parameter,
-            argument,
-            supplying_owner,
-        )?);
-    }
+    let operands = if param_slice.is_empty() {
+        Vec::new()
+    } else {
+        let parameters = param_slice.to_vec();
+        let supplying_owner = program
+            .expression_table
+            .static_machine_application(applied.application)
+            .lexical_owner;
+        let mut operands = Vec::with_capacity(parameters.len());
+        for (parameter, argument) in parameters.iter().zip(arguments) {
+            operands.push(Operand::read(
+                program,
+                parameter,
+                argument,
+                supplying_owner,
+            )?);
+        }
+        operands
+    };
     program
         .expression_table
         .static_machine_application_mut(applied.application)
@@ -139,19 +144,27 @@ pub(super) fn apply_requirement(
     arguments: &mut [StaticMachineArgument],
     generated: &mut super::GeneratedMachines,
 ) -> Served<()> {
-    if let Some(parameter) = selected_implementation_parameter(program, applied, arguments) {
+    let trait_sig = program
+        .trait_machine_signature(applied.target)
+        .map(|(owner, requirement)| {
+            (
+                owner.symbol,
+                owner.is_boundary,
+                !owner.type_parameters.is_empty() || !owner.lifetime_parameters.is_empty(),
+                !requirement.type_parameters.is_empty()
+                    || !requirement.lifetime_parameters.is_empty(),
+            )
+        });
+    if let Some((owner_symbol, _, false, false)) = trait_sig
+        && let Some(parameter) = selected_implementation_parameter(program, owner_symbol, arguments)
+    {
         // `Issuer::issue::<I>(value)` names the requirement and the provider
         // parameter that implements it: the same call as `I::issue(value)`.
         // Specialization closes `I` at each provider, as it closes that form.
         rewrite_site_receiver_to_symbol(program, site, applied.application, parameter);
         return Ok(());
     }
-    if let Some((owner, requirement)) = program.trait_machine_signature(applied.target)
-        && !owner.is_boundary
-        && owner.type_parameters.is_empty()
-        && owner.lifetime_parameters.is_empty()
-        && requirement.type_parameters.is_empty()
-        && requirement.lifetime_parameters.is_empty()
+    if let Some((owner_symbol, false, false, false)) = trait_sig
         && let [selected] = arguments
         && selected.application.is_none()
         && selected.const_literal.is_none()
@@ -170,9 +183,9 @@ pub(super) fn apply_requirement(
         } else {
             None
         })
+        && program.symbols.get(selected_symbol).kind == symbols::SymbolKind::Conformance
         && let Some(conformance) = program.conformance_by_symbol(selected_symbol)
     {
-        let owner_symbol = owner.symbol;
         let conformance_symbol = conformance.symbol;
         let conformance_trait_symbol = conformance.trait_symbol;
         let conforms = crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
@@ -207,7 +220,8 @@ pub(super) fn apply_requirement(
         return Ok(());
     }
     let reference = site.requirement_application(program);
-    let receiver = match site.call(program) {
+    let site_call = site.call(program);
+    let receiver = match site_call {
         Some(StaticArgumentCall::Expression(_, call)) => program
             .expression_table
             .name_path_node(call.receiver)
@@ -220,15 +234,14 @@ pub(super) fn apply_requirement(
         .static_machine_application(applied.application)
         .lexical_owner;
     let environment = if reference.is_valid() {
-        let (owner, _) = program
-            .trait_machine_signature(applied.target)
-            .ok_or(unserved("applied requirement lost its declaration"))?;
+        let (owner_symbol, _, _, _) =
+            trait_sig.ok_or(unserved("applied requirement lost its declaration"))?;
         let receiver = program
             .applied_requirement_scope(lexical_owner, reference)
             .ok_or(unserved("requirement call lost its applied trait scope"))?;
         Some(
             receiver
-                .declaring_scope(program, owner.symbol)
+                .declaring_scope(program, owner_symbol)
                 .ok_or(unserved(
                     "requirement call has no unique declaring trait application",
                 ))?
@@ -240,15 +253,10 @@ pub(super) fn apply_requirement(
             .map_err(|_| unserved("static record call lost its declared requirement application"))?
     {
         Some(member.application.environment())
-    } else if program
-        .trait_machine_signature(applied.target)
-        .is_some_and(|(owner, _)| {
-            !owner.type_parameters.is_empty() || !owner.lifetime_parameters.is_empty()
-        })
-    {
+    } else if let Some((owner_symbol, _, true, _)) = trait_sig {
         // A named, closed implementation supplies its trait arguments
         // even when the call does not write a type application.
-        let receiver_symbol = match site.call(program) {
+        let receiver_symbol = match site_call {
             Some(StaticArgumentCall::Expression(_, call)) => program
                 .expression_table
                 .name_path_node(call.receiver)
@@ -261,7 +269,9 @@ pub(super) fn apply_requirement(
             _ => None,
         };
         let resolved_receiver = receiver_symbol.map(|symbol| {
-            if program.const_declaration_by_symbol(symbol).is_some()
+            if symbol.is_valid()
+                && program.symbols.get(symbol).kind == symbols::SymbolKind::Const
+                && program.const_declaration_by_symbol(symbol).is_some()
                 && let Ok(selected) = program.named_record_selection(symbol)
             {
                 match selected.target {
@@ -278,27 +288,26 @@ pub(super) fn apply_requirement(
             }
         });
         if let Some(slot) = resolved_receiver
+            .filter(|symbol| {
+                symbol.is_valid() && program.symbols.get(*symbol).kind == symbols::SymbolKind::Trait
+            })
             .and_then(|symbol| program.trait_definition_by_symbol(symbol))
             .filter(|declaration| declaration.is_boundary && declaration.type_parameters.is_empty())
         {
-            let owner = program
-                .trait_machine_signature(applied.target)
-                .map(|(owner, _)| owner.symbol)
-                .ok_or(unserved("boundary slot call lost its declaring trait"))?;
             Some(
                 crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(slot)
-                    .declaring_scope(program, owner)
+                    .declaring_scope(program, owner_symbol)
                     .map(|scope| scope.environment())
                     .ok_or(unserved(
                         "boundary slot call lost its inherited declaring trait application",
                     ))?,
             )
         } else {
-            let requirement_application = match site.call(program) {
+            let requirement_application = match site_call {
                 Some(StaticArgumentCall::Expression(_, call)) => call.requirement_application,
                 _ => crate::source_state::types::TypeReferenceHandle::invalid(),
             };
-            let member = match site.call(program) {
+            let member = match site_call {
                 Some(StaticArgumentCall::Expression(_, call)) => {
                     program.named_conformance_call_member(call)
                 }
@@ -345,34 +354,40 @@ pub(super) fn apply_requirement(
         lexical_owner,
         generated,
     )?;
-    if arguments
-        .iter()
-        .any(|argument| argument.application.is_some())
+    if trait_sig.is_some()
+        && arguments
+            .iter()
+            .any(|argument| argument.application.is_some())
     {
-        let parameters = program
-            .trait_machine_signature(applied.target)
-            .map(|(_, requirement)| program.state_signature_type_parameters(requirement))
-            .filter(|params| params.len() == arguments.len())
-            .map(|params| params.to_vec());
-        if let Some(parameters) = parameters {
-            for (parameter, argument) in parameters.iter().zip(arguments.iter_mut()) {
-                let closes = match parameter.kind {
-                    TypeParameterKind::Machine { .. } => true,
-                    TypeParameterKind::Proof { .. } => {
-                        argument.const_literal.is_none() && argument.evidence_projection.is_none()
+        let mut to_close = Vec::new();
+        if let Some((_, requirement)) = program.trait_machine_signature(applied.target) {
+            let params = program.state_signature_type_parameters(requirement);
+            if params.len() == arguments.len() {
+                for (index, (parameter, argument)) in
+                    params.iter().zip(arguments.iter()).enumerate()
+                {
+                    let closes = match parameter.kind {
+                        TypeParameterKind::Machine { .. } => true,
+                        TypeParameterKind::Proof { .. } => {
+                            argument.const_literal.is_none()
+                                && argument.evidence_projection.is_none()
+                        }
+                        _ => false,
+                    };
+                    if closes && argument.application.is_some() {
+                        to_close.push(index);
                     }
-                    _ => false,
-                };
-                if closes && argument.application.is_some() {
-                    super::application::close_machine_argument(
-                        program,
-                        applied.application,
-                        argument,
-                        generated,
-                    )?;
-                    changed = true;
                 }
             }
+        }
+        for index in to_close {
+            super::application::close_machine_argument(
+                program,
+                applied.application,
+                &mut arguments[index],
+                generated,
+            )?;
+            changed = true;
         }
     }
     if changed {
@@ -459,6 +474,10 @@ pub(super) fn selections(program: &TypedTrees, operands: &[Operand]) -> Served<V
         }
         let Some(implementation) = operand
             .declaration()
+            .filter(|declaration| {
+                declaration.is_valid()
+                    && program.symbols.get(*declaration).kind == symbols::SymbolKind::Conformance
+            })
             .and_then(|declaration| program.conformance_by_symbol(declaration))
         else {
             return Err(unserved(
@@ -535,7 +554,7 @@ pub(super) fn selections(program: &TypedTrees, operands: &[Operand]) -> Served<V
 /// (`const I: Issuer`).
 fn selected_implementation_parameter(
     program: &TypedTrees,
-    applied: &Applied,
+    owner_symbol: SymbolHandle,
     arguments: &[StaticMachineArgument],
 ) -> Option<SymbolHandle> {
     let [selected] = arguments else {
@@ -547,22 +566,19 @@ fn selected_implementation_parameter(
     {
         return None;
     }
-    let (owner, requirement) = program.trait_machine_signature(applied.target)?;
-    if !owner.type_parameters.is_empty()
-        || !owner.lifetime_parameters.is_empty()
-        || !requirement.type_parameters.is_empty()
-        || !requirement.lifetime_parameters.is_empty()
-    {
-        return None;
-    }
-    let symbol = match program
-        .type_reference_table
-        .type_reference(selected.type_reference)
-    {
-        crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => *symbol,
-        _ => selected.symbol,
+    let symbol = if selected.type_reference.is_valid() {
+        match program
+            .type_reference_table
+            .type_reference(selected.type_reference)
+        {
+            crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => *symbol,
+            _ => selected.symbol,
+        }
+    } else {
+        selected.symbol
     };
-    if !symbol.is_valid() {
+    if !symbol.is_valid() || program.symbols.get(symbol).kind != symbols::SymbolKind::TypeParameter
+    {
         return None;
     }
     let parent = program.symbols.get(symbol).parent;
@@ -577,7 +593,7 @@ fn selected_implementation_parameter(
     matches!(
         program.type_reference_table.type_reference(type_reference),
         crate::source_state::types::TypeReferenceNode::Named { symbol: declared, .. }
-            if *declared == owner.symbol
+            if *declared == owner_symbol
     )
     .then_some(symbol)
 }

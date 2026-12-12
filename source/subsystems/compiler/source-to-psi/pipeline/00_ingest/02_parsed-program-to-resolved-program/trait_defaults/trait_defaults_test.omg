@@ -349,3 +349,46 @@ public machine test_conformance_synthesis_plan_and_alias_owner_modes()
         }
     );
 }
+
+public machine test_lazy_conformance_member_rewrite_plan()
+    satisfies TraitDefaultsTests::run
+    crashes? Trap
+{
+    let no_add: |cph|::LazyMemberCopyPlan = |cph|::plan_conformance_member_rewrite(12u64, 0u64);
+    assert_true(!no_add.should_clone_existing);
+    assert_true(no_add.total_members_written == 0u64);
+
+    let with_add: |cph|::LazyMemberCopyPlan = |cph|::plan_conformance_member_rewrite(12u64, 3u64);
+    assert_true(with_add.should_clone_existing);
+    assert_true(with_add.total_members_written == 15u64);
+}
+
+public machine test_refinement_base_precheck_before_clone()
+    satisfies TraitDefaultsTests::run
+    crashes? Trap
+{
+    assert_true(
+        match |cph|::check_refinement_base_application(false, 1u64, 1u64, 0u64, 0u64) {
+            |cph|::RefinementPrecheckOutcome::MissingBase -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |cph|::check_refinement_base_application(true, 2u64, 1u64, 0u64, 0u64) {
+            |cph|::RefinementPrecheckOutcome::ArityMismatch -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |cph|::check_refinement_base_application(true, 1u64, 1u64, 1u64, 0u64) {
+            |cph|::RefinementPrecheckOutcome::ArityMismatch -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |cph|::check_refinement_base_application(true, 2u64, 2u64, 1u64, 1u64) {
+            |cph|::RefinementPrecheckOutcome::ReadyToInstantiate -> true,
+            _ -> false
+        }
+    );
+}

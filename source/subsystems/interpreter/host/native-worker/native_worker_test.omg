@@ -9,6 +9,9 @@ use private_fs_operations.omg as pfo;
 use mapped_host_filesystem.omg as mhf;
 use windows_mapped_filesystem.omg as wmf;
 use provider_runtime.omg as pr;
+use host_filesystem.omg as hfs;
+use host_platform_adapters.omg as hpa;
+use worker_loop_channel_and_loader.omg as wlcl;
 
 public trait NativeWorkerTests {
     machine run()
@@ -620,4 +623,331 @@ public machine test_provider_runtime_geometry_backing_and_quarantine()
     ];
     let summary: |pr|::QuarantineSummary = |pr|::summarize_unreaped_quarantine(@quarantined[..]);
     require_true(summary.incarnations == 2u64 && summary.retained_bytes == 10240u64);
+}
+
+public machine test_host_filesystem_linux_trampoline()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. Linux 6-slot syscall operand packing: rooted AT_FDCWD, open guest FD, ByteView -> 2 slots.
+    let slots: [|hfs|::GuestSlotEntry; 5] = [
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_FREE,
+            native_descriptor: -1i32
+        },
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_FREE,
+            native_descriptor: -1i32
+        },
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_FREE,
+            native_descriptor: -1i32
+        },
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_OPEN_READ_WRITE,
+            native_descriptor: 17i32
+        },
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_UNCERTAIN,
+            native_descriptor: -1i32
+        }
+    ];
+    let ops_ok: [|hfs|::LinuxOperandInput; 3] = [
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::Directory,
+            primary_value: |hfs|::LINUX_AT_FDCWD as i64,
+            secondary_length: 0i64
+        },
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::Descriptor,
+            primary_value: 3i64,
+            secondary_length: 0i64
+        },
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::ByteView,
+            primary_value: 4096i64,
+            secondary_length: 64i64
+        }
+    ];
+    mutable packed_arguments: [i64; 6];
+    let packed: |hfs|::PackedSyscallResult = |hfs|::pack_linux_syscall_arguments(
+        |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        true,
+        12i32,
+        @slots[..],
+        @ops_ok[..],
+        @mutable packed_arguments[..]
+    );
+    let packed_status: |hfs|::SyscallPackStatus = packed.status;
+    let packed_is_ok: bool = match packed_status {
+        |hfs|::SyscallPackStatus::PackedOk -> true,
+        _ -> false
+    };
+    require_true(packed_is_ok && packed.argument_count == 4u64 && packed_arguments[0u64] == 12i64 && packed_arguments[1u64] == 17i64 && packed_arguments[2u64] == 4096i64
+        && packed_arguments[3u64] == 64i64 && packed_arguments[4u64] == 0i64);
+
+    // Reject modeled standard stream, Uncertain tombstone, and >6 expanded arguments.
+    let ops_std: [|hfs|::LinuxOperandInput; 1] = [|hfs|::LinuxOperandInput { kind: |hfs|::LinuxOperandKind::Descriptor, primary_value: 1i64, secondary_length: 0i64 }];
+    let std_status: |hfs|::SyscallPackStatus = |hfs|::pack_linux_syscall_arguments(
+        |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        false,
+        -1i32,
+        @slots[..],
+        @ops_std[..],
+        @mutable packed_arguments[..]
+    ).status;
+    require_true(
+        match std_status {
+            |hfs|::SyscallPackStatus::ModeledStandardForbidden -> true,
+            _ -> false
+        }
+    );
+
+    let ops_tomb: [|hfs|::LinuxOperandInput; 1] = [|hfs|::LinuxOperandInput { kind: |hfs|::LinuxOperandKind::Descriptor, primary_value: 4i64, secondary_length: 0i64 }];
+    let tomb_status: |hfs|::SyscallPackStatus = |hfs|::pack_linux_syscall_arguments(
+        |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        false,
+        -1i32,
+        @slots[..],
+        @ops_tomb[..],
+        @mutable packed_arguments[..]
+    ).status;
+    require_true(
+        match tomb_status {
+            |hfs|::SyscallPackStatus::UncertainDescriptor -> true,
+            _ -> false
+        }
+    );
+
+    let ops_many: [|hfs|::LinuxOperandInput; 4] = [
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::ByteView,
+            primary_value: 1i64,
+            secondary_length: 2i64
+        },
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::ByteView,
+            primary_value: 3i64,
+            secondary_length: 4i64
+        },
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::ByteView,
+            primary_value: 5i64,
+            secondary_length: 6i64
+        },
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::Value,
+            primary_value: 7i64,
+            secondary_length: 0i64
+        }
+    ];
+    let many_status: |hfs|::SyscallPackStatus = |hfs|::pack_linux_syscall_arguments(
+        |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        false,
+        -1i32,
+        @slots[..],
+        @ops_many[..],
+        @mutable packed_arguments[..]
+    ).status;
+    require_true(
+        match many_status {
+            |hfs|::SyscallPackStatus::TooManyArguments -> true,
+            _ -> false
+        }
+    );
+
+    // 2. Kernel status trampoline.
+    let ks_ok: |hfs|::KernelStatusResult = |hfs|::translate_linux_kernel_status(42i64, false, 0i32);
+    require_true(ks_ok.valid && ks_ok.linux_status == 42i64);
+    let ks_err: |hfs|::KernelStatusResult = |hfs|::translate_linux_kernel_status(-1i64, true, 17i32);
+    require_true(ks_err.valid && ks_err.linux_status == -17i64);
+    require_true(!|hfs|::translate_linux_kernel_status(-1i64, true, 4096i32).valid);
+}
+
+public machine test_host_filesystem_darwin_policies()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 3. Darwin open/fstatat/rename/metadata policies.
+    require_true(|hfs|::validate_darwin_open_request(1u32 << 31u32, true) == |hfs|::DARWIN_EOPNOTSUPP);
+    require_true(|hfs|::validate_darwin_open_request(|hfs|::DARWIN_O_CREAT, false) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_open_request(|hfs|::DARWIN_O_DIRECTORY | |hfs|::DARWIN_O_CLOEXEC, false) == |hfs|::DARWIN_OK);
+
+    require_true(|hfs|::validate_darwin_existing_object_open(|hfs|::DARWIN_O_CREAT | |hfs|::DARWIN_O_EXCL, |hfs|::MappedObjectKind::RegularFile) == |hfs|::DARWIN_EEXIST);
+    require_true(|hfs|::validate_darwin_existing_object_open(|hfs|::DARWIN_O_DIRECTORY, |hfs|::MappedObjectKind::RegularFile) == |hfs|::DARWIN_ENOTDIR);
+    require_true(|hfs|::validate_darwin_existing_object_open(|hfs|::DARWIN_O_TRUNC, |hfs|::MappedObjectKind::DirectoryObject) == |hfs|::DARWIN_EISDIR);
+    require_true(|hfs|::validate_darwin_existing_object_open(0u32, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
+
+    require_true(|hfs|::validate_darwin_fstatat_request(64u64, 144u64, 0u32, |hfs|::MappedObjectKind::RegularFile) == |hfs|::DARWIN_EINVAL);
+    require_true(|hfs|::validate_darwin_fstatat_request(144u64, 144u64, 0u32, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_fstatat_request(144u64, 144u64, |hfs|::DARWIN_AT_SYMLINK_NOFOLLOW, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_OK);
+
+    require_true(|hfs|::validate_darwin_rename_or_link(false, false, true, false, true) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_rename_or_link(true, true, true, false, true) == |hfs|::DARWIN_EBUSY);
+    require_true(|hfs|::validate_darwin_rename_or_link(true, false, true, false, false) == |hfs|::DARWIN_EXDEV);
+    require_true(|hfs|::validate_darwin_rename_or_link(true, false, true, false, true) == |hfs|::DARWIN_OK);
+
+    require_true(|hfs|::validate_darwin_metadata_operation(true, false, true, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_OK);
+    require_true(|hfs|::validate_darwin_metadata_operation(true, true, true, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_metadata_operation(false, false, true, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
+}
+
+public machine test_host_clock_process_and_windows_platform_adapters()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. Host clock timespec validation & Windows selector admission.
+    require_true(|hpa|::validate_windows_clock_selector(|hpa|::WINDOWS_CLOCK_REALTIME) == |hpa|::CLOCK_OK);
+    require_true(|hpa|::validate_windows_clock_selector(|hpa|::WINDOWS_CLOCK_MONOTONIC) == |hpa|::CLOCK_OK);
+    require_true(|hpa|::validate_windows_clock_selector(2u32) == |hpa|::CLOCK_ERR_UNSUPPORTED_SELECTOR);
+
+    let ok_clock: |hpa|::ClockReadingResult = |hpa|::timespec_to_nanoseconds(12i64, 345678901i64);
+    require_true(ok_clock.status == |hpa|::CLOCK_OK && ok_clock.nanoseconds == 12345678901u64);
+    require_true(|hpa|::timespec_to_nanoseconds(-1i64, 0i64).status == |hpa|::CLOCK_ERR_NEGATIVE_SECONDS);
+    require_true(|hpa|::timespec_to_nanoseconds(1i64, -1i64).status == |hpa|::CLOCK_ERR_NEGATIVE_NANOSECONDS);
+    require_true(|hpa|::timespec_to_nanoseconds(1i64, 1000000000i64).status == |hpa|::CLOCK_ERR_INVALID_TIMESPEC);
+    require_true(|hpa|::timespec_to_nanoseconds(18446744074i64, 0i64).status == |hpa|::CLOCK_ERR_OVERFLOW);
+
+    // 2. Linux process identity syscall status translation.
+    let pid_ok: |hpa|::ProcessIdentityResult = |hpa|::translate_linux_process_status(true, 1234i64, false, 0i32);
+    require_true(pid_ok.status == |hpa|::PROCESS_OK && pid_ok.process_value == 1234i32);
+    let pid_err: |hpa|::ProcessIdentityResult = |hpa|::translate_linux_process_status(true, -1i64, true, 3i32);
+    require_true(pid_err.status == |hpa|::PROCESS_OK && pid_err.process_value == -3i32);
+    require_true(|hpa|::translate_linux_process_status(false, 1234i64, false, 0i32).status == |hpa|::PROCESS_ERR_UNSUPPORTED_HOST);
+    require_true(|hpa|::translate_linux_process_status(true, -1i64, false, 0i32).status == |hpa|::PROCESS_ERR_MISSING_ERRNO);
+    require_true(|hpa|::translate_linux_process_status(true, -1i64, true, 4096i32).status == |hpa|::PROCESS_ERR_MISSING_ERRNO);
+    require_true(|hpa|::translate_linux_process_status(true, 2147483648i64, false, 0i32).status == |hpa|::PROCESS_ERR_STATUS_OVERFLOW);
+
+    // 3. Windows GUI CreateWindowExA validation & aligned MSG / RECT round-trips.
+    let class_ok: [u8; 4] = [99u8, 108u8, 115u8, 0u8];
+    let class_bad: [u8; 3] = [99u8, 108u8, 115u8];
+    let title_ok: [u8; 4] = [119u8, 105u8, 110u8, 0u8];
+    require_true(|hpa|::validate_create_window_ex_a_inputs(@class_ok[..], @title_ok[..], 0u64) == |hpa|::GUI_OK);
+    require_true(|hpa|::validate_create_window_ex_a_inputs(@class_bad[..], @title_ok[..], 0u64) == |hpa|::GUI_ERR_MISSING_NUL_TERMINATOR);
+    require_true(|hpa|::validate_create_window_ex_a_inputs(@class_ok[..], @title_ok[..], 1u64) == |hpa|::GUI_ERR_NON_NULL_CREATION_DATA);
+
+    mutable msg_bytes: [u8; 48];
+    msg_bytes[0u64] = 17u8;
+    msg_bytes[8u64] = 42u8;
+    msg_bytes[47u64] = 99u8;
+    mutable msg_words: [u64; 6];
+    |hpa|::pack_win64_message(@msg_bytes, @mutable msg_words);
+    require_true(msg_words[0u64] == 17u64 && msg_words[1u64] == 42u64);
+    mutable msg_roundtrip: [u8; 48];
+    |hpa|::unpack_win64_message(@msg_words, @mutable msg_roundtrip);
+    require_true(msg_roundtrip[0u64] == 17u8 && msg_roundtrip[8u64] == 42u8 && msg_roundtrip[47u64] == 99u8);
+
+    mutable rect_bytes: [u8; 16];
+    let neg_ten: [u8; 4] = |cb|::i32_to_le_bytes(-10i32);
+    _ = |cb|::write_bytes(@mutable rect_bytes[..], 0u64, @neg_ten[..]);
+    _ = |cb|::write_u32(@mutable rect_bytes[..], 4u64, 20u32);
+    _ = |cb|::write_u32(@mutable rect_bytes[..], 8u64, 640u32);
+    _ = |cb|::write_u32(@mutable rect_bytes[..], 12u64, 480u32);
+    mutable rect_words: [i32; 4];
+    |hpa|::pack_win32_rect(@rect_bytes, @mutable rect_words);
+    require_true(rect_words[0u64] == -10i32 && rect_words[1u64] == 20i32 && rect_words[2u64] == 640i32 && rect_words[3u64] == 480i32);
+    mutable rect_roundtrip: [u8; 16];
+    |hpa|::unpack_win32_rect(@rect_words, @mutable rect_roundtrip);
+    require_true(slice_eq(@rect_bytes[..], @rect_roundtrip[..], 0u64));
+
+    // 4. StretchDIBits BITMAPINFOHEADER admission (top-down negative height supported).
+    mutable info: [u8; 40];
+    let neg_three: [u8; 4] = |cb|::i32_to_le_bytes(-3i32);
+    _ = |cb|::write_u32(@mutable info[..], 0u64, 40u32);
+    _ = |cb|::write_u32(@mutable info[..], 4u64, 4u32);
+    _ = |cb|::write_bytes(@mutable info[..], 8u64, @neg_three[..]);
+    _ = |cb|::write_u16(@mutable info[..], 14u64, 32u16);
+    let dib_ok: |hpa|::StretchDibitsValidationResult = |hpa|::validate_stretch_dibits_inputs(0i32, 0i32, 4i32, 3i32, 48u64, @info[..]);
+    require_true(dib_ok.status == |hpa|::GUI_OK && dib_ok.required_pixel_bytes == 48u64);
+    require_true(|hpa|::validate_stretch_dibits_inputs(0i32, 0i32, 4i32, 3i32, 47u64, @info[..]).status == |hpa|::GUI_ERR_PIXEL_BUFFER_TOO_SMALL);
+    require_true(|hpa|::validate_stretch_dibits_inputs(-1i32, 0i32, 4i32, 3i32, 48u64, @info[..]).status == |hpa|::GUI_ERR_INVALID_SOURCE_RECT);
+    require_true(|hpa|::validate_stretch_dibits_inputs(0i32, 0i32, 4i32, 3i32, 48u64, @info[0u64..39u64]).status == |hpa|::GUI_ERR_INFO_TOO_SMALL);
+
+    // 5. Winsock2 buffer length validation.
+    require_true(|hpa|::validate_winsock_address_length(0i32) == |hpa|::WINSOCK_OK);
+    require_true(|hpa|::validate_winsock_address_length(28i32) == |hpa|::WINSOCK_OK);
+    require_true(|hpa|::validate_winsock_address_length(-1i32) == |hpa|::WINSOCK_ERR_NEGATIVE_LENGTH);
+    require_true(|hpa|::validate_winsock_address_length(29i32) == |hpa|::WINSOCK_ERR_EXCEEDS_CAPACITY);
+    require_true(|hpa|::validate_winsock_optval_length(4i32) == |hpa|::WINSOCK_OK);
+    require_true(|hpa|::validate_winsock_optval_length(5i32) == |hpa|::WINSOCK_ERR_EXCEEDS_CAPACITY);
+}
+
+public machine test_worker_loop_channel_and_native_code_loader()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. Worker timeout & request dispatch tags.
+    require_true(!|wlcl|::validate_sponsor_timeout_ms(0u64));
+    require_true(|wlcl|::validate_sponsor_timeout_ms(1u64));
+    require_true(|wlcl|::validate_sponsor_timeout_ms(|wlcl|::MAX_SPONSOR_TIMEOUT_MS));
+    require_true(!|wlcl|::validate_sponsor_timeout_ms(|wlcl|::MAX_SPONSOR_TIMEOUT_MS + 1u64));
+
+    require_true(|wlcl|::classify_worker_request_tag(1u8) == |wlcl|::REQUEST_INSTALL);
+    require_true(|wlcl|::classify_worker_request_tag(4u8) == |wlcl|::REQUEST_RETIRE);
+    require_true(|wlcl|::classify_worker_request_tag(9u8) == |wlcl|::REQUEST_RELEASE_PROVIDER_REFERENCE);
+    require_true(|wlcl|::classify_worker_request_tag(99u8) == |wlcl|::REQUEST_UNKNOWN);
+
+    require_true(slice_eq(|wlcl|::dynamic_library_extension_for_format(|wlcl|::OBJECT_FORMAT_ELF), "so", 0u64));
+    require_true(slice_eq(|wlcl|::dynamic_library_extension_for_format(|wlcl|::OBJECT_FORMAT_MACHO), "dylib", 0u64));
+    require_true(slice_eq(|wlcl|::dynamic_library_extension_for_format(|wlcl|::OBJECT_FORMAT_COFF), "dll", 0u64));
+    require_true(slice_eq(|wlcl|::dynamic_library_extension_for_format(|wlcl|::OBJECT_FORMAT_WASM_MODULE), "wasm", 0u64));
+
+    // 2. Install, attach, call carriers, and provider-reference validation.
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 2u64, 34u64, 1u8, |wlcl|::REFERENT_FIXED, 16u64) == |wlcl|::INSTALL_OK);
+    require_true(|wlcl|::validate_install_request(1u64, 0u64, true, 0u64, 0u64, 0u8, |wlcl|::REFERENT_NONE, 0u64) == |wlcl|::INSTALL_ERR_STALE_ORDINAL);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, false, 0u64, 0u64, 0u8, |wlcl|::REFERENT_NONE, 0u64) == |wlcl|::INSTALL_ERR_DIGEST_MISMATCH);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 2u64, 33u64, 0u8, |wlcl|::REFERENT_NONE, 0u64) == |wlcl|::INSTALL_ERR_TRUNCATED_TELESCOPE);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 0u64, 0u64, 2u8, |wlcl|::REFERENT_NONE, 0u64) == |wlcl|::INSTALL_ERR_INVALID_RESULT_MARKER);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 0u64, 0u64, 1u8, |wlcl|::REFERENT_BYTE_VIEW, 8u64) == |wlcl|::INSTALL_ERR_INVALID_PROVIDER_RESULT_REFERENT);
+    require_true(|wlcl|::validate_install_request(0u64, 0u64, true, 0u64, 0u64, 1u8, |wlcl|::REFERENT_FIXED, 0u64) == |wlcl|::INSTALL_ERR_INVALID_PROVIDER_RESULT_REFERENT);
+
+    require_true(|wlcl|::validate_attach_request(1u64, 0u64, 4096u64) == |wlcl|::ATTACH_OK);
+    require_true(|wlcl|::validate_attach_request(2u64, 0u64, 4096u64) == |wlcl|::ATTACH_ERR_STALE_ORDINAL);
+    require_true(|wlcl|::validate_attach_request(1u64, 0u64, 0u64) == |wlcl|::ATTACH_ERR_EXTENT_OUT_OF_BUDGET);
+
+    require_true(|wlcl|::validate_call_parameter_carrier(|wlcl|::CARRIER_VALUE, |wlcl|::REFERENT_NONE));
+    require_true(|wlcl|::validate_call_parameter_carrier(|wlcl|::CARRIER_FIXED_LOAN, |wlcl|::REFERENT_FIXED));
+    require_true(|wlcl|::validate_call_parameter_carrier(|wlcl|::CARRIER_BYTE_VIEW, |wlcl|::REFERENT_BYTE_VIEW));
+    require_true(!|wlcl|::validate_call_parameter_carrier(|wlcl|::CARRIER_VALUE, |wlcl|::REFERENT_FIXED));
+
+    require_true(|wlcl|::validate_provider_reference_address(64u64, 16u64, 8u64));
+    require_true(!|wlcl|::validate_provider_reference_address(0u64, 8u64, 8u64));
+    require_true(!|wlcl|::validate_provider_reference_address(12u64, 8u64, 8u64));
+    require_true(!|wlcl|::validate_provider_reference_address(18446744073709551612u64, 8u64, 1u64));
+
+    require_true(|wlcl|::validate_provider_reference_read(true, 1u64, 1u64, 4u64, 12u64, 16u64) == |wlcl|::PROVIDER_READ_OK);
+    require_true(|wlcl|::validate_provider_reference_read(false, 1u64, 1u64, 0u64, 4u64, 16u64) == |wlcl|::PROVIDER_READ_ERR_NOT_LIVE_OR_WRONG_ADAPTER);
+    require_true(|wlcl|::validate_provider_reference_read(true, 1u64, 2u64, 0u64, 4u64, 16u64) == |wlcl|::PROVIDER_READ_ERR_NOT_LIVE_OR_WRONG_ADAPTER);
+    require_true(|wlcl|::validate_provider_reference_read(true, 1u64, 1u64, 12u64, 5u64, 16u64) == |wlcl|::PROVIDER_READ_ERR_INVALID_RANGE);
+    require_true(|wlcl|::validate_provider_reference_release(true, 1u64, 1u64));
+    require_true(!|wlcl|::validate_provider_reference_release(true, 1u64, 2u64));
+
+    // 3. IPC control channel descriptor, pipe timeout, peer PID, and overlapped I/O states.
+    require_true(|wlcl|::validate_unix_private_descriptor(2i32, true) == |wlcl|::CHANNEL_FD_ERR_NOT_PRIVATE);
+    require_true(|wlcl|::validate_unix_private_descriptor(3i32, false) == |wlcl|::CHANNEL_FD_ERR_NOT_STREAM);
+    require_true(|wlcl|::validate_unix_private_descriptor(5i32, true) == |wlcl|::CHANNEL_FD_OK);
+
+    require_true(|wlcl|::clamp_windows_pipe_timeout_millis(0u64) == 1u32);
+    require_true(|wlcl|::clamp_windows_pipe_timeout_millis(250u64) == 250u32);
+    require_true(|wlcl|::clamp_windows_pipe_timeout_millis(9000000000u64) == 4294967294u32);
+    require_true(|wlcl|::authenticate_windows_pipe_peer(4242u32, 4242u32));
+    require_true(!|wlcl|::authenticate_windows_pipe_peer(4242u32, 4243u32));
+
+    require_true(|wlcl|::classify_overlapped_completion(true, false, false, false, false, true) == |wlcl|::OVERLAPPED_COMPLETED);
+    require_true(|wlcl|::classify_overlapped_completion(false, true, true, false, false, true) == |wlcl|::OVERLAPPED_COMPLETED);
+    require_true(|wlcl|::classify_overlapped_completion(false, true, false, true, false, false) == |wlcl|::OVERLAPPED_TIMED_OUT_CANCELLED);
+    require_true(|wlcl|::classify_overlapped_completion(false, false, false, false, true, false) == |wlcl|::OVERLAPPED_EOF_BROKEN_PIPE);
+
+    // 4. NativeValue layout & CString interior NUL checks.
+    let zero_layout: |wlcl|::NativeValueLayoutResult = |wlcl|::validate_native_value_layout(0u64, 8u64);
+    require_true(zero_layout.status == |wlcl|::LAYOUT_OK && zero_layout.allocated_size == 1u64 && zero_layout.logical_extent == 0u64);
+    require_true(|wlcl|::validate_native_value_layout(16u64, 0u64).status == |wlcl|::LAYOUT_ERR_BAD_ALIGNMENT);
+    require_true(|wlcl|::validate_native_value_layout(16u64, 3u64).status == |wlcl|::LAYOUT_ERR_BAD_ALIGNMENT);
+    require_true(|wlcl|::validate_native_value_initialize(16u64, 16u64));
+    require_true(!|wlcl|::validate_native_value_initialize(12u64, 16u64));
+
+    let clean_export: [u8; 5] = [101u8, 110u8, 116u8, 114u8, 121u8];
+    let dirty_export: [u8; 4] = [101u8, 0u8, 116u8, 114u8];
+    require_true(|wlcl|::validate_c_string_has_no_interior_nul(@clean_export[..]));
+    require_true(!|wlcl|::validate_c_string_has_no_interior_nul(@dirty_export[..]));
 }

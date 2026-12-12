@@ -77,7 +77,9 @@ fn schedule_witnesses<T: Send>(
             small.push((index, blocks, witness));
         }
     }
-    small.sort_unstable_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks));
+    if small.len() > 1 && !small.is_sorted_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks)) {
+        small.sort_unstable_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks));
+    }
     let mut results: Vec<_> = if small.len() < 2 {
         small
             .into_iter()
@@ -90,11 +92,15 @@ fn schedule_witnesses<T: Send>(
             .map(|(index, _, witness)| (index, examine_one(witness, activity)))
             .collect()
     };
-    large.sort_unstable_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks));
+    if large.len() > 1 && !large.is_sorted_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks)) {
+        large.sort_unstable_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks));
+    }
     for (index, _, witness) in large {
         results.push((index, examine_one(witness, activity)));
     }
-    results.sort_unstable_by_key(|(index, _)| *index);
+    if results.len() > 1 && !results.is_sorted_by_key(|(index, _)| *index) {
+        results.sort_unstable_by_key(|(index, _)| *index);
+    }
     results
         .into_iter()
         .map(|(_, (examined, local_activity))| {
@@ -111,7 +117,14 @@ fn carried_for_witness<'a>(
     witness: &Elaboration,
     forms: &'a [GenericForm],
 ) -> Vec<crate::Carried<'a>> {
-    if forms.is_empty() {
+    if forms.is_empty()
+        || !witness.module.machines.iter().any(|machine| {
+            machine
+                .declaration
+                .as_ref()
+                .is_some_and(|declaration| declaration.specialization.is_some())
+        })
+    {
         return Vec::new();
     }
     let Some(entry) = MachineId::new(1) else {

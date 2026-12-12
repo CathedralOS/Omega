@@ -1417,6 +1417,59 @@ machine add_within_bound(
     start + off
 }
 
+const CYCLE_DFS_BOUND: u64 = 1000000000000u64;
+
+machine count_unvisited_u8(
+    arr: @[u8],
+    n: u64,
+    i: u64,
+    acc: u64
+) -> u64
+    requires n <= arr.length && i <= n && acc <= i
+    ensures result <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let inc: u64 = match arr[i] == 0u8 {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            count_unvisited_u8(arr, n, i + 1u64, acc + inc)
+        },
+        _ -> acc
+    }
+}
+
+machine sum_plan_edges(
+    plan_edge_starts: @[u64],
+    plan_edge_lens: @[u64],
+    edges_len: u64,
+    plan_count: u64,
+    i: u64,
+    acc: u64
+) -> u64
+    requires i <= plan_count && plan_count <= plan_edge_starts.length && plan_count <= plan_edge_lens.length && acc <= CYCLE_DFS_BOUND
+    ensures result <= CYCLE_DFS_BOUND
+    terminates by plan_count - i
+{
+    transition i < plan_count {
+        true -> {
+            let es: u64 = plan_edge_starts[i];
+            let el: u64 = plan_edge_lens[i];
+            let eff: u64 = match es <= edges_len && el <= edges_len - es {
+                true -> el,
+                _ -> 0u64
+            };
+            transition eff <= CYCLE_DFS_BOUND - acc {
+                true -> sum_plan_edges(plan_edge_starts, plan_edge_lens, edges_len, plan_count, i + 1u64, acc + eff),
+                _ -> CYCLE_DFS_BOUND
+            }
+        },
+        _ -> acc
+    }
+}
+
 // Iterative 3-color DFS cycle detection on plan graph (100% tail-recursive).
 // color: 0 = unvisited, 1 = visiting (on stack), 2 = finished.
 machine cycle_dfs_iter(
@@ -1428,25 +1481,39 @@ machine cycle_dfs_iter(
     dfs_nodes: @mutable [u64],
     dfs_edge_pos: @mutable [u64],
     depth: u64,
-    fuel: u64
+    rem_unvisited: u64,
+    rem_edges: u64
 ) -> u64
-    terminates by fuel
+    requires depth <= CYCLE_DFS_BOUND && rem_unvisited <= CYCLE_DFS_BOUND && rem_edges <= CYCLE_DFS_BOUND
+    terminates by 2u64 * rem_unvisited + rem_edges + depth
 {
-    transition fuel == 0u64 || depth == 0u64 || depth > dfs_nodes.length || depth > dfs_edge_pos.length {
+    transition depth == 0u64 || depth > dfs_nodes.length || depth > dfs_edge_pos.length {
         true -> plan_count,
         _ -> {
             let top_idx: u64 = depth - 1u64;
             let node: u64 = dfs_nodes[top_idx];
             let ei: u64 = dfs_edge_pos[top_idx];
             transition node >= plan_count || node >= color.length || node >= plan_edge_starts.length || node >= plan_edge_lens.length {
-                true -> cycle_dfs_iter(plan_count, plan_edge_starts, plan_edge_lens, plan_edges, color, dfs_nodes, dfs_edge_pos, top_idx, fuel - 1u64),
+                true ->
+                    cycle_dfs_iter(plan_count, plan_edge_starts, plan_edge_lens, plan_edges, color, dfs_nodes, dfs_edge_pos, top_idx, rem_unvisited, rem_edges),
                 _ -> {
                     let e_start: u64 = plan_edge_starts[node];
                     let e_len: u64 = plan_edge_lens[node];
                     transition e_start > plan_edges.length {
                         true -> {
                             color[node] = 2u8;
-                            cycle_dfs_iter(plan_count, plan_edge_starts, plan_edge_lens, plan_edges, color, dfs_nodes, dfs_edge_pos, top_idx, fuel - 1u64)
+                            cycle_dfs_iter(
+                                plan_count,
+                                plan_edge_starts,
+                                plan_edge_lens,
+                                plan_edges,
+                                color,
+                                dfs_nodes,
+                                dfs_edge_pos,
+                                top_idx,
+                                rem_unvisited,
+                                rem_edges
+                            )
                         },
                         _ -> {
                             transition e_len > plan_edges.length - e_start {
@@ -1461,7 +1528,8 @@ machine cycle_dfs_iter(
                                         dfs_nodes,
                                         dfs_edge_pos,
                                         top_idx,
-                                        fuel - 1u64
+                                        rem_unvisited,
+                                        rem_edges
                                     )
                                 },
                                 _ -> {
@@ -1477,30 +1545,38 @@ machine cycle_dfs_iter(
                                                 dfs_nodes,
                                                 dfs_edge_pos,
                                                 top_idx,
-                                                fuel - 1u64
+                                                rem_unvisited,
+                                                rem_edges
                                             )
                                         },
                                         _ -> {
                                             dfs_edge_pos[top_idx] = next_edge_offset(e_len, ei);
                                             let target: u64 = read_edge_checked(plan_edges, e_start, e_len, ei);
                                             transition target >= plan_count || target >= color.length {
-                                                true ->
-                                                    cycle_dfs_iter(
-                                                        plan_count,
-                                                        plan_edge_starts,
-                                                        plan_edge_lens,
-                                                        plan_edges,
-                                                        color,
-                                                        dfs_nodes,
-                                                        dfs_edge_pos,
-                                                        depth,
-                                                        fuel - 1u64
-                                                    ),
+                                                true -> {
+                                                    transition rem_edges > 0u64 {
+                                                        true ->
+                                                            cycle_dfs_iter(
+                                                                plan_count,
+                                                                plan_edge_starts,
+                                                                plan_edge_lens,
+                                                                plan_edges,
+                                                                color,
+                                                                dfs_nodes,
+                                                                dfs_edge_pos,
+                                                                depth,
+                                                                rem_unvisited,
+                                                                rem_edges - 1u64
+                                                            ),
+                                                        _ -> plan_count
+                                                    }
+                                                },
                                                 _ -> {
                                                     transition color[target] == 1u8 {
                                                         true -> target,
                                                         _ -> {
-                                                            transition color[target] == 0u8 && depth < dfs_nodes.length && depth < dfs_edge_pos.length {
+                                                            transition color[target] == 0u8 && depth < dfs_nodes.length && depth < dfs_edge_pos.length
+                                                                    && depth < CYCLE_DFS_BOUND && rem_unvisited > 0u64 && rem_edges > 0u64 {
                                                                 true -> {
                                                                     color[target] = 1u8;
                                                                     dfs_nodes[depth] = target;
@@ -1514,21 +1590,28 @@ machine cycle_dfs_iter(
                                                                         dfs_nodes,
                                                                         dfs_edge_pos,
                                                                         depth + 1u64,
-                                                                        fuel - 1u64
+                                                                        rem_unvisited - 1u64,
+                                                                        rem_edges - 1u64
                                                                     )
                                                                 },
-                                                                _ ->
-                                                                    cycle_dfs_iter(
-                                                                        plan_count,
-                                                                        plan_edge_starts,
-                                                                        plan_edge_lens,
-                                                                        plan_edges,
-                                                                        color,
-                                                                        dfs_nodes,
-                                                                        dfs_edge_pos,
-                                                                        depth,
-                                                                        fuel - 1u64
-                                                                    )
+                                                                _ -> {
+                                                                    transition rem_edges > 0u64 {
+                                                                        true ->
+                                                                            cycle_dfs_iter(
+                                                                                plan_count,
+                                                                                plan_edge_starts,
+                                                                                plan_edge_lens,
+                                                                                plan_edges,
+                                                                                color,
+                                                                                dfs_nodes,
+                                                                                dfs_edge_pos,
+                                                                                depth,
+                                                                                rem_unvisited,
+                                                                                rem_edges - 1u64
+                                                                            ),
+                                                                        _ -> plan_count
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -1587,6 +1670,14 @@ machine check_cycles_loop(
                             color[start] = 1u8;
                             dfs_nodes[0u64] = start;
                             dfs_edge_pos[0u64] = 0u64;
+                            let rem_u: u64 = match plan_count <= color.length && plan_count <= CYCLE_DFS_BOUND {
+                                true -> count_unvisited_u8(@color[..], plan_count, 0u64, 0u64),
+                                _ -> 0u64
+                            };
+                            let rem_e: u64 = match plan_count <= plan_edge_starts.length && plan_count <= plan_edge_lens.length {
+                                true -> sum_plan_edges(plan_edge_starts, plan_edge_lens, plan_edges.length, plan_count, 0u64, 0u64),
+                                _ -> 0u64
+                            };
                             let hit: u64 = cycle_dfs_iter(
                                 plan_count,
                                 plan_edge_starts,
@@ -1596,7 +1687,8 @@ machine check_cycles_loop(
                                 dfs_nodes,
                                 dfs_edge_pos,
                                 1u64,
-                                4096u64
+                                rem_u,
+                                rem_e
                             );
                             transition hit < plan_count {
                                 true -> hit,
@@ -1825,16 +1917,16 @@ machine check_reachable_ceiling_dfs(
     visited: @mutable [u8],
     stack: @mutable [u64],
     stack_top: @mutable u64,
-    fuel: u64
+    rem_unvisited: u64,
+    cur_top: u64
 ) -> u64
-    requires row_node_count <= row_nodes.length
-    terminates by fuel
+    requires row_node_count <= row_nodes.length && stack.length <= 256u64 && rem_unvisited <= 256u64 && cur_top <= 256u64
+    terminates by 257u64 * rem_unvisited + cur_top
 {
-    let top: u64 = $stack_top;
-    transition fuel == 0u64 || top == 0u64 || top > stack.length {
+    transition cur_top == 0u64 || cur_top > stack.length {
         true -> 0u64,
         _ -> {
-            let next_top: u64 = top - 1u64;
+            let next_top: u64 = cur_top - 1u64;
             let node_idx: u64 = stack[next_top];
             $stack_top = next_top;
             transition node_idx >= row_node_count || node_idx >= visited.length {
@@ -1853,7 +1945,8 @@ machine check_reachable_ceiling_dfs(
                         visited,
                         stack,
                         stack_top,
-                        fuel - 1u64
+                        rem_unvisited,
+                        next_top
                     ),
                 _ -> {
                     transition visited[node_idx] != 0u8 {
@@ -1872,7 +1965,8 @@ machine check_reachable_ceiling_dfs(
                                 visited,
                                 stack,
                                 stack_top,
-                                fuel - 1u64
+                                rem_unvisited,
+                                next_top
                             ),
                         _ -> {
                             visited[node_idx] = 1u8;
@@ -1898,22 +1992,28 @@ machine check_reachable_ceiling_dfs(
                                                         stack,
                                                         stack_top
                                                     );
-                                                    check_reachable_ceiling_dfs(
-                                                        row_nodes,
-                                                        row_node_count,
-                                                        row_edges,
-                                                        plan_row_node_starts,
-                                                        plan_row_node_lens,
-                                                        checked_entries,
-                                                        authored_entries,
-                                                        invocations,
-                                                        allowed_start,
-                                                        allowed_len,
-                                                        visited,
-                                                        stack,
-                                                        stack_top,
-                                                        fuel - 1u64
-                                                    )
+                                                    let pushed_top: u64 = $stack_top;
+                                                    transition rem_unvisited > 0u64 && pushed_top <= 256u64 && (257u64 * (rem_unvisited - 1u64) + pushed_top) < (257u64 * rem_unvisited + cur_top) {
+                                                        true ->
+                                                            check_reachable_ceiling_dfs(
+                                                                row_nodes,
+                                                                row_node_count,
+                                                                row_edges,
+                                                                plan_row_node_starts,
+                                                                plan_row_node_lens,
+                                                                checked_entries,
+                                                                authored_entries,
+                                                                invocations,
+                                                                allowed_start,
+                                                                allowed_len,
+                                                                visited,
+                                                                stack,
+                                                                stack_top,
+                                                                rem_unvisited - 1u64,
+                                                                pushed_top
+                                                            ),
+                                                        _ -> 0u64
+                                                    }
                                                 },
                                                 _ ->
                                                     check_reachable_ceiling_dfs(
@@ -1930,7 +2030,8 @@ machine check_reachable_ceiling_dfs(
                                                         visited,
                                                         stack,
                                                         stack_top,
-                                                        fuel - 1u64
+                                                        rem_unvisited,
+                                                        next_top
                                                     )
                                             }
                                         },
@@ -1949,7 +2050,8 @@ machine check_reachable_ceiling_dfs(
                                                 visited,
                                                 stack,
                                                 stack_top,
-                                                fuel - 1u64
+                                                rem_unvisited,
+                                                next_top
                                             )
                                     }
                                 }
@@ -2004,7 +2106,7 @@ machine check_all_ceilings_loop(
                     }
                 },
                 _ -> {
-                    transition row_node_count > visited.length || stack.length == 0u64 {
+                    transition row_node_count > visited.length || row_node_count > 256u64 || stack.length == 0u64 || stack.length > 256u64 {
                         true -> sync_err(SYNC_ERR_CAPACITY, root.plan_index, ri, root.requirement_id),
                         _ -> {
                             init_u8_zero(visited, row_node_count, 0u64);
@@ -2024,7 +2126,8 @@ machine check_all_ceilings_loop(
                                 visited,
                                 stack,
                                 @mutable stack_top,
-                                4096u64
+                                row_node_count,
+                                1u64
                             );
                             transition uncovered != 0u64 {
                                 true -> sync_err(SYNC_ERR_CEILING_EXCEEDED, root.plan_index, ri, uncovered),

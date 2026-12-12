@@ -236,6 +236,200 @@ public machine aarch64_logical_immediate_encoding(
     }
 }
 
+// The seed is the complete architectural X value after the first word.
+// Each differing halfword then costs one MOVK X, in increasing lane order.
+public data MaterializationSeed [copy] {
+    present: bool;
+    word: u32;
+    seed: u64;
+    words: u32;
+}
+
+machine nonzero_lane(
+    value: u64
+) -> u32
+    ensures result <= 1u32
+{
+    match value != 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    }
+}
+
+machine seed_words(
+    difference: u64
+) -> u32 {
+    1u32 + nonzero_lane(difference & 65535u64) + nonzero_lane(difference & 0xFFFF0000u64) + nonzero_lane(difference & 0xFFFF00000000u64) + nonzero_lane(difference >> 48u64)
+}
+
+machine consider_logical_seed(
+    value: u64,
+    register: u32,
+    rotated: u64,
+    shift: u64,
+    best: MaterializationSeed
+) -> MaterializationSeed
+    requires shift <= 48u64
+{
+    let seed: u64 = (rotated <<% shift) | (rotated >>((64u64 - shift) & 63u64));
+    let words: u32 = seed_words(value ^ seed);
+    transition words < best.words {
+        true -> {
+            let field: OptionalU32 = aarch64_logical_immediate_encoding(seed);
+            match field.present {
+                true -> MaterializationSeed {
+                        present: true,
+                        word: 0xB20003E0u32 | (field.value <<% 10u32) | register,
+                        seed: seed,
+                        words: words
+                    },
+                _ -> best
+            }
+        },
+        _ -> best
+    }
+}
+
+// W writes clear both upper halfwords. Replacing any lower lane as
+// well could never improve on MOVZ X and its MOVK tail.
+machine consider_narrow_seed(
+    value: u64,
+    register: u32,
+    best: MaterializationSeed
+) -> MaterializationSeed {
+    let low: u64 = value & 0xFFFFFFFFu64;
+    let words: u32 = seed_words(value ^ low);
+    transition words < best.words {
+        true -> {
+            let narrow: OptionalU32 = aarch64_logical_immediate_encoding(low | (low <<% 32u64));
+            let upper: u32 = (low >> 16u64) as u32;
+            let lower: u32 = (low & 65535u64) as u32;
+            let word: u32 = match narrow.present {
+                true -> 0x320003E0u32 | (narrow.value <<% 10u32) | register,
+                _ ->
+                    match upper == 65535u32 {
+                        true -> 0x12800000u32 | ((lower ^ 65535u32) <<% 5u32) | register,
+                        _ ->
+                            match lower == 65535u32 {
+                                true -> 0x12A00000u32 | ((upper ^ 65535u32) <<% 5u32) | register,
+                                _ -> 0u32
+                            }
+                    }
+            };
+            match word != 0u32 {
+                true -> MaterializationSeed { present: true, word: word, seed: low, words: words },
+                _ -> best
+            }
+        },
+        _ -> best
+    }
+}
+
+machine single_transition(
+    edges: u64
+) -> u32
+    ensures result <= 1u32
+{
+    match edges != 0u64 && (edges & (edges -% 1u64)) == 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    }
+}
+
+// Four mixed lanes need either a duplicate or two single transitions.
+machine possible_mask_pair(
+    value: u64
+) -> bool {
+    let adjacent: u64 = value ^ ((value >> 16u64) | (value <<% 48u64));
+    let opposite: u64 = value ^ ((value >> 32u64) | (value <<% 32u64));
+    let edges: u64 = (value ^ (value >> 1u64)) & 0x7FFF7FFF7FFF7FFFu64;
+    seed_words(adjacent) != 5u32 || seed_words(opposite) != 5u32 || single_transition(edges & 65535u64) + single_transition((edges >> 16u64) & 65535u64) + single_transition((edges >> 32u64) & 65535u64) + single_transition(edges >> 48u64) >= 2u32
+}
+
+machine extend_lane(
+    lane: u64
+) -> u64 {
+    match (lane & 32768u64) != 0u64 {
+        true -> lane | 0xFFFF0000u64,
+        _ -> lane
+    }
+}
+
+// For periods up to 32 repeat an adjacent pair. For a 64-bit run fill
+// missing spans with the preceding bit, preserving circular transitions.
+// Rotate over all adjacent pairs and just the two distinct opposite pairs.
+machine consider_mask_patches(
+    value: u64,
+    register: u32,
+    rotated: u64,
+    shift: u64,
+    best: MaterializationSeed
+) -> MaterializationSeed
+    requires shift <= 48u64
+    terminates by 48u64 - shift
+{
+    let pair: u64 = rotated & 0xFFFFFFFFu64;
+    let repeated: u64 = pair | (pair <<% 32u64);
+    let periodic: MaterializationSeed = consider_logical_seed(value, register, repeated, shift, best);
+    let triple: u64 = match (rotated & 0x800000000000u64) != 0u64 {
+        true -> rotated | 0xFFFF000000000000u64,
+        _ -> rotated & 0xFFFFFFFFFFFFu64
+    };
+    let contiguous: MaterializationSeed = consider_logical_seed(value, register, triple, shift, periodic);
+    let chosen: MaterializationSeed = match contiguous.words == 4u32 {
+        true -> {
+            let adjacent: u64 = match (pair & 0x80000000u64) != 0u64 {
+                true -> pair | 0xFFFFFFFF00000000u64,
+                _ -> pair
+            };
+            let neighbors: MaterializationSeed = consider_logical_seed(value, register, adjacent, shift, contiguous);
+            match shift < 32u64 {
+                true -> {
+                    let first: u64 = rotated & 65535u64;
+                    let second: u64 = (rotated >> 32u64) & 65535u64;
+                    let opposite: u64 = extend_lane(first) | (extend_lane(second) <<% 32u64);
+                    let across: MaterializationSeed = consider_logical_seed(value, register, opposite, shift, neighbors);
+                    match first == second {
+                        true -> consider_logical_seed(value, register, first *% 0x0001000100010001u64, 0u64, across),
+                        _ -> across
+                    }
+                },
+                _ -> neighbors
+            }
+        },
+        _ -> contiguous
+    };
+    transition shift <= 32u64 && chosen.words > 2u32 {
+        true -> consider_mask_patches(value, register, (rotated >> 16u64) | (rotated <<% 48u64), shift + 16u64, chosen),
+        _ -> chosen
+    }
+}
+
+// Preserve MOVZ/MOVN X on ties. ORR immediate destination 31 writes SP.
+public machine aarch64_materialization_shortcut(
+    value: u64,
+    register: u32,
+    nonzero: u32,
+    non_ones: u32
+) -> MaterializationSeed {
+    let words: u32 = match non_ones < nonzero {
+        true -> non_ones,
+        _ -> nonzero
+    };
+    let wide: MaterializationSeed = MaterializationSeed { present: false, word: 0u32, seed: 0u64, words: words };
+    transition register < 31u32 && words > 1u32 {
+        true -> {
+            let full: MaterializationSeed = consider_logical_seed(value, register, value, 0u64, wide);
+            let narrow: MaterializationSeed = consider_narrow_seed(value, register, full);
+            transition narrow.words > 2u32 && (narrow.words != 4u32 || possible_mask_pair(value)) {
+                true -> consider_mask_patches(value, register, value, 0u64, narrow),
+                _ -> narrow
+            }
+        },
+        _ -> wide
+    }
+}
+
 machine replicate_element(
     rotated: u64,
     esize: u32,

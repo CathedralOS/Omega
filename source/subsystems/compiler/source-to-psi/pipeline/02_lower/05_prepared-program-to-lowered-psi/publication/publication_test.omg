@@ -45,24 +45,124 @@ public machine test_service_map_lookup_and_sorted_union()
     // Sorted union fast paths: empty, single insert, dedup, out-of-order merge.
     mutable row: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let empty_src: [u64; 1] = [0u64];
-    let c0: u64 = |rch|::sorted_union_u64(@mutable row[..], 0u64, @empty_src[..], 0u64, 0u64);
-    fail_if(c0 != 0u64);
+    let c0: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable row[..], 0u64, @empty_src[..], 0u64, 0u64);
+    fail_if(c0.status != |rch|::REACH_OK || c0.count != 0u64);
 
-    let c1: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c0, 5u64);
+    let c1: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c0.count, 5u64);
     let c2: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c1, 2u64);
     let c3: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c2, 5u64);
     fail_if(c3 != 2u64 || row[0u64] != 2u64 || row[1u64] != 5u64);
 
     let extra: [u64; 3] = [7u64, 2u64, 4u64];
-    let c4: u64 = |rch|::sorted_union_u64(@mutable row[..], c3, @extra[..], 0u64, 3u64);
-    fail_if(c4 != 4u64);
+    let c4: |rch|::UnionResult = |rch|::sorted_union_u64(@mutable row[..], c3, @extra[..], 0u64, 3u64);
+    fail_if(c4.status != |rch|::REACH_OK || c4.count != 4u64);
     fail_if(row[0u64] != 2u64 || row[1u64] != 4u64 || row[2u64] != 5u64 || row[3u64] != 7u64);
+}
+
+machine fill_duplicate_roots(
+    roots: @mutable [u64],
+    count: u64
+)
+    requires count <= roots.length
+    terminates by count
+{
+    transition count > 0u64 {
+        false -> {
+        },
+        true -> {
+            roots[count - 1u64] = 1u64;
+            fill_duplicate_roots(roots, count - 1u64)
+        }
+    }
+}
+
+public machine test_closure_visits_roots_beyond_the_first_sixty_four()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let dirty: |rch|::ClosureSlot = |rch|::ClosureSlot { previous: 99u64, remaining: 99u64, visit: 2u8 };
+    mutable slots: [|rch|::ClosureSlot; 2] = [dirty, dirty];
+    let defs: [|rch|::ServiceNodeDef; 2] = [
+        |rch|::ServiceNodeDef { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
+        |rch|::ServiceNodeDef { id: 2u64, parent_start: 0u64, parent_count: 0u64 }
+    ];
+    mutable roots: [u64; 65];
+    fill_duplicate_roots(@mutable roots[..], 64u64);
+    roots[64] = 2u64;
+    mutable out: [u64; 2] = [0u64, 0u64];
+    let result: |rch|::ClosureOut = |rch|::compute_source_closure(@defs[..], 2u64, @roots[0u64..0u64], @roots[..], 65u64, @mutable slots[..], @mutable out[..]);
+    fail_if(result.status != |rch|::CLOSURE_OK || result.count != 2u64 || out[0] != 1u64 || out[1] != 2u64);
+}
+
+machine fill_service_chain(
+    defs: @mutable [|rch|::ServiceNodeDef],
+    parents: @mutable [u64],
+    count: u64
+)
+    requires count <= defs.length && count <= parents.length
+    terminates by count
+{
+    transition count > 0u64 {
+        false -> {
+        },
+        true -> {
+            let index: u64 = count - 1u64;
+            let parent_count: u64 = match index > 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            defs[index] = |rch|::ServiceNodeDef { id: count, parent_start: index, parent_count: parent_count };
+            parents[index] = index;
+            fill_service_chain(defs, parents, index)
+        }
+    }
+}
+
+public machine test_closure_walks_a_deep_inheritance_chain()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    mutable defs: [|rch|::ServiceNodeDef; 70];
+    mutable parents: [u64; 70];
+    mutable slots: [|rch|::ClosureSlot; 70];
+    mutable out: [u64; 70];
+    let roots: [u64; 1] = [70u64];
+    fill_service_chain(@mutable defs[..], @mutable parents[..], 70u64);
+    let result: |rch|::ClosureOut = |rch|::compute_source_closure(@defs[..], 70u64, @parents[..], @roots[..], 1u64, @mutable slots[..], @mutable out[..]);
+    fail_if(result.status != |rch|::CLOSURE_OK || result.count != 70u64);
+    fail_if(out[0] != 1u64 || out[34] != 35u64 || out[69] != 70u64);
+}
+
+public machine test_closure_rejects_short_output_and_malformed_parent_spans()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let defs: [|rch|::ServiceNodeDef; 3] = [
+        |rch|::ServiceNodeDef { id: 90u64, parent_start: 0u64, parent_count: 1u64 },
+        |rch|::ServiceNodeDef { id: 4u64, parent_start: 0u64, parent_count: 0u64 },
+        |rch|::ServiceNodeDef { id: 7u64, parent_start: 1u64, parent_count: 1u64 }
+    ];
+    let parents: [u64; 1] = [4u64];
+    let roots: [u64; 2] = [90u64, 7u64];
+    mutable slots: [|rch|::ClosureSlot; 3];
+    mutable out: [u64; 2] = [11u64, 22u64];
+
+    let short: |rch|::ClosureOut = |rch|::compute_source_closure(@defs[..], 3u64, @parents[..], @roots[..], 1u64, @mutable slots[..], @mutable out[0u64..1u64]);
+    fail_if(short.status != |rch|::CLOSURE_ERR_CAPACITY || short.count != 0u64);
+    let invalid: |rch|::ClosureOut = |rch|::compute_source_closure(@defs[..], 3u64, @parents[..], @roots[..], 2u64, @mutable slots[..], @mutable out[..]);
+    fail_if(invalid.status != |rch|::CLOSURE_ERR_UNKNOWN || invalid.count != 0u64);
+    fail_if(out[0] != 11u64 || out[1] != 22u64);
+
+    let valid: |rch|::ClosureOut = |rch|::compute_source_closure(@defs[..], 3u64, @parents[..], @roots[..], 1u64, @mutable slots[..], @mutable out[..]);
+    fail_if(valid.status != |rch|::CLOSURE_OK || valid.count != 2u64 || out[0] != 4u64 || out[1] != 90u64);
 }
 
 public machine test_source_closure_dag_and_cycle_detection()
     satisfies Stage05PublicationTests::run
     crashes? Trap
 {
+    let dirty: |rch|::ClosureSlot = |rch|::ClosureSlot { previous: 99u64, remaining: 99u64, visit: 2u8 };
+    mutable slots: [|rch|::ClosureSlot; 4] = [dirty, dirty, dirty, dirty];
     // Diamond DAG: 1 -> {2, 3}, 2 -> {4}, 3 -> {4}, 4 -> {}.
     let dag_defs: [|rch|::ServiceNodeDef; 4] = [
         |rch|::ServiceNodeDef { id: 1u64, parent_start: 0u64, parent_count: 2u64 },
@@ -74,7 +174,15 @@ public machine test_source_closure_dag_and_cycle_detection()
     let roots: [u64; 1] = [1u64];
     mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let dag_res: |rch|::ClosureOut = |rch|::compute_source_closure(@dag_defs[..], 4u64, @dag_parents[..], @roots[..], 1u64, @mutable out[..]);
+    let dag_res: |rch|::ClosureOut = |rch|::compute_source_closure(
+        @dag_defs[..],
+        4u64,
+        @dag_parents[..],
+        @roots[..],
+        1u64,
+        @mutable slots[..],
+        @mutable out[..]
+    );
     fail_if(dag_res.status != |rch|::CLOSURE_OK || dag_res.count != 4u64);
     fail_if(out[0u64] != 1u64 || out[1u64] != 2u64 || out[2u64] != 3u64 || out[3u64] != 4u64);
 
@@ -84,14 +192,200 @@ public machine test_source_closure_dag_and_cycle_detection()
         |rch|::ServiceNodeDef { id: 2u64, parent_start: 1u64, parent_count: 1u64 }
     ];
     let cyc_parents: [u64; 2] = [2u64, 1u64];
-    let cyc_res: |rch|::ClosureOut = |rch|::compute_source_closure(@cyc_defs[..], 2u64, @cyc_parents[..], @roots[..], 1u64, @mutable out[..]);
+    let cyc_res: |rch|::ClosureOut = |rch|::compute_source_closure(
+        @cyc_defs[..],
+        2u64,
+        @cyc_parents[..],
+        @roots[..],
+        1u64,
+        @mutable slots[..],
+        @mutable out[..]
+    );
     fail_if(cyc_res.status != |rch|::CLOSURE_ERR_CYCLE);
 
     // Unknown parent: 1 -> 99.
     let bad_parents: [u64; 1] = [99u64];
     let bad_defs: [|rch|::ServiceNodeDef; 1] = [|rch|::ServiceNodeDef { id: 1u64, parent_start: 0u64, parent_count: 1u64 }];
-    let unk_res: |rch|::ClosureOut = |rch|::compute_source_closure(@bad_defs[..], 1u64, @bad_parents[..], @roots[..], 1u64, @mutable out[..]);
+    let unk_res: |rch|::ClosureOut = |rch|::compute_source_closure(
+        @bad_defs[..],
+        1u64,
+        @bad_parents[..],
+        @roots[..],
+        1u64,
+        @mutable slots[..],
+        @mutable out[..]
+    );
     fail_if(unk_res.status != |rch|::CLOSURE_ERR_UNKNOWN);
+}
+
+machine init_call_chain(
+    machines: @mutable [|rch|::MachineReachInput],
+    direct: @mutable [u64],
+    rows: @mutable [u64],
+    counts: @mutable [u64],
+    index: u64
+)
+    requires machines.length == direct.length && machines.length == rows.length && machines.length == counts.length
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    transition index < machines.length {
+        false -> {
+        },
+        true -> {
+            let leaf: bool = index + 1u64 == machines.length;
+            let calls: u64 = match leaf {
+                true -> 0u64,
+                false -> 1u64
+            };
+            machines[index] = |rch|::MachineReachInput {
+                has_authored_ceiling: leaf,
+                direct_start: index,
+                direct_count: calls,
+                boundary_start: 0u64,
+                boundary_count: 0u64
+            };
+            direct[index] = index + 1u64;
+            rows[index] = match leaf {
+                true -> 37u64,
+                false -> 0u64
+            };
+            counts[index] = match leaf {
+                true -> 1u64,
+                false -> 0u64
+            };
+            init_call_chain(machines, direct, rows, counts, index + 1u64)
+        }
+    }
+}
+
+public machine test_service_reach_crosses_sixty_five_calls()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    mutable machines: [|rch|::MachineReachInput; 66];
+    mutable direct: [u64; 66];
+    mutable rows: [u64; 66];
+    mutable counts: [u64; 66];
+    mutable boundaries: [|rch|::BoundaryReachInput; 1];
+    init_call_chain(@mutable machines[..], @mutable direct[..], @mutable rows[..], @mutable counts[..], 0u64);
+    mutable slots: [|rch|::ReachSlot; 66];
+    mutable links: [|rch|::ReachLink; 65];
+    mutable scratch: [u64; 1];
+    let status: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        66u64,
+        @direct[..],
+        @direct[0u64..0u64],
+        @boundaries[..],
+        0u64,
+        @direct[0u64..0u64],
+        @mutable rows[..],
+        @mutable counts[..],
+        1u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(status != |rch|::REACH_OK);
+    fail_if(counts[0] != 1u64 || rows[0] != 37u64);
+}
+
+public machine test_service_reach_cycle_reuses_links_and_reports_short_storage()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // Two distinct edges. Self calls and repeated calls need no extra links.
+    let machines: [|rch|::MachineReachInput; 2] = [
+        |rch|::MachineReachInput {
+            has_authored_ceiling: false,
+            direct_start: 0u64,
+            direct_count: 3u64,
+            boundary_start: 0u64,
+            boundary_count: 0u64
+        },
+        |rch|::MachineReachInput {
+            has_authored_ceiling: false,
+            direct_start: 3u64,
+            direct_count: 1u64,
+            boundary_start: 0u64,
+            boundary_count: 0u64
+        }
+    ];
+    mutable direct: [u64; 4] = [1u64, 0u64, 1u64, 0u64];
+    mutable boundaries: [|rch|::BoundaryReachInput; 1];
+    mutable rows: [u64; 4] = [4u64, 7u64, 7u64, 0u64];
+    mutable counts: [u64; 2] = [1u64, 1u64];
+    mutable slots: [|rch|::ReachSlot; 2];
+    mutable links: [|rch|::ReachLink; 2];
+    mutable scratch: [u64; 2];
+    let short_row: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        2u64,
+        @direct[..],
+        @direct[..],
+        @boundaries[..],
+        0u64,
+        @direct[..],
+        @mutable rows[..],
+        @mutable counts[..],
+        1u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(short_row != |rch|::REACH_CAPACITY || rows[0] != 4u64 || rows[1] != 7u64);
+    let short_links: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        2u64,
+        @direct[..],
+        @direct[..],
+        @boundaries[..],
+        0u64,
+        @direct[..],
+        @mutable rows[..],
+        @mutable counts[..],
+        2u64,
+        @mutable slots[..],
+        @mutable links[0u64..1u64],
+        @mutable scratch[..]
+    );
+    fail_if(short_links != |rch|::REACH_CAPACITY);
+    direct[3] = 2u64;
+    let invalid: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        2u64,
+        @direct[..],
+        @direct[..],
+        @boundaries[..],
+        0u64,
+        @direct[..],
+        @mutable rows[..],
+        @mutable counts[..],
+        2u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(invalid != |rch|::REACH_INVALID);
+    direct[3] = 0u64;
+    let status: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        2u64,
+        @direct[..],
+        @direct[..],
+        @boundaries[..],
+        0u64,
+        @direct[..],
+        @mutable rows[..],
+        @mutable counts[..],
+        2u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
+    );
+    fail_if(status != |rch|::REACH_OK || counts[0] != 2u64 || counts[1] != 2u64);
+    fail_if(rows[0] != 4u64 || rows[1] != 7u64 || rows[2] != 4u64 || rows[3] != 7u64);
 }
 
 public machine test_service_reach_fixed_point_propagation()
@@ -157,7 +451,10 @@ public machine test_service_reach_fixed_point_propagation()
     ];
     mutable row_counts: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
 
-    let rounds: u64 = |rch|::propagate_service_reach(
+    mutable slots: [|rch|::ReachSlot; 4];
+    mutable links: [|rch|::ReachLink; 3];
+    mutable scratch: [u64; 4];
+    let status: u64 = |rch|::propagate_service_reach(
         @machines[..],
         4u64,
         @direct_callees[..],
@@ -167,9 +464,12 @@ public machine test_service_reach_fixed_point_propagation()
         @boundary_pool[..],
         @mutable rows[..],
         @mutable row_counts[..],
-        4u64
+        4u64,
+        @mutable slots[..],
+        @mutable links[..],
+        @mutable scratch[..]
     );
-    fail_if(rounds == 0u64);
+    fail_if(status != |rch|::REACH_OK);
     // m2 stays frozen at {3}.
     fail_if(row_counts[2u64] != 1u64 || rows[8u64] != 3u64);
     // m1 propagates {3} from m2.
@@ -177,6 +477,616 @@ public machine test_service_reach_fixed_point_propagation()
     // m0 collects {3} (via m1), {5} (via install_work m3), and {8} (boundary ceiling).
     fail_if(row_counts[0u64] != 3u64);
     fail_if(rows[0u64] != 3u64 || rows[1u64] != 5u64 || rows[2u64] != 8u64);
+}
+
+public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let types: [|clm|::StructuralTypeNode; 3] = [
+        |clm|::StructuralTypeNode {
+            type_id: 1u64,
+            has_nominal_cleanup: false,
+            cleanup_machine_id: 0u64,
+            child_start: 0u64,
+            child_count: 4u64
+        },
+        |clm|::StructuralTypeNode {
+            type_id: 2u64,
+            has_nominal_cleanup: false,
+            cleanup_machine_id: 0u64,
+            child_start: 0u64,
+            child_count: 0u64
+        },
+        |clm|::StructuralTypeNode {
+            type_id: 3u64,
+            has_nominal_cleanup: true,
+            cleanup_machine_id: 9u64,
+            child_start: 0u64,
+            child_count: 0u64
+        }
+    ];
+    let children: [u64; 4] = [2u64, 2u64, 2u64, 3u64];
+    let ordinals: [|clm|::MachineOrdinalPair; 1] = [|clm|::MachineOrdinalPair { machine_id: 9u64, ordinal: 0u64 }];
+    mutable slots: [|clm|::CleanupSlot; 3];
+    mutable target_stamps: [u64; 1];
+    mutable targets: [u64; 1] = [99u64];
+    let result: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        3u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        1u64,
+        @mutable slots[..],
+        1u64,
+        @mutable target_stamps[..],
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(!result.ok || result.written != 1u64 || targets[0] != 0u64);
+    let repeated: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        3u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        3u64,
+        @mutable slots[..],
+        1u64,
+        @mutable target_stamps[..],
+        @mutable targets[..],
+        1u64
+    );
+    fail_if(!repeated.ok || repeated.written != 1u64);
+    let short_output: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        3u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        1u64,
+        @mutable slots[..],
+        2u64,
+        @mutable target_stamps[..],
+        @mutable targets[..],
+        1u64
+    );
+    fail_if(short_output.ok);
+    let short_children: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        3u64,
+        @children[0u64..3u64],
+        @ordinals[..],
+        1u64,
+        1u64,
+        @mutable slots[..],
+        3u64,
+        @mutable target_stamps[..],
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(short_children.ok);
+    let short_slots: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        3u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        1u64,
+        @mutable slots[0u64..2u64],
+        4u64,
+        @mutable target_stamps[..],
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(short_slots.ok);
+}
+
+public machine test_cleanup_sparse_cycle_and_missing_references()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let types: [|clm|::StructuralTypeNode; 2] = [
+        |clm|::StructuralTypeNode {
+            type_id: 7u64,
+            has_nominal_cleanup: false,
+            cleanup_machine_id: 0u64,
+            child_start: 0u64,
+            child_count: 1u64
+        },
+        |clm|::StructuralTypeNode {
+            type_id: 4u64,
+            has_nominal_cleanup: true,
+            cleanup_machine_id: 9u64,
+            child_start: 1u64,
+            child_count: 1u64
+        }
+    ];
+    mutable children: [u64; 2] = [4u64, 7u64];
+    let ordinals: [|clm|::MachineOrdinalPair; 1] = [|clm|::MachineOrdinalPair { machine_id: 9u64, ordinal: 0u64 }];
+    mutable slots: [|clm|::CleanupSlot; 2];
+    mutable target_stamps: [u64; 1];
+    mutable targets: [u64; 1] = [99u64];
+    let invalid_stamp: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        2u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        7u64,
+        @mutable slots[..],
+        0u64,
+        @mutable target_stamps[..],
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(invalid_stamp.ok);
+    let cycle: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        2u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        7u64,
+        @mutable slots[..],
+        1u64,
+        @mutable target_stamps[..],
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(!cycle.ok || cycle.written != 1u64 || targets[0] != 0u64);
+    let missing_target: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        2u64,
+        @children[..],
+        @ordinals[..],
+        0u64,
+        7u64,
+        @mutable slots[..],
+        2u64,
+        @mutable target_stamps[..],
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(missing_target.ok);
+    children[0] = 8u64;
+    let missing_child: |clm|::ClaimProgress = |clm|::collect_type_cleanup_machines(
+        @types[..],
+        2u64,
+        @children[..],
+        @ordinals[..],
+        1u64,
+        7u64,
+        @mutable slots[..],
+        3u64,
+        @mutable target_stamps[..],
+        @mutable targets[..],
+        0u64
+    );
+    fail_if(missing_child.ok);
+}
+
+public machine test_short_claim_storage_discards_incomplete_rows()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let machines: [|clm|::MachineClaimDirectInput; 3] = [
+        |clm|::MachineClaimDirectInput {
+            machine_id: 1u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 1u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 2u64,
+            has_dynamic_call: false,
+            callee_start: 1u64,
+            callee_count: 1u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 3u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 0u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        }
+    ];
+    let callees: [u64; 2] = [2u64, 3u64];
+    mutable types: [|clm|::StructuralTypeNode; 1];
+    mutable rows: [|clm|::ClosureRowHeader; 3];
+    mutable reads: [u64; 1];
+    mutable ordinals: [|clm|::MachineOrdinalPair; 3];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 1];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 3];
+    mutable direct_edges: [u64; 2];
+    mutable stamps: [u64; 3];
+    let total: u64 = |clm|::compute_static_claim_read_sets(
+        @machines[..],
+        3u64,
+        @callees[..],
+        @callees[0u64..0u64],
+        @types[..],
+        0u64,
+        @callees[0u64..0u64],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(rows[0].complete || rows[0].count != 0u64);
+    fail_if(!rows[1].complete || rows[1].start != 0u64 || rows[1].count != 1u64);
+    fail_if(!rows[2].complete || rows[2].count != 0u64 || total != 1u64 || reads[0] != 3u64);
+}
+
+public machine test_claim_reads_sort_sparse_cycles_and_reuse_incomplete_rows()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // 7 and 3 form a cycle that also reaches 9. Machine 8 depends on
+    // the dynamic machine 5. Machine 9 only reads itself.
+    let machines: [|clm|::MachineClaimDirectInput; 5] = [
+        |clm|::MachineClaimDirectInput {
+            machine_id: 7u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 2u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 8u64,
+            has_dynamic_call: false,
+            callee_start: 2u64,
+            callee_count: 1u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 5u64,
+            has_dynamic_call: true,
+            callee_start: 0u64,
+            callee_count: 0u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 3u64,
+            has_dynamic_call: false,
+            callee_start: 3u64,
+            callee_count: 1u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 9u64,
+            has_dynamic_call: false,
+            callee_start: 4u64,
+            callee_count: 1u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        }
+    ];
+    let callees: [u64; 5] = [9u64, 3u64, 5u64, 7u64, 9u64];
+    mutable types: [|clm|::StructuralTypeNode; 1];
+    mutable rows: [|clm|::ClosureRowHeader; 5];
+    mutable reads: [u64; 4];
+    mutable ordinals: [|clm|::MachineOrdinalPair; 5];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 1];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 5];
+    mutable direct_edges: [u64; 5];
+    mutable stamps: [u64; 5];
+    let total: u64 = |clm|::compute_static_claim_read_sets(
+        @machines[..],
+        5u64,
+        @callees[..],
+        @callees[0u64..0u64],
+        @types[..],
+        0u64,
+        @callees[0u64..0u64],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(total != 4u64 || !rows[0].complete || rows[0].start != 0u64 || rows[0].count != 2u64);
+    fail_if(reads[0] != 3u64 || reads[1] != 9u64);
+    fail_if(rows[1].complete || rows[1].count != 0u64 || rows[2].complete || rows[2].count != 0u64);
+    fail_if(!rows[3].complete || rows[3].start != 2u64 || rows[3].count != 2u64);
+    fail_if(reads[2] != 7u64 || reads[3] != 9u64);
+    fail_if(!rows[4].complete || rows[4].count != 0u64);
+}
+
+machine fill_repeated_calls(
+    callees: @mutable [u64],
+    remaining: u64
+)
+    requires remaining <= callees.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {
+        },
+        true -> {
+            callees[remaining - 1u64] = 2u64;
+            fill_repeated_calls(callees, remaining - 1u64)
+        }
+    }
+}
+
+public machine test_repeated_direct_calls_preserve_a_late_distinct_dependency()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let machines: [|clm|::MachineClaimDirectInput; 3] = [
+        |clm|::MachineClaimDirectInput {
+            machine_id: 1u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 129u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 2u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 0u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 3u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 0u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        }
+    ];
+    mutable callees: [u64; 129];
+    fill_repeated_calls(@mutable callees[..], 128u64);
+    callees[128] = 3u64;
+    mutable types: [|clm|::StructuralTypeNode; 1];
+    mutable rows: [|clm|::ClosureRowHeader; 3];
+    mutable reads: [u64; 2];
+    mutable ordinals: [|clm|::MachineOrdinalPair; 3];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 1];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 3];
+    mutable direct_edges: [u64; 2];
+    mutable stamps: [u64; 3];
+    let total: u64 = |clm|::compute_static_claim_read_sets(
+        @machines[..],
+        3u64,
+        @callees[..],
+        @callees[0u64..0u64],
+        @types[..],
+        0u64,
+        @callees[0u64..0u64],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(!rows[0].complete || rows[0].count != 2u64 || total != 2u64);
+    fail_if(reads[0] != 2u64 || reads[1] != 3u64);
+}
+
+machine initialize_claim_batch(
+    machines: @mutable [|clm|::MachineClaimDirectInput],
+    types: @mutable [|clm|::StructuralTypeNode],
+    index: u64
+)
+    requires machines.length == types.length
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    transition index < machines.length {
+        false -> {
+        },
+        true -> {
+            let identity: u64 = index + 1u64;
+            let calls: u64 = match index == 0u64 {
+                true -> 2u64,
+                false -> 0u64
+            };
+            let places: u64 = match index < 2u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            machines[index] = |clm|::MachineClaimDirectInput {
+                machine_id: identity,
+                has_dynamic_call: false,
+                callee_start: 0u64,
+                callee_count: calls,
+                place_type_start: 0u64,
+                place_type_count: places
+            };
+            types[index] = |clm|::StructuralTypeNode {
+                type_id: identity,
+                has_nominal_cleanup: identity == 33u64,
+                cleanup_machine_id: 33u64,
+                child_start: 0u64,
+                child_count: 0u64
+            };
+            initialize_claim_batch(machines, types, index + 1u64)
+        }
+    }
+}
+
+public machine test_claim_batch_reuses_storage_across_direct_and_cleanup_targets()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    mutable machines: [|clm|::MachineClaimDirectInput; 33];
+    mutable types: [|clm|::StructuralTypeNode; 33];
+    initialize_claim_batch(@mutable machines[..], @mutable types[..], 0u64);
+    let calls: [u64; 2] = [2u64, 33u64];
+    let places: [u64; 1] = [33u64];
+    mutable ordinals: [|clm|::MachineOrdinalPair; 1];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 33];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 33];
+    mutable direct_edges: [u64; 3];
+    mutable stamps: [u64; 33];
+    mutable rows: [|clm|::ClosureRowHeader; 33];
+    mutable reads: [u64; 3];
+
+    // Machine 1 needs two slots. Machine 2 can reuse the abandoned slot.
+    let short: u64 = |clm|::compute_static_claim_read_sets(
+        @machines[..],
+        33u64,
+        @calls[..],
+        @places[..],
+        @types[..],
+        33u64,
+        @calls[0u64..0u64],
+        @mutable ordinals[0u64..0u64],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[0u64..1u64],
+        @mutable stamps[..],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(rows[0].complete || rows[0].count != 0u64 || !rows[1].complete);
+    fail_if(short != 1u64 || rows[1].start != 0u64 || rows[1].count != 1u64 || reads[0] != 33u64);
+
+    // Machine 1 names 33 both directly and through cleanup. Only one
+    // edge is needed for that pair, even with previously used scratch.
+    stamps[1] = 1u64;
+    let total: u64 = |clm|::compute_static_claim_read_sets(
+        @machines[..],
+        33u64,
+        @calls[..],
+        @places[..],
+        @types[..],
+        33u64,
+        @calls[0u64..0u64],
+        @mutable ordinals[0u64..0u64],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(total != 3u64 || !rows[0].complete || rows[0].count != 2u64);
+    fail_if(!rows[1].complete || rows[1].start != 2u64 || rows[1].count != 1u64);
+    fail_if(reads[0] != 2u64 || reads[1] != 33u64 || reads[2] != 33u64);
+    fail_if(!rows[32].complete || rows[32].count != 0u64);
+
+    let missing_stamp: u64 = |clm|::compute_static_claim_read_sets(
+        @machines[..],
+        33u64,
+        @calls[..],
+        @places[..],
+        @types[..],
+        33u64,
+        @calls[0u64..0u64],
+        @mutable ordinals[0u64..0u64],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[0u64..32u64],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(missing_stamp != 0u64 || rows[0].complete || rows[32].complete);
+}
+
+machine check_claim_identity(
+    first_id: u64,
+    callee: u64,
+    capacity: u64,
+    first_complete: bool,
+    second_complete: bool
+)
+    requires capacity <= 2u64
+    crashes? Trap
+{
+    let machines: [|clm|::MachineClaimDirectInput; 2] = [
+        |clm|::MachineClaimDirectInput {
+            machine_id: first_id,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 1u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 2u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 0u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        }
+    ];
+    let callees: [u64; 1] = [callee];
+    mutable types: [|clm|::StructuralTypeNode; 1];
+    mutable ordinals: [|clm|::MachineOrdinalPair; 2];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 1];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 2];
+    mutable direct_edges: [u64; 1];
+    mutable stamps: [u64; 3];
+    mutable rows: [|clm|::ClosureRowHeader; 2];
+    mutable reads: [u64; 1];
+    ordinals[0] = |clm|::MachineOrdinalPair { machine_id: 77u64, ordinal: 88u64 };
+    let total: u64 = |clm|::compute_static_claim_read_sets(
+        @machines[..],
+        2u64,
+        @callees[..],
+        @callees[0u64..0u64],
+        @types[..],
+        0u64,
+        @callees[0u64..0u64],
+        @mutable ordinals[0u64..capacity],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
+        @mutable rows[..],
+        @mutable reads[..]
+    );
+    fail_if(rows[0].complete != first_complete || rows[1].complete != second_complete);
+    match first_complete {
+        true -> fail_if(total != 1u64 || rows[0].count != 1u64 || reads[0] != 2u64),
+        false -> fail_if(total != 0u64 || rows[0].count != 0u64)
+    };
+    match first_id == 1u64 {
+        true -> fail_if(ordinals[0].machine_id != 77u64 || ordinals[0].ordinal != 88u64),
+        false -> {
+        }
+    }
+}
+
+public machine test_invalid_machine_identity_disables_claim_read_sets()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // The second machine has ID 2. Bad IDs and missing sparse pairs
+    // invalidate the batch. Missing callees invalidate only the caller.
+    check_claim_identity(0u64, 2u64, 2u64, false, false);
+    check_claim_identity(2u64, 2u64, 2u64, false, false);
+    check_claim_identity(7u64, 2u64, 1u64, false, false);
+    check_claim_identity(7u64, 2u64, 2u64, true, true);
+    check_claim_identity(1u64, 2u64, 2u64, true, true);
+    check_claim_identity(1u64, 0u64, 0u64, false, true);
+    check_claim_identity(1u64, 3u64, 0u64, false, true);
 }
 
 public machine test_static_claim_read_sets_with_generation_stamps()
@@ -188,7 +1098,6 @@ public machine test_static_claim_read_sets_with_generation_stamps()
     // m2 (id 2): leaf machine (no calls, no types).
     // m3 (id 3): leaf cleanup machine.
     // m4 (id 4): has dynamic call (incomplete).
-    let machine_ids: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
     let machines: [|clm|::MachineClaimDirectInput; 4] = [
         |clm|::MachineClaimDirectInput {
             machine_id: 1u64,
@@ -263,8 +1172,12 @@ public machine test_static_claim_read_sets_with_generation_stamps()
         0u64
     ];
 
+    mutable ordinals: [|clm|::MachineOrdinalPair; 4];
+    mutable cleanup_slots: [|clm|::CleanupSlot; 2];
+    mutable direct_headers: [|clm|::ClosureRowHeader; 4];
+    mutable direct_edges: [u64; 2];
+    mutable stamps: [u64; 4];
     let total: u64 = |clm|::compute_static_claim_read_sets(
-        @machine_ids[..],
         @machines[..],
         4u64,
         @callee_pool[..],
@@ -272,6 +1185,11 @@ public machine test_static_claim_read_sets_with_generation_stamps()
         @types[..],
         2u64,
         @child_pool[..],
+        @mutable ordinals[..],
+        @mutable cleanup_slots[..],
+        @mutable direct_headers[..],
+        @mutable direct_edges[..],
+        @mutable stamps[..],
         @mutable out_headers[..],
         @mutable out_closures[..]
     );
@@ -366,4 +1284,33 @@ public machine test_proof_scope_dense_probe_classification_and_ceiling_owner()
     fail_if(c_hit.status != |psc|::CEILING_FOUND || c_hit.owner_index != 1u32);
     fail_if(c_none.status != |psc|::CEILING_NONE);
     fail_if(c_cyc.status != |psc|::CEILING_ERR_CYCLE_OR_STALE);
+}
+
+public machine test_calling_roster_and_visited_type_refs_fast_paths()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let a: [u64; 3] = [10u64, 20u64, 30u64];
+    let b_ok: [u64; 3] = [10u64, 20u64, 30u64];
+    let b_mismatch: [u64; 3] = [10u64, 25u64, 30u64];
+    let b_dup: [u64; 3] = [10u64, 10u64, 30u64];
+    let b_short: [u64; 2] = [10u64, 20u64];
+    fail_if(|psc|::validate_sorted_signature_rosters(@a[0u64..0u64], @b_ok[0u64..0u64]) != |psc|::ROSTER_OK);
+    fail_if(|psc|::validate_sorted_signature_rosters(@a[..], @b_ok[..]) != |psc|::ROSTER_OK);
+    fail_if(|psc|::validate_sorted_signature_rosters(@a[..], @b_short[..]) != |psc|::ROSTER_ERR_LEN_MISMATCH);
+    fail_if(|psc|::validate_sorted_signature_rosters(@a[..], @b_mismatch[..]) != |psc|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
+    fail_if(|psc|::validate_sorted_signature_rosters(@b_dup[..], @b_dup[..]) != |psc|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
+
+    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let r0: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], 0u64, 10u64);
+    fail_if(r0.status != |psc|::VISITED_NEW_TAIL || r0.new_count != 1u64);
+    let r1: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r0.new_count, 30u64);
+    fail_if(r1.status != |psc|::VISITED_NEW_TAIL || r1.new_count != 2u64);
+    let r2: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r1.new_count, 30u64);
+    fail_if(r2.status != |psc|::VISITED_ALREADY_SEEN || r2.new_count != 2u64);
+    let r3: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r2.new_count, 20u64);
+    fail_if(r3.status != |psc|::VISITED_NEW_BINARY || r3.new_count != 3u64);
+    let r4: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r3.new_count, 20u64);
+    fail_if(r4.status != |psc|::VISITED_ALREADY_SEEN || r4.new_count != 3u64);
+    fail_if(visited[0u64] != 10u64 || visited[1u64] != 20u64 || visited[2u64] != 30u64);
 }

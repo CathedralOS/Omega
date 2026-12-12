@@ -229,16 +229,16 @@ impl BoundDirectory {
                     "staged directory entry name is not UTF-8",
                 )
             })?;
-            let meta = self.dir.symlink_metadata(&name)?;
-            if meta.file_type().is_symlink() {
+            let entry_file_type = entry.file_type()?;
+            if entry_file_type.is_symlink() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!("staged directory contains symbolic link `{name}`"),
                 ));
             }
-            if meta.is_dir() {
+            if entry_file_type.is_dir() {
                 entries.push((name, true));
-            } else if meta.is_file() {
+            } else if entry_file_type.is_file() {
                 entries.push((name, false));
             } else {
                 return Err(io::Error::new(

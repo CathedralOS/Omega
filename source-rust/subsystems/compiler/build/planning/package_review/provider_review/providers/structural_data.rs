@@ -18,7 +18,7 @@ pub(super) fn declared_data(
     reference: TypeReferenceHandle,
 ) -> Option<&DataDefinition> {
     let records = accepted.source_records();
-    let owner = &records[records.binary_search_by_key(&root, |row| row.record).ok()?];
+    let owner = &records[lookup_sorted_by_key(records, &root, |row| row.record).ok()?];
     let source = accepted.source();
     let data = source.closed_data_definition(reference)?;
     if data.symbol != owner.declaration
@@ -187,13 +187,10 @@ fn expand_declared_domains(
     let mut visited: Vec<(u32, u32, u32)> = Vec::new();
     while let Some((symbol, identity)) = pending.pop() {
         let coordinate = (symbol.arena_index(), symbol.generation(), identity.0);
-        if visited.last().is_some_and(|last| *last < coordinate) {
-            visited.push(coordinate);
-        } else {
-            match visited.binary_search(&coordinate) {
-                Ok(_) => continue,
-                Err(slot) => visited.insert(slot, coordinate),
-            }
+        match lookup_sorted_tail_first(&visited, &coordinate) {
+            Ok(_) => continue,
+            Err(slot) if slot == visited.len() => visited.push(coordinate),
+            Err(slot) => visited.insert(slot, coordinate),
         }
         let Some(definition) = source.domain_definition(symbol) else {
             return false;
@@ -442,14 +439,12 @@ struct FieldDomains<'a> {
 
 impl FieldDomains<'_> {
     fn consume_pending(&mut self, coordinate: (u32, u32, u32)) -> Option<()> {
-        let index = self
-            .pending
-            .binary_search_by(|(p, c)| {
-                p.as_slice()
-                    .cmp(self.path.as_slice())
-                    .then_with(|| c.cmp(&coordinate))
-            })
-            .ok()?;
+        let index = lookup_sorted_by(&self.pending, |(p, c)| {
+            p.as_slice()
+                .cmp(self.path.as_slice())
+                .then_with(|| c.cmp(&coordinate))
+        })
+        .ok()?;
         if self.consumed[index] {
             return None;
         }
@@ -464,7 +459,7 @@ impl FieldDomains<'_> {
         let program = self.accepted;
         let source = program.source();
         let records = program.source_records();
-        let Ok(index) = records.binary_search_by_key(&record, |row| row.record) else {
+        let Ok(index) = lookup_sorted_by_key(records, &record, |row| row.record) else {
             return Some(());
         };
         let owner = &records[index];
@@ -690,6 +685,75 @@ impl FieldDomains<'_> {
             self.consume_pending(coordinate)?;
         }
         Some(())
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by(compare) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    lookup_sorted_by(slice, |entry| key(entry).cmp(target))
+}
+
+fn lookup_sorted_tail_first<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
+    let Some(last) = slice.last() else {
+        return Err(0);
+    };
+    let last_index = slice.len() - 1;
+    match last.cmp(target) {
+        std::cmp::Ordering::Less => return Err(slice.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match slice[0].cmp(target) {
+        std::cmp::Ordering::Greater => Err(0),
+        std::cmp::Ordering::Equal => Ok(0),
+        std::cmp::Ordering::Less => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search(target) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
     }
 }
 

@@ -17,19 +17,25 @@ public data IssuerRouteCheck [copy] {
 
 // Mirrors domain_issuance::issuer_route_authorizes.
 public machine issuer_route_authorizes(
-    r: IssuerRouteCheck
+    route: IssuerRouteCheck
 ) -> bool {
-    transition (r.route_kind) {
-        0u64 -> {
-            let direct: bool = r.issuer_identity == r.machine_semantic_decl && ((!r.has_specialization && r.route_target_identity == r.machine_callable_id)
-                || r.evidence_matches);
-            let specialized: bool = r.has_specialization && r.route_target_identity == r.template_callable_id && r.issuer_identity == r.template_semantic_decl
-                && r.template_text_non_empty;
-            direct || specialized
-        },
-        1u64 -> r.closed_conformance_matches,
+    transition route.issuer_identity == 0u64 || route.route_target_identity == 0u64 || route.machine_callable_id == 0u64 {
+        true -> false,
         _ -> {
-            r.provider_candidate_matches || r.closed_conformance_matches
+            transition route.route_kind {
+                0u64 -> {
+                    let plain: bool = !route.has_specialization && route.route_target_identity == route.machine_callable_id;
+                    let direct: bool = route.issuer_identity == route.machine_semantic_decl && (plain || route.evidence_matches);
+                    let via_template: bool = route.has_specialization && route.route_target_identity == route.template_callable_id && route.issuer_identity == route.template_semantic_decl
+                        && route.template_text_non_empty;
+                    direct || via_template
+                },
+                1u64 -> route.closed_conformance_matches,
+                2u64 -> {
+                    route.provider_candidate_matches || route.closed_conformance_matches
+                },
+                _ -> false
+            }
         }
     }
 }

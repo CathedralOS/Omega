@@ -983,4 +983,71 @@ public machine test_root_service_reach_and_earliest_duplicate(
         @mutable out[..]
     );
     require_true(competing.status == |sel|::ROOT_REACH_ERR_COMPETING_SERVICE);
+
+    // 6. Sparse/empty/1-elem/2-elem/interior endpoint fast paths for service, spec, ext, and reach lookups.
+    let empty_services: [|sel|::ServiceCatalogEntry; 0] = [];
+    require_true(|sel|::lookup_service_by_id(@empty_services[..], 1u64) == 0u64);
+    let single_service: [|sel|::ServiceCatalogEntry; 1] = [|sel|::ServiceCatalogEntry { service_id: 10u64, identity_tag: 1u64 }];
+    require_true(|sel|::lookup_service_by_id(@single_service[..], 10u64) == 0u64);
+    require_true(|sel|::lookup_service_by_id(@single_service[..], 5u64) == 1u64);
+    require_true(|sel|::lookup_service_by_id(@single_service[..], 15u64) == 1u64);
+    let sparse_services: [|sel|::ServiceCatalogEntry; 4] = [
+        |sel|::ServiceCatalogEntry { service_id: 10u64, identity_tag: 1u64 },
+        |sel|::ServiceCatalogEntry { service_id: 20u64, identity_tag: 2u64 },
+        |sel|::ServiceCatalogEntry { service_id: 30u64, identity_tag: 3u64 },
+        |sel|::ServiceCatalogEntry { service_id: 40u64, identity_tag: 4u64 }
+    ];
+    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 10u64) == 0u64);
+    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 20u64) == 1u64);
+    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 30u64) == 2u64);
+    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 40u64) == 3u64);
+    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 25u64) == 4u64);
+    require_true(|sel|::lookup_service_by_id(@sparse_services[..], 50u64) == 4u64);
+
+    let wide_reach: [|sel|::ReachResolutionRow; 4] = [
+        |sel|::ReachResolutionRow {
+            requirement_id: 10u64,
+            plan_fingerprint: 1u64,
+            upper_start: 0u64,
+            upper_end: 0u64,
+            resolved_start: 0u64,
+            resolved_end: 0u64
+        },
+        |sel|::ReachResolutionRow {
+            requirement_id: 20u64,
+            plan_fingerprint: 1u64,
+            upper_start: 0u64,
+            upper_end: 0u64,
+            resolved_start: 0u64,
+            resolved_end: 0u64
+        },
+        |sel|::ReachResolutionRow {
+            requirement_id: 20u64,
+            plan_fingerprint: 2u64,
+            upper_start: 0u64,
+            upper_end: 0u64,
+            resolved_start: 0u64,
+            resolved_end: 0u64
+        },
+        |sel|::ReachResolutionRow {
+            requirement_id: 40u64,
+            plan_fingerprint: 3u64,
+            upper_start: 0u64,
+            upper_end: 0u64,
+            resolved_start: 0u64,
+            resolved_end: 0u64
+        }
+    ];
+    let r_head: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 10u64, 1u64);
+    require_true(r_head.status == |sel|::REACH_RESOLVED && r_head.row_index == 0u64);
+    let r_mid: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 20u64, 2u64);
+    require_true(r_mid.status == |sel|::REACH_RESOLVED && r_mid.row_index == 2u64);
+    let r_tail: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 40u64, 3u64);
+    require_true(r_tail.status == |sel|::REACH_RESOLVED && r_tail.row_index == 3u64);
+    let r_gap: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 30u64, 1u64);
+    require_true(r_gap.status == |sel|::REACH_ERR_UNRESOLVED);
+    let r_lo: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 5u64, 1u64);
+    require_true(r_lo.status == |sel|::REACH_ERR_UNRESOLVED);
+    let r_hi: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@wide_reach[..], @no_specs[..], @no_exts[..], 50u64, 1u64);
+    require_true(r_hi.status == |sel|::REACH_ERR_UNRESOLVED);
 }

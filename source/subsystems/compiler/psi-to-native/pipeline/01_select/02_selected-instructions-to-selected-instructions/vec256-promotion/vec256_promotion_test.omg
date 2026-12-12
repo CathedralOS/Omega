@@ -1,4 +1,5 @@
 use vec256_promotion.omg as vp;
+use splat_and_block_params.omg as sbp;
 
 public trait Vec256PromotionTests {
     machine run()
@@ -350,4 +351,260 @@ public machine test_symbolic_forwarding_reassembly_and_flush()
     require_true(outcomes[3u64].action == |vp|::ACTION_KEEP);
     require_true(outcomes[8u64].action == |vp|::ACTION_REASSEMBLE_QWORDS);
     require_true(outcomes[9u64].action == |vp|::ACTION_DELETE_DEAD_STORE);
+}
+
+public machine test_wide_overlap_and_splat_store_coalescing()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    // 64-byte (ZMM) overlap masks: full chunk, upper half, straddling boundary, disjoint.
+    let full64: u64 = |sbp|::overlap_mask_wide(64u32, 64u32, 64u32, 64u32);
+    let hi32: u64 = |sbp|::overlap_mask_wide(64u32, 96u32, 32u32, 64u32);
+    let low_byte: u64 = |sbp|::overlap_mask_wide(64u32, 63u32, 2u32, 64u32);
+    let disjoint: u64 = |sbp|::overlap_mask_wide(64u32, 128u32, 8u32, 64u32);
+    require_true(full64 == 18446744073709551615u64);
+    require_true(hi32 == 18446744069414584320u64);
+    require_true(low_byte == 1u64);
+    require_true(disjoint == 0u64);
+
+    // 4x 8-byte constant zero stores coalesce into PackedMaterializeZero256.
+    let empty_run: |sbp|::SlotSplatRun = |sbp|::empty_splat_run();
+    mutable runs: [|sbp|::SlotSplatRun; 4] = [empty_run, empty_run, empty_run, empty_run];
+    let z0: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 0u32, 64u32, 0u32, 8u8, 100u32, false, true, 0u64);
+    let z1: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 0u32, 64u32, 8u32, 8u8, 101u32, false, true, 0u64);
+    let z2: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 0u32, 64u32, 16u32, 8u8, 102u32, false, true, 0u64);
+    let z3: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 0u32, 64u32, 24u32, 8u8, 103u32, false, true, 0u64);
+    require_true(z0.action == |sbp|::SPLAT_ACTION_INVALIDATE_ONLY);
+    require_true(z1.action == |sbp|::SPLAT_ACTION_UPDATED);
+    require_true(z2.action == |sbp|::SPLAT_ACTION_UPDATED);
+    require_true(z3.action == |sbp|::SPLAT_ACTION_EMIT_ZERO_256);
+    require_true(z3.base_offset == 0u32);
+    require_true(z3.invalidated_bytes == 32u32);
+
+    // Distinct constant-lane vregs with same masked 4-byte lane coalesce into broadcast.
+    let c0: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 1u32, 64u32, 32u32, 4u8, 200u32, false, true, 4294967338u64);
+    let c1: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 1u32, 64u32, 36u32, 4u8, 201u32, false, true, 42u64);
+    let c2: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 1u32, 64u32, 40u32, 4u8, 202u32, false, true, 42u64);
+    let c3: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 1u32, 64u32, 44u32, 4u8, 203u32, false, true, 42u64);
+    let c4: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 1u32, 64u32, 48u32, 4u8, 204u32, false, true, 42u64);
+    let c5: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 1u32, 64u32, 52u32, 4u8, 205u32, false, true, 42u64);
+    let c6: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 1u32, 64u32, 56u32, 4u8, 206u32, false, true, 42u64);
+    let c7: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 1u32, 64u32, 60u32, 4u8, 207u32, false, true, 42u64);
+    require_true(c0.action == |sbp|::SPLAT_ACTION_INVALIDATE_ONLY);
+    require_true(c1.action == |sbp|::SPLAT_ACTION_UPDATED);
+    require_true(c2.action == |sbp|::SPLAT_ACTION_UPDATED);
+    require_true(c3.action == |sbp|::SPLAT_ACTION_UPDATED);
+    require_true(c4.action == |sbp|::SPLAT_ACTION_UPDATED);
+    require_true(c5.action == |sbp|::SPLAT_ACTION_UPDATED);
+    require_true(c6.action == |sbp|::SPLAT_ACTION_UPDATED);
+    require_true(c7.action == |sbp|::SPLAT_ACTION_EMIT_BROADCAST_GPR_256);
+    require_true(c7.base_offset == 32u32);
+    require_true(c7.broadcast_register == 207u32);
+
+    // ZMM mode never synthesizes splats and only invalidates.
+    let zmm_out: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], true, true, 0u32, 64u32, 0u32, 8u8, 300u32, false, true, 0u64);
+    require_true(zmm_out.action == |sbp|::SPLAT_ACTION_INVALIDATE_ONLY);
+}
+
+public machine test_predecessor_inheritance_and_wide_block_params()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    // CFG:
+    //   Block 0 (entry) -> Block 1 (loop header, 2 incoming: 0 and 2)
+    //   Block 1 -> Block 2 (single pred 1, inherits!) and Block 3 (in_call_cycle)
+    //   Block 2 -> Block 1 (backedge)
+    let blocks: [|sbp|::BlockParamEligibility; 4] = [
+        |sbp|::BlockParamEligibility {
+            is_reachable: true,
+            in_call_cycle: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false,
+            written_on_entry_chunk_mask: 0u64
+        },
+        |sbp|::BlockParamEligibility {
+            is_reachable: true,
+            in_call_cycle: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false,
+            written_on_entry_chunk_mask: 2u64
+        },
+        |sbp|::BlockParamEligibility {
+            is_reachable: true,
+            in_call_cycle: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false,
+            written_on_entry_chunk_mask: 0u64
+        },
+        |sbp|::BlockParamEligibility {
+            is_reachable: true,
+            in_call_cycle: true,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false,
+            written_on_entry_chunk_mask: 0u64
+        }
+    ];
+    let edges: [|sbp|::IncomingEdgeSpec; 4] = [
+        |sbp|::IncomingEdgeSpec {
+            predecessor_block: 0u32,
+            successor_block: 1u32,
+            has_psi_edge: true,
+            is_case_dispatch_continuation: false,
+            structural_ok: true,
+            binding_count: 2u32
+        },
+        |sbp|::IncomingEdgeSpec {
+            predecessor_block: 1u32,
+            successor_block: 2u32,
+            has_psi_edge: true,
+            is_case_dispatch_continuation: false,
+            structural_ok: true,
+            binding_count: 0u32
+        },
+        |sbp|::IncomingEdgeSpec {
+            predecessor_block: 2u32,
+            successor_block: 1u32,
+            has_psi_edge: true,
+            is_case_dispatch_continuation: false,
+            structural_ok: true,
+            binding_count: 2u32
+        },
+        |sbp|::IncomingEdgeSpec {
+            predecessor_block: 1u32,
+            successor_block: 3u32,
+            has_psi_edge: true,
+            is_case_dispatch_continuation: false,
+            structural_ok: true,
+            binding_count: 0u32
+        }
+    ];
+
+    mutable inherits: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    |sbp|::compute_predecessor_inheritance(@blocks[..], @edges[..], 0u32, @mutable inherits[..]);
+    require_true(inherits[0u64] == |sbp|::NO_BLOCK);
+    require_true(inherits[1u64] == |sbp|::NO_BLOCK);
+    require_true(inherits[2u64] == 1u32);
+    require_true(inherits[3u64] == 1u32);
+
+    // Block 1 has chunks 0, 1, 2 live-in, with chunk 1 written on entry -> plans params for chunks 0 and 2 at indices 2 and 3.
+    let live_in_masks: [u64; 4] = [0u64, 7u64, 7u64, 7u64];
+    let blank: |sbp|::PlannedWideParameter = |sbp|::PlannedWideParameter { block_index: 0u32, chunk_index: 0u32, parameter_index: 0u32 };
+    mutable planned: [|sbp|::PlannedWideParameter; 16] = [
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+    let planned_count: u64 = |sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @inherits[..], @live_in_masks[..], 0u32, 3u32, @mutable planned[..]);
+    require_true(planned_count == 2u64);
+    require_true(planned[0u64].block_index == 1u32);
+    require_true(planned[0u64].chunk_index == 0u32);
+    require_true(planned[0u64].parameter_index == 2u32);
+    require_true(planned[1u64].block_index == 1u32);
+    require_true(planned[1u64].chunk_index == 2u32);
+    require_true(planned[1u64].parameter_index == 3u32);
+}
+
+public machine test_exit_flush_and_edge_argument_copy_classification()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    let succs: [u32; 2] = [1u32, 2u32];
+    let inherits: [u32; 3] = [|sbp|::NO_BLOCK, |sbp|::NO_BLOCK, 0u32];
+    let live_in: [u64; 3] = [0u64, 3u64, 3u64];
+    let param_masks: [u64; 3] = [0u64, 1u64, 0u64];
+
+    // Chunk 0 is carried as a block parameter into block 1 and inherited by block 2 -> no flush needed.
+    require_true(!|sbp|::chunk_needs_exit_flush(false, true, 0u32, 0u32, @succs[..], @inherits[..], @live_in[..], @param_masks[..]));
+    // Chunk 1 is live-in to non-inheriting block 1 without a block parameter -> flush needed.
+    require_true(|sbp|::chunk_needs_exit_flush(false, true, 1u32, 0u32, @succs[..], @inherits[..], @live_in[..], @param_masks[..]));
+    // Structural edge read always forces flush.
+    require_true(|sbp|::chunk_needs_exit_flush(true, true, 0u32, 0u32, @succs[..], @inherits[..], @live_in[..], @param_masks[..]));
+
+    // Edge argument copy reasons:
+    let clean_local: |sbp|::EdgeArgumentCheck = |sbp|::EdgeArgumentCheck {
+        duplicate_other_chunk: false,
+        is_same_slot_parameter: false,
+        is_parameter_owner_mismatch: false,
+        defined_in_block: true,
+        definition_instruction_index: 5u32,
+        is_early_clobber: false,
+        has_matching_block_parameter: true,
+        matching_parameter_last_use: 5u32,
+        has_supported_type_and_origin: true
+    };
+    let interfering: |sbp|::EdgeArgumentCheck = |sbp|::EdgeArgumentCheck {
+        duplicate_other_chunk: false,
+        is_same_slot_parameter: false,
+        is_parameter_owner_mismatch: false,
+        defined_in_block: true,
+        definition_instruction_index: 5u32,
+        is_early_clobber: false,
+        has_matching_block_parameter: true,
+        matching_parameter_last_use: 7u32,
+        has_supported_type_and_origin: true
+    };
+    let pass_through_param: |sbp|::EdgeArgumentCheck = |sbp|::EdgeArgumentCheck {
+        duplicate_other_chunk: false,
+        is_same_slot_parameter: true,
+        is_parameter_owner_mismatch: false,
+        defined_in_block: false,
+        definition_instruction_index: |sbp|::NO_INSTRUCTION,
+        is_early_clobber: false,
+        has_matching_block_parameter: true,
+        matching_parameter_last_use: |sbp|::NO_INSTRUCTION,
+        has_supported_type_and_origin: true
+    };
+    let cross_block_other: |sbp|::EdgeArgumentCheck = |sbp|::EdgeArgumentCheck {
+        duplicate_other_chunk: false,
+        is_same_slot_parameter: false,
+        is_parameter_owner_mismatch: false,
+        defined_in_block: false,
+        definition_instruction_index: |sbp|::NO_INSTRUCTION,
+        is_early_clobber: false,
+        has_matching_block_parameter: false,
+        matching_parameter_last_use: |sbp|::NO_INSTRUCTION,
+        has_supported_type_and_origin: true
+    };
+    let early_clobber: |sbp|::EdgeArgumentCheck = |sbp|::EdgeArgumentCheck {
+        duplicate_other_chunk: false,
+        is_same_slot_parameter: false,
+        is_parameter_owner_mismatch: false,
+        defined_in_block: true,
+        definition_instruction_index: 3u32,
+        is_early_clobber: true,
+        has_matching_block_parameter: false,
+        matching_parameter_last_use: |sbp|::NO_INSTRUCTION,
+        has_supported_type_and_origin: true
+    };
+    let dup_chunk: |sbp|::EdgeArgumentCheck = |sbp|::EdgeArgumentCheck {
+        duplicate_other_chunk: true,
+        is_same_slot_parameter: false,
+        is_parameter_owner_mismatch: false,
+        defined_in_block: true,
+        definition_instruction_index: 3u32,
+        is_early_clobber: false,
+        has_matching_block_parameter: false,
+        matching_parameter_last_use: |sbp|::NO_INSTRUCTION,
+        has_supported_type_and_origin: true
+    };
+
+    require_true(|sbp|::classify_edge_argument_copy(clean_local) == |sbp|::COPY_REASON_NONE);
+    require_true(|sbp|::classify_edge_argument_copy(interfering) == |sbp|::COPY_REASON_INTERFERES_WITH_PARAMETER);
+    require_true(|sbp|::classify_edge_argument_copy(pass_through_param) == |sbp|::COPY_REASON_NONE);
+    require_true(|sbp|::classify_edge_argument_copy(cross_block_other) == |sbp|::COPY_REASON_CROSS_BLOCK_NON_PARAM);
+    require_true(|sbp|::classify_edge_argument_copy(early_clobber) == |sbp|::COPY_REASON_EARLY_CLOBBER);
+    require_true(|sbp|::classify_edge_argument_copy(dup_chunk) == |sbp|::COPY_REASON_DUPLICATE_OTHER_CHUNK);
 }

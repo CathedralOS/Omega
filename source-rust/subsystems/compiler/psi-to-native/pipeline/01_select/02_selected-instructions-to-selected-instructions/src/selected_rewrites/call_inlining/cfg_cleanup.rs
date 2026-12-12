@@ -30,9 +30,18 @@ pub(crate) fn fold_edge_transfer_chains(
     function: &mut SelectedFunction,
     copy_rows: &EdgeCopyRows<'_>,
 ) -> Result<(), StructuralRewriteError> {
+    if !function
+        .blocks
+        .iter()
+        .any(|block| matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. }))
+    {
+        return Ok(());
+    }
     let mut index_by_id: StampMap<usize> = StampMap::new();
     let mut pred_counts: Vec<usize> = Vec::new();
+    let mut removed: Vec<bool> = Vec::new();
     let mut bound: StampSet = StampSet::new();
+    let mut next_inst_id: Option<u32> = None;
     loop {
         index_by_id.clear();
         for (i, b) in function.blocks.iter().enumerate() {
@@ -210,32 +219,31 @@ pub(crate) fn fold_edge_transfer_chains(
                 merge_provenance_and_work(&mut instruction.provenance, e_provenance, a_work);
                 *successor = new_succ;
             }
-            let removed: Vec<bool> = function
-                .blocks
-                .iter()
-                .map(|block| block.id == e_id)
-                .collect();
+            removed.clear();
+            removed.extend(function.blocks.iter().map(|block| block.id == e_id));
             remove_blocks(&mut function.blocks, &removed);
             continue;
         }
         let Action::FoldIntoA(a_idx, e_idx, b_idx) = action else {
             unreachable!()
         };
-        let first_id = function
-            .blocks
-            .iter()
-            .flat_map(|block| {
-                block
-                    .instructions
-                    .iter()
-                    .map(|inst| inst.id.0)
-                    .chain(std::iter::once(
-                        terminator_instruction(&block.terminator).id.0,
-                    ))
-            })
-            .max()
-            .unwrap_or(0)
-            + 1;
+        let first_id = *next_inst_id.get_or_insert_with(|| {
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| {
+                    block
+                        .instructions
+                        .iter()
+                        .map(|inst| inst.id.0)
+                        .chain(std::iter::once(
+                            terminator_instruction(&block.terminator).id.0,
+                        ))
+                })
+                .max()
+                .unwrap_or(0)
+                + 1
+        });
         let a_id = function.blocks[a_idx].id;
         let b_id = function.blocks[b_idx].id;
         let e_id = function.blocks[e_idx].id;
@@ -310,6 +318,7 @@ pub(crate) fn fold_edge_transfer_chains(
                     source_value: binding.semantic.parameter,
                 };
         }
+        next_inst_id = Some(next_copy_id);
         debug_assert!(pending_work.is_none_or(|work| work.is_empty()));
         let a_len = (function.blocks[a_idx].instructions.len()
             + e_instructions.len()
@@ -336,11 +345,13 @@ pub(crate) fn fold_edge_transfer_chains(
                 settlement.instruction_index += a_len;
             }
         }
-        let removed: Vec<bool> = function
-            .blocks
-            .iter()
-            .map(|block| block.id == e_id || block.id == b_id)
-            .collect();
+        removed.clear();
+        removed.extend(
+            function
+                .blocks
+                .iter()
+                .map(|block| block.id == e_id || block.id == b_id),
+        );
         remove_blocks(&mut function.blocks, &removed);
     }
 }
@@ -433,6 +444,11 @@ fn conditional_fallthrough(terminator: &SelectedTerminator) -> Option<SelectedBl
 pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> bool {
     let mut changed = false;
     let mut block_param_blocks = StampSet::new();
+    for reg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+            block_param_blocks.insert(block.0);
+        }
+    }
     let mut by_id: StampMap<usize> = StampMap::new();
     let mut trivial_next: StampMap<SelectedBlockId> = StampMap::new();
     let mut trivial_keys: Vec<SelectedBlockId> = Vec::new();
@@ -440,13 +456,10 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
     let mut visited = StampSet::new();
     let mut fallthrough_pred_counts: StampMap<usize> = StampMap::new();
     let mut fallthrough_next: StampMap<SelectedBlockId> = StampMap::new();
+    let mut reachable: Vec<bool> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut removed: Vec<bool> = Vec::new();
     loop {
-        block_param_blocks.clear();
-        for reg in &function.virtual_registers {
-            if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
-                block_param_blocks.insert(block.0);
-            }
-        }
         by_id.clear();
         for (i, b) in function.blocks.iter().enumerate() {
             by_id.insert(b.id.0, i);
@@ -615,9 +628,11 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
         for (i, b) in function.blocks.iter().enumerate() {
             by_id.insert(b.id.0, i);
         }
-        let mut reachable = vec![false; function.blocks.len()];
+        reachable.clear();
+        reachable.resize(function.blocks.len(), false);
         if let Some(&entry_idx) = by_id.get(function.entry_block.0) {
-            let mut stack = vec![entry_idx];
+            stack.clear();
+            stack.push(entry_idx);
             reachable[entry_idx] = true;
             while let Some(idx) = stack.pop() {
                 for succ in terminator_successors(&function.blocks[idx].terminator) {
@@ -629,8 +644,14 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
                     }
                 }
             }
-            let removed: Vec<bool> = reachable.into_iter().map(|r| !r).collect();
-            if removed.iter().any(|&r| r) {
+            removed.clear();
+            let mut any_removed = false;
+            for &is_reachable in &reachable {
+                let is_dead = !is_reachable;
+                any_removed |= is_dead;
+                removed.push(is_dead);
+            }
+            if any_removed {
                 remove_blocks(&mut function.blocks, &removed);
             }
         }
@@ -673,15 +694,22 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                 _ => None,
             })
             .collect();
-    block_origin_memory_access_blocks.sort_unstable();
-    block_origin_memory_access_blocks.dedup();
+    if block_origin_memory_access_blocks.len() > 1 {
+        if !block_origin_memory_access_blocks.is_sorted() {
+            block_origin_memory_access_blocks.sort_unstable();
+        }
+        block_origin_memory_access_blocks.dedup();
+    }
 
     // Merge intra-source-block chains first so multi-block inlined `OperationContinuation`
     // regions collapse to their enclosing `Semantic` terminator before cross-source merging.
     let mut index_by_id: StampMap<usize> = StampMap::new();
     let mut fallthrough_next: StampMap<SelectedBlockId> = StampMap::new();
+    let mut removed: Vec<bool> = Vec::new();
+    let mut pred_counts: Vec<usize> = Vec::new();
     for same_source_only in [true, false] {
-        let mut removed = vec![false; function.blocks.len()];
+        removed.clear();
+        removed.resize(function.blocks.len(), false);
         index_by_id.clear();
         fallthrough_next.clear();
         let mut fallthrough_edges = 0usize;
@@ -693,7 +721,8 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                 fallthrough_edges += 1;
             }
         }
-        let mut pred_counts = vec![0usize; function.blocks.len()];
+        pred_counts.clear();
+        pred_counts.resize(function.blocks.len(), 0);
         for block in function.blocks.iter() {
             for succ in terminator_successors(&block.terminator) {
                 if let Some(&dst) = index_by_id.get(succ.block.0) {
@@ -951,6 +980,26 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
     if float_row.operands.len() != 3 {
         return false;
     }
+    let has_minmax_candidate = function.blocks.iter().any(|block| {
+        if !matches!(block.origin, SelectedBlockOrigin::Source(_))
+            || !matches!(block.terminator, SelectedTerminator::ConditionalBranch { .. })
+            || block.instructions.len() < 2
+        {
+            return false;
+        }
+        let n = block.instructions.len();
+        let check_at = |idx: usize| {
+            matches!(
+                block.instructions[idx].kind,
+                SelectedInstructionKind::NearestIeeeFloatArithmetic { form }
+                    if matches!(form.operation, FloatOp::Compare(FloatCmp::Less | FloatCmp::Greater))
+            )
+        };
+        check_at(n - 2) || (n >= 3 && check_at(n - 3))
+    });
+    if !has_minmax_candidate {
+        return false;
+    }
     let gp_class = float_row.operands[2].class;
 
     let mut next_vreg_id = function
@@ -981,13 +1030,16 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
 
     let mut any_changed = false;
     let mut block_index: StampMap<usize> = StampMap::new();
+    let mut pred_counts: Vec<usize> = Vec::new();
+    let mut removed: Vec<bool> = Vec::new();
     let mut use_counts: StampMap<usize> = StampMap::new();
     for _ in 0..32 {
         block_index.clear();
         for (i, b) in function.blocks.iter().enumerate() {
             block_index.insert(b.id.0, i);
         }
-        let mut pred_counts = vec![0usize; function.blocks.len()];
+        pred_counts.clear();
+        pred_counts.resize(function.blocks.len(), 0);
         for b in &function.blocks {
             for succ in terminator_successors(&b.terminator) {
                 if let Some(&idx) = block_index.get(succ.block.0) {
@@ -1460,7 +1512,8 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
         };
 
         // Remove the dead arm blocks.
-        let mut removed = vec![false; function.blocks.len()];
+        removed.clear();
+        removed.resize(function.blocks.len(), false);
         for &dead_idx in &dead_blocks {
             removed[dead_idx] = true;
         }
@@ -1476,6 +1529,20 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
     if !function.normalized_foreign_calls.is_empty() {
         return;
     }
+    let has_float_bit_xfer = function.blocks.iter().any(|block| {
+        block.instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::Float32ToBits
+                    | SelectedInstructionKind::BitsToFloat32
+                    | SelectedInstructionKind::Float64ToBits
+                    | SelectedInstructionKind::BitsToFloat64
+            )
+        })
+    });
+    if !has_float_bit_xfer {
+        return;
+    }
     let mut def_counts: StampMap<usize> = StampMap::new();
     let mut reg_class: StampMap<RegisterClassId> = StampMap::new();
     let mut aliases: StampMap<VirtualRegisterId> = StampMap::new();
@@ -1484,8 +1551,13 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
     let mut f64_to_bits: StampMap<VirtualRegisterId> = StampMap::new();
     let mut bits_to_f64: StampMap<VirtualRegisterId> = StampMap::new();
     let mut used = StampSet::new();
-    let mut origin_refs: StampMap<Vec<VirtualRegisterId>> = StampMap::new();
+    // `Some(v)` if all `InstructionScratch` vregs referencing an instruction equal `v`,
+    // `None` if two or more distinct scratch vregs reference that instruction.
+    let mut origin_refs: StampMap<Option<VirtualRegisterId>> = StampMap::new();
     let mut settlement_blocks = StampSet::new();
+    for s in &function.boundary_settlements {
+        settlement_blocks.insert(s.block.0);
+    }
     let mut deleted_insts = StampSet::new();
     let mut referenced_vregs = StampSet::new();
     for _ in 0..16 {
@@ -1682,14 +1754,14 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
         origin_refs.clear();
         for reg in &function.virtual_registers {
             if let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = reg.origin {
-                origin_refs
-                    .get_or_insert_with(instruction.0, Vec::new)
-                    .push(reg.id);
+                if let Some(slot) = origin_refs.get_mut(instruction.0) {
+                    if slot.is_some_and(|existing| existing != reg.id) {
+                        *slot = None;
+                    }
+                } else {
+                    origin_refs.insert(instruction.0, Some(reg.id));
+                }
             }
-        }
-        settlement_blocks.clear();
-        for s in &function.boundary_settlements {
-            settlement_blocks.insert(s.block.0);
         }
         deleted_insts.clear();
         let mut any_deleted = false;
@@ -1697,13 +1769,12 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
             if settlement_blocks.contains(block.id.0) {
                 continue;
             }
-            let mut new_insts = Vec::with_capacity(block.instructions.len());
-            for inst in block.instructions.drain(..) {
+            block.instructions.retain(|inst| {
                 let dst = inst.operands.get(1).map(|o| o.virtual_register);
                 let origin_ok = dst.is_some_and(|d| {
                     origin_refs
                         .get(inst.id.0)
-                        .is_none_or(|vs| vs.iter().all(|&v| v == d))
+                        .is_none_or(|only| *only == Some(d))
                 });
                 let is_dead_xfer = matches!(
                     inst.kind,
@@ -1725,11 +1796,11 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                     deleted_insts.insert(inst.id.0);
                     any_deleted = true;
                     changed = true;
+                    false
                 } else {
-                    new_insts.push(inst);
+                    true
                 }
-            }
-            block.instructions = new_insts;
+            });
         }
 
         if any_deleted {

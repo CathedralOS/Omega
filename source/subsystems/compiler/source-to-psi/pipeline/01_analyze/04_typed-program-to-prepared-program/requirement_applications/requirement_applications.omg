@@ -225,3 +225,114 @@ public machine is_single_plain_selected_argument(
         }
     }
 }
+
+public const APPLY_REQ_REWRITE_IMPL_PARAM: u8 = 0u8;
+public const APPLY_REQ_REWRITE_CONFORMANCE: u8 = 1u8;
+public const APPLY_REQ_SCOPE_FROM_REFERENCE: u8 = 2u8;
+public const APPLY_REQ_SCOPE_FROM_RECORD: u8 = 3u8;
+public const APPLY_REQ_SCOPE_FROM_NAMED_CONFORMANCE: u8 = 4u8;
+public const APPLY_REQ_PREPARE_DIRECT: u8 = 5u8;
+
+public data RequirementDispatchSummary [copy] {
+    has_trait_signature: bool;
+    owner_is_boundary: bool;
+    owner_has_parameters: bool;
+    requirement_has_parameters: bool;
+    single_arg_is_impl_param: bool;
+    single_arg_is_conformance: bool;
+    has_valid_requirement_ref: bool;
+    has_static_record_bound: bool;
+}
+
+// Mirrors the deduplicated single-lookup routing in `apply_requirement`.
+public machine classify_requirement_application_fast_path(
+    summary: RequirementDispatchSummary
+) -> u8 {
+    let parameterless_sig: bool = summary.has_trait_signature && !summary.owner_has_parameters && !summary.requirement_has_parameters;
+    match {
+        parameterless_sig && summary.single_arg_is_impl_param -> APPLY_REQ_REWRITE_IMPL_PARAM,
+        parameterless_sig && !summary.owner_is_boundary && summary.single_arg_is_conformance -> APPLY_REQ_REWRITE_CONFORMANCE,
+        summary.has_valid_requirement_ref -> APPLY_REQ_SCOPE_FROM_REFERENCE,
+        summary.has_static_record_bound -> APPLY_REQ_SCOPE_FROM_RECORD,
+        summary.has_trait_signature && summary.owner_has_parameters -> APPLY_REQ_SCOPE_FROM_NAMED_CONFORMANCE,
+        _ -> APPLY_REQ_PREPARE_DIRECT
+    }
+}
+
+machine collect_closure_indices_loop(
+    parameter_kinds: @[u8],
+    arguments: @[StaticArgumentSummary],
+    cursor: u64,
+    out_indices: @mutable [u64],
+    written: u64
+) -> u64
+    requires parameter_kinds.length == arguments.length
+    requires cursor <= arguments.length
+    requires written <= out_indices.length
+    ensures result <= out_indices.length
+    terminates by arguments.length - cursor
+{
+    transition cursor < arguments.length {
+        false -> written,
+        true -> {
+            let closes: bool = should_close_machine_or_proof_argument(parameter_kinds[cursor], arguments[cursor]);
+            match closes && written < out_indices.length {
+                true -> {
+                    out_indices[written] = cursor;
+                    collect_closure_indices_loop(parameter_kinds, arguments, cursor + 1u64, out_indices, written + 1u64)
+                },
+                false -> collect_closure_indices_loop(parameter_kinds, arguments, cursor + 1u64, out_indices, written)
+            }
+        }
+    }
+}
+
+// Mirrors the zero-TypeParameter-clone index scan in `apply_requirement`:
+// collects only the indices of Machine/Proof arguments carrying applications.
+public machine collect_machine_or_proof_closure_indices(
+    parameter_kinds: @[u8],
+    arguments: @[StaticArgumentSummary],
+    out_indices: @mutable [u64]
+) -> u64
+    ensures result <= out_indices.length
+{
+    match parameter_kinds.length == arguments.length && any_argument_has_application_loop(arguments, 0u64) {
+        false -> 0u64,
+        true -> collect_closure_indices_loop(parameter_kinds, arguments, 0u64, out_indices, 0u64)
+    }
+}
+
+public const SYMBOL_KIND_TYPE_PARAMETER: u8 = 0u8;
+public const SYMBOL_KIND_CONFORMANCE: u8 = 1u8;
+public const SYMBOL_KIND_TRAIT: u8 = 2u8;
+public const SYMBOL_KIND_CONST: u8 = 3u8;
+public const SYMBOL_KIND_OTHER: u8 = 4u8;
+
+public const RECEIVER_PROBE_NONE: u8 = 0u8;
+public const RECEIVER_PROBE_CONST_RECORD: u8 = 1u8;
+public const RECEIVER_PROBE_BOUNDARY_TRAIT: u8 = 2u8;
+public const RECEIVER_PROBE_CONFORMANCE: u8 = 3u8;
+
+// Mirrors the `SymbolKind::TypeParameter` guard in `selected_implementation_parameter`
+// before scanning the parent declaration's type parameters.
+public machine should_probe_implementation_parameter_owner(
+    symbol_valid: bool,
+    symbol_kind: u8
+) -> bool {
+    symbol_valid && symbol_kind == SYMBOL_KIND_TYPE_PARAMETER
+}
+
+// Mirrors the `SymbolKind` pre-checks in `apply_requirement` before probing
+// const declarations, boundary traits, or conformance tables.
+public machine classify_requirement_receiver_probe(
+    symbol_valid: bool,
+    symbol_kind: u8
+) -> u8 {
+    match {
+        !symbol_valid -> RECEIVER_PROBE_NONE,
+        symbol_kind == SYMBOL_KIND_CONST -> RECEIVER_PROBE_CONST_RECORD,
+        symbol_kind == SYMBOL_KIND_TRAIT -> RECEIVER_PROBE_BOUNDARY_TRAIT,
+        symbol_kind == SYMBOL_KIND_CONFORMANCE -> RECEIVER_PROBE_CONFORMANCE,
+        _ -> RECEIVER_PROBE_NONE
+    }
+}

@@ -511,18 +511,17 @@ fn established_case_handles_exact_single_successor_without_copy_classes() {
     );
 }
 
-#[test]
-fn zeroed_array_cases_survive_partial_write_join_and_call_return() {
+fn array_case_types() -> [StructuralTypeDeclaration; 2] {
     use terminal_psi::{ArrayExtent, StructuralMultiplicity};
 
-    let sum_ty = StructuralTypeId::new(1).unwrap();
-    let array_ty = StructuralTypeId::new(2).unwrap();
-    let types = vec![
+    let sum_type = StructuralTypeId::new(1).unwrap();
+    let array_type = StructuralTypeId::new(2).unwrap();
+    [
         StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             requires: Vec::new(),
             quotient_carrier: None,
-            id: sum_ty,
+            id: sum_type,
             identity: TerminalIdentityIndex(1),
             owns_linear_claim: false,
             no_code_affine_cleanup: true,
@@ -546,7 +545,7 @@ fn zeroed_array_cases_survive_partial_write_join_and_call_return() {
             declaration_identity: Default::default(),
             requires: Vec::new(),
             quotient_carrier: None,
-            id: array_ty,
+            id: array_type,
             identity: TerminalIdentityIndex(2),
             owns_linear_claim: false,
             no_code_affine_cleanup: true,
@@ -556,11 +555,98 @@ fn zeroed_array_cases_survive_partial_write_join_and_call_return() {
             nominal_cleanup: None,
             scalar_restriction: None,
             shape: StructuralTypeShape::FixedArray {
-                element: sum_ty,
+                element: sum_type,
                 length: ArrayExtent::Literal(64),
             },
         },
-    ];
+    ]
+}
+
+#[test]
+fn missing_result_roots_cannot_support_case_evidence() {
+    let types = array_case_types();
+    let selected = StructuralCaseId::new(1).unwrap();
+    let sibling = StructuralCaseId::new(2).unwrap();
+    let stale = ResultCases {
+        root_type: None,
+        facts: vec![(Vec::new(), CaseSet::singleton(selected))],
+        zeroed: vec![(Vec::new(), ZeroedSubtree::fresh(types[0].id))],
+    };
+    let payload = [DescriptorPathSegment::Case(sibling)];
+    assert!(!stale.excludes_payload(types.iter(), types[0].id, &payload));
+    let mut joined = stale.clone();
+    joined.join(types.iter(), &stale);
+    assert!(joined.facts.is_empty() && joined.zeroed.is_empty());
+
+    let mut untyped = machine(1, 1, &[vec![]]);
+    untyped.place_types.clear();
+    let replay = Replay::new(&types, std::slice::from_ref(&untyped));
+    let storage = Storage::new(&replay, &untyped);
+    let mut state = State::default();
+    assert!(
+        stale
+            .install(&replay, &untyped, &mut state, &place(1), &storage)
+            .is_none()
+    );
+    assert!(
+        joined
+            .install(&replay, &untyped, &mut state, &place(1), &storage)
+            .is_some()
+    );
+}
+
+#[test]
+fn result_case_join_combines_only_paths_supported_by_both_inputs() {
+    let types = array_case_types();
+    let root_type = types[1].id;
+    let case = |number| CaseSet::singleton(StructuralCaseId::new(number).unwrap());
+    let path = |index| vec![DescriptorPathSegment::FixedIndex(index)];
+    let result = |indices: &[u64], active| ResultCases {
+        root_type: Some(root_type),
+        facts: indices
+            .iter()
+            .map(|&index| (path(index), case(active)))
+            .collect(),
+        zeroed: Vec::new(),
+    };
+    let left = result(&[1, 3, 5, 7], 2);
+    let right = result(&[2, 3, 6, 7, 9], 3);
+    for (mut joined, other) in [(left.clone(), &right), (right.clone(), &left)] {
+        joined.join(types.iter(), other);
+        let combined = case(2).union(&case(3));
+        assert_eq!(
+            joined.facts,
+            [(path(3), combined.clone()), (path(7), combined)]
+        );
+        let different_root = ResultCases {
+            root_type: Some(types[0].id),
+            ..left.clone()
+        };
+        joined.join(types.iter(), &different_root);
+        assert!(joined.root_type.is_none() && joined.facts.is_empty());
+    }
+
+    // A zeroed array supplies case 1 for unwritten elements. Its explicit
+    // overwrite at index 3 takes precedence over that default.
+    let mut partial = result(&[3], 2);
+    let zeroed = ZeroedSubtree::fresh(root_type)
+        .exclude_write(&path(3))
+        .unwrap();
+    partial.zeroed.push((Vec::new(), zeroed));
+    for (mut joined, other) in [(partial.clone(), &right), (right.clone(), &partial)] {
+        joined.join(types.iter(), other);
+        for index in [2, 3, 6, 7, 9] {
+            let expected = case(if index == 3 { 2 } else { 1 }).union(&case(3));
+            assert_eq!(joined.get_fact(&path(index)), Some(&expected));
+        }
+        assert!(joined.lookup_case(types.iter(), &path(4)).is_none());
+    }
+}
+
+#[test]
+fn zeroed_array_cases_survive_partial_write_join_and_call_return() {
+    let types = array_case_types();
+    let array_type = types[1].id;
     let elem = |root: u64, index: u64| DescriptorLocation {
         root: PlaceId::new(root).unwrap(),
         path: vec![DescriptorPathSegment::FixedIndex(index)],
@@ -578,13 +664,13 @@ fn zeroed_array_cases_survive_partial_write_join_and_call_return() {
     let mut callee = machine(2, 2, &[vec![1, 2], vec![3], vec![3], vec![]]);
     callee
         .place_types
-        .insert(PlaceId::new(2).unwrap(), array_ty);
+        .insert(PlaceId::new(2).unwrap(), array_type);
     callee
         .payload_producers
         .insert(position(0), PlaceId::new(2).unwrap());
     callee
         .zeroed_case_roots
-        .insert(position(0), (PlaceId::new(2).unwrap(), array_ty));
+        .insert(position(0), (PlaceId::new(2).unwrap(), array_type));
     callee
         .flow
         .get_mut(&position(0))
@@ -607,7 +693,7 @@ fn zeroed_array_cases_survive_partial_write_join_and_call_return() {
     let mut caller = machine(1, 1, &[vec![1], vec![]]);
     caller
         .place_types
-        .insert(PlaceId::new(1).unwrap(), array_ty);
+        .insert(PlaceId::new(1).unwrap(), array_type);
     caller
         .payload_producers
         .insert(position(0), PlaceId::new(1).unwrap());

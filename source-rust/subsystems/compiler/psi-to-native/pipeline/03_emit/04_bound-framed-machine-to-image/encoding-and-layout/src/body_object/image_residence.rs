@@ -31,14 +31,21 @@ pub fn records(
     destination: ObjectSymbolHandle,
     functions: &[impl AsRef<ObjectFunctionLocation>],
 ) -> Result<Vec<RelocationRecord>, Error> {
-    let mut records = Vec::new();
+    let matching_count = addresses
+        .iter()
+        .filter(|address| observes_residence(address))
+        .count();
+    if matching_count == 0 {
+        return Ok(Vec::new());
+    }
+    if !destination.is_valid() {
+        return Err(Error::Mismatch("image residence has no object referent"));
+    }
+    let mut records = Vec::with_capacity(matching_count);
     for address in addresses
         .iter()
         .filter(|address| observes_residence(address))
     {
-        if !destination.is_valid() {
-            return Err(Error::Mismatch("image residence has no object referent"));
-        }
         let owner = find_object_function(functions, address.machine).ok_or(Error::Mismatch(
             "image residence observation owner is absent",
         ))?;

@@ -203,7 +203,7 @@ pub(crate) fn tail_call_key(
 ) -> Option<RegisterConstraintKey> {
     let order = register_argument_order(call);
     let use_vector128_bank = call_uses_vector128_arg_bank(call);
-    let mut views = Vec::new();
+    let mut views = Vec::with_capacity(register_argument_count(call));
     for index in &order {
         let placement = call.arguments[*index].placement();
         if matches!(&call.arguments[*index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
@@ -284,7 +284,11 @@ fn invocation_key(
 ) -> Option<RegisterConstraintKey> {
     let order = register_argument_order(call);
     let use_vector128_bank = call_uses_vector128_arg_bank(call);
-    let mut views = Vec::new();
+    let result_views = call
+        .result_placement
+        .as_ref()
+        .map_or(0, |placement| placement.locations.len().max(1));
+    let mut views = Vec::with_capacity(register_argument_count(call) + result_views);
     for index in &order {
         let placement = call.arguments[*index].placement();
         if matches!(&call.arguments[*index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
@@ -336,15 +340,16 @@ fn invocation_key(
             .as_ref()
             .is_some_and(empty_aggregate_placement)
         && call.result_placement == call.call_plan.result;
-    let candidate_keys = if structural_result && !empty_result {
-        keys.call_aggregate.iter().collect::<Vec<_>>()
-    } else if call.result_placement.is_some() && !empty_result {
-        keys.call_scalar.iter().collect::<Vec<_>>()
-    } else {
-        keys.call_unit.iter().chain(&keys.call_unit_mixed).collect()
-    };
+    let (primary_keys, secondary_keys): (&[RegisterConstraintKey], &[RegisterConstraintKey]) =
+        if structural_result && !empty_result {
+            (keys.call_aggregate.as_slice(), &[])
+        } else if call.result_placement.is_some() && !empty_result {
+            (keys.call_scalar.as_slice(), &[])
+        } else {
+            (keys.call_unit.as_slice(), keys.call_unit_mixed.as_slice())
+        };
     let mut matches =
-        candidate_keys.into_iter().filter(|key| {
+        primary_keys.iter().chain(secondary_keys).filter(|key| {
             environment.constraint(**key).is_some_and(|row| {
                 row.operands.len() == views.len()
                     && row.operands.iter().zip(&views).enumerate().all(
@@ -578,6 +583,12 @@ pub(crate) fn validate(
         return Err(invalid());
     }
     let order = register_argument_order(call);
+    let mut operand_starts = vec![None; count];
+    let mut running_operand = 0usize;
+    for &argument_index in &order {
+        operand_starts[argument_index] = Some(running_operand);
+        running_operand += placement_register_count(call.arguments[argument_index].placement());
+    }
     let use_vector128_bank = call_uses_vector128_arg_bank(call);
     for (index, placement) in call.call_plan.parameters.iter().chain(result).enumerate() {
         if index == count && placement.locations.is_empty() {
@@ -586,11 +597,7 @@ pub(crate) fn validate(
         if matches!(call.arguments.get(index), Some(LegalizedScalarArgument::Structural { semantic, .. }) if semantic.access == StructuralAccess::Owned)
             || (index < count && placement.shape.byte_size > 8)
         {
-            let start = order
-                .iter()
-                .take_while(|argument| **argument != index)
-                .map(|argument| placement_register_count(call.arguments[*argument].placement()))
-                .sum::<usize>();
+            let start = operand_starts[index].unwrap_or(0);
             if call.arguments[index].placement() != placement {
                 return Err(invalid());
             }
@@ -648,14 +655,7 @@ pub(crate) fn validate(
         let operand_index = if index == count {
             register_count
         } else {
-            if !order.contains(&index) {
-                return Err(invalid());
-            }
-            order
-                .iter()
-                .take_while(|argument| **argument != index)
-                .map(|argument| placement_register_count(call.arguments[*argument].placement()))
-                .sum()
+            operand_starts[index].ok_or_else(invalid)?
         };
         let operand = row.operands.get(operand_index).ok_or_else(invalid)?;
         let register = match placement.locations.as_slice() {

@@ -1,3 +1,5 @@
+use boolean_branch_fusion.omg as bbf;
+use forward_fixed_views.omg as ffv;
 use jump_contraction.omg as jc;
 
 public trait JumpContractionTests {
@@ -275,4 +277,337 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
     require_true(ror32.is_32bit);
     require_true(ror32.rotate_right_shift == 19u8);
     require_true(ror32.target_instruction_index == 4u64);
+
+    // 4. Per-block peephole pre-scan gates mirror jump_contraction.rs.
+    require_true(|jc|::block_has_multiply_before_add(@madd_insts[..]));
+    require_true(!|jc|::block_has_multiply_before_add(@rot_insts[..]));
+    require_true(|jc|::block_has_rotate_candidate(@rot_insts[..]));
+    require_true(!|jc|::block_has_rotate_candidate(@madd_insts[..]));
+}
+
+public machine test_forward_fixed_views_and_settlement_prefix_map()
+    satisfies JumpContractionTests::run
+    crashes? Trap
+{
+    // Entry block sequence:
+    //   v0: entry_fixed_view=1 (mask 0x1, used only in block 0, 1 use at inst 0)
+    //   v1: saved copy of v0 (def at inst 0, used at inst 2 -> will drop to 0 uses!)
+    //   v2: arg copy of v1 (def at inst 2, single fixed use at inst 3 view=1)
+    //   inst 0: CopyI64 v0 -> v1
+    //   inst 1: pure non-clobbering op (no overlap with mask 0x1)
+    //   inst 2: CopyI64 v1 -> v2 (forwarded to read v0 directly!)
+    //   inst 3: Call consuming v2 in fixed view 1 (mask 0x1)
+    let empty_vreg: |ffv|::ForwardVregInfo = |ffv|::ForwardVregInfo {
+        has_entry_fixed_view: false,
+        entry_fixed_view: 0u32,
+        entry_fixed_mask: 0u64,
+        class_and_type_tag: 1u32,
+        total_defs: 0u32,
+        total_uses: 0u32,
+        used_in_multiple_blocks: false,
+        has_use_block: false,
+        use_block_index: 0u32,
+        used_in_terminator: false,
+        has_max_non_term_use: false,
+        max_non_term_use_index: 0u32,
+        has_single_fixed_use: false,
+        single_fixed_use_block: 0u32,
+        single_fixed_use_inst: 0u32,
+        single_fixed_use_view: 0u32,
+        use_ambiguous: false,
+        all_fixed_views_mask: 0u64
+    };
+    mutable vregs: [|ffv|::ForwardVregInfo; 4] = [empty_vreg, empty_vreg, empty_vreg, empty_vreg];
+    vregs[0u64] = |ffv|::ForwardVregInfo {
+        has_entry_fixed_view: true,
+        entry_fixed_view: 1u32,
+        entry_fixed_mask: 1u64,
+        class_and_type_tag: 1u32,
+        total_defs: 0u32,
+        total_uses: 1u32,
+        used_in_multiple_blocks: false,
+        has_use_block: true,
+        use_block_index: 0u32,
+        used_in_terminator: false,
+        has_max_non_term_use: true,
+        max_non_term_use_index: 0u32,
+        has_single_fixed_use: false,
+        single_fixed_use_block: 0u32,
+        single_fixed_use_inst: 0u32,
+        single_fixed_use_view: 0u32,
+        use_ambiguous: true,
+        all_fixed_views_mask: 1u64
+    };
+    vregs[1u64] = |ffv|::ForwardVregInfo {
+        has_entry_fixed_view: false,
+        entry_fixed_view: 0u32,
+        entry_fixed_mask: 0u64,
+        class_and_type_tag: 1u32,
+        total_defs: 1u32,
+        total_uses: 1u32,
+        used_in_multiple_blocks: false,
+        has_use_block: true,
+        use_block_index: 0u32,
+        used_in_terminator: false,
+        has_max_non_term_use: true,
+        max_non_term_use_index: 2u32,
+        has_single_fixed_use: false,
+        single_fixed_use_block: 0u32,
+        single_fixed_use_inst: 0u32,
+        single_fixed_use_view: 0u32,
+        use_ambiguous: true,
+        all_fixed_views_mask: 0u64
+    };
+    vregs[2u64] = |ffv|::ForwardVregInfo {
+        has_entry_fixed_view: false,
+        entry_fixed_view: 0u32,
+        entry_fixed_mask: 0u64,
+        class_and_type_tag: 1u32,
+        total_defs: 1u32,
+        total_uses: 1u32,
+        used_in_multiple_blocks: false,
+        has_use_block: true,
+        use_block_index: 0u32,
+        used_in_terminator: false,
+        has_max_non_term_use: true,
+        max_non_term_use_index: 3u32,
+        has_single_fixed_use: true,
+        single_fixed_use_block: 0u32,
+        single_fixed_use_inst: 3u32,
+        single_fixed_use_view: 1u32,
+        use_ambiguous: false,
+        all_fixed_views_mask: 1u64
+    };
+
+    let insts: [|ffv|::ForwardInstRow; 4] = [
+        |ffv|::ForwardInstRow {
+            is_call: false,
+            is_normalized_foreign_call: false,
+            is_pure_copy: true,
+            copy_source_register: 0u32,
+            copy_dest_register: 1u32,
+            clobber_and_implicit_def_mask: 0u64,
+            operand_fixed_view_mask: 0u64,
+            has_def_reg: true,
+            def_register: 1u32,
+            def_has_fixed_view: false,
+            def_fixed_view: 0u32,
+            def_fixed_view_mask: 0u64,
+            def_is_eligible_source: false
+        },
+        |ffv|::ForwardInstRow {
+            is_call: false,
+            is_normalized_foreign_call: false,
+            is_pure_copy: false,
+            copy_source_register: 0u32,
+            copy_dest_register: 0u32,
+            clobber_and_implicit_def_mask: 2u64,
+            operand_fixed_view_mask: 0u64,
+            has_def_reg: true,
+            def_register: 3u32,
+            def_has_fixed_view: false,
+            def_fixed_view: 0u32,
+            def_fixed_view_mask: 0u64,
+            def_is_eligible_source: false
+        },
+        |ffv|::ForwardInstRow {
+            is_call: false,
+            is_normalized_foreign_call: false,
+            is_pure_copy: true,
+            copy_source_register: 1u32,
+            copy_dest_register: 2u32,
+            clobber_and_implicit_def_mask: 0u64,
+            operand_fixed_view_mask: 0u64,
+            has_def_reg: true,
+            def_register: 2u32,
+            def_has_fixed_view: false,
+            def_fixed_view: 0u32,
+            def_fixed_view_mask: 0u64,
+            def_is_eligible_source: false
+        },
+        |ffv|::ForwardInstRow {
+            is_call: true,
+            is_normalized_foreign_call: false,
+            is_pure_copy: false,
+            copy_source_register: 0u32,
+            copy_dest_register: 0u32,
+            clobber_and_implicit_def_mask: 1u64,
+            operand_fixed_view_mask: 1u64,
+            has_def_reg: false,
+            def_register: 0u32,
+            def_has_fixed_view: false,
+            def_fixed_view: 0u32,
+            def_fixed_view_mask: 0u64,
+            def_is_eligible_source: false
+        }
+    ];
+    mutable rewrites: [|ffv|::ForwardRewrite; 4];
+    let rewrite_count: u64 = |ffv|::forward_fixed_views_in_block(0u32, true, true, @insts[..], @mutable vregs[..], @mutable rewrites[..]);
+    require_true(rewrite_count == 1u64);
+    require_true(rewrites[0u64].inst_index == 2u32 && rewrites[0u64].old_source_register == 1u32 && rewrites[0u64].new_source_register == 0u32);
+    require_true(rewrites[0u64].copy_inst_index == 0u32);
+    require_true(vregs[1u64].total_uses == 0u32 && vregs[0u64].total_uses == 2u32);
+
+    // If inst 1 clobbers view 1 (mask 0x1), forwarding is blocked.
+    mutable blocked_insts: [|ffv|::ForwardInstRow; 4] = insts;
+    blocked_insts[1u64].clobber_and_implicit_def_mask = 1u64;
+    vregs[0u64].total_uses = 1u32;
+    vregs[0u64].max_non_term_use_index = 0u32;
+    vregs[1u64].total_uses = 1u32;
+    let blocked_count: u64 = |ffv|::forward_fixed_views_in_block(0u32, true, true, @blocked_insts[..], @mutable vregs[..], @mutable rewrites[..]);
+    require_true(blocked_count == 0u64);
+
+    // Settlement prefix-sum map after removing instruction 0 and instruction 2.
+    let removed: [bool; 4] = [true, false, true, false];
+    mutable prefix: [u32; 5];
+    let kept_total: u32 = |ffv|::compute_settlement_prefix_map(@removed[..], @mutable prefix[..]);
+    require_true(kept_total == 2u32);
+    require_true(prefix[0u64] == 0u32 && prefix[1u64] == 0u32 && prefix[2u64] == 1u32 && prefix[3u64] == 1u32 && prefix[4u64] == 2u32);
+}
+
+public machine test_boolean_join_threading_and_materialized_branch_fusion()
+    satisfies JumpContractionTests::run
+    crashes? Trap
+{
+    // 1. Boolean join block matching: BlockParam v0 -> CopyI64 v1 -> CompareI64Zero v1.
+    let join_uses: [u32; 3] = [1u32, 1u32, 0u32];
+    let join_insts: [|bbf|::BooleanChainInst; 2] = [
+        |bbf|::BooleanChainInst {
+            instruction_id: 10u32,
+            kind: |bbf|::INST_COPY_I64,
+            source_register: 0u32,
+            dest_register: 1u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        },
+        |bbf|::BooleanChainInst {
+            instruction_id: 11u32,
+            kind: |bbf|::INST_COMPARE_I64_ZERO,
+            source_register: 1u32,
+            dest_register: 0u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        }
+    ];
+    let join_res: |bbf|::JoinMatchResult = |bbf|::match_boolean_join_block(false, true, 1u32, 2u32, false, true, 0u32, @join_uses[..], @join_insts[..]);
+    require_true(join_res.matched && join_res.parameter_register == 0u32);
+
+    // 2. Constant predecessor matching: MaterializeI64(1) -> v0 -> CopyI64 -> v1.
+    let pred_uses: [u32; 3] = [1u32, 1u32, 0u32];
+    let pred_origins: [u32; 3] = [20u32, 21u32, 0u32];
+    let pred_insts: [|bbf|::BooleanChainInst; 2] = [
+        |bbf|::BooleanChainInst {
+            instruction_id: 20u32,
+            kind: |bbf|::INST_MATERIALIZE_I64,
+            source_register: 0u32,
+            dest_register: 0u32,
+            immediate_u64: 1u64,
+            is_nonzero_immediate: true,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        },
+        |bbf|::BooleanChainInst {
+            instruction_id: 21u32,
+            kind: |bbf|::INST_COPY_I64,
+            source_register: 0u32,
+            dest_register: 1u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        }
+    ];
+    let pred_res: |bbf|::ConstantPredMatchResult = |bbf|::match_constant_join_predecessor(1u32, false, 0u64, @pred_uses[..], @pred_origins[..], @pred_insts[..]);
+    require_true(pred_res.matched && pred_res.materialize_index == 0u64 && pred_res.is_true);
+
+    // 3. Materialized boolean branch fusion:
+    //    CompareI64Immediate(41) -> MaterializeBooleanU64LessOrEqual(v0) -> CopyI64(v1) -> CompareI64Zero(v1)
+    //    with fallthrough_is_true=true => BumpImmediate(42) + inverted U64GreaterOrEqual!
+    let fuse_uses: [u32; 3] = [1u32, 1u32, 0u32];
+    let fuse_origins: [u32; 3] = [31u32, 32u32, 0u32];
+    let fuse_insts: [|bbf|::BooleanChainInst; 4] = [
+        |bbf|::BooleanChainInst {
+            instruction_id: 30u32,
+            kind: |bbf|::INST_COMPARE_I64_IMM_UNSIGNED,
+            source_register: 0u32,
+            dest_register: 0u32,
+            immediate_u64: 41u64,
+            is_nonzero_immediate: true,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        },
+        |bbf|::BooleanChainInst {
+            instruction_id: 31u32,
+            kind: |bbf|::INST_MAT_BOOL_U64_LE,
+            source_register: 0u32,
+            dest_register: 0u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        },
+        |bbf|::BooleanChainInst {
+            instruction_id: 32u32,
+            kind: |bbf|::INST_COPY_I64,
+            source_register: 0u32,
+            dest_register: 1u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        },
+        |bbf|::BooleanChainInst {
+            instruction_id: 33u32,
+            kind: |bbf|::INST_COMPARE_I64_ZERO,
+            source_register: 1u32,
+            dest_register: 0u32,
+            immediate_u64: 0u64,
+            is_nonzero_immediate: false,
+            plain_operands: true,
+            has_obligations: false,
+            has_memory_access: false
+        }
+    ];
+    let plan: |bbf|::BooleanBranchFusionPlan = |bbf|::plan_materialized_boolean_branch_fusion(
+        true,
+        true,
+        false,
+        0u64,
+        @fuse_uses[..],
+        @fuse_origins[..],
+        @fuse_insts[..]
+    );
+    require_true(plan.matched);
+    require_true(plan.rewrite_kind == |bbf|::REWRITE_BUMP_IMM_AND_BRANCH);
+    require_true(plan.bumped_immediate == 42u64);
+    require_true(plan.fused_branch_kind == |bbf|::BRANCH_U64_GE);
+    require_true(plan.remove_from_index == 1u64 && plan.dead_copy_count == 1u64 && plan.materialize_is_dead);
+
+    // SwapCompareAndBranch for signed <= on CompareI64 (fallthrough_is_true=false => I64GreaterOrEqual).
+    mutable swap_insts: [|bbf|::BooleanChainInst; 4] = fuse_insts;
+    swap_insts[0u64].kind = |bbf|::INST_COMPARE_I64;
+    swap_insts[1u64].kind = |bbf|::INST_MAT_BOOL_I64_LE;
+    let swap_plan: |bbf|::BooleanBranchFusionPlan = |bbf|::plan_materialized_boolean_branch_fusion(
+        true,
+        false,
+        false,
+        0u64,
+        @fuse_uses[..],
+        @fuse_origins[..],
+        @swap_insts[..]
+    );
+    require_true(swap_plan.matched);
+    require_true(swap_plan.rewrite_kind == |bbf|::REWRITE_SWAP_COMPARE_AND_BRANCH);
+    require_true(swap_plan.fused_branch_kind == |bbf|::BRANCH_I64_GE);
 }

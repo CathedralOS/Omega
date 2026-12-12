@@ -161,3 +161,41 @@ public machine test_pending_callable_handles_assembly_and_openings(
     |ts|::ts_reset(@mutable bufs.subjects);
     require_true(ok);
 }
+
+public machine test_program_symbol_assignment_borrowed_schedule(
+    bufs: @mutable Stage02NamesBufs
+)
+    satisfies Stage02NamesTests::run
+    crashes? Trap
+{
+    let no_openings: |ste|::AssignmentPhaseSchedule = |ste|::plan_program_symbol_assignment(4u64, 4u64);
+    let with_openings: |ste|::AssignmentPhaseSchedule = |ste|::plan_program_symbol_assignment(7u64, 4u64);
+
+    let ok: bool = !no_openings.needs_package_openings && no_openings.borrowed_batches == 3u8 && no_openings.symbol_table_clones == 0u8 && with_openings.needs_package_openings
+        && with_openings.borrowed_batches == 3u8 && with_openings.symbol_table_clones == 0u8;
+
+    |dp|::dp_reset(@mutable bufs.projections);
+    require_true(ok);
+}
+
+public machine test_assignment_phase_symbol_custody(
+    bufs: @mutable Stage02NamesBufs
+)
+    satisfies Stage02NamesTests::run
+    crashes? Trap
+{
+    let c0: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_TOP_LEVEL);
+    let c1: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_PACKAGE_OPENINGS);
+    let c2: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_CALLABLE_SCOPES);
+    let c3: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_GENERIC_ORIGINS_AND_TYPES);
+    let c4: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_DECLARATION_SCOPES);
+    let c5: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_CALLABLE_OPENINGS);
+    let c6: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_CLAUSES_AND_SIGNATURES);
+
+    let ok: bool = c0 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES && c1 == |ste|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS && c2 == |ste|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS
+        && c3 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES && c4 == |ste|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM && c5 == |ste|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM
+        && c6 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES;
+
+    |ts|::ts_reset(@mutable bufs.subjects);
+    require_true(ok);
+}

@@ -393,3 +393,174 @@ public machine compute_init_byte_run_count(
         }
     }
 }
+
+// Mirrors `record.rs::establish` wrapper-record fragment forwarding guards.
+public machine can_forward_wrapper_record_fragments(
+    is_fragment_eligible: bool,
+    result_is_vector128: bool,
+    has_source_fragments: bool,
+    any_source_fragment_non_gpr: bool
+) -> bool {
+    is_fragment_eligible && !result_is_vector128 && has_source_fragments && !any_source_fragment_non_gpr
+}
+
+// Mirrors `record.rs::zero_uncovered_storage` single-range zero-allocation fast path.
+public machine is_single_range_fully_covering(
+    covered_ranges: @[ByteRange],
+    shape_byte_size: u64
+) -> bool {
+    match shape_byte_size == 0u64 {
+        true -> true,
+        false ->
+            match covered_ranges.length == 1u64 {
+                true -> covered_ranges[0u64].start == 0u64 && covered_ranges[0u64].end >= shape_byte_size,
+                false -> false
+            }
+    }
+}
+
+public data StackLocationSpec [copy] {
+    is_stack: bool;
+    stack_byte_offset: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data OutgoingStackSpan [copy] {
+    valid: bool;
+    has_stack_locations: bool;
+    stack_base: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+machine scan_outgoing_stack_loop(
+    locations: @[StackLocationSpec],
+    location_index: u64,
+    found_any: bool,
+    min_base: u64,
+    max_end: u64,
+    max_alignment: u64
+) -> OutgoingStackSpan
+    requires location_index <= locations.length
+    terminates by locations.length - location_index
+{
+    match location_index == locations.length {
+        true ->
+            OutgoingStackSpan {
+                valid: true,
+                has_stack_locations: found_any,
+                stack_base: min_base,
+                byte_size: match found_any && max_end >= min_base {
+                    true -> max_end - min_base,
+                    false -> 0u64
+                },
+                alignment: max_alignment
+            },
+        false -> {
+            let entry: StackLocationSpec = locations[location_index];
+            match entry.is_stack {
+                false -> scan_outgoing_stack_loop(locations, location_index + 1u64, found_any, min_base, max_end, max_alignment),
+                true ->
+                    match entry.stack_byte_offset > 4294967295u64 || entry.byte_size > 4294967295u64 - entry.stack_byte_offset {
+                        true -> OutgoingStackSpan {
+                                valid: false,
+                                has_stack_locations: false,
+                                stack_base: 0u64,
+                                byte_size: 0u64,
+                                alignment: 0u64
+                            },
+                        false -> {
+                            let entry_end: u64 = entry.stack_byte_offset + entry.byte_size;
+                            let next_base: u64 = match !found_any || entry.stack_byte_offset < min_base {
+                                true -> entry.stack_byte_offset,
+                                false -> min_base
+                            };
+                            let next_end: u64 = match !found_any || entry_end > max_end {
+                                true -> entry_end,
+                                false -> max_end
+                            };
+                            let next_alignment: u64 = match !found_any || entry.alignment > max_alignment {
+                                true -> entry.alignment,
+                                false -> max_alignment
+                            };
+                            scan_outgoing_stack_loop(locations, location_index + 1u64, true, next_base, next_end, next_alignment)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors single-pass outgoing stack span & Microsoft x64 indirect alignment in `aggregate_argument.rs::transport`.
+public machine compute_outgoing_stack_span(
+    locations: @[StackLocationSpec],
+    is_indirect: bool,
+    indirect_offset: u64,
+    shape_byte_size: u64,
+    shape_alignment: u64,
+    is_microsoft_x64: bool
+) -> OutgoingStackSpan {
+    let scanned: OutgoingStackSpan = scan_outgoing_stack_loop(locations, 0u64, false, 0u64, 0u64, 0u64);
+    match scanned.valid {
+        false -> scanned,
+        true -> {
+            let base_alignment: u64 = match scanned.has_stack_locations {
+                true -> scanned.alignment,
+                false -> shape_alignment
+            };
+            let final_alignment: u64 = match is_indirect && is_microsoft_x64 && base_alignment < 16u64 {
+                true -> 16u64,
+                false -> base_alignment
+            };
+            match is_indirect {
+                true ->
+                    OutgoingStackSpan {
+                        valid: true,
+                        has_stack_locations: true,
+                        stack_base: indirect_offset,
+                        byte_size: shape_byte_size,
+                        alignment: final_alignment
+                    },
+                false ->
+                    OutgoingStackSpan {
+                        valid: true,
+                        has_stack_locations: scanned.has_stack_locations,
+                        stack_base: scanned.stack_base,
+                        byte_size: scanned.byte_size,
+                        alignment: final_alignment
+                    }
+            }
+        }
+    }
+}
+
+public data StackChunkCopyKind [copy] {
+    case BulkCopyBytes;
+    case Vector256Chunks;
+    case Vector128Chunks;
+    case ScalarWordChunks;
+}
+
+// Mirrors `aggregate_argument.rs::transport::push_stack_chunks` copy tier selection.
+public machine select_outgoing_stack_chunk_kind(
+    byte_size: u64,
+    inline_max_bytes: u64,
+    vector128_min_bytes: u64,
+    has_copy_bytes_key: bool,
+    has_vector256_keys: bool,
+    has_vector128_keys: bool
+) -> StackChunkCopyKind {
+    match byte_size > inline_max_bytes && has_copy_bytes_key {
+        true -> StackChunkCopyKind::BulkCopyBytes,
+        false ->
+            match byte_size >= vector128_min_bytes && byte_size >= 32u64 && has_vector256_keys {
+                true -> StackChunkCopyKind::Vector256Chunks,
+                false ->
+                    match byte_size >= vector128_min_bytes && byte_size >= 16u64 && has_vector128_keys {
+                        true -> StackChunkCopyKind::Vector128Chunks,
+                        false -> StackChunkCopyKind::ScalarWordChunks
+                    }
+            }
+    }
+}

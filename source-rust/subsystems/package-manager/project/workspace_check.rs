@@ -115,8 +115,9 @@ pub fn open_check_subjects<'a>(
                 {
                     members.push((relative.to_owned(), acquired));
                 } else {
-                    match members.binary_search_by(|(existing, _)| existing.as_path().cmp(relative))
-                    {
+                    match super::search_sorted_by(&members, |(existing, _)| {
+                        existing.as_path().cmp(relative)
+                    }) {
                         Ok(_) => return Err(describe("duplicate member path".into())),
                         Err(insert_index) => {
                             members.insert(insert_index, (relative.to_owned(), acquired));
@@ -156,8 +157,9 @@ pub fn open_check_subjects<'a>(
                         names.push((name, member.clone()));
                         Ok(product)
                     } else {
-                        match names.binary_search_by(|(existing_name, _)| existing_name.cmp(&name))
-                        {
+                        match super::search_sorted_by(&names, |(existing_name, _)| {
+                            existing_name.cmp(&name)
+                        }) {
                             Ok(existing_index) => {
                                 let (existing_name, previous) = &names[existing_index];
                                 Err(vec![

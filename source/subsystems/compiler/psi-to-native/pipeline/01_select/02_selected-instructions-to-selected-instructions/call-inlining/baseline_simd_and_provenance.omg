@@ -1,0 +1,1219 @@
+/*
+1:1 structurally total Omega port of:
+- `source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/baseline_simd.rs`
+- `source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/provenance.rs`
+
+Covers:
+- `MachineIndex` (`build_machine_index`, `lookup_machine_function`): guarded
+  sort and `partition_point` binary search returning the first match
+- `compute_bottom_up_order`: flat CSR call-graph construction, direct internal
+  call counting, and zero-allocation iterative Tarjan SCC bottom-up ordering
+  (callees before callers) with self-loop and multi-node cycle detection
+- `is_baseline_simd_candidate` and `should_run_baseline_simd_normalization`:
+  leaf SIMD wrapper/vector-carrier eligibility, cheap-first tiny-helper check,
+  and baseline normalization activation gate
+- `split_call_site_provenance`: TailCall vs non-tail provenance partitioning,
+  return-edge work separation, and claimed-site work settlement validation
+
+All loops are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_FUNCTIONS: u64 = 16;
+public const MAX_CALLS_PER_FUNCTION: u64 = 8;
+public const MAX_GRAPH_EDGES: u64 = 128;
+public const MAX_SLOTS: u64 = 8;
+public const MAX_EDGES: u64 = 8;
+public const MAX_WORK: u64 = 8;
+const MAX_TARJAN_STEPS: u64 = 256;
+const UNVISITED_INDEX: u64 = 18446744073709551615;
+
+public const BASELINE_SIMD_LEAF_INSTRUCTIONS: u64 = 128;
+public const BASELINE_SIMD_LEAF_BLOCKS: u64 = 8;
+public const TINY_SIMD_HELPER_INSTRUCTIONS: u64 = 24;
+public const TINY_SIMD_HELPER_BLOCKS: u64 = 2;
+
+public const WORK_SITE_OPERATION: u64 = 1;
+public const WORK_SITE_EDGE: u64 = 2;
+
+public data MachineIndexEntry [copy] {
+    machine_id: u64;
+    function_index: u64;
+}
+
+public data MachineIndex [copy] {
+    entry_count: u64;
+    entries: [MachineIndexEntry; 16];
+}
+
+public data FunctionCallGraphRow [copy] {
+    machine_id: u64;
+    body_call_count: u64;
+    body_call_targets: [u64; 8];
+    has_tail_call_target: bool;
+    tail_call_target: u64;
+}
+
+public data BottomUpOrderResult [copy] {
+    function_count: u64;
+    order: [u64; 16];
+    in_cycle: [bool; 16];
+    call_counts: [u64; 16];
+}
+
+public data BaselineSimdFunctionProfile [copy] {
+    call_count: u64;
+    normalized_foreign_call_count: u64;
+    boundary_settlement_count: u64;
+    total_instructions: u64;
+    block_count: u64;
+    has_packed_op: bool;
+    has_register_access: bool;
+    local_slot_count: u64;
+    local_slot_byte_sizes: [u64; 8];
+    structural_param_count: u64;
+    structural_param_byte_sizes: [u64; 8];
+}
+
+public data WorkSettlementRow [copy] {
+    site_kind: u64;
+    site_id: u64;
+    work_units: u64;
+}
+
+public data CallSiteProvenanceInput [copy] {
+    call_operation_id: u64;
+    has_tail_return_edge: bool;
+    tail_return_edge_id: u64;
+    edge_count: u64;
+    edges: [u64; 8];
+    obligation_count: u64;
+    work_count: u64;
+    work: [WorkSettlementRow; 8];
+}
+
+public data SplitCallProvenanceResult [copy] {
+    valid: bool;
+    has_entry: bool;
+    entry_operation_id: u64;
+    entry_edge_count: u64;
+    entry_edges: [u64; 8];
+    entry_obligation_count: u64;
+    entry_work_count: u64;
+    entry_work: [WorkSettlementRow; 8];
+    tail_exit_work_count: u64;
+    tail_exit_work: [WorkSettlementRow; 8];
+}
+
+// =========================================================================
+// MachineIndex: guarded sort and partition_point binary search
+// =========================================================================
+
+machine machine_entry_less(
+    left_entry: MachineIndexEntry,
+    right_entry: MachineIndexEntry
+) -> bool {
+    left_entry.machine_id < right_entry.machine_id || (left_entry.machine_id == right_entry.machine_id && left_entry.function_index < right_entry.function_index)
+}
+
+machine machine_entries_sorted_loop(
+    entries: @[MachineIndexEntry; 16],
+    check_index: u64,
+    entry_count: u64
+) -> bool
+    requires check_index <= entry_count && entry_count <= MAX_FUNCTIONS
+    terminates by entry_count - check_index
+{
+    transition check_index < entry_count {
+        true ->
+            match check_index > 0 && machine_entry_less(entries[check_index], entries[check_index - 1]) {
+                true -> false,
+                _ -> machine_entries_sorted_loop(entries, check_index + 1, entry_count)
+            },
+        _ -> true
+    }
+}
+
+machine insert_machine_entry_step(
+    entries: @mutable [MachineIndexEntry; 16],
+    shift_index: u64,
+    key_entry: MachineIndexEntry
+)
+    requires shift_index < MAX_FUNCTIONS
+    terminates by shift_index
+{
+    transition shift_index > 0 && machine_entry_less(key_entry, entries[shift_index - 1]) {
+        true -> {
+            entries[shift_index] = entries[shift_index - 1];
+            insert_machine_entry_step(entries, shift_index - 1, key_entry)
+        },
+        _ -> {
+            entries[shift_index] = key_entry;
+        }
+    }
+}
+
+machine sort_machine_entries_loop(
+    entries: @mutable [MachineIndexEntry; 16],
+    outer_index: u64,
+    entry_count: u64
+)
+    requires outer_index <= entry_count && entry_count <= MAX_FUNCTIONS
+    terminates by entry_count - outer_index
+{
+    transition outer_index < entry_count {
+        true -> {
+            let key_entry: MachineIndexEntry = entries[outer_index];
+            insert_machine_entry_step(entries, outer_index, key_entry);
+            sort_machine_entries_loop(entries, outer_index + 1, entry_count)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine populate_machine_index_loop(
+    functions: @[FunctionCallGraphRow; 16],
+    function_count: u64,
+    fill_index: u64,
+    entries: @mutable [MachineIndexEntry; 16]
+)
+    requires fill_index <= function_count && function_count <= MAX_FUNCTIONS
+    terminates by function_count - fill_index
+{
+    transition fill_index < function_count {
+        true -> {
+            entries[fill_index] = MachineIndexEntry {
+                machine_id: functions[fill_index].machine_id,
+                function_index: fill_index
+            };
+            populate_machine_index_loop(functions, function_count, fill_index + 1, entries)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine build_machine_index(
+    functions: @[FunctionCallGraphRow; 16],
+    function_count: u64
+) -> MachineIndex
+    requires function_count <= MAX_FUNCTIONS
+    ensures result.entry_count == function_count
+{
+    mutable index: MachineIndex;
+    index.entry_count = function_count;
+    populate_machine_index_loop(functions, function_count, 0, @mutable index.entries);
+    match function_count > 1 && !machine_entries_sorted_loop(@index.entries, 0, function_count) {
+        true -> {
+            sort_machine_entries_loop(@mutable index.entries, 1, function_count);
+        },
+        _ -> {
+        }
+    };
+    index
+}
+
+machine machine_partition_point_loop(
+    entries: @[MachineIndexEntry; 16],
+    low_index: u64,
+    span: u64,
+    target_machine_id: u64
+) -> u64
+    requires low_index <= MAX_FUNCTIONS && span <= MAX_FUNCTIONS
+    requires low_index + span <= MAX_FUNCTIONS
+    ensures result <= MAX_FUNCTIONS
+    terminates by span
+{
+    transition span > 0 {
+        true -> {
+            let half: u64 = span / 2;
+            match half < span {
+                true -> {
+                    let mid_index: u64 = low_index + half;
+                    match mid_index < MAX_FUNCTIONS {
+                        true ->
+                            match entries[mid_index].machine_id < target_machine_id {
+                                true -> machine_partition_point_loop(entries, mid_index + 1, span - (half + 1), target_machine_id),
+                                _ -> machine_partition_point_loop(entries, low_index, half, target_machine_id)
+                            },
+                        _ -> low_index
+                    }
+                },
+                _ -> low_index
+            }
+        },
+        _ -> low_index
+    }
+}
+
+// Returns `function_index` if found, or `index.entry_count` if absent.
+public machine lookup_machine_function(
+    index: @MachineIndex,
+    target_machine_id: u64
+) -> u64
+    requires index.entry_count <= MAX_FUNCTIONS
+    ensures result <= index.entry_count
+{
+    let first_index: u64 = machine_partition_point_loop(@index.entries, 0, index.entry_count, target_machine_id);
+    match first_index < index.entry_count && index.entries[first_index].machine_id == target_machine_id {
+        true ->
+            match index.entries[first_index].function_index < index.entry_count {
+                true -> index.entries[first_index].function_index,
+                _ -> index.entry_count
+            },
+        _ -> index.entry_count
+    }
+}
+
+// =========================================================================
+// Flat CSR call graph & iterative Tarjan SCC bottom-up ordering
+// =========================================================================
+
+machine target_in_edge_slice_loop(
+    edge_targets: @[u64; 128],
+    scan_index: u64,
+    end_index: u64,
+    target_index: u64
+) -> bool
+    requires scan_index <= end_index && end_index <= MAX_GRAPH_EDGES
+    terminates by end_index - scan_index
+{
+    transition scan_index < end_index {
+        true ->
+            match edge_targets[scan_index] == target_index {
+                true -> true,
+                _ -> target_in_edge_slice_loop(edge_targets, scan_index + 1, end_index, target_index)
+            },
+        _ -> false
+    }
+}
+
+machine record_call_edge(
+    caller_index: u64,
+    target_index: u64,
+    row_start: u64,
+    edge_len: u64,
+    edge_targets: @mutable [u64; 128],
+    has_self_loop: @mutable [bool; 16],
+    call_counts: @mutable [u64; 16]
+) -> u64
+    requires caller_index < MAX_FUNCTIONS && target_index < MAX_FUNCTIONS
+    requires row_start <= edge_len && edge_len <= MAX_GRAPH_EDGES
+    ensures result <= MAX_GRAPH_EDGES
+{
+    let prev_count: u64 = call_counts[target_index];
+    call_counts[target_index] = match prev_count < 18446744073709551615 {
+        true -> prev_count + 1,
+        _ -> prev_count
+    };
+    match target_index == caller_index {
+        true -> {
+            has_self_loop[caller_index] = true;
+            edge_len
+        },
+        _ ->
+            match target_in_edge_slice_loop(edge_targets, row_start, edge_len, target_index) {
+                true -> edge_len,
+                _ ->
+                    match edge_len < MAX_GRAPH_EDGES {
+                        true -> {
+                            edge_targets[edge_len] = target_index;
+                            edge_len + 1
+                        },
+                        _ -> edge_len
+                    }
+            }
+    }
+}
+
+machine collect_body_calls_loop(
+    caller_index: u64,
+    body_targets: @[u64; 8],
+    body_call_count: u64,
+    call_slot_index: u64,
+    machines: @MachineIndex,
+    function_count: u64,
+    row_start: u64,
+    edge_len: u64,
+    edge_targets: @mutable [u64; 128],
+    has_self_loop: @mutable [bool; 16],
+    call_counts: @mutable [u64; 16]
+) -> u64
+    requires caller_index < function_count && function_count <= MAX_FUNCTIONS
+    requires machines.entry_count == function_count
+    requires call_slot_index <= body_call_count && body_call_count <= MAX_CALLS_PER_FUNCTION
+    requires row_start <= edge_len && edge_len <= MAX_GRAPH_EDGES
+    ensures result >= row_start && result <= MAX_GRAPH_EDGES
+    terminates by body_call_count - call_slot_index
+{
+    transition call_slot_index < body_call_count {
+        true -> {
+            let target_machine: u64 = body_targets[call_slot_index];
+            let target_index: u64 = lookup_machine_function(machines, target_machine);
+            let next_edge_len: u64 = match target_index < function_count {
+                true -> record_call_edge(caller_index, target_index, row_start, edge_len, edge_targets, has_self_loop, call_counts),
+                _ -> edge_len
+            };
+            let clamped_edge_len: u64 = match next_edge_len >= row_start {
+                true -> next_edge_len,
+                _ -> row_start
+            };
+            collect_body_calls_loop(
+                caller_index,
+                body_targets,
+                body_call_count,
+                call_slot_index + 1,
+                machines,
+                function_count,
+                row_start,
+                clamped_edge_len,
+                edge_targets,
+                has_self_loop,
+                call_counts
+            )
+        },
+        _ -> edge_len
+    }
+}
+
+machine build_csr_graph_loop(
+    functions: @[FunctionCallGraphRow; 16],
+    function_count: u64,
+    machines: @MachineIndex,
+    caller_index: u64,
+    edge_len: u64,
+    edge_offsets: @mutable [u64; 17],
+    edge_targets: @mutable [u64; 128],
+    has_self_loop: @mutable [bool; 16],
+    call_counts: @mutable [u64; 16]
+)
+    requires caller_index <= function_count && function_count <= MAX_FUNCTIONS
+    requires machines.entry_count == function_count
+    requires edge_len <= MAX_GRAPH_EDGES
+    terminates by function_count - caller_index
+{
+    transition caller_index < function_count {
+        true -> {
+            let row: FunctionCallGraphRow = functions[caller_index];
+            let clamped_body_calls: u64 = match row.body_call_count <= MAX_CALLS_PER_FUNCTION {
+                true -> row.body_call_count,
+                _ -> MAX_CALLS_PER_FUNCTION
+            };
+            let after_body: u64 = collect_body_calls_loop(
+                caller_index,
+                @row.body_call_targets,
+                clamped_body_calls,
+                0,
+                machines,
+                function_count,
+                edge_len,
+                edge_len,
+                edge_targets,
+                has_self_loop,
+                call_counts
+            );
+            let after_tail: u64 = match row.has_tail_call_target {
+                true -> {
+                    let tail_target: u64 = lookup_machine_function(machines, row.tail_call_target);
+                    match tail_target < function_count {
+                        true -> record_call_edge(caller_index, tail_target, edge_len, after_body, edge_targets, has_self_loop, call_counts),
+                        _ -> after_body
+                    }
+                },
+                _ -> after_body
+            };
+            edge_offsets[caller_index + 1] = after_tail;
+            build_csr_graph_loop(functions, function_count, machines, caller_index + 1, after_tail, edge_offsets, edge_targets, has_self_loop, call_counts)
+        },
+        _ -> {
+        }
+    }
+}
+
+data TarjanDfsFrame [copy] {
+    node_index: u64;
+    edge_cursor: u64;
+}
+
+data TarjanPopResult [copy] {
+    next_tarjan_depth: u64;
+    next_order_len: u64;
+}
+
+machine mark_scc_cyclic_loop(
+    order: @[u64; 16],
+    mark_index: u64,
+    order_len: u64,
+    in_cycle: @mutable [bool; 16]
+)
+    requires mark_index <= order_len && order_len <= MAX_FUNCTIONS
+    terminates by order_len - mark_index
+{
+    transition mark_index < order_len {
+        true -> {
+            let member: u64 = order[mark_index];
+            match member < MAX_FUNCTIONS {
+                true -> {
+                    in_cycle[member] = true;
+                },
+                _ -> {
+                }
+            };
+            mark_scc_cyclic_loop(order, mark_index + 1, order_len, in_cycle)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine pop_tarjan_scc_loop(
+    root_node: u64,
+    tarjan_stack: @mutable [u64; 16],
+    tarjan_depth: u64,
+    on_stack: @mutable [bool; 16],
+    order: @mutable [u64; 16],
+    order_len: u64
+) -> TarjanPopResult
+    requires tarjan_depth <= MAX_FUNCTIONS
+    requires order_len <= MAX_FUNCTIONS
+    ensures result.next_tarjan_depth <= MAX_FUNCTIONS
+    ensures result.next_order_len <= MAX_FUNCTIONS
+    terminates by tarjan_depth
+{
+    transition tarjan_depth > 0 {
+        true -> {
+            let member: u64 = tarjan_stack[tarjan_depth - 1];
+            let next_depth: u64 = tarjan_depth - 1;
+            match member < MAX_FUNCTIONS {
+                true -> {
+                    on_stack[member] = false;
+                },
+                _ -> {
+                }
+            };
+            let next_order_len: u64 = match order_len < MAX_FUNCTIONS {
+                true -> {
+                    order[order_len] = member;
+                    order_len + 1
+                },
+                _ -> order_len
+            };
+            match member == root_node {
+                true -> TarjanPopResult {
+                        next_tarjan_depth: next_depth,
+                        next_order_len: next_order_len
+                    },
+                _ -> pop_tarjan_scc_loop(root_node, tarjan_stack, next_depth, on_stack, order, next_order_len)
+            }
+        },
+        _ -> TarjanPopResult { next_tarjan_depth: tarjan_depth, next_order_len: order_len }
+    }
+}
+
+machine min_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64 {
+    match left_value <= right_value {
+        true -> left_value,
+        _ -> right_value
+    }
+}
+
+machine tarjan_dfs_loop(
+    function_count: u64,
+    edge_offsets: @[u64; 17],
+    edge_targets: @[u64; 128],
+    has_self_loop: @[bool; 16],
+    next_root: u64,
+    next_discovery: u64,
+    discovery_index: @mutable [u64; 16],
+    lowlink: @mutable [u64; 16],
+    on_stack: @mutable [bool; 16],
+    tarjan_stack: @mutable [u64; 16],
+    tarjan_depth: u64,
+    dfs_stack: @mutable [TarjanDfsFrame; 16],
+    dfs_depth: u64,
+    order: @mutable [u64; 16],
+    order_len: u64,
+    in_cycle: @mutable [bool; 16],
+    remaining_steps: u64
+)
+    requires function_count <= MAX_FUNCTIONS
+    requires next_root <= function_count
+    requires next_discovery <= MAX_FUNCTIONS
+    requires tarjan_depth <= MAX_FUNCTIONS
+    requires dfs_depth <= MAX_FUNCTIONS
+    requires order_len <= MAX_FUNCTIONS
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0 {
+        true ->
+            match dfs_depth > 0 {
+                true -> {
+                    let top_slot: u64 = dfs_depth - 1;
+                    let frame: TarjanDfsFrame = dfs_stack[top_slot];
+                    let current_node: u64 = frame.node_index;
+                    match current_node >= function_count {
+                        true -> {
+                        },
+                        _ -> {
+                            let row_end_raw: u64 = edge_offsets[current_node + 1];
+                            let row_end: u64 = match row_end_raw <= MAX_GRAPH_EDGES {
+                                true -> row_end_raw,
+                                _ -> MAX_GRAPH_EDGES
+                            };
+                            match frame.edge_cursor < row_end && frame.edge_cursor < MAX_GRAPH_EDGES {
+                                true -> {
+                                    let callee_node: u64 = edge_targets[frame.edge_cursor];
+                                    dfs_stack[top_slot].edge_cursor = frame.edge_cursor + 1;
+                                    match callee_node >= function_count {
+                                        true ->
+                                            tarjan_dfs_loop(
+                                                function_count,
+                                                edge_offsets,
+                                                edge_targets,
+                                                has_self_loop,
+                                                next_root,
+                                                next_discovery,
+                                                discovery_index,
+                                                lowlink,
+                                                on_stack,
+                                                tarjan_stack,
+                                                tarjan_depth,
+                                                dfs_stack,
+                                                dfs_depth,
+                                                order,
+                                                order_len,
+                                                in_cycle,
+                                                remaining_steps - 1
+                                            ),
+                                        _ ->
+                                            match discovery_index[callee_node] == UNVISITED_INDEX {
+                                                true ->
+                                                    match next_discovery < MAX_FUNCTIONS && tarjan_depth < MAX_FUNCTIONS && dfs_depth < MAX_FUNCTIONS {
+                                                        true -> {
+                                                            discovery_index[callee_node] = next_discovery;
+                                                            lowlink[callee_node] = next_discovery;
+                                                            tarjan_stack[tarjan_depth] = callee_node;
+                                                            on_stack[callee_node] = true;
+                                                            let callee_start_raw: u64 = edge_offsets[callee_node];
+                                                            let callee_start: u64 = match callee_start_raw <= MAX_GRAPH_EDGES {
+                                                                true -> callee_start_raw,
+                                                                _ -> MAX_GRAPH_EDGES
+                                                            };
+                                                            dfs_stack[dfs_depth] = TarjanDfsFrame { node_index: callee_node, edge_cursor: callee_start };
+                                                            tarjan_dfs_loop(
+                                                                function_count,
+                                                                edge_offsets,
+                                                                edge_targets,
+                                                                has_self_loop,
+                                                                next_root,
+                                                                next_discovery + 1,
+                                                                discovery_index,
+                                                                lowlink,
+                                                                on_stack,
+                                                                tarjan_stack,
+                                                                tarjan_depth + 1,
+                                                                dfs_stack,
+                                                                dfs_depth + 1,
+                                                                order,
+                                                                order_len,
+                                                                in_cycle,
+                                                                remaining_steps - 1
+                                                            )
+                                                        },
+                                                        _ -> {
+                                                        }
+                                                    },
+                                                _ -> {
+                                                    match on_stack[callee_node] {
+                                                        true -> {
+                                                            lowlink[current_node] = min_u64(lowlink[current_node], discovery_index[callee_node]);
+                                                        },
+                                                        _ -> {
+                                                        }
+                                                    };
+                                                    tarjan_dfs_loop(
+                                                        function_count,
+                                                        edge_offsets,
+                                                        edge_targets,
+                                                        has_self_loop,
+                                                        next_root,
+                                                        next_discovery,
+                                                        discovery_index,
+                                                        lowlink,
+                                                        on_stack,
+                                                        tarjan_stack,
+                                                        tarjan_depth,
+                                                        dfs_stack,
+                                                        dfs_depth,
+                                                        order,
+                                                        order_len,
+                                                        in_cycle,
+                                                        remaining_steps - 1
+                                                    )
+                                                }
+                                            }
+                                    }
+                                },
+                                _ -> {
+                                    let scc_start: u64 = order_len;
+                                    let popped: TarjanPopResult = match lowlink[current_node] == discovery_index[current_node] {
+                                        true -> {
+                                            let pop_res: TarjanPopResult = pop_tarjan_scc_loop(
+                                                current_node,
+                                                tarjan_stack,
+                                                tarjan_depth,
+                                                on_stack,
+                                                order,
+                                                order_len
+                                            );
+                                            match pop_res.next_order_len > scc_start {
+                                                true -> {
+                                                    let scc_size: u64 = pop_res.next_order_len - scc_start;
+                                                    let is_cyclic: bool = scc_size > 1 || (scc_size == 1 && has_self_loop[current_node]);
+                                                    match is_cyclic {
+                                                        true -> {
+                                                            mark_scc_cyclic_loop(order, scc_start, pop_res.next_order_len, in_cycle);
+                                                        },
+                                                        _ -> {
+                                                        }
+                                                    };
+                                                },
+                                                _ -> {
+                                                }
+                                            };
+                                            pop_res
+                                        },
+                                        _ -> TarjanPopResult { next_tarjan_depth: tarjan_depth, next_order_len: order_len }
+                                    };
+                                    let next_dfs_depth: u64 = dfs_depth - 1;
+                                    match next_dfs_depth > 0 {
+                                        true -> {
+                                            let parent_node: u64 = dfs_stack[next_dfs_depth - 1].node_index;
+                                            match parent_node < function_count {
+                                                true -> {
+                                                    lowlink[parent_node] = min_u64(lowlink[parent_node], lowlink[current_node]);
+                                                },
+                                                _ -> {
+                                                }
+                                            };
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                    let next_order_len: u64 = match popped.next_order_len <= MAX_FUNCTIONS {
+                                        true -> popped.next_order_len,
+                                        _ -> MAX_FUNCTIONS
+                                    };
+                                    tarjan_dfs_loop(
+                                        function_count,
+                                        edge_offsets,
+                                        edge_targets,
+                                        has_self_loop,
+                                        next_root,
+                                        next_discovery,
+                                        discovery_index,
+                                        lowlink,
+                                        on_stack,
+                                        tarjan_stack,
+                                        popped.next_tarjan_depth,
+                                        dfs_stack,
+                                        next_dfs_depth,
+                                        order,
+                                        next_order_len,
+                                        in_cycle,
+                                        remaining_steps - 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                _ ->
+                    match next_root < function_count {
+                        true ->
+                            match discovery_index[next_root] == UNVISITED_INDEX {
+                                true ->
+                                    match next_discovery < MAX_FUNCTIONS && tarjan_depth < MAX_FUNCTIONS {
+                                        true -> {
+                                            discovery_index[next_root] = next_discovery;
+                                            lowlink[next_root] = next_discovery;
+                                            tarjan_stack[tarjan_depth] = next_root;
+                                            on_stack[next_root] = true;
+                                            let root_start_raw: u64 = edge_offsets[next_root];
+                                            let root_start: u64 = match root_start_raw <= MAX_GRAPH_EDGES {
+                                                true -> root_start_raw,
+                                                _ -> MAX_GRAPH_EDGES
+                                            };
+                                            dfs_stack[0] = TarjanDfsFrame { node_index: next_root, edge_cursor: root_start };
+                                            tarjan_dfs_loop(
+                                                function_count,
+                                                edge_offsets,
+                                                edge_targets,
+                                                has_self_loop,
+                                                next_root + 1,
+                                                next_discovery + 1,
+                                                discovery_index,
+                                                lowlink,
+                                                on_stack,
+                                                tarjan_stack,
+                                                tarjan_depth + 1,
+                                                dfs_stack,
+                                                1,
+                                                order,
+                                                order_len,
+                                                in_cycle,
+                                                remaining_steps - 1
+                                            )
+                                        },
+                                        _ -> {
+                                        }
+                                    },
+                                _ ->
+                                    tarjan_dfs_loop(
+                                        function_count,
+                                        edge_offsets,
+                                        edge_targets,
+                                        has_self_loop,
+                                        next_root + 1,
+                                        next_discovery,
+                                        discovery_index,
+                                        lowlink,
+                                        on_stack,
+                                        tarjan_stack,
+                                        tarjan_depth,
+                                        dfs_stack,
+                                        0,
+                                        order,
+                                        order_len,
+                                        in_cycle,
+                                        remaining_steps - 1
+                                    )
+                            },
+                        _ -> {
+                        }
+                    }
+            },
+        _ -> {
+        }
+    }
+}
+
+machine fill_unvisited_loop(
+    discovery_index: @mutable [u64; 16],
+    fill_index: u64,
+    function_count: u64
+)
+    requires fill_index <= function_count && function_count <= MAX_FUNCTIONS
+    terminates by function_count - fill_index
+{
+    transition fill_index < function_count {
+        true -> {
+            discovery_index[fill_index] = UNVISITED_INDEX;
+            fill_unvisited_loop(discovery_index, fill_index + 1, function_count)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine compute_bottom_up_order(
+    functions: @[FunctionCallGraphRow; 16],
+    function_count: u64
+) -> BottomUpOrderResult
+    requires function_count <= MAX_FUNCTIONS
+{
+    mutable result: BottomUpOrderResult;
+    result.function_count = function_count;
+    let machines: MachineIndex = build_machine_index(functions, function_count);
+    mutable edge_offsets: [u64; 17];
+    mutable edge_targets: [u64; 128];
+    mutable has_self_loop: [bool; 16];
+    build_csr_graph_loop(
+        functions,
+        function_count,
+        @machines,
+        0,
+        0,
+        @mutable edge_offsets,
+        @mutable edge_targets,
+        @mutable has_self_loop,
+        @mutable result.call_counts
+    );
+    mutable discovery_index: [u64; 16];
+    fill_unvisited_loop(@mutable discovery_index, 0, function_count);
+    mutable lowlink: [u64; 16];
+    mutable on_stack: [bool; 16];
+    mutable tarjan_stack: [u64; 16];
+    mutable dfs_stack: [TarjanDfsFrame; 16];
+    tarjan_dfs_loop(
+        function_count,
+        @edge_offsets,
+        @edge_targets,
+        @has_self_loop,
+        0,
+        0,
+        @mutable discovery_index,
+        @mutable lowlink,
+        @mutable on_stack,
+        @mutable tarjan_stack,
+        0,
+        @mutable dfs_stack,
+        0,
+        @mutable result.order,
+        0,
+        @mutable result.in_cycle,
+        MAX_TARJAN_STEPS
+    );
+    result
+}
+
+// =========================================================================
+// Baseline SIMD candidate eligibility & normalization activation gate
+// =========================================================================
+
+machine is_vector_byte_size(
+    byte_size: u64
+) -> bool {
+    byte_size == 16 || byte_size == 32 || byte_size == 64
+}
+
+machine has_vector_size_loop(
+    sizes: @[u64; 8],
+    size_count: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= size_count && size_count <= MAX_SLOTS
+    terminates by size_count - scan_index
+{
+    transition scan_index < size_count {
+        true ->
+            match is_vector_byte_size(sizes[scan_index]) {
+                true -> true,
+                _ -> has_vector_size_loop(sizes, size_count, scan_index + 1)
+            },
+        _ -> false
+    }
+}
+
+machine function_has_packed_or_asm(
+    profile: @BaselineSimdFunctionProfile
+) -> bool {
+    profile.has_packed_op || profile.has_register_access
+}
+
+machine function_has_vector_carrier(
+    profile: @BaselineSimdFunctionProfile
+) -> bool {
+    let slot_count: u64 = match profile.local_slot_count <= MAX_SLOTS {
+        true -> profile.local_slot_count,
+        _ -> MAX_SLOTS
+    };
+    let param_count: u64 = match profile.structural_param_count <= MAX_SLOTS {
+        true -> profile.structural_param_count,
+        _ -> MAX_SLOTS
+    };
+    has_vector_size_loop(@profile.local_slot_byte_sizes, slot_count, 0) || has_vector_size_loop(@profile.structural_param_byte_sizes, param_count, 0)
+}
+
+public machine is_baseline_simd_candidate(
+    caller: @BaselineSimdFunctionProfile,
+    callee: @BaselineSimdFunctionProfile
+) -> bool {
+    match callee.call_count > 0 || callee.normalized_foreign_call_count > 0 || callee.boundary_settlement_count > 0 {
+        true -> false,
+        _ ->
+            match callee.total_instructions > BASELINE_SIMD_LEAF_INSTRUCTIONS || callee.block_count > BASELINE_SIMD_LEAF_BLOCKS {
+                true -> false,
+                _ ->
+                    match function_has_packed_or_asm(callee) || function_has_vector_carrier(callee) {
+                        true -> true,
+                        _ ->
+                            // Check cheap callee size bounds before scanning caller slots/params.
+                            callee.total_instructions <= TINY_SIMD_HELPER_INSTRUCTIONS && callee.block_count <= TINY_SIMD_HELPER_BLOCKS && (function_has_packed_or_asm(caller)
+                                || function_has_vector_carrier(caller))
+                    }
+            }
+    }
+}
+
+public machine should_run_baseline_simd_normalization(
+    allows_opportunistic_vector_registers: bool,
+    target_supported: bool,
+    any_function_has_packed_op: bool,
+    selected_acyclic_inlining: bool,
+    selected_packed_vector_promotion: bool
+) -> bool {
+    let run_inline: bool = !selected_acyclic_inlining;
+    let run_promote: bool = !selected_packed_vector_promotion;
+    (run_inline || run_promote) && allows_opportunistic_vector_registers && target_supported && any_function_has_packed_op
+}
+
+// =========================================================================
+// Call-site provenance partitioning (`provenance.rs`)
+// =========================================================================
+
+machine edge_in_list_loop(
+    edges: @[u64; 8],
+    edge_count: u64,
+    target_edge_id: u64,
+    edge_index: u64
+) -> bool
+    requires edge_index <= edge_count && edge_count <= MAX_EDGES
+    terminates by edge_count - edge_index
+{
+    transition edge_index < edge_count {
+        true ->
+            match edges[edge_index] == target_edge_id {
+                true -> true,
+                _ -> edge_in_list_loop(edges, edge_count, target_edge_id, edge_index + 1)
+            },
+        _ -> false
+    }
+}
+
+machine work_settles_only_claimed_sites_loop(
+    work: @[WorkSettlementRow; 8],
+    work_count: u64,
+    call_operation_id: u64,
+    entry_edges: @[u64; 8],
+    entry_edge_count: u64,
+    work_index: u64
+) -> bool
+    requires work_index <= work_count && work_count <= MAX_WORK
+    requires entry_edge_count <= MAX_EDGES
+    terminates by work_count - work_index
+{
+    transition work_index < work_count {
+        true -> {
+            let item: WorkSettlementRow = work[work_index];
+            let claimed: bool = match item.site_kind == WORK_SITE_OPERATION {
+                true -> item.site_id == call_operation_id,
+                _ ->
+                    match item.site_kind == WORK_SITE_EDGE {
+                        true -> edge_in_list_loop(entry_edges, entry_edge_count, item.site_id, 0),
+                        _ -> false
+                    }
+            };
+            match claimed {
+                true -> work_settles_only_claimed_sites_loop(work, work_count, call_operation_id, entry_edges, entry_edge_count, work_index + 1),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine filter_non_return_edges_loop(
+    edges: @[u64; 8],
+    edge_count: u64,
+    tail_return_edge_id: u64,
+    edge_index: u64,
+    out_edges: @mutable [u64; 8],
+    out_count: u64
+) -> u64
+    requires edge_index <= edge_count && edge_count <= MAX_EDGES
+    requires out_count <= edge_index
+    ensures result <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index < edge_count {
+        true -> {
+            let edge_id: u64 = edges[edge_index];
+            match edge_id != tail_return_edge_id {
+                true -> {
+                    out_edges[out_count] = edge_id;
+                    filter_non_return_edges_loop(edges, edge_count, tail_return_edge_id, edge_index + 1, out_edges, out_count + 1)
+                },
+                _ -> filter_non_return_edges_loop(edges, edge_count, tail_return_edge_id, edge_index + 1, out_edges, out_count)
+            }
+        },
+        _ -> out_count
+    }
+}
+
+machine partition_tail_work_loop(
+    work: @[WorkSettlementRow; 8],
+    work_count: u64,
+    tail_return_edge_id: u64,
+    work_index: u64,
+    entry_work: @mutable [WorkSettlementRow; 8],
+    entry_work_count: u64,
+    tail_exit_work: @mutable [WorkSettlementRow; 8],
+    tail_exit_work_count: u64,
+    result: @mutable SplitCallProvenanceResult
+)
+    requires work_index <= work_count && work_count <= MAX_WORK
+    requires entry_work_count <= work_index
+    requires tail_exit_work_count <= work_index
+    terminates by work_count - work_index
+{
+    transition work_index < work_count {
+        true -> {
+            let settlement: WorkSettlementRow = work[work_index];
+            match settlement.site_kind == WORK_SITE_EDGE && settlement.site_id == tail_return_edge_id {
+                true -> {
+                    tail_exit_work[tail_exit_work_count] = settlement;
+                    partition_tail_work_loop(
+                        work,
+                        work_count,
+                        tail_return_edge_id,
+                        work_index + 1,
+                        entry_work,
+                        entry_work_count,
+                        tail_exit_work,
+                        tail_exit_work_count + 1,
+                        result
+                    )
+                },
+                _ -> {
+                    entry_work[entry_work_count] = settlement;
+                    partition_tail_work_loop(
+                        work,
+                        work_count,
+                        tail_return_edge_id,
+                        work_index + 1,
+                        entry_work,
+                        entry_work_count + 1,
+                        tail_exit_work,
+                        tail_exit_work_count,
+                        result
+                    )
+                }
+            }
+        },
+        _ -> {
+            result.entry_work_count = entry_work_count;
+            result.tail_exit_work_count = tail_exit_work_count;
+        }
+    }
+}
+
+machine copy_work_rows_loop(
+    source_work: @[WorkSettlementRow; 8],
+    work_count: u64,
+    copy_index: u64,
+    dest_work: @mutable [WorkSettlementRow; 8]
+)
+    requires copy_index <= work_count && work_count <= MAX_WORK
+    terminates by work_count - copy_index
+{
+    transition copy_index < work_count {
+        true -> {
+            dest_work[copy_index] = source_work[copy_index];
+            copy_work_rows_loop(source_work, work_count, copy_index + 1, dest_work)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine split_call_site_provenance(
+    input: @CallSiteProvenanceInput
+) -> SplitCallProvenanceResult
+    requires input.edge_count <= MAX_EDGES
+    requires input.work_count <= MAX_WORK
+{
+    mutable out: SplitCallProvenanceResult;
+    match input.has_tail_return_edge {
+        true -> {
+            let entry_edge_count: u64 = filter_non_return_edges_loop(@input.edges, input.edge_count, input.tail_return_edge_id, 0, @mutable out.entry_edges, 0);
+            out.entry_edge_count = entry_edge_count;
+            mutable entry_work_buf: [WorkSettlementRow; 8];
+            mutable tail_exit_buf: [WorkSettlementRow; 8];
+            partition_tail_work_loop(
+                @input.work,
+                input.work_count,
+                input.tail_return_edge_id,
+                0,
+                @mutable entry_work_buf,
+                0,
+                @mutable tail_exit_buf,
+                0,
+                @mutable out
+            );
+            let entry_work_count: u64 = match out.entry_work_count <= MAX_WORK {
+                true -> out.entry_work_count,
+                _ -> MAX_WORK
+            };
+            let tail_exit_count: u64 = match out.tail_exit_work_count <= MAX_WORK {
+                true -> out.tail_exit_work_count,
+                _ -> MAX_WORK
+            };
+            copy_work_rows_loop(@entry_work_buf, entry_work_count, 0, @mutable out.entry_work);
+            copy_work_rows_loop(@tail_exit_buf, tail_exit_count, 0, @mutable out.tail_exit_work);
+            match entry_edge_count == 0 && entry_work_count == 0 && input.obligation_count == 0 {
+                true -> {
+                    out.valid = true;
+                    out.has_entry = false;
+                    out
+                },
+                _ -> {
+                    let claimed_ok: bool = work_settles_only_claimed_sites_loop(
+                        @out.entry_work,
+                        entry_work_count,
+                        input.call_operation_id,
+                        @out.entry_edges,
+                        entry_edge_count,
+                        0
+                    );
+                    match claimed_ok {
+                        true -> {
+                            out.valid = true;
+                            out.has_entry = true;
+                            out.entry_operation_id = input.call_operation_id;
+                            out.entry_obligation_count = input.obligation_count;
+                            out
+                        },
+                        _ -> {
+                            out.valid = false;
+                            out
+                        }
+                    }
+                }
+            }
+        },
+        _ ->
+            match input.work_count == 0 && input.obligation_count == 0 {
+                true -> {
+                    out.valid = true;
+                    out.has_entry = false;
+                    out
+                },
+                _ ->
+                    match input.edge_count > 0 {
+                        true -> {
+                            out.valid = false;
+                            out
+                        },
+                        _ -> {
+                            let claimed_ok: bool = work_settles_only_claimed_sites_loop(
+                                @input.work,
+                                input.work_count,
+                                input.call_operation_id,
+                                @out.entry_edges,
+                                0,
+                                0
+                            );
+                            match claimed_ok {
+                                true -> {
+                                    out.valid = true;
+                                    out.has_entry = true;
+                                    out.entry_operation_id = input.call_operation_id;
+                                    out.entry_obligation_count = input.obligation_count;
+                                    out.entry_work_count = input.work_count;
+                                    copy_work_rows_loop(@input.work, input.work_count, 0, @mutable out.entry_work);
+                                    out
+                                },
+                                _ -> {
+                                    out.valid = false;
+                                    out
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}

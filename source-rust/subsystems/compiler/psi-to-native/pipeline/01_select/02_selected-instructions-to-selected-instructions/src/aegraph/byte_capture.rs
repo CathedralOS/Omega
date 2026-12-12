@@ -1,7 +1,7 @@
 //! A self-contained, single-line snapshot per production region. Keep the
 //! extractor's choice separate from the profitability and emission decision.
 use super::*;
-use byte_cost::encoded_bytes;
+use byte_cost::node_bytes;
 use std::fmt::Write;
 
 #[derive(Default)]
@@ -15,9 +15,7 @@ fn cost(value: Option<u32>) -> String {
 }
 
 fn sequence(arch: Architecture, rows: &[SelectedInstruction]) -> String {
-    cost(rows.iter().try_fold(0u32, |total, row| {
-        total.checked_add(encoded_bytes(arch, row)?)
-    }))
+    cost(byte_cost::sequence_bytes(arch, rows).and_then(|bytes| bytes.try_into().ok()))
 }
 
 // Alpha-rename by first visit from ordered outputs. Class IDs and virtual
@@ -84,14 +82,7 @@ impl Capture {
                 } else if let ENode::ExternalVec(_) = node {
                     ("vector".into(), Some(0))
                 } else {
-                    let row = rows.build_instruction(
-                        node,
-                        VirtualRegisterId(u32::MAX),
-                        SelectedInstructionId(0),
-                        SelectedInstructionProvenance::default(),
-                        |child| Some(VirtualRegisterId(graph.find_const(child).0)),
-                    );
-                    let bytes = row.as_ref().and_then(|row| encoded_bytes(rows.arch, row));
+                    let bytes = node_bytes(graph, rows, node);
                     // Keep opcode, transforms and immediate bits. Edges are
                     // stored separately, with sharing and operand order.
                     let shape = node.canonicalize(|_| EClassId(0));
@@ -168,6 +159,7 @@ impl Capture {
     pub(super) fn finish(
         self,
         arch: Architecture,
+        site: Option<(usize, usize, usize)>,
         original: &[SelectedInstruction],
         rewrite: Option<&[SelectedInstruction]>,
     ) {
@@ -177,6 +169,12 @@ impl Capture {
                 original.iter().map(|row| &row.kind).collect::<Vec<_>>()
             );
         }
-        eprintln!("DAGBYTES2 {arch:?} {}", self.row(arch, original, rewrite));
+        let row = self.row(arch, original, rewrite);
+        if let Some((visit, block, start)) = site {
+            let width = original.len();
+            eprintln!("DAGBYTES3 {arch:?} {visit} {block} {start} {width} {row}");
+        } else {
+            eprintln!("DAGBYTES2 {arch:?} {row}");
+        }
     }
 }

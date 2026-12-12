@@ -191,3 +191,85 @@ public machine test_refinement_and_fixed_array_coverage()
     // WithinRegion at root [] covers [Element]
     require_true(|ro|::reference_origin_is_covered(@types[..], @fields[..], 2u64, @mutable steps[..], actual_elem, @allowed_region[..]));
 }
+
+public machine test_fixed_array_bitmask_coverage_and_multi_element_fallback()
+    satisfies ReferenceOriginsTests::run
+    crashes? Trap
+{
+    // Types:
+    // 1: Plain scalar
+    // 2: FixedArray(elem=1, len=2)
+    // 3: FixedArray(elem=2, len=2)
+    let types: [|ro|::OriginTypeRow; 3] = [
+        |ro|::OriginTypeRow {
+            id: 1u64,
+            shape_kind: |ro|::SHAPE_PLAIN,
+            elem_or_ref: 0u64,
+            has_literal_len: false,
+            array_len: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ro|::OriginTypeRow {
+            id: 2u64,
+            shape_kind: |ro|::SHAPE_FIXED_ARRAY,
+            elem_or_ref: 1u64,
+            has_literal_len: true,
+            array_len: 2u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ro|::OriginTypeRow {
+            id: 3u64,
+            shape_kind: |ro|::SHAPE_FIXED_ARRAY,
+            elem_or_ref: 2u64,
+            has_literal_len: true,
+            array_len: 2u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let fields: [|ro|::OriginFieldRow; 0] = [];
+    // Steps:
+    // 0..2: [Element, Element] (actual)
+    // 2..4: [Element, FixedIndex(0)] (allowed 0)
+    // 4..6: [Element, FixedIndex(1)] (allowed 1)
+    mutable steps: [|ro|::ProjStep; 6] = [
+        |ro|::ProjStep { kind: |ro|::PROJ_ELEMENT, id: 0u64 },
+        |ro|::ProjStep { kind: |ro|::PROJ_ELEMENT, id: 0u64 },
+        |ro|::ProjStep { kind: |ro|::PROJ_ELEMENT, id: 0u64 },
+        |ro|::ProjStep { kind: |ro|::PROJ_FIXED_INDEX, id: 0u64 },
+        |ro|::ProjStep { kind: |ro|::PROJ_ELEMENT, id: 0u64 },
+        |ro|::ProjStep { kind: |ro|::PROJ_FIXED_INDEX, id: 1u64 }
+    ];
+    let actual_nested: |ro|::OriginSource = |ro|::OriginSource {
+        place: 1u64,
+        access: |ro|::ACCESS_SHARED,
+        extent: |ro|::EXTENT_PROJECTED,
+        path_start: 0u64,
+        path_len: 2u64
+    };
+    let allowed_inner_split: [|ro|::OriginSource; 2] = [
+        |ro|::OriginSource {
+            place: 1u64,
+            access: |ro|::ACCESS_SHARED,
+            extent: |ro|::EXTENT_PROJECTED,
+            path_start: 2u64,
+            path_len: 2u64
+        },
+        |ro|::OriginSource {
+            place: 1u64,
+            access: |ro|::ACCESS_SHARED,
+            extent: |ro|::EXTENT_PROJECTED,
+            path_start: 4u64,
+            path_len: 2u64
+        }
+    ];
+
+    // Bitmask pre-filter sees outer pos 0 has no FixedIndex(0/1), while inner pos 1 covers {0, 1}.
+    require_true(!|ro|::fixed_array_indices_covered_mask(@steps[..], actual_nested, 0u64, @allowed_inner_split[..], 2u64));
+    require_true(|ro|::fixed_array_indices_covered_mask(@steps[..], actual_nested, 1u64, @allowed_inner_split[..], 2u64));
+
+    // Skipping uncovered outer pos 0 falls through to inner pos 1 and succeeds!
+    require_true(|ro|::reference_origin_is_covered(@types[..], @fields[..], 3u64, @mutable steps[..], actual_nested, @allowed_inner_split[..]));
+}

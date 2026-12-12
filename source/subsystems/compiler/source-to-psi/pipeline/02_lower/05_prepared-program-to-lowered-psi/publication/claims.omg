@@ -1,9 +1,8 @@
 // Stage 05 (`05_prepared-program-to-lowered-psi`) static claim read-set closure.
 // Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/claims.rs`.
 //
-// Adopts dense ordinal index fast-path checking, O(1) generation-stamped visited
-// tables (eliminating O(M*T) and O(M^2) zero-fills), leaf-machine empty fast paths,
-// and reusable flat DFS stacks.
+// Type dependencies use a linked stack. Each packed machine row doubles
+// as its work queue until the closure is complete and ready for sorting.
 
 public data MachineOrdinalPair [copy] {
     machine_id: u64;
@@ -33,189 +32,123 @@ public data ClosureRowHeader [copy] {
     count: u64;
 }
 
-machine check_dense_ordinals_loop(
-    machine_ids: @[u64],
-    count: u64,
+machine has_dense_machine_ids(
+    machines: @[MachineClaimDirectInput],
     index: u64
 ) -> bool
-    requires count <= machine_ids.length
-    requires index <= count
-    terminates by count - index
+    requires index <= machines.length
+    terminates by machines.length - index
 {
-    match index < count {
-        false -> true,
-        true ->
-            match machine_ids[index] == index + 1u64 {
-                true -> check_dense_ordinals_loop(machine_ids, count, index + 1u64),
-                false -> false
-            }
+    transition {
+        index == machines.length -> true,
+        machines[index].machine_id != index + 1u64 -> false,
+        _ -> has_dense_machine_ids(machines, index + 1u64)
     }
 }
 
-machine fill_ordinals_loop(
-    machine_ids: @[u64],
-    count: u64,
-    index: u64,
-    out_index: @mutable [MachineOrdinalPair]
-)
-    requires count <= machine_ids.length
-    requires count <= out_index.length
-    requires index <= count
-    terminates by count - index
+machine insert_machine_ordinal(
+    pairs: @mutable [MachineOrdinalPair],
+    entry: MachineOrdinalPair,
+    position: u64
+) -> bool
+    requires position < pairs.length
+    terminates by position
 {
-    match index < count {
-        false -> {
+    transition {
+        position == 0u64 -> {
+            pairs[0u64] = entry;
+            true
         },
-        true -> {
-            out_index[index] = MachineOrdinalPair { machine_id: machine_ids[index], ordinal: index };
-            fill_ordinals_loop(machine_ids, count, index + 1u64, out_index)
-        }
-    }
-}
-
-machine insert_ordinal_pair_loop(
-    buf: @mutable [MachineOrdinalPair],
-    key: MachineOrdinalPair,
-    pos: u64
-)
-    requires pos < buf.length
-    terminates by pos
-{
-    match pos == 0u64 {
-        true -> {
-            buf[0u64] = key;
-        },
-        false -> {
-            let prev: MachineOrdinalPair = buf[pos - 1u64];
-            match prev.machine_id > key.machine_id {
-                true -> {
-                    buf[pos] = prev;
-                    insert_ordinal_pair_loop(buf, key, pos - 1u64)
+        _ -> {
+            let previous: MachineOrdinalPair = pairs[position - 1u64];
+            transition {
+                previous.machine_id == entry.machine_id -> false,
+                previous.machine_id < entry.machine_id -> {
+                    pairs[position] = entry;
+                    true
                 },
-                false -> {
-                    buf[pos] = key;
+                _ -> {
+                    pairs[position] = previous;
+                    insert_machine_ordinal(pairs, entry, position - 1u64)
                 }
             }
         }
     }
 }
 
-machine sort_ordinals_loop(
-    buf: @mutable [MachineOrdinalPair],
-    count: u64,
-    index: u64
-)
-    requires count <= buf.length
-    requires index <= count
-    terminates by count - index
-{
-    match index < count {
-        false -> {
-        },
-        true -> {
-            let key: MachineOrdinalPair = buf[index];
-            insert_ordinal_pair_loop(buf, key, index);
-            sort_ordinals_loop(buf, count, index + 1u64)
-        }
-    }
-}
-
-machine has_dup_ordinals_loop(
-    sorted: @[MachineOrdinalPair],
-    count: u64,
+machine build_sparse_ordinals(
+    machines: @[MachineClaimDirectInput],
+    pairs: @mutable [MachineOrdinalPair],
     index: u64
 ) -> bool
-    requires count <= sorted.length
-    requires index <= count
-    terminates by count - index
+    requires machines.length <= pairs.length && index <= machines.length
+    terminates by machines.length - index
 {
-    match count == 0u64 {
-        true -> false,
-        false ->
-            match index < count - 1u64 {
+    transition {
+        index == machines.length -> true,
+        machines[index].machine_id == 0u64 -> false,
+        _ -> {
+            let entry: MachineOrdinalPair = MachineOrdinalPair { machine_id: machines[index].machine_id, ordinal: index };
+            let unique: bool = insert_machine_ordinal(pairs, entry, index);
+            transition unique {
                 false -> false,
-                true ->
-                    match sorted[index].machine_id == sorted[index + 1u64].machine_id {
-                        true -> true,
-                        false -> has_dup_ordinals_loop(sorted, count, index + 1u64)
-                    }
-            }
-    }
-}
-
-// Build a sorted machine-id -> ordinal lookup table, returning false on duplicates.
-// Skips sorting when machine IDs are already dense `1..=count`.
-public machine build_machine_ordinal_index(
-    machine_ids: @[u64],
-    count: u64,
-    out_index: @mutable [MachineOrdinalPair]
-) -> bool
-    requires count <= machine_ids.length
-    requires count <= out_index.length
-{
-    fill_ordinals_loop(machine_ids, count, 0u64, out_index);
-    match check_dense_ordinals_loop(machine_ids, count, 0u64) {
-        true -> true,
-        false -> {
-            match count > 1u64 {
-                true -> {
-                    sort_ordinals_loop(out_index, count, 1u64);
-                },
-                false -> {
-                }
-            };
-            !has_dup_ordinals_loop(out_index, count, 0u64)
-        }
-    }
-}
-
-machine lookup_ordinal_bsearch_loop(
-    index: @[MachineOrdinalPair],
-    lo: u64,
-    hi: u64,
-    target_id: u64,
-    fuel: u64
-) -> u64
-    requires lo <= hi
-    requires hi <= index.length
-    terminates by fuel
-{
-    match fuel == 0u64 || lo >= hi {
-        true -> index.length,
-        false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let row: MachineOrdinalPair = index[mid];
-            match row.machine_id == target_id {
-                true -> row.ordinal,
-                false ->
-                    match row.machine_id < target_id {
-                        true -> lookup_ordinal_bsearch_loop(index, mid + 1u64, hi, target_id, fuel - 1u64),
-                        false -> lookup_ordinal_bsearch_loop(index, lo, mid, target_id, fuel - 1u64)
-                    }
+                true -> build_sparse_ordinals(machines, pairs, index + 1u64)
             }
         }
     }
 }
 
-public machine lookup_machine_ordinal(
-    index: @[MachineOrdinalPair],
-    count: u64,
+machine search_machine_ordinal(
+    pairs: @[MachineOrdinalPair],
+    start: u64,
+    end: u64,
     target_id: u64
 ) -> u64
-    requires count <= index.length
+    requires start <= end && end <= pairs.length
+    terminates by end - start
 {
-    // O(1) dense probe before binary search.
-    let dense_hit: bool = match target_id > 0u64 && target_id <= count {
-        true -> index[target_id - 1u64].machine_id == target_id,
-        false -> false
-    };
-    match dense_hit {
-        true -> index[target_id - 1u64].ordinal,
-        false -> {
-            let found: u64 = lookup_ordinal_bsearch_loop(index, 0u64, count, target_id, 64u64);
-            match found < count {
-                true -> found,
+    transition start < end {
+        false -> pairs.length,
+        true -> {
+            let middle: u64 = start + ((end - start) / 2u64);
+            transition middle >= start && middle < end && end - (middle + 1u64) < end - start && middle - start < end - start {
+                false -> pairs.length,
+                true -> {
+                    let entry: MachineOrdinalPair = pairs[middle];
+                    transition {
+                        entry.machine_id == target_id -> entry.ordinal,
+                        entry.machine_id < target_id -> search_machine_ordinal(pairs, middle + 1u64, end, target_id),
+                        _ -> search_machine_ordinal(pairs, start, middle, target_id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// An empty index represents verified dense IDs. The active stamp count
+// bounds both representations and is the missing ordinal.
+machine lookup_machine_ordinal(
+    pairs: @[MachineOrdinalPair],
+    count: u64,
+    target_id: u64
+) -> u64 {
+    transition {
+        target_id == 0u64 -> count,
+        pairs.length == 0u64 ->
+            match target_id <= count {
+                true -> target_id - 1u64,
                 false -> count
+            },
+        count > pairs.length -> count,
+        _ -> {
+            let direct: bool = match target_id <= count {
+                true -> pairs[target_id - 1u64].machine_id == target_id,
+                false -> false
+            };
+            transition direct {
+                true -> pairs[target_id - 1u64].ordinal,
+                false -> search_machine_ordinal(pairs, 0u64, count, target_id)
             }
         }
     }
@@ -241,140 +174,155 @@ machine find_type_slot_loop(
     }
 }
 
-machine push_child_types_loop(
-    child_pool: @[u64],
-    start: u64,
-    count: u64,
-    offset: u64,
-    stack: @mutable [u64],
-    sp: u64
-) -> u64
-    requires start <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    requires sp <= stack.length
-    ensures result <= stack.length
-    terminates by count - offset
-{
-    match offset < count {
-        false -> sp,
-        true -> {
-            let idx: u64 = start + offset;
-            let next_sp: u64 = match idx < child_pool.length && sp < stack.length {
-                true -> {
-                    stack[sp] = child_pool[idx];
-                    sp + 1u64
-                },
-                false -> sp
-            };
-            push_child_types_loop(child_pool, start, count, offset + 1u64, stack, next_sp)
-        }
-    }
+// One slot per structural type. A link holds a one-based slot position.
+// Zero ends the pending stack and is reserved for unvisited slots.
+public data CleanupSlot [copy] {
+    stamp: u64;
+    previous: u64;
 }
 
-public data TypeCleanupOut [copy] {
+data PendingCleanup [copy] {
+    ok: bool;
+    head: u64;
+}
+
+public data ClaimProgress [copy] {
     ok: bool;
     written: u64;
 }
 
-machine collect_type_cleanup_dfs_loop(
+machine schedule_cleanup_type(
     types: @[StructuralTypeNode],
-    type_count: u64,
-    child_pool: @[u64],
-    ordinals: @[MachineOrdinalPair],
-    machine_count: u64,
-    visited_stamp: @mutable [u64],
+    slots: @mutable [CleanupSlot],
+    type_id: u64,
     stamp: u64,
-    stack: @mutable [u64],
-    sp: u64,
-    out_targets: @mutable [u64],
-    written: u64,
-    fuel: u64
-) -> TypeCleanupOut
-    requires type_count <= types.length
-    requires type_count <= visited_stamp.length
-    requires machine_count <= ordinals.length
-    requires sp <= stack.length
-    requires written <= out_targets.length
-    terminates by fuel
+    head: u64
+) -> PendingCleanup
+    requires types.length <= slots.length
 {
-    match fuel == 0u64 || sp == 0u64 {
-        true -> TypeCleanupOut { ok: true, written: written },
-        false -> {
-            let top: u64 = sp - 1u64;
-            let ty_id: u64 = stack[top];
-            let slot: u64 = find_type_slot_loop(types, type_count, ty_id, 0u64);
-            match slot < type_count {
-                false -> TypeCleanupOut { ok: false, written: written },
-                true ->
-                    match visited_stamp[slot] == stamp {
-                        true ->
-                            collect_type_cleanup_dfs_loop(
-                                types,
-                                type_count,
-                                child_pool,
-                                ordinals,
-                                machine_count,
-                                visited_stamp,
-                                stamp,
-                                stack,
-                                top,
-                                out_targets,
-                                written,
-                                fuel - 1u64
-                            ),
-                        false -> {
-                            visited_stamp[slot] = stamp;
-                            let node: StructuralTypeNode = types[slot];
-                            let next_written_ok: TypeCleanupOut = match node.has_nominal_cleanup {
-                                false -> TypeCleanupOut { ok: true, written: written },
-                                true -> {
-                                    let ord: u64 = lookup_machine_ordinal(ordinals, machine_count, node.cleanup_machine_id);
-                                    match ord < machine_count {
-                                        false -> TypeCleanupOut { ok: false, written: written },
-                                        true ->
-                                            match written < out_targets.length {
-                                                true -> {
-                                                    out_targets[written] = ord;
-                                                    TypeCleanupOut { ok: true, written: written + 1u64 }
-                                                },
-                                                false -> TypeCleanupOut { ok: true, written: written }
-                                            }
-                                    }
-                                }
-                            };
-                            match next_written_ok.ok {
-                                false -> next_written_ok,
-                                true -> {
-                                    let next_sp: u64 = match node.child_start <= 1048576u64 && node.child_count <= 1048576u64 {
-                                        true -> push_child_types_loop(child_pool, node.child_start, node.child_count, 0u64, stack, top),
-                                        false -> top
-                                    };
-                                    collect_type_cleanup_dfs_loop(
-                                        types,
-                                        type_count,
-                                        child_pool,
-                                        ordinals,
-                                        machine_count,
-                                        visited_stamp,
-                                        stamp,
-                                        stack,
-                                        next_sp,
-                                        out_targets,
-                                        next_written_ok.written,
-                                        fuel - 1u64
-                                    )
-                                }
-                            }
-                        }
-                    }
+    let index: u64 = match type_id > 0u64 && type_id <= types.length && types[type_id - 1u64].type_id == type_id {
+        true -> type_id - 1u64,
+        false -> find_type_slot_loop(types, types.length, type_id, 0u64)
+    };
+    transition {
+        type_id == 0u64 || index >= types.length -> PendingCleanup { ok: false, head: head },
+        slots[index].stamp == stamp -> PendingCleanup { ok: true, head: head },
+        _ -> {
+            slots[index] = CleanupSlot { stamp: stamp, previous: head };
+            PendingCleanup { ok: true, head: index + 1u64 }
+        }
+    }
+}
+
+machine schedule_children(
+    types: @[StructuralTypeNode],
+    slots: @mutable [CleanupSlot],
+    stamp: u64,
+    children: @[u64],
+    index: u64,
+    remaining: u64,
+    pending: PendingCleanup
+) -> PendingCleanup
+    requires types.length <= slots.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 || !pending.ok -> pending,
+        index >= children.length -> PendingCleanup { ok: false, head: pending.head },
+        _ -> {
+            let updated: PendingCleanup = schedule_cleanup_type(types, slots, children[index], stamp, pending.head);
+            schedule_children(types, slots, stamp, children, index + 1u64, remaining - 1u64, updated)
+        }
+    }
+}
+
+// Direct calls and nominal cleanup share one stamp per target. Check
+// membership before capacity so duplicates never consume another slot.
+machine record_direct_target(
+    target_id: u64,
+    ordinals: @[MachineOrdinalPair],
+    stamps: @mutable [u64],
+    stamp: u64,
+    targets: @mutable [u64],
+    written: u64
+) -> ClaimProgress
+    requires written <= targets.length
+    ensures result.written <= targets.length
+{
+    let ordinal: u64 = lookup_machine_ordinal(ordinals, stamps.length, target_id);
+    transition ordinal < stamps.length {
+        true -> append_unique_ordinal(ordinal, stamps, stamp, targets, written),
+        false -> ClaimProgress { ok: false, written: written }
+    }
+}
+
+// The transitive work queue uses the same membership and capacity check.
+machine append_unique_ordinal(
+    ordinal: u64,
+    stamps: @mutable [u64],
+    stamp: u64,
+    targets: @mutable [u64],
+    written: u64
+) -> ClaimProgress
+    requires written <= targets.length
+    ensures result.written <= targets.length
+{
+    transition {
+        ordinal >= stamps.length -> ClaimProgress { ok: false, written: written },
+        stamps[ordinal] == stamp -> ClaimProgress { ok: true, written: written },
+        written == targets.length -> ClaimProgress { ok: false, written: written },
+        _ -> {
+            stamps[ordinal] = stamp;
+            targets[written] = ordinal;
+            ClaimProgress { ok: true, written: written + 1u64 }
+        }
+    }
+}
+
+// Stamping on discovery bounds the number of pops by the type count,
+// including cycles and repeated fields that share a child type.
+machine walk_cleanup_types(
+    types: @[StructuralTypeNode],
+    slots: @mutable [CleanupSlot],
+    stamp: u64,
+    children: @[u64],
+    ordinals: @[MachineOrdinalPair],
+    target_stamps: @mutable [u64],
+    targets: @mutable [u64],
+    written: u64,
+    pending: PendingCleanup,
+    remaining: u64
+) -> ClaimProgress
+    requires types.length <= slots.length && written <= targets.length
+    ensures result.written <= targets.length
+    terminates by remaining
+{
+    transition {
+        !pending.ok || pending.head > types.length -> ClaimProgress { ok: false, written: written },
+        pending.head == 0u64 -> ClaimProgress { ok: true, written: written },
+        remaining == 0u64 -> ClaimProgress { ok: false, written: written },
+        _ -> {
+            let index: u64 = pending.head - 1u64;
+            let node: StructuralTypeNode = types[index];
+            let recorded: ClaimProgress = match node.has_nominal_cleanup {
+                false -> ClaimProgress { ok: true, written: written },
+                true -> record_direct_target(node.cleanup_machine_id, ordinals, target_stamps, stamp, targets, written)
+            };
+            transition recorded.ok {
+                false -> recorded,
+                true -> {
+                    let rest: PendingCleanup = PendingCleanup { ok: true, head: slots[index].previous };
+                    let updated: PendingCleanup = schedule_children(types, slots, stamp, children, node.child_start, node.child_count, rest);
+                    walk_cleanup_types(types, slots, stamp, children, ordinals, target_stamps, targets, recorded.written, updated, remaining - 1u64)
+                }
             }
         }
     }
 }
 
-// Traverse a root structural type's nominal cleanup closure using a generation-stamped
-// visited table (no per-machine zero-fill) and caller-owned reusable DFS stack.
+// Pass an empty ordinal slice only for verified dense IDs.
+// Start with cleared type slots and target stamps. Share a nonzero stamp across the place roots of one machine. On failure
+// discard the incomplete row and use a fresh stamp for another traversal.
 public machine collect_type_cleanup_machines(
     types: @[StructuralTypeNode],
     type_count: u64,
@@ -382,34 +330,32 @@ public machine collect_type_cleanup_machines(
     ordinals: @[MachineOrdinalPair],
     machine_count: u64,
     root_type_id: u64,
-    visited_stamp: @mutable [u64],
+    slots: @mutable [CleanupSlot],
     stamp: u64,
-    stack: @mutable [u64],
+    target_stamps: @mutable [u64],
     out_targets: @mutable [u64],
     written: u64
-) -> TypeCleanupOut
+) -> ClaimProgress
     requires type_count <= types.length
-    requires type_count <= visited_stamp.length
-    requires machine_count <= ordinals.length
     requires written <= out_targets.length
+    ensures result.written <= out_targets.length
 {
-    match stack.length == 0u64 {
-        true -> TypeCleanupOut { ok: false, written: written },
-        false -> {
-            stack[0u64] = root_type_id;
-            collect_type_cleanup_dfs_loop(
-                types,
-                type_count,
+    transition (ordinals.length == 0u64 || machine_count <= ordinals.length) && stamp > 0u64 && type_count <= slots.length && machine_count <= target_stamps.length {
+        false -> ClaimProgress { ok: false, written: written },
+        true -> {
+            let active: @[StructuralTypeNode] = @types[0u64..type_count];
+            let pending: PendingCleanup = schedule_cleanup_type(active, slots, root_type_id, stamp, 0u64);
+            walk_cleanup_types(
+                active,
+                slots,
+                stamp,
                 child_pool,
                 ordinals,
-                machine_count,
-                visited_stamp,
-                stamp,
-                stack,
-                1u64,
+                @mutable target_stamps[0u64..machine_count],
                 out_targets,
                 written,
-                256u64
+                pending,
+                type_count
             )
         }
     }
@@ -466,620 +412,262 @@ machine sort_slice_range_loop(
     }
 }
 
-machine dedup_slice_range_loop(
-    buf: @mutable [u64],
-    base: u64,
-    end: u64,
-    read_pos: u64,
-    write_pos: u64
-) -> u64
-    requires base <= write_pos
-    requires write_pos <= read_pos
-    requires read_pos <= end
-    requires end <= buf.length
-    ensures result <= end
-    terminates by end - read_pos
-{
-    match read_pos < end {
-        false -> write_pos,
-        true -> {
-            let val: u64 = buf[read_pos];
-            match write_pos == base {
-                true -> {
-                    buf[write_pos] = val;
-                    dedup_slice_range_loop(buf, base, end, read_pos + 1u64, write_pos + 1u64)
-                },
-                false ->
-                    match buf[write_pos - 1u64] == val {
-                        true -> dedup_slice_range_loop(buf, base, end, read_pos + 1u64, write_pos),
-                        false -> {
-                            buf[write_pos] = val;
-                            dedup_slice_range_loop(buf, base, end, read_pos + 1u64, write_pos + 1u64)
-                        }
-                    }
-            }
-        }
-    }
-}
-
-machine push_direct_callees_loop(
-    direct_callee_pool: @[u64],
-    start: u64,
-    count: u64,
-    offset: u64,
+machine record_direct_calls(
+    callees: @[u64],
+    index: u64,
+    remaining: u64,
     ordinals: @[MachineOrdinalPair],
-    machine_count: u64,
-    out_edges: @mutable [u64],
+    stamps: @mutable [u64],
+    stamp: u64,
+    edges: @mutable [u64],
     written: u64
-) -> TypeCleanupOut
-    requires start <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    requires machine_count <= ordinals.length
-    requires written <= out_edges.length
-    terminates by count - offset
+) -> ClaimProgress
+    requires written <= edges.length
+    ensures result.written <= edges.length
+    terminates by remaining
 {
-    match offset < count {
-        false -> TypeCleanupOut { ok: true, written: written },
-        true -> {
-            let idx: u64 = start + offset;
-            match idx < direct_callee_pool.length {
-                false -> TypeCleanupOut { ok: false, written: written },
-                true -> {
-                    let ord: u64 = lookup_machine_ordinal(ordinals, machine_count, direct_callee_pool[idx]);
-                    match ord < machine_count {
-                        false -> TypeCleanupOut { ok: false, written: written },
-                        true -> {
-                            let next_written: u64 = match written < out_edges.length {
-                                true -> {
-                                    out_edges[written] = ord;
-                                    written + 1u64
-                                },
-                                false -> written
-                            };
-                            push_direct_callees_loop(direct_callee_pool, start, count, offset + 1u64, ordinals, machine_count, out_edges, next_written)
-                        }
-                    }
-                }
+    transition {
+        remaining == 0u64 -> ClaimProgress { ok: true, written: written },
+        index >= callees.length -> ClaimProgress { ok: false, written: written },
+        _ -> {
+            let recorded: ClaimProgress = record_direct_target(callees[index], ordinals, stamps, stamp, edges, written);
+            transition recorded.ok {
+                false -> recorded,
+                true -> record_direct_calls(callees, index + 1u64, remaining - 1u64, ordinals, stamps, stamp, edges, recorded.written)
             }
         }
     }
 }
 
 machine collect_machine_place_types_loop(
-    place_type_pool: @[u64],
-    start: u64,
-    count: u64,
-    offset: u64,
+    place_types: @[u64],
+    index: u64,
+    remaining: u64,
     types: @[StructuralTypeNode],
-    type_count: u64,
     child_pool: @[u64],
     ordinals: @[MachineOrdinalPair],
-    machine_count: u64,
-    visited_type_stamp: @mutable [u64],
+    cleanup_slots: @mutable [CleanupSlot],
+    stamps: @mutable [u64],
     stamp: u64,
-    type_stack: @mutable [u64],
     out_edges: @mutable [u64],
     written: u64
-) -> TypeCleanupOut
-    requires start <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    requires type_count <= types.length
-    requires type_count <= visited_type_stamp.length
-    requires machine_count <= ordinals.length
+) -> ClaimProgress
     requires written <= out_edges.length
-    terminates by count - offset
+    terminates by remaining
 {
-    match offset < count {
-        false -> TypeCleanupOut { ok: true, written: written },
-        true -> {
-            let idx: u64 = start + offset;
-            match idx < place_type_pool.length {
-                false -> TypeCleanupOut { ok: false, written: written },
-                true -> {
-                    let res: TypeCleanupOut = collect_type_cleanup_machines(
+    transition {
+        remaining == 0u64 -> ClaimProgress { ok: true, written: written },
+        index >= place_types.length -> ClaimProgress { ok: false, written: written },
+        _ -> {
+            let collected: ClaimProgress = collect_type_cleanup_machines(
+                types,
+                types.length,
+                child_pool,
+                ordinals,
+                stamps.length,
+                place_types[index],
+                cleanup_slots,
+                stamp,
+                stamps,
+                out_edges,
+                written
+            );
+            transition collected.ok {
+                false -> collected,
+                true ->
+                    collect_machine_place_types_loop(
+                        place_types,
+                        index + 1u64,
+                        remaining - 1u64,
                         types,
-                        type_count,
                         child_pool,
                         ordinals,
-                        machine_count,
-                        place_type_pool[idx],
-                        visited_type_stamp,
+                        cleanup_slots,
+                        stamps,
                         stamp,
-                        type_stack,
                         out_edges,
-                        written
-                    );
-                    match res.ok {
-                        false -> res,
-                        true -> {
-                            let safe_w: u64 = match res.written <= out_edges.length {
-                                true -> res.written,
-                                false -> out_edges.length
-                            };
-                            collect_machine_place_types_loop(
-                                place_type_pool,
-                                start,
-                                count,
-                                offset + 1u64,
-                                types,
-                                type_count,
-                                child_pool,
-                                ordinals,
-                                machine_count,
-                                visited_type_stamp,
-                                stamp,
-                                type_stack,
-                                out_edges,
-                                safe_w
-                            )
-                        }
-                    }
-                }
+                        collected.written
+                    )
             }
         }
     }
 }
 
-machine finalize_direct_csr_row(
-    direct_headers: @mutable [ClosureRowHeader],
-    direct_edge_buf: @mutable [u64],
+// Publish a row only after ordinary calls and all cleanup targets fit.
+// Later rows can reuse the storage of an incomplete caller.
+machine build_direct_rows(
+    machines: @[MachineClaimDirectInput],
+    callees: @[u64],
+    place_types: @[u64],
+    types: @[StructuralTypeNode],
+    children: @[u64],
+    ordinals: @[MachineOrdinalPair],
+    cleanup_slots: @mutable [CleanupSlot],
+    stamps: @mutable [u64],
+    headers: @mutable [ClosureRowHeader],
+    edges: @mutable [u64],
+    cursor: u64,
+    caller: u64
+) -> u64
+    requires machines.length <= headers.length && caller <= machines.length
+    requires cursor <= edges.length
+    ensures result <= edges.length
+    terminates by machines.length - caller
+{
+    transition caller < machines.length {
+        false -> cursor,
+        true -> {
+            let input: MachineClaimDirectInput = machines[caller];
+            let stamp: u64 = caller + 1u64;
+            let calls: ClaimProgress = match input.has_dynamic_call {
+                true -> ClaimProgress { ok: false, written: cursor },
+                false -> record_direct_calls(callees, input.callee_start, input.callee_count, ordinals, stamps, stamp, edges, cursor)
+            };
+            let row: ClaimProgress = match calls.ok && calls.written <= edges.length {
+                true ->
+                    collect_machine_place_types_loop(
+                        place_types,
+                        input.place_type_start,
+                        input.place_type_count,
+                        types,
+                        children,
+                        ordinals,
+                        cleanup_slots,
+                        stamps,
+                        stamp,
+                        edges,
+                        calls.written
+                    ),
+                false -> ClaimProgress { ok: false, written: cursor }
+            };
+            let end: u64 = match row.ok && row.written >= cursor && row.written <= edges.length {
+                false -> {
+                    headers[caller] = ClosureRowHeader { complete: false, start: cursor, count: 0u64 };
+                    cursor
+                },
+                true -> {
+                    headers[caller] = ClosureRowHeader { complete: true, start: cursor, count: row.written - cursor };
+                    row.written
+                }
+            };
+            build_direct_rows(machines, callees, place_types, types, children, ordinals, cleanup_slots, stamps, headers, edges, end, caller + 1u64)
+        }
+    }
+}
+
+// The uncommitted row is also the work queue. Schedule each callee once,
+// keeping its ordinal until we have expanded the preceding machine.
+machine queue_callees(
+    edges: @[u64],
     index: u64,
-    edge_cursor: u64,
-    raw_end: u64
-) -> u64
-    requires index < direct_headers.length
-    requires edge_cursor <= direct_edge_buf.length
-    ensures result <= direct_edge_buf.length
-{
-    match raw_end <= direct_edge_buf.length {
-        false -> {
-            direct_headers[index] = ClosureRowHeader { complete: true, start: edge_cursor, count: 0u64 };
-            edge_cursor
-        },
-        true ->
-            match raw_end >= edge_cursor {
-                false -> {
-                    direct_headers[index] = ClosureRowHeader { complete: true, start: edge_cursor, count: 0u64 };
-                    edge_cursor
-                },
-                true ->
-                    match raw_end - edge_cursor > 1u64 {
-                        true -> {
-                            sort_slice_range_loop(direct_edge_buf, edge_cursor, raw_end, edge_cursor + 1u64);
-                            let final_end: u64 = dedup_slice_range_loop(direct_edge_buf, edge_cursor, raw_end, edge_cursor, edge_cursor);
-                            let final_len: u64 = match final_end >= edge_cursor {
-                                true -> final_end - edge_cursor,
-                                false -> 0u64
-                            };
-                            direct_headers[index] = ClosureRowHeader { complete: true, start: edge_cursor, count: final_len };
-                            final_end
-                        },
-                        false -> {
-                            direct_headers[index] = ClosureRowHeader {
-                                complete: true,
-                                start: edge_cursor,
-                                count: raw_end - edge_cursor
-                            };
-                            raw_end
-                        }
-                    }
-            }
-    }
-}
-
-machine build_one_direct_csr_row(
-    m: MachineClaimDirectInput,
-    machine_count: u64,
-    direct_callee_pool: @[u64],
-    place_type_pool: @[u64],
-    types: @[StructuralTypeNode],
-    type_count: u64,
-    child_pool: @[u64],
-    ordinals: @[MachineOrdinalPair],
-    visited_type_stamp: @mutable [u64],
-    type_stack: @mutable [u64],
-    direct_headers: @mutable [ClosureRowHeader],
-    direct_edge_buf: @mutable [u64],
-    edge_cursor: u64,
-    index: u64
-) -> u64
-    requires machine_count <= ordinals.length
-    requires index < machine_count
-    requires machine_count <= direct_headers.length
-    requires type_count <= types.length
-    requires type_count <= visited_type_stamp.length
-    requires edge_cursor <= direct_edge_buf.length
-    ensures result <= direct_edge_buf.length
-{
-    match m.has_dynamic_call {
-        true -> {
-            direct_headers[index] = ClosureRowHeader { complete: false, start: edge_cursor, count: 0u64 };
-            edge_cursor
-        },
-        false -> {
-            let after_direct: TypeCleanupOut = match m.callee_start <= 1048576u64 && m.callee_count <= 1048576u64 {
-                true ->
-                    push_direct_callees_loop(direct_callee_pool, m.callee_start, m.callee_count, 0u64, ordinals, machine_count, direct_edge_buf, edge_cursor),
-                false -> TypeCleanupOut { ok: false, written: edge_cursor }
-            };
-            match after_direct.ok {
-                false -> {
-                    direct_headers[index] = ClosureRowHeader { complete: false, start: edge_cursor, count: 0u64 };
-                    edge_cursor
-                },
-                true -> {
-                    let safe_after_direct: u64 = match after_direct.written <= direct_edge_buf.length {
-                        true -> after_direct.written,
-                        false -> direct_edge_buf.length
-                    };
-                    let stamp: u64 = index + 1u64;
-                    let after_types: TypeCleanupOut = match m.place_type_start <= 1048576u64 && m.place_type_count <= 1048576u64 {
-                        true ->
-                            collect_machine_place_types_loop(
-                                place_type_pool,
-                                m.place_type_start,
-                                m.place_type_count,
-                                0u64,
-                                types,
-                                type_count,
-                                child_pool,
-                                ordinals,
-                                machine_count,
-                                visited_type_stamp,
-                                stamp,
-                                type_stack,
-                                direct_edge_buf,
-                                safe_after_direct
-                            ),
-                        false -> TypeCleanupOut { ok: false, written: safe_after_direct }
-                    };
-                    match after_types.ok {
-                        false -> {
-                            direct_headers[index] = ClosureRowHeader { complete: false, start: edge_cursor, count: 0u64 };
-                            edge_cursor
-                        },
-                        true -> finalize_direct_csr_row(direct_headers, direct_edge_buf, index, edge_cursor, after_types.written)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine build_direct_csr_loop(
-    machines: @[MachineClaimDirectInput],
-    machine_count: u64,
-    direct_callee_pool: @[u64],
-    place_type_pool: @[u64],
-    types: @[StructuralTypeNode],
-    type_count: u64,
-    child_pool: @[u64],
-    ordinals: @[MachineOrdinalPair],
-    visited_type_stamp: @mutable [u64],
-    type_stack: @mutable [u64],
-    direct_headers: @mutable [ClosureRowHeader],
-    direct_edge_buf: @mutable [u64],
-    edge_cursor: u64,
-    index: u64
-) -> u64
-    requires machine_count <= machines.length
-    requires machine_count <= ordinals.length
-    requires machine_count <= direct_headers.length
-    requires type_count <= types.length
-    requires type_count <= visited_type_stamp.length
-    requires edge_cursor <= direct_edge_buf.length
-    requires index <= machine_count
-    terminates by machine_count - index
-{
-    match index < machine_count {
-        false -> edge_cursor,
-        true -> {
-            let next_cursor: u64 = build_one_direct_csr_row(
-                machines[index],
-                machine_count,
-                direct_callee_pool,
-                place_type_pool,
-                types,
-                type_count,
-                child_pool,
-                ordinals,
-                visited_type_stamp,
-                type_stack,
-                direct_headers,
-                direct_edge_buf,
-                edge_cursor,
-                index
-            );
-            build_direct_csr_loop(
-                machines,
-                machine_count,
-                direct_callee_pool,
-                place_type_pool,
-                types,
-                type_count,
-                child_pool,
-                ordinals,
-                visited_type_stamp,
-                type_stack,
-                direct_headers,
-                direct_edge_buf,
-                next_cursor,
-                index + 1u64
-            )
-        }
-    }
-}
-
-public data ExpandNodeOut [copy] {
-    sp: u64;
-    written: u64;
-}
-
-machine expand_direct_edges_loop(
-    direct_edge_buf: @[u64],
-    start: u64,
-    count: u64,
-    offset: u64,
-    machines: @[MachineClaimDirectInput],
-    machine_count: u64,
-    visited_stamp: @mutable [u64],
+    remaining: u64,
+    stamps: @mutable [u64],
     stamp: u64,
-    stack: @mutable [u64],
-    sp: u64,
-    out_closures: @mutable [u64],
+    reads: @mutable [u64],
     written: u64
-) -> ExpandNodeOut
-    requires start <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    requires sp <= stack.length
-    requires written <= out_closures.length
-    terminates by count - offset
+) -> ClaimProgress
+    requires written <= reads.length
+    ensures result.written <= reads.length
+    terminates by remaining
 {
-    match offset < count {
-        false -> ExpandNodeOut { sp: sp, written: written },
-        true -> {
-            let idx: u64 = start + offset;
-            let step: ExpandNodeOut = match idx < direct_edge_buf.length {
-                false -> ExpandNodeOut { sp: sp, written: written },
-                true -> {
-                    let next_ord: u64 = direct_edge_buf[idx];
-                    match next_ord < machine_count {
-                        false -> ExpandNodeOut { sp: sp, written: written },
-                        true ->
-                            match next_ord < visited_stamp.length {
-                                false -> ExpandNodeOut { sp: sp, written: written },
-                                true ->
-                                    match next_ord < machines.length {
-                                        false -> ExpandNodeOut { sp: sp, written: written },
-                                        true ->
-                                            match visited_stamp[next_ord] == stamp {
-                                                true -> ExpandNodeOut { sp: sp, written: written },
-                                                false -> {
-                                                    visited_stamp[next_ord] = stamp;
-                                                    let next_sp: u64 = match sp < stack.length {
-                                                        true -> {
-                                                            stack[sp] = next_ord;
-                                                            sp + 1u64
-                                                        },
-                                                        false -> sp
-                                                    };
-                                                    let next_w: u64 = match written < out_closures.length {
-                                                        true -> {
-                                                            out_closures[written] = machines[next_ord].machine_id;
-                                                            written + 1u64
-                                                        },
-                                                        false -> written
-                                                    };
-                                                    ExpandNodeOut { sp: next_sp, written: next_w }
-                                                }
-                                            }
-                                    }
-                            }
-                    }
-                }
-            };
-            expand_direct_edges_loop(
-                direct_edge_buf,
-                start,
-                count,
-                offset + 1u64,
-                machines,
-                machine_count,
-                visited_stamp,
-                stamp,
-                stack,
-                step.sp,
-                out_closures,
-                step.written
-            )
-        }
-    }
-}
-
-machine closure_dfs_loop(
-    direct_headers: @[ClosureRowHeader],
-    direct_edge_buf: @[u64],
-    machines: @[MachineClaimDirectInput],
-    machine_count: u64,
-    visited_stamp: @mutable [u64],
-    stamp: u64,
-    stack: @mutable [u64],
-    sp: u64,
-    out_closures: @mutable [u64],
-    written: u64,
-    fuel: u64
-) -> TypeCleanupOut
-    requires machine_count <= direct_headers.length
-    requires sp <= stack.length
-    requires written <= out_closures.length
-    terminates by fuel
-{
-    match fuel == 0u64 || sp == 0u64 {
-        true -> TypeCleanupOut { ok: true, written: written },
-        false -> {
-            let top: u64 = sp - 1u64;
-            let node: u64 = stack[top];
-            match node < machine_count {
-                false -> TypeCleanupOut { ok: false, written: written },
-                true -> {
-                    let hdr: ClosureRowHeader = direct_headers[node];
-                    match hdr.complete {
-                        false -> TypeCleanupOut { ok: false, written: written },
-                        true -> {
-                            let step: ExpandNodeOut = match hdr.start <= 1048576u64 && hdr.count <= 1048576u64 {
-                                true ->
-                                    expand_direct_edges_loop(
-                                        direct_edge_buf,
-                                        hdr.start,
-                                        hdr.count,
-                                        0u64,
-                                        machines,
-                                        machine_count,
-                                        visited_stamp,
-                                        stamp,
-                                        stack,
-                                        top,
-                                        out_closures,
-                                        written
-                                    ),
-                                false -> ExpandNodeOut { sp: top, written: written }
-                            };
-                            let safe_sp: u64 = match step.sp <= stack.length {
-                                true -> step.sp,
-                                false -> stack.length
-                            };
-                            let safe_w: u64 = match step.written <= out_closures.length {
-                                true -> step.written,
-                                false -> out_closures.length
-                            };
-                            closure_dfs_loop(
-                                direct_headers,
-                                direct_edge_buf,
-                                machines,
-                                machine_count,
-                                visited_stamp,
-                                stamp,
-                                stack,
-                                safe_sp,
-                                out_closures,
-                                safe_w,
-                                fuel - 1u64
-                            )
-                        }
-                    }
-                }
+    transition {
+        remaining == 0u64 -> ClaimProgress { ok: true, written: written },
+        index >= edges.length -> ClaimProgress { ok: false, written: written },
+        _ -> {
+            let queued: ClaimProgress = append_unique_ordinal(edges[index], stamps, stamp, reads, written);
+            transition queued.ok {
+                false -> queued,
+                true -> queue_callees(edges, index + 1u64, remaining - 1u64, stamps, stamp, reads, queued.written)
             }
         }
     }
 }
 
-machine compute_all_closures_loop(
-    direct_headers: @[ClosureRowHeader],
-    direct_edge_buf: @[u64],
+// Replace each queued ordinal with its published ID as it is consumed.
+// The root starts outside the queue so it never appears in its own row.
+machine collect_machine_reads(
+    direct: @[ClosureRowHeader],
+    edges: @[u64],
     machines: @[MachineClaimDirectInput],
-    machine_count: u64,
-    visited_stamp: @mutable [u64],
-    stack: @mutable [u64],
-    out_headers: @mutable [ClosureRowHeader],
-    out_closures: @mutable [u64],
+    stamps: @mutable [u64],
+    stamp: u64,
+    current: u64,
+    reads: @mutable [u64],
+    cursor: u64,
+    written: u64
+) -> ClaimProgress
+    requires current < direct.length && cursor <= reads.length && written <= reads.length
+    ensures result.written <= reads.length
+    terminates by reads.length - cursor
+{
+    let row: ClosureRowHeader = direct[current];
+    transition row.complete {
+        false -> ClaimProgress { ok: false, written: written },
+        true -> {
+            let queued: ClaimProgress = queue_callees(edges, row.start, row.count, stamps, stamp, reads, written);
+            transition {
+                !queued.ok || cursor == queued.written -> queued,
+                cursor < queued.written && cursor < reads.length -> {
+                    let callee: u64 = reads[cursor];
+                    transition callee < machines.length && callee < direct.length {
+                        false -> ClaimProgress { ok: false, written: written },
+                        true -> {
+                            reads[cursor] = machines[callee].machine_id;
+                            collect_machine_reads(direct, edges, machines, stamps, stamp, callee, reads, cursor + 1u64, queued.written)
+                        }
+                    }
+                },
+                _ -> ClaimProgress { ok: false, written: written }
+            }
+        }
+    }
+}
+
+// Commit only complete rows. A short buffer or an unresolved transitive
+// dependency leaves the cursor in place for the next machine.
+machine compute_all_closures_loop(
+    direct: @[ClosureRowHeader],
+    edges: @[u64],
+    machines: @[MachineClaimDirectInput],
+    stamps: @mutable [u64],
+    headers: @mutable [ClosureRowHeader],
+    reads: @mutable [u64],
     cursor: u64,
     root: u64
 ) -> u64
-    requires machine_count <= direct_headers.length
-    requires machine_count <= visited_stamp.length
-    requires machine_count <= out_headers.length
-    requires cursor <= out_closures.length
-    requires root <= machine_count
-    terminates by machine_count - root
+    requires stamps.length <= direct.length && stamps.length <= headers.length
+    requires root <= stamps.length && cursor <= reads.length
+    terminates by stamps.length - root
 {
-    match root < machine_count {
+    transition root < stamps.length {
         false -> cursor,
         true -> {
-            let hdr: ClosureRowHeader = direct_headers[root];
-            let next_cursor: u64 = match !hdr.complete {
+            let row: ClosureRowHeader = direct[root];
+            let progress: ClaimProgress = match row.complete && row.count > 0u64 {
+                false -> ClaimProgress { ok: row.complete, written: cursor },
                 true -> {
-                    out_headers[root] = ClosureRowHeader { complete: false, start: cursor, count: 0u64 };
+                    let stamp: u64 = root + 1u64;
+                    stamps[root] = stamp;
+                    collect_machine_reads(direct, edges, machines, stamps, stamp, root, reads, cursor, cursor)
+                }
+            };
+            let end: u64 = match progress.ok && progress.written >= cursor && progress.written <= reads.length {
+                false -> {
+                    headers[root] = ClosureRowHeader { complete: false, start: cursor, count: 0u64 };
                     cursor
                 },
-                false ->
-                    // Leaf machine fast path: zero stamp update or DFS work.
-                    match hdr.count == 0u64 {
-                        true -> {
-                            out_headers[root] = ClosureRowHeader { complete: true, start: cursor, count: 0u64 };
-                            cursor
-                        },
-                        false ->
-                            match stack.length == 0u64 {
-                                true -> {
-                                    out_headers[root] = ClosureRowHeader { complete: false, start: cursor, count: 0u64 };
-                                    cursor
-                                },
-                                false -> {
-                                    let stamp: u64 = root + 1u64;
-                                    visited_stamp[root] = stamp;
-                                    stack[0u64] = root;
-                                    let res: TypeCleanupOut = closure_dfs_loop(
-                                        direct_headers,
-                                        direct_edge_buf,
-                                        machines,
-                                        machine_count,
-                                        visited_stamp,
-                                        stamp,
-                                        stack,
-                                        1u64,
-                                        out_closures,
-                                        cursor,
-                                        512u64
-                                    );
-                                    match res.ok {
-                                        false -> {
-                                            out_headers[root] = ClosureRowHeader { complete: false, start: cursor, count: 0u64 };
-                                            cursor
-                                        },
-                                        true -> {
-                                            let safe_end: u64 = match res.written <= out_closures.length {
-                                                true ->
-                                                    match res.written >= cursor {
-                                                        true -> res.written,
-                                                        false -> cursor
-                                                    },
-                                                false -> cursor
-                                            };
-                                            let len: u64 = safe_end - cursor;
-                                            match len > 1u64 {
-                                                true -> {
-                                                    sort_slice_range_loop(out_closures, cursor, safe_end, cursor + 1u64);
-                                                },
-                                                false -> {
-                                                }
-                                            };
-                                            out_headers[root] = ClosureRowHeader { complete: true, start: cursor, count: len };
-                                            safe_end
-                                        }
-                                    }
-                                }
-                            }
-                    }
+                true -> {
+                    let count: u64 = progress.written - cursor;
+                    match count > 1u64 {
+                        true -> sort_slice_range_loop(reads, cursor, progress.written, cursor + 1u64),
+                        false -> {
+                        }
+                    };
+                    headers[root] = ClosureRowHeader { complete: true, start: cursor, count: count };
+                    progress.written
+                }
             };
-            let clamped_cursor: u64 = match next_cursor <= out_closures.length {
-                true -> next_cursor,
-                false -> out_closures.length
-            };
-            compute_all_closures_loop(
-                direct_headers,
-                direct_edge_buf,
-                machines,
-                machine_count,
-                visited_stamp,
-                stack,
-                out_headers,
-                out_closures,
-                clamped_cursor,
-                root + 1u64
-            )
+            compute_all_closures_loop(direct, edges, machines, stamps, headers, reads, end, root + 1u64)
         }
     }
 }
@@ -1103,11 +691,45 @@ machine mark_all_incomplete_loop(
     }
 }
 
-// Compute static transitive claim read sets for every machine in a module.
-// Mirrors `claims::static_claim_read_sets` using generation-stamped visited arrays
-// and flat CSR storage.
+machine clear_stamps(
+    stamps: @mutable [u64],
+    remaining: u64
+)
+    requires remaining <= stamps.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {
+        },
+        true -> {
+            stamps[remaining - 1u64] = 0u64;
+            clear_stamps(stamps, remaining - 1u64)
+        }
+    }
+}
+
+machine clear_cleanup_slots(
+    slots: @mutable [CleanupSlot],
+    remaining: u64
+)
+    requires remaining <= slots.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {
+        },
+        true -> {
+            slots[remaining - 1u64] = CleanupSlot { stamp: 0u64, previous: 0u64 };
+            clear_cleanup_slots(slots, remaining - 1u64)
+        }
+    }
+}
+
+// Dense IDs need no ordinal scratch. Other layouts need one pair per machine.
+// Direct headers and stamps need one slot per machine. Cleanup
+// needs one slot per structural type. Edge storage is shared across all
+// callers and needs one entry per distinct caller and target pair.
 public machine compute_static_claim_read_sets(
-    machine_ids: @[u64],
     machines: @[MachineClaimDirectInput],
     machine_count: u64,
     direct_callee_pool: @[u64],
@@ -1115,386 +737,67 @@ public machine compute_static_claim_read_sets(
     types: @[StructuralTypeNode],
     type_count: u64,
     child_pool: @[u64],
+    ordinals: @mutable [MachineOrdinalPair],
+    cleanup_slots: @mutable [CleanupSlot],
+    direct_headers: @mutable [ClosureRowHeader],
+    direct_edges: @mutable [u64],
+    stamps: @mutable [u64],
     out_headers: @mutable [ClosureRowHeader],
     out_closures: @mutable [u64]
 ) -> u64
-    requires machine_count <= machine_ids.length
     requires machine_count <= machines.length
-    requires machine_count <= out_headers.length
-    requires machine_count <= 32u64
-    requires type_count <= types.length
-    requires type_count <= 32u64
+    requires machine_count <= out_headers.length && type_count <= types.length
 {
-    let z_ord: MachineOrdinalPair = MachineOrdinalPair { machine_id: 0u64, ordinal: 0u64 };
-    mutable ordinals: [MachineOrdinalPair; 32] = [
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord,
-        z_ord
-    ];
-    match build_machine_ordinal_index(machine_ids, machine_count, @mutable ordinals[..]) {
+    let active: @[MachineClaimDirectInput] = @machines[0u64..machine_count];
+    let pair_count: u64 = match has_dense_machine_ids(active, 0u64) {
+        true -> 0u64,
+        false -> machine_count
+    };
+    transition pair_count <= ordinals.length && machine_count <= direct_headers.length && machine_count <= stamps.length && type_count <= cleanup_slots.length {
         false -> {
             mark_all_incomplete_loop(out_headers, machine_count, 0u64);
             0u64
         },
         true -> {
-            mutable visited_type_stamp: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable type_stack: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let z_hdr: ClosureRowHeader = ClosureRowHeader { complete: false, start: 0u64, count: 0u64 };
-            mutable direct_headers: [ClosureRowHeader; 32] = [
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr,
-                z_hdr
-            ];
-            mutable direct_edge_buf: [u64; 128] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let _: u64 = build_direct_csr_loop(
-                machines,
-                machine_count,
-                direct_callee_pool,
-                place_type_pool,
-                types,
-                type_count,
-                child_pool,
-                @ordinals[..],
-                @mutable visited_type_stamp[..],
-                @mutable type_stack[..],
-                @mutable direct_headers[..],
-                @mutable direct_edge_buf[..],
-                0u64,
-                0u64
-            );
-            mutable visited_machine_stamp: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable dfs_stack: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            compute_all_closures_loop(
-                @direct_headers[..],
-                @direct_edge_buf[..],
-                machines,
-                machine_count,
-                @mutable visited_machine_stamp[..],
-                @mutable dfs_stack[..],
-                out_headers,
-                out_closures,
-                0u64,
-                0u64
-            )
+            let valid: bool = match pair_count == 0u64 {
+                true -> true,
+                false -> build_sparse_ordinals(active, ordinals, 0u64)
+            };
+            transition valid {
+                false -> {
+                    mark_all_incomplete_loop(out_headers, machine_count, 0u64);
+                    0u64
+                },
+                true -> {
+                    clear_stamps(stamps, machine_count);
+                    clear_cleanup_slots(cleanup_slots, type_count);
+                    let edge_count: u64 = build_direct_rows(
+                        active,
+                        direct_callee_pool,
+                        place_type_pool,
+                        @types[0u64..type_count],
+                        child_pool,
+                        @ordinals[0u64..pair_count],
+                        cleanup_slots,
+                        @mutable stamps[0u64..machine_count],
+                        direct_headers,
+                        direct_edges,
+                        0u64,
+                        0u64
+                    );
+                    clear_stamps(stamps, machine_count);
+                    compute_all_closures_loop(
+                        @direct_headers[0u64..machine_count],
+                        @direct_edges[0u64..edge_count],
+                        active,
+                        @mutable stamps[0u64..machine_count],
+                        out_headers,
+                        out_closures,
+                        0u64,
+                        0u64
+                    )
+                }
+            }
         }
     }
 }

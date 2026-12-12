@@ -140,18 +140,13 @@ machine trim_hi_loop(
         false -> cur,
         true -> {
             let prev: u64 = cur - 1u64;
-            match prev < bits.length - base {
+            let idx: u64 = base + prev;
+            match idx < bits.length {
                 false -> cur,
                 true -> {
-                    let idx: u64 = base + prev;
-                    match idx < bits.length {
-                        false -> cur,
-                        true -> {
-                            match bits[idx] == 0u64 {
-                                true -> trim_hi_loop(bits, base, lo, prev),
-                                false -> cur
-                            }
-                        }
+                    match bits[idx] == 0u64 {
+                        true -> trim_hi_loop(bits, base, lo, prev),
+                        false -> cur
                     }
                 }
             }
@@ -849,10 +844,7 @@ machine enqueue_preds_loop(
                         true -> 0u64,
                         false -> q_tail + 1u64
                     };
-                    match next_tail < block_count && next_tail < queue.length {
-                        true -> enqueue_preds_loop(pred_entries, p_end, p_idx + 1u64, block_count, pending, queue, next_tail, q_len + 1u64),
-                        false -> q_len + 1u64
-                    }
+                    enqueue_preds_loop(pred_entries, p_end, p_idx + 1u64, block_count, pending, queue, next_tail, q_len + 1u64)
                 },
                 false -> enqueue_preds_loop(pred_entries, p_end, p_idx + 1u64, block_count, pending, queue, q_tail, q_len)
             }
@@ -1368,8 +1360,7 @@ machine sorted_unit_union_diff_loop(
     use_len: u64,
     ui: u64,
     out: @mutable [u16],
-    out_len: u64,
-    budget: u64
+    out_len: u64
 ) -> u64
     requires exit_len <= exit_units.length
         && ei <= exit_len
@@ -1377,123 +1368,22 @@ machine sorted_unit_union_diff_loop(
         && ki <= kill_len
         && use_len <= uses.length
         && ui <= use_len
+        && exit_len <= 1000000u64
+        && kill_len <= 1000000u64
+        && use_len <= 1000000u64
         && out_len <= out.length
-    terminates by budget
+    terminates by exit_len - ei + (kill_len - ki) + (use_len - ui)
 {
-    transition (budget == 0u64) {
-        true -> out_len,
-        false -> {
-            match ei < exit_len && ki < kill_len {
-                true -> {
-                    let ev: u16 = exit_units[ei];
-                    let kv: u16 = kills[ki];
-                    match kv < ev {
-                        true ->
-                            sorted_unit_union_diff_loop(exit_units, exit_len, ei, kills, kill_len, ki + 1u64, uses, use_len, ui, out, out_len, budget - 1u64),
-                        false -> {
-                            match kv == ev {
-                                true ->
-                                    sorted_unit_union_diff_loop(
-                                        exit_units,
-                                        exit_len,
-                                        ei + 1u64,
-                                        kills,
-                                        kill_len,
-                                        ki + 1u64,
-                                        uses,
-                                        use_len,
-                                        ui,
-                                        out,
-                                        out_len,
-                                        budget - 1u64
-                                    ),
-                                false -> {
-                                    match ui < use_len {
-                                        true -> {
-                                            let uv: u16 = uses[ui];
-                                            match uv < ev {
-                                                true -> {
-                                                    match out_len < out.length {
-                                                        true -> {
-                                                            out[out_len] = uv;
-                                                            sorted_unit_union_diff_loop(
-                                                                exit_units,
-                                                                exit_len,
-                                                                ei,
-                                                                kills,
-                                                                kill_len,
-                                                                ki,
-                                                                uses,
-                                                                use_len,
-                                                                ui + 1u64,
-                                                                out,
-                                                                out_len + 1u64,
-                                                                budget - 1u64
-                                                            )
-                                                        },
-                                                        false -> out_len
-                                                    }
-                                                },
-                                                false -> {
-                                                    let next_ui: u64 = match uv == ev {
-                                                        true -> ui + 1u64,
-                                                        false -> ui
-                                                    };
-                                                    match out_len < out.length {
-                                                        true -> {
-                                                            out[out_len] = ev;
-                                                            sorted_unit_union_diff_loop(
-                                                                exit_units,
-                                                                exit_len,
-                                                                ei + 1u64,
-                                                                kills,
-                                                                kill_len,
-                                                                ki,
-                                                                uses,
-                                                                use_len,
-                                                                next_ui,
-                                                                out,
-                                                                out_len + 1u64,
-                                                                budget - 1u64
-                                                            )
-                                                        },
-                                                        false -> out_len
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            match out_len < out.length {
-                                                true -> {
-                                                    out[out_len] = ev;
-                                                    sorted_unit_union_diff_loop(
-                                                        exit_units,
-                                                        exit_len,
-                                                        ei + 1u64,
-                                                        kills,
-                                                        kill_len,
-                                                        ki,
-                                                        uses,
-                                                        use_len,
-                                                        ui,
-                                                        out,
-                                                        out_len + 1u64,
-                                                        budget - 1u64
-                                                    )
-                                                },
-                                                false -> out_len
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
+    match ei < exit_len && ki < kill_len {
+        true -> {
+            let ev: u16 = exit_units[ei];
+            let kv: u16 = kills[ki];
+            match kv < ev {
+                true -> sorted_unit_union_diff_loop(exit_units, exit_len, ei, kills, kill_len, ki + 1u64, uses, use_len, ui, out, out_len),
                 false -> {
-                    match ei < exit_len {
-                        true -> {
-                            let ev: u16 = exit_units[ei];
+                    match kv == ev {
+                        true -> sorted_unit_union_diff_loop(exit_units, exit_len, ei + 1u64, kills, kill_len, ki + 1u64, uses, use_len, ui, out, out_len),
+                        false -> {
                             match ui < use_len {
                                 true -> {
                                     let uv: u16 = uses[ui];
@@ -1513,8 +1403,7 @@ machine sorted_unit_union_diff_loop(
                                                         use_len,
                                                         ui + 1u64,
                                                         out,
-                                                        out_len + 1u64,
-                                                        budget - 1u64
+                                                        out_len + 1u64
                                                     )
                                                 },
                                                 false -> out_len
@@ -1539,8 +1428,7 @@ machine sorted_unit_union_diff_loop(
                                                         use_len,
                                                         next_ui,
                                                         out,
-                                                        out_len + 1u64,
-                                                        budget - 1u64
+                                                        out_len + 1u64
                                                     )
                                                 },
                                                 false -> out_len
@@ -1563,21 +1451,30 @@ machine sorted_unit_union_diff_loop(
                                                 use_len,
                                                 ui,
                                                 out,
-                                                out_len + 1u64,
-                                                budget - 1u64
+                                                out_len + 1u64
                                             )
                                         },
                                         false -> out_len
                                     }
                                 }
                             }
-                        },
-                        false -> {
-                            match ui < use_len {
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            match ei < exit_len {
+                true -> {
+                    let ev: u16 = exit_units[ei];
+                    match ui < use_len {
+                        true -> {
+                            let uv: u16 = uses[ui];
+                            match uv < ev {
                                 true -> {
                                     match out_len < out.length {
                                         true -> {
-                                            out[out_len] = uses[ui];
+                                            out[out_len] = uv;
                                             sorted_unit_union_diff_loop(
                                                 exit_units,
                                                 exit_len,
@@ -1589,16 +1486,62 @@ machine sorted_unit_union_diff_loop(
                                                 use_len,
                                                 ui + 1u64,
                                                 out,
-                                                out_len + 1u64,
-                                                budget - 1u64
+                                                out_len + 1u64
                                             )
                                         },
                                         false -> out_len
                                     }
                                 },
+                                false -> {
+                                    let next_ui: u64 = match uv == ev {
+                                        true -> ui + 1u64,
+                                        false -> ui
+                                    };
+                                    match out_len < out.length {
+                                        true -> {
+                                            out[out_len] = ev;
+                                            sorted_unit_union_diff_loop(
+                                                exit_units,
+                                                exit_len,
+                                                ei + 1u64,
+                                                kills,
+                                                kill_len,
+                                                ki,
+                                                uses,
+                                                use_len,
+                                                next_ui,
+                                                out,
+                                                out_len + 1u64
+                                            )
+                                        },
+                                        false -> out_len
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            match out_len < out.length {
+                                true -> {
+                                    out[out_len] = ev;
+                                    sorted_unit_union_diff_loop(exit_units, exit_len, ei + 1u64, kills, kill_len, ki, uses, use_len, ui, out, out_len + 1u64)
+                                },
                                 false -> out_len
                             }
                         }
+                    }
+                },
+                false -> {
+                    match ui < use_len {
+                        true -> {
+                            match out_len < out.length {
+                                true -> {
+                                    out[out_len] = uses[ui];
+                                    sorted_unit_union_diff_loop(exit_units, exit_len, ei, kills, kill_len, ki, uses, use_len, ui + 1u64, out, out_len + 1u64)
+                                },
+                                false -> out_len
+                            }
+                        },
+                        false -> out_len
                     }
                 }
             }
@@ -1622,33 +1565,37 @@ public machine sorted_unit_union_diff(
         && kill_len <= 1000000u64
         && use_len <= 1000000u64
 {
-    sorted_unit_union_diff_loop(exit_units, exit_len, 0u64, kills, kill_len, 0u64, uses, use_len, 0u64, out, 0u64, exit_len + kill_len + use_len + 1u64)
+    match exit_len == 0u64 && use_len == 0u64 {
+        true -> 0u64,
+        false -> sorted_unit_union_diff_loop(exit_units, exit_len, 0u64, kills, kill_len, 0u64, uses, use_len, 0u64, out, 0u64)
+    }
 }
 
-machine incoming_arg_search_loop(
+machine incoming_arg_search_span(
     subs: @[EdgeSub],
     destination: u32,
     lo: u64,
-    hi: u64,
-    budget: u64
+    span: u64
 ) -> u32
-    requires lo <= hi && hi <= subs.length
-    terminates by budget
+    requires lo <= subs.length && span <= subs.length - lo
+    terminates by span
 {
-    transition (lo >= hi || budget == 0u64) {
+    match span == 0u64 {
         true -> destination,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < subs.length - lo {
                 false -> destination,
                 true -> {
+                    let mid: u64 = lo + half;
                     let sub: EdgeSub = subs[mid];
                     match sub.parameter == destination {
                         true -> sub.argument,
                         false -> {
                             match sub.parameter < destination {
-                                true -> incoming_arg_search_loop(subs, destination, mid + 1u64, hi, budget - 1u64),
-                                false -> incoming_arg_search_loop(subs, destination, lo, mid, budget - 1u64)
+                                true -> incoming_arg_search_span(subs, destination, mid + 1u64, span_m1 - half),
+                                false -> incoming_arg_search_span(subs, destination, lo, half)
                             }
                         }
                     }
@@ -1665,5 +1612,8 @@ public machine incoming_argument(
 ) -> u32
     requires sub_count <= subs.length
 {
-    incoming_arg_search_loop(subs, destination, 0u64, sub_count, 64u64)
+    match sub_count == 0u64 {
+        true -> destination,
+        false -> incoming_arg_search_span(subs, destination, 0u64, sub_count)
+    }
 }

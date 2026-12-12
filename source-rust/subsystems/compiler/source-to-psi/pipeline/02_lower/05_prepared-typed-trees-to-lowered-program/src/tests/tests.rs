@@ -2542,6 +2542,23 @@ fn callee_first_outcomes_agree_with_whole_program_rounds() {
     assert_eq!(settled, rounds);
 }
 
+#[test]
+fn outcomes_propagate_around_a_long_call_cycle() {
+    let mut program: Vec<_> = (2..=257).map(|callee| vec![Step::Call(callee)]).collect();
+    program.push(vec![Step::Crash(true, CrashCause::Trap), Step::Call(1)]);
+    let ceilings = vec![CrashCeiling::Inferred; program.len()];
+    let (settled, visits, rounds, round_visits) = settle_both(&program, &ceilings, &[], None);
+    let settled = settled.unwrap();
+    assert_eq!(settled, rounds.unwrap());
+    assert!(visits < round_visits);
+    let expected = routes(&[CrashCause::Trap]);
+    assert!(
+        settled
+            .values()
+            .all(|outcome| outcome.crash_routes == expected)
+    );
+}
+
 /// Among bodies that refuse, the lowest machine is named. The first machine's
 /// refused instruction remains reachable through an ordinary call in either walk.
 #[test]

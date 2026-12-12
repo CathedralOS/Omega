@@ -522,4 +522,15 @@ public machine test_static_contracts_index_and_invocations()
     assert_eq_u64(out_inv[1u64], 20u64);
     assert_eq_u64(out_inv[2u64], 30u64);
     assert_eq_u64(out_inv[3u64], 40u64);
+
+    // Monotonic-tail binding insert classification and empty-table publish gate.
+    assert_eq_u64(|fs|::classify_record_binding_tail_insert(@bindings[..], 0u64, p_lo), |fs|::BINDING_INSERT_TAIL_APPEND);
+    assert_eq_u64(|fs|::classify_record_binding_tail_insert(@bindings[..], 2u64, p_hi), |fs|::BINDING_INSERT_TAIL_DUPLICATE);
+    let p_higher: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 40u64, generation: 1u64 };
+    assert_eq_u64(|fs|::classify_record_binding_tail_insert(@bindings[..], 2u64, p_higher), |fs|::BINDING_INSERT_TAIL_APPEND);
+    assert_eq_u64(|fs|::classify_record_binding_tail_insert(@bindings[..], 2u64, p_lo), |fs|::BINDING_INSERT_BINARY_SEARCH);
+
+    assert_true(!|fs|::should_publish_static_contracts(0u64, 0u64));
+    assert_true(|fs|::should_publish_static_contracts(1u64, 0u64));
+    assert_true(|fs|::should_publish_static_contracts(0u64, 2u64));
 }

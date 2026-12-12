@@ -48,12 +48,6 @@ impl<'program> DeclaredCallTargets<'program> {
         {
             return true;
         }
-        if program.machine_by_own_or_state_symbol(symbol).is_some()
-            || program.operator_definition_by_symbol(symbol).is_some()
-            || program.trait_machine_signature(symbol).is_some()
-        {
-            return receiver.is_none_or(|receiver| static_namespace(program, receiver));
-        }
         match program.symbols.get(symbol).kind {
             // Named mathematical definitions use their retained source row.
             // Sealed Identity has its own mathematical statement call form.
@@ -115,13 +109,29 @@ impl<'program> DeclaredCallTargets<'program> {
                             )
                         });
             }
-            _ => {}
+            SymbolKind::Machine | SymbolKind::State => {
+                if program.machine_by_own_or_state_symbol(symbol).is_some()
+                    || program.operator_definition_by_symbol(symbol).is_some()
+                    || program.trait_machine_signature(symbol).is_some()
+                {
+                    return receiver.is_none_or(|receiver| static_namespace(program, receiver));
+                }
+            }
+            _ => {
+                if program.operator_definition_by_symbol(symbol).is_some()
+                    || program.trait_machine_signature(symbol).is_some()
+                {
+                    return receiver.is_none_or(|receiver| static_namespace(program, receiver));
+                }
+            }
         }
         // An evidence child belongs to its actual bound namespace. Reuse the
         // applied-requirement query; a similarly named binder or a value receiver
         // cannot supply this declaration, and ambiguity remains unavailable.
         let binder = program.symbols.get(symbol).parent;
         binder.is_valid()
+            && program.symbols.symbols().nodes().is_valid(binder)
+            && program.symbols.get(binder).kind == SymbolKind::ConformanceParameter
             && receiver.is_none_or(|receiver| receiver == binder)
             && matches!(
                 program.evidence_bound_requirement(

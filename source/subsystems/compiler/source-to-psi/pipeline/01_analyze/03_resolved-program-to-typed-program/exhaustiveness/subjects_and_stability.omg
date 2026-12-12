@@ -315,3 +315,51 @@ public machine check_guard_storage_mutation_risk(
         }
     }
 }
+
+// --- O(1) data-definition position lookup & binding-pass convergence ---
+// Mirrors `exhaustiveness/arms.rs` (`position_by_symbol`) and
+// `exhaustiveness/exhaustiveness.rs` (`ensure_coverage_bindings`).
+
+public data DataPositionSlot [copy] {
+    present: bool;
+    data_index: u32;
+}
+
+public data CoveragePassPlan [copy] {
+    needs_extra_passes: bool;
+    max_extra_passes: u64;
+}
+
+// O(1) dense symbol-position lookup replacing linear `data_definitions.iter().position(...)`.
+public machine lookup_data_definition_position(
+    symbol_positions: @[DataPositionSlot],
+    target_symbol: u32,
+    symbol_valid: bool
+) -> u32 {
+    let symbol_slot: u64 = target_symbol as u64;
+    match symbol_valid && symbol_slot < symbol_positions.length {
+        false -> SUBJ_ABSENT,
+        true -> {
+            let entry: DataPositionSlot = symbol_positions[symbol_slot];
+            match entry.present {
+                true -> entry.data_index,
+                false -> SUBJ_ABSENT
+            }
+        }
+    }
+}
+
+// Mirrors `ensure_coverage_bindings`: stops after the initial pass when every
+// inferred or captured local already resolved its type, capping extra passes
+// to the count of unresolved inferred locals rather than all state locals.
+public machine plan_coverage_binding_passes(
+    unresolved_inferred_locals: u64
+) -> CoveragePassPlan {
+    match unresolved_inferred_locals == 0u64 {
+        true -> CoveragePassPlan { needs_extra_passes: false, max_extra_passes: 0u64 },
+        false -> CoveragePassPlan {
+                needs_extra_passes: true,
+                max_extra_passes: unresolved_inferred_locals
+            }
+    }
+}

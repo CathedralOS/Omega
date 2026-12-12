@@ -382,10 +382,7 @@ impl PolicySource<'_> {
         }
         let mut qualifications = Vec::new();
         for (position, domain) in &metadata.parameter_qualifications {
-            if let Ok(index) = metadata
-                .structural_parameter_positions
-                .binary_search(position)
-            {
+            if let Some(index) = lookup_sorted(&metadata.structural_parameter_positions, position) {
                 qualifications.push(PackageReviewParameterQualification {
                     structural_index: u32::try_from(index).map_err(|_| {
                         unavailable("a requirement's structural parameter position")
@@ -473,5 +470,30 @@ impl PolicySource<'_> {
             ),
             parameter_qualification_preconditions: qualifications,
         })
+    }
+}
+
+fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
+    let first = slice.first()?;
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search(target)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }

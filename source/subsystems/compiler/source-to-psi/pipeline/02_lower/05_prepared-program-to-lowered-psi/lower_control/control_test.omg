@@ -441,3 +441,31 @@ public machine test_machine_order_scc_condensation_and_callee_first_waves()
     require_true(|mo|::speculative_plan_is_stale(0u64, false, 1u64));
     require_true(!|mo|::speculative_plan_is_stale(0u64, false, 0u64));
 }
+
+public machine test_distinct_case_arms_and_flat_scratch_bitset()
+    satisfies Stage05LoweringControlTests::run
+    crashes? Trap
+{
+    // All-distinct arms take the fast path and preserve source order.
+    let distinct: [u64; 3] = [30u64, 10u64, 20u64];
+    mutable out_cases: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let s1: |ag|::CaseGroupingSummary = |ag|::group_distinct_case_arms(@distinct[..], 3u64, @mutable out_cases[..]);
+    require_true(s1.unique_count == 3u64 && s1.all_distinct_fast_path);
+    require_true(out_cases[0u64] == 30u64 && out_cases[1u64] == 10u64 && out_cases[2u64] == 20u64);
+
+    // Guarded duplicate case falls back to grouped cases while keeping first-seen order.
+    let guarded: [u64; 4] = [10u64, 20u64, 10u64, 30u64];
+    let s2: |ag|::CaseGroupingSummary = |ag|::group_distinct_case_arms(@guarded[..], 4u64, @mutable out_cases[..]);
+    require_true(s2.unique_count == 3u64 && !s2.all_distinct_fast_path);
+    require_true(out_cases[0u64] == 10u64 && out_cases[1u64] == 20u64 && out_cases[2u64] == 30u64);
+
+    // Flattened count * word_count scratch bitset: word_count == 0 short-circuits false; multi-word lookup works.
+    let empty_bits: [u64; 0] = [];
+    require_true(!|ag|::flat_scratch_bit_is_set(@empty_bits[..], 0u64, 0u64, 0u64));
+    // 2 blocks x 2 words (128 bits/block): block 0 bit 5 set; block 1 bit 66 (word 1 bit 2) set.
+    let flat_bits: [u64; 4] = [32u64, 0u64, 0u64, 4u64];
+    require_true(|ag|::flat_scratch_bit_is_set(@flat_bits[..], 2u64, 0u64, 5u64));
+    require_true(!|ag|::flat_scratch_bit_is_set(@flat_bits[..], 2u64, 0u64, 6u64));
+    require_true(|ag|::flat_scratch_bit_is_set(@flat_bits[..], 2u64, 1u64, 66u64));
+    require_true(!|ag|::flat_scratch_bit_is_set(@flat_bits[..], 2u64, 1u64, 65u64));
+}

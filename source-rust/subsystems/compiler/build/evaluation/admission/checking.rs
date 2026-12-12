@@ -355,7 +355,16 @@ mod tests {
     use super::settle_rejoined_build_slice;
     use crate::build_evaluation_result::{BuildConstants, BuildSubjectValidation, CompileFailure};
 
-    fn settle(constants: &BuildConstants) -> Result<(), Vec<String>> {
+    fn assert_admission_error(refusal: &diagnostics::Diagnostic) {
+        assert_eq!(refusal.severity, diagnostics::DiagnosticSeverity::Error);
+        assert_eq!(
+            refusal.refusal_kind,
+            Some(diagnostics::BuildRefusalKind::BuildAdmissionInvalid.into()),
+            "{refusal:?}"
+        );
+    }
+
+    fn settle(constants: &BuildConstants) -> Result<(), Vec<diagnostics::Diagnostic>> {
         let typed = source_compiler::representations::source_state::TypedTrees::default();
         settle_rejoined_build_slice(
             constants,
@@ -369,13 +378,7 @@ mod tests {
             &mut artifacts::compile_timings::CompileTimings::default(),
         )
         .map(|_| ())
-        .map_err(|refusals| {
-            refusals
-                .into_diagnostics()
-                .into_iter()
-                .map(|refusal| refusal.message)
-                .collect()
-        })
+        .map_err(CompileFailure::into_diagnostics)
     }
 
     /// An admission that folded nothing, for a module that names no
@@ -393,11 +396,8 @@ mod tests {
         }
     }
 
-    /// The twin: the accepted module names constants the later frontier
-    /// does not declare, one of them never evaluated. Settling them needs
-    /// the evaluator, so each is refused by name.
     #[test]
-    fn a_build_that_reads_constants_the_frontier_lacks_is_refused_naming_each() {
+    fn missing_declarations_are_refused_by_name_even_with_a_cached_value() {
         let refusals = settle(&BuildConstants {
             folded_under_providers: false,
             read: vec![
@@ -407,18 +407,16 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(refusals.len(), 2);
-        assert!(
-            refusals[0].contains("reads constant `LIMIT`"),
-            "{refusals:?}"
-        );
-        assert!(refusals[1].contains("reads constant `linux_x86_64`"));
-        assert!(refusals.iter().all(|refusal| {
-            refusal.starts_with("no product route yet:")
-                && refusal.ends_with("requires the constant evaluator")
-        }));
+        for (refusal, name) in refusals.iter().zip(["LIMIT", "linux_x86_64"]) {
+            assert_admission_error(refusal);
+            assert!(
+                refusal.message.contains(&format!("`{name}`")),
+                "{refusal:?}"
+            );
+            assert!(refusal.message.contains("Product"), "{refusal:?}");
+        }
     }
 
-    /// A fold under provider plans is owed even when no name was recorded.
     #[test]
     fn a_provider_fold_is_refused_without_any_recorded_read() {
         let refusals = settle(&BuildConstants {
@@ -427,7 +425,12 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(refusals.len(), 1);
-        assert!(refusals[0].contains("folded a constant under its provider plans"));
+        assert_admission_error(&refusals[0]);
+        let message = &refusals[0].message;
+        assert!(
+            message.contains("folded") && message.contains("Product"),
+            "{message}"
+        );
     }
 
     fn source(text: &str) -> source_compiler::representations::source_state::TypedTrees {
@@ -483,6 +486,41 @@ mod tests {
                 },
             },
         )
+    }
+
+    #[test]
+    fn staged_reads_must_match_the_retyped_build_by_declaration_and_value() {
+        let prepared = prepare(source(
+            "const FIRST:u64=4u64; const SECOND:u64=9u64; machine build()->u64 {FIRST + SECOND}",
+        ))
+        .unwrap();
+        let current = BuildConstants {
+            folded_under_providers: false,
+            read: source_compiler::publication::ConstantRead::from_preparation(&prepared.program),
+        };
+        assert_eq!(current.read.len(), 2);
+        let compare = |staged: &BuildConstants| {
+            super::compare_rejoined_constants(staged, &current, prepared.program.trees())
+        };
+        // Separate stages can execute in a different order and demand a constant twice.
+        let mut staged = current.clone();
+        staged.read.reverse();
+        staged.read.push(staged.read[0].clone());
+        compare(&staged).unwrap();
+
+        let mut incomplete = staged.clone();
+        incomplete.read[2].value = None;
+        let refusals = settle(&incomplete).unwrap_err();
+        assert_eq!(refusals.len(), 1);
+        assert_admission_error(&refusals[0]);
+        assert!(refusals[0].message.contains(&incomplete.read[2].name));
+
+        // A conflicting repeat must survive deduplication and fail the comparison.
+        staged.read[2].value = staged.read[1].value.clone();
+        let refusals = compare(&staged).unwrap_err();
+        assert_eq!(refusals.len(), 1);
+        assert_admission_error(&refusals[0]);
+        assert!(refusals[0].message.contains("value"), "{refusals:?}");
     }
 
     #[test]

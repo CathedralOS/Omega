@@ -723,9 +723,69 @@ public machine normalize_connective(
         true -> PROP_CONJUNCTION,
         false -> PROP_DISJUNCTION
     };
-    mutable stack: [u64; 64];
-    let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, @mutable stack[..], 0u64);
-    flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, @mutable stack[..], sp, flat_out, 0u64, 1048576u64)
+    match parts.length == 0u64 {
+        true -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 },
+        false ->
+            match parts.length == 1u64 {
+                true -> {
+                    let only_node_index: u64 = parts[0u64];
+                    match only_node_index < nodes.length {
+                        false -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 },
+                        true -> {
+                            let only_node: PropNode = nodes[only_node_index];
+                            match only_node.kind == zero_kind {
+                                true -> ConnectiveResult {
+                                        kind: zero_kind,
+                                        single_node: only_node_index,
+                                        child_count: 0u64
+                                    },
+                                false ->
+                                    match only_node.kind == unit_kind {
+                                        true -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 },
+                                        false ->
+                                            match only_node.kind == same_kind {
+                                                false ->
+                                                    match flat_out.length > 0u64 {
+                                                        true -> {
+                                                            flat_out[0u64] = only_node_index;
+                                                            ConnectiveResult {
+                                                                kind: PROP_SCALAR_FACT,
+                                                                single_node: only_node_index,
+                                                                child_count: 1u64
+                                                            }
+                                                        },
+                                                        false -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 }
+                                                    },
+                                                true -> {
+                                                    mutable stack: [u64; 64];
+                                                    let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, @mutable stack[..], 0u64);
+                                                    flatten_connective_step(
+                                                        nodes,
+                                                        children,
+                                                        conjunction,
+                                                        unit_kind,
+                                                        zero_kind,
+                                                        same_kind,
+                                                        @mutable stack[..],
+                                                        sp,
+                                                        flat_out,
+                                                        0u64,
+                                                        1048576u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    mutable stack: [u64; 64];
+                    let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, @mutable stack[..], 0u64);
+                    flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, @mutable stack[..], sp, flat_out, 0u64, 1048576u64)
+                }
+            }
+    }
 }
 
 // Two-pointer O(S + L) sorted intersection: retains elements in `shared[0..s_len]`

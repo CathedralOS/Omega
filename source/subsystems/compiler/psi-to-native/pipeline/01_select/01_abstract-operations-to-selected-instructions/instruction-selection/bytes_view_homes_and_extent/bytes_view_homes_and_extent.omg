@@ -527,119 +527,122 @@ machine resolve_worklist_loop(
     work_len: u64,
     explored: @mutable [u64],
     explored_len: u64,
-    fuel: u64
+    rem_explored: u64
 ) -> RootResolveResult
-    requires root_len <= roots.length && work_len <= work_slots.length && work_slots.length == work_extents.length && explored_len <= explored.length
-    terminates by fuel
+    requires root_len <= roots.length
+        && work_len <= work_slots.length
+        && work_slots.length == work_extents.length
+        && explored_len <= explored.length
+        && rem_explored <= explored.length
+    requires work_slots.length <= 1048576u64 && explored.length <= 1048576u64
+    terminates by 1048577u64 * rem_explored + work_len
 {
     match work_len == 0u64 {
         true -> RootResolveResult { ok: root_len > 0u64, count: root_len },
-        false ->
-            match fuel == 0u64 {
-                true -> RootResolveResult { ok: false, count: 0u64 },
-                false -> {
-                    let top: u64 = work_len - 1u64;
-                    let cur_slot: u64 = work_slots[top];
-                    let cur_extent: u64 = work_extents[top];
-                    match contains_u64_loop(explored, explored_len, 0u64, cur_slot) {
-                        true -> resolve_worklist_loop(views, decls, edges, roots, root_len, work_slots, work_extents, top, explored, explored_len, fuel - 1u64),
-                        false ->
-                            match explored_len >= explored.length {
-                                true -> RootResolveResult { ok: false, count: 0u64 },
-                                false -> {
-                                    explored[explored_len] = cur_slot;
-                                    let next_exp: u64 = explored_len + 1u64;
-                                    let v_idx: u64 = find_view_loop(views, 0u64, cur_slot);
-                                    match v_idx != NO_ID && v_idx < views.length {
+        false -> {
+            let top: u64 = work_len - 1u64;
+            let cur_slot: u64 = work_slots[top];
+            let cur_extent: u64 = work_extents[top];
+            match contains_u64_loop(explored, explored_len, 0u64, cur_slot) {
+                true -> resolve_worklist_loop(views, decls, edges, roots, root_len, work_slots, work_extents, top, explored, explored_len, rem_explored),
+                false ->
+                    match explored_len >= explored.length || rem_explored == 0u64 {
+                        true -> RootResolveResult { ok: false, count: 0u64 },
+                        false -> {
+                            explored[explored_len] = cur_slot;
+                            let next_exp: u64 = explored_len + 1u64;
+                            let next_rem: u64 = rem_explored - 1u64;
+                            let cur_rank: u64 = 1048577u64 * rem_explored + work_len;
+                            let v_idx: u64 = find_view_loop(views, 0u64, cur_slot);
+                            match v_idx != NO_ID && v_idx < views.length {
+                                true -> {
+                                    let v: ByteViewHome = views[v_idx];
+                                    match v.root_slot != NO_ID {
                                         true -> {
-                                            let v: ByteViewHome = views[v_idx];
-                                            match v.root_slot != NO_ID {
-                                                true -> {
-                                                    let next_rlen: u64 = push_unique_root(roots, root_len, v.root_slot, v.root_length);
-                                                    match next_rlen <= roots.length {
-                                                        true ->
-                                                            resolve_worklist_loop(
-                                                                views,
-                                                                decls,
-                                                                edges,
-                                                                roots,
-                                                                next_rlen,
-                                                                work_slots,
-                                                                work_extents,
-                                                                top,
-                                                                explored,
-                                                                next_exp,
-                                                                fuel - 1u64
-                                                            ),
-                                                        false -> RootResolveResult { ok: false, count: 0u64 }
-                                                    }
-                                                },
-                                                false -> {
-                                                    work_slots[top] = v.source_slot;
-                                                    work_extents[top] = v.root_length;
+                                            let next_rlen: u64 = push_unique_root(roots, root_len, v.root_slot, v.root_length);
+                                            match next_rlen <= roots.length {
+                                                true ->
                                                     resolve_worklist_loop(
                                                         views,
                                                         decls,
                                                         edges,
                                                         roots,
-                                                        root_len,
-                                                        work_slots,
-                                                        work_extents,
-                                                        top + 1u64,
-                                                        explored,
-                                                        next_exp,
-                                                        fuel - 1u64
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            let d_idx: u64 = find_slot_decl_loop(decls, 0u64, cur_slot);
-                                            match d_idx == NO_ID || d_idx >= decls.length || decls[d_idx].kind != SLOT_KIND_BLOCK_PARAM {
-                                                true -> RootResolveResult { ok: false, count: 0u64 },
-                                                false -> {
-                                                    let ec: ExploreCounts = enqueue_edges_for_param_loop(
-                                                        edges,
-                                                        0u64,
-                                                        decls[d_idx].block_id,
-                                                        cur_slot,
-                                                        cur_extent,
-                                                        views,
-                                                        decls,
-                                                        roots,
-                                                        root_len,
+                                                        next_rlen,
                                                         work_slots,
                                                         work_extents,
                                                         top,
-                                                        0u64,
-                                                        0u64
-                                                    );
-                                                    match ec.ok && ec.root_len <= roots.length && ec.work_len <= work_slots.length {
-                                                        false -> RootResolveResult { ok: false, count: 0u64 },
-                                                        true ->
-                                                            resolve_worklist_loop(
-                                                                views,
-                                                                decls,
-                                                                edges,
-                                                                roots,
-                                                                ec.root_len,
-                                                                work_slots,
-                                                                work_extents,
-                                                                ec.work_len,
-                                                                explored,
-                                                                next_exp,
-                                                                fuel - 1u64
-                                                            )
-                                                    }
-                                                }
+                                                        explored,
+                                                        next_exp,
+                                                        next_rem
+                                                    ),
+                                                false -> RootResolveResult { ok: false, count: 0u64 }
+                                            }
+                                        },
+                                        false -> {
+                                            work_slots[top] = v.source_slot;
+                                            work_extents[top] = v.root_length;
+                                            resolve_worklist_loop(
+                                                views,
+                                                decls,
+                                                edges,
+                                                roots,
+                                                root_len,
+                                                work_slots,
+                                                work_extents,
+                                                top + 1u64,
+                                                explored,
+                                                next_exp,
+                                                next_rem
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let d_idx: u64 = find_slot_decl_loop(decls, 0u64, cur_slot);
+                                    match d_idx == NO_ID || d_idx >= decls.length || decls[d_idx].kind != SLOT_KIND_BLOCK_PARAM {
+                                        true -> RootResolveResult { ok: false, count: 0u64 },
+                                        false -> {
+                                            let ec: ExploreCounts = enqueue_edges_for_param_loop(
+                                                edges,
+                                                0u64,
+                                                decls[d_idx].block_id,
+                                                cur_slot,
+                                                cur_extent,
+                                                views,
+                                                decls,
+                                                roots,
+                                                root_len,
+                                                work_slots,
+                                                work_extents,
+                                                top,
+                                                0u64,
+                                                0u64
+                                            );
+                                            match ec.ok && ec.root_len <= roots.length && ec.work_len <= work_slots.length && 1048577u64 * next_rem + ec.work_len < cur_rank {
+                                                false -> RootResolveResult { ok: false, count: 0u64 },
+                                                true ->
+                                                    resolve_worklist_loop(
+                                                        views,
+                                                        decls,
+                                                        edges,
+                                                        roots,
+                                                        ec.root_len,
+                                                        work_slots,
+                                                        work_extents,
+                                                        ec.work_len,
+                                                        explored,
+                                                        next_exp,
+                                                        next_rem
+                                                    )
                                             }
                                         }
                                     }
                                 }
                             }
+                        }
                     }
-                }
             }
+        }
     }
 }
 
@@ -654,12 +657,13 @@ public machine resolve_view_backing_roots(
     work_extents: @mutable [u64],
     explored: @mutable [u64]
 ) -> RootResolveResult {
-    match work_slots.length == 0u64 || work_slots.length != work_extents.length || roots.length == 0u64 {
+    match work_slots.length == 0u64 || work_slots.length != work_extents.length || roots.length == 0u64 || work_slots.length > 1048576u64 || explored.length > 1048576u64 {
         true -> RootResolveResult { ok: false, count: 0u64 },
         false -> {
             work_slots[0u64] = start_slot;
             work_extents[0u64] = start_extent;
-            resolve_worklist_loop(views, decls, edges, roots, 0u64, work_slots, work_extents, 1u64, explored, 0u64, 32u64)
+            let exp_cap: u64 = explored.length;
+            resolve_worklist_loop(views, decls, edges, roots, 0u64, work_slots, work_extents, 1u64, explored, 0u64, exp_cap)
         }
     }
 }

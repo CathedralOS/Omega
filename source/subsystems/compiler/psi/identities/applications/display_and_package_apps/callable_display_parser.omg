@@ -21,7 +21,7 @@ public machine parse_call_bounds(
             let last_idx: u64 = bytes.length - 1u64;
             match bytes[last_idx] != 41u8 {
                 true -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
-                false -> find_open(bytes, 0u64, last_idx, last_idx)
+                false -> find_open(bytes, 0u64, last_idx)
             }
         }
     }
@@ -35,44 +35,39 @@ public machine parse_call_bounds(
     machine find_open(
         bytes: @[u8],
         cur: u64,
-        last_idx: u64,
-        remaining: u64
+        last_idx: u64
     ) -> CallBoundsResult
-        requires last_idx < bytes.length
-        terminates by remaining
+        requires cur <= last_idx && last_idx < bytes.length
+        terminates by last_idx - cur
     {
-        transition remaining > 0u64 {
+        transition cur < last_idx {
             false -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
-            true ->
-                match cur >= last_idx {
-                    true -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
-                    false -> {
-                        let b: u8 = bytes[cur];
-                        match b == 40u8 {
-                            true ->
-                                match cur == 0u64 {
-                                    true -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
-                                    false -> {
-                                        let inner_start: u64 = cur + 1u64;
-                                        match check_balanced(bytes, inner_start, last_idx, 0u64, last_idx - inner_start) {
-                                            false -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
-                                            true -> CallBoundsResult {
-                                                    ok: true,
-                                                    tag_len: cur,
-                                                    inner_start: inner_start,
-                                                    inner_end: last_idx
-                                                }
+            true -> {
+                let b: u8 = bytes[cur];
+                match b == 40u8 {
+                    true ->
+                        match cur == 0u64 {
+                            true -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
+                            false -> {
+                                let inner_start: u64 = cur + 1u64;
+                                match check_balanced(bytes, inner_start, last_idx, 0u64) {
+                                    false -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
+                                    true -> CallBoundsResult {
+                                            ok: true,
+                                            tag_len: cur,
+                                            inner_start: inner_start,
+                                            inner_end: last_idx
                                         }
-                                    }
-                                },
-                            false ->
-                                match !is_tag_byte(b) {
-                                    true -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
-                                    false -> find_open(bytes, cur + 1u64, last_idx, remaining - 1u64)
                                 }
+                            }
+                        },
+                    false ->
+                        match !is_tag_byte(b) {
+                            true -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
+                            false -> find_open(bytes, cur + 1u64, last_idx)
                         }
-                    }
                 }
+            }
         }
     }
 
@@ -80,49 +75,44 @@ public machine parse_call_bounds(
         bytes: @[u8],
         cur: u64,
         end: u64,
-        depth: u64,
-        budget: u64
+        depth: u64
     ) -> bool
-        requires end <= bytes.length
-        terminates by budget
+        requires cur <= end && end <= bytes.length
+        terminates by end - cur
     {
-        transition budget > 0u64 {
+        transition cur < end {
             false -> {
-                cur == end && depth == 0u64
+                depth == 0u64
             },
-            true ->
-                match cur >= end {
-                    true -> depth == 0u64,
-                    false -> {
-                        let b: u8 = bytes[cur];
-                        match b == 92u8 {
-                            true -> {
-                                let next_cur: u64 = cur + 1u64;
-                                match next_cur >= end {
+            true -> {
+                let b: u8 = bytes[cur];
+                match b == 92u8 {
+                    true -> {
+                        let next_cur: u64 = cur + 1u64;
+                        match next_cur >= end {
+                            true -> false,
+                            false -> check_balanced(bytes, next_cur + 1u64, end, depth)
+                        }
+                    },
+                    false ->
+                        match b == 40u8 {
+                            true ->
+                                match depth == 18446744073709551615u64 {
                                     true -> false,
-                                    false -> check_balanced(bytes, next_cur + 1u64, end, depth, budget - 1u64)
-                                }
-                            },
+                                    false -> check_balanced(bytes, cur + 1u64, end, depth + 1u64)
+                                },
                             false ->
-                                match b == 40u8 {
+                                match b == 41u8 {
                                     true ->
-                                        match depth == 18446744073709551615u64 {
+                                        match depth == 0u64 {
                                             true -> false,
-                                            false -> check_balanced(bytes, cur + 1u64, end, depth + 1u64, budget - 1u64)
+                                            false -> check_balanced(bytes, cur + 1u64, end, depth - 1u64)
                                         },
-                                    false ->
-                                        match b == 41u8 {
-                                            true ->
-                                                match depth == 0u64 {
-                                                    true -> false,
-                                                    false -> check_balanced(bytes, cur + 1u64, end, depth - 1u64, budget - 1u64)
-                                                },
-                                            false -> check_balanced(bytes, cur + 1u64, end, depth, budget - 1u64)
-                                        }
+                                    false -> check_balanced(bytes, cur + 1u64, end, depth)
                                 }
                         }
-                    }
                 }
+            }
         }
     }
 }
@@ -149,19 +139,19 @@ public machine next_top_level_part(
                 next_offset: offset,
                 next_done: true
             },
-        false -> scan(bytes, offset, offset, 0u64, bytes.length - offset)
+        false -> scan(bytes, offset, offset, 0u64)
     }
 
     machine scan(
         bytes: @[u8],
         start: u64,
         cur: u64,
-        depth: u64,
-        budget: u64
+        depth: u64
     ) -> TopLevelPartResult
-        terminates by budget
+        requires cur <= bytes.length
+        terminates by bytes.length - cur
     {
-        transition budget > 0u64 {
+        transition cur < bytes.length {
             false -> TopLevelPartResult {
                     has_part: true,
                     part_start: start,
@@ -169,67 +159,56 @@ public machine next_top_level_part(
                     next_offset: bytes.length,
                     next_done: true
                 },
-            true ->
-                match cur >= bytes.length {
-                    true -> TopLevelPartResult {
-                            has_part: true,
-                            part_start: start,
-                            part_end: bytes.length,
-                            next_offset: bytes.length,
-                            next_done: true
-                        },
-                    false -> {
-                        let b: u8 = bytes[cur];
-                        match b == 92u8 {
+            true -> {
+                let b: u8 = bytes[cur];
+                match b == 92u8 {
+                    true -> {
+                        let next_cur: u64 = cur + 1u64;
+                        match next_cur >= bytes.length {
+                            true -> TopLevelPartResult {
+                                    has_part: true,
+                                    part_start: start,
+                                    part_end: bytes.length,
+                                    next_offset: bytes.length,
+                                    next_done: true
+                                },
+                            false -> scan(bytes, start, next_cur + 1u64, depth)
+                        }
+                    },
+                    false ->
+                        match b == 40u8 {
                             true -> {
-                                let next_cur: u64 = cur + 1u64;
-                                match next_cur >= bytes.length {
-                                    true ->
-                                        TopLevelPartResult {
-                                            has_part: true,
-                                            part_start: start,
-                                            part_end: bytes.length,
-                                            next_offset: bytes.length,
-                                            next_done: true
-                                        },
-                                    false -> scan(bytes, start, next_cur + 1u64, depth, budget - 1u64)
-                                }
+                                let next_d: u64 = match depth < 18446744073709551615u64 {
+                                    true -> depth + 1u64,
+                                    false -> depth
+                                };
+                                scan(bytes, start, cur + 1u64, next_d)
                             },
                             false ->
-                                match b == 40u8 {
+                                match b == 41u8 {
                                     true -> {
-                                        let next_d: u64 = match depth < 18446744073709551615u64 {
-                                            true -> depth + 1u64,
-                                            false -> depth
+                                        let next_d: u64 = match depth > 0u64 {
+                                            true -> depth - 1u64,
+                                            false -> 0u64
                                         };
-                                        scan(bytes, start, cur + 1u64, next_d, budget - 1u64)
+                                        scan(bytes, start, cur + 1u64, next_d)
                                     },
                                     false ->
-                                        match b == 41u8 {
-                                            true -> {
-                                                let next_d: u64 = match depth > 0u64 {
-                                                    true -> depth - 1u64,
-                                                    false -> 0u64
-                                                };
-                                                scan(bytes, start, cur + 1u64, next_d, budget - 1u64)
-                                            },
-                                            false ->
-                                                match b == 44u8 && depth == 0u64 {
-                                                    true ->
-                                                        TopLevelPartResult {
-                                                            has_part: true,
-                                                            part_start: start,
-                                                            part_end: cur,
-                                                            next_offset: cur + 1u64,
-                                                            next_done: false
-                                                        },
-                                                    false -> scan(bytes, start, cur + 1u64, depth, budget - 1u64)
-                                                }
+                                        match b == 44u8 && depth == 0u64 {
+                                            true ->
+                                                TopLevelPartResult {
+                                                    has_part: true,
+                                                    part_start: start,
+                                                    part_end: cur,
+                                                    next_offset: cur + 1u64,
+                                                    next_done: false
+                                                },
+                                            false -> scan(bytes, start, cur + 1u64, depth)
                                         }
                                 }
                         }
-                    }
                 }
+            }
         }
     }
 }
@@ -246,59 +225,50 @@ public data AtomPayloadScan [copy] {
 public machine scan_atom_payload(
     bytes: @[u8]
 ) -> AtomPayloadScan {
-    walk(bytes, 0u64, false, bytes.length)
+    walk(bytes, 0u64, false)
 
     machine walk(
         bytes: @[u8],
         cur: u64,
-        saw_escape: bool,
-        budget: u64
+        saw_escape: bool
     ) -> AtomPayloadScan
-        terminates by budget
+        requires cur <= bytes.length
+        terminates by bytes.length - cur
     {
-        transition budget > 0u64 {
+        transition cur < bytes.length {
             false -> AtomPayloadScan {
                     ok: false,
                     payload_len: 0u64,
                     consumed: 0u64,
                     saw_escape: false
                 },
-            true ->
-                match cur >= bytes.length {
-                    true -> AtomPayloadScan {
-                            ok: false,
-                            payload_len: 0u64,
-                            consumed: 0u64,
-                            saw_escape: false
-                        },
-                    false -> {
-                        let b: u8 = bytes[cur];
-                        match b == 92u8 {
-                            true -> {
-                                let next_cur: u64 = cur + 1u64;
-                                match next_cur >= bytes.length {
-                                    true -> AtomPayloadScan {
-                                            ok: false,
-                                            payload_len: 0u64,
-                                            consumed: 0u64,
-                                            saw_escape: false
-                                        },
-                                    false -> walk(bytes, next_cur + 1u64, true, budget - 1u64)
-                                }
-                            },
-                            false ->
-                                match b == 41u8 {
-                                    true -> AtomPayloadScan {
-                                            ok: true,
-                                            payload_len: cur,
-                                            consumed: cur + 1u64,
-                                            saw_escape: saw_escape
-                                        },
-                                    false -> walk(bytes, cur + 1u64, saw_escape, budget - 1u64)
-                                }
+            true -> {
+                let b: u8 = bytes[cur];
+                match b == 92u8 {
+                    true -> {
+                        let next_cur: u64 = cur + 1u64;
+                        match next_cur >= bytes.length {
+                            true -> AtomPayloadScan {
+                                    ok: false,
+                                    payload_len: 0u64,
+                                    consumed: 0u64,
+                                    saw_escape: false
+                                },
+                            false -> walk(bytes, next_cur + 1u64, true)
                         }
-                    }
+                    },
+                    false ->
+                        match b == 41u8 {
+                            true -> AtomPayloadScan {
+                                    ok: true,
+                                    payload_len: cur,
+                                    consumed: cur + 1u64,
+                                    saw_escape: saw_escape
+                                },
+                            false -> walk(bytes, cur + 1u64, saw_escape)
+                        }
                 }
+            }
         }
     }
 }

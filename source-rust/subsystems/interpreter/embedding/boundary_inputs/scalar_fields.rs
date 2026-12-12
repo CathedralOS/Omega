@@ -215,12 +215,19 @@ pub(crate) mod entry {
         if target == first.0 {
             return Some(first.1);
         }
-        let last = contents_requirement_by_type.last()?;
+        let last_index = contents_requirement_by_type.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let last = &contents_requirement_by_type[last_index];
         if target > last.0 {
             return None;
         }
         if target == last.0 {
             return Some(last.1);
+        }
+        if last_index <= 1 {
+            return None;
         }
         if let Ok(offset) = usize::try_from(target.get() - first.0.get())
             && let Some(&(candidate_id, candidate_required)) =
@@ -229,10 +236,10 @@ pub(crate) mod entry {
         {
             return Some(candidate_required);
         }
-        contents_requirement_by_type
+        contents_requirement_by_type[1..last_index]
             .binary_search_by_key(&target, |(id, _)| *id)
             .ok()
-            .map(|entry_index| contents_requirement_by_type[entry_index].1)
+            .map(|offset| contents_requirement_by_type[offset + 1].1)
     }
 
     fn record_single_type_requirement(
@@ -252,10 +259,27 @@ pub(crate) mod entry {
             contents_requirement_by_type.push((structural_type, required));
             return;
         }
-        if let Err(insert_index) =
-            contents_requirement_by_type.binary_search_by_key(&structural_type, |(id, _)| *id)
+        let last_index = contents_requirement_by_type.len() - 1;
+        if last_index == 0 {
+            contents_requirement_by_type.insert(0, (structural_type, required));
+            return;
+        }
+        match contents_requirement_by_type[0].0.cmp(&structural_type) {
+            std::cmp::Ordering::Equal => return,
+            std::cmp::Ordering::Greater => {
+                contents_requirement_by_type.insert(0, (structural_type, required));
+                return;
+            }
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index <= 1 {
+            contents_requirement_by_type.insert(1, (structural_type, required));
+            return;
+        }
+        if let Err(offset) = contents_requirement_by_type[1..last_index]
+            .binary_search_by_key(&structural_type, |(id, _)| *id)
         {
-            contents_requirement_by_type.insert(insert_index, (structural_type, required));
+            contents_requirement_by_type.insert(offset + 1, (structural_type, required));
         }
     }
 
@@ -268,6 +292,11 @@ pub(crate) mod entry {
             if last == current {
                 return false;
             }
+            let last_index = visited.len() - 1;
+            if last_index == 0 {
+                visited.insert(0, current);
+                return true;
+            }
             let first = visited[0];
             if current < first {
                 visited.insert(0, current);
@@ -276,16 +305,20 @@ pub(crate) mod entry {
             if current == first {
                 return false;
             }
+            if last_index <= 1 {
+                visited.insert(1, current);
+                return true;
+            }
+            match visited[1..last_index].binary_search(&current) {
+                Ok(_) => false,
+                Err(offset) => {
+                    visited.insert(offset + 1, current);
+                    true
+                }
+            }
         } else {
             visited.push(current);
-            return true;
-        }
-        match visited.binary_search(&current) {
-            Ok(_) => false,
-            Err(insert_index) => {
-                visited.insert(insert_index, current);
-                true
-            }
+            true
         }
     }
 

@@ -1,0 +1,176 @@
+// Psi+native tests for `native_sponsor` roster lookup, install-packet framing,
+// timeout/era policies, and raw-install-probe rejection.
+
+use {native_worker}/ipc_wire.omg as wire;
+use native_sponsor.omg as sponsor;
+
+public trait NativeSponsorTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    [
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed,
+        seed
+    ]
+}
+
+public machine test_sponsor_lookup_policies_and_install_packet()
+    satisfies NativeSponsorTests::run
+    crashes? Trap
+{
+    // 1. Canonical worker limits and timeout validation (`spawn_worker`).
+    let limits: |sponsor|::SponsorLimits = |sponsor|::canonical_worker_limits();
+    require_true(limits.cpu_seconds == 120u64 && limits.open_files == 128u64 && limits.process_limit == 16u64);
+
+    let zero_timeout: |sponsor|::TimeoutPolicyResult = |sponsor|::validate_sponsor_timeout_nanos(0u64);
+    require_true(!zero_timeout.valid);
+    let sub_ms_timeout: |sponsor|::TimeoutPolicyResult = |sponsor|::validate_sponsor_timeout_nanos(500u64);
+    require_true(sub_ms_timeout.valid && sub_ms_timeout.effective_timeout_millis == 1u64);
+    let normal_timeout: |sponsor|::TimeoutPolicyResult = |sponsor|::validate_sponsor_timeout_nanos(2500000000u64);
+    require_true(normal_timeout.valid && normal_timeout.effective_timeout_millis == 2500u64);
+    let over_max_timeout: |sponsor|::TimeoutPolicyResult = |sponsor|::validate_sponsor_timeout_nanos(3600000000001u64);
+    require_true(!over_max_timeout.valid);
+
+    // 2. Monotonic era allocation and exhaustion.
+    let era1: |sponsor|::EraAllocationResult = |sponsor|::allocate_next_sponsor_era(1u64);
+    require_true(!era1.exhausted && era1.issued_era == 1u64 && era1.next_era == 2u64);
+    let era_max: |sponsor|::EraAllocationResult = |sponsor|::allocate_next_sponsor_era(18446744073709551615u64);
+    require_true(era_max.exhausted);
+
+    // 3. FixtureWorker::exchange raw install probe guard.
+    let empty_op: [u8; 0] = [];
+    let raw_install: [u8; 2] = [1u8, 0u8];
+    let normal_call: [u8; 2] = [2u8, 7u8];
+    require_true(!|sponsor|::allow_fixture_exchange_operation(@empty_op[..]));
+    require_true(!|sponsor|::allow_fixture_exchange_operation(@raw_install[..]));
+    require_true(|sponsor|::allow_fixture_exchange_operation(@normal_call[..]));
+
+    // 4. Roster lookup requires exact target, image digest, application, locator, and ABI.
+    let exact: |sponsor|::AdapterRuntimeIdentity = |sponsor|::AdapterRuntimeIdentity {
+        target_code: 1u32,
+        image_digest: make_digest(11u8),
+        application_digest: make_digest(22u8),
+        locator_digest: make_digest(33u8),
+        foreign_abi_digest: make_digest(44u8)
+    };
+    let roster: [|sponsor|::AdapterRuntimeIdentity; 1] = [exact];
+    let hit: |sponsor|::RosterLookupResult = |sponsor|::lookup_published_adapter(@roster[..], @exact);
+    require_true(hit.found && hit.roster_index == 0u64);
+
+    let bad_target: |sponsor|::AdapterRuntimeIdentity = |sponsor|::AdapterRuntimeIdentity {
+        target_code: 2u32,
+        image_digest: make_digest(11u8),
+        application_digest: make_digest(22u8),
+        locator_digest: make_digest(33u8),
+        foreign_abi_digest: make_digest(44u8)
+    };
+    require_true(!|sponsor|::lookup_published_adapter(@roster[..], @bad_target).found);
+
+    let bad_abi: |sponsor|::AdapterRuntimeIdentity = |sponsor|::AdapterRuntimeIdentity {
+        target_code: 1u32,
+        image_digest: make_digest(11u8),
+        application_digest: make_digest(22u8),
+        locator_digest: make_digest(33u8),
+        foreign_abi_digest: make_digest(99u8)
+    };
+    require_true(!|sponsor|::lookup_published_adapter(@roster[..], @bad_abi).found);
+
+    // 5. Install-image packet round-trip matches `native_sponsor.rs::install_image`.
+    let export_name: [u8; 4] = [115u8, 121u8, 109u8, 48u8]; // "sym0"
+    let contents: [u8; 3] = [144u8, 195u8, 204u8];
+    let digest: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let storage: [u8; 2] = [9u8, 8u8];
+    let expected_payload: u64 = |sponsor|::install_packet_payload_size(4u64, 3u64, 4u64, 2u64);
+    require_true(expected_payload == 45u64);
+
+    mutable packet_buf: [u8; 64];
+    let written: |wire|::PacketWriter = |sponsor|::encode_install_image_packet(
+        77u64,
+        @export_name[..],
+        @contents[..],
+        @digest[..],
+        @storage[..],
+        @mutable packet_buf[..]
+    );
+    require_true(written.err == |wire|::WIRE_OK && written.len == 46u64);
+
+    let c0: |wire|::PacketCursor = |wire|::cursor_new(written.len);
+    let r_tag: |wire|::ByteReadResult = |wire|::cursor_byte(c0, @packet_buf[..]);
+    require_true(r_tag.err == |wire|::WIRE_OK && r_tag.value == |sponsor|::INSTALL_COMMAND_TAG);
+    let r_ord: |wire|::NumberReadResult = |wire|::cursor_number(r_tag.cursor, @packet_buf[..]);
+    require_true(r_ord.err == |wire|::WIRE_OK && r_ord.value == 77u64);
+    let r_exp: |wire|::BytesSpanResult = |wire|::cursor_bytes(r_ord.cursor, @packet_buf[..]);
+    require_true(r_exp.err == |wire|::WIRE_OK && r_exp.len == 4u64 && r_exp.start < 64u64);
+    let exp_ok: bool = match r_exp.start < 64u64 {
+        true -> packet_buf[r_exp.start] == 115u8,
+        false -> false
+    };
+    require_true(exp_ok);
+    let r_cnt: |wire|::BytesSpanResult = |wire|::cursor_bytes(r_exp.cursor, @packet_buf[..]);
+    require_true(r_cnt.err == |wire|::WIRE_OK && r_cnt.len == 3u64 && r_cnt.start < 63u64);
+    let cnt_ok: bool = match r_cnt.start < 63u64 {
+        true -> packet_buf[r_cnt.start + 1u64] == 195u8,
+        false -> false
+    };
+    require_true(cnt_ok);
+    let r_dig: |wire|::BytesSpanResult = |wire|::cursor_bytes(r_cnt.cursor, @packet_buf[..]);
+    require_true(r_dig.err == |wire|::WIRE_OK && r_dig.len == 4u64 && r_dig.start < 61u64);
+    let dig_ok: bool = match r_dig.start < 61u64 {
+        true -> packet_buf[r_dig.start + 3u64] == 4u8,
+        false -> false
+    };
+    require_true(dig_ok);
+    // Raw trailing storage bytes immediately follow the digest.
+    let s0: |wire|::ByteReadResult = |wire|::cursor_byte(r_dig.cursor, @packet_buf[..]);
+    let s1: |wire|::ByteReadResult = |wire|::cursor_byte(s0.cursor, @packet_buf[..]);
+    require_true(s0.err == |wire|::WIRE_OK && s0.value == 9u8 && s1.err == |wire|::WIRE_OK && s1.value == 8u8);
+    require_true(|wire|::cursor_finish(s1.cursor) == |wire|::WIRE_OK);
+}

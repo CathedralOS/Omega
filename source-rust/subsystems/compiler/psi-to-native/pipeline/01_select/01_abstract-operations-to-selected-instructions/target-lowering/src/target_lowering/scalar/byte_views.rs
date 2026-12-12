@@ -63,10 +63,10 @@ pub(crate) fn is_byte_parameter(
     parameter: &terminal_psi::StructuralParameterDeclaration,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> bool {
-    terminal_semantics::view_descriptor_parameter(parameter, structural_types.declarations())
-        && structural_types
-            .get(parameter.structural_type)
-            .is_some_and(|declaration| declaration.shape.is_borrowed_byte_carrier())
+    structural_types
+        .get(parameter.structural_type)
+        .is_some_and(|declaration| declaration.shape.is_borrowed_byte_carrier())
+        && terminal_semantics::view_descriptor_parameter(parameter, structural_types.declarations())
 }
 
 pub(crate) fn byte_view_referent_size(
@@ -221,10 +221,11 @@ pub(crate) fn lower_byte_observation_with_lengths(
             backings,
             source,
         )?;
-        if structural_types
+        let declaration = structural_types
             .get(selected)
-            .is_some_and(|row| matches!(row.shape, StructuralTypeShape::FixedArray { .. }))
-        {
+            .copied()
+            .ok_or_else(invalid)?;
+        if matches!(declaration.shape, StructuralTypeShape::FixedArray { .. }) {
             let length =
                 terminal_semantics::fixed_byte_extent(structural_types.declarations(), selected)
                     .ok_or_else(invalid)?;
@@ -239,11 +240,7 @@ pub(crate) fn lower_byte_observation_with_lengths(
             provenance.push(*psi_operation);
             return Ok(true);
         }
-        let Some(terminal_psi::StructuralTypeDeclaration {
-            shape: StructuralTypeShape::ByteSequence(carrier),
-            ..
-        }) = structural_types.get(selected).copied()
-        else {
+        let StructuralTypeShape::ByteSequence(carrier) = &declaration.shape else {
             return Err(invalid());
         };
         let value = match carrier {
@@ -283,6 +280,14 @@ pub(crate) fn lower_byte_observation_with_lengths(
         _ => return Ok(false),
     };
     let invalid = || super::descriptor_operands::refusal(function, &operation);
+    let Some(scalar_type) = result.scalar_type.as_integer() else {
+        return Err(invalid());
+    };
+    if scalar_type.sign() != IntegerSign::Unsigned
+        || !matches!(scalar_type.bits(), Some(8 | 32 | 64))
+    {
+        return Err(invalid());
+    }
     let (selected, indices) = super::descriptor_operands::descriptor_projection(
         function,
         structural_types,
@@ -294,9 +299,6 @@ pub(crate) fn lower_byte_observation_with_lengths(
     }) {
         return Err(invalid());
     }
-    let Some(scalar_type) = result.scalar_type.as_integer() else {
-        return Err(invalid());
-    };
     let expression = match operation {
         AbstractOperation::ByteSequenceRead {
             index,
@@ -304,11 +306,6 @@ pub(crate) fn lower_byte_observation_with_lengths(
             obligation,
             ..
         } => {
-            if scalar_type.sign() != IntegerSign::Unsigned
-                || !matches!(scalar_type.bits(), Some(8 | 32 | 64))
-            {
-                return Err(invalid());
-            }
             let Some(KnownScalar::Integer {
                 scalar_type: index_type,
                 value: index_value,
@@ -389,7 +386,60 @@ pub(crate) fn resolve_byte_view(
             result_access(structural_types.declarations(), result).ok_or_else(invalid)?,
         ));
     }
-    if let Some((psi_operation, result)) = owned_byte_result(function, place, structural_types) {
+    let mut owned_match: Option<(OperationId, &terminal_psi::StructuralOperationResult)> = None;
+    let mut owned_match_count = 0usize;
+    let mut literal_op = None;
+    let mut establish_view_op = None;
+    let mut subslice_op = None;
+    for operation in function.operations() {
+        match operation {
+            AbstractOperation::EstablishByteSequenceConcatenation {
+                psi_operation,
+                result,
+                ..
+            }
+            | AbstractOperation::CallStructural {
+                psi_operation,
+                result: AbstractStructuralCallResult::Structural { result, .. },
+                ..
+            } if result.place == place => {
+                if result.multiplicity == StructuralMultiplicity::Unrestricted
+                    && result.projected_qualifications.is_empty()
+                    && result.qualification_establishments.is_empty()
+                    && result.claims.is_empty()
+                    && structural_types
+                        .get(result.structural_type)
+                        .is_some_and(|declaration| {
+                            declaration.shape.is_bounded_owned_byte_sequence()
+                        })
+                {
+                    owned_match_count += 1;
+                    if owned_match_count == 1 {
+                        owned_match = Some((*psi_operation, result));
+                    } else {
+                        owned_match = None;
+                    }
+                }
+            }
+            AbstractOperation::EstablishByteSequenceLiteral {
+                place: declaration, ..
+            } if literal_op.is_none() && declaration.id == place => {
+                literal_op = Some(operation);
+            }
+            AbstractOperation::EstablishElementView { destination, .. }
+                if establish_view_op.is_none() && *destination == place =>
+            {
+                establish_view_op = Some(operation);
+            }
+            AbstractOperation::ByteSequenceSubslice { result, .. }
+                if subslice_op.is_none() && result.place == place =>
+            {
+                subslice_op = Some(operation);
+            }
+            _ => {}
+        }
+    }
+    if let Some((psi_operation, result)) = owned_match {
         return Ok((
             TargetByteView::Owned {
                 psi_operation,
@@ -400,29 +450,35 @@ pub(crate) fn resolve_byte_view(
         ));
     }
     if let Some(AbstractOperation::EstablishByteSequenceLiteral {
-    psi_operation, place: declaration, structural_type, ..
-}) = function.operations().find(|operation|
-    matches!(operation, AbstractOperation::EstablishByteSequenceLiteral { place: declaration, .. }
-        if declaration.id == place))
-{
-    if !matches!(declaration.kind,
+        psi_operation,
+        place: declaration,
+        structural_type,
+        ..
+    }) = literal_op
+    {
+        if !matches!(declaration.kind,
         semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral { structural_type: identity, .. }
             if identity == structural_type.id)
-        || !structural_type.shape.is_borrowed_byte_view()
-        || structural_types.get(structural_type.id).copied() != Some(structural_type)
-    { return Err(invalid()); }
-    return Ok((TargetByteView::Literal {
-        psi_operation: *psi_operation, place, structural_type: structural_type.id,
-    }, StructuralAccess::SharedBorrow));
-}
+            || !structural_type.shape.is_borrowed_byte_view()
+            || structural_types.get(structural_type.id).copied() != Some(structural_type)
+        {
+            return Err(invalid());
+        }
+        return Ok((
+            TargetByteView::Literal {
+                psi_operation: *psi_operation,
+                place,
+                structural_type: structural_type.id,
+            },
+            StructuralAccess::SharedBorrow,
+        ));
+    }
     if let Some(AbstractOperation::EstablishElementView {
         psi_operation,
         result,
         ..
-    }) = function.operations().find(|operation| {
-        matches!(operation,
-        AbstractOperation::EstablishElementView { destination, .. } if *destination == place)
-    }) {
+    }) = establish_view_op
+    {
         if !structural_types
             .get(result.structural_type)
             .is_some_and(|declaration| declaration.shape.is_borrowed_byte_carrier())
@@ -517,9 +573,25 @@ pub(crate) fn resolve_byte_view(
             backing_access,
         ));
     }
-    let Some(AbstractOperation::ByteSequenceSubslice { psi_operation, result, source, start, end, length, obligation }) =
-    function.operations().find(|operation| matches!(operation, AbstractOperation::ByteSequenceSubslice { result, .. } if result.place == place))
-    else { return Err(super::descriptor_operands::refusal(function, &("missing subslice producer", place, function.operations().count()))); };
+    let Some(AbstractOperation::ByteSequenceSubslice {
+        psi_operation,
+        result,
+        source,
+        start,
+        end,
+        length,
+        obligation,
+    }) = subslice_op
+    else {
+        return Err(super::descriptor_operands::refusal(
+            function,
+            &(
+                "missing subslice producer",
+                place,
+                function.operations().count(),
+            ),
+        ));
+    };
     if !matches!(
         result.multiplicity,
         terminal_psi::nonlinear_multiplicity_pair_pattern!()
@@ -599,36 +671,38 @@ pub(crate) fn resolve_byte_view(
     ))
 }
 
-fn owned_byte_result<'a>(
-    function: &'a AbstractFunction,
+fn completed_descriptor_operation<'function>(
+    function: &'function AbstractFunction,
     place: PlaceId,
-    structural_types: &StructuralTypeLookup<'_>,
-) -> Option<(OperationId, &'a terminal_psi::StructuralOperationResult)> {
-    let mut matching = function.operations().filter_map(|operation| {
-        let (psi_operation, result) = match operation {
-            AbstractOperation::EstablishByteSequenceConcatenation {
-                psi_operation,
-                result,
-                ..
-            }
-            | AbstractOperation::CallStructural {
-                psi_operation,
-                result: AbstractStructuralCallResult::Structural { result, .. },
-                ..
-            } if result.place == place => (*psi_operation, result),
-            _ => return None,
-        };
-        (result.multiplicity == StructuralMultiplicity::Unrestricted
-            && result.projected_qualifications.is_empty()
-            && result.qualification_establishments.is_empty()
-            && result.claims.is_empty()
-            && structural_types
-                .get(result.structural_type)
-                .is_some_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence()))
-        .then_some((psi_operation, result))
+    types: &StructuralTypeLookup<'_>,
+    homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+) -> Option<(
+    &'function AbstractOperation,
+    OperationId,
+    &'function terminal_psi::StructuralOperationResult,
+)> {
+    let (producer, stored) = homes.get(&place)?.operation_result()?;
+    let mut producers = function.operations().filter_map(|operation| {
+        let (operation_id, result) = operation.structural_result()?;
+        (result.place == place).then_some((operation, operation_id, result))
     });
-    let result = matching.next()?;
-    matching.next().is_none().then_some(result)
+    let (operation, operation_id, result) = producers.next()?;
+    (producers.next().is_none()
+        && operation_id == producer
+        && result == stored
+        && matches!(
+            result.multiplicity,
+            terminal_psi::nonlinear_multiplicity_pair_pattern!()
+        )
+        && result.qualification_establishments.is_empty()
+        && result.claims.is_empty()
+        && terminal_semantics::view_descriptor_projected_qualifications(
+            types.declarations(),
+            result.structural_type,
+            &result.projected_qualifications,
+        )
+        && is_descriptor(types.values().copied(), result.structural_type))
+    .then_some((operation, operation_id, result))
 }
 
 pub(crate) fn completed_descriptor<'function>(
@@ -640,28 +714,8 @@ pub(crate) fn completed_descriptor<'function>(
     OperationId,
     &'function terminal_psi::StructuralOperationResult,
 )> {
-    let (producer, stored) = homes.get(&place)?.operation_result()?;
-    let mut producers = function.operations().filter_map(|operation| {
-        let result = operation.structural_result();
-        result.filter(|(_, result)| result.place == place)
-    });
-    let (operation, result) = producers.next()?;
-    (producers.next().is_none()
-        && operation == producer
-        && result == stored
-        && matches!(
-            result.multiplicity,
-            terminal_psi::nonlinear_multiplicity_pair_pattern!()
-        )
-        && terminal_semantics::view_descriptor_projected_qualifications(
-            types.declarations(),
-            result.structural_type,
-            &result.projected_qualifications,
-        )
-        && result.qualification_establishments.is_empty()
-        && result.claims.is_empty()
-        && is_descriptor(types.values().copied(), result.structural_type))
-    .then_some((operation, result))
+    let (_, operation_id, result) = completed_descriptor_operation(function, place, types, homes)?;
+    Some((operation_id, result))
 }
 
 pub(crate) fn descriptor_result<'function>(
@@ -673,10 +727,9 @@ pub(crate) fn descriptor_result<'function>(
     OperationId,
     &'function terminal_psi::StructuralOperationResult,
 )> {
-    let (producer, result) = completed_descriptor(function, place, types, homes)?;
-    function
-        .operations()
-        .any(|operation| operation.materialized_structural_result() == Some((producer, result)))
+    let (operation, producer, result) =
+        completed_descriptor_operation(function, place, types, homes)?;
+    (operation.materialized_structural_result() == Some((producer, result)))
         .then_some((producer, result))
 }
 
@@ -690,14 +743,16 @@ fn validate_whole_operand(
     invalid: &dyn Fn() -> LoweringError,
 ) -> Result<(), LoweringError> {
     if let terminal_psi::control_flow::ByteSequenceOperand::Whole { source, length } = operand {
+        if source.access != terminal_psi::StructuralAccess::SharedBorrow {
+            return Err(invalid());
+        }
         let (selected, indices) = super::descriptor_operands::descriptor_projection(
             function,
             structural_types,
             backings,
             source,
         )?;
-        if source.access != terminal_psi::StructuralAccess::SharedBorrow
-            || !indices.is_empty()
+        if !indices.is_empty()
             || !structural_types.get(selected).is_some_and(|declaration| {
                 matches!(declaration.shape, StructuralTypeShape::ByteSequence(_))
                     || matches!(declaration.shape, StructuralTypeShape::FixedArray { .. })

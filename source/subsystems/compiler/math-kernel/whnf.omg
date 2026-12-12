@@ -1055,11 +1055,11 @@ machine whnf_from(
         requires term < |tm|::MAX_TERMS, fbase <= WHNF_FRAME_CAP
     {
         let t: u8 = ta.tag[term];
-        let fuel: u64 = ((budget.remaining as u64) + 1) * 1024;
+        let max_steps: u64 = ((budget.remaining as u64) + 1) * 1024;
         ws.rec_depth = 0;
         transition t != |tm|::T_CONST && whnf_focus_slot(t) == 255 {
             true -> |sub|::TermRes { handle: term, err: |lvl|::ERR_OK },
-            _ -> descend(la, ta, sa, rs, ws, term, budget, retained_mask, fbase, fbase, fuel)
+            _ -> descend(la, ta, sa, rs, ws, term, budget, retained_mask, fbase, fbase, 0, max_steps)
         }
     }
     machine descend(
@@ -1073,16 +1073,17 @@ machine whnf_from(
         retained_mask: u64,
         fbase: u32,
         fp: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP
-        terminates by fuel
+        requires fbase <= WHNF_FRAME_CAP, steps <= max_steps
+        terminates by max_steps - steps
     {
-        transition fuel == 0 {
+        transition steps >= max_steps {
             true -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_STEP_CEILING },
             _ -> {
                 transition cur < |tm|::MAX_TERMS && fp >= fbase && fp <= WHNF_FRAME_CAP {
-                    true -> inspect(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fuel - 1),
+                    true -> inspect(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps + 1, max_steps),
                     _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
                 }
             }
@@ -1099,14 +1100,15 @@ machine whnf_from(
         retained_mask: u64,
         fbase: u32,
         fp: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires cur < |tm|::MAX_TERMS, fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP
+        requires cur < |tm|::MAX_TERMS, fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, steps <= max_steps
     {
         let t: u8 = ta.tag[cur];
         transition t == |tm|::T_CONST {
-            true -> do_const(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fuel),
-            _ -> do_focus(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, t, fuel)
+            true -> do_const(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps),
+            _ -> do_focus(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, t, steps, max_steps)
         }
     }
     machine do_const(
@@ -1120,15 +1122,16 @@ machine whnf_from(
         retained_mask: u64,
         fbase: u32,
         fp: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires cur < |tm|::MAX_TERMS, fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP
+        requires cur < |tm|::MAX_TERMS, fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, steps <= max_steps
     {
         let decl: u32 = ta.c0[cur];
         let lstart: u32 = ta.c1[cur];
         let llen: u32 = ta.c2[cur];
         transition decl < sa.count && decl < 64 {
-            true -> check_ret(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, fuel),
+            true -> check_ret(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, steps, max_steps),
             _ -> |sub|::TermRes {
                     handle: |tm|::TERM_DUMMY,
                     err: |lvl|::ERR_UNKNOWN_DECLARATION
@@ -1149,13 +1152,14 @@ machine whnf_from(
         decl: u32,
         lstart: u32,
         llen: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, decl < 64
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, decl < 64, steps <= max_steps
     {
         transition is_retained(retained_mask, decl) {
-            true -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fuel),
-            _ -> check_body_or_rec(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, fuel)
+            true -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps),
+            _ -> check_body_or_rec(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, steps, max_steps)
         }
     }
     machine check_body_or_rec(
@@ -1172,14 +1176,15 @@ machine whnf_from(
         decl: u32,
         lstart: u32,
         llen: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, decl < 64
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, decl < 64, steps <= max_steps
     {
         let body: u32 = sa.body[decl];
         transition body != 0 {
-            true -> unfold_delta(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen, fuel),
-            _ -> check_rec(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, fuel)
+            true -> unfold_delta(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen, steps, max_steps),
+            _ -> check_rec(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, steps, max_steps)
         }
     }
     machine unfold_delta(
@@ -1195,13 +1200,14 @@ machine whnf_from(
         body: u32,
         lstart: u32,
         llen: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, steps <= max_steps
     {
         let berr: u8 = |lvl|::budget_consume(budget);
         transition berr == |lvl|::ERR_OK {
-            true -> do_delta(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen, fuel),
+            true -> do_delta(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen, steps, max_steps),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: berr }
         }
     }
@@ -1218,12 +1224,13 @@ machine whnf_from(
         body: u32,
         lstart: u32,
         llen: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, steps <= max_steps
     {
         transition body < |tm|::MAX_TERMS {
-            true -> do_delta_inst(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen, fuel),
+            true -> do_delta_inst(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen, steps, max_steps),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -1240,14 +1247,15 @@ machine whnf_from(
         body: u32,
         lstart: u32,
         llen: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, body < |tm|::MAX_TERMS
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, body < |tm|::MAX_TERMS, steps <= max_steps
     {
         let hlp: u8 = ta.has_lparam[body];
         transition llen == 0 || hlp == 0 {
-            true -> descend(la, ta, sa, rs, ws, body, budget, retained_mask, fbase, fp, fuel),
-            _ -> inst_delta_lvls(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen, fuel)
+            true -> descend(la, ta, sa, rs, ws, body, budget, retained_mask, fbase, fp, steps, max_steps),
+            _ -> inst_delta_lvls(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen, steps, max_steps)
         }
     }
     machine inst_delta_lvls(
@@ -1263,12 +1271,13 @@ machine whnf_from(
         body: u32,
         lstart: u32,
         llen: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, steps <= max_steps
     {
         transition llen <= 8 {
-            true -> run_inst(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen, fuel),
+            true -> run_inst(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, body, lstart, llen, steps, max_steps),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -1285,15 +1294,16 @@ machine whnf_from(
         body: u32,
         lstart: u32,
         llen: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, llen <= 8
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, llen <= 8, steps <= max_steps
     {
         mutable buf: [u16; 8];
         cp_lvls(ta, lstart, llen, @mutable buf, 0);
         let ir: |sub|::TermRes = |sub|::instantiate_levels(la, ta, rs, body, @buf[0..(llen as u64)]);
         transition ir.err == |lvl|::ERR_OK {
-            true -> descend(la, ta, sa, rs, ws, ir.handle, budget, retained_mask, fbase, fp, fuel),
+            true -> descend(la, ta, sa, rs, ws, ir.handle, budget, retained_mask, fbase, fp, steps, max_steps),
             _ -> ir
         }
     }
@@ -1357,16 +1367,17 @@ machine whnf_from(
         decl: u32,
         lstart: u32,
         llen: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, decl < 64
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, decl < 64, steps <= max_steps
     {
         let needed: u32 = |tm|::sig_rec_total_args(sa, decl);
         let avail: u32 = fp - fbase;
         let expected_llen: u32 = (sa.rec_larity[decl] as u32) + 1;
         transition sa.is_rec[decl] != 0 && needed > 0 && needed <= 32 && avail >= needed && llen == expected_llen {
-            true -> chk_apply_frames(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, fuel),
-            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fuel)
+            true -> chk_apply_frames(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, steps, max_steps),
+            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps)
         }
     }
     machine chk_apply_frames(
@@ -1384,14 +1395,15 @@ machine whnf_from(
         lstart: u32,
         llen: u32,
         needed: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, fp - fbase >= needed
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, fp - fbase >= needed, steps <= max_steps
     {
         let start_f: u32 = fp - needed;
         transition all_apply_slot0(ta, ws, start_f, fp) {
-            true -> try_iota(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, fuel),
-            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fuel)
+            true -> try_iota(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, steps, max_steps),
+            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps)
         }
     }
     machine all_apply_slot0(
@@ -1452,14 +1464,15 @@ machine whnf_from(
         llen: u32,
         needed: u32,
         start_f: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, start_f < WHNF_FRAME_CAP, start_f + needed == fp
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, start_f < WHNF_FRAME_CAP, start_f + needed == fp, steps <= max_steps
     {
         let major_app: u32 = ws.parent[start_f];
         transition major_app < |tm|::MAX_TERMS {
-            true -> norm_major(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, major_app, fuel),
-            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fuel)
+            true -> norm_major(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, major_app, steps, max_steps),
+            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps)
         }
     }
     machine norm_major(
@@ -1479,15 +1492,16 @@ machine whnf_from(
         needed: u32,
         start_f: u32,
         major_app: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, start_f < WHNF_FRAME_CAP, start_f + needed == fp, major_app < |tm|::MAX_TERMS
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, start_f < WHNF_FRAME_CAP, start_f + needed == fp, major_app < |tm|::MAX_TERMS, steps <= max_steps
     {
         let major: u32 = ta.c1[major_app];
         let rd: u32 = ws.rec_depth;
         transition fp < WHNF_FRAME_CAP && rd < 16 {
-            true -> push_major_cont(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, major, rd, fuel),
-            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fuel)
+            true -> push_major_cont(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, major, rd, steps, max_steps),
+            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps)
         }
     }
     machine push_major_cont(
@@ -1508,9 +1522,10 @@ machine whnf_from(
         start_f: u32,
         major: u32,
         rd: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp < WHNF_FRAME_CAP, rd < 16
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp < WHNF_FRAME_CAP, rd < 16, steps <= max_steps
     {
         ws.rec_cur[rd] = cur;
         ws.rec_decl[rd] = decl;
@@ -1521,7 +1536,7 @@ machine whnf_from(
         ws.rec_depth = rd + 1;
         ws.parent[fp] = rd;
         ws.slot[fp] = 254;
-        descend(la, ta, sa, rs, ws, major, budget, retained_mask, fbase, fp + 1, fuel)
+        descend(la, ta, sa, rs, ws, major, budget, retained_mask, fbase, fp + 1, steps, max_steps)
     }
     machine resume_major(
         la: @mutable |lvl|::LevelArena,
@@ -1535,12 +1550,13 @@ machine whnf_from(
         fbase: u32,
         nfp: u32,
         rd: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, steps <= max_steps
     {
         transition rd < 16 {
-            true -> load_major(la, ta, sa, rs, ws, major_whnf, budget, retained_mask, fbase, nfp, rd, fuel),
+            true -> load_major(la, ta, sa, rs, ws, major_whnf, budget, retained_mask, fbase, nfp, rd, steps, max_steps),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -1556,9 +1572,10 @@ machine whnf_from(
         fbase: u32,
         nfp: u32,
         rd: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, rd < 16
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, rd < 16, steps <= max_steps
     {
         ws.rec_depth = rd;
         let orig_cur: u32 = ws.rec_cur[rd];
@@ -1568,8 +1585,9 @@ machine whnf_from(
         let needed: u32 = ws.rec_needed[rd];
         let start_f: u32 = ws.rec_start_f[rd];
         transition needed > 0 && needed <= 32 && start_f < WHNF_FRAME_CAP && start_f + needed == nfp {
-            true -> match_major(la, ta, sa, rs, ws, orig_cur, budget, retained_mask, fbase, nfp, decl, lstart, llen, needed, start_f, major_whnf, fuel),
-            _ -> unwind(la, ta, sa, rs, ws, orig_cur, budget, retained_mask, fbase, nfp, fuel)
+            true ->
+                match_major(la, ta, sa, rs, ws, orig_cur, budget, retained_mask, fbase, nfp, decl, lstart, llen, needed, start_f, major_whnf, steps, max_steps),
+            _ -> unwind(la, ta, sa, rs, ws, orig_cur, budget, retained_mask, fbase, nfp, steps, max_steps)
         }
     }
     machine match_major(
@@ -1589,9 +1607,10 @@ machine whnf_from(
         needed: u32,
         start_f: u32,
         major_whnf: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, start_f < WHNF_FRAME_CAP, start_f + needed == fp
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, start_f < WHNF_FRAME_CAP, start_f + needed == fp, steps <= max_steps
     {
         mutable cfields: [u32; 16];
         let mc: MatchCtorRes = match_constructor(ta, sa, decl, major_whnf, @mutable cfields);
@@ -1615,9 +1634,10 @@ machine whnf_from(
                     mc.ctor_index,
                     cfields,
                     mc.num_fields,
-                    fuel
+                    steps,
+                    max_steps
                 ),
-            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fuel)
+            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps)
         }
     }
     machine fire_iota(
@@ -1638,13 +1658,35 @@ machine whnf_from(
         ctor_index: u32,
         cfields: [u32; 16],
         nf: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, start_f < WHNF_FRAME_CAP, start_f + needed == fp
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, start_f < WHNF_FRAME_CAP, start_f + needed == fp, steps <= max_steps
     {
         let berr: u8 = |lvl|::budget_consume(budget);
         transition berr == |lvl|::ERR_OK {
-            true -> pop_and_reduce(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, ctor_index, cfields, nf, fuel),
+            true ->
+                pop_and_reduce(
+                    la,
+                    ta,
+                    sa,
+                    rs,
+                    ws,
+                    budget,
+                    retained_mask,
+                    fbase,
+                    fp,
+                    decl,
+                    lstart,
+                    llen,
+                    needed,
+                    start_f,
+                    ctor_index,
+                    cfields,
+                    nf,
+                    steps,
+                    max_steps
+                ),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: berr }
         }
     }
@@ -1666,16 +1708,17 @@ machine whnf_from(
         ctor_index: u32,
         cfields: [u32; 16],
         nf: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, start_f < WHNF_FRAME_CAP, start_f + needed == fp
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, start_f < WHNF_FRAME_CAP, start_f + needed == fp, steps <= max_steps
     {
         // Collect rec_args: frames[fp - 1] is first arg (param 0), ..., frames[start_f] is major.
         mutable rargs: [u32; 32];
         collect_rargs(ta, ws, fp, 0, needed, @mutable rargs);
         let red: |sub|::TermRes = reduce_recursor(la, ta, sa, rs, decl, lstart, llen, @rargs, ctor_index, @cfields, nf);
         transition red.err == |lvl|::ERR_OK {
-            true -> descend(la, ta, sa, rs, ws, red.handle, budget, retained_mask, fbase, start_f, fuel),
+            true -> descend(la, ta, sa, rs, ws, red.handle, budget, retained_mask, fbase, start_f, steps, max_steps),
             _ -> red
         }
     }
@@ -1739,14 +1782,15 @@ machine whnf_from(
         fbase: u32,
         fp: u32,
         t: u8,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, steps <= max_steps
     {
         let fslot: u8 = whnf_focus_slot(t);
         transition fslot != 255 && fp < WHNF_FRAME_CAP {
-            true -> push_focus(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fslot, fuel),
-            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fuel)
+            true -> push_focus(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, fslot, steps, max_steps),
+            _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps)
         }
     }
     machine push_focus(
@@ -1761,14 +1805,15 @@ machine whnf_from(
         fbase: u32,
         fp: u32,
         fslot: u8,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp < WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp < WHNF_FRAME_CAP, steps <= max_steps
     {
         let child: u32 = |tm|::term_get_child(ta, cur, fslot as u32);
         ws.parent[fp] = cur;
         ws.slot[fp] = fslot;
-        descend(la, ta, sa, rs, ws, child, budget, retained_mask, fbase, fp + 1, fuel)
+        descend(la, ta, sa, rs, ws, child, budget, retained_mask, fbase, fp + 1, steps, max_steps)
     }
 
     machine unwind(
@@ -1782,15 +1827,16 @@ machine whnf_from(
         retained_mask: u64,
         fbase: u32,
         fp: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP
-        terminates by fuel
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, steps <= max_steps
+        terminates by max_steps - steps
     {
         transition fp > fbase {
             true -> {
-                transition fuel > 0 {
-                    true -> pop_frame(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp - 1, fuel - 1),
+                transition steps < max_steps {
+                    true -> pop_frame(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp - 1, steps + 1, max_steps),
                     _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_STEP_CEILING }
                 }
             },
@@ -1808,15 +1854,16 @@ machine whnf_from(
         retained_mask: u64,
         fbase: u32,
         nfp: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, steps <= max_steps
     {
         let parent: u32 = ws.parent[nfp];
         let slot: u8 = ws.slot[nfp];
         transition slot == 254 {
-            true -> resume_major(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, fuel),
-            _ -> check_frame_valid(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, fuel)
+            true -> resume_major(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, steps, max_steps),
+            _ -> check_frame_valid(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, steps, max_steps)
         }
     }
     machine check_frame_valid(
@@ -1832,12 +1879,13 @@ machine whnf_from(
         nfp: u32,
         parent: u32,
         slot: u8,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, steps <= max_steps
     {
         transition parent < |tm|::MAX_TERMS && cur < |tm|::MAX_TERMS {
-            true -> try_beta(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, fuel),
+            true -> try_beta(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, steps, max_steps),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -1854,9 +1902,10 @@ machine whnf_from(
         nfp: u32,
         parent: u32,
         slot: u8,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS, steps <= max_steps
     {
         let pt: u8 = ta.tag[parent];
         let ct: u8 = ta.tag[cur];
@@ -1864,8 +1913,8 @@ machine whnf_from(
         let app_arg: u32 = ta.c1[parent];
         // Apply + Lambda
         transition pt == |tm|::T_APPLY && ct == |tm|::T_LAMBDA {
-            true -> beta_app(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, lam_body, app_arg, fuel),
-            _ -> try_beta_proj(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, fuel)
+            true -> beta_app(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, lam_body, app_arg, steps, max_steps),
+            _ -> try_beta_proj(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, steps, max_steps)
         }
     }
     machine beta_app(
@@ -1880,13 +1929,14 @@ machine whnf_from(
         nfp: u32,
         body: u32,
         arg: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, steps <= max_steps
     {
         let berr: u8 = |lvl|::budget_consume(budget);
         transition berr == |lvl|::ERR_OK {
-            true -> do_beta_app(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, body, arg, fuel),
+            true -> do_beta_app(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, body, arg, steps, max_steps),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: berr }
         }
     }
@@ -1902,12 +1952,13 @@ machine whnf_from(
         nfp: u32,
         body: u32,
         arg: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, steps <= max_steps
     {
         let next: u32 = |sub|::substitute(la, ta, rs, body, arg);
-        descend(la, ta, sa, rs, ws, next, budget, retained_mask, fbase, nfp, fuel)
+        descend(la, ta, sa, rs, ws, next, budget, retained_mask, fbase, nfp, steps, max_steps)
     }
     machine try_beta_proj(
         la: @mutable |lvl|::LevelArena,
@@ -1924,15 +1975,16 @@ machine whnf_from(
         slot: u8,
         pt: u8,
         ct: u8,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS, steps <= max_steps
     {
         let fst_v: u32 = ta.c0[cur];
         let snd_v: u32 = ta.c1[cur];
         transition pt == |tm|::T_FST && ct == |tm|::T_PAIR {
-            true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, fst_v, fuel),
-            _ -> chk_snd(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, snd_v, fuel)
+            true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, fst_v, steps, max_steps),
+            _ -> chk_snd(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, snd_v, steps, max_steps)
         }
     }
     machine chk_snd(
@@ -1951,13 +2003,14 @@ machine whnf_from(
         pt: u8,
         ct: u8,
         snd_v: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS, steps <= max_steps
     {
         transition pt == |tm|::T_SND && ct == |tm|::T_PAIR {
-            true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, snd_v, fuel),
-            _ -> chk_case(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, fuel)
+            true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, snd_v, steps, max_steps),
+            _ -> chk_case(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, steps, max_steps)
         }
     }
     machine chk_case(
@@ -1975,15 +2028,16 @@ machine whnf_from(
         slot: u8,
         pt: u8,
         ct: u8,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS, steps <= max_steps
     {
         let zb: u32 = ta.c1[parent];
         let ob: u32 = ta.c2[parent];
         transition pt == |tm|::T_CASE_TWO && ct == |tm|::T_TWO_ZERO {
-            true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, zb, fuel),
-            _ -> chk_case1(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, ob, fuel)
+            true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, zb, steps, max_steps),
+            _ -> chk_case1(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, ob, steps, max_steps)
         }
     }
     machine chk_case1(
@@ -2002,13 +2056,14 @@ machine whnf_from(
         pt: u8,
         ct: u8,
         ob: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS, steps <= max_steps
     {
         transition pt == |tm|::T_CASE_TWO && ct == |tm|::T_TWO_ONE {
-            true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, ob, fuel),
-            _ -> chk_id_elim(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, fuel)
+            true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, ob, steps, max_steps),
+            _ -> chk_id_elim(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, steps, max_steps)
         }
     }
     machine chk_id_elim(
@@ -2026,14 +2081,15 @@ machine whnf_from(
         slot: u8,
         pt: u8,
         ct: u8,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS, steps <= max_steps
     {
         let base_b: u32 = ta.c1[parent];
         transition pt == |tm|::T_ID_ELIM && ct == |tm|::T_REFL {
-            true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, base_b, fuel),
-            _ -> chk_squash_box(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, fuel)
+            true -> beta_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, base_b, steps, max_steps),
+            _ -> chk_squash_box(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, pt, ct, steps, max_steps)
         }
     }
     machine chk_squash_box(
@@ -2051,15 +2107,16 @@ machine whnf_from(
         slot: u8,
         pt: u8,
         ct: u8,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, parent < |tm|::MAX_TERMS, cur < |tm|::MAX_TERMS, steps <= max_steps
     {
         let fn_v: u32 = ta.c1[parent];
         let val_v: u32 = ta.c1[cur];
         transition (pt == |tm|::T_SQUASH_ELIM && ct == |tm|::T_SQUASH_INTRO) || (pt == |tm|::T_BOX_ELIM && ct == |tm|::T_BOX_INTRO) {
-            true -> beta_apply_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, fn_v, val_v, fuel),
-            _ -> rebuild_frame(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, fuel)
+            true -> beta_apply_step(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, fn_v, val_v, steps, max_steps),
+            _ -> rebuild_frame(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, nfp, parent, slot, steps, max_steps)
         }
     }
     machine beta_step(
@@ -2073,13 +2130,14 @@ machine whnf_from(
         fbase: u32,
         nfp: u32,
         target: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, steps <= max_steps
     {
         let berr: u8 = |lvl|::budget_consume(budget);
         transition berr == |lvl|::ERR_OK {
-            true -> descend(la, ta, sa, rs, ws, target, budget, retained_mask, fbase, nfp, fuel),
+            true -> descend(la, ta, sa, rs, ws, target, budget, retained_mask, fbase, nfp, steps, max_steps),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: berr }
         }
     }
@@ -2095,13 +2153,14 @@ machine whnf_from(
         nfp: u32,
         fn_v: u32,
         val_v: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, steps <= max_steps
     {
         let berr: u8 = |lvl|::budget_consume(budget);
         transition berr == |lvl|::ERR_OK {
-            true -> do_ba(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, fn_v, val_v, fuel),
+            true -> do_ba(la, ta, sa, rs, ws, budget, retained_mask, fbase, nfp, fn_v, val_v, steps, max_steps),
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: berr }
         }
     }
@@ -2117,12 +2176,13 @@ machine whnf_from(
         nfp: u32,
         fn_v: u32,
         val_v: u32,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, steps <= max_steps
     {
         let app_t: u32 = |tm|::term_app(ta, fn_v, val_v);
-        descend(la, ta, sa, rs, ws, app_t, budget, retained_mask, fbase, nfp, fuel)
+        descend(la, ta, sa, rs, ws, app_t, budget, retained_mask, fbase, nfp, steps, max_steps)
     }
     machine rebuild_frame(
         la: @mutable |lvl|::LevelArena,
@@ -2137,12 +2197,13 @@ machine whnf_from(
         nfp: u32,
         parent: u32,
         slot: u8,
-        fuel: u64
+        steps: u64,
+        max_steps: u64
     ) -> |sub|::TermRes
-        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP
+        requires fbase <= WHNF_FRAME_CAP, nfp >= fbase, nfp < WHNF_FRAME_CAP, steps <= max_steps
     {
         let next: u32 = replace_head_focus(ta, parent, slot, cur);
-        unwind(la, ta, sa, rs, ws, next, budget, retained_mask, fbase, nfp, fuel)
+        unwind(la, ta, sa, rs, ws, next, budget, retained_mask, fbase, nfp, steps, max_steps)
     }
 }
 

@@ -199,13 +199,13 @@ machine bfs_reached_loop(
     graph: @[RecordGraphNode; 8],
     at: u64,
     reached: @mutable [u64; 8],
-    reached_count: @mutable u64,
-    fuel: u64
+    reached_count: @mutable u64
 ) -> bool
-    terminates by fuel
+    requires at <= 8u64
+    terminates by 8u64 - at
 {
     let cur_cnt: u64 = $reached_count;
-    match at >= cur_cnt || at >= 8u64 || fuel == 0u64 {
+    match at >= cur_cnt || at >= 8u64 {
         true -> true,
         false -> {
             let node_id: u64 = reached[at];
@@ -217,7 +217,7 @@ machine bfs_reached_loop(
                 false -> {
                 }
             };
-            bfs_reached_loop(graph, at + 1u64, reached, reached_count, fuel - 1u64)
+            bfs_reached_loop(graph, at + 1u64, reached, reached_count)
         }
     }
 }
@@ -229,7 +229,7 @@ public machine reached_records(
     mutable reached: [u64; 8];
     reached[0u64] = start;
     mutable cnt: u64 = 1u64;
-    _ = bfs_reached_loop(graph, 0u64, @mutable reached, @mutable cnt, 16u64);
+    _ = bfs_reached_loop(graph, 0u64, @mutable reached, @mutable cnt);
     BlockResult { count: cnt, members: reached }
 }
 

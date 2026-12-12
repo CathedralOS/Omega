@@ -19,6 +19,9 @@ fn lower_type_argument_handles(
     arguments: HandleSpan<resolved::types::TypeReferenceHandle>,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
 ) -> Result<HandleSpan<typed::types::TypeReferenceHandle>, Diagnostic> {
+    if arguments.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let mut lowered_arguments = HandleSpan::empty();
     let parameters = super::trait_parameters(source_trees, declaration);
     for (position, argument) in type_references(source_trees)
@@ -178,14 +181,13 @@ fn lower_operand_from_table(
                     )?;
                     let lowered_slice = typed_trees
                         .type_reference_table
-                        .type_reference_handles(lowered_arguments)
-                        .to_vec();
+                        .type_reference_handles(lowered_arguments);
                     super::validate_owned_provider_argument(
                         source_trees,
                         typed_trees,
                         *base_symbol,
                         base_name.source_span(),
-                        &lowered_slice,
+                        lowered_slice,
                     )?;
 
                     super::retain_type_reference_selection_with_origins(

@@ -260,6 +260,45 @@ impl FlowAdapter<'_> {
         Some(())
     }
 
+    // A caller may lend one owner for reading while the callee writes
+    // through an unrelated view. Keep the owner's inline image private
+    // only if none of its actuals can convey a writable alias. In
+    // particular, a shared borrow of atomic storage can still write.
+    fn read_only_owner_input(&self, operation: &Operation, root: PlaceId, ordinal: usize) -> bool {
+        if !self.graph.private_storage.typed_memory
+            || !self.graph.private_storage.no_native_write_reach
+            || operation.result.as_structural().is_some()
+        {
+            return false;
+        }
+        let Some(call) = operation.module_invocation() else {
+            return false;
+        };
+        let Some(callee) = self.callee_machine(call.callee) else {
+            return false;
+        };
+        let Some(&carrier) = self.graph.place_types.get(&root) else {
+            return false;
+        };
+        // Direct calls enumerate structural storage uses in argument
+        // order. Each occurrence must qualify independently. Observing
+        // even one writable use permanently removes the home.
+        let Some(argument) = call.structural_arguments.get(ordinal) else {
+            return false;
+        };
+        let Some(formal) = callee.structural_parameters.get(ordinal) else {
+            return false;
+        };
+        let types = self.zeroed_cases.types();
+        argument.place == root
+            && argument.path.is_empty()
+            && argument.access == StructuralAccess::SharedBorrow
+            && formal.access == StructuralAccess::SharedBorrow
+            && formal.structural_type == carrier
+            && plain_owned_shape_indexed(types, carrier)
+            && crate::shared_mutation_indexed(types, carrier, &[]) == crate::SharedMutation::None
+    }
+
     pub(super) fn record_storage_uses(
         &mut self,
         operation: &Operation,
@@ -269,7 +308,7 @@ impl FlowAdapter<'_> {
         // A scalar sibling does not observe the reference leaves
         // beside it. Retain the representation's projected uses;
         // reducing them to roots spuriously extends those loans.
-        for (used, access) in operation.kind.storage_uses() {
+        for (ordinal, (used, access)) in operation.kind.storage_uses().into_iter().enumerate() {
             use terminal_psi::StructuralStorageUse;
             let root = match used {
                 StructuralStorageUse::Place(root)
@@ -339,7 +378,8 @@ impl FlowAdapter<'_> {
                     boundary,
                     structural_arguments,
                     ..
-                } if matches!(structural_arguments.as_slice(), [run] if run.place == root && run.path.is_empty()) => {
+                } if matches!(structural_arguments.as_slice(), [run] if run.place == root) => {
+                    let run = &structural_arguments[0];
                     self.module
                         .boundary_machine(*boundary)
                         .and_then(|row| row.declaration.as_ref())
@@ -351,10 +391,21 @@ impl FlowAdapter<'_> {
                         })
                         && boundary_call_write_effect(self.module, self.machine, operation)
                             == ProviderWriteEffect::None
+                        // Resolve the entire projection. A prefix covering a
+                        // dynamic element or a view into other storage does
+                        // not identify an inline field of this local.
+                        && (run.path.is_empty() || root_type.is_some_and(|carrier| {
+                            types.descriptor_location(root, carrier, &run.path, None)
+                                .and_then(|location| {
+                                    DescriptorContentsQuery::from_location(&location)
+                                        .inline_steps_indexed(types, carrier)
+                                })
+                                .is_some_and(|steps| !steps.contains(&false))
+                        }))
                 }
                 _ => false,
             };
-            if !value_only {
+            if !value_only && !self.read_only_owner_input(operation, root, ordinal) {
                 self.local_homes.observe(root, None);
             }
             let selected = match selected {

@@ -52,9 +52,7 @@ pub(crate) struct RegisteredPackageRoot {
 
 impl RegisteredPackageRoot {
     pub(crate) fn contains_build_file(&self, path: &Path) -> bool {
-        self.build_files
-            .binary_search_by(|existing| existing.as_path().cmp(path))
-            .is_ok()
+        lookup_sorted_by(&self.build_files, |existing| existing.as_path().cmp(path)).is_some()
     }
 
     pub(crate) fn extend_build_files(&mut self, files: impl IntoIterator<Item = PathBuf>) {
@@ -83,6 +81,65 @@ impl RegisteredPackageRoot {
                 roots.len() - 1
             });
         &mut roots[position]
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn search_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search_by(compare) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
+        }
     }
 }
 
@@ -328,7 +385,8 @@ impl SourceStorage {
         })?;
         paths.retain(|path| {
             path.extension().is_some_and(|extension| extension == "omg")
-                && build_units.binary_search(&path.as_path()).is_err()
+                && lookup_sorted_by(&build_units, |existing| (*existing).cmp(path.as_path()))
+                    .is_none()
                 && !nested_packages
                     .iter()
                     .any(|package| path.starts_with(package))
@@ -358,9 +416,9 @@ impl SourceStorage {
             {
                 continue;
             }
-            let root_index = match nested_by_root
-                .binary_search_by(|(existing, _)| existing.as_path().cmp(root.as_path()))
-            {
+            let root_index = match search_sorted_by(&nested_by_root, |(existing, _)| {
+                existing.as_path().cmp(root.as_path())
+            }) {
                 Ok(index) => index,
                 Err(index) => {
                     let computed = self.nested_package_roots(&root, catalogue);

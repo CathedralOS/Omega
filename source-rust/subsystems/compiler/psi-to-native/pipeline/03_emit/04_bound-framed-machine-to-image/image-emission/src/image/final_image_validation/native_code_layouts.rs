@@ -26,21 +26,23 @@ pub(super) fn validate_targets(
                 )
             })
     };
+    let text_placement = u64::try_from(namespace.text_offset).map_err(|_| {
+        Diagnostic::error("native metadata text offset overflows")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+    })?;
+    let base_text_address = output
+        .final_image_layout
+        .text_address
+        .checked_add(text_placement)
+        .ok_or_else(|| {
+            Diagnostic::error("native metadata text address overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
     let text_address = |offset: u64| -> Result<u64, Diagnostic> {
-        output
-            .final_image_layout
-            .text_address
-            .checked_add(u64::try_from(namespace.text_offset).map_err(|_| {
-                Diagnostic::error("native metadata text offset overflows").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })?)
-            .and_then(|base| base.checked_add(offset))
-            .ok_or_else(|| {
-                Diagnostic::error("native metadata text address overflows").with_refusal_kind(
-                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                )
-            })
+        base_text_address.checked_add(offset).ok_or_else(|| {
+            Diagnostic::error("native metadata text address overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })
     };
     let word = |offset: usize| -> Result<u64, Diagnostic> {
         let offset = namespace.data_offset(offset)?;
@@ -85,6 +87,11 @@ pub(super) fn validate_targets(
             }
         }
     }
+    let layouts_sorted = pool.addresses.len() > 1
+        && pool
+            .layouts
+            .windows(2)
+            .all(|pair| pair[0].layout.machine < pair[1].layout.machine);
     for address in &pool.addresses {
         let SelectedImageAddressReference::NativeCodeLayout { machine } = address.reference else {
             return Err(
@@ -94,10 +101,22 @@ pub(super) fn validate_targets(
                     ),
             );
         };
-        let descriptor = pool
-            .layouts
-            .iter()
-            .find(|row| row.layout.machine == machine)
+        let descriptor = usize::try_from(machine.get().saturating_sub(1))
+            .ok()
+            .and_then(|slot| pool.layouts.get(slot))
+            .filter(|row| row.layout.machine == machine)
+            .or_else(|| {
+                if layouts_sorted {
+                    pool.layouts
+                        .binary_search_by_key(&machine, |row| row.layout.machine)
+                        .ok()
+                        .map(|index| &pool.layouts[index])
+                } else {
+                    pool.layouts
+                        .iter()
+                        .find(|row| row.layout.machine == machine)
+                }
+            })
             .ok_or_else(|| {
                 Diagnostic::error("final native descriptor is absent").with_refusal_kind(
                     diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
@@ -166,24 +185,31 @@ pub fn inspect_native_code_layouts(
         let Some(pool) = &namespace.artifact.native_code_layout_pool else {
             continue;
         };
+        if pool.layouts.is_empty() {
+            continue;
+        }
+        let base_text_address = u64::try_from(namespace.text_offset)
+            .ok()
+            .and_then(|placement| {
+                output
+                    .final_image_layout
+                    .text_address
+                    .checked_add(placement)
+            })
+            .ok_or_else(|| {
+                Diagnostic::error("native layout inspection address overflows").with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                )
+            })?;
+        let address = |offset: u64| {
+            base_text_address.checked_add(offset).ok_or_else(|| {
+                Diagnostic::error("native layout inspection address overflows").with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                )
+            })
+        };
+        descriptions.reserve(pool.layouts.len());
         for descriptor in &pool.layouts {
-            let address = |offset: u64| {
-                u64::try_from(namespace.text_offset)
-                    .ok()
-                    .and_then(|placement| {
-                        output
-                            .final_image_layout
-                            .text_address
-                            .checked_add(placement)
-                    })
-                    .and_then(|base| base.checked_add(offset))
-                    .ok_or_else(|| {
-                        Diagnostic::error("native layout inspection address overflows")
-                            .with_refusal_kind(
-                                diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                            )
-                    })
-            };
             let regions = descriptor
                 .layout
                 .regions

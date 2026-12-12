@@ -1,0 +1,268 @@
+; Shared immutable byte ropes constructed once per compilation. Because
+; Gamma's copying collector preserves shared DAG nodes via forwarding pointers,
+; reusing fixed Delta templates, single ASCII bytes and two-digit decimal pairs
+; avoids re-allocating millions of identical byte-rope nodes during emission.
+
+(def epsilon_build_ascii_tree ((lo Int) (hi Int)) EpsilonBytesTree
+  (if (eq (+ lo 1) hi)
+    (EpsilonBytesLeaf (bytes_single lo))
+    (let mid Int (/ (+ lo hi) 2)
+      (EpsilonBytesBranch
+        (epsilon_build_ascii_tree lo mid)
+        (epsilon_build_ascii_tree mid hi)))))
+
+(def epsilon_lookup_tree ((tree EpsilonBytesTree) (index Int) (lo Int) (hi Int)) Bytes
+  (match tree
+    ((EpsilonBytesLeaf text) text)
+    ((EpsilonBytesBranch left right)
+      (let mid Int (/ (+ lo hi) 2)
+        (if (lt index mid)
+          (epsilon_lookup_tree left index lo mid)
+          (epsilon_lookup_tree right index mid hi))))))
+
+(def epsilon_lookup_ascii ((ascii EpsilonBytesTree) (byte Int)) Bytes
+  (if (lt byte 0)
+    (bytes_single byte)
+    (if (lt byte 128)
+      (epsilon_lookup_tree ascii byte 0 128)
+      (bytes_single byte))))
+
+(def epsilon_build_digits2_tree ((ascii EpsilonBytesTree) (lo Int) (hi Int)) EpsilonBytesTree
+  (if (eq (+ lo 1) hi)
+    (EpsilonBytesLeaf (bytes_concat
+      (epsilon_lookup_tree ascii (+ 48 (/ lo 10)) 0 128)
+      (epsilon_lookup_tree ascii (+ 48 (% lo 10)) 0 128)))
+    (let mid Int (/ (+ lo hi) 2)
+      (EpsilonBytesBranch
+        (epsilon_build_digits2_tree ascii lo mid)
+        (epsilon_build_digits2_tree ascii mid hi)))))
+
+(def epsilon_delta_make_pool () EpsilonDeltaPool
+  (let ascii EpsilonBytesTree (epsilon_build_ascii_tree 0 128)
+    (let digits2 EpsilonBytesTree (epsilon_build_digits2_tree ascii 0 100)
+      (let atoms EpsilonPoolAtoms (EpsilonPoolAtomsAt
+        " " "(" ")" ")\n" "\n" "(match " "ep_" "_" "-" "let" "Int" "Bytes")
+        (let names EpsilonPoolNames (EpsilonPoolNamesAt
+          "ep_store" "ep_output" "ep_receiver" "ep_floor" "ep_input_store"
+          "ep_local_" "ep_owned_" "home_"
+          "EpsilonRuntimeValue" "EpsilonRuntimeStore" "EpsilonRuntimeInteger" "NoEpsilonRuntimePlace")
+          (let gen EpsilonPoolGen (EpsilonPoolGenAt
+            "ep_value_" "ep_place_" "ep_store_" "ep_output_" "ep_scalar_"
+            "ep_stmt_store_" "ep_stmt_output_" "(if " "(eq " "0")
+            (let steps EpsilonPoolSteps (EpsilonPoolStepsAt
+              "(match (epsilon_compiled_value_step "
+              "(match (epsilon_compiled_check_store "
+              ")\n((EpsilonContinueValue "
+              ")\n((EpsilonStopValue ep_terminal) ep_terminal)\n)"
+              "(match (epsilon_compiled_scalar_step "
+              ")\n((EpsilonContinueScalar ep_scalar_"
+              ")\n((EpsilonStopScalar ep_terminal) ep_terminal)\n)"
+              "(match (epsilon_compiled_effect_step "
+              ")\n((EpsilonContinueEffect ep_stmt_store_"
+              ")\n((EpsilonStopEffect ep_terminal) ep_terminal)\n)"
+              "(match (epsilon_compiled_place_step "
+              ")\n((EpsilonStopPlace ep_terminal) ep_terminal)\n)")
+              (let steps2 EpsilonPoolSteps2 (EpsilonPoolSteps2At
+                "ep_value_" " ep_place_" " ep_store_" " ep_output_" " ep_stmt_output_"
+                ") " "(let ep_store_" " EpsilonRuntimeStore " " (let ep_output_" " Bytes "
+                "(epsilon_evaluator_integer " "(EpsilonEvaluatorInternal ")
+                (let bind EpsilonPoolBind (EpsilonPoolBindAt
+                  "\n((EpsilonRuntimeInteger ep_scalar_"
+                  ")\n((EpsilonRuntimeAggregate ep_bad_type ep_bad_fields) "
+                  ")\n((EpsilonRuntimeSumValue ep_bad_case ep_bad_payloads) "
+                  ")\n((EpsilonRuntimeViewValue ep_bad_view) "
+                  "(let ep_stmt_store_" " (let ep_stmt_output_"
+                  "(def " ") EpsilonEvaluatorOutcome\n  "
+                  "1" "(EpsilonEvaluatorResultless ")
+                  (let places EpsilonPoolPlaces (EpsilonPoolPlacesAt
+                    "(EpsilonNameSpan " "(EpsilonNamedType " "(EpsilonI32Type " "(EpsilonU8Type "
+                    "(EpsilonIntegerSpan " "(EpsilonArrayType " "(EpsilonViewType "
+                    "NoEpsilonRuntimePath" "(MoreEpsilonRuntimePath (EpsilonRuntimeField "
+                    "(EpsilonRuntimePlaceAt " "(epsilon_compiled_place_field " "(let ep_leaf_type EpsilonType ")
+                    (let mach EpsilonPoolMach (EpsilonPoolMachAt
+                      "(ep_input_store EpsilonRuntimeStore) (ep_output Bytes)"
+                      "(ep_receiver EpsilonRuntimePlace) (ep_floor Int)"
+                      "(ep_receiver EpsilonRuntimePlace)"
+                      "(ep_floor Int)"
+                      "ep_receiver ep_floor"
+                      "(ep_store EpsilonRuntimeStore) (ep_output Bytes)"
+                      "(let ep_store EpsilonRuntimeStore "
+                      "(match (epsilon_runtime_allocate "
+                      ")\n((EpsilonRuntimeAllocated "
+                      "ep_leaf_type")
+                      (let ops EpsilonPoolOps (EpsilonPoolOpsAt
+                        "epsilon_compiled_case_is" "epsilon_compiled_sum_case_matches"
+                        "(EpsilonCompiledSumMatched ep_valid_payloads)" "EpsilonCompiledSumMissed"
+                        "epsilon_runtime_release_since" "epsilon_compiled_read"
+                        "epsilon_compiled_from_pure" "epsilon_evaluator_index_value"
+                        "EpsilonRuntimeViewValue" "EpsilonEvaluatorValue"
+                        "EpsilonRuntimeSumValue" "field_value field_place field_store field_output")
+                        (EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)))))))))))))
+
+(def epsilon_pool_neg_decimal ((ascii EpsilonBytesTree) (digits2 EpsilonBytesTree) (value Int)) Bytes
+  (if (lt -10 value)
+    (epsilon_lookup_tree ascii (- 48 value) 0 128)
+    (if (lt -100 value)
+      (epsilon_lookup_tree digits2 (- 0 value) 0 100)
+      (bytes_concat
+        (epsilon_pool_neg_decimal ascii digits2 (/ value 100))
+        (epsilon_lookup_tree digits2 (- 0 (% value 100)) 0 100)))))
+
+(def epsilon_pool_decimal ((pool EpsilonDeltaPool) (value Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (if (lt value 0)
+        (match atoms
+          ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+            (bytes_concat minus (epsilon_pool_neg_decimal ascii digits2 value))))
+        (epsilon_pool_neg_decimal ascii digits2 (- 0 value))))))
+
+(def epsilon_pool_source_range ((ascii EpsilonBytesTree) (source EpsilonSourceView) (start Int) (end Int)) Bytes
+  (let count Int (- end start)
+    (if (lt count 1)
+      ""
+      (if (eq count 1)
+        (epsilon_lookup_ascii ascii (epsilon_source_byte source start))
+        (let mid Int (+ start (/ count 2))
+          (bytes_concat
+            (epsilon_pool_source_range ascii source start mid)
+            (epsilon_pool_source_range ascii source mid end)))))))
+
+(def epsilon_pool_name ((pool EpsilonDeltaPool) (source EpsilonSourceView) (name EpsilonName)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match name
+        ((EpsilonNameSpan start end)
+          (epsilon_pool_source_range ascii source start end))))))
+
+(def epsilon_pool_spaced ((pool EpsilonDeltaPool) (left Bytes) (right Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (bytes_concat left (bytes_concat sp right)))))))
+
+(def epsilon_pool_call ((pool EpsilonDeltaPool) (name Bytes) (arguments Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (bytes_concat lp (bytes_concat name (bytes_concat sp (bytes_concat arguments rp)))))))))
+
+(def epsilon_pool_case ((pool EpsilonDeltaPool) (pattern Bytes) (body Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (bytes_concat lp (bytes_concat pattern (bytes_concat sp (bytes_concat body rp_nl)))))))))
+
+(def epsilon_pool_match ((pool EpsilonDeltaPool) (subject Bytes) (cases Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (bytes_concat match_open (bytes_concat subject (bytes_concat nl (bytes_concat cases rp)))))))))
+
+(def epsilon_pool_generated ((pool EpsilonDeltaPool) (role Bytes) (coordinate Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (bytes_concat ep_under (bytes_concat role (bytes_concat under (epsilon_pool_decimal pool coordinate)))))))))
+
+(def epsilon_pool_gen_value ((pool EpsilonDeltaPool) (coordinate Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match gen
+        ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+          (bytes_concat g_val (epsilon_pool_decimal pool coordinate)))))))
+
+(def epsilon_pool_gen_place ((pool EpsilonDeltaPool) (coordinate Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match gen
+        ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+          (bytes_concat g_plc (epsilon_pool_decimal pool coordinate)))))))
+
+(def epsilon_pool_gen_store ((pool EpsilonDeltaPool) (coordinate Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match gen
+        ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+          (bytes_concat g_st (epsilon_pool_decimal pool coordinate)))))))
+
+(def epsilon_pool_gen_output ((pool EpsilonDeltaPool) (coordinate Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match gen
+        ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+          (bytes_concat g_out (epsilon_pool_decimal pool coordinate)))))))
+
+(def epsilon_pool_gen_scalar ((pool EpsilonDeltaPool) (coordinate Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match gen
+        ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+          (bytes_concat g_sc (epsilon_pool_decimal pool coordinate)))))))
+
+(def epsilon_pool_gen_stmt_store ((pool EpsilonDeltaPool) (coordinate Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match gen
+        ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+          (bytes_concat g_sst (epsilon_pool_decimal pool coordinate)))))))
+
+(def epsilon_pool_gen_stmt_output ((pool EpsilonDeltaPool) (coordinate Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match gen
+        ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+          (bytes_concat g_sout (epsilon_pool_decimal pool coordinate)))))))
+
+(def epsilon_pool_if ((pool EpsilonDeltaPool) (condition Bytes) (yes Bytes) (no Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (match gen
+            ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+              (bytes_concat if_open (bytes_concat condition (bytes_concat sp
+                (bytes_concat yes (bytes_concat sp (bytes_concat no rp)))))))))))))
+
+(def epsilon_pool_eq ((pool EpsilonDeltaPool) (left Bytes) (right Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (match gen
+            ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
+              (bytes_concat eq_open (bytes_concat left (bytes_concat sp (bytes_concat right rp)))))))))))
+
+(def epsilon_pool_param_name ((pool EpsilonDeltaPool) (source EpsilonSourceView) (name EpsilonName)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (match names
+            ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+              (match name
+                ((EpsilonNameSpan start end)
+                  (bytes_concat ep_local (bytes_concat (epsilon_pool_decimal pool start)
+                    (bytes_concat under (epsilon_pool_source_range ascii source start end)))))))))))))
+
+(def epsilon_pool_home_name ((pool EpsilonDeltaPool) (source EpsilonSourceView) (name EpsilonName)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match names
+        ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+          (bytes_concat home_under (epsilon_pool_param_name pool source name)))))))
+
+(def epsilon_pool_span ((pool EpsilonDeltaPool) (start Int) (end Int)) Bytes
+  (epsilon_pool_spaced pool (epsilon_pool_decimal pool start) (epsilon_pool_decimal pool end)))
+
+(def epsilon_pool_rt_int ((pool EpsilonDeltaPool) (scalar Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match names
+        ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+          (epsilon_pool_call pool rt_int scalar))))))

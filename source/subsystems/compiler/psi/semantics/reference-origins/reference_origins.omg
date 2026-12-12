@@ -620,6 +620,72 @@ machine all_fixed_indices_covered_loop(
     }
 }
 
+/// 1:1 Omega mirror of `reference_origins.rs` 64-bit bitmask pre-filter for
+/// FixedArray `Element` coverage when `array_len <= 64`: verifies in O(A) with
+/// zero allocation that `allowed` mentions every index `0..array_len` at
+/// `elem_pos` with matching `place` and `access`.
+public machine fixed_array_indices_covered_mask(
+    steps: @[ProjStep],
+    actual: OriginSource,
+    elem_pos: u64,
+    allowed: @[OriginSource],
+    array_len: u64
+) -> bool {
+    match array_len > 0u64 && array_len <= 64u64 {
+        false -> false,
+        true -> {
+            let expected_mask: u64 = match array_len == 64u64 {
+                true -> 18446744073709551615u64,
+                false -> {
+                    let shifted: u64 = 1u64 << array_len;
+                    match shifted > 0u64 {
+                        true -> shifted - 1u64,
+                        false -> 18446744073709551615u64
+                    }
+                }
+            };
+            collect_mask(steps, actual, elem_pos, allowed, array_len, 0u64, 0u64) == expected_mask
+        }
+    }
+
+    machine collect_mask(
+        steps: @[ProjStep],
+        actual: OriginSource,
+        elem_pos: u64,
+        allowed: @[OriginSource],
+        array_len: u64,
+        allowed_cursor: u64,
+        covered_mask: u64
+    ) -> u64
+        requires array_len <= 64u64 && allowed_cursor <= allowed.length
+        terminates by allowed.length - allowed_cursor
+    {
+        transition allowed_cursor < allowed.length {
+            false -> covered_mask,
+            _ -> {
+                let candidate: OriginSource = allowed[allowed_cursor];
+                let next_mask: u64 = match candidate.place == actual.place && candidate.access == actual.access && elem_pos < candidate.path_len {
+                    false -> covered_mask,
+                    true -> {
+                        let step_index: u64 = candidate.path_start +% elem_pos;
+                        match step_index < steps.length {
+                            false -> covered_mask,
+                            true -> {
+                                let step: ProjStep = steps[step_index];
+                                match step.kind == PROJ_FIXED_INDEX && step.id < array_len && step.id < 64u64 {
+                                    true -> covered_mask | (1u64 << step.id),
+                                    false -> covered_mask
+                                }
+                            }
+                        }
+                    }
+                };
+                collect_mask(steps, actual, elem_pos, allowed, array_len, allowed_cursor + 1u64, next_mask)
+            }
+        }
+    }
+}
+
 machine check_element_split_coverage_loop(
     types: @[OriginTypeRow],
     fields: @[OriginFieldRow],
@@ -654,19 +720,28 @@ machine check_element_split_coverage_loop(
                                             match col.shape_kind == SHAPE_FIXED_ARRAY && col.has_literal_len && col.array_len > 0u64 {
                                                 false -> check_element_split_coverage_loop(types, fields, root, steps, actual, allowed, pos + 1u64),
                                                 true -> {
-                                                    let ok: bool = all_fixed_indices_covered_loop(
-                                                        types,
-                                                        fields,
-                                                        root,
-                                                        steps,
-                                                        actual,
-                                                        pos,
-                                                        allowed,
-                                                        col.array_len,
-                                                        0u64
-                                                    );
-                                                    steps[si] = ProjStep { kind: PROJ_ELEMENT, id: 0u64 };
-                                                    ok
+                                                    let mask_ready: bool = match col.array_len <= 64u64 {
+                                                        true -> fixed_array_indices_covered_mask(steps, actual, pos, allowed, col.array_len),
+                                                        false -> true
+                                                    };
+                                                    match mask_ready {
+                                                        false -> check_element_split_coverage_loop(types, fields, root, steps, actual, allowed, pos + 1u64),
+                                                        true -> {
+                                                            let ok: bool = all_fixed_indices_covered_loop(
+                                                                types,
+                                                                fields,
+                                                                root,
+                                                                steps,
+                                                                actual,
+                                                                pos,
+                                                                allowed,
+                                                                col.array_len,
+                                                                0u64
+                                                            );
+                                                            steps[si] = ProjStep { kind: PROJ_ELEMENT, id: 0u64 };
+                                                            ok
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }

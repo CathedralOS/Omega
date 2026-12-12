@@ -40,7 +40,19 @@ impl std::error::Error for InspectTerminalError {}
 pub fn inspect_terminal(
     request: &InspectTerminalRequest,
 ) -> Result<TerminalInspection, InspectTerminalError> {
-    let profile = target::TargetProfile::from_omega_target_name(request.target_name.as_deref())
+    inspect_source(
+        &request.root_path,
+        request.target_name.as_deref(),
+        Some(&request.machine),
+    )
+}
+
+pub(crate) fn inspect_source(
+    root_path: &std::path::Path,
+    target_name: Option<&str>,
+    machine: Option<&str>,
+) -> Result<TerminalInspection, InspectTerminalError> {
+    let profile = target::TargetProfile::from_omega_target_name(target_name)
         .map_err(|error| InspectTerminalError::Diagnostics(vec![error]))?;
     // Keep inspection independent of the project's persistent build directory.
     let scratch =
@@ -51,18 +63,27 @@ pub fn inspect_terminal(
                         .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
                 ])
             })?;
-    let product = package_manager::project::open_product(
-        &request.root_path,
-        profile,
-        false,
-        scratch.path(),
-        None,
-    )
-    .map_err(InspectTerminalError::Diagnostics)?;
+    let product =
+        package_manager::project::open_product(root_path, profile, false, scratch.path(), None)
+            .map_err(InspectTerminalError::Diagnostics)?;
     let stage = product
         .product_stage(&[profile])
         .map_err(InspectTerminalError::Diagnostics)?;
-    let artifact = compiler::inspect(stage.source(), &request.machine).map_err(|mut rows| {
+    let artifact = match machine {
+        Some(selected) => compiler::inspect(stage.source(), selected),
+        None => compiler::compile(
+            compiler::CompileRequest::Psi(stage.source()),
+            Default::default(),
+        )
+        .map_err(|error| error.into_diagnostics())
+        .map(|output| {
+            let compiler::Artifact::Psi(artifact) = output.artifact else {
+                unreachable!("requested Psi")
+            };
+            artifact
+        }),
+    }
+    .map_err(|mut rows| {
         product.attribute_diagnostics(&mut rows);
         InspectTerminalError::Diagnostics(rows)
     })?;

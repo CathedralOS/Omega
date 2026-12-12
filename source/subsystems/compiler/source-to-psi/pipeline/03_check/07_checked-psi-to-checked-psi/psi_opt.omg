@@ -539,168 +539,101 @@ machine clr_u16_slice(
     }
 }
 
+// The checked body's branch masks are keyed by block, never by the
+// condition value. Different blocks can prove opposite outcomes for the
+// same input. Consume them before changing the original control flow.
 public machine opt_pass_cfg_cleanup_buf(
     ir: @mutable |psi|::TerminalMachine,
     stats: @mutable PsiOptStats,
-    is_const: @mutable [u8],
-    cval: @mutable [u64],
+    foldable_branch_edges: @[u8],
     reached: @mutable [u8]
 ) {
-    transition ir.block_count <= 1 || reached.length <= 1 {
+    transition ir.block_count <= 1 || reached.length <= 1 || reached.length <= ir.block_count || foldable_branch_edges.length <= ir.block_count {
         true -> {
         },
-        _ -> run_cfg(ir, stats, is_const, cval, reached)
+        _ -> run_cfg(ir, stats, foldable_branch_edges, reached)
     }
     machine run_cfg(
         ir: @mutable |psi|::TerminalMachine,
         stats: @mutable PsiOptStats,
-        is_const: @mutable [u8],
-        cval: @mutable [u64],
+        foldable_branch_edges: @[u8],
         reached: @mutable [u8]
     )
         requires reached.length > 1
     {
-        clr_u8_slice(is_const, 1, ir.val_count);
         clr_u8_slice(reached, 1, ir.block_count);
-        seed_consts(ir, is_const, cval, 1);
-        fold_branches(ir, is_const, cval, stats, 1);
+        fold_branches(ir, foldable_branch_edges, stats, 1);
         thread_trampolines(ir, stats, 1);
-        fold_branches(ir, is_const, cval, stats, 1);
         reached[1] = 1;
         mark_reach_rounds(ir, reached, 0);
         clean_unreachable_blks(ir, reached, stats, 2);
     }
-
-    machine seed_consts(
-        ir: @|psi|::TerminalMachine,
-        ic: @mutable [u8],
-        cv: @mutable [u64],
-        idx: u64
-    )
-        requires idx <= |psi|::MAX_INSTS
-        terminates by |psi|::MAX_INSTS - idx
-    {
-        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> {
-                let ins: |psi|::Inst = ir.insts[idx];
-                match ins.op == |psi|::OP_CONST_INT && ins.dst > 0 && ins.dst < ic.length && ins.dst < cv.length {
-                    true -> set_c(ic, cv, ins.dst, ins.imm),
-                    _ -> {
-                    }
-                };
-                seed_consts(ir, ic, cv, idx + 1)
-            },
-            _ -> {
-            }
-        }
-    }
-    machine set_c(
-        ic: @mutable [u8],
-        cv: @mutable [u64],
-        dst: u64,
-        v: u64
-    )
-        requires dst < ic.length, dst < cv.length
-    {
-        ic[dst] = 1;
-        cv[dst] = v;
-    }
     machine fold_branches(
         ir: @mutable |psi|::TerminalMachine,
-        ic: @[u8],
-        cv: @[u64],
+        foldable_branch_edges: @[u8],
         stats: @mutable PsiOptStats,
-        idx: u64
+        block_id: u64
     )
-        requires idx <= |psi|::MAX_INSTS
-        terminates by |psi|::MAX_INSTS - idx
+        requires block_id <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - block_id
     {
-        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
+        transition block_id <= ir.block_count && block_id < |psi|::MAX_BLOCKS && block_id < foldable_branch_edges.length {
             true -> {
-                let ins: |psi|::Inst = ir.insts[idx];
-                match ins.op == |psi|::OP_BRANCH {
-                    true -> try_fold_br(ir, ic, cv, stats, idx, ins),
+                let terminator: u64 = ir.blocks[block_id].term_inst;
+                match terminator > 0 && terminator <= ir.inst_count && terminator < |psi|::MAX_INSTS {
+                    true -> fold_checked_branch(ir, stats, terminator, foldable_branch_edges[block_id]),
                     _ -> {
                     }
                 };
-                fold_branches(ir, ic, cv, stats, idx + 1)
+                fold_branches(ir, foldable_branch_edges, stats, block_id + 1)
             },
             _ -> {
             }
         }
     }
-    machine try_fold_br(
+    machine fold_checked_branch(
         ir: @mutable |psi|::TerminalMachine,
-        ic: @[u8],
-        cv: @[u64],
         stats: @mutable PsiOptStats,
-        idx: u64,
-        ins: |psi|::Inst
+        index: u64,
+        dead_edges: u8
     )
-        requires idx < |psi|::MAX_INSTS
+        requires index < |psi|::MAX_INSTS
     {
-        let same_tgt: bool = ins.arg1 == ins.imm && ins.arg1 > 0;
-        let cond_const: bool = ins.arg0 > 0 && is_c(ic, ins.arg0);
-        let tgt: u64 = match same_tgt {
-            true -> ins.arg1,
-            _ ->
-                match cond_const {
-                    true ->
-                        match get_c(cv, ins.arg0) != 0 {
-                            true -> ins.arg1,
-                            _ -> ins.imm
-                        },
-                    _ -> 0
-                }
-        };
-        match tgt > 0 {
+        let branch: |psi|::Inst = ir.insts[index];
+        transition branch.op == |psi|::OP_BRANCH {
             true -> {
-                ir.insts[idx].op = |psi|::OP_JUMP;
-                ir.insts[idx].arg0 = tgt;
-                ir.insts[idx].arg1 = 0;
-                ir.insts[idx].imm = 0;
-                stats.cfg_cleaned = match stats.cfg_cleaned < 1000000 {
-                    true -> stats.cfg_cleaned + 1,
-                    _ -> stats.cfg_cleaned
+                let target: u64 = match {
+                    branch.arg1 == branch.imm -> branch.arg1,
+                    dead_edges == 1 -> branch.imm,
+                    dead_edges == 2 -> branch.arg1,
+                    _ -> 0
                 };
+                match target > 0 && target <= ir.block_count {
+                    true -> replace_with_jump(ir, stats, index, target),
+                    _ -> {
+                    }
+                }
             },
             _ -> {
             }
+        }
+    }
+    machine replace_with_jump(
+        ir: @mutable |psi|::TerminalMachine,
+        stats: @mutable PsiOptStats,
+        index: u64,
+        target: u64
+    )
+        requires index < |psi|::MAX_INSTS
+    {
+        ir.insts[index].op = |psi|::OP_JUMP;
+        ir.insts[index].arg0 = target;
+        ir.insts[index].arg1 = 0;
+        ir.insts[index].imm = 0;
+        stats.cfg_cleaned = match stats.cfg_cleaned < 1000000 {
+            true -> stats.cfg_cleaned + 1,
+            _ -> stats.cfg_cleaned
         };
-    }
-    machine is_c(
-        ic: @[u8],
-        v: u64
-    ) -> bool {
-        transition v < ic.length {
-            true -> rd(ic, v),
-            _ -> false
-        }
-        machine rd(
-            ic: @[u8],
-            v: u64
-        ) -> bool
-            requires v < ic.length
-        {
-            ic[v] != 0
-        }
-    }
-    machine get_c(
-        cv: @[u64],
-        v: u64
-    ) -> u64 {
-        transition v < cv.length {
-            true -> rd(cv, v),
-            _ -> 0
-        }
-        machine rd(
-            cv: @[u64],
-            v: u64
-        ) -> u64
-            requires v < cv.length
-        {
-            cv[v]
-        }
     }
     // Thread OP_JUMP and OP_BRANCH targets through empty jump-only trampoline blocks.
     machine thread_trampolines(
@@ -766,6 +699,13 @@ public machine opt_pass_cfg_cleanup_buf(
                             _ -> stats.cfg_cleaned
                         };
                     },
+                    _ -> {
+                    }
+                };
+                // Threading can make the two targets coincide. No predicate
+                // needs to be re-evaluated for this structural case.
+                match nt1 > 0 && nt1 == nt2 {
+                    true -> replace_with_jump(ir, stats, idx, nt1),
                     _ -> {
                     }
                 };
@@ -3600,14 +3540,7 @@ public machine optimize_checked_ir(
         match (eff_mask & OPT_CFG_CLEANUP) != 0 {
             true -> {
                 match ir.block_count > 1 {
-                    true ->
-                        opt_pass_cfg_cleanup_buf(
-                            ir,
-                            st,
-                            @mutable cs.work_scratch.opt_is_const[..],
-                            @mutable cs.work_scratch.opt_cval[..],
-                            @mutable cs.work_scratch.reached[..]
-                        ),
+                    true -> opt_pass_cfg_cleanup_buf(ir, st, @cs.cfg.foldable_branch_edges[..], @mutable cs.work_scratch.reached[..]),
                     _ -> {
                     }
                 };

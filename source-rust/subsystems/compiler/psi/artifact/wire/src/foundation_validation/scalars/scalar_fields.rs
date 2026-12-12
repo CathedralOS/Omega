@@ -36,18 +36,19 @@ fn required(
     if field_rows.len() == 1 {
         return Ok(&[]);
     }
-    let last = &field_rows[field_rows.len() - 1];
+    let last_index = field_rows.len() - 1;
+    let last = &field_rows[last_index];
     if last.field == field {
         return domains(module, last.value_type.qualifications);
     }
     let found = if field_rows.is_sorted_by_key(|row| row.field) {
-        if field < first.field || field > last.field {
+        if field < first.field || field > last.field || last_index <= 1 {
             None
         } else {
-            field_rows
+            field_rows[1..last_index]
                 .binary_search_by_key(&field, |row| row.field)
                 .ok()
-                .map(|index| &field_rows[index])
+                .map(|offset| &field_rows[1 + offset])
         }
     } else {
         field_rows.iter().find(|row| row.field == field)
@@ -160,10 +161,24 @@ fn contains_membership(
             match last.cmp(&current) {
                 std::cmp::Ordering::Less => visited.push(current),
                 std::cmp::Ordering::Equal => continue,
-                std::cmp::Ordering::Greater => match visited.binary_search(&current) {
-                    Ok(_) => continue,
-                    Err(insert_index) => visited.insert(insert_index, current),
-                },
+                std::cmp::Ordering::Greater => {
+                    let first = visited[0];
+                    match current.cmp(&first) {
+                        std::cmp::Ordering::Less => visited.insert(0, current),
+                        std::cmp::Ordering::Equal => continue,
+                        std::cmp::Ordering::Greater => {
+                            let last_index = visited.len() - 1;
+                            if last_index <= 1 {
+                                visited.insert(1, current);
+                            } else {
+                                match visited[1..last_index].binary_search(&current) {
+                                    Ok(_) => continue,
+                                    Err(offset) => visited.insert(1 + offset, current),
+                                }
+                            }
+                        }
+                    }
+                }
             }
         } else {
             visited.push(current);

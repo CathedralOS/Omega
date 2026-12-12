@@ -931,3 +931,67 @@ public machine canonicalize_appended_case_branches(
         }
     }
 }
+
+// Mirrors type-reference growth gating for incremental `data_applications::prepare_from`
+// calls across `preparation.rs` and `specialization.rs::prepare_selected`.
+public machine should_prepare_new_types(
+    before_count: u64,
+    after_count: u64
+) -> bool {
+    after_count > before_count
+}
+
+// Mirrors `Cow::Borrowed` value-input retention in `preparation.rs`:
+// only materialize an owned copy when specialized const evaluation settled entries.
+public machine should_materialize_values_owned(
+    settled_count: u64
+) -> bool {
+    settled_count > 0u64
+}
+
+// Mirrors pre-clone arity gating in `specialization.rs::close_entry`.
+public machine can_close_entry_arguments(
+    parameter_count: u64,
+    argument_count: u64
+) -> bool {
+    parameter_count > 0u64 && parameter_count == argument_count
+}
+
+public data ClosedRequirementRefreshResult [copy] {
+    rescanned: bool;
+    slot_count: u64;
+    revision: u64;
+}
+
+// Mirrors revision-gated `SpecializationIndex::refresh_closed_requirements`:
+// skips clearing and rescanning closed requirement flags when the applied
+// callable signature revision has not changed since the previous scan.
+public machine refresh_closed_requirements_if_revision_changed(
+    symbol_flags: @mutable [SymbolFlagEntry],
+    closed_slots: @mutable [u64],
+    closed_slot_count: u64,
+    active_closed_symbols: @[SymbolIdentity],
+    active_closed_count: u64,
+    dirty: bool,
+    previous_revision: u64,
+    current_revision: u64
+) -> ClosedRequirementRefreshResult
+    requires closed_slot_count <= closed_slots.length, active_closed_count <= active_closed_symbols.length
+    ensures result.slot_count <= closed_slots.length
+{
+    match dirty && current_revision != previous_revision {
+        false -> ClosedRequirementRefreshResult {
+                rescanned: false,
+                slot_count: closed_slot_count,
+                revision: previous_revision
+            },
+        true -> {
+            let next_count: u64 = refresh_closed_requirements(symbol_flags, closed_slots, closed_slot_count, active_closed_symbols, active_closed_count, true);
+            ClosedRequirementRefreshResult {
+                rescanned: true,
+                slot_count: next_count,
+                revision: current_revision
+            }
+        }
+    }
+}

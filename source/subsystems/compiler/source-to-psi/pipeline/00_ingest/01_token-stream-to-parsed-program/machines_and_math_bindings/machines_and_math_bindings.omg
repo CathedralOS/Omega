@@ -1,0 +1,388 @@
+// Stage 01 machine path splitting, mathematical let/arrow binder lookahead, and block-value validation.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/{declarations/machines.rs,declarations/mathematical_bindings.rs,transitions/blocks.rs,statements/sequence.rs}.
+
+public const MACHINE_HEADER_OK: u32 = 0u32;
+public const MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES: u32 = 1u32;
+public const MACHINE_HEADER_ERR_RETIRED_VIA: u32 = 2u32;
+public const MACHINE_HEADER_ERR_STACK_ON_BODY: u32 = 3u32;
+
+public const MATH_LET_OK_ASSUMPTION: u32 = 0u32;
+public const MATH_LET_OK_DEFINITION: u32 = 1u32;
+public const MATH_LET_ERR_LIFETIMES: u32 = 2u32;
+public const MATH_LET_ERR_CONFORMANCE_BOUNDS: u32 = 3u32;
+public const MATH_LET_ERR_BODYLESS_NON_BOUNDARY: u32 = 4u32;
+
+public const ARROW_DOMAIN_ORDINARY: u32 = 0u32;
+public const ARROW_DOMAIN_UNIT: u32 = 1u32;
+public const ARROW_DOMAIN_NAMED_BINDER: u32 = 2u32;
+public const ARROW_DOMAIN_PARENTHESIZED: u32 = 3u32;
+
+public const BLOCK_STMT_ALLOWED: u32 = 0u32;
+public const BLOCK_STMT_TAIL_VALUE: u32 = 1u32;
+public const BLOCK_STMT_FORBIDDEN: u32 = 2u32;
+
+public const STMT_KIND_ASSIGNMENT: u32 = 0u32;
+public const STMT_KIND_CALL: u32 = 1u32;
+public const STMT_KIND_EXPRESSION: u32 = 2u32;
+public const STMT_KIND_LOCAL_DATA: u32 = 3u32;
+public const STMT_KIND_DISPATCH: u32 = 4u32;
+public const STMT_KIND_TRANSITION_ORDINARY_VALUE: u32 = 5u32;
+public const STMT_KIND_TRANSITION_CRASH: u32 = 6u32;
+public const STMT_KIND_TRANSITION_OTHER: u32 = 7u32;
+public const STMT_KIND_ASSEMBLY: u32 = 8u32;
+public const STMT_KIND_ROOT_BINDING: u32 = 9u32;
+public const STMT_KIND_PROOF_OUTPUT_BINDING: u32 = 10u32;
+
+public const MATH_TOKEN_OTHER: u32 = 0u32;
+public const MATH_TOKEN_LEFT_PAREN: u32 = 1u32;
+public const MATH_TOKEN_RIGHT_PAREN: u32 = 2u32;
+public const MATH_TOKEN_IDENTIFIER: u32 = 3u32;
+public const MATH_TOKEN_LEFT_BRACKET: u32 = 4u32;
+public const MATH_TOKEN_RIGHT_BRACKET: u32 = 5u32;
+public const MATH_TOKEN_COLON: u32 = 6u32;
+public const MATH_TOKEN_ARROW: u32 = 7u32;
+public const MATH_TOKEN_COLON_COLON: u32 = 8u32;
+
+public data MachinePathSplit [copy] {
+    valid: bool;
+    segment_count: u64;
+    has_attached_data: bool;
+    attached_segment_count: u64;
+    has_explicit_entry_name: bool;
+    end_index: u64;
+}
+
+// Mirrors `machines.rs` operator-spelling prefix check: short-circuits on `at_name_like` first.
+public machine expects_machine_operator_spelling(
+    at_name_like: bool,
+    at_file_qualifier_head: bool,
+    at_non_semicolon_punctuation: bool
+) -> bool {
+    !at_name_like && !at_file_qualifier_head && at_non_semicolon_punctuation
+}
+
+machine scan_machine_path_tail_loop(
+    tokens: @[u32],
+    token_index: u64,
+    segment_count: u64
+) -> MachinePathSplit
+    requires token_index <= tokens.length
+    requires segment_count <= token_index
+    requires segment_count >= 1u64
+    terminates by tokens.length - token_index
+{
+    let token_count: u64 = tokens.length;
+    transition token_index < token_count {
+        false ->
+            MachinePathSplit {
+                valid: true,
+                segment_count: segment_count,
+                has_attached_data: segment_count > 1u64,
+                attached_segment_count: segment_count - 1u64,
+                has_explicit_entry_name: segment_count > 1u64,
+                end_index: token_index
+            },
+        true -> {
+            match tokens[token_index] == MATH_TOKEN_COLON_COLON {
+                false ->
+                    MachinePathSplit {
+                        valid: true,
+                        segment_count: segment_count,
+                        has_attached_data: segment_count > 1u64,
+                        attached_segment_count: segment_count - 1u64,
+                        has_explicit_entry_name: segment_count > 1u64,
+                        end_index: token_index
+                    },
+                true -> {
+                    let member_index: u64 = token_index + 1u64;
+                    transition member_index < token_count {
+                        false ->
+                            MachinePathSplit {
+                                valid: false,
+                                segment_count: segment_count,
+                                has_attached_data: false,
+                                attached_segment_count: 0u64,
+                                has_explicit_entry_name: false,
+                                end_index: member_index
+                            },
+                        true -> {
+                            match tokens[member_index] == MATH_TOKEN_IDENTIFIER {
+                                false ->
+                                    MachinePathSplit {
+                                        valid: false,
+                                        segment_count: segment_count,
+                                        has_attached_data: false,
+                                        attached_segment_count: 0u64,
+                                        has_explicit_entry_name: false,
+                                        end_index: member_index
+                                    },
+                                true -> scan_machine_path_tail_loop(tokens, member_index + 1u64, segment_count + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `machines.rs::parse_machine_path`: bare single-segment machine names avoid any
+// arena writes or attached-data splitting; multi-segment paths split into `attached_data` and `entry_name`.
+public machine split_machine_declaration_path(
+    tokens: @[u32],
+    start_index: u64
+) -> MachinePathSplit
+    requires start_index <= tokens.length
+{
+    let token_count: u64 = tokens.length;
+    transition start_index < token_count {
+        false ->
+            MachinePathSplit {
+                valid: false,
+                segment_count: 0u64,
+                has_attached_data: false,
+                attached_segment_count: 0u64,
+                has_explicit_entry_name: false,
+                end_index: start_index
+            },
+        true -> {
+            match tokens[start_index] == MATH_TOKEN_IDENTIFIER {
+                false ->
+                    MachinePathSplit {
+                        valid: false,
+                        segment_count: 0u64,
+                        has_attached_data: false,
+                        attached_segment_count: 0u64,
+                        has_explicit_entry_name: false,
+                        end_index: start_index
+                    },
+                true -> {
+                    let after_first: u64 = start_index + 1u64;
+                    transition after_first < token_count {
+                        false ->
+                            MachinePathSplit {
+                                valid: true,
+                                segment_count: 1u64,
+                                has_attached_data: false,
+                                attached_segment_count: 0u64,
+                                has_explicit_entry_name: false,
+                                end_index: after_first
+                            },
+                        true -> {
+                            match tokens[after_first] == MATH_TOKEN_COLON_COLON {
+                                false ->
+                                    MachinePathSplit {
+                                        valid: true,
+                                        segment_count: 1u64,
+                                        has_attached_data: false,
+                                        attached_segment_count: 0u64,
+                                        has_explicit_entry_name: false,
+                                        end_index: after_first
+                                    },
+                                true -> scan_machine_path_tail_loop(tokens, after_first, 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `machines.rs::parse_machine` header/clause validation.
+public machine validate_machine_declaration_header(
+    has_operator_spelling: bool,
+    has_satisfies: bool,
+    at_retired_via: bool,
+    admitted_same_stack_bytes: u64,
+    is_bodyless: bool
+) -> u32 {
+    match has_operator_spelling && has_satisfies {
+        true -> MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES,
+        false -> {
+            match at_retired_via {
+                true -> MACHINE_HEADER_ERR_RETIRED_VIA,
+                false -> {
+                    match admitted_same_stack_bytes != 0u64 && !is_bodyless {
+                        true -> MACHINE_HEADER_ERR_STACK_ON_BODY,
+                        false -> MACHINE_HEADER_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `mathematical_bindings.rs::parse_let_definition` header and body checks.
+public machine validate_mathematical_let_header(
+    has_lifetime_parameters: bool,
+    has_conformance_bounds: bool,
+    is_boundary: bool,
+    at_semicolon_after_type: bool
+) -> u32 {
+    match has_lifetime_parameters {
+        true -> MATH_LET_ERR_LIFETIMES,
+        false -> {
+            match has_conformance_bounds {
+                true -> MATH_LET_ERR_CONFORMANCE_BOUNDS,
+                false -> {
+                    match is_boundary {
+                        true -> MATH_LET_OK_ASSUMPTION,
+                        false -> {
+                            match at_semicolon_after_type {
+                                true -> MATH_LET_ERR_BODYLESS_NON_BOUNDARY,
+                                false -> MATH_LET_OK_DEFINITION
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `mathematical_bindings.rs::try_parse_dependent_arrow_binder` zero-checkpoint pre-check:
+// requires `( ident ( [ ident ] )? :` before taking a syntax-tree checkpoint.
+public machine opens_dependent_arrow_binder_prefix(
+    tokens: @[u32],
+    start_index: u64
+) -> bool
+    requires start_index <= tokens.length
+{
+    let token_count: u64 = tokens.length;
+    transition start_index < token_count {
+        false -> false,
+        true -> {
+            match tokens[start_index] == MATH_TOKEN_LEFT_PAREN {
+                false -> false,
+                true -> {
+                    let name_index: u64 = start_index + 1u64;
+                    transition name_index < token_count {
+                        false -> false,
+                        true -> {
+                            match tokens[name_index] == MATH_TOKEN_IDENTIFIER {
+                                false -> false,
+                                true -> {
+                                    let after_name: u64 = name_index + 1u64;
+                                    transition after_name < token_count {
+                                        false -> false,
+                                        true -> {
+                                            let next_token: u32 = tokens[after_name];
+                                            match next_token == MATH_TOKEN_COLON {
+                                                true -> true,
+                                                false -> {
+                                                    match next_token == MATH_TOKEN_LEFT_BRACKET {
+                                                        false -> false,
+                                                        true -> {
+                                                            let prop_index: u64 = after_name + 1u64;
+                                                            transition prop_index < token_count {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let close_index: u64 = prop_index + 1u64;
+                                                                    transition close_index < token_count {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            let colon_index: u64 = close_index + 1u64;
+                                                                            transition colon_index < token_count {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    tokens[prop_index] == MATH_TOKEN_IDENTIFIER && tokens[close_index] == MATH_TOKEN_RIGHT_BRACKET
+                                                                                        && tokens[colon_index] == MATH_TOKEN_COLON
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `mathematical_bindings.rs::parse_arrow_domain` prefix dispatch:
+// non-`(` -> Ordinary, `()` -> Unit directly, `( ident :` -> NamedBinder, otherwise Parenthesized.
+public machine classify_arrow_domain_head(
+    tokens: @[u32],
+    start_index: u64
+) -> u32
+    requires start_index <= tokens.length
+{
+    let token_count: u64 = tokens.length;
+    transition start_index < token_count {
+        false -> ARROW_DOMAIN_ORDINARY,
+        true -> {
+            match tokens[start_index] == MATH_TOKEN_LEFT_PAREN {
+                false -> ARROW_DOMAIN_ORDINARY,
+                true -> {
+                    let inside_index: u64 = start_index + 1u64;
+                    transition inside_index < token_count {
+                        false -> ARROW_DOMAIN_PARENTHESIZED,
+                        true -> {
+                            let inside: u32 = tokens[inside_index];
+                            match inside == MATH_TOKEN_RIGHT_PAREN {
+                                true -> ARROW_DOMAIN_UNIT,
+                                false -> {
+                                    match inside == MATH_TOKEN_IDENTIFIER {
+                                        false -> ARROW_DOMAIN_PARENTHESIZED,
+                                        true -> {
+                                            let colon_index: u64 = inside_index + 1u64;
+                                            transition colon_index < token_count {
+                                                false -> ARROW_DOMAIN_PARENTHESIZED,
+                                                true -> {
+                                                    match tokens[colon_index] == MATH_TOKEN_COLON {
+                                                        true -> ARROW_DOMAIN_NAMED_BINDER,
+                                                        false -> ARROW_DOMAIN_PARENTHESIZED
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `statements/sequence.rs::parse_block_value` statement admission and tail-value detachment.
+public machine classify_block_value_statement(
+    statement_kind: u32,
+    at_closing_brace: bool
+) -> u32 {
+    match statement_kind {
+        0u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_ASSIGNMENT
+        1u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_CALL
+        2u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_EXPRESSION
+        3u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_LOCAL_DATA
+        4u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_DISPATCH
+        5u32 -> { // STMT_KIND_TRANSITION_ORDINARY_VALUE
+            match at_closing_brace {
+                true -> BLOCK_STMT_TAIL_VALUE,
+                false -> BLOCK_STMT_FORBIDDEN
+            }
+        },
+        6u32 -> BLOCK_STMT_ALLOWED, // STMT_KIND_TRANSITION_CRASH
+        _ -> BLOCK_STMT_FORBIDDEN
+    }
+}
+
+// Mirrors `transitions/blocks.rs`: up to 4 transition subjects stay in the inline capture buffer.
+public machine uses_inline_transition_captures(
+    subject_count: u64
+) -> bool {
+    subject_count <= 4u64
+}

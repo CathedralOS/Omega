@@ -195,3 +195,34 @@ public machine test_unknown_contents_extent_and_escape_checks()
     };
     require_true(|dr|::validate_reference_origin_access_and_escape(owned_via_ref) == |dr|::ERR_OK);
 }
+
+public machine test_sorted_unresolved_and_unique_leaf_slot_matching()
+    satisfies DescriptorRegionsTests::run
+    crashes? Trap
+{
+    let view_slots: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let ok_unresolved: [u64; 2] = [10u64, 40u64];
+    let bad_unresolved: [u64; 2] = [10u64, 35u64];
+    require_true(|dr|::check_sorted_unresolved_slots_are_views(@ok_unresolved[..], @view_slots[..]) == |dr|::ERR_OK);
+    require_true(|dr|::check_sorted_unresolved_slots_are_views(@bad_unresolved[..], @view_slots[..]) == |dr|::ERR_UNRESOLVED_SPATIAL_ORIGIN);
+
+    // Unique leaf-to-slot matching succeeds and records exact slot indices.
+    let leaves: [u64; 3] = [100u64, 250u64, 400u64];
+    let slot_hashes: [u64; 5] = [50u64, 100u64, 250u64, 300u64, 400u64];
+    let slot_counts: [u64; 5] = [1u64, 2u64, 1u64, 3u64, 1u64];
+    mutable matched: [u64; 3] = [0u64, 0u64, 0u64];
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slot_hashes[..], @slot_counts[..], @mutable matched[..]) == |dr|::ERR_OK);
+    require_true(matched[0u64] == 1u64 && matched[1u64] == 2u64 && matched[2u64] == 4u64);
+
+    // Missing leaf slot is rejected.
+    let missing_leaves: [u64; 2] = [100u64, 275u64];
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@missing_leaves[..], @slot_hashes[..], @slot_counts[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_MISSING);
+
+    // Duplicate slot hash or empty origins is rejected as ambiguous/empty.
+    let dup_hashes: [u64; 3] = [100u64, 100u64, 250u64];
+    let dup_counts: [u64; 3] = [1u64, 1u64, 1u64];
+    let two_leaves: [u64; 2] = [100u64, 250u64];
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@two_leaves[..], @dup_hashes[..], @dup_counts[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY);
+    let empty_counts: [u64; 5] = [1u64, 2u64, 0u64, 3u64, 1u64];
+    require_true(|dr|::match_sorted_leaves_to_unique_slots(@leaves[..], @slot_hashes[..], @empty_counts[..], @mutable matched[..]) == |dr|::ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY);
+}

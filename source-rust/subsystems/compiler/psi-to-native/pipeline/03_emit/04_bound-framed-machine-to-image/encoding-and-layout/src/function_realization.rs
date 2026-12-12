@@ -58,7 +58,8 @@ fn validate_frame_geometry(
     // to the protocol placed here and the independently reconstructed layout.
     let protocol = &program.protocol;
     if !frame.has_plan(&program.frame)
-        || protocol.frame_layout != program.frame
+        || !(Arc::ptr_eq(&protocol.frame_layout, &program.frame)
+            || protocol.frame_layout == program.frame)
         || protocol.target != environment.target()
         || protocol.register_environment != environment.identity()
         || protocol.physical_register_model != environment.physical().identity()
@@ -92,6 +93,14 @@ pub(super) fn checked_exits(
     let post = facts.record();
     let selected = &machine.selected;
     let post_allocation_run = program.context.phase;
+    let frame_matches = matches!(
+        &exit_contract.frame,
+        machine_code::WholeFunctionFrameDisposition::CanonicalFixedFrameV1 {
+            layout: exit_layout,
+            protocol: exit_protocol,
+        } if (Arc::ptr_eq(exit_layout, frame) || exit_layout == frame)
+            && (Arc::ptr_eq(exit_protocol, protocol) || exit_protocol == protocol)
+    );
     if post_allocation_run.complete_selection() != selections.identity()
         || post_allocation_run.phase_selections() != post_allocation.identity()
         || post.selected != *selected
@@ -102,16 +111,12 @@ pub(super) fn checked_exits(
         || *layout.machine() != machine.plan
         || *layout.pre_layout() != encoding.pre_layout
         || frame.post_allocation_machine != machine.plan
-        || protocol.frame_layout != *frame
+        || !(Arc::ptr_eq(&protocol.frame_layout, frame) || protocol.frame_layout == *frame)
         || exit_contract.post_allocation_machine != machine.plan
         || exit_contract.pre_layout != encoding.pre_layout
         || !Arc::ptr_eq(&exit_contract.resolved_layout, &program.layout)
         || exit_contract.layout_custody != layout_custody
-        || exit_contract.frame
-            != (machine_code::WholeFunctionFrameDisposition::CanonicalFixedFrameV1 {
-                layout: Arc::clone(frame),
-                protocol: Arc::clone(&program.protocol),
-            })
+        || !frame_matches
     {
         return Err(FunctionRelativeOptimizationRealizationError::RootMismatch);
     }

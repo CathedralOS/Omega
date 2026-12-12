@@ -389,7 +389,13 @@ pub(crate) fn plan_dynamic_layout(
     // Physical section packing order places ReadOnly sections (including .rela.dyn
     // before .rela.plt), then .text + .plt (ReadExecute), then .got.plt + .dynamic
     // + .data + .bss (ReadWrite), then .shstrtab (FileOnly).
-    const PHYSICAL_ORDER: [usize; SECTION_COUNT - 1] = [1, 2, 3, 4, 5, 6, 7, 11, 10, 8, 9, 12, 13];
+    const RO_SECTIONS: [usize; 9] = [1, 2, 3, 4, 5, 6, 7, 11, 10];
+    const RX_SECTIONS: [usize; 1] = [8];
+    const RW_SECTIONS: [usize; 2] = [9, 12];
+    const FILE_ONLY_SECTIONS: [usize; 1] = [13];
+    const MAX_RO_ALIGN: u64 = 8;
+    const MAX_RX_ALIGN: u64 = 16;
+    const MAX_FILE_ONLY_ALIGN: u64 = 1;
     let header_end = checked_sum_u64(
         ELF_HEADER_SIZE as u64,
         checked_product_u64(
@@ -400,16 +406,14 @@ pub(crate) fn plan_dynamic_layout(
         "dynamic ELF header prefix",
     )?;
 
-    let max_ro_align = max_region_align(&sections, SectionRegion::ReadOnly);
-    let max_rx_align = max_region_align(&sections, SectionRegion::ReadExecute);
-    let max_file_only_align = max_region_align(&sections, SectionRegion::FileOnly);
-
-    let read_only_base = checked_align_u64(header_end, max_ro_align)?;
+    let read_only_base = checked_align_u64(header_end, MAX_RO_ALIGN)?;
     let mut ro_cursor = read_only_base;
-    for &section_index in &PHYSICAL_ORDER {
-        if sections[section_index].region == Some(SectionRegion::ReadOnly) {
-            ro_cursor = place_section(&mut sections[section_index], ro_cursor, true)?;
-        }
+    for &section_index in &RO_SECTIONS {
+        debug_assert_eq!(
+            sections[section_index].region,
+            Some(SectionRegion::ReadOnly)
+        );
+        ro_cursor = place_section(&mut sections[section_index], ro_cursor, true)?;
     }
     let read_only_end = ro_cursor;
 
@@ -417,20 +421,24 @@ pub(crate) fn plan_dynamic_layout(
     let read_execute_base = checked_align_u64(read_only_end, page_size)?;
     let text_size = checked_u64(image.memory.text.len(), "source text size")?;
     let text_end = checked_sum_u64(read_execute_base, text_size, "source text end")?;
-    let mut rx_cursor = checked_align_u64(text_end, max_rx_align)?;
-    for &section_index in &PHYSICAL_ORDER {
-        if sections[section_index].region == Some(SectionRegion::ReadExecute) {
-            rx_cursor = place_section(&mut sections[section_index], rx_cursor, true)?;
-        }
+    let mut rx_cursor = checked_align_u64(text_end, MAX_RX_ALIGN)?;
+    for &section_index in &RX_SECTIONS {
+        debug_assert_eq!(
+            sections[section_index].region,
+            Some(SectionRegion::ReadExecute)
+        );
+        rx_cursor = place_section(&mut sections[section_index], rx_cursor, true)?;
     }
     let read_execute_end = rx_cursor;
 
     let read_write_base = checked_align_u64(read_execute_end, page_size)?;
     let mut rw_cursor = read_write_base;
-    for &section_index in &PHYSICAL_ORDER {
-        if sections[section_index].region == Some(SectionRegion::ReadWrite) {
-            rw_cursor = place_section(&mut sections[section_index], rw_cursor, true)?;
-        }
+    for &section_index in &RW_SECTIONS {
+        debug_assert_eq!(
+            sections[section_index].region,
+            Some(SectionRegion::ReadWrite)
+        );
+        rw_cursor = place_section(&mut sections[section_index], rw_cursor, true)?;
     }
     let data_file_offset = checked_align_u64(rw_cursor, image.target.pointer_alignment as u64)?;
     let data_size = checked_u64(image.memory.data.len(), "source data size")?;
@@ -439,12 +447,13 @@ pub(crate) fn plan_dynamic_layout(
     let bss_size = checked_u64(image.memory.bss_size, "source BSS size")?;
     let read_write_memory_end = checked_sum_u64(bss_file_cursor, bss_size, "source BSS end")?;
 
-    let mut file_only_cursor = checked_align_u64(data_end, max_file_only_align)?;
-    for &section_index in &PHYSICAL_ORDER {
-        if sections[section_index].region == Some(SectionRegion::FileOnly) {
-            file_only_cursor =
-                place_section(&mut sections[section_index], file_only_cursor, false)?;
-        }
+    let mut file_only_cursor = checked_align_u64(data_end, MAX_FILE_ONLY_ALIGN)?;
+    for &section_index in &FILE_ONLY_SECTIONS {
+        debug_assert_eq!(
+            sections[section_index].region,
+            Some(SectionRegion::FileOnly)
+        );
+        file_only_cursor = place_section(&mut sections[section_index], file_only_cursor, false)?;
     }
     let section_header_table_file_offset = checked_align_u64(file_only_cursor, 8)?;
     let shdr_table_bytes = checked_product_u64(
@@ -619,15 +628,6 @@ fn section_spec(
     })
 }
 
-fn max_region_align(sections: &[PlannedSection], region: SectionRegion) -> u64 {
-    sections
-        .iter()
-        .filter(|section| section.region == Some(region))
-        .map(|section| section.alignment)
-        .max()
-        .unwrap_or(1)
-}
-
 fn place_section(
     section: &mut PlannedSection,
     cursor: u64,
@@ -655,8 +655,7 @@ fn validate_abi_and_envelopes(
         require(
             header.alignment == page_size
                 && header.alignment.is_power_of_two()
-                && header.file_offset % header.alignment
-                    == header.virtual_address % header.alignment,
+                && ((header.file_offset ^ header.virtual_address) & (header.alignment - 1)) == 0,
             "dynamic ELF PT_LOAD alignment or congruence drifted",
         )?;
         require(
@@ -762,15 +761,15 @@ pub(crate) fn aarch64_page_delta_covers_extent(
     if target_size == 0 {
         return Ok(false);
     }
+    debug_assert_eq!(AARCH64_RELOCATION_PAGE_SIZE, 1u64 << 12);
     let target_last = checked_sum_u64(target_start, target_size - 1, "AArch64 ADRP target end")?;
-    let page_number = |address: u64| address / AARCH64_RELOCATION_PAGE_SIZE;
-    let source_page = i128::from(page_number(source));
+    let source_page = i128::from(source >> 12);
     let minimum_delta = -(1_i128 << 20);
     let maximum_delta = (1_i128 << 20) - 1;
-    Ok([target_start, target_last].into_iter().all(|target| {
-        let delta = i128::from(page_number(target)) - source_page;
-        (minimum_delta..=maximum_delta).contains(&delta)
-    }))
+    let start_delta = i128::from(target_start >> 12) - source_page;
+    let last_delta = i128::from(target_last >> 12) - source_page;
+    Ok((minimum_delta..=maximum_delta).contains(&start_delta)
+        && (minimum_delta..=maximum_delta).contains(&last_delta))
 }
 
 pub(crate) fn require(condition: bool, message: &'static str) -> Result<(), Diagnostic> {

@@ -124,37 +124,35 @@ machine lower_bound_provider_candidate_loop(
     }
 }
 
-machine upper_bound_provider_candidate_loop(
+machine lower_bound_provider_candidate_fast(
     sorted_candidates: @[SortedProviderCandidate],
-    low_index: u64,
-    high_index: u64,
+    candidate_count: u64,
     requirement_identity: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= sorted_candidates.length
-    ensures result >= low_index
-    ensures result <= high_index
-    terminates by high_index - low_index
+    requires candidate_count <= sorted_candidates.length
+    ensures result <= candidate_count
 {
-    match low_index == high_index {
-        true -> low_index,
-        false -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            match sorted_candidates[middle_index].requirement_identity <= requirement_identity {
+    match candidate_count == 0u64 {
+        true -> 0u64,
+        false ->
+            match sorted_candidates[0u64].requirement_identity < requirement_identity {
+                false -> 0u64,
                 true -> {
-                    let next_low_index: u64 = middle_index + 1u64;
-                    match high_index - next_low_index < high_index - low_index {
-                        true -> upper_bound_provider_candidate_loop(sorted_candidates, next_low_index, high_index, requirement_identity),
-                        false -> high_index
+                    let last_index: u64 = candidate_count - 1u64;
+                    match last_index == 0u64 {
+                        true -> 1u64,
+                        false ->
+                            match sorted_candidates[last_index].requirement_identity < requirement_identity {
+                                true -> candidate_count,
+                                false ->
+                                    match last_index == 1u64 || sorted_candidates[last_index - 1u64].requirement_identity < requirement_identity {
+                                        true -> last_index,
+                                        false -> lower_bound_provider_candidate_loop(sorted_candidates, 1u64, last_index, requirement_identity)
+                                    }
+                            }
                     }
-                },
-                false ->
-                    match middle_index - low_index < high_index - low_index {
-                        true -> upper_bound_provider_candidate_loop(sorted_candidates, low_index, middle_index, requirement_identity),
-                        false -> low_index
-                    }
+                }
             }
-        }
     }
 }
 
@@ -165,17 +163,19 @@ public machine select_unique_provider_candidate(
 ) -> ProviderCandidateSelection
     requires candidate_count <= sorted_candidates.length
 {
-    let first_match_index: u64 = lower_bound_provider_candidate_loop(sorted_candidates, 0u64, candidate_count, requirement_identity);
-    let last_match_index: u64 = upper_bound_provider_candidate_loop(sorted_candidates, first_match_index, candidate_count, requirement_identity);
-    match last_match_index == first_match_index {
-        true -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_MISSING, candidate_id: 0u64 },
-        false ->
-            match last_match_index - first_match_index == 1u64 {
-                true -> ProviderCandidateSelection {
+    let first_match_index: u64 = lower_bound_provider_candidate_fast(sorted_candidates, candidate_count, requirement_identity);
+    match first_match_index < candidate_count && sorted_candidates[first_match_index].requirement_identity == requirement_identity {
+        false -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_MISSING, candidate_id: 0u64 },
+        true -> {
+            let next_index: u64 = first_match_index + 1u64;
+            let has_duplicate: bool = next_index < candidate_count && sorted_candidates[next_index].requirement_identity == requirement_identity;
+            match has_duplicate {
+                true -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_AMBIGUOUS, candidate_id: 0u64 },
+                false -> ProviderCandidateSelection {
                         status: CANDIDATE_LOOKUP_UNIQUE,
                         candidate_id: sorted_candidates[first_match_index].candidate_id
-                    },
-                false -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_AMBIGUOUS, candidate_id: 0u64 }
+                    }
             }
+        }
     }
 }

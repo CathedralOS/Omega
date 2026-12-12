@@ -547,3 +547,94 @@ public machine plan_equation_positions(
         }
     }
 }
+
+public const DECL_VALID_OK: u8 = 0u8;
+public const DECL_VALID_ERR_RECOVERY_DISALLOWED: u8 = 1u8;
+public const DECL_VALID_ERR_INVALID_KIND: u8 = 2u8;
+
+public data StructuralEquationFlags [copy] {
+    defines_structure: bool;
+    requires_argument_recovery: bool;
+    kind_is_valid: bool;
+}
+
+machine validate_structural_step(
+    equations: @[StructuralEquationFlags],
+    disallow_recovery: bool,
+    idx: u64,
+    saw_invalid_kind: bool
+) -> u8
+    requires idx <= equations.length
+    terminates by equations.length - idx
+{
+    match idx >= equations.length {
+        true ->
+            match saw_invalid_kind {
+                true -> DECL_VALID_ERR_INVALID_KIND,
+                false -> DECL_VALID_OK
+            },
+        false -> {
+            let eq: StructuralEquationFlags = equations[idx];
+            match eq.defines_structure {
+                false -> validate_structural_step(equations, disallow_recovery, idx + 1u64, saw_invalid_kind),
+                true ->
+                    match disallow_recovery && eq.requires_argument_recovery {
+                        true -> DECL_VALID_ERR_RECOVERY_DISALLOWED,
+                        false -> validate_structural_step(equations, disallow_recovery, idx + 1u64, saw_invalid_kind || !eq.kind_is_valid)
+                    }
+            }
+        }
+    }
+}
+
+/*
+    Single-pass validation mirroring `validate_declarations`: evaluates
+    `defines_structure` once per equation while preserving exact diagnostic
+    priority (disallowed recovery on operator/conformance machines takes
+    precedence over invalid kind errors).
+*/
+public machine validate_machine_structural_equations_single_pass(
+    equations: @[StructuralEquationFlags],
+    is_operator_or_conformance: bool
+) -> u8 {
+    validate_structural_step(equations, is_operator_or_conformance, 0u64, false)
+}
+
+public const CTOR_ARITY_OK_INTEGER_DIRECT: u8 = 0u8;
+public const CTOR_ARITY_OK_DATA_PARAMS: u8 = 1u8;
+public const CTOR_ARITY_ERR_LIFETIMES: u8 = 2u8;
+public const CTOR_ARITY_ERR_MISMATCH: u8 = 3u8;
+
+/*
+    Pre-allocation arity and lifetime gate mirroring `application_argument_reference`:
+    routes integer families to a direct 1-argument path (zero `Vec` allocation)
+    and rejects mismatched data arities before cloning `TypeParameterKind` rows.
+*/
+public machine classify_constructor_application_gate(
+    has_application_lifetimes: bool,
+    is_integer_family: bool,
+    data_has_lifetimes: bool,
+    declared_param_count: u64,
+    supplied_arg_count: u64
+) -> u8 {
+    match has_application_lifetimes {
+        true -> CTOR_ARITY_ERR_LIFETIMES,
+        false ->
+            match is_integer_family {
+                true ->
+                    match supplied_arg_count == 1u64 {
+                        true -> CTOR_ARITY_OK_INTEGER_DIRECT,
+                        false -> CTOR_ARITY_ERR_MISMATCH
+                    },
+                false ->
+                    match data_has_lifetimes {
+                        true -> CTOR_ARITY_ERR_LIFETIMES,
+                        false ->
+                            match declared_param_count == supplied_arg_count {
+                                true -> CTOR_ARITY_OK_DATA_PARAMS,
+                                false -> CTOR_ARITY_ERR_MISMATCH
+                            }
+                    }
+            }
+    }
+}

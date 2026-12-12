@@ -126,13 +126,19 @@ pub(crate) fn validate_terminal_image(
         .iter()
         .filter(|region| region.origin == FinalExecutableRegionOrigin::CompilerFunction)
         .collect::<Vec<_>>();
-    compiler_regions.sort_unstable_by(|left, right| {
+    let cmp_region = |left: &&image::PlacedExecutableRegion,
+                      right: &&image::PlacedExecutableRegion| {
         (left.section_offset, left.byte_count, left.symbol.as_str()).cmp(&(
             right.section_offset,
             right.byte_count,
             right.symbol.as_str(),
         ))
-    });
+    };
+    if !compiler_regions
+        .is_sorted_by(|left, right| cmp_region(left, right) != std::cmp::Ordering::Greater)
+    {
+        compiler_regions.sort_unstable_by(cmp_region);
+    }
     let expected_region_count = artifact.functions.len()
         + artifact
             .private_functions
@@ -294,41 +300,39 @@ fn validate_byte_literal_address_targets(
     let Some(pool) = artifact.byte_literal_pool() else {
         return Ok(());
     };
+    let pool_end = pool
+        .text_offset
+        .checked_add(pool.byte_count)
+        .ok_or_else(|| {
+            Diagnostic::error("literal pool range overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
+    let ns_pool_start = namespace.text_offset(pool.text_offset)?;
+    let ns_pool_end = namespace.text_offset(pool_end)?;
     let final_pool = output
         .final_text_bytes
-        .get(
-            namespace.text_offset(pool.text_offset)?
-                ..namespace.text_offset(
-                    pool.text_offset
-                        .checked_add(pool.byte_count)
-                        .ok_or_else(|| {
-                            Diagnostic::error("literal pool range overflows").with_refusal_kind(
-                                diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                            )
-                        })?,
-                )?,
-        )
+        .get(ns_pool_start..ns_pool_end)
         .ok_or_else(|| {
             Diagnostic::error("final byte-literal pool is truncated")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
         })?;
-    if artifact.text_bytes().get(
-        pool.text_offset
-            ..pool
-                .text_offset
-                .checked_add(pool.byte_count)
-                .ok_or_else(|| {
-                    Diagnostic::error("literal pool range overflows").with_refusal_kind(
-                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                    )
-                })?,
-    ) != Some(final_pool)
-    {
+    if artifact.text_bytes().get(pool.text_offset..pool_end) != Some(final_pool) {
         return Err(
             Diagnostic::error("final byte-literal pool differs from its object octets")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
         );
     }
+    if pool.addresses.is_empty() {
+        return Ok(());
+    }
+    let pool_base_address = output
+        .executable_regions
+        .text_address
+        .checked_add(ns_pool_start as u64)
+        .ok_or_else(|| {
+            Diagnostic::error("byte-literal target address overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
     let to_offset = |offset: u64| {
         usize::try_from(offset)
             .ok()
@@ -340,11 +344,8 @@ fn validate_byte_literal_address_targets(
             })
     };
     for address in &pool.addresses {
-        let expected_target = output
-            .executable_regions
-            .text_address
-            .checked_add(namespace.text_offset(pool.text_offset)? as u64)
-            .and_then(|pool_address| pool_address.checked_add(address.pool_offset as u64))
+        let expected_target = pool_base_address
+            .checked_add(address.pool_offset as u64)
             .ok_or_else(|| {
                 Diagnostic::error("byte-literal target address overflows").with_refusal_kind(
                     diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
@@ -480,24 +481,64 @@ fn validate_callback_relocation_targets(
 ) -> Result<(), Diagnostic> {
     for namespace in namespaces(artifact) {
         for call in &namespace.artifact.foreign_calls {
-            for callback in &call.callback_addresses {
-                let function = namespace
-                    .artifact
-                    .function_on_machine(call.machine)
-                    .ok_or_else(|| Diagnostic::error(
+            if call.callback_addresses.is_empty() {
+                continue;
+            }
+            let function = namespace
+                .artifact
+                .function_on_machine(call.machine)
+                .ok_or_else(|| {
+                    Diagnostic::error(
                         "callback registrar call has no exact semantic function in the final image",
-                    ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed))?;
-                let operation = match call.owner {
-                    target_vocabulary::CallSiteOwner::Operation(operation) => operation,
-                    target_vocabulary::CallSiteOwner::InvokeNoNormal(_)
-                    | target_vocabulary::CallSiteOwner::Installation { .. }
-                    | target_vocabulary::CallSiteOwner::CleanupAction { .. }
-                    | target_vocabulary::CallSiteOwner::ExternalCompletion(_) => {
-                        return Err(Diagnostic::error(
-                            "callback address relocation is not owned by a semantic registrar operation",
-                        ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
-                    }
-                };
+                    )
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+                })?;
+            let operation = match call.owner {
+                target_vocabulary::CallSiteOwner::Operation(operation) => operation,
+                target_vocabulary::CallSiteOwner::InvokeNoNormal(_)
+                | target_vocabulary::CallSiteOwner::Installation { .. }
+                | target_vocabulary::CallSiteOwner::CleanupAction { .. }
+                | target_vocabulary::CallSiteOwner::ExternalCompletion(_) => {
+                    return Err(Diagnostic::error(
+                        "callback address relocation is not owned by a semantic registrar operation",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ));
+                }
+            };
+            let relocation_text_offset = |relative: usize| -> Result<usize, Diagnostic> {
+                if relative
+                    .checked_add(4)
+                    .is_none_or(|end| end > function.byte_count)
+                {
+                    return Err(Diagnostic::error(
+                        "callback relocation field escapes its registrar function",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ));
+                }
+                namespace.text_offset(function.text_offset.checked_add(relative).ok_or_else(
+                    || {
+                        Diagnostic::error("callback relocation function offset overflows")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                            )
+                    },
+                )?)
+            };
+            let expected_origin = native_object::RelocationOrigin::SemanticOperation {
+                function_symbol_handle: namespace.symbol(function.symbol).map_err(|error| {
+                    Diagnostic::error(error.to_string()).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+                })?,
+                operation_identity: operation.get(),
+            };
+            for callback in &call.callback_addresses {
                 let (callback_symbol, callback_symbol_plan) =
                     native_object::object_function_symbol(
                         object,
@@ -511,35 +552,6 @@ fn validate_callback_relocation_targets(
                             diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                         )
                     })?;
-                let relocation_text_offset = |relative: usize| -> Result<usize, Diagnostic> {
-                    if relative
-                        .checked_add(4)
-                        .is_none_or(|end| end > function.byte_count)
-                    {
-                        return Err(Diagnostic::error(
-                            "callback relocation field escapes its registrar function",
-                        )
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                        ));
-                    }
-                    namespace.text_offset(function.text_offset.checked_add(relative).ok_or_else(
-                        || {
-                            Diagnostic::error("callback relocation function offset overflows")
-                                .with_refusal_kind(
-                                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                                )
-                        },
-                    )?)
-                };
-                let expected_origin = native_object::RelocationOrigin::SemanticOperation {
-                    function_symbol_handle: namespace.symbol(function.symbol).map_err(|error| {
-                        Diagnostic::error(error.to_string()).with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                        )
-                    })?,
-                    operation_identity: operation.get(),
-                };
                 let (expected_buf, expected_len) = match callback.encoding {
                     machine_code::CallbackAddressEncoding::X86_64Relative32 {
                         relocation_offset,
@@ -609,20 +621,12 @@ fn validate_callback_relocation_targets(
                             )
                     })?;
                 let actual_target = match callback.encoding {
-                    machine_code::CallbackAddressEncoding::X86_64Relative32 {
-                        relocation_offset,
-                    } => decode_x86_relative_target(
-                        output,
-                        relocation_text_offset(relocation_offset)?,
-                    )?,
-                    machine_code::CallbackAddressEncoding::Aarch64PageAddress {
-                        page_relocation_offset,
-                        page_offset_relocation_offset,
-                    } => decode_aarch64_page_target(
-                        output,
-                        relocation_text_offset(page_relocation_offset)?,
-                        relocation_text_offset(page_offset_relocation_offset)?,
-                    )?,
+                    machine_code::CallbackAddressEncoding::X86_64Relative32 { .. } => {
+                        decode_x86_relative_target(output, expected_buf[0].0)?
+                    }
+                    machine_code::CallbackAddressEncoding::Aarch64PageAddress { .. } => {
+                        decode_aarch64_page_target(output, expected_buf[0].0, expected_buf[1].0)?
+                    }
                 };
                 if actual_target != expected_target {
                     return Err(Diagnostic::error(

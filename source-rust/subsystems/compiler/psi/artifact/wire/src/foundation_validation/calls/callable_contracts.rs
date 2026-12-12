@@ -141,6 +141,7 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
         }
         boundaries
     });
+    let mut boundary_cursor = 0usize;
     for (ordinal, row) in module
         .execution
         .callables
@@ -156,19 +157,25 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
         }
         let boundary = match &deduped_boundaries {
             Some(boundaries) => {
-                let Ok(slot) = boundaries.binary_search_by_key(&row.boundary, |&(id, _)| id) else {
+                let Some(slot) =
+                    find_by_key_from(boundaries, boundary_cursor, row.boundary, |&(id, _)| id)
+                else {
                     return malformed(
                         "boundary callable envelope has no exact boundary declaration",
                     );
                 };
+                boundary_cursor = slot + 1;
                 boundaries[slot].1
             }
             None => {
-                let Ok(slot) = raw_boundaries.binary_search_by_key(&row.boundary, |b| b.id) else {
+                let Some(slot) =
+                    find_by_key_from(raw_boundaries, boundary_cursor, row.boundary, |b| b.id)
+                else {
                     return malformed(
                         "boundary callable envelope has no exact boundary declaration",
                     );
                 };
+                boundary_cursor = slot + 1;
                 &raw_boundaries[slot]
             }
         };
@@ -488,7 +495,7 @@ pub(in crate::foundation_validation) fn validate_callable_contracts(
             body_contracts.sort_unstable();
         }
         for contract in &module.execution.declaration_contracts {
-            if body_contracts.binary_search(&contract.id).is_ok() {
+            if contains_sorted_key(&body_contracts, contract.id) {
                 return malformed("bodyless contract aliases a body-owned contract identity");
             }
         }
@@ -608,4 +615,49 @@ pub(in crate::foundation_validation) fn validate_callable_contracts(
         }
     }
     Ok(())
+}
+
+fn find_by_key_from<T, K: Copy + Ord>(
+    items: &[T],
+    start: usize,
+    target: K,
+    key: impl Fn(&T) -> K,
+) -> Option<usize> {
+    let tail = items.get(start..)?;
+    let (first, rest) = tail.split_first()?;
+    match key(first).cmp(&target) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(start),
+        std::cmp::Ordering::Less => {}
+    }
+    let (last, middle) = rest.split_last()?;
+    match key(last).cmp(&target) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(items.len() - 1),
+        std::cmp::Ordering::Greater => {}
+    }
+    middle
+        .binary_search_by_key(&target, key)
+        .ok()
+        .map(|offset| start + 1 + offset)
+}
+
+fn contains_sorted_key<T: Copy + Ord>(values: &[T], target: T) -> bool {
+    let Some((&first, rest)) = values.split_first() else {
+        return false;
+    };
+    match target.cmp(&first) {
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => {}
+    }
+    let Some((&last, middle)) = rest.split_last() else {
+        return false;
+    };
+    match target.cmp(&last) {
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => {}
+    }
+    middle.binary_search(&target).is_ok()
 }

@@ -433,3 +433,104 @@ public machine test_case_branches_guarded_canonicalization_and_search()
     assert_true(|spec_index|::contains_case_branch(@branches[..], dedup_count, s5_g2));
     assert_true(!|spec_index|::contains_case_branch(@branches[..], dedup_count, s7));
 }
+
+public machine test_preparation_growth_and_entry_arity_fast_paths()
+    satisfies Stage04SpecializationIndexTests::run
+    crashes? Trap
+{
+    assert_true(!|spec_index|::should_prepare_new_types(12u64, 12u64));
+    assert_true(!|spec_index|::should_prepare_new_types(12u64, 10u64));
+    assert_true(|spec_index|::should_prepare_new_types(12u64, 15u64));
+
+    assert_true(!|spec_index|::should_materialize_values_owned(0u64));
+    assert_true(|spec_index|::should_materialize_values_owned(2u64));
+
+    assert_true(!|spec_index|::can_close_entry_arguments(0u64, 0u64));
+    assert_true(!|spec_index|::can_close_entry_arguments(2u64, 1u64));
+    assert_true(|spec_index|::can_close_entry_arguments(2u64, 2u64));
+}
+
+public machine test_revision_gated_closed_requirement_refresh()
+    satisfies Stage04SpecializationIndexTests::run
+    crashes? Trap
+{
+    mutable symbol_flags: [|spec_index|::SymbolFlagEntry; 8] = [
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag()
+    ];
+    mutable closed_slots: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let sym_a: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 1u32, generation: 1u32, is_valid: true };
+    let sym_b: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 2u32, generation: 1u32, is_valid: true };
+    let active_a: [|spec_index|::SymbolIdentity; 1] = [sym_a];
+    let active_b: [|spec_index|::SymbolIdentity; 1] = [sym_b];
+
+    // Dirty flag with unchanged revision skips rescan in O(1).
+    let skipped_same_rev: |spec_index|::ClosedRequirementRefreshResult = |spec_index|::refresh_closed_requirements_if_revision_changed(
+        @mutable symbol_flags[..],
+        @mutable closed_slots[..],
+        0u64,
+        @active_a[..],
+        1u64,
+        true,
+        5u64,
+        5u64
+    );
+    assert_true(!skipped_same_rev.rescanned);
+    assert_true(skipped_same_rev.slot_count == 0u64);
+    assert_true(skipped_same_rev.revision == 5u64);
+    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_a, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+
+    // Dirty flag with bumped revision rescans and updates stored revision.
+    let rescanned_one: |spec_index|::ClosedRequirementRefreshResult = |spec_index|::refresh_closed_requirements_if_revision_changed(
+        @mutable symbol_flags[..],
+        @mutable closed_slots[..],
+        skipped_same_rev.slot_count,
+        @active_a[..],
+        1u64,
+        true,
+        skipped_same_rev.revision,
+        6u64
+    );
+    assert_true(rescanned_one.rescanned);
+    assert_true(rescanned_one.slot_count == 1u64);
+    assert_true(rescanned_one.revision == 6u64);
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_a, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+
+    // Subsequent dirty flag without another revision bump skips rescanning.
+    let skipped_after_scan: |spec_index|::ClosedRequirementRefreshResult = |spec_index|::refresh_closed_requirements_if_revision_changed(
+        @mutable symbol_flags[..],
+        @mutable closed_slots[..],
+        rescanned_one.slot_count,
+        @active_b[..],
+        1u64,
+        true,
+        rescanned_one.revision,
+        6u64
+    );
+    assert_true(!skipped_after_scan.rescanned);
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_a, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_b, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+
+    // Next revision bump replaces stale closed requirement flags cleanly.
+    let rescanned_two: |spec_index|::ClosedRequirementRefreshResult = |spec_index|::refresh_closed_requirements_if_revision_changed(
+        @mutable symbol_flags[..],
+        @mutable closed_slots[..],
+        skipped_after_scan.slot_count,
+        @active_b[..],
+        1u64,
+        true,
+        skipped_after_scan.revision,
+        7u64
+    );
+    assert_true(rescanned_two.rescanned);
+    assert_true(rescanned_two.slot_count == 1u64);
+    assert_true(rescanned_two.revision == 7u64);
+    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_a, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_b, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+}

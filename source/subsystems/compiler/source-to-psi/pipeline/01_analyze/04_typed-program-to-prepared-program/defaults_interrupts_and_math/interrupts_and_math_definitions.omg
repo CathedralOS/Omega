@@ -94,6 +94,35 @@ public machine select_interrupt_registrar_target(
     }
 }
 
+public const REGISTRAR_PREFLIGHT_SKIP_NONE: u32 = 0u32;
+public const REGISTRAR_PREFLIGHT_ERR_INSTALLER: u32 = 1u32;
+public const REGISTRAR_PREFLIGHT_ERR_REQUIREMENT: u32 = 2u32;
+public const REGISTRAR_PREFLIGHT_OK_NO_TRAIT_ARGS: u32 = 3u32;
+public const REGISTRAR_PREFLIGHT_OK_CHECK_TRAIT_ARGS: u32 = 4u32;
+
+public data InterruptRegistrarPreflightInput [copy] {
+    has_request: bool;
+    installer_is_sealed: bool;
+    has_requirement_signature: bool;
+    requirement_owner_is_boundary: bool;
+    trait_argument_count: u32;
+}
+
+// Mirrors the cheap-first single-lookup preflight in `installed_interrupts.rs::prepare_registrar`:
+// validates installer and boundary requirement before cloning method arguments, and skips
+// operand-ownership verification when `trait_argument_count == 0`.
+public machine classify_interrupt_registrar_preflight(
+    input: InterruptRegistrarPreflightInput
+) -> u32 {
+    match {
+        !input.has_request -> REGISTRAR_PREFLIGHT_SKIP_NONE,
+        !input.installer_is_sealed -> REGISTRAR_PREFLIGHT_ERR_INSTALLER,
+        !input.has_requirement_signature || !input.requirement_owner_is_boundary -> REGISTRAR_PREFLIGHT_ERR_REQUIREMENT,
+        input.trait_argument_count == 0u32 -> REGISTRAR_PREFLIGHT_OK_NO_TRAIT_ARGS,
+        _ -> REGISTRAR_PREFLIGHT_OK_CHECK_TRAIT_ARGS
+    }
+}
+
 // Validate generic mathematical definition binder arguments before cache lookup or cloning.
 public machine validate_proposition_binder_arguments(
     expected_binder_count: u32,

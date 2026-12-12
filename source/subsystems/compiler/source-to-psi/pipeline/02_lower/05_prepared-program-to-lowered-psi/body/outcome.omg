@@ -1,6 +1,5 @@
-// Port of Stage 05 `body/outcome.rs` callee-first SCC fixed-point solver and
-// whole-program round-by-round oracle, replacing per-machine `BTreeSet<CrashCause>`
-// and temporary `Vec` allocations with 2-bit crash-cause masks and `u64` service masks.
+// Stage 05 body outcomes. Both solvers use the same call contributions,
+// with two crash bits and one service mask per axis.
 
 use signatures.omg as sig;
 
@@ -20,6 +19,11 @@ public const SETTLE_OK: u8 = 0u8;
 public const SETTLE_ERR_DEFERRED_ENTRIES: u8 = 1u8;
 public const SETTLE_ERR_FOREIGN_CALLEE: u8 = 2u8;
 public const SETTLE_ERR_OPEN_CONTRACT: u8 = 3u8;
+public const SETTLE_ERR_INCOMPLETE: u8 = 4u8;
+
+const VISIT_PENDING: u8 = 0u8;
+const VISIT_SETTLED: u8 = 1u8;
+const VISIT_REFUSED: u8 = 2u8;
 
 public data MachineOutcomeSpec [copy] {
     suspends_ceiling: u8;
@@ -88,15 +92,8 @@ public data SettleSummary [copy] {
     visit_count: u64;
 }
 
-data WalkAcc [copy] {
-    suspends: bool;
-    blocks: bool;
-    causes: u8;
-    reach: u64;
-    reach_open: bool;
-    entries: u64;
-    entries_open: bool;
-    path_alive: bool;
+data CallWalk [copy] {
+    effects: ReachedRow;
     error_code: u8;
 }
 
@@ -105,19 +102,14 @@ data VisitResult [copy] {
     error_code: u8;
 }
 
-data CompState [copy] {
+data SweepProgress [copy] {
     pending: u64;
-    has_err: bool;
-    err_code: u8;
-    err_node: u32;
-    visits: u64;
+    summary: SettleSummary;
 }
 
 data RoundState [copy] {
     changed: bool;
-    error_code: u8;
-    refused_node: u32;
-    visits: u64;
+    summary: SettleSummary;
 }
 
 public machine empty_reached(
@@ -200,194 +192,127 @@ machine published_entries_unjudged(
     }
 }
 
-machine walk_calls_step(
-    node_count: u64,
-    specs: @[MachineOutcomeSpec],
-    calls: @[CallSiteSpec],
-    reached: @[ReachedRow],
-    idx: u64,
-    end_idx: u64,
-    acc: WalkAcc
-) -> WalkAcc
-    requires node_count <= specs.length
-    requires node_count <= reached.length
-    requires end_idx <= calls.length
-    requires idx <= end_idx
-    terminates by end_idx - idx
-{
-    transition idx == end_idx || acc.error_code != 0u8 {
-        true -> acc,
-        false ->
-            match acc.path_alive {
-                false -> acc,
-                true -> {
-                    let cs: CallSiteSpec = calls[idx];
-                    match cs.kind {
-                        2u8 -> {
-                            let open_err: bool = cs.contract_crash_mode == 0u8 || cs.contract_reach_mode == 0u8 || cs.contract_entries_mode == 0u8;
-                            match open_err {
-                                true ->
-                                    WalkAcc {
-                                        suspends: acc.suspends,
-                                        blocks: acc.blocks,
-                                        causes: acc.causes,
-                                        reach: acc.reach,
-                                        reach_open: acc.reach_open,
-                                        entries: acc.entries,
-                                        entries_open: acc.entries_open,
-                                        path_alive: false,
-                                        error_code: 3u8
-                                    },
-                                false -> {
-                                    let next_alive: bool = cs.is_branch_call || cs.contract_completes;
-                                    walk_calls_step(
-                                        node_count,
-                                        specs,
-                                        calls,
-                                        reached,
-                                        idx + 1u64,
-                                        end_idx,
-                                        WalkAcc {
-                                            suspends: acc.suspends || cs.contract_suspends,
-                                            blocks: acc.blocks || cs.contract_blocks,
-                                            causes: acc.causes | cs.contract_crash_mask,
-                                            reach: acc.reach | cs.contract_reach_mask,
-                                            reach_open: acc.reach_open,
-                                            entries: acc.entries | cs.contract_entries_mask,
-                                            entries_open: acc.entries_open,
-                                            path_alive: next_alive,
-                                            error_code: 0u8
-                                        }
-                                    )
-                                }
-                            }
-                        },
-                        3u8 -> {
-                            let open_err: bool = cs.contract_crash_mode == 0u8 || cs.contract_reach_mode == 0u8 || cs.contract_entries_mode == 0u8;
-                            match open_err {
-                                true ->
-                                    WalkAcc {
-                                        suspends: acc.suspends,
-                                        blocks: acc.blocks,
-                                        causes: acc.causes,
-                                        reach: acc.reach,
-                                        reach_open: acc.reach_open,
-                                        entries: acc.entries,
-                                        entries_open: acc.entries_open,
-                                        path_alive: false,
-                                        error_code: 3u8
-                                    },
-                                false -> {
-                                    let next_alive: bool = cs.is_branch_call || cs.contract_completes;
-                                    walk_calls_step(
-                                        node_count,
-                                        specs,
-                                        calls,
-                                        reached,
-                                        idx + 1u64,
-                                        end_idx,
-                                        WalkAcc {
-                                            suspends: acc.suspends || cs.contract_suspends,
-                                            blocks: acc.blocks || cs.contract_blocks,
-                                            causes: acc.causes | cs.contract_crash_mask,
-                                            reach: acc.reach | cs.contract_reach_mask,
-                                            reach_open: acc.reach_open,
-                                            entries: acc.entries | cs.contract_entries_mask,
-                                            entries_open: acc.entries_open,
-                                            path_alive: next_alive,
-                                            error_code: 0u8
-                                        }
-                                    )
-                                }
-                            }
-                        },
-                        _ -> {
-                            let callee: u64 = cs.callee_index as u64;
-                            match callee < node_count {
-                                false ->
-                                    WalkAcc {
-                                        suspends: acc.suspends,
-                                        blocks: acc.blocks,
-                                        causes: acc.causes,
-                                        reach: acc.reach,
-                                        reach_open: acc.reach_open,
-                                        entries: acc.entries,
-                                        entries_open: acc.entries_open,
-                                        path_alive: false,
-                                        error_code: 2u8
-                                    },
-                                true -> {
-                                    let c_spec: MachineOutcomeSpec = specs[callee];
-                                    let c_row: ReachedRow = reached[callee];
-                                    let routed: bool = cs.kind == 1u8;
-                                    let c_susp: bool = match routed {
-                                        true -> cs.contract_suspends,
-                                        false -> resolve_operational_flag(c_spec.suspends_ceiling, c_row.suspends)
-                                    };
-                                    let c_blk: bool = match routed {
-                                        true -> cs.contract_blocks,
-                                        false -> resolve_operational_flag(c_spec.blocks_ceiling, c_row.blocks)
-                                    };
-                                    let c_causes: u8 = match routed && cs.contract_crash_mode != 0u8 {
-                                        true ->
-                                            match cs.contract_crash_mode == 1u8 {
-                                                true -> 0u8,
-                                                false -> cs.contract_crash_mask
-                                            },
-                                        false -> published_causes(c_spec, c_row.causes_mask)
-                                    };
-                                    let c_reach: u64 = match routed && cs.contract_reach_mode == 1u8 {
-                                        true -> cs.contract_reach_mask,
-                                        false -> published_reach(c_spec, c_row)
-                                    };
-                                    let c_reach_open: bool = match routed && cs.contract_reach_mode == 1u8 {
-                                        true -> false,
-                                        false -> (c_spec.reach_mode == 0u8) && (c_row.reach_open || c_spec.is_requirement)
-                                    };
-                                    let c_entries: u64 = match routed && cs.contract_entries_mode == 1u8 {
-                                        true -> cs.contract_entries_mask,
-                                        false -> published_entries_unjudged(c_spec, c_row)
-                                    };
-                                    let c_entries_open: bool = match routed && cs.contract_entries_mode == 1u8 {
-                                        true -> false,
-                                        false -> (c_spec.entries_mode == 0u8) && (c_row.entries_open || c_spec.is_requirement)
-                                    };
-                                    let c_completes: bool = match routed {
-                                        true -> !cs.contract_must_crash && cs.contract_completes,
-                                        false -> !c_spec.must_crash && !c_spec.result_is_empty && !c_spec.ensures_is_false
-                                    };
-                                    let next_alive: bool = cs.is_branch_call || c_completes;
-                                    walk_calls_step(
-                                        node_count,
-                                        specs,
-                                        calls,
-                                        reached,
-                                        idx + 1u64,
-                                        end_idx,
-                                        WalkAcc {
-                                            suspends: acc.suspends || c_susp,
-                                            blocks: acc.blocks || c_blk,
-                                            causes: acc.causes | c_causes,
-                                            reach: acc.reach | c_reach,
-                                            reach_open: acc.reach_open || c_reach_open,
-                                            entries: acc.entries | c_entries,
-                                            entries_open: acc.entries_open || c_entries_open,
-                                            path_alive: next_alive,
-                                            error_code: 0u8
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+// A closed empty ceiling ignores storage left over from an authored mask.
+machine contract_causes(
+    site: CallSiteSpec
+) -> u8 {
+    match site.contract_crash_mode == CRASH_AUTHORED {
+        true -> site.contract_crash_mask,
+        false -> 0u8
     }
 }
 
-// Walks one machine's body against the current `reached` table.
+// Boundary and selected calls read their complete public contracts.
+machine contract_effects(
+    site: CallSiteSpec
+) -> ReachedRow {
+    ReachedRow {
+        suspends: site.contract_suspends,
+        blocks: site.contract_blocks,
+        completes_normally: site.contract_completes,
+        causes_mask: contract_causes(site),
+        reach_mask: site.contract_reach_mask,
+        reach_open: false,
+        entries_mask: site.contract_entries_mask,
+        entries_open: false
+    }
+}
+
+// A routed call overrides only the written axes. Each omitted ceiling
+// reads the corresponding published facts of the selected machine.
+machine machine_effects(
+    site: CallSiteSpec,
+    spec: MachineOutcomeSpec,
+    row: ReachedRow
+) -> ReachedRow {
+    let routed: bool = site.kind == CALL_ROUTED_MACHINE;
+    let use_reach: bool = routed && site.contract_reach_mode == AXIS_AUTHORED;
+    let use_entries: bool = routed && site.contract_entries_mode == AXIS_AUTHORED;
+    ReachedRow {
+        suspends: match routed {
+            true -> site.contract_suspends,
+            false -> resolve_operational_flag(spec.suspends_ceiling, row.suspends)
+        },
+        blocks: match routed {
+            true -> site.contract_blocks,
+            false -> resolve_operational_flag(spec.blocks_ceiling, row.blocks)
+        },
+        completes_normally: match routed {
+            true -> !site.contract_must_crash && site.contract_completes,
+            false -> !spec.must_crash && !spec.result_is_empty && !spec.ensures_is_false
+        },
+        causes_mask: match routed && site.contract_crash_mode != CRASH_INFERRED {
+            true -> contract_causes(site),
+            false -> published_causes(spec, row.causes_mask)
+        },
+        reach_mask: match use_reach {
+            true -> site.contract_reach_mask,
+            false -> published_reach(spec, row)
+        },
+        reach_open: !use_reach && spec.reach_mode == AXIS_INFERRED && (row.reach_open || spec.is_requirement),
+        entries_mask: match use_entries {
+            true -> site.contract_entries_mask,
+            false -> published_entries_unjudged(spec, row)
+        },
+        entries_open: !use_entries && spec.entries_mode == AXIS_INFERRED && (row.entries_open || spec.is_requirement)
+    }
+}
+
+machine walk_calls(
+    specs: @[MachineOutcomeSpec],
+    calls: @[CallSiteSpec],
+    reached: @[ReachedRow],
+    index: u64,
+    effects: ReachedRow
+) -> CallWalk
+    requires specs.length <= reached.length
+    requires index <= calls.length
+    terminates by calls.length - index
+{
+    transition index == calls.length || !effects.completes_normally {
+        true -> CallWalk { effects: effects, error_code: SETTLE_OK },
+        false -> {
+            let site: CallSiteSpec = calls[index];
+            let callee: u64 = site.callee_index as u64;
+            let contract_only: bool = site.kind == CALL_BOUNDARY || site.kind == CALL_SELECTED;
+            let open_contract: bool = site.contract_crash_mode == CRASH_INFERRED || site.contract_reach_mode == AXIS_INFERRED || site.contract_entries_mode == AXIS_INFERRED;
+            let invalid_mode: bool = site.contract_crash_mode > CRASH_AUTHORED || site.contract_reach_mode > AXIS_AUTHORED || site.contract_entries_mode > AXIS_AUTHORED;
+            transition {
+                site.kind > CALL_SELECTED || (site.kind != CALL_DIRECT_MACHINE && invalid_mode) ->
+                    CallWalk { effects: effects, error_code: SETTLE_ERR_INCOMPLETE },
+                contract_only && open_contract -> CallWalk { effects: effects, error_code: SETTLE_ERR_OPEN_CONTRACT },
+                !contract_only && callee >= specs.length -> CallWalk { effects: effects, error_code: SETTLE_ERR_FOREIGN_CALLEE },
+                _ -> {
+                    let contribution: ReachedRow = match contract_only {
+                        true -> contract_effects(site),
+                        false -> machine_effects(site, specs[callee], reached[callee])
+                    };
+                    walk_calls(
+                        specs,
+                        calls,
+                        reached,
+                        index + 1u64,
+                        ReachedRow {
+                            suspends: effects.suspends || contribution.suspends,
+                            blocks: effects.blocks || contribution.blocks,
+                            completes_normally: site.is_branch_call || contribution.completes_normally,
+                            causes_mask: effects.causes_mask | contribution.causes_mask,
+                            reach_mask: effects.reach_mask | contribution.reach_mask,
+                            reach_open: effects.reach_open || contribution.reach_open,
+                            entries_mask: effects.entries_mask | contribution.entries_mask,
+                            entries_open: effects.entries_open || contribution.entries_open
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Walk one machine against the current table. Commit the row only after
+// the entire reachable call span has been checked.
 machine visit_machine(
-    node_idx: u64,
+    member: u64,
     node_count: u64,
     specs: @[MachineOutcomeSpec],
     calls: @[CallSiteSpec],
@@ -396,84 +321,47 @@ machine visit_machine(
 ) -> VisitResult
     requires node_count <= specs.length
     requires node_count <= reached.length
-    requires node_idx < node_count
+    requires member < node_count
     requires call_count <= calls.length
 {
-    let spec: MachineOutcomeSpec = specs[node_idx];
-    match spec.is_requirement {
-        true -> {
-            let found: ReachedRow = ReachedRow {
-                suspends: false,
-                blocks: false,
-                completes_normally: !spec.result_is_empty && !spec.is_non_returning_requirement,
-                causes_mask: 0u8,
-                reach_mask: 0u64,
-                reach_open: false,
-                entries_mask: 0u64,
-                entries_open: false
-            };
-            let prev: ReachedRow = reached[node_idx];
-            match reached_equal(prev, found) {
-                true -> VisitResult { changed: false, error_code: 0u8 },
-                false -> {
-                    reached[node_idx] = found;
-                    VisitResult { changed: true, error_code: 0u8 }
-                }
-            }
-        },
-        false -> {
-            let c_start: u64 = spec.call_start as u64;
-            let c_end: u64 = spec.call_end as u64;
-            let safe_start: u64 = match c_start <= c_end && c_end <= call_count {
-                true -> c_start,
-                false -> 0u64
-            };
-            let safe_end: u64 = match c_start <= c_end && c_end <= call_count {
-                true -> c_end,
-                false -> 0u64
-            };
-            let acc: WalkAcc = walk_calls_step(
-                node_count,
-                specs,
-                calls,
+    let spec: MachineOutcomeSpec = specs[member];
+    let start: u64 = spec.call_start as u64;
+    let end: u64 = spec.call_end as u64;
+    let walked: CallWalk = match {
+        spec.is_requirement -> CallWalk { effects: empty_reached(), error_code: SETTLE_OK },
+        start > end || end > call_count -> CallWalk { effects: empty_reached(), error_code: SETTLE_ERR_INCOMPLETE },
+        _ ->
+            walk_calls(
+                @specs[0u64..node_count],
+                @calls[start..end],
                 reached,
-                safe_start,
-                safe_end,
-                WalkAcc {
+                0u64,
+                ReachedRow {
                     suspends: spec.body_suspends,
                     blocks: spec.body_blocks,
-                    causes: spec.body_causes_mask,
-                    reach: 0u64,
+                    completes_normally: true,
+                    causes_mask: spec.body_causes_mask,
+                    reach_mask: 0u64,
                     reach_open: false,
-                    entries: 0u64,
-                    entries_open: false,
-                    path_alive: true,
-                    error_code: 0u8
+                    entries_mask: 0u64,
+                    entries_open: false
                 }
-            );
-            match acc.error_code != 0u8 {
-                true -> VisitResult { changed: false, error_code: acc.error_code },
+            )
+    };
+    transition walked.error_code == SETTLE_OK {
+        false -> VisitResult { changed: false, error_code: walked.error_code },
+        true -> {
+            mutable found: ReachedRow = walked.effects;
+            let completes: bool = match spec.is_requirement {
+                true -> !spec.is_non_returning_requirement,
+                false -> !spec.is_local_body || (found.completes_normally && spec.body_falls_through)
+            };
+            found.completes_normally = !spec.result_is_empty && completes;
+            transition reached_equal(reached[member], found) {
+                true -> VisitResult { changed: false, error_code: SETTLE_OK },
                 false -> {
-                    let body_completes: bool = acc.path_alive && spec.body_falls_through;
-                    let completes: bool = !spec.result_is_empty && (body_completes || !spec.is_local_body);
-                    let found: ReachedRow = ReachedRow {
-                        suspends: acc.suspends,
-                        blocks: acc.blocks,
-                        completes_normally: completes,
-                        causes_mask: acc.causes,
-                        reach_mask: acc.reach,
-                        reach_open: acc.reach_open,
-                        entries_mask: acc.entries,
-                        entries_open: acc.entries_open
-                    };
-                    let prev: ReachedRow = reached[node_idx];
-                    match reached_equal(prev, found) {
-                        true -> VisitResult { changed: false, error_code: 0u8 },
-                        false -> {
-                            reached[node_idx] = found;
-                            VisitResult { changed: true, error_code: 0u8 }
-                        }
-                    }
+                    reached[member] = found;
+                    VisitResult { changed: true, error_code: SETTLE_OK }
                 }
             }
         }
@@ -539,656 +427,362 @@ public machine publish_outcomes(
     publish_step(node_count, 0u64, specs, reached, out_outcomes)
 }
 
-machine reset_scc_buffers(
-    node_count: u64,
-    i: u64,
+// Each row can gain five flags, eight cause bits and two 64-bit service
+// masks. A productive sweep adds at least one fact. Allow one final sweep
+// to observe stability. Graph identities and member offsets are u32.
+machine sweep_budget(
+    count: u64
+) -> u64 {
+    match count <= 4294967295u64 {
+        true -> count * 141u64 + 1u64,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine incomplete_settlement(
+    visits: u64
+) -> SettleSummary {
+    SettleSummary {
+        error_code: SETTLE_ERR_INCOMPLETE,
+        refused_node: 0u32,
+        visit_count: visits
+    }
+}
+
+machine reset_rows(
+    remaining: u64,
     reached: @mutable [ReachedRow],
-    stale: @mutable [bool],
-    refused: @mutable [bool]
-) -> u64
-    requires node_count <= reached.length
-    requires node_count <= stale.length
-    requires node_count <= refused.length
-    requires i <= node_count
-    terminates by node_count - i
+    states: @mutable [u8]
+)
+    requires remaining <= reached.length
+    terminates by remaining
 {
-    transition i == node_count {
-        true -> node_count,
+    transition remaining > 0u64 {
         false -> {
-            reached[i] = empty_reached();
-            stale[i] = false;
-            refused[i] = false;
-            reset_scc_buffers(node_count, i + 1u64, reached, stale, refused)
+        },
+        true -> {
+            let member: u64 = remaining - 1u64;
+            reached[member] = empty_reached();
+            match member < states.length {
+                true -> {
+                    states[member] = VISIT_PENDING;
+                },
+                false -> {
+                }
+            };
+            reset_rows(member, reached, states)
         }
     }
 }
 
-machine mark_comp_stale(
-    m_idx: u64,
-    m_end: u64,
-    node_count: u64,
-    comp_members: @[u32],
-    stale: @mutable [bool],
+// Queue each caller at most once. Refused machines retain their last row.
+machine queue_callers(
+    callers: @[u32],
+    index: u64,
+    component: u32,
+    component_of: @[u32],
+    states: @mutable [u8],
     pending: u64
 ) -> u64
-    requires m_end <= comp_members.length
-    requires m_idx <= m_end
-    requires node_count <= stale.length
-    terminates by m_end - m_idx
+    requires index <= callers.length
+    terminates by callers.length - index
 {
-    transition m_idx == m_end {
+    transition index == callers.length {
         true -> pending,
         false -> {
-            let m: u64 = comp_members[m_idx] as u64;
-            match m < node_count && m < stale.length {
-                true -> {
-                    stale[m] = true;
-                    let next_p: u64 = match pending < 1048576u64 {
-                        true -> pending + 1u64,
-                        false -> pending
-                    };
-                    mark_comp_stale(m_idx + 1u64, m_end, node_count, comp_members, stale, next_p)
-                },
-                false -> mark_comp_stale(m_idx + 1u64, m_end, node_count, comp_members, stale, pending)
-            }
-        }
-    }
-}
-
-machine enqueue_callers_step(
-    r_idx: u64,
-    r_end: u64,
-    my_comp: u32,
-    node_count: u64,
-    component_of: @[u32],
-    rev_callers: @[u32],
-    stale: @mutable [bool],
-    refused: @[bool],
-    pend: u64
-) -> u64
-    requires r_end <= rev_callers.length
-    requires r_idx <= r_end
-    requires node_count <= component_of.length
-    requires node_count <= stale.length
-    requires node_count <= refused.length
-    terminates by r_end - r_idx
-{
-    transition r_idx == r_end {
-        true -> pend,
-        false -> {
-            let caller: u64 = rev_callers[r_idx] as u64;
-            match caller < node_count && caller < component_of.length && caller < refused.length && caller < stale.length {
-                false -> enqueue_callers_step(r_idx + 1u64, r_end, my_comp, node_count, component_of, rev_callers, stale, refused, pend),
+            let caller: u64 = callers[index] as u64;
+            let updated: u64 = match caller < component_of.length && caller < states.length && pending < states.length {
+                false -> pending,
                 true ->
-                    match component_of[caller] == my_comp && !refused[caller] && !stale[caller] {
+                    match component_of[caller] == component && states[caller] == VISIT_SETTLED {
+                        false -> pending,
                         true -> {
-                            stale[caller] = true;
-                            let np: u64 = match pend < 1048576u64 {
-                                true -> pend + 1u64,
-                                false -> pend
-                            };
-                            enqueue_callers_step(r_idx + 1u64, r_end, my_comp, node_count, component_of, rev_callers, stale, refused, np)
-                        },
-                        false -> enqueue_callers_step(r_idx + 1u64, r_end, my_comp, node_count, component_of, rev_callers, stale, refused, pend)
+                            states[caller] = VISIT_PENDING;
+                            pending + 1u64
+                        }
                     }
-            }
+            };
+            queue_callers(callers, index + 1u64, component, component_of, states, updated)
         }
     }
 }
 
-machine sweep_comp_members(
-    m_idx: u64,
-    m_end: u64,
+machine record_visit(
+    summary: SettleSummary,
+    member: u32,
+    error_code: u8
+) -> SettleSummary {
+    let visits: u64 = match summary.visit_count < 18446744073709551615u64 {
+        true -> summary.visit_count + 1u64,
+        false -> summary.visit_count
+    };
+    match error_code != SETTLE_OK && (summary.error_code == SETTLE_OK || member < summary.refused_node) {
+        true -> SettleSummary {
+                error_code: error_code,
+                refused_node: member,
+                visit_count: visits
+            },
+        false -> SettleSummary {
+                error_code: summary.error_code,
+                refused_node: summary.refused_node,
+                visit_count: visits
+            }
+    }
+}
+
+machine sweep_members(
+    members: @[u32],
+    index: u64,
     cyclic: bool,
-    node_count: u64,
     specs: @[MachineOutcomeSpec],
     calls: @[CallSiteSpec],
-    call_count: u64,
-    comp_members: @[u32],
     component_of: @[u32],
-    rev_offsets: @[u32],
-    rev_callers: @[u32],
+    reverse_offsets: @[u32],
+    callers: @[u32],
     reached: @mutable [ReachedRow],
-    stale: @mutable [bool],
-    refused: @mutable [bool],
-    st: CompState
-) -> CompState
-    requires m_end <= comp_members.length
-    requires m_idx <= m_end
-    requires node_count <= specs.length
-    requires node_count <= component_of.length
-    requires rev_offsets.length > 0u64
-    requires node_count <= rev_offsets.length - 1u64
-    requires node_count <= reached.length
-    requires node_count <= stale.length
-    requires node_count <= refused.length
-    requires call_count <= calls.length
-    terminates by m_end - m_idx
+    states: @mutable [u8],
+    progress: SweepProgress
+) -> SweepProgress
+    requires index <= members.length
+    requires specs.length <= reached.length && specs.length <= component_of.length
+    requires specs.length < reverse_offsets.length
+    terminates by members.length - index
 {
-    transition m_idx == m_end {
-        true -> st,
+    transition index == members.length || progress.pending == 0u64 {
+        true -> progress,
         false -> {
-            let m_u32: u32 = comp_members[m_idx];
-            let m: u64 = m_u32 as u64;
-            match m < node_count && m < stale.length && m < refused.length && m < component_of.length && m < rev_offsets.length - 1u64 {
-                false ->
-                    sweep_comp_members(
-                        m_idx + 1u64,
-                        m_end,
-                        cyclic,
-                        node_count,
-                        specs,
-                        calls,
-                        call_count,
-                        comp_members,
-                        component_of,
-                        rev_offsets,
-                        rev_callers,
-                        reached,
-                        stale,
-                        refused,
-                        st
-                    ),
-                true ->
-                    match stale[m] {
-                        false ->
-                            sweep_comp_members(
-                                m_idx + 1u64,
-                                m_end,
-                                cyclic,
-                                node_count,
-                                specs,
-                                calls,
-                                call_count,
-                                comp_members,
-                                component_of,
-                                rev_offsets,
-                                rev_callers,
-                                reached,
-                                stale,
-                                refused,
-                                st
-                            ),
+            let member: u64 = members[index] as u64;
+            let updated: SweepProgress = match {
+                member >= specs.length -> SweepProgress {
+                        pending: 0u64,
+                        summary: incomplete_settlement(progress.summary.visit_count)
+                    },
+                !cyclic -> {
+                    let result: VisitResult = visit_machine(member, specs.length, specs, calls, calls.length, reached);
+                    SweepProgress {
+                        pending: progress.pending - 1u64,
+                        summary: record_visit(progress.summary, members[index], result.error_code)
+                    }
+                },
+                member >= states.length || member >= component_of.length || member >= reverse_offsets.length || member + 1u64 >= reverse_offsets.length ->
+                    SweepProgress {
+                        pending: 0u64,
+                        summary: incomplete_settlement(progress.summary.visit_count)
+                    },
+                states[member] != VISIT_PENDING -> progress,
+                _ -> {
+                    let result: VisitResult = visit_machine(member, specs.length, specs, calls, calls.length, reached);
+                    let summary: SettleSummary = record_visit(progress.summary, members[index], result.error_code);
+                    let pending: u64 = progress.pending - 1u64;
+                    states[member] = match result.error_code == SETTLE_OK {
+                        true -> VISIT_SETTLED,
+                        false -> VISIT_REFUSED
+                    };
+                    match result.changed {
+                        false -> SweepProgress { pending: pending, summary: summary },
                         true -> {
-                            stale[m] = false;
-                            let p_after: u64 = match st.pending > 0u64 {
-                                true -> st.pending - 1u64,
-                                false -> 0u64
-                            };
-                            let v_next: u64 = match st.visits < 18446744073709551615u64 {
-                                true -> st.visits + 1u64,
-                                false -> st.visits
-                            };
-                            let vr: VisitResult = visit_machine(m, node_count, specs, calls, call_count, reached);
-                            match vr.error_code != 0u8 {
+                            let start: u64 = reverse_offsets[member] as u64;
+                            let end: u64 = reverse_offsets[member + 1u64] as u64;
+                            match start <= end && end <= callers.length {
+                                false -> SweepProgress {
+                                        pending: 0u64,
+                                        summary: incomplete_settlement(summary.visit_count)
+                                    },
                                 true -> {
-                                    refused[m] = true;
-                                    let take_err: bool = !st.has_err || m_u32 < st.err_node;
-                                    let next_st: CompState = CompState {
-                                        pending: p_after,
-                                        has_err: true,
-                                        err_code: match take_err {
-                                            true -> vr.error_code,
-                                            false -> st.err_code
-                                        },
-                                        err_node: match take_err {
-                                            true -> m_u32,
-                                            false -> st.err_node
-                                        },
-                                        visits: v_next
-                                    };
-                                    sweep_comp_members(
-                                        m_idx + 1u64,
-                                        m_end,
-                                        cyclic,
-                                        node_count,
-                                        specs,
-                                        calls,
-                                        call_count,
-                                        comp_members,
-                                        component_of,
-                                        rev_offsets,
-                                        rev_callers,
-                                        reached,
-                                        stale,
-                                        refused,
-                                        next_st
-                                    )
-                                },
-                                false -> {
-                                    let p_requeued: u64 = match vr.changed && cyclic {
-                                        false -> p_after,
-                                        true ->
-                                            match m < rev_offsets.length && m + 1u64 < rev_offsets.length {
-                                                false -> p_after,
-                                                true -> {
-                                                    let r_start: u64 = rev_offsets[m] as u64;
-                                                    let r_end: u64 = rev_offsets[m + 1u64] as u64;
-                                                    let my_comp: u32 = component_of[m];
-                                                    match r_start <= r_end && r_end <= rev_callers.length {
-                                                        false -> p_after,
-                                                        true ->
-                                                            enqueue_callers_step(
-                                                                r_start,
-                                                                r_end,
-                                                                my_comp,
-                                                                node_count,
-                                                                component_of,
-                                                                rev_callers,
-                                                                stale,
-                                                                refused,
-                                                                p_after
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                    };
-                                    let next_st: CompState = CompState {
-                                        pending: p_requeued,
-                                        has_err: st.has_err,
-                                        err_code: st.err_code,
-                                        err_node: st.err_node,
-                                        visits: v_next
-                                    };
-                                    sweep_comp_members(
-                                        m_idx + 1u64,
-                                        m_end,
-                                        cyclic,
-                                        node_count,
-                                        specs,
-                                        calls,
-                                        call_count,
-                                        comp_members,
-                                        component_of,
-                                        rev_offsets,
-                                        rev_callers,
-                                        reached,
-                                        stale,
-                                        refused,
-                                        next_st
-                                    )
+                                    let queued: u64 = queue_callers(@callers[start..end], 0u64, component_of[member], component_of, states, pending);
+                                    SweepProgress { pending: queued, summary: summary }
                                 }
                             }
                         }
                     }
-            }
+                }
+            };
+            sweep_members(members, index + 1u64, cyclic, specs, calls, component_of, reverse_offsets, callers, reached, states, updated)
         }
     }
 }
 
-machine comp_settle_loop(
+machine settle_component(
     budget: u64,
-    m_start: u64,
-    m_end: u64,
+    members: @[u32],
     cyclic: bool,
-    node_count: u64,
     specs: @[MachineOutcomeSpec],
     calls: @[CallSiteSpec],
-    call_count: u64,
-    comp_members: @[u32],
     component_of: @[u32],
-    rev_offsets: @[u32],
-    rev_callers: @[u32],
+    reverse_offsets: @[u32],
+    callers: @[u32],
     reached: @mutable [ReachedRow],
-    stale: @mutable [bool],
-    refused: @mutable [bool],
-    st: CompState
-) -> CompState
-    requires m_start <= m_end
-    requires m_end <= comp_members.length
-    requires node_count <= specs.length
-    requires node_count <= component_of.length
-    requires rev_offsets.length > 0u64
-    requires node_count <= rev_offsets.length - 1u64
-    requires node_count <= reached.length
-    requires node_count <= stale.length
-    requires node_count <= refused.length
-    requires call_count <= calls.length
+    states: @mutable [u8],
+    progress: SweepProgress
+) -> SettleSummary
+    requires specs.length <= reached.length && specs.length <= component_of.length
+    requires specs.length < reverse_offsets.length
     terminates by budget
 {
-    transition st.pending == 0u64 || budget == 0u64 {
-        true -> st,
-        false -> {
-            let after_sweep: CompState = sweep_comp_members(
-                m_start,
-                m_end,
-                cyclic,
-                node_count,
-                specs,
-                calls,
-                call_count,
-                comp_members,
-                component_of,
-                rev_offsets,
-                rev_callers,
-                reached,
-                stale,
-                refused,
-                st
-            );
-            comp_settle_loop(
-                budget - 1u64,
-                m_start,
-                m_end,
-                cyclic,
-                node_count,
-                specs,
-                calls,
-                call_count,
-                comp_members,
-                component_of,
-                rev_offsets,
-                rev_callers,
-                reached,
-                stale,
-                refused,
-                after_sweep
-            )
+    transition {
+        progress.pending == 0u64 -> progress.summary,
+        budget == 0u64 -> incomplete_settlement(progress.summary.visit_count),
+        _ -> {
+            let updated: SweepProgress = sweep_members(members, 0u64, cyclic, specs, calls, component_of, reverse_offsets, callers, reached, states, progress);
+            settle_component(budget - 1u64, members, cyclic, specs, calls, component_of, reverse_offsets, callers, reached, states, updated)
         }
     }
 }
 
-machine process_comps_step(
-    rem: u64,
-    node_count: u64,
+machine settle_components(
+    remaining: u64,
     specs: @[MachineOutcomeSpec],
     calls: @[CallSiteSpec],
-    call_count: u64,
-    comp_offsets: @[u32],
-    comp_members: @[u32],
-    comp_cyclic: @[bool],
+    offsets: @[u32],
+    members: @[u32],
+    cyclic: @[bool],
     component_of: @[u32],
-    rev_offsets: @[u32],
-    rev_callers: @[u32],
+    reverse_offsets: @[u32],
+    callers: @[u32],
     reached: @mutable [ReachedRow],
-    stale: @mutable [bool],
-    refused: @mutable [bool],
-    has_err: bool,
-    err_code: u8,
-    err_node: u32,
-    visits: u64
+    states: @mutable [u8],
+    summary: SettleSummary
 ) -> SettleSummary
-    requires node_count <= specs.length
-    requires node_count <= component_of.length
-    requires rev_offsets.length > 0u64
-    requires node_count <= rev_offsets.length - 1u64
-    requires node_count <= reached.length
-    requires node_count <= stale.length
-    requires node_count <= refused.length
-    requires call_count <= calls.length
-    requires comp_offsets.length > 0u64
-    requires rem <= comp_offsets.length - 1u64
-    requires rem <= comp_cyclic.length
-    terminates by rem
+    requires specs.length <= reached.length && specs.length <= component_of.length
+    requires specs.length < reverse_offsets.length
+    requires remaining < offsets.length && remaining <= cyclic.length
+    terminates by remaining
 {
-    transition rem == 0u64 {
-        true ->
-            SettleSummary {
-                error_code: match has_err {
-                    true -> err_code,
-                    false -> 0u8
-                },
-                refused_node: err_node,
-                visit_count: visits
-            },
+    transition remaining == 0u64 || summary.error_code == SETTLE_ERR_INCOMPLETE {
+        true -> summary,
         false -> {
-            let comp: u64 = rem - 1u64;
-            let m_start: u64 = comp_offsets[comp] as u64;
-            let m_end: u64 = comp_offsets[comp + 1u64] as u64;
-            let cyclic: bool = comp_cyclic[comp];
-            match m_start <= m_end && m_end <= comp_members.length {
-                false ->
-                    process_comps_step(
-                        comp,
-                        node_count,
+            let component: u64 = remaining - 1u64;
+            let start: u64 = offsets[component] as u64;
+            let end: u64 = offsets[remaining] as u64;
+            transition {
+                start > end || end > members.length || end - start > specs.length -> incomplete_settlement(summary.visit_count),
+                cyclic[component] && states.length < specs.length -> incomplete_settlement(summary.visit_count),
+                _ -> {
+                    let settled: SettleSummary = settle_component(
+                        sweep_budget(end - start),
+                        @members[start..end],
+                        cyclic[component],
                         specs,
                         calls,
-                        call_count,
-                        comp_offsets,
-                        comp_members,
-                        comp_cyclic,
                         component_of,
-                        rev_offsets,
-                        rev_callers,
+                        reverse_offsets,
+                        callers,
                         reached,
-                        stale,
-                        refused,
-                        has_err,
-                        err_code,
-                        err_node,
-                        visits
-                    ),
-                true -> {
-                    let init_pending: u64 = mark_comp_stale(m_start, m_end, node_count, comp_members, stale, 0u64);
-                    let st_done: CompState = comp_settle_loop(
-                        256u64,
-                        m_start,
-                        m_end,
-                        cyclic,
-                        node_count,
-                        specs,
-                        calls,
-                        call_count,
-                        comp_members,
-                        component_of,
-                        rev_offsets,
-                        rev_callers,
-                        reached,
-                        stale,
-                        refused,
-                        CompState {
-                            pending: init_pending,
-                            has_err: has_err,
-                            err_code: err_code,
-                            err_node: err_node,
-                            visits: visits
-                        }
+                        states,
+                        SweepProgress { pending: end - start, summary: summary }
                     );
-                    process_comps_step(
-                        comp,
-                        node_count,
-                        specs,
-                        calls,
-                        call_count,
-                        comp_offsets,
-                        comp_members,
-                        comp_cyclic,
-                        component_of,
-                        rev_offsets,
-                        rev_callers,
-                        reached,
-                        stale,
-                        refused,
-                        st_done.has_err,
-                        st_done.err_code,
-                        st_done.err_node,
-                        st_done.visits
-                    )
+                    settle_components(component, specs, calls, offsets, members, cyclic, component_of, reverse_offsets, callers, reached, states, settled)
                 }
             }
         }
     }
 }
 
-// Callee-first SCC fixed-point settlement mirroring `Walk::settle`.
+// Components partition the active machines. Supply one state byte per
+// machine for cycles. Acyclic graphs can pass an empty state slice.
 public machine settle_outcomes_scc(
     node_count: u64,
     specs: @[MachineOutcomeSpec],
     calls: @[CallSiteSpec],
     call_count: u64,
-    comp_count: u64,
-    comp_offsets: @[u32],
-    comp_members: @[u32],
-    comp_cyclic: @[bool],
+    component_count: u64,
+    offsets: @[u32],
+    members: @[u32],
+    cyclic: @[bool],
     component_of: @[u32],
-    rev_offsets: @[u32],
-    rev_callers: @[u32],
+    reverse_offsets: @[u32],
+    callers: @[u32],
     reached: @mutable [ReachedRow],
-    stale: @mutable [bool],
-    refused: @mutable [bool],
+    states: @mutable [u8],
     out_outcomes: @mutable [OutcomeRow]
 ) -> SettleSummary
-    requires node_count <= specs.length
-    requires node_count <= component_of.length
-    requires rev_offsets.length > 0u64
-    requires node_count <= rev_offsets.length - 1u64
-    requires node_count <= reached.length
-    requires node_count <= stale.length
-    requires node_count <= refused.length
-    requires node_count <= out_outcomes.length
-    requires call_count <= calls.length
-    requires comp_offsets.length > 0u64
-    requires comp_count <= comp_offsets.length - 1u64
-    requires comp_count <= comp_cyclic.length
+    requires node_count <= specs.length && node_count <= component_of.length
+    requires node_count < reverse_offsets.length && node_count <= reached.length
+    requires node_count <= out_outcomes.length && call_count <= calls.length
+    requires component_count < offsets.length && component_count <= cyclic.length
 {
-    let _: u64 = reset_scc_buffers(node_count, 0u64, reached, stale, refused);
-    let settled: SettleSummary = process_comps_step(
-        comp_count,
-        node_count,
-        specs,
-        calls,
-        call_count,
-        comp_offsets,
-        comp_members,
-        comp_cyclic,
-        component_of,
-        rev_offsets,
-        rev_callers,
+    reset_rows(node_count, reached, states);
+    let settled: SettleSummary = settle_components(
+        component_count,
+        @specs[0u64..node_count],
+        @calls[0u64..call_count],
+        offsets,
+        members,
+        cyclic,
+        @component_of[0u64..node_count],
+        reverse_offsets,
+        callers,
         reached,
-        stale,
-        refused,
-        false,
-        0u8,
-        0u32,
-        0u64
+        states,
+        SettleSummary { error_code: SETTLE_OK, refused_node: 0u32, visit_count: 0u64 }
     );
-    match settled.error_code != 0u8 {
-        true -> settled,
-        false -> {
-            let pub_res: SettleSummary = publish_outcomes(node_count, specs, reached, out_outcomes);
+    finish_settlement(node_count, specs, reached, out_outcomes, settled)
+}
+
+machine finish_settlement(
+    node_count: u64,
+    specs: @[MachineOutcomeSpec],
+    reached: @[ReachedRow],
+    out_outcomes: @mutable [OutcomeRow],
+    settled: SettleSummary
+) -> SettleSummary
+    requires node_count <= specs.length && node_count <= reached.length
+    requires node_count <= out_outcomes.length
+{
+    transition settled.error_code == SETTLE_OK {
+        false -> settled,
+        true -> {
+            let published: SettleSummary = publish_outcomes(node_count, specs, reached, out_outcomes);
             SettleSummary {
-                error_code: pub_res.error_code,
-                refused_node: pub_res.refused_node,
+                error_code: published.error_code,
+                refused_node: published.refused_node,
                 visit_count: settled.visit_count
             }
         }
     }
 }
 
-machine reset_reached_only(
-    node_count: u64,
-    i: u64,
-    reached: @mutable [ReachedRow]
-) -> u64
-    requires node_count <= reached.length
-    requires i <= node_count
-    terminates by node_count - i
-{
-    transition i == node_count {
-        true -> node_count,
-        false -> {
-            reached[i] = empty_reached();
-            reset_reached_only(node_count, i + 1u64, reached)
-        }
-    }
-}
-
-machine one_round_step(
-    idx: u64,
-    node_count: u64,
+machine visit_round(
+    index: u64,
     specs: @[MachineOutcomeSpec],
     calls: @[CallSiteSpec],
-    call_count: u64,
     reached: @mutable [ReachedRow],
-    st: RoundState
+    progress: RoundState
 ) -> RoundState
-    requires node_count <= specs.length
-    requires node_count <= reached.length
-    requires call_count <= calls.length
-    requires idx <= node_count
-    terminates by node_count - idx
+    requires specs.length <= reached.length && index <= specs.length
+    terminates by specs.length - index
 {
-    transition idx == node_count || st.error_code != 0u8 {
-        true -> st,
+    transition index == specs.length || progress.summary.error_code != SETTLE_OK {
+        true -> progress,
         false -> {
-            let vr: VisitResult = visit_machine(idx, node_count, specs, calls, call_count, reached);
-            let v_next: u64 = match st.visits < 18446744073709551615u64 {
-                true -> st.visits + 1u64,
-                false -> st.visits
+            let result: VisitResult = visit_machine(index, specs.length, specs, calls, calls.length, reached);
+            let member: u32 = match index <= 4294967295u64 {
+                true -> index as u32,
+                false -> 4294967295u32
             };
-            match vr.error_code != 0u8 {
-                true ->
-                    RoundState {
-                        changed: st.changed,
-                        error_code: vr.error_code,
-                        refused_node: match idx <= 4294967295u64 {
-                            true -> idx as u32,
-                            false -> 4294967295u32
-                        },
-                        visits: v_next
-                    },
-                false ->
-                    one_round_step(
-                        idx + 1u64,
-                        node_count,
-                        specs,
-                        calls,
-                        call_count,
-                        reached,
-                        RoundState {
-                            changed: st.changed || vr.changed,
-                            error_code: 0u8,
-                            refused_node: 0u32,
-                            visits: v_next
-                        }
-                    )
-            }
+            let summary: SettleSummary = record_visit(progress.summary, member, result.error_code);
+            visit_round(index + 1u64, specs, calls, reached, RoundState { changed: progress.changed || result.changed, summary: summary })
         }
     }
 }
 
-machine rounds_loop(
+machine settle_rounds(
     budget: u64,
-    node_count: u64,
     specs: @[MachineOutcomeSpec],
     calls: @[CallSiteSpec],
-    call_count: u64,
     reached: @mutable [ReachedRow],
-    visits: u64
+    summary: SettleSummary
 ) -> SettleSummary
-    requires node_count <= specs.length
-    requires node_count <= reached.length
-    requires call_count <= calls.length
+    requires specs.length <= reached.length
     terminates by budget
 {
     transition budget == 0u64 {
-        true -> SettleSummary { error_code: 0u8, refused_node: 0u32, visit_count: visits },
+        true -> incomplete_settlement(summary.visit_count),
         false -> {
-            let rs: RoundState = one_round_step(
-                0u64,
-                node_count,
-                specs,
-                calls,
-                call_count,
-                reached,
-                RoundState {
-                    changed: false,
-                    error_code: 0u8,
-                    refused_node: 0u32,
-                    visits: visits
-                }
-            );
-            match rs.error_code != 0u8 {
-                true -> SettleSummary {
-                        error_code: rs.error_code,
-                        refused_node: rs.refused_node,
-                        visit_count: rs.visits
-                    },
-                false ->
-                    match rs.changed {
-                        false -> SettleSummary { error_code: 0u8, refused_node: 0u32, visit_count: rs.visits },
-                        true -> rounds_loop(budget - 1u64, node_count, specs, calls, call_count, reached, rs.visits)
-                    }
+            let round: RoundState = visit_round(0u64, specs, calls, reached, RoundState { changed: false, summary: summary });
+            transition round.changed && round.summary.error_code == SETTLE_OK {
+                false -> round.summary,
+                true -> settle_rounds(budget - 1u64, specs, calls, reached, round.summary)
             }
         }
     }
@@ -1208,17 +802,14 @@ public machine settle_outcomes_by_rounds(
     requires node_count <= out_outcomes.length
     requires call_count <= calls.length
 {
-    let _: u64 = reset_reached_only(node_count, 0u64, reached);
-    let settled: SettleSummary = rounds_loop(256u64, node_count, specs, calls, call_count, reached, 0u64);
-    match settled.error_code != 0u8 {
-        true -> settled,
-        false -> {
-            let pub_res: SettleSummary = publish_outcomes(node_count, specs, reached, out_outcomes);
-            SettleSummary {
-                error_code: pub_res.error_code,
-                refused_node: pub_res.refused_node,
-                visit_count: settled.visit_count
-            }
-        }
-    }
+    mutable empty: [u8; 1];
+    reset_rows(node_count, reached, @mutable empty[0u64..0u64]);
+    let settled: SettleSummary = settle_rounds(
+        sweep_budget(node_count),
+        @specs[0u64..node_count],
+        @calls[0u64..call_count],
+        reached,
+        SettleSummary { error_code: SETTLE_OK, refused_node: 0u32, visit_count: 0u64 }
+    );
+    finish_settlement(node_count, specs, reached, out_outcomes, settled)
 }

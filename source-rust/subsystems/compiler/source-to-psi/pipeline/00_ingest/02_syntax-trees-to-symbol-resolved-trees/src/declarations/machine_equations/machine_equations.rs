@@ -220,16 +220,13 @@ pub(crate) fn validate_declarations(
             .chain(&machine.lifetime_parameters)
             .map(|name| name.as_str(syntax).to_owned())
             .collect::<Vec<_>>();
-        let has_structural = classified
-            .iter()
-            .any(|equation| equation.defines_structure(syntax, &binders));
-        if has_structural {
-            if (machine.spelling.is_some() || !machine.satisfies.is_empty())
-                && classified.iter().any(|equation| {
-                    equation.defines_structure(syntax, &binders)
-                        && equation.requires_argument_recovery()
-                })
-            {
+        let disallow_recovery = machine.spelling.is_some() || !machine.satisfies.is_empty();
+        let mut first_kind_error = None;
+        for equation in &classified {
+            if !equation.defines_structure(syntax, &binders) {
+                continue;
+            }
+            if disallow_recovery && equation.requires_argument_recovery() {
                 return Err(vec![
                     Diagnostic::error("machine structural equations currently require explicit calls; operator and conformance supplies retain undisclosed equations")
                         .with_source_span(machine.name.source_span())
@@ -238,13 +235,14 @@ pub(crate) fn validate_declarations(
                         ),
                 ]);
             }
-            for equation in &classified {
-                if equation.defines_structure(syntax, &binders) {
-                    equation
-                        .validate_kind("machine")
-                        .map_err(|error| vec![error])?;
-                }
+            if first_kind_error.is_none()
+                && let Err(error) = equation.validate_kind("machine")
+            {
+                first_kind_error = Some(error);
             }
+        }
+        if let Some(error) = first_kind_error {
+            return Err(vec![error]);
         }
         for equation in &classified {
             equation
@@ -957,6 +955,9 @@ fn classify_scoped_type_reference(
         }
         TypeReference::Constrained(constrained) => {
             let mut closure = classify_child(trees.child_type_reference(constrained.base_type));
+            if closure == ArgumentClosure::ConstBinder {
+                return closure;
+            }
             for constraint in trees
                 .tables
                 .types
@@ -966,6 +967,9 @@ fn classify_scoped_type_reference(
                 if let TypeConstraint::Domain(domain) = constraint {
                     for reference in trees.child_type_references(domain.arguments) {
                         closure = closure.join(classify_child(reference));
+                        if closure == ArgumentClosure::ConstBinder {
+                            return closure;
+                        }
                     }
                 }
             }
@@ -973,8 +977,14 @@ fn classify_scoped_type_reference(
         }
         TypeReference::Generic(generic) => {
             let mut closure = classify_symbol(generic.base_symbol);
+            if closure == ArgumentClosure::ConstBinder {
+                return closure;
+            }
             for reference in trees.child_type_references(generic.arguments) {
                 closure = closure.join(classify_child(reference));
+                if closure == ArgumentClosure::ConstBinder {
+                    return closure;
+                }
             }
             closure
         }
@@ -1081,19 +1091,24 @@ fn inferred_const_argument(
         Diagnostic::error("inferred structural constant lost its authored operand custody")
             .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
     };
-    let normalization = syntax_type_references(syntax)
-        .const_argument_normalization(reference)
-        .ok_or_else(reject)?
-        .clone();
-    if normalization.authored_expression.is_valid() {
-        let type_reference = if normalization.materialized_expression.is_valid() {
+    let (authored_expression, materialized_expression, selections, origin_reference) = {
+        let normalization = syntax_type_references(syntax)
+            .const_argument_normalization(reference)
+            .ok_or_else(reject)?;
+        (
+            normalization.authored_expression,
+            normalization.materialized_expression,
+            normalization.selections,
+            normalization.reference,
+        )
+    };
+    if authored_expression.is_valid() {
+        let type_reference = if materialized_expression.is_valid() {
             reference
         } else {
             syntax
                 .type_references
-                .insert(TypeReferenceNode::ConstExpression(
-                    normalization.authored_expression,
-                ))
+                .insert(TypeReferenceNode::ConstExpression(authored_expression))
         };
         return Ok(StaticMachineArgument {
             type_reference,
@@ -1104,9 +1119,9 @@ fn inferred_const_argument(
         });
     }
     let mut origins = syntax_type_references(syntax)
-        .const_argument_origins(normalization.selections)
+        .const_argument_origins(selections)
         .iter()
-        .filter(|origin| origin.reference == normalization.reference);
+        .filter(|origin| origin.reference == origin_reference);
     let origin = origins.next().ok_or_else(reject)?;
     if origins.next().is_some() {
         return Err(reject());
@@ -1338,11 +1353,27 @@ fn application_argument_reference(
                 return Err(reject("requires lifetime-free constructor arguments"));
             }
             let integer = selection.integer_family(syntax, &name);
-            let parameters = if integer.is_some() {
-                let width = super::integer_widths::width_type(syntax);
-                vec![TypeParameterKind::Const {
-                    type_reference: width,
-                }]
+            let arguments = if let Some(sign) = integer {
+                let [argument] = application.arguments.as_ref() else {
+                    return Err(reject("requires a complete constructor argument tuple"));
+                };
+                let width_parameter = TypeParameterKind::Const {
+                    type_reference: super::integer_widths::width_type(syntax),
+                };
+                let width =
+                    application_argument_reference(syntax, argument, &width_parameter, selection)?;
+                if super::integer_widths::normalized_carrier(syntax, sign, width).is_none() {
+                    return Err(Diagnostic::error(
+                        "integer width requires a positive u64 constant",
+                    )
+                    .with_source_span(name.source_span())
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidIntegerWidthApplication,
+                    ));
+                }
+                syntax
+                    .type_references
+                    .insert_type_reference_handles([width])
             } else {
                 let definition = selection.data(syntax, &name).map_err(|reason| {
                     Diagnostic::error(reason).with_refusal_kind(
@@ -1352,37 +1383,24 @@ fn application_argument_reference(
                 if !definition.lifetime_parameters.is_empty() {
                     return Err(reject("requires lifetime-free constructor arguments"));
                 }
-                syntax_items(syntax)
+                if definition.type_parameters.count() as usize != application.arguments.len() {
+                    return Err(reject("requires a complete constructor argument tuple"));
+                }
+                let parameters = syntax_items(syntax)
                     .type_parameters(definition.type_parameters)
                     .iter()
                     .map(|parameter| parameter.kind.clone())
-                    .collect()
+                    .collect::<Vec<_>>();
+                let mut lowered = Vec::with_capacity(parameters.len());
+                for (argument, parameter) in application.arguments.iter().zip(parameters) {
+                    lowered.push(application_argument_reference(
+                        syntax, argument, &parameter, selection,
+                    )?);
+                }
+                syntax
+                    .type_references
+                    .insert_type_reference_handles(lowered)
             };
-            if parameters.len() != application.arguments.len() {
-                return Err(reject("requires a complete constructor argument tuple"));
-            }
-            let arguments = application
-                .arguments
-                .iter()
-                .zip(parameters)
-                .map(|(argument, parameter)| {
-                    application_argument_reference(syntax, argument, &parameter, selection)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if let (Some(sign), [width]) = (integer, arguments.as_slice())
-                && super::integer_widths::normalized_carrier(syntax, sign, *width).is_none()
-            {
-                return Err(
-                    Diagnostic::error("integer width requires a positive u64 constant")
-                        .with_source_span(name.source_span())
-                        .with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::InvalidIntegerWidthApplication,
-                        ),
-                );
-            }
-            let arguments = syntax
-                .type_references
-                .insert_type_reference_handles(arguments);
             Ok(syntax.type_references.insert(TypeReferenceNode::Generic {
                 base_name: name,
                 lifetime_arguments: Default::default(),

@@ -79,17 +79,18 @@ public machine sorted_map_bsearch_loop(
 
 machine probe_sorted_map_at(
     rows: @[SortedMapEntry],
-    len: u64,
+    last_idx: u64,
     probe_index: u64,
     key: u64
 ) -> LookupResult
-    requires len <= rows.length
-    requires probe_index < len
+    requires last_idx < rows.length
+    requires 1u64 <= last_idx
+    requires probe_index < last_idx
 {
     let entry: SortedMapEntry = rows[probe_index];
     match entry.key == key {
         true -> LookupResult { found: true, index: probe_index, value: entry.value },
-        false -> sorted_map_bsearch_loop(rows, 0u64, len, key)
+        false -> sorted_map_bsearch_loop(rows, 1u64, last_idx, key)
     }
 }
 
@@ -117,13 +118,17 @@ public machine sorted_map_get(
                                 false ->
                                     match key == last.key {
                                         true -> LookupResult { found: true, index: last_idx, value: last.value },
-                                        false -> {
-                                            let offset: u64 = key - first.key;
-                                            match offset < len {
-                                                true -> probe_sorted_map_at(rows, len, offset, key),
-                                                false -> sorted_map_bsearch_loop(rows, 0u64, len, key)
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> LookupResult { found: false, index: 1u64, value: 0u64 },
+                                                false -> {
+                                                    let offset: u64 = key - first.key;
+                                                    match offset < last_idx {
+                                                        true -> probe_sorted_map_at(rows, last_idx, offset, key),
+                                                        false -> sorted_map_bsearch_loop(rows, 1u64, last_idx, key)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }
@@ -314,16 +319,17 @@ public machine sorted_set_bsearch_loop(
 
 machine probe_sorted_set_at(
     rows: @[u64],
-    len: u64,
+    last_idx: u64,
     probe_index: u64,
     key: u64
 ) -> LookupResult
-    requires len <= rows.length
-    requires probe_index < len
+    requires last_idx < rows.length
+    requires 1u64 <= last_idx
+    requires probe_index < last_idx
 {
     match rows[probe_index] == key {
         true -> LookupResult { found: true, index: probe_index, value: key },
-        false -> sorted_set_bsearch_loop(rows, 0u64, len, key)
+        false -> sorted_set_bsearch_loop(rows, 1u64, last_idx, key)
     }
 }
 
@@ -351,13 +357,17 @@ public machine sorted_set_get(
                                 false ->
                                     match key == last {
                                         true -> LookupResult { found: true, index: last_idx, value: last },
-                                        false -> {
-                                            let offset: u64 = key - first;
-                                            match offset < len {
-                                                true -> probe_sorted_set_at(rows, len, offset, key),
-                                                false -> sorted_set_bsearch_loop(rows, 0u64, len, key)
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> LookupResult { found: false, index: 1u64, value: 0u64 },
+                                                false -> {
+                                                    let offset: u64 = key - first;
+                                                    match offset < last_idx {
+                                                        true -> probe_sorted_set_at(rows, last_idx, offset, key),
+                                                        false -> sorted_set_bsearch_loop(rows, 1u64, last_idx, key)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }

@@ -705,6 +705,160 @@ fn reference_type(
     }
 }
 
+#[test]
+fn owned_slot_lookup_matches_the_full_inventory() {
+    use crate::descriptor_lifetimes::StructuralTypeIndex;
+    use terminal_psi::ArrayExtent;
+
+    let scalar = scalar_type(1);
+    let reference = reference_type(2, scalar.id, StructuralAccess::SharedBorrow);
+    let array = |id, length| StructuralTypeDeclaration {
+        shape: StructuralTypeShape::FixedArray {
+            element: reference.id,
+            length,
+        },
+        ..scalar_type(id)
+    };
+    let fixed = array(3, ArrayExtent::Literal(17));
+    let symbolic = array(
+        4,
+        ArrayExtent::Parameter {
+            owner: MachineId::new(1).unwrap(),
+            value: ValueId::new(1).unwrap(),
+        },
+    );
+    let opaque = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::TypeParameter,
+        ..scalar_type(5)
+    };
+    // The inventory preserves declaration order. Its sorted index must
+    // still find fields on either side of the middle entry.
+    let field_id = |id| semantic_vocabulary::StructuralFieldId::new(id).unwrap();
+    let record = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::Record {
+            fields: [3, 1, 2]
+                .into_iter()
+                .map(|id| terminal_psi::StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: field_id(id),
+                    identity: terminal_psi::TerminalIdentityIndex(id as u32),
+                    relevance: language_core::BindingRelevance::Relevant,
+                    field_type: terminal_psi::StructuralFieldType::Structural(reference.id),
+                    storage: None,
+                })
+                .collect(),
+            storage: terminal_psi::StructuralRecordStorage::Packed,
+        },
+        ..scalar_type(6)
+    };
+    let types = [scalar, reference, fixed, symbolic, opaque, record];
+    let index = StructuralTypeIndex::new(&types);
+    let root = PlaceId::new(1).unwrap();
+    let kind = DescriptorSlotKind::References;
+    for declaration in &types {
+        let slots = kind.owned_slots_indexed(&index, root, declaration.id);
+        let check = |path: &[DescriptorPathSegment]| {
+            let expected = slots.as_ref().map(|slots| {
+                slots
+                    .iter()
+                    .any(|slot| slot.root == root && slot.path == path)
+            });
+            assert_eq!(
+                kind.contains_owned_slot_indexed(&index, declaration.id, path),
+                expected
+            );
+        };
+        check(&[]);
+        for id in 1..=4 {
+            check(&[DescriptorPathSegment::Field(field_id(id))]);
+        }
+        for position in [0, 8, 16, 17] {
+            let element = DescriptorPathSegment::FixedIndex(position);
+            check(&[element]);
+            check(&[element, DescriptorPathSegment::Referent]);
+        }
+    }
+}
+
+#[test]
+fn retained_debts_follow_symbolic_elements_without_reentering_the_same_carrier() {
+    use crate::descriptor_lifetimes::StructuralTypeIndex;
+    use terminal_psi::{ArrayExtent, StructuralMultiplicity, StructuralParameterDeclaration};
+
+    let array = |id, element| StructuralTypeDeclaration {
+        shape: StructuralTypeShape::FixedArray {
+            element: StructuralTypeId::new(element).unwrap(),
+            length: ArrayExtent::Parameter {
+                owner: MachineId::new(1).unwrap(),
+                value: ValueId::new(1).unwrap(),
+            },
+        },
+        ..scalar_type(id)
+    };
+    let scalar = scalar_type(1);
+    let reference = reference_type(2, scalar.id, StructuralAccess::SharedBorrow);
+    let types = [
+        scalar,
+        reference,
+        array(3, 2),
+        array(4, 3),
+        array(5, 5),
+        array(6, 5),
+    ];
+    let index = StructuralTypeIndex::new(&types);
+    let parameter = |position: u32, carrier, access| StructuralParameterDeclaration {
+        place: PlaceId::new(u64::from(position) + 1).unwrap(),
+        position,
+        structural_type: StructuralTypeId::new(carrier).unwrap(),
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    let collect = |formals: &[StructuralParameterDeclaration]| {
+        let debts = retained_input_debts_indexed(&index, formals);
+        assert!(debts == retained_parameter_debts(&types, formals.iter().enumerate()));
+        debts
+    };
+    let shared = StructuralAccess::SharedBorrow;
+    let debts = collect(&[
+        parameter(0, 2, StructuralAccess::Owned),
+        parameter(1, 4, shared),
+        parameter(2, 4, StructuralAccess::WriteOnlyBorrow),
+    ])
+    .unwrap();
+    assert_eq!(debts.len(), 4);
+    assert!(
+        matches!(&debts[0].origin, DescriptorStoredOrigin::IncomingSlot { position: 0, path } if path.is_empty())
+    );
+    assert!(matches!(
+        debts[1].origin,
+        DescriptorStoredOrigin::Parameter { position: 1, .. }
+    ));
+    let DescriptorStoredOrigin::IncomingContents {
+        position: 1, steps, ..
+    } = &debts[2].origin
+    else {
+        panic!("the shared array must retain its nested reference");
+    };
+    assert_eq!(
+        steps,
+        &[
+            DescriptorContentsStep::any_element(types[2].id),
+            DescriptorContentsStep::any_element(types[1].id),
+        ]
+    );
+    assert!(matches!(
+        debts[3].origin,
+        DescriptorStoredOrigin::Parameter { position: 2, .. }
+    ));
+    assert!(collect(&[parameter(0, 4, StructuralAccess::MutableBorrow)]).is_none());
+    assert!(collect(&[parameter(0, 5, shared)]).is_none());
+    assert!(collect(&[parameter(0, 6, shared)]).is_none());
+}
+
 fn bare_machine(
     id: MachineId,
     places: Vec<DescriptorPlace>,
@@ -745,19 +899,16 @@ fn bare_machine(
     }
 }
 
-#[test]
-fn replay_joins_diamond_inputs_once_and_keeps_loop_effects() {
+fn flow_step(
+    targets: impl IntoIterator<Item = DescriptorPosition>,
+) -> crate::descriptor_lifetimes::DescriptorFlowStep {
     use crate::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
-
-    let identity = MachineId::new(1).unwrap();
-    let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
-    let block = machine.entry.0;
-    let step = |targets: &[u32]| DescriptorFlowStep {
+    DescriptorFlowStep {
         successors: targets
-            .iter()
-            .map(|&index| DescriptorFlowEdge {
+            .into_iter()
+            .map(|target| DescriptorFlowEdge {
                 borrowed_header_ends: Box::default(),
-                target: (block, index),
+                target,
                 edge: None,
                 effects: Vec::new(),
                 definitions: Vec::new(),
@@ -766,7 +917,39 @@ fn replay_joins_diamond_inputs_once_and_keeps_loop_effects() {
             })
             .collect(),
         ..Default::default()
+    }
+}
+
+#[test]
+fn replay_graph_visits_sparse_cycles_in_postorder_and_rejects_incomplete_flow() {
+    let identity = MachineId::new(1).unwrap();
+    let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
+    let block = machine.entry.0;
+    let entry = (block, 90);
+    let branch = (block, 10);
+    let exit = (block, 130);
+    machine.entry = entry;
+    machine.normal_exits = vec![exit];
+    machine.flow.insert(entry, flow_step([branch, exit]));
+    machine.flow.insert(branch, flow_step([entry, exit]));
+    let validate = |machine: &DescriptorMachine| {
+        Replay::new(&[], std::slice::from_ref(machine)).validate_graph_cached(machine)
     };
+    assert!(validate(&machine).is_none(), "the exit is missing");
+    machine.flow.insert(exit, flow_step([]));
+    assert_eq!(validate(&machine).unwrap().as_ref(), &[exit, branch, entry]);
+    machine.flow.insert((block, 3), flow_step([]));
+    assert!(validate(&machine).is_none(), "one row is unreachable");
+    machine.flow.remove(&entry);
+    assert!(validate(&machine).is_none(), "the entry is missing");
+}
+
+#[test]
+fn replay_joins_diamond_inputs_once_and_keeps_loop_effects() {
+    let identity = MachineId::new(1).unwrap();
+    let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
+    let block = machine.entry.0;
+    let step = |targets: &[u32]| flow_step(targets.iter().map(|&index| (block, index)));
     // One arm invalidates contents, the other preserves them. Both feed a
     // long straight-line suffix, which should see the joined state once.
     const EXIT: u32 = 80;
@@ -803,29 +986,13 @@ fn replay_joins_diamond_inputs_once_and_keeps_loop_effects() {
 
 #[test]
 fn an_unresolved_write_only_invalidates_returns_it_can_reach() {
-    use crate::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
-
     let identity = MachineId::new(1).unwrap();
     let mut machine = bare_machine(identity, Vec::new(), BTreeMap::new(), BTreeSet::new());
     let entry = machine.entry;
     let write = (entry.0, 1);
     let normal = (entry.0, 2);
     let exits_process = (entry.0, 3);
-    let step = |targets: &[DescriptorPosition]| DescriptorFlowStep {
-        successors: targets
-            .iter()
-            .map(|&target| DescriptorFlowEdge {
-                borrowed_header_ends: Box::default(),
-                target,
-                edge: None,
-                effects: Vec::new(),
-                definitions: Vec::new(),
-                parameters: Vec::new(),
-                bindings: Vec::new(),
-            })
-            .collect(),
-        ..Default::default()
-    };
+    let step = |targets: &[DescriptorPosition]| flow_step(targets.iter().copied());
     machine.normal_exits.push(normal);
     machine.flow = FlatIdMap::from([
         (entry, step(&[normal, write])),
@@ -3817,6 +3984,52 @@ fn complete_storage_family_refuses_missing_capture_unknown_and_stale_inputs() {
         ),
         Err("captured storage position has no reachable snapshot")
     );
+}
+
+#[test]
+fn replay_lookup_requires_a_unique_identity_in_any_row_order() {
+    let machine = |number| {
+        bare_machine(
+            MachineId::new(number).unwrap(),
+            Vec::new(),
+            BTreeMap::new(),
+            BTreeSet::new(),
+        )
+    };
+    for identities in [
+        [1, 2, 2, 4, 5, 7, 7, 20, 20, 99],
+        [20, 1, 5, 4, 99, 7, 20, 2, 7, 2],
+    ] {
+        let rows = identities.map(machine);
+        let replay = Replay::new(&[], &rows);
+        for number in [1, 2, 3, 4, 5, 6, 7, 20, 99, 100] {
+            let identity = MachineId::new(number).unwrap();
+            let mut matches = rows.iter().filter(|row| row.id == identity);
+            let expected = matches.next().filter(|_| matches.next().is_none());
+            assert_eq!(
+                replay.machine(identity).map(|row| row.id),
+                expected.map(|row| row.id)
+            );
+        }
+    }
+}
+
+#[test]
+fn replay_machine_table_preserves_sparse_and_contiguous_entries() {
+    let mut table = MachineTable::new();
+    for number in [1, 3, 4, 5, 6, 7, 8, 9, 2, 99] {
+        let identity = MachineId::new(number).unwrap();
+        assert_eq!(table.insert(identity, number * 10), None);
+    }
+    let ninth = MachineId::new(9).unwrap();
+    assert_eq!(table.insert(ninth, 91), Some(90));
+    *table.get_mut(&ninth).unwrap() += 1;
+    for number in [1, 2, 3, 4, 5, 6, 7, 8, 9, 99] {
+        let identity = MachineId::new(number).unwrap();
+        let expected = if number == 9 { 92 } else { number * 10 };
+        assert_eq!(table.get(&identity), Some(&expected));
+    }
+    assert!(!table.contains_key(&MachineId::new(10).unwrap()));
 }
 
 #[test]

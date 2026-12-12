@@ -86,7 +86,8 @@ pub mod fs {
     }
 
     pub(super) fn validate_relative_path(path: &Path) -> io::Result<ValidatedPath<'_>> {
-        let mut components = Vec::new();
+        let mut parents = Vec::new();
+        let mut leaf: Option<&std::ffi::OsStr> = None;
         for comp in path.components() {
             match comp {
                 Component::CurDir => {}
@@ -97,7 +98,9 @@ pub mod fs {
                             "empty path component",
                         ));
                     }
-                    components.push(part);
+                    if let Some(previous_leaf) = leaf.replace(part) {
+                        parents.push(previous_leaf);
+                    }
                 }
                 Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                     return Err(io::Error::new(
@@ -107,7 +110,7 @@ pub mod fs {
                 }
             }
         }
-        match components.pop() {
+        match leaf {
             None => {
                 if path.as_os_str().is_empty() {
                     Err(io::Error::new(io::ErrorKind::NotFound, "empty path"))
@@ -115,10 +118,7 @@ pub mod fs {
                     Ok(ValidatedPath::Dot)
                 }
             }
-            Some(leaf) => Ok(ValidatedPath::Relative {
-                parents: components,
-                leaf,
-            }),
+            Some(leaf) => Ok(ValidatedPath::Relative { parents, leaf }),
         }
     }
 
@@ -625,6 +625,10 @@ pub mod fs {
             self.0.try_clone().map(Self)
         }
 
+        pub fn sync_all(&self) -> io::Result<()> {
+            self.0.sync_all()
+        }
+
         pub fn open_dir(&self, path: impl AsRef<Path>) -> io::Result<Self> {
             self.0
                 .open_dir(path.as_ref(), FollowSymlinks::Yes)
@@ -764,24 +768,23 @@ pub mod fs {
                 }
             }
 
-            let mut resolved: Vec<OsString> = Vec::new();
+            let mut candidate = PathBuf::new();
+            let mut resolved_depth = 0usize;
             let mut symlinks_followed = 0usize;
             while let Some(part) = queue.pop_front() {
                 if part == "." {
                     continue;
                 }
                 if part == ".." {
-                    if resolved.pop().is_none() {
+                    if resolved_depth == 0 {
                         return Err(io::Error::new(
                             io::ErrorKind::PermissionDenied,
                             "path escapes capability directory",
                         ));
                     }
+                    candidate.pop();
+                    resolved_depth -= 1;
                     continue;
-                }
-                let mut candidate = PathBuf::new();
-                for seg in &resolved {
-                    candidate.push(seg);
                 }
                 candidate.push(&part);
 
@@ -795,6 +798,7 @@ pub mod fs {
                         ));
                     }
                     let target = self.read_link_contents(&candidate)?;
+                    candidate.pop();
                     let mut target_parts = Vec::new();
                     for comp in target.components() {
                         match comp {
@@ -813,18 +817,14 @@ pub mod fs {
                         queue.push_front(seg);
                     }
                 } else {
-                    resolved.push(part);
+                    resolved_depth += 1;
                 }
             }
 
-            let mut out = PathBuf::new();
-            for seg in resolved {
-                out.push(seg);
-            }
-            if out.as_os_str().is_empty() {
+            if resolved_depth == 0 {
                 Ok(PathBuf::from("."))
             } else {
-                Ok(out)
+                Ok(candidate)
             }
         }
 
@@ -948,6 +948,40 @@ pub mod fs {
             let nested = dir.open_dir_nofollow("nested").unwrap();
             nested.remove_open_dir_all().unwrap();
             assert!(dir.symlink_metadata("nested").is_err());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn canonicalize_resolves_nested_symlinks_and_rejects_escapes_and_loops() {
+            let test_directory =
+                TemporaryDirectory::create("capability-canonicalize", false).unwrap();
+            let dir =
+                Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
+                    .unwrap();
+            dir.create_dir_all("alpha/beta").unwrap();
+            let mut create = OpenOptions::new();
+            create.write(true).create_new(true);
+            drop(dir.open_with("alpha/beta/target.txt", &create).unwrap());
+            dir.symlink_file("beta/target.txt", "alpha/link.txt")
+                .unwrap();
+            dir.symlink_file("../link.txt", "alpha/beta/back_link.txt")
+                .unwrap();
+            dir.symlink_file("../../outside.txt", "alpha/escape.txt")
+                .unwrap();
+            dir.symlink_file("loop_b", "loop_a").unwrap();
+            dir.symlink_file("loop_a", "loop_b").unwrap();
+
+            assert_eq!(dir.canonicalize(".").unwrap(), PathBuf::from("."));
+            assert_eq!(
+                dir.canonicalize("alpha/beta/..").unwrap(),
+                PathBuf::from("alpha")
+            );
+            assert_eq!(
+                dir.canonicalize("alpha/beta/back_link.txt").unwrap(),
+                PathBuf::from("alpha/beta/target.txt")
+            );
+            assert!(dir.canonicalize("alpha/escape.txt").is_err());
+            assert!(dir.canonicalize("loop_a").is_err());
         }
     }
 }

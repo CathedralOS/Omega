@@ -186,3 +186,50 @@ public machine check_package_opening_binding(
             }
     }
 }
+
+public const ASSIGN_CUSTODY_BORROWED_MUT_TREES: u8 = 0u8;
+public const ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS: u8 = 1u8;
+public const ASSIGN_CUSTODY_IMMUTABLE_PROGRAM: u8 = 2u8;
+
+public const ASSIGN_PHASE_TOP_LEVEL: u8 = 0u8;
+public const ASSIGN_PHASE_PACKAGE_OPENINGS: u8 = 1u8;
+public const ASSIGN_PHASE_CALLABLE_SCOPES: u8 = 2u8;
+public const ASSIGN_PHASE_GENERIC_ORIGINS_AND_TYPES: u8 = 3u8;
+public const ASSIGN_PHASE_DECLARATION_SCOPES: u8 = 4u8;
+public const ASSIGN_PHASE_CALLABLE_OPENINGS: u8 = 5u8;
+public const ASSIGN_PHASE_CLAUSES_AND_SIGNATURES: u8 = 6u8;
+
+public data AssignmentPhaseSchedule [copy] {
+    needs_package_openings: bool;
+    borrowed_batches: u8;
+    symbol_table_clones: u8;
+}
+
+/*
+    Mirrors `assign_program_symbols`: partitions declaration symbol assignment
+    into three zero-clone `with_borrowed_symbols` batches interleaved with
+    in-place symbol-mutating and immutable index-building phases.
+*/
+public machine plan_program_symbol_assignment(
+    package_opening_count: u64,
+    watermark_package_openings: u64
+) -> AssignmentPhaseSchedule {
+    AssignmentPhaseSchedule {
+        needs_package_openings: package_opening_count > watermark_package_openings,
+        borrowed_batches: 3u8,
+        symbol_table_clones: 0u8
+    }
+}
+
+public machine classify_assignment_phase_custody(
+    phase: u8
+) -> u8 {
+    match phase == ASSIGN_PHASE_TOP_LEVEL || phase == ASSIGN_PHASE_GENERIC_ORIGINS_AND_TYPES || phase == ASSIGN_PHASE_CLAUSES_AND_SIGNATURES {
+        true -> ASSIGN_CUSTODY_BORROWED_MUT_TREES,
+        false ->
+            match phase == ASSIGN_PHASE_PACKAGE_OPENINGS || phase == ASSIGN_PHASE_CALLABLE_SCOPES {
+                true -> ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS,
+                false -> ASSIGN_CUSTODY_IMMUTABLE_PROGRAM
+            }
+    }
+}

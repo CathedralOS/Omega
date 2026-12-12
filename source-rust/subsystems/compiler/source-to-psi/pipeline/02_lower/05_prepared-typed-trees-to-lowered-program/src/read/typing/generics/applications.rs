@@ -96,15 +96,28 @@ impl<'source> RetainedBindings<'source> {
         binding: &'source crate::source_state::static_applications::StaticMachineBinding,
     ) -> Option<&'source crate::source_state::static_applications::StaticMachineBinding> {
         let key = Self::key(symbol);
-        match self
-            .entries
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-        {
-            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, binding)),
-            Err(index) => {
-                self.entries.insert(index, (key, binding));
+        match self.entries.last_mut() {
+            None => {
+                self.entries.push((key, binding));
                 None
             }
+            Some((last_key, _)) if key > *last_key => {
+                self.entries.push((key, binding));
+                None
+            }
+            Some((last_key, last_binding)) if key == *last_key => {
+                Some(std::mem::replace(last_binding, binding))
+            }
+            Some(_) => match self
+                .entries
+                .binary_search_by_key(&key, |(existing, _)| *existing)
+            {
+                Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, binding)),
+                Err(index) => {
+                    self.entries.insert(index, (key, binding));
+                    None
+                }
+            },
         }
     }
 }

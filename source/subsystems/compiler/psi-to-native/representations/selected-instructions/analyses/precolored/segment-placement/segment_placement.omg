@@ -254,8 +254,7 @@ machine propagate_forced_loop(
     forced_domains: @mutable [u32],
     forced_views: @mutable [u16],
     cursor: u64,
-    forced_len: u64,
-    budget: u64
+    forced_len: u64
 ) -> bool
     requires conflict_count <= conflicts.length
         && domain_count <= retained_masks.length
@@ -263,9 +262,9 @@ machine propagate_forced_loop(
         && forced_len <= forced_domains.length
         && forced_len <= forced_views.length
         && cursor <= forced_len
-    terminates by budget
+    terminates by forced_domains.length - cursor
 {
-    transition (cursor >= forced_len || budget == 0u64) {
+    transition (cursor >= forced_len) {
         true -> false,
         false -> {
             let member: u32 = forced_domains[cursor];
@@ -297,8 +296,7 @@ machine propagate_forced_loop(
                                 forced_domains,
                                 forced_views,
                                 cursor + 1u64,
-                                next_len,
-                                budget - 1u64
+                                next_len
                             ),
                         false -> false
                     }
@@ -324,7 +322,10 @@ public machine propagate_forced(
         && initial_forced_len <= forced_domains.length
         && initial_forced_len <= forced_views.length
 {
-    propagate_forced_loop(conflicts, conflict_count, domain_count, retained_masks, queued, forced_domains, forced_views, 0u64, initial_forced_len, 256u64)
+    match initial_forced_len == 0u64 || conflict_count == 0u64 {
+        true -> false,
+        false -> propagate_forced_loop(conflicts, conflict_count, domain_count, retained_masks, queued, forced_domains, forced_views, 0u64, initial_forced_len)
+    }
 }
 
 // Hall / clique bound check: if any mutual-conflict clique whose viable sets are subsets of `pool`

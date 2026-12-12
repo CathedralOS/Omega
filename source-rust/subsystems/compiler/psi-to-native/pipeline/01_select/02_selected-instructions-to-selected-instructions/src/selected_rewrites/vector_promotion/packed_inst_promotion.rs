@@ -129,6 +129,31 @@ impl<'a> BlockCtx<'a> {
         }
     }
 
+    fn match_bsl_fusion(
+        &self,
+        first_vreg: VirtualRegisterId,
+        second_vreg: VirtualRegisterId,
+    ) -> Option<(
+        RegisterConstraintKey,
+        VirtualRegisterId,
+        VirtualRegisterId,
+        VirtualRegisterId,
+    )> {
+        let bsl_key = self.packed_keys.bit_select_i16x8_reg?;
+        let match_pair = |and_v: VirtualRegisterId, andn_v: VirtualRegisterId| {
+            let &(a, b) = self.bit_and_origin.get(&and_v)?;
+            let &(mask, if_false) = self.bit_andnot_origin.get(&andn_v)?;
+            if a == mask {
+                Some((bsl_key, mask, b, if_false))
+            } else if b == mask {
+                Some((bsl_key, mask, a, if_false))
+            } else {
+                None
+            }
+        };
+        match_pair(first_vreg, second_vreg).or_else(|| match_pair(second_vreg, first_vreg))
+    }
+
     pub(super) fn promote_packed_inst(
         &mut self,
         out: &mut Vec<SelectedInstruction>,
@@ -241,8 +266,9 @@ impl<'a> BlockCtx<'a> {
                 else {
                     return Err(StructuralRewriteError::custody());
                 };
-                let mut remapped_reads = Vec::new();
-                let mut vec_inputs = Vec::with_capacity(count);
+                let mut remapped_reads = [SelectedInstructionId(0); 4];
+                let mut remapped_read_count = 0usize;
+                let mut ops = [VirtualRegisterId(0); 5];
                 for i in 0..count {
                     let (read_id, v) = self.resolve_packed_local_slice(
                         out,
@@ -253,9 +279,10 @@ impl<'a> BlockCtx<'a> {
                         None,
                     )?;
                     if let Some(id) = read_id {
-                        remapped_reads.push(id);
+                        remapped_reads[remapped_read_count] = id;
+                        remapped_read_count += 1;
                     }
-                    vec_inputs.push(v);
+                    ops[1 + i] = v;
                 }
                 let (dst_addr, is_ext_write) =
                     match self.resolve_ptr(inst.operands[1].virtual_register) {
@@ -273,20 +300,19 @@ impl<'a> BlockCtx<'a> {
                         }
                         None => return Err(StructuralRewriteError::custody()),
                     };
-                let mut ops = Vec::with_capacity(1 + count);
-                ops.push(dst_addr);
-                ops.extend_from_slice(&vec_inputs);
-                let s_inst = self.make_inst(reg_kind, reg_key, &ops, inst.provenance.clone())?;
+                ops[0] = dst_addr;
+                let s_inst =
+                    self.make_inst(reg_kind, reg_key, &ops[..=count], inst.provenance.clone())?;
                 let s_id = s_inst.id;
                 out.push(s_inst);
                 if is_ext_write {
                     self.invalidate_ext_loads();
                 }
-                if remapped_reads.is_empty() && !is_ext_write {
+                if remapped_read_count == 0 && !is_ext_write {
                     self.mem_delete.insert(inst.id);
                 } else {
                     let entry = self.mem_remap.entry(inst.id).or_default();
-                    for r in remapped_reads {
+                    for &r in &remapped_reads[..remapped_read_count] {
                         entry.push((true, r));
                     }
                     if is_ext_write {
@@ -384,8 +410,9 @@ impl<'a> BlockCtx<'a> {
             _ => {}
         }
 
-        let mut remapped_reads: Vec<SelectedInstructionId> = Vec::new();
-        let mut inputs = Vec::with_capacity(spec.in_count);
+        let mut remapped_reads = [SelectedInstructionId(0); 4];
+        let mut remapped_read_count = 0usize;
+        let mut inputs = [VirtualRegisterId(0); 3];
 
         // For single-instruction LoadI16x4ZeroExtend, pass provenance directly to input resolve if
         // we can produce the zero-extended vector in one instruction.
@@ -393,13 +420,13 @@ impl<'a> BlockCtx<'a> {
             inst.kind,
             SelectedInstructionKind::PackedLoadI16x4ZeroExtend
         );
+        let need_zext = is_zero_ext_load
+            || matches!(
+                inst.kind,
+                SelectedInstructionKind::PackedWidenU8x4ToI16x8
+                    | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
+            );
         for i in 0..spec.in_count {
-            let need_zext = is_zero_ext_load
-                || matches!(
-                    inst.kind,
-                    SelectedInstructionKind::PackedWidenU8x4ToI16x8
-                        | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
-                );
             let prov_for_only = if is_zero_ext_load {
                 Some(inst.provenance.clone())
             } else {
@@ -413,9 +440,10 @@ impl<'a> BlockCtx<'a> {
                 prov_for_only,
             )?;
             if let Some(id) = read_id {
-                remapped_reads.push(id);
+                remapped_reads[remapped_read_count] = id;
+                remapped_read_count += 1;
             }
-            inputs.push(v);
+            inputs[i] = v;
         }
 
         #[allow(clippy::wildcard_enum_match_arm)]
@@ -423,20 +451,7 @@ impl<'a> BlockCtx<'a> {
         let (main_id_opt, v_out) = match &inst.kind {
             SelectedInstructionKind::PackedAddI16x8 => {
                 // Fuse `(m & x) + ((!m) & y)` -> `PackedBitSelectI16x8Reg(m, x, y)` (bsl/bit/bif).
-                let fused_bsl = self.packed_keys.bit_select_i16x8_reg.and_then(|bsl_key| {
-                    let match_pair = |and_v: VirtualRegisterId, andn_v: VirtualRegisterId| {
-                        let &(a, b) = self.bit_and_origin.get(&and_v)?;
-                        let &(mask, if_false) = self.bit_andnot_origin.get(&andn_v)?;
-                        if a == mask {
-                            Some((bsl_key, mask, b, if_false))
-                        } else if b == mask {
-                            Some((bsl_key, mask, a, if_false))
-                        } else {
-                            None
-                        }
-                    };
-                    match_pair(inputs[0], inputs[1]).or_else(|| match_pair(inputs[1], inputs[0]))
-                });
+                let fused_bsl = self.match_bsl_fusion(inputs[0], inputs[1]);
                 let (id, v) = if let Some((bsl_key, mask, if_true, if_false)) = fused_bsl {
                     self.emit_def_inst(
                         out,
@@ -1352,22 +1367,7 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedBitOrU32x4
                             | SelectedInstructionKind::PackedBitOrU8x16
                     ) {
-                        self.packed_keys.bit_select_i16x8_reg.and_then(|bsl_key| {
-                            let match_pair =
-                                |and_v: VirtualRegisterId, andn_v: VirtualRegisterId| {
-                                    let &(a, b) = self.bit_and_origin.get(&and_v)?;
-                                    let &(mask, if_false) = self.bit_andnot_origin.get(&andn_v)?;
-                                    if a == mask {
-                                        Some((bsl_key, mask, b, if_false))
-                                    } else if b == mask {
-                                        Some((bsl_key, mask, a, if_false))
-                                    } else {
-                                        None
-                                    }
-                                };
-                            match_pair(inputs[0], inputs[1])
-                                .or_else(|| match_pair(inputs[1], inputs[0]))
-                        })
+                        self.match_bsl_fusion(inputs[0], inputs[1])
                     } else {
                         None
                     };
@@ -1557,12 +1557,11 @@ impl<'a> BlockCtx<'a> {
             }
             SelectedInstructionKind::PackedLoadI16x4ZeroExtend => {
                 // resolve_packed_input already got prov_for_only and returned zero-extended v.
-                if remapped_reads.is_empty() && !is_pure_provenance(&inst.provenance) {
+                if remapped_read_count == 0 && !is_pure_provenance(&inst.provenance) {
                     // Rare case: input resolved via reused register/materialized const while provenance
                     // had non-empty work/obligations/edges; force an explicit instruction to carry it.
-                    let (id, v) = if let Some(&v_in) = inputs.first() {
+                    let (id, v) = if spec.in_count > 0 {
                         let ptr_origin = self.resolve_ptr(inst.operands[0].virtual_register);
-                        let _ = v_in;
                         if let Some(PtrOrigin::Local { slot, offset }) = ptr_origin {
                             self.flush_pending_overlap(out, slot, offset, 8, false)?;
                             let base = self.local_addr_vreg(out, slot)?;
@@ -1585,7 +1584,8 @@ impl<'a> BlockCtx<'a> {
                         return Err(StructuralRewriteError::custody());
                     };
                     self.vec_high8_zero.insert(v, true);
-                    remapped_reads.push(id);
+                    remapped_reads[remapped_read_count] = id;
+                    remapped_read_count += 1;
                     (None, v)
                 } else {
                     (None, inputs[0])
@@ -1628,7 +1628,7 @@ impl<'a> BlockCtx<'a> {
                     kind,
                     key,
                     &[addr, v_out],
-                    if main_id_opt.is_none() && remapped_reads.is_empty() {
+                    if main_id_opt.is_none() && remapped_read_count == 0 {
                         inst.provenance.clone()
                     } else {
                         SelectedInstructionProvenance::default()
@@ -1642,11 +1642,11 @@ impl<'a> BlockCtx<'a> {
         }
 
         // Update memory_accesses mapping for `inst.id`.
-        if remapped_reads.is_empty() && store_id_opt.is_none() {
+        if remapped_read_count == 0 && store_id_opt.is_none() {
             self.mem_delete.insert(inst.id);
         } else {
             let entry = self.mem_remap.entry(inst.id).or_default();
-            for r in remapped_reads {
+            for &r in &remapped_reads[..remapped_read_count] {
                 entry.push((true, r));
             }
             if let Some(s) = store_id_opt {

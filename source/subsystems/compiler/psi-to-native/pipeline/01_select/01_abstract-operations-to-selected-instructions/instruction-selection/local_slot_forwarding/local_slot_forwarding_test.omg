@@ -1,3 +1,4 @@
+use dead_store_and_address_propagation.omg as dse;
 use local_slot_forwarding.omg as lsf;
 
 public trait LocalSlotForwardingTests {
@@ -123,4 +124,227 @@ public machine test_dead_store_range_coverage()
     ];
     require_true(!|lsf|::is_range_covered(@writes_gap[..], 1u32, 0u32, 16u32));
     require_true(!|lsf|::is_range_covered(@writes_full[..], 1u32, 8u32, 8u32));
+
+    // Pre-scan gates mirroring local_slot_forwarding.rs fast exits.
+    let skip_single_load_no_store: |lsf|::LocalForwardingPrecheck = |lsf|::plan_local_slot_forwarding_precheck(8u64, true, false, 1u64, false);
+    require_true(!skip_single_load_no_store.should_run && !skip_single_load_no_store.needs_zero_extension_analysis);
+
+    let run_two_wide_loads: |lsf|::LocalForwardingPrecheck = |lsf|::plan_local_slot_forwarding_precheck(8u64, true, false, 2u64, false);
+    require_true(run_two_wide_loads.should_run && !run_two_wide_loads.needs_zero_extension_analysis);
+
+    let run_store_and_narrow_load: |lsf|::LocalForwardingPrecheck = |lsf|::plan_local_slot_forwarding_precheck(8u64, true, true, 1u64, true);
+    require_true(run_store_and_narrow_load.should_run && run_store_and_narrow_load.needs_zero_extension_analysis);
+
+    require_true(|lsf|::should_run_dead_local_store_elimination(8u64, true, true));
+    require_true(!|lsf|::should_run_dead_local_store_elimination(8u64, true, false));
+    require_true(!|lsf|::should_run_dead_local_store_elimination(8u64, false, true));
+}
+
+machine blank_dse_inst(
+    inst_id: u32,
+    kind: u8
+) -> |dse|::DseInstruction {
+    |dse|::DseInstruction {
+        inst_id: inst_id,
+        kind: kind,
+        slot_index: 0u32,
+        has_slot: false,
+        start_offset: 0u32,
+        end_offset: 0u32,
+        src_slot_index: 0u32,
+        has_src_slot: false,
+        op0_vreg: 0u32,
+        op0_is_use: false,
+        op1_vreg: 0u32,
+        op1_is_use: false,
+        def_vreg: 0u32,
+        has_clobbers: false,
+        has_implicits: false,
+        has_mem_accesses: false,
+        has_provenance_edges: false,
+        has_nonempty_provenance: false,
+        is_foreign_call_op: false
+    }
+}
+
+public machine test_dse_addr_const_propagation_and_entry_escape()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap
+{
+    // Address derivation fixpoint: v0 (slot 0, off 0) -> v1 (+8) -> v2 (+4);
+    // conflicting edge v3 (slot 1, off 0) -> v2 (+0) marks BOTH slot 0 and slot 1 escaped/unclean.
+    let blank_addr: |dse|::LocalAddrOrigin = |dse|::blank_local_addr();
+    mutable addrs: [|dse|::LocalAddrOrigin; 5] = [blank_addr, blank_addr, blank_addr, blank_addr, blank_addr];
+    addrs[0u64] = |dse|::LocalAddrOrigin { is_some: true, slot_index: 0u32, byte_offset: 0u32 };
+    addrs[3u64] = |dse|::LocalAddrOrigin { is_some: true, slot_index: 1u32, byte_offset: 0u32 };
+    let is_ssa: [bool; 5] = [true, true, true, true, true];
+    let is_entry_fixed: [bool; 5] = [false, false, false, false, false];
+    mutable escaped: [bool; 2] = [false, false];
+    mutable addr_clean: [bool; 2] = [true, true];
+    let edges: [|dse|::AddrDerivationEdge; 2] = [
+        |dse|::AddrDerivationEdge { source_vreg: 1u32, dest_vreg: 2u32, byte_delta: 4u32 },
+        |dse|::AddrDerivationEdge { source_vreg: 0u32, dest_vreg: 1u32, byte_delta: 8u32 }
+    ];
+    let rounds: u64 = |dse|::propagate_dse_local_addrs(
+        @edges[..],
+        @is_ssa[..],
+        @is_entry_fixed[..],
+        @mutable addrs[..],
+        @mutable escaped[..],
+        @mutable addr_clean[..],
+        8u64
+    );
+    require_true(rounds >= 2u64 && addrs[2u64].is_some && addrs[2u64].slot_index == 0u32 && addrs[2u64].byte_offset == 12u32);
+    require_true(!escaped[0u64] && addr_clean[0u64]);
+
+    // Conflicting derivation marks both slots escaped & unclean.
+    let conflict_edge: [|dse|::AddrDerivationEdge; 1] = [|dse|::AddrDerivationEdge { source_vreg: 3u32, dest_vreg: 2u32, byte_delta: 0u32 }];
+    _ = |dse|::propagate_dse_local_addrs(
+        @conflict_edge[..],
+        @is_ssa[..],
+        @is_entry_fixed[..],
+        @mutable addrs[..],
+        @mutable escaped[..],
+        @mutable addr_clean[..],
+        4u64
+    );
+    require_true(escaped[0u64] && !addr_clean[0u64] && escaped[1u64] && !addr_clean[1u64]);
+
+    // SSA constant u64 propagation through CopyEdge chain.
+    let blank_c: |dse|::OptionalConstU64 = |dse|::blank_const_u64();
+    mutable consts: [|dse|::OptionalConstU64; 3] = [blank_c, blank_c, blank_c];
+    consts[0u64] = |dse|::OptionalConstU64 { is_some: true, value: 32u64 };
+    let copy_edges: [|lsf|::CopyEdge; 2] = [
+        |lsf|::CopyEdge { source_register: 1u32, destination_register: 2u32 },
+        |lsf|::CopyEdge { source_register: 0u32, destination_register: 1u32 }
+    ];
+    _ = |dse|::propagate_ssa_const_u64(@copy_edges[..], @mutable consts[..], 8u64);
+    require_true(consts[2u64].is_some && consts[2u64].value == 32u64);
+
+    // Entry pre-escape index: inst 0 is safe ZeroBytes on v0 (slot 0), inst 1 is Other using v0 -> first_escape[0] == 1.
+    mutable inst0: |dse|::DseInstruction = blank_dse_inst(0u32, |dse|::DSE_INST_ZERO_BYTES);
+    inst0.op0_vreg = 0u32;
+    inst0.op0_is_use = true;
+    mutable inst1: |dse|::DseInstruction = blank_dse_inst(1u32, |dse|::DSE_INST_OTHER);
+    inst1.op0_vreg = 0u32;
+    inst1.op0_is_use = true;
+    let entry_insts: [|dse|::DseInstruction; 2] = [inst0, inst1];
+    mutable first_escape: [u64; 2] = [0u64, 0u64];
+    |dse|::compute_entry_pre_escape_indices(@entry_insts[..], 2u64, @addrs[..], @mutable first_escape[..]);
+    require_true(first_escape[0u64] == 1u64 && first_escape[1u64] == 2u64);
+}
+
+public machine test_dse_block_elimination_and_pure_producer_cleanup()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap
+{
+    // Entry block with escaped slot 0 (escapes at inst 3):
+    // inst 0: ZeroBytes [0..16) on slot 0 (clobbers ok for ZeroBytes) -> dead! overwritten by inst 1 + inst 2!
+    // inst 1: Store [0..8) on slot 0 -> live
+    // inst 2: Store [8..16) on slot 0 -> live
+    // inst 3: Other (escape point)
+    mutable i0: |dse|::DseInstruction = blank_dse_inst(0u32, |dse|::DSE_INST_ZERO_BYTES);
+    i0.has_slot = true;
+    i0.slot_index = 0u32;
+    i0.start_offset = 0u32;
+    i0.end_offset = 16u32;
+    i0.has_clobbers = true;
+    i0.has_nonempty_provenance = true;
+
+    mutable i1: |dse|::DseInstruction = blank_dse_inst(1u32, |dse|::DSE_INST_LOCAL_STORE);
+    i1.has_slot = true;
+    i1.slot_index = 0u32;
+    i1.start_offset = 0u32;
+    i1.end_offset = 8u32;
+
+    mutable i2: |dse|::DseInstruction = blank_dse_inst(2u32, |dse|::DSE_INST_LOCAL_STORE);
+    i2.has_slot = true;
+    i2.slot_index = 0u32;
+    i2.start_offset = 8u32;
+    i2.end_offset = 16u32;
+
+    let i3: |dse|::DseInstruction = blank_dse_inst(3u32, |dse|::DSE_INST_OTHER);
+    let block_insts: [|dse|::DseInstruction; 4] = [i0, i1, i2, i3];
+
+    let entry_fe: [u64; 1] = [3u64];
+    let escaped: [bool; 1] = [true];
+    let never_elide: [bool; 1] = [false];
+    let addr_clean: [bool; 1] = [true];
+    let reads: [|dse|::ReadByteRange; 1] = [|dse|::ReadByteRange { slot_index: 99u32, start_offset: 0u32, end_offset: 0u32 }];
+    let protected: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let blank_w: |lsf|::WrittenByteRange = |lsf|::WrittenByteRange { slot_id: 0u32, start_offset: 0u32, end_offset: 0u32 };
+    mutable w_scratch: [|lsf|::WrittenByteRange; 8] = [
+        blank_w,
+        blank_w,
+        blank_w,
+        blank_w,
+        blank_w,
+        blank_w,
+        blank_w,
+        blank_w
+    ];
+    mutable deleted: [bool; 8] = [false, false, false, false, false, false, false, false];
+
+    let res: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block(
+        @block_insts[..],
+        4u64,
+        false,
+        true,
+        true,
+        @entry_fe[..],
+        @escaped[..],
+        @never_elide[..],
+        @addr_clean[..],
+        @reads[..],
+        @protected[..],
+        @mutable w_scratch[..],
+        @mutable deleted[..]
+    );
+    require_true(res.deleted_stores == 1u64 && res.merged_to_host == 1u64 && deleted[0u64] && !deleted[1u64] && !deleted[2u64]);
+
+    // Pure producer cascading cleanup: inst 4 (MaterializeI64 -> v0, uses=1) -> inst 5 (CopyI64 v0 -> v1, uses=0).
+    // Both become dead in a single reverse pass; inst 6 has another live origin attached so stays live.
+    mutable p4: |dse|::DseInstruction = blank_dse_inst(4u32, |dse|::DSE_INST_PURE_PRODUCER_1OP);
+    p4.def_vreg = 0u32;
+    mutable p5: |dse|::DseInstruction = blank_dse_inst(5u32, |dse|::DSE_INST_PURE_PRODUCER_2OP);
+    p5.op0_vreg = 0u32;
+    p5.op0_is_use = true;
+    p5.def_vreg = 1u32;
+    mutable p6: |dse|::DseInstruction = blank_dse_inst(6u32, |dse|::DSE_INST_PURE_PRODUCER_1OP);
+    p6.def_vreg = 2u32;
+    let prod_insts: [|dse|::DseInstruction; 3] = [p4, p5, p6];
+
+    let is_ssa: [bool; 4] = [true, true, true, true];
+    let is_fixed: [bool; 4] = [false, false, false, false];
+    let edge_t: [bool; 4] = [false, false, false, false];
+    let blank_att: |dse|::OriginAttachment = |dse|::blank_origin_attachment();
+    mutable attachments: [|dse|::OriginAttachment; 8] = [
+        blank_att,
+        blank_att,
+        blank_att,
+        blank_att,
+        blank_att,
+        blank_att,
+        blank_att,
+        blank_att
+    ];
+    |dse|::record_origin_attachment(@mutable attachments[..], 4u32, 0u32);
+    |dse|::record_origin_attachment(@mutable attachments[..], 5u32, 1u32);
+    // Attach BOTH v2 and live v3 to inst 6 -> inst 6 must NOT be deleted.
+    |dse|::record_origin_attachment(@mutable attachments[..], 6u32, 2u32);
+    |dse|::record_origin_attachment(@mutable attachments[..], 6u32, 3u32);
+    mutable live_uses: [u32; 4] = [1u32, 0u32, 0u32, 1u32];
+
+    let cleaned: u64 = |dse|::cleanup_dead_pure_producers_in_block(
+        @prod_insts[..],
+        3u64,
+        true,
+        @is_ssa[..],
+        @is_fixed[..],
+        @edge_t[..],
+        @attachments[..],
+        @mutable live_uses[..],
+        @mutable deleted[..]
+    );
+    require_true(cleaned == 2u64 && deleted[4u64] && deleted[5u64] && !deleted[6u64] && live_uses[0u64] == 0u32);
 }

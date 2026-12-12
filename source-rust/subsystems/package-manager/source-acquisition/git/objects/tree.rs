@@ -64,27 +64,72 @@ enum GitTreeInspectionScope {
     SelectedOnly,
 }
 
+fn lookup_git_tree_entry(entries: &[GitTreeEntry], target: &[u8]) -> Result<usize, usize> {
+    let Some(last) = entries.last() else {
+        return Err(0);
+    };
+    let last_index = entries.len() - 1;
+    match last.relative_bytes.as_slice().cmp(target) {
+        std::cmp::Ordering::Less => return Err(entries.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match entries[0].relative_bytes.as_slice().cmp(target) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        return Err(1);
+    }
+    match entries[1..last_index]
+        .binary_search_by(|candidate| candidate.relative_bytes.as_slice().cmp(target))
+    {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
 fn insert_sorted_unique_path<'a>(seen: &mut Vec<&'a [u8]>, path: &'a [u8]) -> bool {
-    if let Some(&last) = seen.last() {
-        match last.cmp(path) {
-            std::cmp::Ordering::Less => {
-                seen.push(path);
-                return true;
-            }
-            std::cmp::Ordering::Equal => return false,
-            std::cmp::Ordering::Greater => {
-                return match seen[..seen.len() - 1].binary_search(&path) {
-                    Ok(_) => false,
-                    Err(insert_at) => {
-                        seen.insert(insert_at, path);
-                        true
-                    }
-                };
-            }
+    let Some(&last) = seen.last() else {
+        seen.push(path);
+        return true;
+    };
+    let last_index = seen.len() - 1;
+    match last.cmp(path) {
+        std::cmp::Ordering::Less => {
+            seen.push(path);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        seen.insert(0, path);
+        return true;
+    }
+    match seen[0].cmp(path) {
+        std::cmp::Ordering::Greater => {
+            seen.insert(0, path);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        seen.insert(1, path);
+        return true;
+    }
+    match seen[1..last_index].binary_search(&path) {
+        Ok(_) => false,
+        Err(offset) => {
+            seen.insert(offset + 1, path);
+            true
         }
     }
-    seen.push(path);
-    true
 }
 
 fn parse_git_tree_entries_with_policy(
@@ -185,9 +230,7 @@ fn parse_git_tree_entries_with_policy(
             .last()
             .is_some_and(|last| last.relative_bytes.as_slice() >= path)
         {
-            let insert_at = match entries
-                .binary_search_by(|candidate| candidate.relative_bytes.as_slice().cmp(path))
-            {
+            let insert_at = match lookup_git_tree_entry(&entries, path) {
                 Ok(_) => return Err(git_tree_invalid(path, "duplicate path")),
                 Err(insert_at) => insert_at,
             };
@@ -256,9 +299,7 @@ fn parse_git_tree_entries_with_policy(
                 if is_verified_tree_prefix(last_verified_parent, parent) {
                     continue;
                 }
-                match entries
-                    .binary_search_by(|candidate| candidate.relative_bytes.as_slice().cmp(parent))
-                {
+                match lookup_git_tree_entry(&entries, parent) {
                     Ok(position) => {
                         if !matches!(&entries[position].kind, GitTreeEntryKind::Tree) {
                             return Err(bad!(&entry.relative_bytes => "Git path traverses a blob"));

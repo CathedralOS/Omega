@@ -1,0 +1,125 @@
+use domain_propositions_and_namespaces.omg as d;
+
+public data Trap {}
+
+public trait Stage01DomainPropositionsAndNamespacesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_domain_naming_classification_and_access_tail()
+    satisfies Stage01DomainPropositionsAndNamespacesTests::run
+    crashes? Trap
+{
+    // Fixed carrier includes target label; generic type-parameter carrier omits it and reuses single segment.
+    assert_true(|d|::should_include_domain_target_label(0u64, false, false));
+    assert_true(|d|::should_include_domain_target_label(1u64, true, true));
+    assert_true(|d|::should_include_domain_target_label(1u64, false, false));
+    assert_true(!|d|::should_include_domain_target_label(1u64, false, true));
+
+    assert_true(|d|::can_reuse_single_domain_segment_identifier(false, 0u64));
+    assert_true(!|d|::can_reuse_single_domain_segment_identifier(true, 0u64));
+    assert_true(!|d|::can_reuse_single_domain_segment_identifier(false, 1u64));
+
+    // Compiler-owned classification word `ProgressProfile`.
+    let progress_profile: [u8; 15] = [
+        80u8,
+        114u8,
+        111u8,
+        103u8,
+        114u8,
+        101u8,
+        115u8,
+        115u8,
+        80u8,
+        114u8,
+        111u8,
+        102u8,
+        105u8,
+        108u8,
+        101u8
+    ];
+    let unknown_word: [u8; 4] = [84u8, 101u8, 115u8, 116u8];
+    assert_true(|d|::classify_domain_classification_word(@progress_profile[..]) == |d|::DOMAIN_CLASSIFICATION_PROGRESS_PROFILE);
+    assert_true(|d|::classify_domain_classification_word(@unknown_word[..]) == |d|::DOMAIN_CLASSIFICATION_UNKNOWN);
+
+    // Domain access tail dispatch.
+    assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_SEMICOLON, |d|::DOMAIN_BODY_OTHER, false, false) == |d|::DOMAIN_ACCESS_OK_SEMICOLON);
+    assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_ACCESS, |d|::DOMAIN_BODY_OTHER, false, false) == |d|::DOMAIN_ACCESS_OK_POLICY);
+    assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_LEFT_BRACE, |d|::DOMAIN_BODY_RIGHT_BRACE, false, false) == |d|::DOMAIN_ACCESS_ERR_EMPTY_BODY);
+    assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_LEFT_BRACE, |d|::DOMAIN_BODY_LEGACY_ROUTE, false, false) == |d|::DOMAIN_ACCESS_ERR_LEGACY_ROUTE_BODY);
+    assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_LEFT_BRACE, |d|::DOMAIN_BODY_OPERATOR_OR_BOUNDARY, false, false) == |d|::DOMAIN_ACCESS_ERR_OPERATOR_IN_BODY);
+    assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_SATISFIES, |d|::DOMAIN_BODY_OTHER, true, false) == |d|::DOMAIN_ACCESS_ERR_LATE_SATISFIES);
+    assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_ESTABLISHED, |d|::DOMAIN_BODY_OTHER, true, false) == |d|::DOMAIN_ACCESS_ERR_RETIRED_ESTABLISHED);
+    assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_OTHER, |d|::DOMAIN_BODY_OTHER, true, true) == |d|::DOMAIN_ACCESS_OK_TERMINATED_AFTER_REQUIRES);
+    assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_OTHER, |d|::DOMAIN_BODY_OTHER, false, true) == |d|::DOMAIN_ACCESS_ERR_EXPECTED_END);
+
+    // Legacy authored route lookahead: `pkg::route;` -> true, `single;` -> false, non-ident -> false.
+    let legacy_route: [u32; 4] = [
+        |d|::PATH_TOKEN_IDENTIFIER,
+        |d|::PATH_TOKEN_COLON_COLON,
+        |d|::PATH_TOKEN_IDENTIFIER,
+        |d|::PATH_TOKEN_SEMICOLON
+    ];
+    let single_ident: [u32; 2] = [|d|::PATH_TOKEN_IDENTIFIER, |d|::PATH_TOKEN_SEMICOLON];
+    let non_ident: [u32; 1] = [|d|::PATH_TOKEN_SEMICOLON];
+    assert_true(|d|::is_legacy_authored_route(@legacy_route[..], 0u64));
+    assert_true(!|d|::is_legacy_authored_route(@single_ident[..], 0u64));
+    assert_true(!|d|::is_legacy_authored_route(@non_ident[..], 0u64));
+}
+
+public machine test_propositions_namespaces_and_trait_header()
+    satisfies Stage01DomainPropositionsAndNamespacesTests::run
+    crashes? Trap
+{
+    // Proposition validation order.
+    assert_true(|d|::validate_proposition_declaration(true, false, true, true, true) == |d|::PROPOSITION_STATUS_ERR_LIFETIMES);
+    assert_true(|d|::validate_proposition_declaration(false, true, false, true, true) == |d|::PROPOSITION_STATUS_ERR_RETIRED_EVIDENCE);
+    assert_true(|d|::validate_proposition_declaration(false, false, true, false, true) == |d|::PROPOSITION_STATUS_ERR_RETIRED_DECLARATION);
+    assert_true(|d|::validate_proposition_declaration(false, false, false, true, true) == |d|::PROPOSITION_STATUS_ERR_RETIRED_DECLARATION);
+    assert_true(|d|::validate_proposition_declaration(false, false, true, true, true) == |d|::PROPOSITION_STATUS_OK_PRIMITIVE);
+
+    // Package declaration dot/colon-colon path scanner with optional semicolon.
+    let dotted_path: [u32; 6] = [
+        |d|::PATH_TOKEN_IDENTIFIER,
+        |d|::PATH_TOKEN_DOT,
+        |d|::PATH_TOKEN_IDENTIFIER,
+        |d|::PATH_TOKEN_COLON_COLON,
+        |d|::PATH_TOKEN_IDENTIFIER,
+        |d|::PATH_TOKEN_SEMICOLON
+    ];
+    let dotted_result: |d|::PackagePathScanResult = |d|::scan_package_declaration_path(@dotted_path[..], 0u64);
+    assert_true(dotted_result.valid);
+    assert_true(dotted_result.segment_count == 3u64);
+    assert_true(dotted_result.end_index == 6u64);
+    assert_true(dotted_result.consumed_semicolon);
+
+    let trailing_sep: [u32; 2] = [|d|::PATH_TOKEN_IDENTIFIER, |d|::PATH_TOKEN_DOT];
+    let bad_result: |d|::PackagePathScanResult = |d|::scan_package_declaration_path(@trailing_sep[..], 0u64);
+    assert_true(!bad_result.valid);
+
+    let bare_path: [u32; 1] = [|d|::PATH_TOKEN_IDENTIFIER];
+    let bare_result: |d|::PackagePathScanResult = |d|::scan_package_declaration_path(@bare_path[..], 0u64);
+    assert_true(bare_result.valid);
+    assert_true(bare_result.segment_count == 1u64);
+    assert_true(!bare_result.consumed_semicolon);
+
+    // Trait header requires gate.
+    assert_true(|d|::allows_trait_header_requires(false, true));
+    assert_true(|d|::allows_trait_header_requires(true, false));
+    assert_true(!|d|::allows_trait_header_requires(true, true));
+}

@@ -133,11 +133,12 @@ pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutpu
 }
 
 fn hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut rendered = String::with_capacity(bytes.len().saturating_mul(2).saturating_add(2));
     rendered.push_str("0x");
-    for byte in bytes {
-        use std::fmt::Write;
-        write!(&mut rendered, "{byte:02x}").expect("writing to String cannot fail");
+    for &byte in bytes {
+        rendered.push(HEX[(byte >> 4) as usize] as char);
+        rendered.push(HEX[(byte & 0x0f) as usize] as char);
     }
     rendered
 }

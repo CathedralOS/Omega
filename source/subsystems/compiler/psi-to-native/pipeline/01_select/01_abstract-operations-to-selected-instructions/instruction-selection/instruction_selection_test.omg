@@ -228,6 +228,24 @@ public machine test_float_hoist_selection_and_tail_call_detection(
     let settlements_blocking: [u64; 1] = [1u64];
     let tc_blocked: |fht|::TailCallMatch = |fht|::find_tail_call_candidate(@insts[..], @uses_ok[..], @settlements_blocking[..], true, 3u32, false);
     require_ok(!tc_blocked.found);
+
+    // Function-level tail-call promotion gate mirrors tail_call.rs::promote.
+    require_ok(|fht|::can_promote_function_tail_calls(false, 0u64, false, 2u64, true, true));
+    require_ok(!|fht|::can_promote_function_tail_calls(false, 0u64, false, 0u64, true, true));
+    require_ok(!|fht|::can_promote_function_tail_calls(true, 0u64, false, 2u64, true, true));
+    require_ok(!|fht|::can_promote_function_tail_calls(false, 1u64, false, 2u64, true, true));
+    require_ok(!|fht|::can_promote_function_tail_calls(false, 0u64, true, 2u64, true, true));
+    require_ok(!|fht|::can_promote_function_tail_calls(false, 0u64, false, 2u64, false, true));
+    require_ok(!|fht|::can_promote_function_tail_calls(false, 0u64, false, 2u64, true, false));
+
+    // Per-loop float constant hoist budget mirrors float_constant_hoist.rs.
+    require_ok(|fht|::compute_float_hoist_budget(true, 8u64, 10u64, 5u64) == 2u64);
+    require_ok(|fht|::compute_float_hoist_budget(true, 8u64, 10u64, 1u64) == 4u64);
+    require_ok(|fht|::compute_float_hoist_budget(true, 0u64, 0u64, 0u64) == 0u64);
+    require_ok(|fht|::compute_float_hoist_budget(false, 8u64, 18u64, 0u64) == 2u64);
+    require_ok(|fht|::compute_float_hoist_budget(false, 8u64, 5u64, 0u64) == 4u64);
+    require_ok(|fht|::compute_float_hoist_budget(false, 0u64, 6u64, 0u64) == 2u64);
+    require_ok(|fht|::compute_float_hoist_budget(false, 0u64, 9u64, 0u64) == 0u64);
 }
 
 public machine test_topological_block_order_with_cycle_fallback(

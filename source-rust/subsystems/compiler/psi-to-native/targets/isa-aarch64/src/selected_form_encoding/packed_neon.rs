@@ -359,15 +359,12 @@ fn resolve_exact_gprs<const N: usize>(
     physical: &ValidatedPhysicalRegisterModel,
     operands: &[RegisterViewId],
 ) -> Result<[u8; N], Error> {
-    let mut out = [0u8; N];
-    for (index, &id) in operands.iter().enumerate() {
-        let reg = resolve_gpr64(physical, id)?;
-        if index < N {
-            out[index] = reg;
-        }
-    }
     if operands.len() != N {
         return Err(Error::OperandCountMismatch);
+    }
+    let mut out = [0u8; N];
+    for (slot_index, &id) in operands.iter().enumerate() {
+        out[slot_index] = resolve_gpr64(physical, id)?;
     }
     Ok(out)
 }
@@ -411,9 +408,33 @@ fn q_register_units() -> &'static [Vec<register_model::RegisterUnitId>; 32] {
     })
 }
 
+const Q_PREFIX_NAMES: [&str; 6] = ["q0", "q1", "q2", "q3", "q4", "q5"];
+
+fn q_prefix_register_units() -> &'static [Vec<register_model::RegisterUnitId>; 7] {
+    static PREFIX_UNITS: std::sync::OnceLock<[Vec<register_model::RegisterUnitId>; 7]> =
+        std::sync::OnceLock::new();
+    PREFIX_UNITS.get_or_init(|| {
+        let table = q_register_units();
+        std::array::from_fn(|prefix_count| {
+            let mut units = Vec::with_capacity(prefix_count * 2);
+            for slot in table.iter().take(prefix_count) {
+                units.extend_from_slice(slot);
+            }
+            units.sort_unstable();
+            units.dedup();
+            units
+        })
+    })
+}
+
 fn clobber_units(names: &[&str]) -> Vec<register_model::RegisterUnitId> {
-    if names.is_empty() {
-        return Vec::new();
+    if names.len() <= Q_PREFIX_NAMES.len()
+        && names
+            .iter()
+            .enumerate()
+            .all(|(slot_index, &name)| name == Q_PREFIX_NAMES[slot_index])
+    {
+        return q_prefix_register_units()[names.len()].clone();
     }
     let table = q_register_units();
     let mut out = Vec::with_capacity(names.len() * 2);
@@ -1394,378 +1415,292 @@ fn encode(
         | Kind::PackedShiftRightLogicalU64x2 { .. }
         | Kind::PackedWidenI16x4ToI32x4
         | Kind::PackedNarrowI32x4ToI16x4Saturating => {
-            let (family, memory) = match kind {
+            const UNARY_16_TO_16: MemEff = MemEff::PackedUnary16To16BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            };
+            const UNARY_8_TO_16: MemEff = MemEff::PackedUnary8To16BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            };
+            const UNARY_16_TO_8: MemEff = MemEff::PackedUnary16To8BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            };
+            const UNARY_4_TO_16: MemEff = MemEff::PackedUnary4To16BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            };
+            const UNARY_16_TO_4: MemEff = MemEff::PackedUnary16To4BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            };
+            const LDR_Q0: u32 = 0x3dc0_0000;
+            const STR_Q0: u32 = 0x3d80_0000;
+            const LDR_D0: u32 = 0xfd40_0000;
+            const STR_D0: u32 = 0xfd00_0000;
+            const LDR_S0: u32 = 0xbd40_0000;
+            const STR_S0: u32 = 0xbd00_0000;
+            const NOP: u32 = 0xd503_201f;
+
+            let (family, memory, load_base, body_op, store_base) = match kind {
                 Kind::PackedAbsI16x8 => (
                     Fam::PackedAbsI16x8,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_16,
+                    LDR_Q0,
+                    Some(0x4e60_b800_u32),
+                    STR_Q0,
                 ),
                 Kind::PackedAbsI8x16 => (
                     Fam::PackedAbsI8x16,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_16,
+                    LDR_Q0,
+                    Some(0x4e20_b800_u32),
+                    STR_Q0,
                 ),
                 Kind::PackedAbsI32x4 => (
                     Fam::PackedAbsI32x4,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_16,
+                    LDR_Q0,
+                    Some(0x4ea0_b800_u32),
+                    STR_Q0,
                 ),
                 Kind::PackedSqrtF32x4 => (
                     Fam::PackedSqrtF32x4,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_16,
+                    LDR_Q0,
+                    Some(0x6ea1_f800_u32),
+                    STR_Q0,
                 ),
                 Kind::PackedNegF32x4 => (
                     Fam::PackedNegF32x4,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_16,
+                    LDR_Q0,
+                    Some(0x6ea0_f800_u32), // fneg v0.4s, v0.4s
+                    STR_Q0,
                 ),
                 Kind::PackedSqrtF64x2 => (
                     Fam::PackedSqrtF64x2,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_16,
+                    LDR_Q0,
+                    Some(0x6ee1_f800_u32),
+                    STR_Q0,
                 ),
                 Kind::PackedConvertI32x4ToF32x4 => (
                     Fam::PackedConvertI32x4ToF32x4,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_16,
+                    LDR_Q0,
+                    Some(0x4e21_d800_u32), // scvtf v0.4s, v0.4s
+                    STR_Q0,
                 ),
                 Kind::PackedConvertF32x4ToI32x4Saturating => (
                     Fam::PackedConvertF32x4ToI32x4Saturating,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_16,
+                    LDR_Q0,
+                    Some(0x4ea1_b800_u32), // fcvtzs v0.4s, v0.4s
+                    STR_Q0,
                 ),
-                Kind::PackedShiftRightArithmeticI16x8 { .. } => (
-                    Fam::PackedShiftRightArithmeticI16x8,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
-                ),
-                Kind::PackedShiftRightArithmeticI32x4 { .. } => (
-                    Fam::PackedShiftRightArithmeticI32x4,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
-                ),
-                Kind::PackedShiftLeftU32x4 { .. } => (
-                    Fam::PackedShiftLeftU32x4,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
-                ),
-                Kind::PackedShiftRightLogicalU32x4 { .. } => (
-                    Fam::PackedShiftRightLogicalU32x4,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
-                ),
-                Kind::PackedShiftLeftI16x8 { .. } => (
-                    Fam::PackedShiftLeftI16x8,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
-                ),
-                Kind::PackedShiftRightLogicalI16x8 { .. } => (
-                    Fam::PackedShiftRightLogicalI16x8,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
-                ),
-                Kind::PackedShiftLeftU64x2 { .. } => (
-                    Fam::PackedShiftLeftU64x2,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
-                ),
-                Kind::PackedShiftRightLogicalU64x2 { .. } => (
-                    Fam::PackedShiftRightLogicalU64x2,
-                    MemEff::PackedUnary16To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
-                ),
+                Kind::PackedShiftRightArithmeticI16x8 { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let op = if count == 0 {
+                        NOP
+                    } else {
+                        0x4f10_0400 | (u32::from(16 - count) << 16)
+                    };
+                    (
+                        Fam::PackedShiftRightArithmeticI16x8,
+                        UNARY_16_TO_16,
+                        LDR_Q0,
+                        Some(op),
+                        STR_Q0,
+                    )
+                }
+                Kind::PackedShiftRightArithmeticI32x4 { count } => {
+                    if count >= 32 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let op = if count == 0 {
+                        NOP
+                    } else {
+                        0x4f20_0400 | (u32::from(32 - count) << 16)
+                    };
+                    (
+                        Fam::PackedShiftRightArithmeticI32x4,
+                        UNARY_16_TO_16,
+                        LDR_Q0,
+                        Some(op),
+                        STR_Q0,
+                    )
+                }
+                Kind::PackedShiftLeftU32x4 { count } => {
+                    if count >= 32 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let op = if count == 0 {
+                        NOP
+                    } else {
+                        // shl v0.4s, v0.4s, #count
+                        0x4f20_5400 | (u32::from(count) << 16)
+                    };
+                    (
+                        Fam::PackedShiftLeftU32x4,
+                        UNARY_16_TO_16,
+                        LDR_Q0,
+                        Some(op),
+                        STR_Q0,
+                    )
+                }
+                Kind::PackedShiftRightLogicalU32x4 { count } => {
+                    if count >= 32 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let op = if count == 0 {
+                        NOP
+                    } else {
+                        // ushr v0.4s, v0.4s, #count
+                        0x6f20_0400 | (u32::from(32 - count) << 16)
+                    };
+                    (
+                        Fam::PackedShiftRightLogicalU32x4,
+                        UNARY_16_TO_16,
+                        LDR_Q0,
+                        Some(op),
+                        STR_Q0,
+                    )
+                }
+                Kind::PackedShiftLeftI16x8 { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let op = if count == 0 {
+                        NOP
+                    } else {
+                        // shl v0.8h, v0.8h, #count
+                        0x4f10_5400 | (u32::from(count) << 16)
+                    };
+                    (
+                        Fam::PackedShiftLeftI16x8,
+                        UNARY_16_TO_16,
+                        LDR_Q0,
+                        Some(op),
+                        STR_Q0,
+                    )
+                }
+                Kind::PackedShiftRightLogicalI16x8 { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let op = if count == 0 {
+                        NOP
+                    } else {
+                        // ushr v0.8h, v0.8h, #count
+                        0x6f10_0400 | (u32::from(16 - count) << 16)
+                    };
+                    (
+                        Fam::PackedShiftRightLogicalI16x8,
+                        UNARY_16_TO_16,
+                        LDR_Q0,
+                        Some(op),
+                        STR_Q0,
+                    )
+                }
+                Kind::PackedShiftLeftU64x2 { count } => {
+                    if count >= 64 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let op = if count == 0 {
+                        NOP
+                    } else {
+                        // shl v0.2d, v0.2d, #count
+                        0x4f40_5400 | (u32::from(count) << 16)
+                    };
+                    (
+                        Fam::PackedShiftLeftU64x2,
+                        UNARY_16_TO_16,
+                        LDR_Q0,
+                        Some(op),
+                        STR_Q0,
+                    )
+                }
+                Kind::PackedShiftRightLogicalU64x2 { count } => {
+                    if count >= 64 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let op = if count == 0 {
+                        NOP
+                    } else {
+                        // ushr v0.2d, v0.2d, #count
+                        0x6f40_0400 | (u32::from(64 - count) << 16)
+                    };
+                    (
+                        Fam::PackedShiftRightLogicalU64x2,
+                        UNARY_16_TO_16,
+                        LDR_Q0,
+                        Some(op),
+                        STR_Q0,
+                    )
+                }
                 Kind::PackedWidenI16x4ToI32x4 => (
                     Fam::PackedWidenI16x4ToI32x4,
-                    MemEff::PackedUnary8To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_8_TO_16,
+                    LDR_D0,
+                    Some(0x0f10_a400_u32),
+                    STR_Q0,
                 ),
                 Kind::PackedNarrowI32x4ToI16x4Saturating => (
                     Fam::PackedNarrowI32x4ToI16x4Saturating,
-                    MemEff::PackedUnary16To8BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_8,
+                    LDR_Q0,
+                    Some(0x0e61_4800_u32),
+                    STR_D0,
                 ),
                 Kind::PackedWidenU8x8ToI16x8 => (
                     Fam::PackedWidenU8x8ToI16x8,
-                    MemEff::PackedUnary8To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_8_TO_16,
+                    LDR_D0,
+                    Some(0x2f08_a400_u32),
+                    STR_Q0,
                 ),
                 Kind::PackedLoadI16x4ZeroExtend => (
                     Fam::PackedLoadI16x4ZeroExtend,
-                    MemEff::PackedUnary8To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_8_TO_16,
+                    LDR_D0,
+                    None,
+                    STR_Q0,
                 ),
                 Kind::PackedNarrowI16x8ToU8x8Saturating => (
                     Fam::PackedNarrowI16x8ToU8x8Saturating,
-                    MemEff::PackedUnary16To8BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_8,
+                    LDR_Q0,
+                    Some(0x2e21_2800_u32),
+                    STR_D0,
                 ),
                 Kind::PackedWidenU8x4ToI16x8 => (
                     Fam::PackedWidenU8x4ToI16x8,
-                    MemEff::PackedUnary4To16BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_4_TO_16,
+                    LDR_S0,
+                    Some(0x2f08_a400_u32),
+                    STR_Q0,
                 ),
                 Kind::PackedNarrowI16x8ToU8x4Saturating => (
                     Fam::PackedNarrowI16x8ToU8x4Saturating,
-                    MemEff::PackedUnary16To4BytesV1 {
-                        source_pointer_operand: 0,
-                        destination_pointer_operand: 1,
-                    },
+                    UNARY_16_TO_4,
+                    LDR_Q0,
+                    Some(0x2e21_2800_u32),
+                    STR_S0,
                 ),
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
             let r = resolve_exact_gprs::<2>(physical, operands)?;
             let mut words = enc::WordBuf::<4>::new();
-            match kind {
-                Kind::PackedAbsI16x8 => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    0x4e60_b800,
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedAbsI8x16 => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    0x4e20_b800,
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedAbsI32x4 => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    0x4ea0_b800,
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedSqrtF32x4 => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    0x6ea1_f800,
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedNegF32x4 => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    0x6ea0_f800, // fneg v0.4s, v0.4s
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedSqrtF64x2 => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    0x6ee1_f800,
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedConvertI32x4ToF32x4 => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    // scvtf v0.4s, v0.4s
-                    0x4e21_d800,
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedConvertF32x4ToI32x4Saturating => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    // fcvtzs v0.4s, v0.4s
-                    0x4ea1_b800,
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedShiftRightArithmeticI16x8 { count } => {
-                    if count >= 16 {
-                        return Err(Error::EncodedFormMismatch);
-                    }
-                    let shift_op = if count == 0 {
-                        0xd503_201f_u32
-                    } else {
-                        0x4f10_0400 | (u32::from(16 - count) << 16)
-                    };
-                    words.extend_slice(&[
-                        0x3dc0_0000 | (u32::from(r[0]) << 5),
-                        shift_op,
-                        0x3d80_0000 | (u32::from(r[1]) << 5),
-                    ]);
-                }
-                Kind::PackedShiftRightArithmeticI32x4 { count } => {
-                    if count >= 32 {
-                        return Err(Error::EncodedFormMismatch);
-                    }
-                    let shift_op = if count == 0 {
-                        0xd503_201f_u32
-                    } else {
-                        0x4f20_0400 | (u32::from(32 - count) << 16)
-                    };
-                    words.extend_slice(&[
-                        0x3dc0_0000 | (u32::from(r[0]) << 5),
-                        shift_op,
-                        0x3d80_0000 | (u32::from(r[1]) << 5),
-                    ]);
-                }
-                Kind::PackedShiftLeftU32x4 { count } => {
-                    if count >= 32 {
-                        return Err(Error::EncodedFormMismatch);
-                    }
-                    let shift_op = if count == 0 {
-                        0xd503_201f_u32
-                    } else {
-                        // shl v0.4s, v0.4s, #count
-                        0x4f20_5400 | (u32::from(count) << 16)
-                    };
-                    words.extend_slice(&[
-                        0x3dc0_0000 | (u32::from(r[0]) << 5),
-                        shift_op,
-                        0x3d80_0000 | (u32::from(r[1]) << 5),
-                    ]);
-                }
-                Kind::PackedShiftLeftI16x8 { count } => {
-                    if count >= 16 {
-                        return Err(Error::EncodedFormMismatch);
-                    }
-                    let shift_op = if count == 0 {
-                        0xd503_201f_u32
-                    } else {
-                        // shl v0.8h, v0.8h, #count
-                        0x4f10_5400 | (u32::from(count) << 16)
-                    };
-                    words.extend_slice(&[
-                        0x3dc0_0000 | (u32::from(r[0]) << 5),
-                        shift_op,
-                        0x3d80_0000 | (u32::from(r[1]) << 5),
-                    ]);
-                }
-                Kind::PackedShiftRightLogicalI16x8 { count } => {
-                    if count >= 16 {
-                        return Err(Error::EncodedFormMismatch);
-                    }
-                    let shift_op = if count == 0 {
-                        0xd503_201f_u32
-                    } else {
-                        // ushr v0.8h, v0.8h, #count
-                        0x6f10_0400 | (u32::from(16 - count) << 16)
-                    };
-                    words.extend_slice(&[
-                        0x3dc0_0000 | (u32::from(r[0]) << 5),
-                        shift_op,
-                        0x3d80_0000 | (u32::from(r[1]) << 5),
-                    ]);
-                }
-                Kind::PackedShiftLeftU64x2 { count } => {
-                    if count >= 64 {
-                        return Err(Error::EncodedFormMismatch);
-                    }
-                    let shift_op = if count == 0 {
-                        0xd503_201f_u32
-                    } else {
-                        // shl v0.2d, v0.2d, #count
-                        0x4f40_5400 | (u32::from(count) << 16)
-                    };
-                    words.extend_slice(&[
-                        0x3dc0_0000 | (u32::from(r[0]) << 5),
-                        shift_op,
-                        0x3d80_0000 | (u32::from(r[1]) << 5),
-                    ]);
-                }
-                Kind::PackedShiftRightLogicalU64x2 { count } => {
-                    if count >= 64 {
-                        return Err(Error::EncodedFormMismatch);
-                    }
-                    let shift_op = if count == 0 {
-                        0xd503_201f_u32
-                    } else {
-                        // ushr v0.2d, v0.2d, #count
-                        0x6f40_0400 | (u32::from(64 - count) << 16)
-                    };
-                    words.extend_slice(&[
-                        0x3dc0_0000 | (u32::from(r[0]) << 5),
-                        shift_op,
-                        0x3d80_0000 | (u32::from(r[1]) << 5),
-                    ]);
-                }
-                Kind::PackedShiftRightLogicalU32x4 { count } => {
-                    if count >= 32 {
-                        return Err(Error::EncodedFormMismatch);
-                    }
-                    let shift_op = if count == 0 {
-                        0xd503_201f_u32
-                    } else {
-                        // ushr v0.4s, v0.4s, #count
-                        0x6f20_0400 | (u32::from(32 - count) << 16)
-                    };
-                    words.extend_slice(&[
-                        0x3dc0_0000 | (u32::from(r[0]) << 5),
-                        shift_op,
-                        0x3d80_0000 | (u32::from(r[1]) << 5),
-                    ]);
-                }
-                Kind::PackedWidenI16x4ToI32x4 => words.extend_slice(&[
-                    0xfd40_0000 | (u32::from(r[0]) << 5),
-                    0x0f10_a400,
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedNarrowI32x4ToI16x4Saturating => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    0x0e61_4800,
-                    0xfd00_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedWidenU8x8ToI16x8 => words.extend_slice(&[
-                    0xfd40_0000 | (u32::from(r[0]) << 5),
-                    0x2f08_a400,
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedNarrowI16x8ToU8x8Saturating => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    0x2e21_2800,
-                    0xfd00_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedLoadI16x4ZeroExtend => words.extend_slice(&[
-                    0xfd40_0000 | (u32::from(r[0]) << 5),
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedWidenU8x4ToI16x8 => words.extend_slice(&[
-                    0xbd40_0000 | (u32::from(r[0]) << 5),
-                    0x2f08_a400,
-                    0x3d80_0000 | (u32::from(r[1]) << 5),
-                ]),
-                Kind::PackedNarrowI16x8ToU8x4Saturating => words.extend_slice(&[
-                    0x3dc0_0000 | (u32::from(r[0]) << 5),
-                    0x2e21_2800,
-                    0xbd00_0000 | (u32::from(r[1]) << 5),
-                ]),
-                _ => unreachable!(),
+            words.push(load_base | (u32::from(r[0]) << 5));
+            if let Some(op) = body_op {
+                words.push(op);
             }
+            words.push(store_base | (u32::from(r[1]) << 5));
             Ok(make_encoded_bytes(
                 words.into_bytes(),
                 operands,
@@ -1785,13 +1720,7 @@ fn encode(
                 _ => (Fam::PackedShiftRightBytesU8x16, false),
             };
             check_alt(physical, alternative, family)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let r = [
-                resolve_gpr(physical, src_id)?,
-                resolve_gpr(physical, dst_id)?,
-            ];
+            let r = resolve_exact_gprs::<2>(physical, operands)?;
             let (vn, vm, imm4) = if is_left && count > 0 {
                 (1u32, 0u32, u32::from(16 - count))
             } else {
@@ -1818,13 +1747,7 @@ fn encode(
         }
         Kind::PackedShuffleU32x4 { control } => {
             check_alt(physical, alternative, Fam::PackedShuffleU32x4)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let r = [
-                resolve_gpr(physical, src_id)?,
-                resolve_gpr(physical, dst_id)?,
-            ];
+            let r = resolve_exact_gprs::<2>(physical, operands)?;
             let mut words = enc::WordBuf::<8>::new();
             words.push(0x3dc0_0000 | (u32::from(r[0]) << 5)); // ldr q0, [x(r0)]
             append_shuffle_u32x4(&mut words, 1, 0, control);

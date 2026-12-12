@@ -983,12 +983,12 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         let unresolved_name = self.source.unresolved_name(expression);
         self.target().set_unresolved_name(lowered, unresolved_name);
         if has_selection_occurrences {
-            let occurrences = self
-                .source
-                .authored_selection_occurrences(expression)
-                .collect::<Vec<_>>();
-            self.target()
-                .attach_authored_selection_occurrences(lowered, occurrences);
+            self.target_trees
+                .expression_table
+                .attach_authored_selection_occurrences(
+                    lowered,
+                    self.source.authored_selection_occurrences(expression),
+                );
         }
         super::member_binding::finalize_authored_member_selection(self.target_trees, lowered)?;
         self.lowered_expressions
@@ -1256,6 +1256,13 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                 ) {
                     let callee = self.lower_value(call.callee)?;
                     let arguments = self.lower_expression_handle_span(call.arguments)?;
+                    let occurrences = if call.machine_arguments.is_empty() {
+                        Vec::new()
+                    } else {
+                        self.source
+                            .authored_selection_occurrences(expression)
+                            .collect::<Vec<_>>()
+                    };
                     let machine_arguments = crate::signatures::lexical_context::call_arguments(
                         self.program,
                         self.target_trees,
@@ -1263,11 +1270,13 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                         self.source.authored_expression_exposure(expression),
                         symbols::SymbolHandle::invalid(),
                         &call.machine_arguments,
-                        &self
-                            .source
-                            .authored_selection_occurrences(expression)
-                            .collect::<Vec<_>>(),
+                        &occurrences,
                     )?;
+                    let evidence_arguments = if call.evidence_arguments.is_empty() {
+                        Box::default()
+                    } else {
+                        call.evidence_arguments.iter().map(lower_name).collect()
+                    };
                     return Ok(self
                         .target()
                         .insert(typed::expression::ExpressionNode::Call(Box::new(
@@ -1279,12 +1288,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                                 target: lower_name(&call.target),
                                 machine_arguments,
                                 arguments,
-                                evidence_arguments: call
-                                    .evidence_arguments
-                                    .iter()
-                                    .map(lower_name)
-                                    .collect::<Vec<_>>()
-                                    .into_boxed_slice(),
+                                evidence_arguments,
                                 operational_acknowledgement: call.operational_acknowledgement,
                                 ..Default::default()
                             },
@@ -1516,11 +1520,21 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                     call.target_symbol
                 };
                 if !call.target_symbol.is_valid()
+                    && target_symbol.is_valid()
                     && let Some(program) = self.program
-                    && program.machines.iter().any(|machine| {
-                        machine.has_structural_type_equations
-                            && machine.symbol == program.symbols.get(target_symbol).parent
-                    })
+                    && {
+                        let owner_symbol = program.symbols.get(target_symbol).parent;
+                        if let Some(machine) = program.machines.unique_by_symbol(owner_symbol) {
+                            machine.has_structural_type_equations
+                        } else if program.machines.by_symbol(owner_symbol).is_some() {
+                            program.machines.iter().any(|machine| {
+                                machine.has_structural_type_equations
+                                    && machine.symbol == owner_symbol
+                            })
+                        } else {
+                            false
+                        }
+                    }
                 {
                     return Err(Diagnostic::error(
                         "late-selected receiver method retains an undischarged structural type equation; use a closed explicitly selected receiver",
@@ -1537,21 +1551,26 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                 {
                     Box::default()
                 } else {
+                    let authored_arguments = if installed_interrupt_operation.is_some() {
+                        &call.machine_arguments[2..]
+                    } else {
+                        &call.machine_arguments
+                    };
+                    let occurrences = if authored_arguments.is_empty() {
+                        Vec::new()
+                    } else {
+                        self.source
+                            .authored_selection_occurrences(expression)
+                            .collect::<Vec<_>>()
+                    };
                     crate::signatures::lexical_context::call_arguments(
                         self.program,
                         self.target_trees,
                         self.source_owner,
                         self.source.authored_expression_exposure(expression),
                         target_symbol,
-                        if installed_interrupt_operation.is_some() {
-                            &call.machine_arguments[2..]
-                        } else {
-                            &call.machine_arguments
-                        },
-                        &self
-                            .source
-                            .authored_selection_occurrences(expression)
-                            .collect::<Vec<_>>(),
+                        authored_arguments,
+                        &occurrences,
                     )?
                 };
                 let requirement_application = if call.requirement_application.is_valid() {
@@ -1570,6 +1589,11 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                     )?
                 } else {
                     typed::types::TypeReferenceHandle::invalid()
+                };
+                let evidence_arguments = if call.evidence_arguments.is_empty() {
+                    Box::default()
+                } else {
+                    call.evidence_arguments.iter().map(lower_name).collect()
                 };
                 Ok(self
                     .target()
@@ -1597,12 +1621,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                             native_code_layout: native_code_layout.map(Box::new),
                             build_selection: Default::default(),
                             arguments,
-                            evidence_arguments: call
-                                .evidence_arguments
-                                .iter()
-                                .map(lower_name)
-                                .collect::<Vec<_>>()
-                                .into_boxed_slice(),
+                            evidence_arguments,
                             operational_acknowledgement: call.operational_acknowledgement,
                         },
                     ))))
@@ -2259,64 +2278,72 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
             return Vec::new();
         };
         let authored = self.source.struct_fields(literal.fields);
-        let mut selected_fields = Vec::new();
-        for member in program.data_members(holder.members) {
-            match member {
-                resolved::data::DataMember::Field(field) => selected_fields.push(field),
-                resolved::data::DataMember::Variant(variant)
-                    if literal.case_symbol == Some(variant.symbol) =>
-                {
-                    selected_fields.extend(program.data_payload_fields(variant.payload));
-                }
-                resolved::data::DataMember::Variant(_) => {}
-            }
-        }
-
+        let mut initializers = Vec::new();
         // Holder genericity does not make an independently concrete evidence
         // field ambiguous. Each erased field must still name the nongeneric,
         // accessible unique nullary declaration accepted below. Open or
         // applied evidence types still supply no implicit inhabitance.
-        selected_fields
-            .into_iter()
-            .filter(|field| field.relevance.is_erased())
-            .filter(|field| !authored.iter().any(|authored| authored.name == field.name))
-            .filter_map(|field| {
-                let evidence = resolved_data_definition_for_type(program, &field.type_reference)?;
-                if evidence.supply_mode != language_core::DataSupplyMode::CheckedShape
-                    || !evidence.symbol.is_valid()
-                    || !evidence.type_parameters.is_empty()
-                    || evidence.name.as_str().contains('<')
-                    || program
-                        .data_members(evidence.members)
-                        .iter()
-                        .any(|member| matches!(member, resolved::data::DataMember::Field(_)))
+        let mut consider_field = |field: &resolved::data::DataField| {
+            if !field.relevance.is_erased()
+                || authored.iter().any(|authored| authored.name == field.name)
+            {
+                return;
+            }
+            let Some(evidence) = resolved_data_definition_for_type(program, &field.type_reference)
+            else {
+                return;
+            };
+            if evidence.supply_mode != language_core::DataSupplyMode::CheckedShape
+                || !evidence.symbol.is_valid()
+                || !evidence.type_parameters.is_empty()
+                || evidence.name.as_str().contains('<')
+                || program
+                    .data_members(evidence.members)
+                    .iter()
+                    .any(|member| matches!(member, resolved::data::DataMember::Field(_)))
+            {
+                return;
+            }
+            let mut nullary = program
+                .data_members(evidence.members)
+                .iter()
+                .filter_map(|member| match member {
+                    resolved::data::DataMember::Variant(variant)
+                        if variant.payload.is_empty() && variant.symbol.is_valid() =>
+                    {
+                        Some(variant)
+                    }
+                    _ => None,
+                });
+            let Some(variant) = nullary.next() else {
+                return;
+            };
+            if nullary.next().is_some() {
+                return;
+            }
+            initializers.push(NullaryErasedInitializer {
+                field_name: field.name.clone(),
+                field_symbol: field.symbol,
+                type_name: evidence.name.clone(),
+                type_symbol: evidence.symbol,
+                variant_name: variant.name.clone(),
+                variant_symbol: variant.symbol,
+            });
+        };
+        for member in program.data_members(holder.members) {
+            match member {
+                resolved::data::DataMember::Field(field) => consider_field(field),
+                resolved::data::DataMember::Variant(variant)
+                    if literal.case_symbol == Some(variant.symbol) =>
                 {
-                    return None;
+                    for field in program.data_payload_fields(variant.payload) {
+                        consider_field(field);
+                    }
                 }
-                let mut nullary = program.data_members(evidence.members).iter().filter_map(
-                    |member| match member {
-                        resolved::data::DataMember::Variant(variant)
-                            if variant.payload.is_empty() && variant.symbol.is_valid() =>
-                        {
-                            Some(variant)
-                        }
-                        _ => None,
-                    },
-                );
-                let variant = nullary.next()?;
-                if nullary.next().is_some() {
-                    return None;
-                }
-                Some(NullaryErasedInitializer {
-                    field_name: field.name.clone(),
-                    field_symbol: field.symbol,
-                    type_name: evidence.name.clone(),
-                    type_symbol: evidence.symbol,
-                    variant_name: variant.name.clone(),
-                    variant_symbol: variant.symbol,
-                })
-            })
-            .collect()
+                resolved::data::DataMember::Variant(_) => {}
+            }
+        }
+        initializers
     }
 
     fn synthesize_nullary_initializer(

@@ -163,11 +163,13 @@ pub(crate) fn operation(
         symbols::SymbolKind::Machine => target,
         _ => return None,
     };
+    if !source.symbols.is_build_prelude_symbol(declaration) {
+        return None;
+    }
     let namespace = source.symbols.symbol_module(declaration);
     if qualifier.is_some_and(|qualifier| qualifier != namespace || !qualifier.is_valid())
         || !source.symbols.is_build_prelude_symbol(namespace)
         || source.symbols.get(namespace).kind != symbols::SymbolKind::Module
-        || !source.symbols.is_build_prelude_symbol(declaration)
     {
         return None;
     }
@@ -201,9 +203,7 @@ pub(crate) fn lower(
     acknowledgement: language_core::CallOperationalAcknowledgement,
 ) -> Result<ExpressionHandle, Diagnostic> {
     let protocol = source
-        .traits
-        .iter()
-        .find(|definition| definition.symbol == operation.namespace)
+        .trait_definition(operation.namespace)
         .ok_or_else(|| {
             Diagnostic::error("Product query lost its toolchain protocol")
                 .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)

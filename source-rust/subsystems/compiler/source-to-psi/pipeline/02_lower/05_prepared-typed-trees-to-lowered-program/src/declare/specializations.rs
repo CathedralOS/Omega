@@ -14,7 +14,10 @@ impl TemplateCommitments {
         &self,
         symbol: &SymbolHandle,
     ) -> Option<&Result<Option<[u8; 32]>, &'static str>> {
-        let key = Self::key(*symbol);
+        self.get_key(Self::key(*symbol))
+    }
+
+    fn get_key(&self, key: (u32, u32)) -> Option<&Result<Option<[u8; 32]>, &'static str>> {
         self.entries
             .binary_search_by_key(&key, |(existing, _)| *existing)
             .ok()
@@ -33,7 +36,26 @@ impl TemplateCommitments {
         symbol: SymbolHandle,
         commitment: Result<Option<[u8; 32]>, &'static str>,
     ) {
-        let key = Self::key(symbol);
+        self.insert_key(Self::key(symbol), commitment);
+    }
+
+    fn insert_key(&mut self, key: (u32, u32), commitment: Result<Option<[u8; 32]>, &'static str>) {
+        if let Some((last_key, last_commitment)) = self.entries.last_mut() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => {
+                    self.entries.push((key, commitment));
+                    return;
+                }
+                std::cmp::Ordering::Equal => {
+                    *last_commitment = commitment;
+                    return;
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            self.entries.push((key, commitment));
+            return;
+        }
         match self
             .entries
             .binary_search_by_key(&key, |(existing, _)| *existing)
@@ -103,8 +125,12 @@ fn close_specialization_wave(
                 })
         })
         .collect::<Vec<_>>();
-    chosen.sort_unstable();
-    chosen.dedup();
+    if chosen.len() > 1 {
+        if !chosen.is_sorted() {
+            chosen.sort_unstable();
+        }
+        chosen.dedup();
+    }
     let mut selections = if chosen.is_empty() {
         Vec::new()
     } else {
@@ -153,8 +179,12 @@ fn close_specialization_wave(
                 })
         })
         .collect::<Vec<_>>();
-    schema_chosen.sort_unstable_by_key(|(selected, _)| *selected);
-    schema_chosen.dedup_by_key(|(selected, _)| *selected);
+    if schema_chosen.len() > 1 {
+        if !schema_chosen.is_sorted_by_key(|(selected, _)| *selected) {
+            schema_chosen.sort_unstable_by_key(|(selected, _)| *selected);
+        }
+        schema_chosen.dedup_by_key(|(selected, _)| *selected);
+    }
     let closed_reach_machines: Vec<_> = if !schema_chosen.is_empty() {
         let mut entries: Vec<_> = closure
             .module
@@ -168,7 +198,9 @@ fn close_specialization_wave(
                     .map(|app| (app.template_identity, machine_slot))
             })
             .collect();
-        entries.sort_unstable();
+        if entries.len() > 1 && !entries.is_sorted() {
+            entries.sort_unstable();
+        }
         entries
     } else {
         Vec::new()
@@ -226,8 +258,12 @@ fn close_specialization_wave(
                     .as_ref()
                     .is_some_and(Vec::is_empty);
             }
-            reach.sort_unstable();
-            reach.dedup();
+            if reach.len() > 1 {
+                if !reach.is_sorted() {
+                    reach.sort_unstable();
+                }
+                reach.dedup();
+            }
             ReachSelection {
                 callee: None,
                 contract: template_commitment,
@@ -262,7 +298,9 @@ fn close_specialization_wave(
         };
         selections.push((selected, selection));
     }
-    selections.sort_unstable_by_key(|(identity, _)| *identity);
+    if selections.len() > 1 && !selections.is_sorted_by_key(|(identity, _)| *identity) {
+        selections.sort_unstable_by_key(|(identity, _)| *identity);
+    }
     struct StagedApplication {
         owner: MachineId,
         template_base_commitment: [u8; 32],
@@ -395,9 +433,13 @@ fn close_specialization_wave(
                     application: call_application,
                 });
             }
-            calls.sort_unstable_by_key(|call| call.site);
+            if calls.len() > 1 && !calls.is_sorted_by_key(|call| call.site) {
+                calls.sort_unstable_by_key(|call| call.site);
+            }
             let mut forwarded_calls = application.forwarded_calls;
-            forwarded_calls.sort_unstable_by_key(|call| call.site);
+            if forwarded_calls.len() > 1 && !forwarded_calls.is_sorted_by_key(|call| call.site) {
+                forwarded_calls.sort_unstable_by_key(|call| call.site);
+            }
             let authored_terminates = application.authored_terminates;
             Ok(Some(StagedApplication {
                 owner,
@@ -429,7 +471,12 @@ fn close_specialization_wave(
         }
     }
     closure.module.identities = identities.build();
-    staged.sort_unstable_by_key(|entry| entry.owner);
+    if staged.is_empty() {
+        return Ok(());
+    }
+    if staged.len() > 1 && !staged.is_sorted_by_key(|entry| entry.owner) {
+        staged.sort_unstable_by_key(|entry| entry.owner);
+    }
     // Keep only forwarded calls targeting a closed specialized machine in this
     // module and ensure their binder bindings match exact machine parameters.
     let staged_owners: Vec<MachineId> = staged.iter().map(|entry| entry.owner).collect();
@@ -496,8 +543,12 @@ fn close_specialization_wave(
                         .ok_or((entry.owner, "fixed reach call has no exact public contract"))?;
                     fixed.extend_from_slice(&contract.published_service_ceiling);
                 }
-                fixed.sort_unstable();
-                fixed.dedup();
+                if fixed.len() > 1 {
+                    if !fixed.is_sorted() {
+                        fixed.sort_unstable();
+                    }
+                    fixed.dedup();
+                }
             }
             fixed
         };
@@ -1244,5 +1295,22 @@ mod crash_bound_tests {
         assert_eq!(binding.upper_bound_crashes, [true, true]);
         assert_eq!(binding.selected_crashes, [true, false]);
         assert!(!binding.upper_bound_terminates && binding.selected_terminates);
+    }
+
+    #[test]
+    fn template_commitments_monotonic_tail_and_out_of_order_inserts() {
+        let mut table = super::TemplateCommitments::default();
+        table.insert_key((2, 1), Ok(Some([2; 32])));
+        table.insert_key((5, 1), Ok(Some([5; 32])));
+        // Tail overwrite hits O(1) path.
+        table.insert_key((5, 1), Ok(Some([55; 32])));
+        // Out-of-order insert & overwrite fall back to binary search.
+        table.insert_key((3, 0), Ok(Some([3; 32])));
+        table.insert_key((3, 0), Ok(Some([33; 32])));
+
+        assert_eq!(table.get_key((2, 1)), Some(&Ok(Some([2; 32]))));
+        assert_eq!(table.get_key((3, 0)), Some(&Ok(Some([33; 32]))));
+        assert_eq!(table.get_key((5, 1)), Some(&Ok(Some([55; 32]))));
+        assert_eq!(table.get_key((4, 0)), None);
     }
 }

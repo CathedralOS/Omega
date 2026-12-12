@@ -329,3 +329,39 @@ public machine test_catalogue_matcher_and_alias_expand_set()
     assert_true(!|cat|::alias_expand_insert(@mutable exp, e1));
     assert_true(exp.len == 3u64);
 }
+
+public machine test_scc_callers_csr_and_wave_readiness()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+{
+    // 4 SCCs:
+    //   SCC 0 (leaf) <- called by SCC 1 and SCC 2
+    //   SCC 1        <- called by SCC 3
+    //   SCC 2        <- called by SCC 3
+    //   SCC 3 (root)
+    let dep_callees: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
+    let dep_callers: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    mutable offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable values: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable remaining: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    assert_true(|wf|::build_scc_callers_csr(
+        4u64,
+        @dep_callees[..],
+        @dep_callers[..],
+        4u64,
+        @mutable offsets[..],
+        @mutable values[..],
+        @mutable remaining[..],
+        @mutable cursors[..]
+    ));
+    // Offsets: [0, 2, 3, 4, 4]
+    assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 2u64 && offsets[2u64] == 3u64 && offsets[3u64] == 4u64 && offsets[4u64] == 4u64);
+    // Callers of SCC 0: [1, 2]; SCC 1: [3]; SCC 2: [3]
+    assert_true(values[0u64] == 1u64 && values[1u64] == 2u64 && values[2u64] == 3u64 && values[3u64] == 3u64);
+    // Remaining callees: SCC 0 -> 0, SCC 1 -> 1, SCC 2 -> 1, SCC 3 -> 2
+    assert_true(remaining[0u64] == 0u64 && remaining[1u64] == 1u64 && remaining[2u64] == 1u64 && remaining[3u64] == 2u64);
+    // Only SCC 0 starts ready in wave 0.
+    assert_true(|wf|::count_initial_ready_sccs(@remaining[..], 4u64) == 1u64);
+}

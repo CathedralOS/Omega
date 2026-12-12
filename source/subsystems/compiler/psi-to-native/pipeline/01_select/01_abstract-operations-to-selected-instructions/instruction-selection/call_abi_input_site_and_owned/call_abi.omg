@@ -1,0 +1,392 @@
+// 1:1 port of instruction-selection `selection/call_abi/call_abi.rs`:
+//   - `scalar_stack_placement` (single aligned stack slot for scalar ABI values)
+//   - `register_argument_count`, `register_argument_order`,
+//     `compute_argument_operand_starts`, `call_uses_vector128_arg_bank`
+//   - `argument_uses_vector128_bank`, `result_uses_vector128_bank`
+//   - `select_invocation_key_family` (Aggregate / Scalar / Unit+Mixed)
+//   - `integer_carrier_normalization`, `incoming_float_transfer`,
+//     `outgoing_float_transfer`, `load_transfer_kind`
+
+public const CLASS_INTEGER: u8 = 0u8;
+public const CLASS_INTEGER_AGGREGATE: u8 = 1u8;
+public const CLASS_FLOAT: u8 = 2u8;
+public const CLASS_VECTOR128: u8 = 3u8;
+public const CLASS_BORROWED_REF: u8 = 4u8;
+
+public const KEY_FAMILY_UNIT: u8 = 0u8;
+public const KEY_FAMILY_SCALAR: u8 = 1u8;
+public const KEY_FAMILY_AGGREGATE: u8 = 2u8;
+
+public const NORM_COPY_I64: u8 = 0u8;
+public const NORM_ZEXT_U8: u8 = 1u8;
+public const NORM_ZEXT_U16: u8 = 2u8;
+public const NORM_ZEXT_U32: u8 = 3u8;
+public const NORM_SEXT_I8: u8 = 4u8;
+public const NORM_SEXT_I16: u8 = 5u8;
+public const NORM_SEXT_I32: u8 = 6u8;
+public const NORM_EXTEND_INTEGER_WORD: u8 = 7u8;
+
+public const FLOAT_TRANSFER_NONE: u8 = 0u8;
+public const FLOAT_TRANSFER_F32: u8 = 1u8;
+public const FLOAT_TRANSFER_F64: u8 = 2u8;
+
+public const LOAD_NONE: u8 = 0u8;
+public const LOAD_8: u8 = 1u8;
+public const LOAD_16: u8 = 2u8;
+public const LOAD_32: u8 = 3u8;
+public const LOAD_64: u8 = 4u8;
+
+public const ARG_OPERAND_ABSENT: u64 = 18446744073709551615u64;
+
+public data CallArgumentAbiDesc [copy] {
+    value_class: u8;
+    register_location_count: u64;
+}
+
+public data ScalarStackSlotResult [copy] {
+    matched: bool;
+    stack_byte_offset: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+machine is_aligned_power_of_two(
+    offset: u64,
+    alignment: u64
+) -> bool {
+    transition (alignment > 0u64) {
+        false -> false,
+        true -> {
+            (alignment & (alignment - 1u64)) == 0u64 && (offset % alignment) == 0u64
+        }
+    }
+}
+
+machine is_integer_class(
+    value_class: u8
+) -> bool {
+    value_class == CLASS_INTEGER || value_class == CLASS_INTEGER_AGGREGATE
+}
+
+machine is_fp_or_vec_class(
+    value_class: u8
+) -> bool {
+    value_class == CLASS_FLOAT || value_class == CLASS_VECTOR128
+}
+
+public machine scalar_stack_placement(
+    location_count: u64,
+    is_stack_location: bool,
+    value_byte_offset: u64,
+    stack_byte_offset: u64,
+    byte_size: u64,
+    alignment: u64,
+    shape_class: u8,
+    shape_byte_size: u64,
+    shape_alignment: u64
+) -> ScalarStackSlotResult {
+    let class_ok: bool = shape_class == CLASS_FLOAT || is_integer_class(shape_class);
+    let size_ok: bool = byte_size == 4u64 || byte_size == 8u64 || (is_integer_class(shape_class) && (byte_size == 1u64 || byte_size == 2u64));
+    let ok: bool = location_count == 1u64 && is_stack_location && value_byte_offset == 0u64 && class_ok && size_ok && byte_size == shape_byte_size
+        && alignment >= shape_alignment && is_aligned_power_of_two(stack_byte_offset, alignment);
+    match ok {
+        true -> ScalarStackSlotResult {
+                matched: true,
+                stack_byte_offset: stack_byte_offset,
+                byte_size: byte_size,
+                alignment: alignment
+            },
+        false -> ScalarStackSlotResult {
+                matched: false,
+                stack_byte_offset: 0u64,
+                byte_size: 0u64,
+                alignment: 0u64
+            }
+    }
+}
+
+public machine register_argument_count(
+    arguments: @[CallArgumentAbiDesc]
+) -> u64 {
+    sum_regs(arguments, 0u64, 0u64)
+
+    machine sum_regs(
+        args: @[CallArgumentAbiDesc],
+        arg_index: u64,
+        total: u64
+    ) -> u64
+        requires arg_index <= args.length
+        terminates by args.length - arg_index
+    {
+        transition (arg_index < args.length) {
+            false -> total,
+            true -> {
+                let count: u64 = args[arg_index].register_location_count;
+                let next_total: u64 = match count <= 16u64 && total <= 1000000u64 {
+                    true -> total + count,
+                    false -> total
+                };
+                sum_regs(args, arg_index + 1u64, next_total)
+            }
+        }
+    }
+}
+
+// Orders register-bearing arguments: non-FP/Vec arguments first, then Float/Vector128.
+// Also populates `operand_starts_out[arg_index]` with each argument's starting operand
+// slot (or `ARG_OPERAND_ABSENT` for stack-only arguments) in O(args).
+public machine plan_register_argument_order_and_starts(
+    arguments: @[CallArgumentAbiDesc],
+    order_out: @mutable [u64],
+    operand_starts_out: @mutable [u64],
+    max_order_len: u64
+) -> u64
+    requires max_order_len == order_out.length
+    requires arguments.length == operand_starts_out.length
+    ensures result <= max_order_len
+{
+    init_absent(operand_starts_out, 0u64);
+    let after_non_fp: u64 = collect_pass(arguments, false, order_out, max_order_len, 0u64, 0u64);
+    let total_ordered: u64 = collect_pass(arguments, true, order_out, max_order_len, 0u64, after_non_fp);
+    populate_starts(arguments, @order_out[..], total_ordered, operand_starts_out, 0u64, 0u64);
+    total_ordered
+
+    machine init_absent(
+        starts: @mutable [u64],
+        arg_index: u64
+    )
+        requires arg_index <= starts.length
+        terminates by starts.length - arg_index
+    {
+        transition (arg_index < starts.length) {
+            false -> {
+            },
+            true -> {
+                starts[arg_index] = ARG_OPERAND_ABSENT;
+                init_absent(starts, arg_index + 1u64)
+            }
+        }
+    }
+
+    machine maybe_push_order(
+        out: @mutable [u64],
+        written: u64,
+        cap: u64,
+        should_push: bool,
+        arg_index: u64
+    ) -> u64
+        requires cap == out.length
+        requires written <= cap
+        ensures result <= cap
+    {
+        transition (should_push && written < cap) {
+            true -> {
+                out[written] = arg_index;
+                written + 1u64
+            },
+            false -> written
+        }
+    }
+
+    machine collect_pass(
+        args: @[CallArgumentAbiDesc],
+        want_fp_or_vec: bool,
+        out: @mutable [u64],
+        cap: u64,
+        arg_index: u64,
+        written: u64
+    ) -> u64
+        requires cap == out.length
+        requires arg_index <= args.length
+        requires written <= cap
+        ensures result <= cap
+        terminates by args.length - arg_index
+    {
+        transition (arg_index < args.length) {
+            false -> written,
+            true -> {
+                let arg: CallArgumentAbiDesc = args[arg_index];
+                let take: bool = arg.register_location_count > 0u64 && is_fp_or_vec_class(arg.value_class) == want_fp_or_vec;
+                let next_written: u64 = maybe_push_order(out, written, cap, take, arg_index);
+                collect_pass(args, want_fp_or_vec, out, cap, arg_index + 1u64, next_written)
+            }
+        }
+    }
+
+    machine bounded_add(
+        running: u64,
+        delta: u64
+    ) -> u64 {
+        transition (delta <= 16u64 && running <= 1000000u64) {
+            true -> {
+                running + delta
+            },
+            false -> running
+        }
+    }
+
+    machine populate_starts(
+        args: @[CallArgumentAbiDesc],
+        order: @[u64],
+        order_len: u64,
+        starts: @mutable [u64],
+        order_index: u64,
+        running_operand: u64
+    )
+        requires args.length == starts.length
+        requires order_len <= order.length
+        requires order_index <= order_len
+        terminates by order_len - order_index
+    {
+        transition (order_index < order_len) {
+            false -> {
+            },
+            true -> {
+                let arg_index: u64 = order[order_index];
+                transition (arg_index < starts.length) {
+                    false -> populate_starts(args, order, order_len, starts, order_index + 1u64, running_operand),
+                    true -> {
+                        starts[arg_index] = running_operand;
+                        let reg_count: u64 = args[arg_index].register_location_count;
+                        let next_running: u64 = bounded_add(running_operand, reg_count);
+                        populate_starts(args, order, order_len, starts, order_index + 1u64, next_running)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine call_uses_vector128_arg_bank(
+    arguments: @[CallArgumentAbiDesc]
+) -> bool {
+    scan_vec(arguments, 0u64)
+
+    machine scan_vec(
+        args: @[CallArgumentAbiDesc],
+        arg_index: u64
+    ) -> bool
+        requires arg_index <= args.length
+        terminates by args.length - arg_index
+    {
+        transition (arg_index < args.length) {
+            false -> false,
+            true -> {
+                let arg: CallArgumentAbiDesc = args[arg_index];
+                transition (arg.value_class == CLASS_VECTOR128 && arg.register_location_count > 0u64) {
+                    true -> true,
+                    false -> scan_vec(args, arg_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine argument_uses_vector128_bank(
+    value_class: u8,
+    call_uses_vec_bank: bool
+) -> bool {
+    value_class == CLASS_VECTOR128 || (call_uses_vec_bank && value_class == CLASS_FLOAT)
+}
+
+public machine result_uses_vector128_bank(
+    value_class: u8
+) -> bool {
+    value_class == CLASS_VECTOR128
+}
+
+public machine select_invocation_key_family(
+    structural_result: bool,
+    has_result_placement: bool,
+    empty_result: bool
+) -> u8 {
+    match structural_result && !empty_result {
+        true -> KEY_FAMILY_AGGREGATE,
+        false ->
+            match has_result_placement && !empty_result {
+                true -> KEY_FAMILY_SCALAR,
+                false -> KEY_FAMILY_UNIT
+            }
+    }
+}
+
+public machine integer_carrier_normalization(
+    is_boolean: bool,
+    is_integer: bool,
+    is_signed: bool,
+    bits: u64
+) -> u8 {
+    match is_boolean {
+        true -> NORM_ZEXT_U8,
+        false ->
+            match !is_integer {
+                true -> NORM_COPY_I64,
+                false ->
+                    match bits == 8u64 {
+                        true ->
+                            match is_signed {
+                                true -> NORM_SEXT_I8,
+                                false -> NORM_ZEXT_U8
+                            },
+                        false ->
+                            match bits == 16u64 {
+                                true ->
+                                    match is_signed {
+                                        true -> NORM_SEXT_I16,
+                                        false -> NORM_ZEXT_U16
+                                    },
+                                false ->
+                                    match bits == 32u64 {
+                                        true ->
+                                            match is_signed {
+                                                true -> NORM_SEXT_I32,
+                                                false -> NORM_ZEXT_U32
+                                            },
+                                        false ->
+                                            match bits >= 1u64 && bits < 64u64 {
+                                                true -> NORM_EXTEND_INTEGER_WORD,
+                                                false -> NORM_COPY_I64
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_float_transfer(
+    is_f32: bool,
+    is_f64: bool,
+    has_f32_key: bool,
+    has_f64_key: bool
+) -> u8 {
+    match is_f32 && has_f32_key {
+        true -> FLOAT_TRANSFER_F32,
+        false ->
+            match is_f64 && has_f64_key {
+                true -> FLOAT_TRANSFER_F64,
+                false -> FLOAT_TRANSFER_NONE
+            }
+    }
+}
+
+public machine classify_load_transfer(
+    byte_size: u64
+) -> u8 {
+    match byte_size == 1u64 {
+        true -> LOAD_8,
+        false ->
+            match byte_size == 2u64 {
+                true -> LOAD_16,
+                false ->
+                    match byte_size == 4u64 {
+                        true -> LOAD_32,
+                        false ->
+                            match byte_size == 8u64 {
+                                true -> LOAD_64,
+                                false -> LOAD_NONE
+                            }
+                    }
+            }
+    }
+}

@@ -26,6 +26,9 @@ data OmegaGuardGoal {
     case DiffFloor(state: i32, minuend: i32, subtrahend: i32, minimum: i32);
     case DiffRankStrict(state: i32, next_limit: i32, next_current: i32, caller_limit_kind: i32, caller_limit: i32, current: i32);
     case ValueOrder(state: i32, left: i32, right: i32, strictness: i32);
+    case SumStrictWithinCarrier(left: i32, right: i32, width: i32);
+    case SignedI64Bound(root: i32, offset: i32, is_upper: i32, low: i32, high: i32);
+    case SignedI64FitsBinary(op: i32, left: i32, right: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -129,6 +132,8 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
             OmegaGuardGoal::Interval{root, offset, minimum, maximum} -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaGuardGoal::SignedRange{root, offset, has_min, minimum, has_max, maximum} -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaGuardGoal::PlaceNotSignedMin{root, offset} -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            OmegaGuardGoal::SignedI64Bound{root, offset, is_upper, low, high} -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            OmegaGuardGoal::SignedI64FitsBinary{op, left, right} -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             _ -> return 0
         }
     }
@@ -342,6 +347,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 (self.guard_scalar_field(other, right, right_offset, right_field) == 1)
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             return self.prove_sum_from_difference(left, right, width, subject, other)
+        OmegaGuardGoal::SumStrictWithinCarrier{left, right, width} ->
+            return (strict == 1) && (self.prove_sum_from_difference(left, right, width, subject, other) == 1)
         OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
             return ((strict >= strength) &&
                 (self.slice_length_operand(other, slice) == 1) &&
@@ -387,6 +394,14 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 (self.stable_predicate(state, other) == 1) &&
                 ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1)) &&
                 ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1))
+        OmegaGuardGoal::SignedI64Bound{root, offset, is_upper, low, high} ->
+            return (self.cell_types[49152 + subject] == 65) && (self.cell_types[49152 + other] == 65) &&
+                (((is_upper == 1) && (self.guard_place(subject, root, offset) == 1) &&
+                    (self.signed_i64_lit_at_most(other, low, high, strict) == 1)) ||
+                 ((is_upper == 0) && (self.guard_place(other, root, offset) == 1) &&
+                    (self.signed_i64_lit_at_least(subject, low, high, strict) == 1)))
+        OmegaGuardGoal::SignedI64FitsBinary{op, left, right} ->
+            return self.guard_signed_i64_fits_binary(op, left, right, subject, other)
     }
 }
 
@@ -1999,6 +2014,145 @@ machine OmegaScalarCompiler::guard_successor_subject(@mutable self, index: i32, 
                 ((self.same_unsigned_value(row.left, subject) == 1) || (self.same_scalar_place(row.left, subject) == 1))) ||
                 ((self.interval_literal(row.left) == 1) &&
                  ((self.same_unsigned_value(row.right, subject) == 1) || (self.same_scalar_place(row.right, subject) == 1)))
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::signed_i64_lit_at_most(
+    @mutable self, expr: i32, cap_low: i32, cap_high: i32, strict: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expr);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Literal -> check(self.value_payloads[origin], 0)
+        OmegaCheckedValueKind::NegativeI32Literal -> check(self.value_payloads[origin], -1)
+        OmegaCheckedValueKind::WideLiteral -> wide(origin)
+        _ -> return 0
+    }
+    machine wide(origin: i32) {
+        transition self.cell_types[49152 + origin] == 65 {
+            true -> check(self.value_payloads[origin], self.wide_literal_highs[origin])
+            _ -> return 0
+        }
+    }
+    machine check(low: i32, high: i32) {
+        transition strict {
+            0 -> return omega_i64_at_most(low, high, cap_low, cap_high)
+            _ -> return ((low != 0) || (high != -2147483648)) &&
+                (omega_i64_at_most(omega_previous_limb(low), omega_previous_high(low, high), cap_low, cap_high) == 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::signed_i64_lit_at_least(
+    @mutable self, expr: i32, min_low: i32, min_high: i32, strict: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(expr);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Literal -> check(self.value_payloads[origin], 0)
+        OmegaCheckedValueKind::NegativeI32Literal -> check(self.value_payloads[origin], -1)
+        OmegaCheckedValueKind::WideLiteral -> wide(origin)
+        _ -> return 0
+    }
+    machine wide(origin: i32) {
+        transition self.cell_types[49152 + origin] == 65 {
+            true -> check(self.value_payloads[origin], self.wide_literal_highs[origin])
+            _ -> return 0
+        }
+    }
+    machine check(low: i32, high: i32) {
+        transition strict {
+            0 -> return omega_i64_at_most(min_low, min_high, low, high)
+            _ -> return ((low != -1) || (high != 2147483647)) &&
+                (omega_i64_at_most(min_low, min_high, omega_next_limb(low), omega_next_high(low, high)) == 1)
+        }
+    }
+}
+
+// Match signed i64 overflow guards against normalized `subject <=/< other`:
+//   op 0: `left <= i64::MAX - right`  (for `left + right` with `right >= 0`)
+//   op 1: `i64::MIN - right <= left`  (for `left + right` with `right <= -1`)
+//   op 2: `i64::MIN + right <= left`  (for `left - right` with `right >= 0`)
+//   op 3: `left <= i64::MAX + right`  (for `left - right` with `right <= 0`)
+machine OmegaScalarCompiler::guard_signed_i64_fits_binary(
+    @mutable self, op: i32, left: i32, right: i32, subject: i32, other: i32
+) -> i32 {
+    transition (self.cell_types[49152 + subject] == 65) && (self.cell_types[49152 + other] == 65) {
+        true -> dispatch()
+        _ -> return 0
+    }
+    machine dispatch() {
+        transition op {
+            0 -> check_upper(other, 0)
+            1 -> check_lower(subject, 1)
+            2 -> check_lower(subject, 2)
+            3 -> check_upper(other, 3)
+            _ -> return 0
+        }
+    }
+    machine check_upper(bound_expr: i32, mode: i32) {
+        transition self.same_scalar_place(subject, left) {
+            1 -> unwrap_bound(bound_expr, self.immutable_value_source(bound_expr), mode)
+            _ -> return 0
+        }
+    }
+    machine check_lower(bound_expr: i32, mode: i32) {
+        transition self.same_scalar_place(other, left) {
+            1 -> unwrap_bound(bound_expr, self.immutable_value_source(bound_expr), mode)
+            _ -> return 0
+        }
+    }
+    machine unwrap_bound(bound_expr: i32, origin: i32, mode: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSignedArithmetic -> check_op(bound_expr, origin, mode,
+                self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> return 0
+        }
+    }
+    machine check_op(bound_expr: i32, origin: i32, mode: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition mode {
+            0 -> match_sub_max(bound_expr, origin, srow)
+            1 -> match_sub_min(bound_expr, origin, srow)
+            2 -> match_add_min(bound_expr, origin, srow)
+            3 -> match_add_max(bound_expr, origin, srow)
+            _ -> return 0
+        }
+    }
+    machine match_sub_max(bound_expr: i32, origin: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> return (self.is_i64_max_literal(srow.left) == 1) &&
+                (self.same_scalar_place(srow.right, right) == 1) &&
+                ((origin == bound_expr) || (self.stable_predicate(self.value_states[origin], srow.right) == 1))
+            _ -> return 0
+        }
+    }
+    machine match_sub_min(bound_expr: i32, origin: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> return (self.is_i64_min_literal(srow.left) == 1) &&
+                (self.same_scalar_place(srow.right, right) == 1) &&
+                ((origin == bound_expr) || (self.stable_predicate(self.value_states[origin], srow.right) == 1))
+            _ -> return 0
+        }
+    }
+    machine match_add_min(bound_expr: i32, origin: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Add -> return ((self.is_i64_min_literal(srow.left) == 1) &&
+                    (self.same_scalar_place(srow.right, right) == 1) &&
+                    ((origin == bound_expr) || (self.stable_predicate(self.value_states[origin], srow.right) == 1))) ||
+                ((self.is_i64_min_literal(srow.right) == 1) &&
+                    (self.same_scalar_place(srow.left, right) == 1) &&
+                    ((origin == bound_expr) || (self.stable_predicate(self.value_states[origin], srow.left) == 1)))
+            _ -> return 0
+        }
+    }
+    machine match_add_max(bound_expr: i32, origin: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Add -> return ((self.is_i64_max_literal(srow.left) == 1) &&
+                    (self.same_scalar_place(srow.right, right) == 1) &&
+                    ((origin == bound_expr) || (self.stable_predicate(self.value_states[origin], srow.right) == 1))) ||
+                ((self.is_i64_max_literal(srow.right) == 1) &&
+                    (self.same_scalar_place(srow.left, right) == 1) &&
+                    ((origin == bound_expr) || (self.stable_predicate(self.value_states[origin], srow.left) == 1)))
             _ -> return 0
         }
     }

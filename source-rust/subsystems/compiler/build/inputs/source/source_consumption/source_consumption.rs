@@ -26,7 +26,7 @@ const SOURCE_CONSUMPTION_DOMAIN: &[u8] = b"OMEGA-PACKAGE-SOURCE-CONSUMPTION-V5\0
 
 pub use source_provenance::ConsumedSourceUnit;
 pub use source_provenance::ConsumedSourceUnitKind;
-use source_provenance::append_canonical_consumed_unit;
+use source_provenance::hash_canonical_consumed_unit;
 
 pub use source_provenance::PackageSourceConsumptionCommitment;
 
@@ -84,28 +84,10 @@ pub fn derive_source_consumption_commitment(
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(SOURCE_CONSUMPTION_DOMAIN);
     digest.raw(&inputs.root().digest());
     digest.byte(canonical_root_role(inputs.root_role()));
-    let packages = inputs
-        .packages()
-        .map(|(identity, _)| identity)
-        .collect::<Vec<_>>();
-    digest.u64(u64::try_from(packages.len()).expect("compiler package count fits u64"));
-    for package in packages {
-        digest.raw(&package.digest());
-        inputs.hash_build_entries(package, &mut digest);
-    }
-    let dependencies = inputs.dependencies().collect::<Vec<_>>();
-    digest.u64(u64::try_from(dependencies.len()).expect("compiler dependency count fits u64"));
-    for (requester, alias, target) in dependencies {
-        digest.raw(&requester.digest());
-        digest.bytes(alias.as_bytes());
-        digest.raw(&target.digest());
-    }
+    inputs.hash_source_consumption_graph(&mut digest);
     digest.u64(u64::try_from(consumed_units.len()).expect("loaded source count fits u64"));
-    let mut row_bytes = Vec::new();
     for unit in consumed_units {
-        row_bytes.clear();
-        append_canonical_consumed_unit(&mut row_bytes, unit);
-        digest.bytes(&row_bytes);
+        hash_canonical_consumed_unit(&mut digest, unit);
     }
     Ok(PackageSourceConsumptionCommitment::from_retained_digest(
         digest.finish(),
@@ -256,16 +238,34 @@ impl<'source> GeneratedSourceOrder<'source> {
         &'source build_consent::build_output::PackageGeneratedSource,
     )> {
         let position = match &self.positions {
-            Some(positions) => {
-                positions.partition_point(|position| self.sources[*position].0.0 < source_id.0)
-            }
-            None => self
-                .sources
-                .partition_point(|(candidate, _)| candidate.0 < source_id.0),
+            Some(positions) => first_sorted_index_by(positions, |position| {
+                self.sources[*position].0.0 < source_id.0
+            }),
+            None => first_sorted_index_by(self.sources, |(candidate, _)| candidate.0 < source_id.0),
         };
         (position < self.sources.len() && self.at(position).0 == source_id)
             .then(|| (position, &self.at(position).1))
     }
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
 }
 
 fn validate_generated_source_join(
@@ -293,17 +293,19 @@ fn validate_generated_source_join(
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         })?;
-    let logical_path =
+    let components =
         source_admission::source_identity::canonical_path_components(relative, &source.path)
             .map_err(|reason| {
                 vec![
                     Diagnostic::error(reason)
                         .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
                 ]
-            })?
-            .join("/");
-    let expected_path = [b".omega/generated/".as_slice(), generated.relative_path()].concat();
-    if logical_path.as_bytes() != expected_path {
+            })?;
+    if !components_match_prefixed_relative(
+        &components,
+        b".omega/generated/",
+        generated.relative_path(),
+    ) {
         return Err(vec![
             Diagnostic::error(format!(
                 "generated-source custody path does not match final checked source `{}`",
@@ -313,6 +315,26 @@ fn validate_generated_source_join(
         ]);
     }
     Ok(())
+}
+
+fn components_match_prefixed_relative(components: &[String], prefix: &[u8], suffix: &[u8]) -> bool {
+    let joined_len =
+        components.iter().map(String::len).sum::<usize>() + components.len().saturating_sub(1);
+    if joined_len != prefix.len().saturating_add(suffix.len()) {
+        return false;
+    }
+    let mut expected = prefix.iter().chain(suffix.iter()).copied();
+    for (index, component) in components.iter().enumerate() {
+        if index > 0 && expected.next() != Some(b'/') {
+            return false;
+        }
+        for byte in component.bytes() {
+            if expected.next() != Some(byte) {
+                return false;
+            }
+        }
+    }
+    expected.next().is_none()
 }
 
 #[doc(hidden)]
@@ -373,4 +395,44 @@ pub fn toolchain_source_identity_digest(source: &SourceFile) -> Result<[u8; 32],
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
         ]
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::components_match_prefixed_relative;
+
+    #[test]
+    fn components_match_prefixed_relative_agrees_with_joined_bytes() {
+        let components = vec![
+            ".omega".to_owned(),
+            "generated".to_owned(),
+            "sub".to_owned(),
+            "gen.omg".to_owned(),
+        ];
+        assert!(components_match_prefixed_relative(
+            &components,
+            b".omega/generated/",
+            b"sub/gen.omg"
+        ));
+        assert!(!components_match_prefixed_relative(
+            &components,
+            b".omega/generated/",
+            b"sub/other.omg"
+        ));
+        assert!(!components_match_prefixed_relative(
+            &components,
+            b".omega/generated/",
+            b"sub//gen.omg"
+        ));
+        assert!(!components_match_prefixed_relative(
+            &components,
+            b".omega/generated/",
+            b""
+        ));
+        assert!(!components_match_prefixed_relative(
+            &[".omega".to_owned(), "generated".to_owned()],
+            b".omega/generated/",
+            b""
+        ));
+    }
 }

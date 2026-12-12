@@ -277,51 +277,20 @@ impl StaticSignature {
     }
 
     pub fn formal_values(&self) -> Vec<Option<ValueId>> {
-        if self.parameters.is_empty() {
-            return Vec::new();
-        }
-        let mut output = Vec::with_capacity(self.parameters.len());
-        let mut next_relevant = 0u64;
-        let mut next_erased_offset = 0u64;
-        let mut erased_slots = Vec::new();
-        let mut erased_cursor = 0usize;
-        let mut borrowed_cursor = 0usize;
-        for (position, value) in self.parameters.iter().enumerate() {
-            while erased_cursor < self.erased.len() && self.erased[erased_cursor] < position {
-                erased_cursor += 1;
-            }
-            let is_erased = self.erased.get(erased_cursor) == Some(&position);
-            while borrowed_cursor < self.borrowed.len()
-                && self.borrowed[borrowed_cursor].position < position
-            {
-                borrowed_cursor += 1;
-            }
-            let borrowed_width = self
-                .borrowed
-                .get(borrowed_cursor)
-                .filter(|formal| formal.position == position)
-                .map(|formal| formal.proof_scalars.len());
-            match FormalScalars::new(value.is_value(), is_erased, borrowed_width) {
-                FormalScalars::None => output.push(None),
-                FormalScalars::Runtime => {
-                    next_relevant += 1;
-                    output.push(ValueId::new(next_relevant));
-                }
-                FormalScalars::Erased(width) => {
-                    erased_slots.push((output.len(), next_erased_offset));
-                    next_erased_offset += width.get() as u64;
-                    output.push(None);
-                }
-            }
-        }
-        if !erased_slots.is_empty() {
-            let value_result = self.result.is_some_and(StaticValueType::is_value);
-            let erased_base = next_relevant + u64::from(value_result);
-            for (slot, offset) in erased_slots {
-                output[slot] = ValueId::new(erased_base + offset + 1);
-            }
-        }
-        output
+        let mut erased = self.erased.iter().copied().peekable();
+        let mut borrowed = self.borrowed.iter().peekable();
+        let formals = self
+            .parameters
+            .iter()
+            .enumerate()
+            .map(move |(position, value)| {
+                let is_erased = erased.next_if_eq(&position).is_some();
+                let borrowed_width = borrowed
+                    .next_if(|formal| formal.position == position)
+                    .map(|formal| formal.proof_scalars.len());
+                FormalScalars::new(value.is_value(), is_erased, borrowed_width)
+            });
+        formal_value_columns(formals, self.result.is_some_and(StaticValueType::is_value))
     }
 }
 
@@ -370,33 +339,41 @@ pub fn formal_value_ids(
 
 /// Runtime formals come first, followed by the result and then the erased
 /// observations in source-formal order. Each entry names its first scalar.
+///
+/// The first erased formal counts runtime values in a clone of the remaining
+/// iterator. Callers use slice-backed cursors so that this needs no scratch
+/// allocation. The total observation count must fit in the value ID space.
 pub fn formal_value_columns(
-    formals: impl Iterator<Item = FormalScalars> + Clone,
+    mut formals: impl Iterator<Item = FormalScalars> + Clone,
     value_result: bool,
 ) -> Vec<Option<ValueId>> {
     let mut output = Vec::with_capacity(formals.size_hint().0);
-    let mut next_relevant = 0u64;
-    let mut next_erased_offset = 0u64;
-    let mut erased_slots = Vec::new();
-    for shape in formals {
-        match shape {
-            FormalScalars::None => output.push(None),
+    let mut runtime_count = 0u64;
+    let mut erased_end = None;
+    while let Some(formal) = formals.next() {
+        let value = match formal {
+            FormalScalars::None => None,
             FormalScalars::Runtime => {
-                next_relevant += 1;
-                output.push(ValueId::new(next_relevant));
+                runtime_count += 1;
+                ValueId::new(runtime_count)
             }
             FormalScalars::Erased(width) => {
-                erased_slots.push((output.len(), next_erased_offset));
-                next_erased_offset += width.get() as u64;
-                output.push(None);
+                // The count includes runtime slots on both sides of this formal.
+                let assigned = erased_end.get_or_insert_with(|| {
+                    let remaining = formals
+                        .clone()
+                        .filter(|shape| *shape == FormalScalars::Runtime)
+                        .count();
+                    runtime_count + remaining as u64 + u64::from(value_result)
+                });
+                let previous = *assigned;
+                *assigned = previous
+                    .checked_add(width.get() as u64)
+                    .expect("the formal value range fits in u64");
+                ValueId::new(previous + 1)
             }
-        }
-    }
-    if !erased_slots.is_empty() {
-        let erased_base = next_relevant + u64::from(value_result);
-        for (slot, offset) in erased_slots {
-            output[slot] = ValueId::new(erased_base + offset + 1);
-        }
+        };
+        output.push(value);
     }
     output
 }
@@ -694,7 +671,56 @@ mod static_record_instance_tests {
     }
 
     #[test]
-    fn formal_value_columns_assigns_runtime_then_result_then_erased_in_single_pass() {
+    fn static_signature_preserves_interleaved_erased_fields_and_late_runtime_values() {
+        let scalar = StaticValueType::Scalar(ScalarType::Boolean);
+        let record = StaticValueType::Record(StructuralTypeId::new(1).unwrap());
+        let signature = StaticSignature {
+            parameters: vec![scalar, record, record, scalar, scalar, scalar],
+            erased: vec![1, 2, 4],
+            borrowed: vec![StaticBorrowed {
+                position: 1,
+                proof_scalars: vec![ScalarType::Boolean; 3],
+                access: language_core::ReferenceAccess::Shared,
+            }],
+            result: Some(scalar),
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            crashes: CrashCeiling::DeclaredNone,
+        };
+        assert_eq!(
+            signature.formal_values(),
+            [1, 5, 0, 2, 8, 3].map(ValueId::new)
+        );
+    }
+
+    #[test]
+    fn formal_columns_cross_the_32_bit_boundary_without_field_storage() {
+        let mut shapes = [FormalScalars::None; 33];
+        shapes[0] = FormalScalars::new(false, true, Some(u32::MAX as usize));
+        shapes[1] = FormalScalars::Runtime;
+        shapes[32] = FormalScalars::new(true, true, None);
+        let values = formal_value_columns(shapes.into_iter(), true);
+        assert_eq!(values[0], ValueId::new(3));
+        assert_eq!(values[1], ValueId::new(1));
+        assert!(values[2..32].iter().all(Option::is_none));
+        assert_eq!(values[32], ValueId::new(4294967298));
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn erased_observations_can_use_the_last_value_id() {
+        let shapes = [
+            FormalScalars::new(false, true, Some(usize::MAX - 1)),
+            FormalScalars::new(true, true, None),
+        ];
+        assert_eq!(
+            formal_value_columns(shapes.into_iter(), false),
+            [1, u64::MAX].map(ValueId::new)
+        );
+    }
+
+    #[test]
+    fn formal_value_columns_assigns_runtime_then_result_then_erased() {
         let shapes = [
             FormalScalars::new(true, false, None),
             FormalScalars::new(false, true, Some(2)),

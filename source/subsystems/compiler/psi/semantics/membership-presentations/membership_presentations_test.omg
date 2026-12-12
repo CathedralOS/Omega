@@ -161,3 +161,51 @@ machine byte_carriers_layout_width_and_bounds_test()
     expect(!|bc|::byte_operation_bounds_hold(|bc|::OP_SUBSLICE, 0u64, 11u64, 10u64, 16u64, 0u64));
     expect(|bc|::byte_operation_bounds_hold(|bc|::OP_FIXED_ARRAY, 0u64, 0u64, 0u64, 32u64, 32u64));
 }
+
+machine membership_presentation_sorted_index_lookup_test()
+    satisfies PsiSemanticsMembershipPresentationsTests::run
+    crashes? Trap
+{
+    let index: [|mp|::SemanticCarrierEntry; 5] = [
+        |mp|::SemanticCarrierEntry {
+            semantic_domain_id: 100u32,
+            carrier_type_id: 1u32,
+            domain_index: 0u64
+        },
+        |mp|::SemanticCarrierEntry {
+            semantic_domain_id: 100u32,
+            carrier_type_id: 2u32,
+            domain_index: 2u64
+        },
+        |mp|::SemanticCarrierEntry {
+            semantic_domain_id: 200u32,
+            carrier_type_id: 1u32,
+            domain_index: 1u64
+        },
+        |mp|::SemanticCarrierEntry {
+            semantic_domain_id: 200u32,
+            carrier_type_id: 2u32,
+            domain_index: 3u64
+        },
+        |mp|::SemanticCarrierEntry {
+            semantic_domain_id: 200u32,
+            carrier_type_id: 2u32,
+            domain_index: 4u64
+        }
+    ];
+
+    // Unique hits resolve directly to their domain ordinal.
+    let hit_first: |mp|::SortedDomainMatch = |mp|::resolve_unique_domain_sorted(@index[..], 5u64, 100u32, 2u32);
+    expect(hit_first.unique && hit_first.domain_index == 2u64);
+
+    let hit_mid: |mp|::SortedDomainMatch = |mp|::resolve_unique_domain_sorted(@index[..], 5u64, 200u32, 1u32);
+    expect(hit_mid.unique && hit_mid.domain_index == 1u64);
+
+    // Duplicate (200, 2) is rejected as non-unique.
+    let dup_hit: |mp|::SortedDomainMatch = |mp|::resolve_unique_domain_sorted(@index[..], 5u64, 200u32, 2u32);
+    expect(!dup_hit.unique);
+
+    // Absent key is rejected.
+    let miss_hit: |mp|::SortedDomainMatch = |mp|::resolve_unique_domain_sorted(@index[..], 5u64, 150u32, 1u32);
+    expect(!miss_hit.unique);
+}

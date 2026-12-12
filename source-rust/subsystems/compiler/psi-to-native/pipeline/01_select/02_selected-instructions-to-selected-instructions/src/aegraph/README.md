@@ -2,9 +2,21 @@
 
 The [placement and matrix results](placement_measurements.md) cover the complete generated scalar family and 33 application builds per architecture. The [byte benchmark](byte_measurements.md) compares the extractor's proposal with the retained sequence. It counts unknown encodings and unresolved placements separately. Selection charges temporary copies for external outputs before it commits a rewrite.
 
+The independent placement replay tracks scalar and SIMD register banks separately. A write can destroy a raw input only within its own bank. When a placement needs scratch storage, the replay prices each saved value with its bank's copy instruction and checks the resulting order against the recorded lifetimes. An unknown required price, inconsistent bank or exhausted search leaves the placement unproved.
+
 A multiply used twice can be computed once or folded into two instructions. The best choice for a second value in the same block can be different. The extractor compares complete schedules even when all paths rejoin at a single output. The [stage entry](../../optimize_selected_instructions.rs) runs the surrounding rewrites. The [graph pass](mod.rs) builds, rewrites and extracts each eligible region.
 
-## Decision
+A required output already pays for its computation. For example, when both `value * 24` and `base + value * 24` escape on x86-64, one immediate multiply can feed an ordinary add. A shifted add that also needs a separate `value * 3` instruction pays for that instruction if the shifted add is its only user. The reuse pass counts distinct selected parents, so using the same value twice in one instruction does not make it free.
+
+For otherwise equal byte costs, the selector prefers to consume a proved constant as an immediate when doing so releases its register. This can avoid a preservation copy if another output reuses the input's home. The choice uses the graph's existing constant fact.
+
+Two consumers can also drop the same intermediate together. For example, `2 * index + 1` and `2 * index + 2` can share a shift. On x86-64 a scaled address can instead produce the first output and an increment can produce the second from it. For regions with shared computations and several outputs, the extractor prices one more proposal with only required outputs available. It charges every instruction in the resulting schedule. The regression in [the byte-cost tests](encoded_cost_tests.rs) checks all three scale factors and several offsets.
+
+## Encoded size and latency
+
+Production selection now [compares target encodings](../../README.md#how-the-selector-compares-encoded-sizes). The older sum-of-latency experiments below remain separate. In the rejoined Arm64 diamond, two fused multiply-adds and an XOR use twelve bytes. Sharing one multiply between two adds and the XOR uses sixteen. The latter wins the latency sum by one cycle. The latency tests still measure this distinction. The production regression checks the shorter sequence and the corresponding x86-64 sharing case.
+
+## Earlier decision
 
 Keep local tree DP and the single sharing-aware proposal enabled. Keep `region-lookback` off by default. Defer independent per-producer search, exact production extraction and a larger set of alternatives per class.
 

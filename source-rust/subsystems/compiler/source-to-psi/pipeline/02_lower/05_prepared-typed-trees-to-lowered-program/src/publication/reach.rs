@@ -13,6 +13,7 @@ use terminal_check_tables::{Checked, contracts::StaticCallableEnvelope};
 use terminal_psi::{
     ServiceDeclaration, TerminalCallableEnvelope, TerminalCallableTermination, TerminalModule,
 };
+use terminal_semantics::body_services::ServiceCallers;
 
 use crate::Elaboration;
 
@@ -265,47 +266,50 @@ pub(crate) fn source_closure(
     context: MachineId,
     roots: &[ServiceReachId],
 ) -> Checked<Vec<ServiceReachId>> {
-    if roots.is_empty() {
-        return Ok(Vec::new());
+    struct Frame<'a> {
+        service: ServiceReachId,
+        siblings: &'a [ServiceReachId],
     }
-    let mut pending = roots.iter().map(|id| (*id, false)).collect::<Vec<_>>();
-    let mut active = Vec::new();
+
+    // Borrow the remaining siblings in each row. The stack grows only with
+    // inheritance depth, even when many roots or parents point to one service.
+    let mut path: Vec<Frame<'_>> = Vec::new();
     let mut completed = Vec::new();
-    while let Some((id, exiting)) = pending.pop() {
-        let id = typed.service_reaches.canonical_id(id);
+    let mut remaining = roots;
+    loop {
+        let Some((&source, siblings)) = remaining.split_last() else {
+            let Some(frame) = path.pop() else {
+                return Ok(completed);
+            };
+            let position = completed.partition_point(|&id| id < frame.service);
+            completed.insert(position, frame.service);
+            remaining = frame.siblings;
+            continue;
+        };
+
+        remaining = siblings;
+        let service = typed.service_reaches.canonical_id(source);
+        let Err(position) = completed.binary_search(&service) else {
+            continue;
+        };
         let definition = typed
             .service_reaches
-            .definition(id)
+            .definition(service)
             .ok_or_else(|| identity(context, "service reach names an unknown declaration"))?;
-        if exiting {
-            if active.pop() != Some(id) {
-                return Err(identity(
-                    context,
-                    "service closure lost its active declaration",
-                ));
-            }
-            completed.push(id);
+        if definition.parents.is_empty() {
+            completed.insert(position, service);
             continue;
         }
-        if active.contains(&id) {
+        if path.iter().any(|frame| frame.service == service) {
             return Err(crate::reject(
                 context,
                 crate::SourceOrigin::Unpositioned(crate::Unpositioned::MachineEntry),
                 "service inheritance has a cycle",
             ));
         }
-        if completed.contains(&id) {
-            continue;
-        }
-        active.push(id);
-        pending.push((id, true));
-        pending.extend(definition.parents.iter().map(|parent| (*parent, false)));
+        path.push(Frame { service, siblings });
+        remaining = &definition.parents;
     }
-    if completed.len() > 1 && !completed.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-        completed.sort_by_key(|id| id.0);
-        completed.dedup();
-    }
-    Ok(completed)
 }
 
 /// Writtenness comes from the exact source declaration, including a closed
@@ -503,137 +507,123 @@ pub(crate) fn publish(
             terminal_semantics::callable_values::terminal_callable_values(&elaboration.module).ok()
         })
         .flatten();
-    let mut contributed = Vec::new();
-    loop {
-        let mut changed = false;
-        for machine in &elaboration.module.machines {
-            let caller = position(machine.id)?;
-            if ceilings
-                .get(caller)
-                .ok_or_else(|| identity(machine.id, "machine has no authored reach metadata"))?
-                .is_some()
-            {
-                continue;
+    // Resolve fixed contributions once. Only dependencies on other machine
+    // rows need to be revisited when a callee gains a service.
+    let mut callers = ServiceCallers::new(published.len());
+    let machine_count = published.len();
+    for machine in &elaboration.module.machines {
+        let caller = position(machine.id)?;
+        if ceilings
+            .get(caller)
+            .ok_or_else(|| identity(machine.id, "machine has no authored reach metadata"))?
+            .is_some()
+        {
+            continue;
+        }
+        let row = published
+            .get_mut(caller)
+            .ok_or_else(|| identity(machine.id, "caller lost its published reach row"))?;
+        for call in machine.module_invocations() {
+            let callee = position(call.inputs.callee)?;
+            if callee >= machine_count {
+                return Err(identity(
+                    machine.id,
+                    "reach call names a machine outside the module",
+                ));
             }
-            contributed.clear();
-            for call in machine.module_invocations() {
-                let row = published
-                    .get(position(call.inputs.callee)?)
-                    .ok_or_else(|| {
-                        identity(machine.id, "reach call names a machine outside the module")
-                    })?;
-                union(&mut contributed, row);
-            }
-            for call in machine.callable_invocations() {
-                let narrowed = callable_values.as_ref().and_then(|values| {
-                    let possibilities =
-                        terminal_semantics::callable_values::resolve_callable_value(
-                            values,
-                            terminal_semantics::callable_values::CallableValueQuery::Scalar {
-                                machine: machine.id,
-                                value: call.inputs.callee,
-                                contract: call.inputs.contract,
-                            },
-                        )
-                        .ok()?;
-                    (!possibilities.descriptors.is_empty()
-                        || !possibilities.inputs.is_empty()
-                        || !possibilities.unresolved_ceilings.is_empty())
-                    .then_some(possibilities)
-                });
-                if let Some(possibilities) = narrowed {
-                    for descriptor_id in &possibilities.descriptors {
-                        let descriptor = elaboration
-                            .module
-                            .execution
-                            .callables
-                            .descriptor(*descriptor_id)
-                            .ok_or_else(|| {
-                                identity(
-                                    machine.id,
-                                    "reach call lost its retained callable descriptor",
-                                )
-                            })?;
-                        let row =
-                            published
-                                .get(position(descriptor.machine)?)
-                                .ok_or_else(|| {
-                                    identity(
-                                        machine.id,
-                                        "reach descriptor names a machine outside the module",
-                                    )
-                                })?;
-                        union(&mut contributed, row);
+            callers.record(caller, callee);
+        }
+        for call in machine.callable_invocations() {
+            let narrowed = callable_values.as_ref().and_then(|values| {
+                let possibilities = terminal_semantics::callable_values::resolve_callable_value(
+                    values,
+                    terminal_semantics::callable_values::CallableValueQuery::Scalar {
+                        machine: machine.id,
+                        value: call.inputs.callee,
+                        contract: call.inputs.contract,
+                    },
+                )
+                .ok()?;
+                (!possibilities.descriptors.is_empty()
+                    || !possibilities.inputs.is_empty()
+                    || !possibilities.unresolved_ceilings.is_empty())
+                .then_some(possibilities)
+            });
+            if let Some(possibilities) = narrowed {
+                for descriptor_id in &possibilities.descriptors {
+                    let descriptor = elaboration
+                        .module
+                        .execution
+                        .callables
+                        .descriptor(*descriptor_id)
+                        .ok_or_else(|| {
+                            identity(
+                                machine.id,
+                                "reach call lost its retained callable descriptor",
+                            )
+                        })?;
+                    let callee = position(descriptor.machine)?;
+                    if callee >= machine_count {
+                        return Err(identity(
+                            machine.id,
+                            "reach descriptor names a machine outside the module",
+                        ));
                     }
-                    for input in &possibilities.inputs {
-                        let contract = elaboration
-                            .module
-                            .execution
-                            .callables
-                            .contract(input.contract)
-                            .ok_or_else(|| {
-                                identity(
-                                    machine.id,
-                                    "reach call lost its retained callable contract",
-                                )
-                            })?;
-                        union(&mut contributed, &contract.envelope.service_reach);
-                    }
-                    for ceiling in &possibilities.unresolved_ceilings {
-                        let contract = elaboration
-                            .module
-                            .execution
-                            .callables
-                            .contract(*ceiling)
-                            .ok_or_else(|| {
-                                identity(
-                                    machine.id,
-                                    "reach call lost its retained callable contract",
-                                )
-                            })?;
-                        union(&mut contributed, &contract.envelope.service_reach);
-                    }
-                } else {
+                    callers.record(caller, callee);
+                }
+                for input in &possibilities.inputs {
                     let contract = elaboration
                         .module
                         .execution
                         .callables
-                        .contract(call.inputs.contract)
+                        .contract(input.contract)
                         .ok_or_else(|| {
                             identity(machine.id, "reach call lost its retained callable contract")
                         })?;
-                    union(&mut contributed, &contract.envelope.service_reach);
+                    union(row, &contract.envelope.service_reach);
                 }
-            }
-            for call in machine.boundary_invocations() {
-                let boundary = elaboration
+                for ceiling in &possibilities.unresolved_ceilings {
+                    let contract = elaboration
+                        .module
+                        .execution
+                        .callables
+                        .contract(*ceiling)
+                        .ok_or_else(|| {
+                            identity(machine.id, "reach call lost its retained callable contract")
+                        })?;
+                    union(row, &contract.envelope.service_reach);
+                }
+            } else {
+                let contract = elaboration
                     .module
-                    .boundary_machine(call.boundary)
+                    .execution
+                    .callables
+                    .contract(call.inputs.contract)
                     .ok_or_else(|| {
-                        identity(
-                            machine.id,
-                            "reach call lost its retained boundary declaration",
-                        )
+                        identity(machine.id, "reach call lost its retained callable contract")
                     })?;
-                union(&mut contributed, &boundary.published_service_ceiling);
-                if let Some(&(_, work_pos)) =
-                    install_work.iter().find(|(id, _)| *id == call.boundary)
-                    && let Some(work_row) = published.get(work_pos)
-                {
-                    union(&mut contributed, work_row);
-                }
+                union(row, &contract.envelope.service_reach);
             }
-            let row = published
-                .get_mut(caller)
-                .ok_or_else(|| identity(machine.id, "caller lost its published reach row"))?;
-            let before = row.len();
-            union(row, &contributed);
-            changed |= row.len() != before;
         }
-        if !changed {
-            break;
+        for call in machine.boundary_invocations() {
+            let boundary = elaboration
+                .module
+                .boundary_machine(call.boundary)
+                .ok_or_else(|| {
+                    identity(
+                        machine.id,
+                        "reach call lost its retained boundary declaration",
+                    )
+                })?;
+            union(row, &boundary.published_service_ceiling);
+            if let Some(&(_, work_pos)) = install_work.iter().find(|(id, _)| *id == call.boundary)
+                && work_pos < machine_count
+            {
+                callers.record(caller, work_pos);
+            }
         }
     }
+    callers.propagate(&mut published);
     for &(boundary_id, work_pos) in &install_work {
         if let Some(work_row) = published.get(work_pos) {
             if let Some(boundary) = elaboration
@@ -805,6 +795,77 @@ mod tests {
     use crate::source_state::trait_definition::{AppliedTraitScope, TraitDefinition};
     use crate::source_symbols::SymbolTableBuilder;
     use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn source_closure_visits_every_root_and_canonicalizes_shared_parents() {
+        let context = MachineId::new(1).unwrap();
+        let mut typed = TypedTrees::default();
+        let services = &mut typed.service_reaches;
+        let base = services.intern(symbols::SymbolHandle::from_parts(1, 1), "Base");
+        let alias = services.intern(symbols::SymbolHandle::from_parts(2, 1), "Alias");
+        let left = services.intern(symbols::SymbolHandle::from_parts(3, 1), "Left");
+        let right = services.intern(symbols::SymbolHandle::from_parts(4, 1), "Right");
+        let root = services.intern(symbols::SymbolHandle::from_parts(5, 1), "Root");
+        services.set_canonical_id(alias, base);
+        services.set_parents(left, vec![alias]);
+        services.set_parents(right, vec![base]);
+        services.set_parents(root, vec![left, right]);
+        let mut roots = [alias; 65];
+        roots[64] = root;
+        assert_eq!(
+            source_closure(&typed, context, &roots).unwrap(),
+            [base, left, right, root]
+        );
+        assert!(source_closure(&typed, context, &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn source_closure_walks_a_deep_inheritance_chain() {
+        let context = MachineId::new(1).unwrap();
+        let mut typed = TypedTrees::default();
+        let chain: [ServiceReachId; 70] = std::array::from_fn(|index| {
+            let symbol = symbols::SymbolHandle::from_parts(index as u32 + 1, 1);
+            typed
+                .service_reaches
+                .intern(symbol, &format!("Service{index}"))
+        });
+        for pair in chain.windows(2) {
+            typed.service_reaches.set_parents(pair[1], vec![pair[0]]);
+        }
+        assert_eq!(
+            source_closure(&typed, context, &chain[69..]).unwrap(),
+            chain
+        );
+    }
+
+    #[test]
+    fn source_closure_rejects_unknown_parents_and_cycles() {
+        let context = MachineId::new(1).unwrap();
+        let mut typed = TypedTrees::default();
+        let first = typed
+            .service_reaches
+            .intern(symbols::SymbolHandle::from_parts(1, 1), "First");
+        let second = typed
+            .service_reaches
+            .intern(symbols::SymbolHandle::from_parts(2, 1), "Second");
+        typed.service_reaches.set_parents(first, vec![second]);
+        typed
+            .service_reaches
+            .set_parents(second, vec![ServiceReachId::NULL]);
+        assert_eq!(
+            source_closure(&typed, context, &[first])
+                .unwrap_err()
+                .detail,
+            "service reach names an unknown declaration"
+        );
+        typed.service_reaches.set_parents(second, vec![first]);
+        assert_eq!(
+            source_closure(&typed, context, &[first])
+                .unwrap_err()
+                .detail,
+            "service inheritance has a cycle"
+        );
+    }
 
     #[test]
     fn ordinary_contract_traits_cannot_enter_the_service_namespace() {

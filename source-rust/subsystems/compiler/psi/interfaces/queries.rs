@@ -12,12 +12,16 @@ fn find_callback_in_slice(
     if index == first.application_index {
         return Some(first);
     }
-    let last = &callbacks[callbacks.len() - 1];
+    let last_index = callbacks.len() - 1;
+    let last = &callbacks[last_index];
     if index > last.application_index {
         return None;
     }
     if index == last.application_index {
         return Some(last);
+    }
+    if last_index <= 1 {
+        return None;
     }
     if let Some(row) = callbacks.get(index as usize)
         && row.application_index == index
@@ -30,10 +34,10 @@ fn find_callback_in_slice(
     {
         return Some(row);
     }
-    callbacks
+    callbacks[1..last_index]
         .binary_search_by_key(&index, |row| row.application_index)
         .ok()
-        .map(|ordinal| &callbacks[ordinal])
+        .map(|offset| &callbacks[1 + offset])
 }
 
 impl Psi {
@@ -70,6 +74,8 @@ impl Psi {
             0
         } else if boundary == last.boundary {
             last_index
+        } else if last_index <= 1 {
+            return Err(missing.into());
         } else if let Some(slot) = boundary
             .get()
             .checked_sub(1)
@@ -78,7 +84,8 @@ impl Psi {
         {
             slot
         } else {
-            sigs.binary_search_by_key(&boundary, |row| row.boundary)
+            1 + sigs[1..last_index]
+                .binary_search_by_key(&boundary, |row| row.boundary)
                 .map_err(|_| missing.to_owned())?
         };
         if (position != 0 && sigs[position - 1].boundary == boundary)
@@ -113,12 +120,16 @@ impl Psi {
         if id == first.id {
             return Some(first);
         }
-        let last = &signatures[signatures.len() - 1];
+        let last_index = signatures.len() - 1;
+        let last = &signatures[last_index];
         if id > last.id {
             return None;
         }
         if id == last.id {
             return Some(last);
+        }
+        if last_index <= 1 {
+            return None;
         }
         if let Some(slot) = usize::try_from(id.get())
             .ok()
@@ -137,10 +148,10 @@ impl Psi {
         {
             return Some(row);
         }
-        signatures
+        signatures[1..last_index]
             .binary_search_by_key(&id, |row| row.id)
             .ok()
-            .map(|position| &signatures[position])
+            .map(|offset| &signatures[1 + offset])
     }
 
     pub fn service(&self, id: ServiceId) -> Option<&ServiceDeclaration> {

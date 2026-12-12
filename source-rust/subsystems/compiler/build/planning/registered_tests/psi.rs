@@ -401,6 +401,33 @@ fn prepare_filesystem(
 }
 
 #[cfg(windows)]
+fn contains_sorted_file_path<T>(files: &[(Vec<u8>, T)], path: &[u8]) -> bool {
+    let Some(first) = files.first() else {
+        return false;
+    };
+    match first.0.as_slice().cmp(path) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = files.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match files[last_index].0.as_slice().cmp(path) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return false;
+    }
+    files[1..last_index]
+        .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+        .is_ok()
+}
+
+#[cfg(windows)]
 fn prepare_windows_private_filesystem(
     inputs: &TestInvocationInputs,
 ) -> Result<
@@ -432,12 +459,7 @@ fn prepare_windows_private_filesystem(
             ));
         }
         for (index, &byte) in path.iter().enumerate() {
-            if byte == b'/'
-                && inputs
-                    .files
-                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(&path[..index]))
-                    .is_ok()
-            {
+            if byte == b'/' && contains_sorted_file_path(&inputs.files, &path[..index]) {
                 return Err(EngineError::Failed(
                     "an initial file is also a parent directory".into(),
                 ));

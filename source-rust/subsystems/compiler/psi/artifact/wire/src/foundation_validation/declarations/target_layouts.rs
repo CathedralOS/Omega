@@ -21,14 +21,18 @@ fn has_realization_field(
     if target == first.field {
         return true;
     }
-    let last = &fields[fields.len() - 1];
+    let last_index = fields.len() - 1;
+    let last = &fields[last_index];
     if target > last.field {
         return false;
     }
     if target == last.field {
         return true;
     }
-    fields
+    if last_index <= 1 {
+        return false;
+    }
+    fields[1..last_index]
         .binary_search_by_key(&target, |field| field.field)
         .is_ok()
 }
@@ -47,10 +51,24 @@ fn insert_sorted_unique<T: Copy + Ord>(values: &mut Vec<T>, value: T) -> bool {
         values.push(value);
         return true;
     }
-    match values.binary_search(&value) {
+    let first = values[0];
+    match value.cmp(&first) {
+        std::cmp::Ordering::Less => {
+            values.insert(0, value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = values.len() - 1;
+    if last_index <= 1 {
+        values.insert(1, value);
+        return true;
+    }
+    match values[1..last_index].binary_search(&value) {
         Ok(_) => false,
-        Err(insert_index) => {
-            values.insert(insert_index, value);
+        Err(offset) => {
+            values.insert(1 + offset, value);
             true
         }
     }

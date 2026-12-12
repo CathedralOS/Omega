@@ -184,3 +184,22 @@ public machine test_membership_fact_classification()
     assert_true(|signature_and_fact_clauses|::classify_membership_fact_rhs(@disjunction_domains[0u64..4u64]) == |signature_and_fact_clauses|::MEMBERSHIP_FACT_DISJUNCTION_EXPRESSION);
     assert_true(|signature_and_fact_clauses|::classify_membership_fact_rhs(@range_tokens[0u64..4u64]) == |signature_and_fact_clauses|::MEMBERSHIP_FACT_RANGE);
 }
+
+public machine test_assembly_label_lookahead_and_binding_relevance()
+    satisfies Stage01AssemblyAndSignaturesTests::run
+    crashes? Trap
+{
+    assert_true(|assembly_contracts|::is_assembly_instruction_end(|assembly_contracts|::ASM_TOK_SEMICOLON));
+    assert_true(|assembly_contracts|::is_assembly_instruction_end(|assembly_contracts|::ASM_TOK_RIGHT_BRACE));
+    assert_true(!|assembly_contracts|::is_assembly_instruction_end(|assembly_contracts|::ASM_TOK_OTHER));
+
+    assert_true(|assembly_contracts|::assembly_label_starts(true, |assembly_contracts|::ASM_TOK_COLON));
+    assert_true(|assembly_contracts|::assembly_label_starts(true, |assembly_contracts|::ASM_TOK_REQUIRES));
+    assert_true(|assembly_contracts|::assembly_label_starts(true, |assembly_contracts|::ASM_TOK_ENSURES));
+    assert_true(!|assembly_contracts|::assembly_label_starts(true, |assembly_contracts|::ASM_TOK_OTHER));
+    assert_true(!|assembly_contracts|::assembly_label_starts(false, |assembly_contracts|::ASM_TOK_COLON));
+
+    assert_true(|assembly_contracts|::classify_binding_relevance_property(true, false) == |assembly_contracts|::RELEVANCE_OK_ERASED);
+    assert_true(|assembly_contracts|::classify_binding_relevance_property(true, true) == |assembly_contracts|::RELEVANCE_ERR_DUPLICATE);
+    assert_true(|assembly_contracts|::classify_binding_relevance_property(false, false) == |assembly_contracts|::RELEVANCE_ERR_UNKNOWN);
+}

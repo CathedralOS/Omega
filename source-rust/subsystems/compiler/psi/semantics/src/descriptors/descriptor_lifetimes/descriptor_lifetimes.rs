@@ -409,7 +409,10 @@ impl DescriptorFlowEdge {
                     transported.extend(self.borrowed_authority(name));
                 }
             }
-            if transported.len() > before_extend && transported.len() > 1 {
+            if transported.len() > before_extend
+                && transported.len() > 1
+                && !transported.is_sorted_by(|left, right| left < right)
+            {
                 transported.sort_unstable();
                 transported.dedup();
             }
@@ -435,41 +438,43 @@ impl DescriptorFlowEdge {
             return vec![source.clone()];
         }
         let mut names = vec![source.clone()];
+        let mut next_names = Vec::new();
         for (_, effect) in &self.effects {
             let derivations = if authority {
                 &effect.authority_derivations
             } else {
                 &effect.derivations
             };
-            names = names
-                .into_iter()
-                .flat_map(|name| {
-                    let retained = (!effect
-                        .definitions
-                        .iter()
-                        .any(|definition| definition.contains(&name)))
-                    .then(|| name.clone());
-                    retained.into_iter().chain(
-                        derivations
-                            .iter()
-                            .filter_map(move |(from, to)| name.transported(from, to)),
-                    )
-                })
-                .collect();
-            names.sort();
-            names.dedup();
+            next_names.clear();
+            for name in &names {
+                if !effect
+                    .definitions
+                    .iter()
+                    .any(|definition| definition.contains(name))
+                {
+                    next_names.push(name.clone());
+                }
+                for (from, to) in derivations {
+                    if let Some(moved) = name.transported(from, to) {
+                        next_names.push(moved);
+                    }
+                }
+            }
+            std::mem::swap(&mut names, &mut next_names);
+            if !names.is_sorted_by(|left, right| left < right) {
+                names.sort_unstable();
+                names.dedup();
+            }
         }
-        names
-            .into_iter()
-            .filter(|name| !self.ends_address(name))
-            .filter(|name| {
-                !self
+        names.retain(|name| {
+            !self.ends_address(name)
+                && !self
                     .parameters
                     .iter()
                     .chain(&self.definitions)
                     .any(|definition| definition.contains(name))
-            })
-            .collect()
+        });
+        names
     }
 
     fn forward_authority(&self, source: &DescriptorLocation) -> Vec<DescriptorLocation> {

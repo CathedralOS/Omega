@@ -104,14 +104,16 @@ pub(in crate::encoding::recovery) fn binding(
 }
 
 pub(in crate::encoding::recovery) fn target(reader: &mut Reader<'_>) -> Result<String, Error> {
-    let name = reader.string()?;
-    if !target::TargetProfile::ALL
-        .iter()
-        .any(|profile| profile.identity().as_str() == name)
-    {
-        return Err(Error::InvalidValue);
-    }
-    Ok(name)
+    reader.validated_string(|name| {
+        if target::TargetProfile::ALL
+            .iter()
+            .any(|profile| profile.identity().as_str() == name)
+        {
+            Ok(())
+        } else {
+            Err(Error::InvalidValue)
+        }
+    })
 }
 
 pub(in crate::encoding::recovery) fn producer(

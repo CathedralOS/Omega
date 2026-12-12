@@ -615,3 +615,219 @@ public machine check_pattern_head_agreement(
             }
     }
 }
+
+public const VARIANT_LOOKUP_FOUND: u8 = 0u8;
+public const VARIANT_LOOKUP_MISSING: u8 = 1u8;
+public const VARIANT_LOOKUP_AMBIGUOUS: u8 = 2u8;
+
+// Dense symbol-indexed entry mirroring `DataDefinitions::symbol_position`.
+public data DataSymbolPosition [copy] {
+    present: bool;
+    definition_index: u32;
+    has_duplicate: bool;
+}
+
+public data VariantLookupResult [copy] {
+    status: u8;
+    owner_sum_symbol: u32;
+    variant_symbol: u32;
+    used_parent_fast_path: bool;
+}
+
+machine scan_defined_members_indexed(
+    members: @[DeclaredField],
+    member_start: u64,
+    member_length: u64,
+    member_offset: u64
+) -> DefinedRecordCheck
+    requires member_start <= 4294967295u64 && member_length <= 4294967295u64 && member_offset <= member_length
+    terminates by member_length - member_offset
+{
+    transition member_offset < member_length {
+        true -> {
+            let member_index: u64 = member_start + member_offset;
+            match member_index < members.length {
+                true -> {
+                    let member: DeclaredField = members[member_index];
+                    match member.is_variant {
+                        true -> DefinedRecordCheck { subject_kind: SUBJECT_SUM, field_count: 0u64 },
+                        false ->
+                            match member.exact_owner {
+                                true -> scan_defined_members_indexed(members, member_start, member_length, member_offset + 1u64),
+                                false -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 }
+                            }
+                    }
+                },
+                false -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 }
+            }
+        },
+        false -> DefinedRecordCheck { subject_kind: SUBJECT_RECORD, field_count: member_length }
+    }
+}
+
+// O(1) indexed counterpart to `check_defined_record` mirroring `defined_record`
+// using `DataDefinitions::symbol_position` instead of scanning all definitions.
+public machine check_defined_record_indexed(
+    symbol_positions: @[DataSymbolPosition],
+    definitions: @[DataDefSummary],
+    members: @[DeclaredField],
+    target_symbol: u32
+) -> DefinedRecordCheck {
+    let symbol_slot: u64 = target_symbol as u64;
+    match symbol_slot < symbol_positions.length {
+        false -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 },
+        true -> {
+            let entry: DataSymbolPosition = symbol_positions[symbol_slot];
+            let definition_slot: u64 = entry.definition_index as u64;
+            match entry.present && !entry.has_duplicate && definition_slot < definitions.length {
+                false -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 },
+                true -> {
+                    let definition: DataDefSummary = definitions[definition_slot];
+                    scan_defined_members_indexed(members, definition.member_start as u64, definition.member_len as u64, 0u64)
+                }
+            }
+        }
+    }
+}
+
+machine count_variant_in_definition(
+    members: @[DeclaredField],
+    member_start: u64,
+    member_length: u64,
+    target_variant: u32,
+    member_offset: u64,
+    matches_found: u8
+) -> u8
+    requires member_start <= 4294967295u64 && member_length <= 4294967295u64 && member_offset <= member_length
+    terminates by member_length - member_offset
+{
+    transition member_offset < member_length {
+        true -> {
+            let member_index: u64 = member_start + member_offset;
+            match member_index < members.length {
+                true -> {
+                    let member: DeclaredField = members[member_index];
+                    match member.is_variant && member.symbol == target_variant {
+                        true ->
+                            match matches_found >= 1u8 {
+                                true -> 2u8,
+                                false -> count_variant_in_definition(members, member_start, member_length, target_variant, member_offset + 1u64, 1u8)
+                            },
+                        false -> count_variant_in_definition(members, member_start, member_length, target_variant, member_offset + 1u64, matches_found)
+                    }
+                },
+                false -> matches_found
+            }
+        },
+        false -> matches_found
+    }
+}
+
+machine fallback_scan_variant_definitions(
+    definitions: @[DataDefSummary],
+    members: @[DeclaredField],
+    target_variant: u32,
+    definition_index: u64,
+    matches_found: u8,
+    matched_sum_symbol: u32
+) -> VariantLookupResult
+    requires definition_index <= definitions.length
+    terminates by definitions.length - definition_index
+{
+    transition definition_index < definitions.length {
+        true -> {
+            let definition: DataDefSummary = definitions[definition_index];
+            let local_matches: u8 = count_variant_in_definition(
+                members,
+                definition.member_start as u64,
+                definition.member_len as u64,
+                target_variant,
+                0u64,
+                0u8
+            );
+            match local_matches == 0u8 {
+                true -> fallback_scan_variant_definitions(definitions, members, target_variant, definition_index + 1u64, matches_found, matched_sum_symbol),
+                false ->
+                    match local_matches > 1u8 || matches_found >= 1u8 {
+                        true ->
+                            VariantLookupResult {
+                                status: VARIANT_LOOKUP_AMBIGUOUS,
+                                owner_sum_symbol: 0u32,
+                                variant_symbol: 0u32,
+                                used_parent_fast_path: false
+                            },
+                        false -> fallback_scan_variant_definitions(definitions, members, target_variant, definition_index + 1u64, 1u8, definition.symbol)
+                    }
+            }
+        },
+        false ->
+            match matches_found == 1u8 {
+                true ->
+                    VariantLookupResult {
+                        status: VARIANT_LOOKUP_FOUND,
+                        owner_sum_symbol: matched_sum_symbol,
+                        variant_symbol: target_variant,
+                        used_parent_fast_path: false
+                    },
+                false -> VariantLookupResult {
+                        status: VARIANT_LOOKUP_MISSING,
+                        owner_sum_symbol: 0u32,
+                        variant_symbol: 0u32,
+                        used_parent_fast_path: false
+                    }
+            }
+    }
+}
+
+// Mirrors `check_head`'s variant lookup: probes the unique parent sum in O(1)
+// via `symbol_positions` before falling back to scanning all definitions.
+public machine lookup_variant_in_owner_sum(
+    symbol_positions: @[DataSymbolPosition],
+    definitions: @[DataDefSummary],
+    members: @[DeclaredField],
+    parent_sum_symbol: u32,
+    target_variant: u32
+) -> VariantLookupResult {
+    let parent_slot: u64 = parent_sum_symbol as u64;
+    match parent_slot < symbol_positions.length {
+        true -> {
+            let entry: DataSymbolPosition = symbol_positions[parent_slot];
+            let definition_slot: u64 = entry.definition_index as u64;
+            match entry.present && !entry.has_duplicate && definition_slot < definitions.length {
+                true -> {
+                    let definition: DataDefSummary = definitions[definition_slot];
+                    let parent_matches: u8 = count_variant_in_definition(
+                        members,
+                        definition.member_start as u64,
+                        definition.member_len as u64,
+                        target_variant,
+                        0u64,
+                        0u8
+                    );
+                    match parent_matches == 1u8 {
+                        true ->
+                            VariantLookupResult {
+                                status: VARIANT_LOOKUP_FOUND,
+                                owner_sum_symbol: definition.symbol,
+                                variant_symbol: target_variant,
+                                used_parent_fast_path: true
+                            },
+                        false ->
+                            match parent_matches > 1u8 {
+                                true ->
+                                    VariantLookupResult {
+                                        status: VARIANT_LOOKUP_AMBIGUOUS,
+                                        owner_sum_symbol: 0u32,
+                                        variant_symbol: 0u32,
+                                        used_parent_fast_path: true
+                                    },
+                                false -> fallback_scan_variant_definitions(definitions, members, target_variant, 0u64, 0u8, 0u32)
+                            }
+                    }
+                },
+                false -> fallback_scan_variant_definitions(definitions, members, target_variant, 0u64, 0u8, 0u32)
+            }
+        },
+        false -> fallback_scan_variant_definitions(definitions, members, target_variant, 0u64, 0u8, 0u32)
+    }
+}

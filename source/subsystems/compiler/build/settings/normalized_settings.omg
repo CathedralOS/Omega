@@ -13,11 +13,17 @@ public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = 64u64;
 // Default PE optional-header Subsystem word (Windows console = 3).
 public const DEFAULT_PE_SUBSYSTEM: u16 = 3u16;
 
-// X86DeploymentClaim tags.
+// X86DeploymentClaim tags (1:1 with `settings/normalized/settings.rs`).
 public const X86_CLAIM_BASELINE: u8 = 0u8;
 public const X86_CLAIM_AVX_FMA3: u8 = 1u8;
 public const X86_CLAIM_AVX_VNNI: u8 = 2u8;
 public const X86_CLAIM_AVX_FMA3_AVX_VNNI: u8 = 3u8;
+public const X86_CLAIM_AES_NI: u8 = 4u8;
+public const X86_CLAIM_SHA_NI: u8 = 5u8;
+public const X86_CLAIM_AES_NI_SHA_NI: u8 = 6u8;
+public const X86_CLAIM_COMPARE_EXCHANGE_16_BYTES: u8 = 7u8;
+public const X86_CLAIM_AVX512_VNNI: u8 = 8u8;
+public const X86_CLAIM_AVX512F: u8 = 9u8;
 
 // X86DeploymentClaim admission status.
 public const X86_CLAIM_ADMIT_NONE: u8 = 0u8;
@@ -171,6 +177,36 @@ public machine evaluated_build_settings_default(
         elf_interpreters: elf_selections_empty(),
         tests_disabled: false,
         proof_index_expansion_terms: DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+    }
+}
+
+public machine x86_deployment_claim_features(
+    claim: u8,
+    profile: u8
+) -> |xf|::X86FeatureSet {
+    let has_native: bool = |tp|::profile_has_native_realization(profile);
+    transition !has_native {
+        true -> |xf|::x86_set_empty(),
+        _ -> {
+            let native_target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_arm64());
+            transition native_target.architecture != |tp|::ARCH_X86_64 {
+                true -> |xf|::x86_set_empty(),
+                _ ->
+                    match claim {
+                        1u8 -> |xf|::x86_set_with(|xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX), |xf|::X86_FEAT_FMA3),
+                        2u8 -> |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX_VNNI),
+                        3u8 ->
+                            |xf|::x86_set_with(|xf|::x86_set_with(|xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX), |xf|::X86_FEAT_FMA3), |xf|::X86_FEAT_AVX_VNNI),
+                        4u8 -> |xf|::x86_set_from_feature(|xf|::X86_FEAT_AES_NI),
+                        5u8 -> |xf|::x86_set_from_feature(|xf|::X86_FEAT_SHA_NI),
+                        6u8 -> |xf|::x86_set_with(|xf|::x86_set_from_feature(|xf|::X86_FEAT_AES_NI), |xf|::X86_FEAT_SHA_NI),
+                        7u8 -> |xf|::x86_set_from_feature(|xf|::X86_FEAT_COMPARE_EXCHANGE_16_BYTES),
+                        8u8 -> |xf|::x86_set_with(|xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX512VL), |xf|::X86_FEAT_AVX512_VNNI),
+                        9u8 -> |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX512F),
+                        _ -> |xf|::x86_set_empty()
+                    }
+            }
+        }
     }
 }
 

@@ -370,7 +370,7 @@ public machine shift_term_buf(
         wt[0] = root;
         ws[0] = cutoff;
         wf[0] = 0;
-        loop_s(ta, wt, ws, wf, vs, 1, 0, amount, 1048576)
+        loop_s(ta, wt, ws, wf, vs, 1, 0, amount, 0)
     }
     machine loop_s(
         ta: @mutable |tm|::TermArena,
@@ -381,14 +381,15 @@ public machine shift_term_buf(
         wp: u32,
         vp: u32,
         amount: u32,
-        fuel: u32
+        steps: u32
     ) -> u32
-        terminates by fuel
+        requires steps <= 1048576
+        terminates by 1048576 - steps
     {
         transition wp > 0 && ((wp - 1) as u64) < wt.length && ((wp - 1) as u64) < ws.length && ((wp - 1) as u64) < wf.length {
             true -> {
-                transition fuel > 0 {
-                    true -> pop(ta, wt, ws, wf, vs, wp - 1, vp, amount, fuel - 1),
+                transition steps < 1048576 {
+                    true -> pop(ta, wt, ws, wf, vs, wp - 1, vp, amount, steps + 1),
                     _ -> |tm|::TERM_DUMMY
                 }
             },
@@ -420,16 +421,16 @@ public machine shift_term_buf(
         nwp: u32,
         vp: u32,
         amount: u32,
-        fuel: u32
+        steps: u32
     ) -> u32
-        requires (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length
+        requires (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length, steps <= 1048576
     {
         let h: u32 = wt[nwp as u64];
         let sc: u32 = ws[nwp as u64];
         let st: u8 = wf[nwp as u64];
         transition st == 0 {
-            true -> enter(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, fuel),
-            _ -> rebuild(ta, wt, ws, wf, vs, nwp, vp, h, amount, fuel)
+            true -> enter(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, steps),
+            _ -> rebuild(ta, wt, ws, wf, vs, nwp, vp, h, amount, steps)
         }
     }
     machine enter(
@@ -443,12 +444,12 @@ public machine shift_term_buf(
         h: u32,
         sc: u32,
         amount: u32,
-        fuel: u32
+        steps: u32
     ) -> u32
-        requires (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length
+        requires (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length, steps <= 1048576
     {
         transition h < |tm|::MAX_TERMS {
-            true -> enter_valid(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, fuel),
+            true -> enter_valid(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, steps),
             _ -> |tm|::TERM_DUMMY
         }
     }
@@ -463,13 +464,13 @@ public machine shift_term_buf(
         h: u32,
         sc: u32,
         amount: u32,
-        fuel: u32
+        steps: u32
     ) -> u32
-        requires (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length, h < |tm|::MAX_TERMS
+        requires (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length, h < |tm|::MAX_TERMS, steps <= 1048576
     {
         transition (ta.req_bind[h] as u32) <= sc {
-            true -> push_v(ta, wt, ws, wf, vs, nwp, vp, h, amount, fuel),
-            _ -> inspect(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, fuel)
+            true -> push_v(ta, wt, ws, wf, vs, nwp, vp, h, amount, steps),
+            _ -> inspect(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, steps)
         }
     }
     machine push_v(
@@ -482,10 +483,12 @@ public machine shift_term_buf(
         vp: u32,
         v: u32,
         amount: u32,
-        fuel: u32
-    ) -> u32 {
+        steps: u32
+    ) -> u32
+        requires steps <= 1048576
+    {
         transition vp < 4294967295 && (vp as u64) < vs.length {
-            true -> do_pv(ta, wt, ws, wf, vs, nwp, vp, v, amount, fuel),
+            true -> do_pv(ta, wt, ws, wf, vs, nwp, vp, v, amount, steps),
             _ -> |tm|::TERM_DUMMY
         }
     }
@@ -499,12 +502,12 @@ public machine shift_term_buf(
         vp: u32,
         v: u32,
         amount: u32,
-        fuel: u32
+        steps: u32
     ) -> u32
-        requires vp < 4294967295, (vp as u64) < vs.length
+        requires vp < 4294967295, (vp as u64) < vs.length, steps <= 1048576
     {
         vs[vp as u64] = v;
-        loop_s(ta, wt, ws, wf, vs, nwp, vp + 1, amount, fuel)
+        loop_s(ta, wt, ws, wf, vs, nwp, vp + 1, amount, steps)
     }
     machine inspect(
         ta: @mutable |tm|::TermArena,
@@ -517,15 +520,15 @@ public machine shift_term_buf(
         h: u32,
         sc: u32,
         amount: u32,
-        fuel: u32
+        steps: u32
     ) -> u32
-        requires (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length, h < |tm|::MAX_TERMS
+        requires (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length, h < |tm|::MAX_TERMS, steps <= 1048576
     {
         let t: u8 = ta.tag[h];
         let nc: u32 = |tm|::term_subterm_count(t);
         transition nc == 0 {
-            true -> do_leaf(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, t, fuel),
-            _ -> push_fin(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, t, nc, fuel)
+            true -> do_leaf(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, t, steps),
+            _ -> push_fin(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, t, nc, steps)
         }
     }
     machine do_leaf(
@@ -540,14 +543,14 @@ public machine shift_term_buf(
         sc: u32,
         amount: u32,
         t: u8,
-        fuel: u32
+        steps: u32
     ) -> u32
-        requires h < |tm|::MAX_TERMS
+        requires h < |tm|::MAX_TERMS, steps <= 1048576
     {
         let idx: u32 = ta.c0[h];
         transition t == |tm|::T_VAR && idx >= sc && idx <= 4294967295 - amount {
-            true -> mk_v(ta, wt, ws, wf, vs, nwp, vp, idx + amount, amount, fuel),
-            _ -> push_v(ta, wt, ws, wf, vs, nwp, vp, h, amount, fuel)
+            true -> mk_v(ta, wt, ws, wf, vs, nwp, vp, idx + amount, amount, steps),
+            _ -> push_v(ta, wt, ws, wf, vs, nwp, vp, h, amount, steps)
         }
     }
     machine mk_v(
@@ -560,10 +563,12 @@ public machine shift_term_buf(
         vp: u32,
         nidx: u32,
         amount: u32,
-        fuel: u32
-    ) -> u32 {
+        steps: u32
+    ) -> u32
+        requires steps <= 1048576
+    {
         let nv: u32 = |tm|::term_var(ta, nidx);
-        push_v(ta, wt, ws, wf, vs, nwp, vp, nv, amount, fuel)
+        push_v(ta, wt, ws, wf, vs, nwp, vp, nv, amount, steps)
     }
     machine push_fin(
         ta: @mutable |tm|::TermArena,
@@ -578,12 +583,12 @@ public machine shift_term_buf(
         amount: u32,
         t: u8,
         nc: u32,
-        fuel: u32
+        steps: u32
     ) -> u32
-        requires (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length
+        requires (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length, steps <= 1048576
     {
         transition nwp < 4294967295 {
-            true -> do_pf(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, t, nc, fuel),
+            true -> do_pf(ta, wt, ws, wf, vs, nwp, vp, h, sc, amount, t, nc, steps),
             _ -> |tm|::TERM_DUMMY
         }
     }
@@ -600,15 +605,15 @@ public machine shift_term_buf(
         amount: u32,
         t: u8,
         nc: u32,
-        fuel: u32
+        steps: u32
     ) -> u32
-        requires nwp < 4294967295, (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length
+        requires nwp < 4294967295, (nwp as u64) < wt.length, (nwp as u64) < ws.length, (nwp as u64) < wf.length, steps <= 1048576
     {
         wt[nwp as u64] = h;
         ws[nwp as u64] = sc;
         wf[nwp as u64] = 1;
         let sp2: u32 = push_ch(ta, wt, ws, wf, nwp + 1, h, sc, t, nc);
-        loop_s(ta, wt, ws, wf, vs, sp2, vp, amount, fuel)
+        loop_s(ta, wt, ws, wf, vs, sp2, vp, amount, steps)
     }
     machine push_ch(
         ta: @|tm|::TermArena,
@@ -662,10 +667,12 @@ public machine shift_term_buf(
         vp: u32,
         h: u32,
         amount: u32,
-        fuel: u32
-    ) -> u32 {
+        steps: u32
+    ) -> u32
+        requires steps <= 1048576
+    {
         transition h < |tm|::MAX_TERMS {
-            true -> do_reb(ta, wt, ws, wf, vs, nwp, vp, h, amount, fuel),
+            true -> do_reb(ta, wt, ws, wf, vs, nwp, vp, h, amount, steps),
             _ -> |tm|::TERM_DUMMY
         }
     }
@@ -679,14 +686,14 @@ public machine shift_term_buf(
         vp: u32,
         h: u32,
         amount: u32,
-        fuel: u32
+        steps: u32
     ) -> u32
-        requires h < |tm|::MAX_TERMS
+        requires h < |tm|::MAX_TERMS, steps <= 1048576
     {
         let t: u8 = ta.tag[h];
         let nc: u32 = |tm|::term_subterm_count(t);
         transition vp >= nc && (vp as u64) <= vs.length && nc <= 4 {
-            true -> pop_ch(ta, wt, ws, wf, vs, nwp, vp - nc, h, amount, t, nc, fuel),
+            true -> pop_ch(ta, wt, ws, wf, vs, nwp, vp - nc, h, amount, t, nc, steps),
             _ -> |tm|::TERM_DUMMY
         }
     }
@@ -702,9 +709,9 @@ public machine shift_term_buf(
         amount: u32,
         t: u8,
         nc: u32,
-        fuel: u32
+        steps: u32
     ) -> u32
-        requires nc <= 4, h < |tm|::MAX_TERMS
+        requires nc <= 4, h < |tm|::MAX_TERMS, steps <= 1048576
     {
         let o0: u32 = ta.c0[h];
         let o1: u32 = ta.c1[h];
@@ -727,8 +734,8 @@ public machine shift_term_buf(
             _ -> o3
         };
         transition n0 == o0 && n1 == o1 && n2 == o2 && n3 == o3 {
-            true -> push_v(ta, wt, ws, wf, vs, nwp, base, h, amount, fuel),
-            _ -> mk_new(ta, wt, ws, wf, vs, nwp, base, t, n0, n1, n2, n3, amount, fuel)
+            true -> push_v(ta, wt, ws, wf, vs, nwp, base, h, amount, steps),
+            _ -> mk_new(ta, wt, ws, wf, vs, nwp, base, t, n0, n1, n2, n3, amount, steps)
         }
     }
     machine read_vs(
@@ -763,10 +770,12 @@ public machine shift_term_buf(
         n2: u32,
         n3: u32,
         amount: u32,
-        fuel: u32
-    ) -> u32 {
+        steps: u32
+    ) -> u32
+        requires steps <= 1048576
+    {
         let nh: u32 = |tm|::term_mk(ta, t, n0, n1, n2, n3);
-        push_v(ta, wt, ws, wf, vs, nwp, base, nh, amount, fuel)
+        push_v(ta, wt, ws, wf, vs, nwp, base, nh, amount, steps)
     }
 }
 
@@ -1154,7 +1163,7 @@ public machine remap(
         rs.work_term[0] = root;
         rs.work_scope[0] = scope as u16;
         rs.work_state[0] = 0;
-        let r: TermRes = loop_r(la, ta, rs, 1, 0, kind, param, lvl_args, 1048576);
+        let r: TermRes = loop_r(la, ta, rs, 1, 0, kind, param, lvl_args, 0);
         remap_scratch_reset(rs);
         r
     }
@@ -1167,14 +1176,15 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        terminates by fuel
+        requires steps <= 1048576
+        terminates by 1048576 - steps
     {
         transition wp > 0 && wp <= REMAP_WORK_CAP {
             true -> {
-                transition fuel > 0 {
-                    true -> pop(la, ta, rs, wp - 1, vp, kind, param, lvl_args, fuel - 1),
+                transition steps < 1048576 {
+                    true -> pop(la, ta, rs, wp - 1, vp, kind, param, lvl_args, steps + 1),
                     _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_STEP_CEILING }
                 }
             },
@@ -1199,16 +1209,16 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires nwp < REMAP_WORK_CAP
+        requires nwp < REMAP_WORK_CAP, steps <= 1048576
     {
         let h: u32 = rs.work_term[nwp];
         let sc: u32 = rs.work_scope[nwp] as u32;
         let st: u8 = rs.work_state[nwp];
         transition st == 0 {
-            true -> enter(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, fuel),
-            _ -> rebuild(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, fuel)
+            true -> enter(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, steps),
+            _ -> rebuild(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, steps)
         }
     }
     machine push_v(
@@ -1221,10 +1231,12 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
-    ) -> TermRes {
+        steps: u32
+    ) -> TermRes
+        requires steps <= 1048576
+    {
         transition vp < REMAP_WORK_CAP {
-            true -> do_pv(la, ta, rs, nwp, vp, v, kind, param, lvl_args, fuel),
+            true -> do_pv(la, ta, rs, nwp, vp, v, kind, param, lvl_args, steps),
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -1238,12 +1250,12 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires vp < REMAP_WORK_CAP
+        requires vp < REMAP_WORK_CAP, steps <= 1048576
     {
         rs.val_stack[vp] = v;
-        loop_r(la, ta, rs, nwp, vp + 1, kind, param, lvl_args, fuel)
+        loop_r(la, ta, rs, nwp, vp + 1, kind, param, lvl_args, steps)
     }
     machine enter(
         la: @mutable |lvl|::LevelArena,
@@ -1256,13 +1268,13 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires nwp < REMAP_WORK_CAP
+        requires nwp < REMAP_WORK_CAP, steps <= 1048576
     {
         transition remap_preserves(ta, kind, h, sc) {
-            true -> push_v(la, ta, rs, nwp, vp, h, kind, param, lvl_args, fuel),
-            _ -> enter_chk_var(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, fuel)
+            true -> push_v(la, ta, rs, nwp, vp, h, kind, param, lvl_args, steps),
+            _ -> enter_chk_var(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, steps)
         }
     }
     machine enter_chk_var(
@@ -1276,13 +1288,13 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires nwp < REMAP_WORK_CAP
+        requires nwp < REMAP_WORK_CAP, steps <= 1048576
     {
         transition h < |tm|::MAX_TERMS && ta.tag[h] == |tm|::T_VAR {
-            true -> enter_leaf_direct(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, fuel),
-            _ -> enter_cache(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, fuel)
+            true -> enter_leaf_direct(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, steps),
+            _ -> enter_cache(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, steps)
         }
     }
     machine enter_leaf_direct(
@@ -1296,13 +1308,13 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires nwp < REMAP_WORK_CAP, h < |tm|::MAX_TERMS
+        requires nwp < REMAP_WORK_CAP, h < |tm|::MAX_TERMS, steps <= 1048576
     {
         let lr: TermRes = remap_leaf(la, ta, kind, param, lvl_args, h, sc);
         transition lr.err == |lvl|::ERR_OK {
-            true -> push_v(la, ta, rs, nwp, vp, lr.handle, kind, param, lvl_args, fuel),
+            true -> push_v(la, ta, rs, nwp, vp, lr.handle, kind, param, lvl_args, steps),
             _ -> lr
         }
     }
@@ -1317,14 +1329,14 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires nwp < REMAP_WORK_CAP
+        requires nwp < REMAP_WORK_CAP, steps <= 1048576
     {
         let cached: u32 = remap_cache_get(rs, h, sc);
         transition cached != 0 {
-            true -> push_v(la, ta, rs, nwp, vp, cached, kind, param, lvl_args, fuel),
-            _ -> enter_node(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, fuel)
+            true -> push_v(la, ta, rs, nwp, vp, cached, kind, param, lvl_args, steps),
+            _ -> enter_node(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, steps)
         }
     }
     machine cache_and_push(
@@ -1339,10 +1351,12 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
-    ) -> TermRes {
+        steps: u32
+    ) -> TermRes
+        requires steps <= 1048576
+    {
         remap_cache_put(rs, h, sc, res);
-        push_v(la, ta, rs, nwp, vp, res, kind, param, lvl_args, fuel)
+        push_v(la, ta, rs, nwp, vp, res, kind, param, lvl_args, steps)
     }
     machine enter_node(
         la: @mutable |lvl|::LevelArena,
@@ -1355,12 +1369,12 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires nwp < REMAP_WORK_CAP
+        requires nwp < REMAP_WORK_CAP, steps <= 1048576
     {
         transition h < |tm|::MAX_TERMS {
-            true -> inspect(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, fuel),
+            true -> inspect(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, steps),
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -1375,15 +1389,15 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires nwp < REMAP_WORK_CAP, h < |tm|::MAX_TERMS
+        requires nwp < REMAP_WORK_CAP, h < |tm|::MAX_TERMS, steps <= 1048576
     {
         let t: u8 = ta.tag[h];
         let nc: u32 = |tm|::term_subterm_count(t);
         transition nc == 0 {
-            true -> do_leaf(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, fuel),
-            _ -> push_fin(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, t, nc, fuel)
+            true -> do_leaf(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, steps),
+            _ -> push_fin(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, t, nc, steps)
         }
     }
     machine do_leaf(
@@ -1397,11 +1411,13 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
-    ) -> TermRes {
+        steps: u32
+    ) -> TermRes
+        requires steps <= 1048576
+    {
         let r: TermRes = remap_leaf(la, ta, kind, param, lvl_args, h, sc);
         transition r.err == |lvl|::ERR_OK {
-            true -> cache_and_push(la, ta, rs, nwp, vp, h, sc, r.handle, kind, param, lvl_args, fuel),
+            true -> cache_and_push(la, ta, rs, nwp, vp, h, sc, r.handle, kind, param, lvl_args, steps),
             _ -> r
         }
     }
@@ -1418,12 +1434,12 @@ public machine remap(
         lvl_args: @[u16],
         t: u8,
         nc: u32,
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires nwp < REMAP_WORK_CAP
+        requires nwp < REMAP_WORK_CAP, steps <= 1048576
     {
         transition sc < 65535 {
-            true -> write_fin(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, t, nc, fuel),
+            true -> write_fin(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, t, nc, steps),
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -1440,15 +1456,15 @@ public machine remap(
         lvl_args: @[u16],
         t: u8,
         nc: u32,
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires nwp < REMAP_WORK_CAP, sc < 65535
+        requires nwp < REMAP_WORK_CAP, sc < 65535, steps <= 1048576
     {
         rs.work_term[nwp] = h;
         rs.work_scope[nwp] = sc as u16;
         rs.work_state[nwp] = 1;
         let sp2: u32 = push_ch(ta, rs, nwp + 1, h, sc, kind, t, nc);
-        loop_r(la, ta, rs, sp2, vp, kind, param, lvl_args, fuel)
+        loop_r(la, ta, rs, sp2, vp, kind, param, lvl_args, steps)
     }
     machine push_ch(
         ta: @|tm|::TermArena,
@@ -1521,10 +1537,12 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
-    ) -> TermRes {
+        steps: u32
+    ) -> TermRes
+        requires steps <= 1048576
+    {
         transition h < |tm|::MAX_TERMS {
-            true -> do_reb(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, fuel),
+            true -> do_reb(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, steps),
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -1539,14 +1557,14 @@ public machine remap(
         kind: u8,
         param: u32,
         lvl_args: @[u16],
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires h < |tm|::MAX_TERMS
+        requires h < |tm|::MAX_TERMS, steps <= 1048576
     {
         let t: u8 = ta.tag[h];
         let nc: u32 = |tm|::term_subterm_count(t);
         transition vp >= nc && vp <= REMAP_WORK_CAP && nc <= 4 {
-            true -> pop_ch(la, ta, rs, nwp, vp - nc, h, sc, kind, param, lvl_args, t, nc, fuel),
+            true -> pop_ch(la, ta, rs, nwp, vp - nc, h, sc, kind, param, lvl_args, t, nc, steps),
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
@@ -1563,9 +1581,9 @@ public machine remap(
         lvl_args: @[u16],
         t: u8,
         nc: u32,
-        fuel: u32
+        steps: u32
     ) -> TermRes
-        requires base <= REMAP_WORK_CAP, nc <= 4, h < |tm|::MAX_TERMS
+        requires base <= REMAP_WORK_CAP, nc <= 4, h < |tm|::MAX_TERMS, steps <= 1048576
     {
         let o0: u32 = ta.c0[h];
         let o1: u32 = ta.c1[h];
@@ -1588,8 +1606,8 @@ public machine remap(
             _ -> o3
         };
         transition n0 == o0 && n1 == o1 && n2 == o2 && n3 == o3 {
-            true -> cache_and_push(la, ta, rs, nwp, base, h, sc, h, kind, param, lvl_args, fuel),
-            _ -> mk_new(la, ta, rs, nwp, base, h, sc, kind, param, lvl_args, t, n0, n1, n2, n3, fuel)
+            true -> cache_and_push(la, ta, rs, nwp, base, h, sc, h, kind, param, lvl_args, steps),
+            _ -> mk_new(la, ta, rs, nwp, base, h, sc, kind, param, lvl_args, t, n0, n1, n2, n3, steps)
         }
     }
     machine read_vs(
@@ -1616,10 +1634,12 @@ public machine remap(
         n1: u32,
         n2: u32,
         n3: u32,
-        fuel: u32
-    ) -> TermRes {
+        steps: u32
+    ) -> TermRes
+        requires steps <= 1048576
+    {
         let nh: u32 = |tm|::term_mk(ta, t, n0, n1, n2, n3);
-        cache_and_push(la, ta, rs, nwp, base, h, sc, nh, kind, param, lvl_args, fuel)
+        cache_and_push(la, ta, rs, nwp, base, h, sc, nh, kind, param, lvl_args, steps)
     }
 }
 

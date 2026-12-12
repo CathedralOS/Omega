@@ -133,65 +133,83 @@ machine mentions_parameter_width_step(
     binders: @[u64],
     stack: @mutable [u64],
     sp: u64,
-    fuel: u64
+    visited: @mutable [bool; 128],
+    rem_unvisited: u64
 ) -> bool
     requires len <= nodes.length
+    requires stack.length <= 64u64
     requires sp <= stack.length
-    terminates by fuel
+    requires rem_unvisited <= 128u64
+    terminates by 65u64 * rem_unvisited + sp
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 {
         true -> false,
         false -> {
             let top_idx: u64 = sp - 1u64;
             let cur: u64 = stack[top_idx];
-            match cur < len {
-                false -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, fuel - 1u64),
-                true -> {
-                    let n: WidthTermNode = nodes[cur];
-                    match n.kind == WT_VALUE {
-                        true ->
-                            match has_width_power_endpoint(n.carrier_kind, n.is_param_width, n.bit_width) {
-                                true -> true,
-                                false -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, fuel - 1u64)
-                            },
+            match cur < len && cur < 128u64 {
+                false -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, visited, rem_unvisited),
+                true ->
+                    match visited[cur] {
+                        true -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, visited, rem_unvisited),
                         false ->
-                            match n.kind == WT_LITERAL {
-                                true -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, fuel - 1u64),
-                                false ->
-                                    match n.kind == WT_SHIFT_LEFT && n.left < len && n.right < len {
-                                        true -> {
-                                            let base: WidthTermNode = nodes[n.left];
-                                            let exp_id: u64 = width_exponent(nodes, len, n.right);
-                                            match base.kind == WT_LITERAL && base.lit_val == 1i64 && exp_id != NO_WIDTH_PARAM && is_width_binder_id_step(
-                                                    binders,
-                                                    0u64,
-                                                    exp_id
-                                                ) {
+                            match rem_unvisited == 0u64 {
+                                true -> false,
+                                false -> {
+                                    visited[cur] = true;
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    let n: WidthTermNode = nodes[cur];
+                                    match n.kind == WT_VALUE {
+                                        true ->
+                                            match has_width_power_endpoint(n.carrier_kind, n.is_param_width, n.bit_width) {
                                                 true -> true,
+                                                false -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, visited, next_rem)
+                                            },
+                                        false ->
+                                            match n.kind == WT_LITERAL {
+                                                true -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, visited, next_rem),
                                                 false ->
-                                                    match top_idx + 1u64 < stack.length {
+                                                    match n.kind == WT_SHIFT_LEFT && n.left < len && n.right < len {
                                                         true -> {
-                                                            stack[top_idx] = n.left;
-                                                            stack[top_idx + 1u64] = n.right;
-                                                            mentions_parameter_width_step(nodes, len, binders, stack, top_idx + 2u64, fuel - 1u64)
+                                                            let base: WidthTermNode = nodes[n.left];
+                                                            let exp_id: u64 = width_exponent(nodes, len, n.right);
+                                                            match base.kind == WT_LITERAL && base.lit_val == 1i64 && exp_id != NO_WIDTH_PARAM
+                                                                    && is_width_binder_id_step(binders, 0u64, exp_id) {
+                                                                true -> true,
+                                                                false ->
+                                                                    match top_idx + 1u64 < stack.length {
+                                                                        true -> {
+                                                                            stack[top_idx] = n.left;
+                                                                            stack[top_idx + 1u64] = n.right;
+                                                                            mentions_parameter_width_step(
+                                                                                nodes,
+                                                                                len,
+                                                                                binders,
+                                                                                stack,
+                                                                                top_idx + 2u64,
+                                                                                visited,
+                                                                                next_rem
+                                                                            )
+                                                                        },
+                                                                        false -> false
+                                                                    }
+                                                            }
                                                         },
-                                                        false -> false
+                                                        false ->
+                                                            match top_idx + 1u64 < stack.length {
+                                                                true -> {
+                                                                    stack[top_idx] = n.left;
+                                                                    stack[top_idx + 1u64] = n.right;
+                                                                    mentions_parameter_width_step(nodes, len, binders, stack, top_idx + 2u64, visited, next_rem)
+                                                                },
+                                                                false -> false
+                                                            }
                                                     }
                                             }
-                                        },
-                                        false ->
-                                            match top_idx + 1u64 < stack.length {
-                                                true -> {
-                                                    stack[top_idx] = n.left;
-                                                    stack[top_idx + 1u64] = n.right;
-                                                    mentions_parameter_width_step(nodes, len, binders, stack, top_idx + 2u64, fuel - 1u64)
-                                                },
-                                                false -> false
-                                            }
                                     }
+                                }
                             }
                     }
-                }
             }
         }
     }
@@ -206,8 +224,13 @@ public machine mentions_parameter_width(
     requires len <= nodes.length
 {
     mutable stack: [u64; 64];
+    mutable visited: [bool; 128];
+    let init_rem: u64 = match len <= 128u64 {
+        true -> len,
+        false -> 128u64
+    };
     stack[0u64] = root;
-    mentions_parameter_width_step(nodes, len, binders, @mutable stack[..], 1u64, 256u64)
+    mentions_parameter_width_step(nodes, len, binders, @mutable stack[..], 1u64, @mutable visited, init_rem)
 }
 
 machine is_leaf_node(
@@ -612,6 +635,74 @@ machine build_offset_chain_step(
     }
 }
 
+machine offset_pow2_step(
+    exp: u64,
+    acc: u64
+) -> u64
+    requires exp <= 32u64
+    requires acc >= 1u64
+    requires acc <= 4294967296u64
+    ensures result >= 1u64
+    ensures result <= 4294967296u64
+    terminates by exp
+{
+    match exp == 0u64 {
+        true -> acc,
+        false ->
+            match acc <= 2147483648u64 {
+                true -> offset_pow2_step(exp - 1u64, acc + acc),
+                false -> 4294967296u64
+            }
+    }
+}
+
+machine offset_frame_weight(
+    depth: u64,
+    tried_right: bool
+) -> u64
+    ensures result <= 20000000000u64
+{
+    match depth >= 32u64 {
+        true -> 1u64,
+        false -> {
+            let rem: u64 = 32u64 - depth;
+            let p: u64 = offset_pow2_step(rem, 1u64);
+            match tried_right {
+                false -> (3u64 * p) - 2u64,
+                true -> {
+                    let half_p: u64 = offset_pow2_step(rem - 1u64, 1u64);
+                    (3u64 * half_p) - 1u64
+                }
+            }
+        }
+    }
+}
+
+machine offset_stack_potential(
+    stack: @[FindOffsetFrame],
+    sp: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires sp <= stack.length
+    requires idx <= sp
+    requires acc <= 1000000000000u64
+    terminates by sp - idx
+{
+    match idx < sp {
+        false -> acc,
+        true -> {
+            let f: FindOffsetFrame = stack[idx];
+            let w: u64 = offset_frame_weight(f.depth, f.tried_right);
+            let next_acc: u64 = match w <= 1000000000000u64 - acc {
+                true -> acc + w,
+                false -> 1000000000000u64
+            };
+            offset_stack_potential(stack, sp, idx + 1u64, next_acc)
+        }
+    }
+}
+
 // Iterative backtracking search isolating `subject` in exact Add/Sub trees
 // (1:1 port of `mathematical_bounds.rs::offset_from`).
 machine find_offset_step(
@@ -621,13 +712,13 @@ machine find_offset_step(
     stack: @mutable [FindOffsetFrame],
     sp: u64,
     steps: @mutable [OffsetStep],
-    fuel: u64
+    potential: u64
 ) -> OffsetIsolationResult
     requires len <= nodes.length
     requires sp <= stack.length
-    terminates by fuel
+    terminates by potential
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 {
         true -> OffsetIsolationResult {
                 found: false,
                 has_zero_offset: false,
@@ -657,17 +748,17 @@ machine find_offset_step(
                                     }
                             }
                     },
-                false ->
-                    match frame.node < len {
-                        false -> find_offset_step(nodes, len, subject, stack, top_idx, steps, fuel - 1u64),
+                false -> {
+                    let next_sp: u64 = match frame.node < len {
+                        false -> top_idx,
                         true -> {
                             let cur: WidthTermNode = nodes[frame.node];
                             match cur.kind == WT_ADD {
                                 true ->
                                     match !frame.tried_right {
                                         true ->
-                                            match top_idx + 1u64 < stack.length && frame.depth < steps.length {
-                                                false -> find_offset_step(nodes, len, subject, stack, top_idx, steps, fuel - 1u64),
+                                            match top_idx + 1u64 < stack.length && frame.depth < steps.length && frame.depth < 32u64 {
+                                                false -> top_idx,
                                                 true -> {
                                                     // Try left branch first, recording right sibling as +offset.
                                                     steps[frame.depth] = OffsetStep { kind: STEP_ADD, sibling: cur.right };
@@ -677,12 +768,12 @@ machine find_offset_step(
                                                         depth: frame.depth + 1u64,
                                                         tried_right: false
                                                     };
-                                                    find_offset_step(nodes, len, subject, stack, top_idx + 2u64, steps, fuel - 1u64)
+                                                    top_idx + 2u64
                                                 }
                                             },
                                         false ->
-                                            match frame.depth < steps.length {
-                                                false -> find_offset_step(nodes, len, subject, stack, top_idx, steps, fuel - 1u64),
+                                            match frame.depth < steps.length && frame.depth < 32u64 {
+                                                false -> top_idx,
                                                 true -> {
                                                     // Left branch failed; replace top with right branch, left sibling as +offset.
                                                     steps[frame.depth] = OffsetStep { kind: STEP_ADD, sibling: cur.left };
@@ -691,12 +782,12 @@ machine find_offset_step(
                                                         depth: frame.depth + 1u64,
                                                         tried_right: false
                                                     };
-                                                    find_offset_step(nodes, len, subject, stack, sp, steps, fuel - 1u64)
+                                                    sp
                                                 }
                                             }
                                     },
                                 false ->
-                                    match cur.kind == WT_SUB && frame.depth < steps.length {
+                                    match cur.kind == WT_SUB && frame.depth < steps.length && frame.depth < 32u64 {
                                         true -> {
                                             // Only left operand of Subtract keeps positive sign of subject.
                                             steps[frame.depth] = OffsetStep { kind: STEP_SUB, sibling: cur.right };
@@ -705,13 +796,24 @@ machine find_offset_step(
                                                 depth: frame.depth + 1u64,
                                                 tried_right: false
                                             };
-                                            find_offset_step(nodes, len, subject, stack, sp, steps, fuel - 1u64)
+                                            sp
                                         },
-                                        false -> find_offset_step(nodes, len, subject, stack, top_idx, steps, fuel - 1u64)
+                                        false -> top_idx
                                     }
                             }
                         }
+                    };
+                    let next_pot: u64 = offset_stack_potential(@stack[..], next_sp, 0u64, 0u64);
+                    match next_pot < potential {
+                        true -> find_offset_step(nodes, len, subject, stack, next_sp, steps, next_pot),
+                        false -> OffsetIsolationResult {
+                                found: false,
+                                has_zero_offset: false,
+                                offset_root: NO_NODE,
+                                next_len: len
+                            }
                     }
+                }
             }
         }
     }
@@ -728,5 +830,6 @@ public machine isolate_offset_from(
     mutable stack: [FindOffsetFrame; 32];
     mutable steps: [OffsetStep; 32];
     stack[0u64] = FindOffsetFrame { node: term, depth: 0u64, tried_right: false };
-    find_offset_step(nodes, len, subject, @mutable stack[..], 1u64, @mutable steps[..], 128u64)
+    let init_pot: u64 = offset_stack_potential(@stack[..], 1u64, 0u64, 0u64);
+    find_offset_step(nodes, len, subject, @mutable stack[..], 1u64, @mutable steps[..], init_pot)
 }

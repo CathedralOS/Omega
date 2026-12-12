@@ -51,20 +51,48 @@ pub(crate) fn establish(
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
-    let mut covered = Vec::with_capacity(elements.len() + usize::from(input.live_length.is_some()));
+    let mut inline_covered = [(0u32, 0u32); 8];
+    let mut inline_len = 0usize;
+    let mut overflow_covered: Vec<(u32, u32)> = Vec::new();
+    let mut push_covered = |start: u32, end: u32| {
+        if overflow_covered.is_empty() {
+            if inline_len > 0 && inline_covered[inline_len - 1].1 == start {
+                inline_covered[inline_len - 1].1 = end;
+            } else if inline_len < inline_covered.len() {
+                inline_covered[inline_len] = (start, end);
+                inline_len += 1;
+            } else {
+                overflow_covered.reserve(elements.len() + 1);
+                overflow_covered.extend_from_slice(&inline_covered);
+                overflow_covered.push((start, end));
+            }
+        } else if let Some(last) = overflow_covered.last_mut()
+            && last.1 == start
+        {
+            last.1 = end;
+        } else {
+            overflow_covered.push((start, end));
+        }
+    };
     if input.live_length.is_some() && shape.byte_size >= 8 {
-        covered.push((0, 8));
+        push_covered(0, 8);
     }
     for (argument, &offset) in elements.iter().zip(input.offsets.iter()) {
         if record::structural_operand_writes_whole_shape(builder, argument, input.element_shape)
             && let Some(end) = offset.checked_add(input.element_shape.byte_size)
             && end <= shape.byte_size
         {
-            covered.push((offset, end));
+            push_covered(offset, end);
         }
     }
+    drop(push_covered);
+    let covered: &[(u32, u32)] = if overflow_covered.is_empty() {
+        &inline_covered[..inline_len]
+    } else {
+        &overflow_covered
+    };
     let pointer =
-        record::initialize_storage_with_covered(row, builder, result.place, *shape, &covered)?;
+        record::initialize_storage_with_covered(row, builder, result.place, *shape, covered)?;
     if let Some(length) = input.live_length {
         let value = super::super::transport_register(builder, result.place, 0)?;
         builder.emit_materialize_i64(

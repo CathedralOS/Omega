@@ -109,28 +109,44 @@ pub(super) fn settlement_attributions(
     machine: MachineId,
 ) -> Result<Vec<SemanticCodeAttribution>, Error> {
     let settlements = boundary_settlements(source, machine)?;
-    let fragment = fragment(source, machine)?;
-    settlements
-        .iter()
-        .filter(|row| {
-            matches!(
-                row.settlement,
-                selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(_)
-            )
-        })
-        .map(|row| {
-            let site = semantic_code_site(row.settlement.invocation_site());
-            Ok(SemanticCodeAttribution {
-                site,
-                operation_ordinal: attribution::ordinal(
-                    source::publication_function(source, machine)?,
-                    site,
-                )?,
-                code_offset: settlement_offset(fragment, row)?,
-                byte_count: 0,
-            })
-        })
-        .collect()
+    if settlements.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut cached_fragment = None;
+    let mut cached_function = None;
+    let mut rows = Vec::new();
+    for row in settlements {
+        if !matches!(
+            row.settlement,
+            selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(_)
+        ) {
+            continue;
+        }
+        let fragment = match cached_fragment {
+            Some(fragment) => fragment,
+            None => {
+                let loaded = fragment(source, machine)?;
+                cached_fragment = Some(loaded);
+                loaded
+            }
+        };
+        let function = match cached_function {
+            Some(function) => function,
+            None => {
+                let loaded = source::publication_function(source, machine)?;
+                cached_function = Some(loaded);
+                loaded
+            }
+        };
+        let site = semantic_code_site(row.settlement.invocation_site());
+        rows.push(SemanticCodeAttribution {
+            site,
+            operation_ordinal: attribution::ordinal(function, site)?,
+            code_offset: settlement_offset(fragment, row)?,
+            byte_count: 0,
+        });
+    }
+    Ok(rows)
 }
 pub(super) fn settlements(
     source: &ObjectEmissionInput,
@@ -138,7 +154,11 @@ pub(super) fn settlements(
     let mut result = Vec::new();
     for placed in &source.text_section().functions {
         let settlements = boundary_settlements(source, placed.machine)?;
-        let fragment = fragment(source, placed.machine)?;
+        if settlements.is_empty() {
+            continue;
+        }
+        let mut cached_fragment = None;
+        let mut cached_function = None;
         for located in settlements {
             let selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(row) =
                 &located.settlement
@@ -149,6 +169,22 @@ pub(super) fn settlements(
                     _ => byte_output::settlement(source, placed.machine, located)?,
                 });
                 continue;
+            };
+            let fragment = match cached_fragment {
+                Some(fragment) => fragment,
+                None => {
+                    let loaded = fragment(source, placed.machine)?;
+                    cached_fragment = Some(loaded);
+                    loaded
+                }
+            };
+            let function = match cached_function {
+                Some(function) => function,
+                None => {
+                    let loaded = source::publication_function(source, placed.machine)?;
+                    cached_function = Some(loaded);
+                    loaded
+                }
             };
             let offset = settlement_offset(fragment, located)?;
             let execution = machine_code::BoundaryExecutionRecord::AdmittedProvider(
@@ -178,7 +214,7 @@ pub(super) fn settlements(
                     .ok_or(Error::Mismatch("completion custody"))?,
                     native_result: machine_code::BoundaryResultRecord::Unit,
                     operation_ordinal: attribution::ordinal(
-                        source::publication_function(source, placed.machine)?,
+                        function,
                         SemanticCodeSite::Operation(row.operation),
                     )?,
                     code_offset: offset,

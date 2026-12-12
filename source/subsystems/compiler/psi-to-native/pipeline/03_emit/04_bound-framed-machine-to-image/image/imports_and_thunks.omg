@@ -332,11 +332,62 @@ public machine validate_slot_thunk(
         false ->
             match !is_canonical_slot_thunk(arch, text, text_offset) {
                 true -> THUNK_ERR_NOT_CANONICAL,
-                false -> find_region(regions, text_offset, slot_thunk_byte_count(arch), symbol_id, expected_footprint_hash, 0u64)
+                false -> {
+                    let width: u64 = slot_thunk_byte_count(arch);
+                    let probe: u64 = lower_bound(regions, text_offset, 0u64, regions.length);
+                    let fast: u8 = match probe <= regions.length {
+                        true -> find_at_offset(regions, text_offset, width, symbol_id, expected_footprint_hash, probe),
+                        false -> THUNK_ERR_MISSING_REGION
+                    };
+                    match fast == THUNK_ERR_MISSING_REGION {
+                        false -> fast,
+                        true -> find_region_rev(regions, text_offset, width, symbol_id, expected_footprint_hash, regions.length)
+                    }
+                }
             }
     }
 
-    machine find_region(
+    machine lower_bound(
+        regs: @[ThunkRegionRecord],
+        off: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires lo <= regs.length && span <= regs.length - lo
+        reaches none
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> lo,
+            true -> {
+                let half: u64 = span >> 1u64;
+                match half < span && half < regs.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < regs.length && rem >= 1u64 {
+                            false -> lo,
+                            true -> {
+                                let right_lo: u64 = mid + 1u64;
+                                let right_span: u64 = rem - 1u64;
+                                match right_lo <= regs.length && right_span <= regs.length - right_lo {
+                                    false -> lo,
+                                    true ->
+                                        match regs[mid].section_offset < off {
+                                            true -> lower_bound(regs, off, right_lo, right_span),
+                                            false -> lower_bound(regs, off, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_at_offset(
         regs: @[ThunkRegionRecord],
         off: u64,
         width: u64,
@@ -352,8 +403,41 @@ public machine validate_slot_thunk(
             false -> THUNK_ERR_MISSING_REGION,
             true -> {
                 let r: ThunkRegionRecord = regs[idx];
+                match r.section_offset != off {
+                    true -> THUNK_ERR_MISSING_REGION,
+                    false ->
+                        match r.origin == EXEC_ORIGIN_IMPORT_THUNK && r.byte_count == width && r.symbol_id == sym_id {
+                            false -> find_at_offset(regs, off, width, sym_id, exp_fp, idx + 1u64),
+                            true ->
+                                match r.has_footprint && r.footprint_hash == exp_fp {
+                                    true -> THUNK_OK,
+                                    false -> THUNK_ERR_FOOTPRINT_MISMATCH
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_region_rev(
+        regs: @[ThunkRegionRecord],
+        off: u64,
+        width: u64,
+        sym_id: u32,
+        exp_fp: u64,
+        remaining: u64
+    ) -> u8
+        requires remaining <= regs.length
+        reaches none
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> THUNK_ERR_MISSING_REGION,
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                let r: ThunkRegionRecord = regs[idx];
                 match r.origin == EXEC_ORIGIN_IMPORT_THUNK && r.section_offset == off && r.byte_count == width && r.symbol_id == sym_id {
-                    false -> find_region(regs, off, width, sym_id, exp_fp, idx + 1u64),
+                    false -> find_region_rev(regs, off, width, sym_id, exp_fp, idx),
                     true ->
                         match r.has_footprint && r.footprint_hash == exp_fp {
                             true -> THUNK_OK,

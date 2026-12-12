@@ -41,24 +41,26 @@ pub(super) fn publish(
     {
         return Ok(());
     }
-    let sources = typed
-        .symbols
-        .toolchain_source_identities()
-        .map_err(|_| "installed interrupt publication lost its toolchain source identities")?;
     let symbol_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
-    let mut machine_declarations: Vec<((u32, u32), &CheckedMachineDeclaration)> = module
-        .machines
-        .iter()
-        .filter_map(|machine| {
-            Some((
-                symbol_key(*program.symbols.get(machine.id)?),
-                machine.declaration.as_ref()?,
-            ))
-        })
-        .collect();
-    if machine_declarations.len() > 1 && !machine_declarations.is_sorted_by_key(|(key, _)| *key) {
-        machine_declarations.sort_unstable_by_key(|(key, _)| *key);
-    }
+    let machine_declarations: Vec<((u32, u32), &CheckedMachineDeclaration)> =
+        if has_static_interrupt_calls {
+            let mut entries: Vec<((u32, u32), &CheckedMachineDeclaration)> = module
+                .machines
+                .iter()
+                .filter_map(|machine| {
+                    Some((
+                        symbol_key(*program.symbols.get(machine.id)?),
+                        machine.declaration.as_ref()?,
+                    ))
+                })
+                .collect();
+            if entries.len() > 1 && !entries.is_sorted_by_key(|(key, _)| *key) {
+                entries.sort_unstable_by_key(|(key, _)| *key);
+            }
+            entries
+        } else {
+            Vec::new()
+        };
     let lookup_by_symbol = |symbol: SymbolHandle| -> Option<&CheckedMachineDeclaration> {
         let key = symbol_key(symbol);
         let start = machine_declarations.partition_point(|(id, _)| *id < key);
@@ -72,6 +74,7 @@ pub(super) fn publish(
         }
         Some(declaration)
     };
+    let mut resolved_sources: Option<&[(source_text::SourceId, [u8; 32])]> = None;
 
     let mut next_application_index = module
         .interfaces
@@ -210,6 +213,16 @@ pub(super) fn publish(
                 .filter(|text| !text.is_empty())
                 .ok_or("interrupt registrar lost its callable identity")?
                 .to_owned();
+            let sources = match resolved_sources {
+                Some(sources) => sources,
+                None => {
+                    let resolved = typed.symbols.toolchain_source_identities().map_err(
+                        |_| "installed interrupt publication lost its toolchain source identities",
+                    )?;
+                    resolved_sources = Some(resolved);
+                    resolved
+                }
+            };
             let registrar = NominalDeclarationIdentity::new(nominal(
                 typed,
                 sources,

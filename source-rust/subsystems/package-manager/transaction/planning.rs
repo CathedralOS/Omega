@@ -184,7 +184,38 @@ fn root_dependency_requests(
 ) -> &[crate::resolution::graph::CanonicalDependencySourceSelection] {
     let root_key = subject.root().selected().key();
     let requests = subject.dependency_requests();
-    let start = requests.partition_point(|edge| edge.requester() < root_key);
+    let Some(first) = requests.first() else {
+        return &[];
+    };
+    if root_key < first.requester() {
+        return &[];
+    }
+    let last_index = requests.len() - 1;
+    let last = &requests[last_index];
+    if root_key > last.requester() {
+        return &[];
+    }
+    if first.requester() == last.requester() {
+        return requests;
+    }
+    if first.requester() == root_key {
+        let mut end = 1;
+        while end < requests.len() && requests[end].requester() == root_key {
+            end += 1;
+        }
+        return &requests[..end];
+    }
+    if last.requester() == root_key {
+        let mut start = last_index;
+        while start > 0 && requests[start - 1].requester() == root_key {
+            start -= 1;
+        }
+        return &requests[start..];
+    }
+    if last_index <= 1 {
+        return &[];
+    }
+    let start = 1 + requests[1..last_index].partition_point(|edge| edge.requester() < root_key);
     let end = start + requests[start..].partition_point(|edge| edge.requester() == root_key);
     &requests[start..end]
 }
@@ -268,8 +299,9 @@ fn select_packages(
                 .map(|edge| edge.selected().key()),
         );
         if aliased.is_empty() {
-            let start =
-                packages.partition_point(|source| source.key().name().as_str() < name.as_str());
+            let start = first_package_by_name(packages, name.as_str(), |source| {
+                source.key().name().as_str()
+            });
             let mut candidates = packages[start..]
                 .iter()
                 .take_while(|source| source.key().name().as_str() == name.as_str())
@@ -317,4 +349,29 @@ fn select_packages(
         }
     }
     Ok(selected)
+}
+
+fn first_package_by_name<T>(packages: &[T], name: &str, name_of: impl Fn(&T) -> &str) -> usize {
+    let Some(first) = packages.first() else {
+        return 0;
+    };
+    if name <= name_of(first) {
+        return 0;
+    }
+    let last_index = packages.len() - 1;
+    let last_name = name_of(&packages[last_index]);
+    if name > last_name {
+        return packages.len();
+    }
+    if name == last_name {
+        let mut start = last_index;
+        while start > 0 && name_of(&packages[start - 1]) == name {
+            start -= 1;
+        }
+        return start;
+    }
+    if last_index <= 1 {
+        return 1;
+    }
+    1 + packages[1..last_index].partition_point(|source| name_of(source) < name)
 }

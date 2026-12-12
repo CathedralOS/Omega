@@ -70,8 +70,8 @@ public machine assign_export_ordinals(
     transition explicit_ordinals.length == 0u64 {
         true -> fail_res,
         _ -> {
-            copy_explicit(explicit_ordinals, out_ordinals, 0u64);
-            let assigned: bool = fill_named(named_order, 0u64, out_ordinals, 1u16);
+            let has_explicit: bool = copy_explicit(explicit_ordinals, out_ordinals, 0u64, false);
+            let assigned: bool = fill_named(named_order, 0u64, out_ordinals, 1u16, has_explicit);
             transition assigned {
                 false -> fail_res,
                 _ -> summarize(out_ordinals, 0u64, 65535u16, 0u16)
@@ -82,17 +82,19 @@ public machine assign_export_ordinals(
     machine copy_explicit(
         src: @[u16],
         dst: @mutable [u16],
-        ordinal_index: u64
-    )
+        ordinal_index: u64,
+        has_explicit: bool
+    ) -> bool
         requires ordinal_index <= src.length && src.length == dst.length
         terminates by src.length - ordinal_index
     {
         transition ordinal_index < src.length {
             true -> {
-                dst[ordinal_index] = src[ordinal_index];
-                copy_explicit(src, dst, ordinal_index + 1u64)
+                let v: u16 = src[ordinal_index];
+                dst[ordinal_index] = v;
+                copy_explicit(src, dst, ordinal_index + 1u64, has_explicit || v != 0u16)
             },
-            _ -> done()
+            _ -> has_explicit
         }
     }
 
@@ -136,7 +138,8 @@ public machine assign_export_ordinals(
         named_order: @[u64],
         order_index: u64,
         ords: @mutable [u16],
-        next_ord: u16
+        next_ord: u16,
+        has_explicit: bool
     ) -> bool
         requires order_index <= named_order.length
         terminates by named_order.length - order_index
@@ -148,19 +151,21 @@ public machine assign_export_ordinals(
                     true -> false,
                     _ -> {
                         transition ords[target_index] != 0u16 {
-                            true -> fill_named(named_order, order_index + 1u64, ords, next_ord),
+                            true -> fill_named(named_order, order_index + 1u64, ords, next_ord, has_explicit),
                             _ -> {
-                                let chosen: u32 = find_free_ord(ords, next_ord);
+                                let chosen: u32 = match has_explicit {
+                                    true -> find_free_ord(ords, next_ord),
+                                    false -> next_ord as u32
+                                };
                                 transition chosen > 65535u32 {
                                     true -> false,
                                     _ -> {
                                         let ord16: u16 = chosen as u16;
                                         ords[target_index] = ord16;
-                                        let next_after: u16 = match ord16 == 65535u16 {
-                                            true -> 65535u16,
-                                            _ -> ord16 + 1u16
-                                        };
-                                        fill_named(named_order, order_index + 1u64, ords, next_after)
+                                        transition ord16 == 65535u16 {
+                                            true -> fill_named(named_order, order_index + 1u64, ords, 65535u16, true),
+                                            _ -> fill_named(named_order, order_index + 1u64, ords, ord16 + 1u16, has_explicit)
+                                        }
                                     }
                                 }
                             }

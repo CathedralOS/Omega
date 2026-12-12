@@ -308,16 +308,53 @@ struct TargetMechanisms {
 }
 
 impl TargetMechanisms {
+    fn from_unsorted(
+        mut acquisitions: Vec<(BoundaryMachineId, AcquireBoundaryInfo)>,
+        mut preservings: Vec<(BoundaryMachineId, Vec<u8>)>,
+    ) -> Self {
+        // Stable sort + dedup preserves first-entry lookup semantics for duplicate boundaries.
+        if acquisitions.len() > 1 {
+            if !acquisitions.is_sorted_by_key(|(id, _)| *id) {
+                acquisitions.sort_by_key(|(id, _)| *id);
+            }
+            acquisitions.dedup_by_key(|(id, _)| *id);
+        }
+        if preservings.len() > 1 {
+            if !preservings.is_sorted_by_key(|(id, _)| *id) {
+                preservings.sort_by_key(|(id, _)| *id);
+            }
+            preservings.dedup_by_key(|(id, _)| *id);
+        }
+        Self {
+            acquisitions,
+            preservings,
+        }
+    }
+
     fn acquisition(&self, boundary: BoundaryMachineId) -> Option<&AcquireBoundaryInfo> {
-        self.acquisitions
-            .iter()
-            .find_map(|(id, info)| (*id == boundary).then_some(info))
+        if self.acquisitions.len() <= 8 {
+            self.acquisitions
+                .iter()
+                .find_map(|(id, info)| (*id == boundary).then_some(info))
+        } else {
+            self.acquisitions
+                .binary_search_by_key(&boundary, |(id, _)| *id)
+                .ok()
+                .map(|index| &self.acquisitions[index].1)
+        }
     }
 
     fn preserving(&self, boundary: BoundaryMachineId) -> Option<&[u8]> {
-        self.preservings
-            .iter()
-            .find_map(|(id, bytes)| (*id == boundary).then_some(bytes.as_slice()))
+        if self.preservings.len() <= 8 {
+            self.preservings
+                .iter()
+                .find_map(|(id, bytes)| (*id == boundary).then_some(bytes.as_slice()))
+        } else {
+            self.preservings
+                .binary_search_by_key(&boundary, |(id, _)| *id)
+                .ok()
+                .map(|index| self.preservings[index].1.as_slice())
+        }
     }
 }
 
@@ -514,8 +551,22 @@ fn collect_target_mechanisms(
 ) -> TargetMechanisms {
     let mut acquisitions = Vec::new();
     let mut preservings = Vec::new();
+    let darwin_open = if matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
+        darwin_open_locators(target)
+    } else {
+        Vec::new()
+    };
+    let darwin_pres = if matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
+        let mut locators = darwin_preserving_locators(target);
+        locators.sort_unstable();
+        locators
+    } else {
+        Vec::new()
+    };
     let win_pres = if target.imports_through_pe() {
-        windows_preserving_locators(target)
+        let mut locators = windows_preserving_locators(target);
+        locators.sort_unstable();
+        locators
     } else {
         Vec::new()
     };
@@ -559,7 +610,8 @@ fn collect_target_mechanisms(
                 TargetProfile::MacosArm64 | TargetProfile::MacosX64,
                 TerminalMechanismIdentity::NormalizedForeign(foreign),
             ) if foreign.target() == target && !foreign.implementation_contract().is_zero() => {
-                if darwin_open_locators(target).contains(&foreign.locator_identity())
+                let locator = foreign.locator_identity();
+                if darwin_open.contains(&locator)
                     && decl
                         .result
                         .scalar()
@@ -573,7 +625,7 @@ fn collect_target_mechanisms(
                             mechanism_bytes: terminal_mechanism_identity_bytes(leaf.mechanism),
                         },
                     ));
-                } else if darwin_preserving_locators(target).contains(&foreign.locator_identity()) {
+                } else if darwin_pres.binary_search(&locator).is_ok() {
                     preservings.push((
                         leaf.boundary,
                         terminal_mechanism_identity_bytes(leaf.mechanism),
@@ -584,7 +636,8 @@ fn collect_target_mechanisms(
                 TargetProfile::WindowsX64 | TargetProfile::WindowsArm64,
                 TerminalMechanismIdentity::NormalizedForeign(foreign),
             ) if foreign.target() == target && !foreign.implementation_contract().is_zero() => {
-                if win_create == Some(foreign.locator_identity())
+                let locator = foreign.locator_identity();
+                if win_create == Some(locator)
                     && decl
                         .result
                         .scalar()
@@ -610,7 +663,7 @@ fn collect_target_mechanisms(
                             },
                         ));
                     }
-                } else if win_pres.contains(&foreign.locator_identity()) {
+                } else if win_pres.binary_search(&locator).is_ok() {
                     preservings.push((
                         leaf.boundary,
                         terminal_mechanism_identity_bytes(leaf.mechanism),
@@ -621,10 +674,7 @@ fn collect_target_mechanisms(
         }
     }
 
-    TargetMechanisms {
-        acquisitions,
-        preservings,
-    }
+    TargetMechanisms::from_unsorted(acquisitions, preservings)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -2257,13 +2307,22 @@ fn selected_boundary_call(
     }
 }
 
-fn machine_taken_as_value(module: &TerminalModule, target_machine: MachineId) -> bool {
-    module.machines.iter().any(|machine| {
-        machine.operations().any(|op| {
-            matches!(op.kind, OperationKind::SelectMachine { descriptor }
-                if module.execution.callables.descriptor(descriptor).is_some_and(|d| d.machine == target_machine))
-        })
-    })
+fn collect_selected_machines(module: &TerminalModule) -> Vec<MachineId> {
+    let mut selected = Vec::new();
+    for machine in &module.machines {
+        for op in machine.operations() {
+            if let OperationKind::SelectMachine { descriptor } = op.kind
+                && let Some(desc) = module.execution.callables.descriptor(descriptor)
+            {
+                selected.push(desc.machine);
+            }
+        }
+    }
+    if !selected.is_sorted() {
+        selected.sort_unstable();
+    }
+    selected.dedup();
+    selected
 }
 
 fn verify_wrapper_callers(
@@ -2273,13 +2332,18 @@ fn verify_wrapper_callers(
     param_idx: usize,
     target_mechs: &TargetMechanisms,
     raw_release_bytes: &[u8],
+    selected_machines: &mut Option<Vec<MachineId>>,
     evidence: &mut Vec<ProofEvidenceRecord>,
     depth: usize,
 ) -> bool {
-    if depth >= MAX_WRAPPER_DEPTH
-        || wrapper_id == plan.entry
-        || machine_taken_as_value(module, wrapper_id)
-    {
+    if depth >= MAX_WRAPPER_DEPTH || wrapper_id == plan.entry {
+        return false;
+    }
+    let taken_as_value = selected_machines
+        .get_or_insert_with(|| collect_selected_machines(module))
+        .binary_search(&wrapper_id)
+        .is_ok();
+    if taken_as_value {
         return false;
     }
     let mut found_caller = false;
@@ -2331,6 +2395,7 @@ fn verify_release_boundary(
     boundary: BoundaryMachineId,
     settlement: &AdmittedBoundarySettlement<'_>,
     target_mechs: &TargetMechanisms,
+    selected_machines: &mut Option<Vec<MachineId>>,
 ) -> Option<TerminalMechanismIdentity> {
     let module = artifact.semantic_module();
     let declaration = module.boundary_machine(boundary)?;
@@ -2413,6 +2478,7 @@ fn verify_release_boundary(
             param_idx,
             target_mechs,
             &raw_bytes,
+            selected_machines,
             &mut evidence,
             0,
         ) {
@@ -2453,6 +2519,9 @@ pub(crate) fn classify_bounded_releases(
 ) {
     let module = artifact.semantic_module();
     let mut updates = Vec::new();
+    let mut target_mechanisms: Vec<(TargetProfile, TargetMechanisms)> = Vec::new();
+    let mut settlements_by_boundary: Option<Vec<(BoundaryMachineId, usize)>> = None;
+    let mut selected_machines: Option<Vec<MachineId>> = None;
     for (idx, leaf) in mechanisms.iter().enumerate() {
         let Some(kind) = release_kind(leaf.mechanism) else {
             continue;
@@ -2460,17 +2529,49 @@ pub(crate) fn classify_bounded_releases(
         if supplied.classify(leaf.mechanism).is_ok() {
             continue;
         }
-        let Some(settlement) = settlements.iter().find(|s| s.boundary == leaf.boundary) else {
+        let settlement = if settlements.len() <= 8 {
+            settlements.iter().find(|s| s.boundary == leaf.boundary)
+        } else {
+            let index = settlements_by_boundary.get_or_insert_with(|| {
+                let mut entries: Vec<(BoundaryMachineId, usize)> = settlements
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| (s.boundary, i))
+                    .collect();
+                if !entries.is_sorted_by_key(|(id, _)| *id) {
+                    entries.sort_by_key(|(id, _)| *id);
+                }
+                entries.dedup_by_key(|(id, _)| *id);
+                entries
+            });
+            index
+                .binary_search_by_key(&leaf.boundary, |(id, _)| *id)
+                .ok()
+                .map(|pos| &settlements[index[pos].1])
+        };
+        let Some(settlement) = settlement else {
             continue;
         };
-        let target_mechs = collect_target_mechanisms(kind.target(), module, mechanisms);
+        let target = kind.target();
+        let target_pos = match target_mechanisms
+            .iter()
+            .position(|(known, _)| *known == target)
+        {
+            Some(pos) => pos,
+            None => {
+                let collected = collect_target_mechanisms(target, module, mechanisms);
+                target_mechanisms.push((target, collected));
+                target_mechanisms.len() - 1
+            }
+        };
         if let Some(checked) = verify_release_boundary(
             kind,
             artifact,
             plan,
             leaf.boundary,
             settlement,
-            &target_mechs,
+            &target_mechanisms[target_pos].1,
+            &mut selected_machines,
         ) {
             updates.push((idx, checked));
         }
@@ -2658,5 +2759,50 @@ mod tests {
         assert_eq!(live_1.join(&rel_1), HandleState::Invalid);
         assert_eq!(live_1.join(&failed_1), HandleState::Invalid);
         assert_eq!(live_1.join(&HandleState::Unacquired), HandleState::Invalid);
+    }
+
+    #[test]
+    fn target_mechanisms_sorted_lookup_preserves_first_entry_on_duplicates() {
+        let mut acquisitions = Vec::new();
+        let mut preservings = Vec::new();
+        for raw in (1u64..=12).rev() {
+            let boundary = BoundaryMachineId::new(raw).unwrap();
+            acquisitions.push((
+                boundary,
+                AcquireBoundaryInfo {
+                    kind: HandleKind::Posix,
+                    flags_scalar_index: Some(raw as usize),
+                    mechanism_bytes: vec![raw as u8],
+                },
+            ));
+            preservings.push((boundary, vec![raw as u8]));
+        }
+        // Append duplicate for boundary 5; first-entry semantics must retain flags_scalar_index = Some(5).
+        let dup = BoundaryMachineId::new(5).unwrap();
+        acquisitions.push((
+            dup,
+            AcquireBoundaryInfo {
+                kind: HandleKind::WindowsRaw,
+                flags_scalar_index: Some(99),
+                mechanism_bytes: vec![99],
+            },
+        ));
+        preservings.push((dup, vec![99]));
+
+        let table = TargetMechanisms::from_unsorted(acquisitions, preservings);
+        let found_acq = table.acquisition(dup).unwrap();
+        assert_eq!(found_acq.kind, HandleKind::Posix);
+        assert_eq!(found_acq.flags_scalar_index, Some(5));
+        assert_eq!(table.preserving(dup), Some(&[5u8][..]));
+        assert!(
+            table
+                .acquisition(BoundaryMachineId::new(99).unwrap())
+                .is_none()
+        );
+        assert!(
+            table
+                .preserving(BoundaryMachineId::new(99).unwrap())
+                .is_none()
+        );
     }
 }

@@ -145,6 +145,9 @@ pub(in crate::names) fn assign_packed_trait_slot_arguments(
     slot_table: &TraitParameterSlotTable,
     active_mask: u8,
 ) {
+    if arguments.is_empty() {
+        return;
+    }
     let Some(slots) = slot_table.slots_for(trait_symbol) else {
         return;
     };
@@ -298,13 +301,17 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
             }
         }
     }
-    let captures = DeclarationTypeScopes::of(program)?;
+    let mut captures: Option<DeclarationTypeScopes> = None;
     let mut scopes = Vec::new();
     for machine in program.machines.iter() {
         let machine_parameters = program.machine_type_parameters(machine);
         if !has_machine_or_proof_parameter(machine_parameters) {
             continue;
         }
+        let captures = match captures.as_ref() {
+            Some(existing) => existing,
+            None => captures.insert(DeclarationTypeScopes::of(program)?),
+        };
         let attached = program
             .data_definitions
             .by_symbol(machine.attached_data_symbol)

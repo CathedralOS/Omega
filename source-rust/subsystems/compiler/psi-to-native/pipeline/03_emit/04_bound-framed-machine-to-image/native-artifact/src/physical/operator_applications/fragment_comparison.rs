@@ -70,25 +70,56 @@ fn comparison_interval(
     let site = SemanticCodeSite::Operation(operation);
     let mut first = None;
     let mut end = 0usize;
-    for row in rows
-        .iter()
-        .filter(|row| row.machine == machine && row.attribution.site == site)
-    {
-        let attribution = &row.attribution;
-        let row_end = attribution
-            .code_offset
-            .checked_add(attribution.byte_count)
-            .ok_or("D29 comparison interval overflow")?;
-        if attribution.operation_ordinal != ordinal
-            || attribution.byte_count == 0
-            || row_end > function_length
-            || function_offset.checked_add(attribution.code_offset) != Some(row.text_offset)
-            || first.is_some() && attribution.code_offset < end
-        {
-            return Err("D29 comparison changed its exact interval coordinates");
+    let mut first_match_index = 0usize;
+    let mut last_match_index = 0usize;
+    let mut prefix_max_end = 0usize;
+    let mut prefix_overflow = false;
+    let mut suffix_min_start = usize::MAX;
+    let mut suffix_overflow = false;
+    for (index, row) in rows.iter().enumerate() {
+        if row.machine == machine && row.attribution.site == site {
+            let attribution = &row.attribution;
+            let row_end = attribution
+                .code_offset
+                .checked_add(attribution.byte_count)
+                .ok_or("D29 comparison interval overflow")?;
+            if attribution.operation_ordinal != ordinal
+                || attribution.byte_count == 0
+                || row_end > function_length
+                || function_offset.checked_add(attribution.code_offset) != Some(row.text_offset)
+                || first.is_some() && attribution.code_offset < end
+            {
+                return Err("D29 comparison changed its exact interval coordinates");
+            }
+            if first.is_none() {
+                first = Some(attribution.code_offset);
+                first_match_index = index;
+            }
+            last_match_index = index;
+            end = row_end;
+            suffix_min_start = usize::MAX;
+            suffix_overflow = false;
+        } else if first.is_none() {
+            match row.text_offset.checked_add(row.attribution.byte_count) {
+                Some(row_end) => {
+                    if row_end > prefix_max_end {
+                        prefix_max_end = row_end;
+                    }
+                }
+                None => prefix_overflow = true,
+            }
+        } else {
+            if row.text_offset < suffix_min_start {
+                suffix_min_start = row.text_offset;
+            }
+            if row
+                .text_offset
+                .checked_add(row.attribution.byte_count)
+                .is_none()
+            {
+                suffix_overflow = true;
+            }
         }
-        first.get_or_insert(attribution.code_offset);
-        end = row_end;
     }
     let first = first.ok_or("D29 comparison lacks semantic code attribution")?;
     let start = function_offset
@@ -97,19 +128,33 @@ fn comparison_interval(
     let limit = function_offset
         .checked_add(end)
         .ok_or("D29 comparison end overflow")?;
-    for row in rows {
-        if row.machine == machine && row.attribution.site == site {
-            continue;
+    let check_range = |slice: &[ObjectCodeAttribution]| -> Result<(), &'static str> {
+        for row in slice {
+            if row.machine == machine && row.attribution.site == site {
+                continue;
+            }
+            let row_end = row
+                .text_offset
+                .checked_add(row.attribution.byte_count)
+                .ok_or("D29 neighboring attribution overflow")?;
+            if ranges_overlap(start, limit, row.text_offset, row_end)
+                || row.attribution.byte_count == 0
+                    && start < row.text_offset
+                    && row.text_offset < limit
+            {
+                return Err("D29 comparison interval absorbs another semantic site");
+            }
         }
-        let row_end = row
-            .text_offset
-            .checked_add(row.attribution.byte_count)
-            .ok_or("D29 neighboring attribution overflow")?;
-        if ranges_overlap(start, limit, row.text_offset, row_end)
-            || row.attribution.byte_count == 0 && start < row.text_offset && row.text_offset < limit
-        {
-            return Err("D29 comparison interval absorbs another semantic site");
-        }
+        Ok(())
+    };
+    if prefix_overflow || prefix_max_end > start {
+        check_range(&rows[..first_match_index])?;
+    }
+    if last_match_index > first_match_index + 1 {
+        check_range(&rows[first_match_index + 1..last_match_index])?;
+    }
+    if suffix_overflow || suffix_min_start < limit {
+        check_range(&rows[last_match_index + 1..])?;
     }
     Ok((first, end - first))
 }

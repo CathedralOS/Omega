@@ -62,9 +62,8 @@ pub(crate) fn derive_purpose_masks(
     crate::reserve!(purposes, packages.len(), PackageOccurrenceRosterError);
     purposes.resize(packages.len(), 0u8);
     let position = |key: &PackageKey| {
-        packages
-            .binary_search_by(|package| package.key().cmp(key))
-            .map_err(|_| PackageOccurrenceRosterError::UnknownPackage)
+        crate::resolution::graph::ResolvedSourceIdentity::index_in(packages, key)
+            .ok_or(PackageOccurrenceRosterError::UnknownPackage)
     };
     let root = position(source.root().selected().key())?;
     purposes[root] = purpose_mask_bit(DependencyPurpose::Product);
@@ -172,17 +171,38 @@ impl PackageOccurrenceRoster {
         &self.coverages
     }
 
-    pub fn purposes(&self, package: &PackageKey) -> Option<&[DependencyPurpose]> {
-        self.coverages
+    fn lookup_coverage_index(&self, package: &PackageKey) -> Option<usize> {
+        let first = self.coverages.first()?;
+        match first.package.cmp(package) {
+            std::cmp::Ordering::Equal => return Some(0),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = self.coverages.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        match self.coverages[last_index].package.cmp(package) {
+            std::cmp::Ordering::Equal => return Some(last_index),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index == 1 {
+            return None;
+        }
+        self.coverages[1..last_index]
             .binary_search_by(|coverage| coverage.package.cmp(package))
             .ok()
+            .map(|offset| offset + 1)
+    }
+
+    pub fn purposes(&self, package: &PackageKey) -> Option<&[DependencyPurpose]> {
+        self.lookup_coverage_index(package)
             .map(|index| self.coverages[index].purposes())
     }
 
     pub(crate) fn is_occurrence(&self, package: &PackageKey, purpose: DependencyPurpose) -> bool {
-        self.coverages
-            .binary_search_by(|coverage| coverage.package.cmp(package))
-            .ok()
+        self.lookup_coverage_index(package)
             .is_some_and(|index| self.coverages[index].mask & purpose_mask_bit(purpose) != 0)
     }
 

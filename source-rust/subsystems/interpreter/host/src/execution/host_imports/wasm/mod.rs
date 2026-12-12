@@ -131,12 +131,29 @@ impl<'host> WasmHostState<'host> {
         Ok(base)
     }
 
+    fn cabi_alloc_index(&self, addr: u32) -> Option<usize> {
+        let &(first_base, _) = self.cabi_allocs.first()?;
+        if addr < first_base {
+            return None;
+        }
+        let last_index = self.cabi_allocs.len() - 1;
+        if last_index == 0 {
+            return Some(0);
+        }
+        if addr >= self.cabi_allocs[last_index].0 {
+            return Some(last_index);
+        }
+        if last_index <= 1 {
+            return Some(0);
+        }
+        Some(self.cabi_allocs[1..last_index].partition_point(|(base, _)| *base <= addr))
+    }
+
     fn read_cabi_bytes(&self, address: u64, len: usize) -> Option<Vec<u8>> {
         let addr = u32::try_from(address).ok()?;
         let len_u32 = u32::try_from(len).ok()?;
         let end = addr.checked_add(len_u32)?;
-        let idx = self.cabi_allocs.partition_point(|(base, _)| *base <= addr);
-        let (base, data) = self.cabi_allocs.get(idx.checked_sub(1)?)?;
+        let (base, data) = &self.cabi_allocs[self.cabi_alloc_index(addr)?];
         let alloc_end = base.checked_add(u32::try_from(data.len()).ok()?)?;
         if end <= alloc_end {
             let off = (addr - *base) as usize;
@@ -150,8 +167,8 @@ impl<'host> WasmHostState<'host> {
         let addr = u32::try_from(address).ok()?;
         let len_u32 = u32::try_from(bytes.len()).ok()?;
         let end = addr.checked_add(len_u32)?;
-        let idx = self.cabi_allocs.partition_point(|(base, _)| *base <= addr);
-        let (base, data) = self.cabi_allocs.get_mut(idx.checked_sub(1)?)?;
+        let idx = self.cabi_alloc_index(addr)?;
+        let (base, data) = &mut self.cabi_allocs[idx];
         let alloc_end = base.checked_add(u32::try_from(data.len()).ok()?)?;
         if end <= alloc_end {
             let off = (addr - *base) as usize;

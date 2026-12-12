@@ -272,3 +272,44 @@ public machine test_source_view_resolution()
     let none_res: |sv|::SourceViewResult = |sv|::resolve_source_view(@non_slice);
     assert_true(none_res.status == |sv|::sv_ok() && !none_res.found);
 }
+
+public machine test_selected_results_gate_and_loan_index_range()
+    satisfies Stage05ResultLifetimesAndViewsTests::run
+    crashes? Trap
+{
+    assert_true(!|rl|::should_validate_selected_results(0u64));
+    assert_true(|rl|::should_validate_selected_results(2u64));
+
+    let rows: [|rl|::IndexedLoanPointRow; 4] = [
+        |rl|::IndexedLoanPointRow {
+            point_key: 10u64,
+            obligation_id: 1u64,
+            lender_kind: 0u8,
+            root_place: 1u64
+        },
+        |rl|::IndexedLoanPointRow {
+            point_key: 20u64,
+            obligation_id: 2u64,
+            lender_kind: 1u8,
+            root_place: 2u64
+        },
+        |rl|::IndexedLoanPointRow {
+            point_key: 20u64,
+            obligation_id: 3u64,
+            lender_kind: 0u8,
+            root_place: 3u64
+        },
+        |rl|::IndexedLoanPointRow {
+            point_key: 40u64,
+            obligation_id: 4u64,
+            lender_kind: 1u8,
+            root_place: 4u64
+        }
+    ];
+    let hit: |rl|::LoanPointRange = |rl|::loan_index_range_at(@rows[..], 20u64);
+    assert_true(hit.start == 1u64 && hit.end == 3u64);
+    let single: |rl|::LoanPointRange = |rl|::loan_index_range_at(@rows[..], 40u64);
+    assert_true(single.start == 3u64 && single.end == 4u64);
+    let miss: |rl|::LoanPointRange = |rl|::loan_index_range_at(@rows[..], 25u64);
+    assert_true(miss.start == miss.end);
+}

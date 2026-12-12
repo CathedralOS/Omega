@@ -296,6 +296,31 @@ public machine test_connective_and_joined_predicate_factoring()
     assert_true(jp.common_count == 1u64 && common_out[0u64] == 2u64);
     assert_true(jp.arm_count == 2u64);
 
+    // Empty and single-part fast paths (unit, zero, single leaf, single nested conjunction).
+    let empty_parts: [u64; 0] = [];
+    let cr_empty_conj: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @empty_parts[..], true, @mutable flat[..]);
+    assert_true(cr_empty_conj.kind == |sc|::PROP_TRUTH && cr_empty_conj.child_count == 0u64);
+    let cr_empty_disj: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @empty_parts[..], false, @mutable flat[..]);
+    assert_true(cr_empty_disj.kind == |sc|::PROP_FALSEHOOD && cr_empty_disj.child_count == 0u64);
+
+    let single_leaf: [u64; 1] = [2u64];
+    let cr_single_leaf: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @single_leaf[..], true, @mutable flat[..]);
+    assert_true(cr_single_leaf.kind == |sc|::PROP_SCALAR_FACT && cr_single_leaf.single_node == 2u64 && cr_single_leaf.child_count == 1u64);
+    assert_true(flat[0u64] == 2u64);
+
+    let single_unit: [u64; 1] = [0u64];
+    let cr_single_unit: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @single_unit[..], true, @mutable flat[..]);
+    assert_true(cr_single_unit.kind == |sc|::PROP_TRUTH && cr_single_unit.child_count == 0u64);
+
+    let single_zero: [u64; 1] = [1u64];
+    let cr_single_zero: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @single_zero[..], true, @mutable flat[..]);
+    assert_true(cr_single_zero.kind == |sc|::PROP_FALSEHOOD && cr_single_zero.child_count == 0u64);
+
+    let single_nested: [u64; 1] = [5u64];
+    let cr_single_nested: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @single_nested[..], true, @mutable flat[..]);
+    assert_true(cr_single_nested.kind == |sc|::PROP_CONJUNCTION && cr_single_nested.child_count == 2u64);
+    assert_true(flat[0u64] == 2u64 && flat[1u64] == 3u64);
+
     // Disjunction([3, 4]) has NO common conjuncts -> stays PROP_DISJUNCTION!
     let disj_pair: [u64; 2] = [3u64, 4u64];
     let jp_none: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate(

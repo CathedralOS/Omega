@@ -128,7 +128,11 @@ impl<'t> Program<'t> {
             let declaration = self.static_parameter(row.owner, row.parameter)?;
             declared.push((declaration, row.requirement, row.owner));
         }
-        if declared.len() > 1 {
+        if declared.len() > 1
+            && !declared.is_sorted_by_key(|(declaration, requirement, _)| {
+                (symbol_key(declaration.symbol()), *requirement)
+            })
+        {
             declared.sort_unstable_by_key(|(declaration, requirement, _)| {
                 (symbol_key(declaration.symbol()), *requirement)
             });
@@ -192,16 +196,20 @@ impl<'t> Program<'t> {
             }
         }
         if parameters.len() > 1 {
-            parameters.sort_unstable();
+            if !parameters.is_sorted() {
+                parameters.sort_unstable();
+            }
             parameters.dedup();
         }
-        if positions.len() > 1 {
+        if positions.len() > 1 && !positions.is_sorted_by_key(|(key, _)| *key) {
             positions.sort_unstable_by_key(|(key, _)| *key);
         }
 
         let mut source_calls = calls.iter().collect::<Vec<_>>();
         if source_calls.len() > 1 {
-            source_calls.sort_unstable_by_key(|call| (call.machine, call.site));
+            if !source_calls.is_sorted_by_key(|call| (call.machine, call.site)) {
+                source_calls.sort_unstable_by_key(|call| (call.machine, call.site));
+            }
             for pair in source_calls.windows(2) {
                 if (pair[0].machine, pair[0].site) == (pair[1].machine, pair[1].site) {
                     return Err(identity(
@@ -250,7 +258,9 @@ impl<'t> Program<'t> {
             .map(|row| row.requirement)
             .collect::<Vec<_>>();
         if requirements.len() > 1 {
-            requirements.sort_unstable();
+            if !requirements.is_sorted() {
+                requirements.sort_unstable();
+            }
             requirements.dedup();
         }
         let is_tracked_requirement = |callee: MachineId| match requirements.as_slice() {

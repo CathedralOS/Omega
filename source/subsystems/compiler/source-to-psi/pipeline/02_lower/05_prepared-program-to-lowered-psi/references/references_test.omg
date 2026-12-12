@@ -545,3 +545,38 @@ public machine test_default_obligations_installation_and_lazy_content_bitset()
     require_true(with_reads.extra_clause_count == 1u64 && out_extra_clauses[0u64].carrier_id == 77u64);
     require_true(with_reads.extra_read_count == 1u64 && out_extra_reads[0u64].path_start == 1u64);
 }
+
+public machine test_reference_ends_active_gate_and_unique_formation_loan()
+    satisfies Stage05ReferencesTests::run
+    crashes? Trap
+{
+    require_true(!|re|::should_plan_reference_ends(0u64));
+    require_true(|re|::should_plan_reference_ends(3u64));
+
+    let loans: [|re|::IndexedFormationLoan; 3] = [
+        |re|::IndexedFormationLoan {
+            obligation_id: 10u64,
+            access: 1u8,
+            root_place: 5u64,
+            path_hash: 99u64
+        },
+        |re|::IndexedFormationLoan {
+            obligation_id: 20u64,
+            access: 2u8,
+            root_place: 5u64,
+            path_hash: 99u64
+        },
+        |re|::IndexedFormationLoan {
+            obligation_id: 30u64,
+            access: 2u8,
+            root_place: 5u64,
+            path_hash: 99u64
+        }
+    ];
+    let unique: |re|::UniqueLoanMatch = |re|::find_unique_formation_loan(@loans[..], 1u8, 5u64, 99u64);
+    require_true(unique.status == |re|::LOAN_MATCH_UNIQUE && unique.obligation_id == 10u64);
+    let ambiguous: |re|::UniqueLoanMatch = |re|::find_unique_formation_loan(@loans[..], 2u8, 5u64, 99u64);
+    require_true(ambiguous.status == |re|::LOAN_MATCH_AMBIGUOUS);
+    let absent: |re|::UniqueLoanMatch = |re|::find_unique_formation_loan(@loans[..], 1u8, 6u64, 99u64);
+    require_true(absent.status == |re|::LOAN_MATCH_ABSENT);
+}

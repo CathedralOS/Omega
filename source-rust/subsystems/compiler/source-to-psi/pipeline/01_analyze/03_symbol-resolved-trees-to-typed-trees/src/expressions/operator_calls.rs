@@ -130,12 +130,31 @@ pub(crate) fn forms(
 fn selection_in_scope(
     program: &TypedTrees,
     types: &mut crate::types::typing_queries::DeclaredExpressionTypes,
-    mut visible_operators: Option<&mut crate::source_state::operator::VisibleOperatorIndex>,
+    visible_operators: Option<&mut crate::source_state::operator::VisibleOperatorIndex>,
     owner: symbols::SymbolHandle,
     handle: crate::source_state::expression::ExpressionHandle,
 ) -> Result<Option<(SelectedOperator, OperatorForm)>, Diagnostic> {
     let span = program.expression_table.source_span(handle);
-    'forms: for form in forms(program, handle).into_iter().flatten() {
+    let candidate_forms = forms(program, handle);
+    selection_in_scope_for_forms(
+        program,
+        types,
+        visible_operators,
+        owner,
+        candidate_forms,
+        span,
+    )
+}
+
+fn selection_in_scope_for_forms(
+    program: &TypedTrees,
+    types: &mut crate::types::typing_queries::DeclaredExpressionTypes,
+    mut visible_operators: Option<&mut crate::source_state::operator::VisibleOperatorIndex>,
+    owner: symbols::SymbolHandle,
+    candidate_forms: [Option<OperatorForm>; 2],
+    span: source_text::SourceSpan,
+) -> Result<Option<(SelectedOperator, OperatorForm)>, Diagnostic> {
+    'forms: for form in candidate_forms.into_iter().flatten() {
         let mut operands = [None; 3];
         for (slot, operand) in operands.iter_mut().zip(form.operands()) {
             let reference = types.get(program, owner, *operand);
@@ -483,6 +502,7 @@ fn collection_borrow(
 fn qualified_builtin_operand(
     program: &TypedTrees,
     types: &mut crate::types::typing_queries::DeclaredExpressionTypes,
+    visible_operators: &mut crate::source_state::operator::VisibleOperatorIndex,
     owner: symbols::SymbolHandle,
     handle: crate::source_state::expression::ExpressionHandle,
     binary: crate::source_state::expression::TableBinaryExpression,
@@ -507,10 +527,9 @@ fn qualified_builtin_operand(
     }
     let (operand, reference) = qualified?;
     let span = program.expression_table.source_span(handle);
-    if !crate::source_state::operator::resolve_spelling_for_operands(
-        program, spelling, &operands, span,
-    )
-    .is_empty()
+    if !visible_operators
+        .resolve_spelling_for_operands(program, spelling, &operands, span)
+        .is_empty()
     {
         return None;
     }
@@ -715,6 +734,9 @@ fn core_unary_application(
     use crate::source_state::expression::UnaryOperator;
     use language_core::operator_spelling::OperatorSpelling;
     use numerics::arithmetic::ArithmeticDomain;
+    if unary.operator == UnaryOperator::Dereference {
+        return None;
+    }
     let reference = types.get(program, owner, unary.operand)?;
     match unary.operator {
         UnaryOperator::LogicalNot => (program.primitive_type_reference(reference)
@@ -737,7 +759,7 @@ fn core_unary_application(
                 ))
             .then_some(SelectedMeaning::Builtin)
         }
-        UnaryOperator::Dereference => None,
+        UnaryOperator::Dereference => unreachable!("dereference returned early"),
     }
 }
 
@@ -824,26 +846,30 @@ pub(crate) fn prepare_site(
     handle: crate::source_state::expression::ExpressionHandle,
 ) -> Result<(), Diagnostic> {
     let span = program.expression_table.source_span(handle);
-    let binary = match program.expression_table.expression(handle) {
-        ExpressionNode::Binary(binary) => Some(*binary),
-        _ => None,
+    let (binary, unary) = match program.expression_table.expression(handle) {
+        ExpressionNode::Binary(binary) => (Some(*binary), None),
+        ExpressionNode::Unary(unary) => (None, Some(*unary)),
+        _ => (None, None),
     };
-    let unary = match program.expression_table.expression(handle) {
-        ExpressionNode::Unary(unary) => Some(*unary),
-        _ => None,
-    };
+    let candidate_forms = forms(program, handle);
     let mut answer = None;
     let mut caller = symbols::SymbolHandle::invalid();
     for owner in owners.expression_owners(handle) {
-        let selected =
-            match selection_in_scope(program, types, Some(visible_operators), owner, handle)? {
-                Some(selected) => Some(SelectedMeaning::Declaration(selected)),
-                None => binary
-                    .and_then(|binary| core_application(program, types, owner, binary))
-                    .or_else(|| {
-                        unary.and_then(|unary| core_unary_application(program, types, owner, unary))
-                    }),
-            };
+        let selected = match selection_in_scope_for_forms(
+            program,
+            types,
+            Some(visible_operators),
+            owner,
+            candidate_forms,
+            span,
+        )? {
+            Some(selected) => Some(SelectedMeaning::Declaration(selected)),
+            None => binary
+                .and_then(|binary| core_application(program, types, owner, binary))
+                .or_else(|| {
+                    unary.and_then(|unary| core_unary_application(program, types, owner, unary))
+                }),
+        };
         if answer
             .as_ref()
             .is_some_and(|previous| previous != &selected)
@@ -862,7 +888,8 @@ pub(crate) fn prepare_site(
     let Some(Some(selected)) = answer else {
         if answer.is_some()
             && let Some(binary) = binary
-            && let Some(error) = qualified_builtin_operand(program, types, caller, handle, binary)
+            && let Some(error) =
+                qualified_builtin_operand(program, types, visible_operators, caller, handle, binary)
         {
             return Err(error);
         }
@@ -972,9 +999,22 @@ pub(crate) fn prepare_site(
         retain_application(program, &selected, caller, &selected.label, span)?;
     let receiver = if let Some(binder) = selected.receiver {
         let name = crate::source_state::name::Identifier::generated(program.symbols.name(binder));
-        let receiver = program.expression_table.insert_name_path(
-            &crate::source_state::expression::NamePath::resolved(vec![name], binder, binder),
-        );
+        let mut members = arena::HandleSpan::empty();
+        program
+            .expression_table
+            .push_name_path_member(&mut members, name);
+        let mut member_symbols = arena::HandleSpan::empty();
+        program
+            .expression_table
+            .push_name_path_member_symbol(&mut member_symbols, binder);
+        let receiver = program.expression_table.insert(ExpressionNode::Name(
+            crate::source_state::expression::TableNamePath::new(
+                members,
+                member_symbols,
+                binder,
+                binder,
+            ),
+        ));
         program.expression_table.set_source_span(receiver, span);
         receiver
     } else {

@@ -415,7 +415,7 @@ impl<'base> ConstantSelection<'base> {
                 (machine.type_parameters, machine.lifetime_parameters.len())
             }
             SymbolKind::Trait => {
-                let definition = base.traits.iter().find(|row| row.symbol == selected)?;
+                let definition = base.trait_definition(selected)?;
                 (
                     definition.type_parameters,
                     definition.lifetime_parameters.len(),

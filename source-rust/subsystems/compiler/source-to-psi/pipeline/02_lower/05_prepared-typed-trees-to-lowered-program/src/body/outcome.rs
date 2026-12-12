@@ -5,18 +5,11 @@ over the call graph, once every body is read. Nothing here proves a route possib
 disproving a route is the checker's work, so a route that structure reaches
 is kept.
 
-Published routes follow `wiki/spec/language/effects.md`: an authored
-`crashes` clause is the published ceiling; a public body without one
-publishes none ("On a public checked body omitted `crashes` means no crash
-route"); a private body without one publishes what its body may do ("Private
-checked bodies may omit any of the three to request inference"); an authored
-`crashes none` publishes none and refuses a body with a crash route ("promises
-the empty value and rejects any body or selection that violates it"). Inference
-here is structural: each cause the body may crash with, from a `crash`
-statement, a Trapping operation or a callee's published route, is published
-with the alternative `Truth`. That is the widest route of that cause, so it never
-hides a crash a caller must cover; a narrower guard needs proof and belongs to
-the checker.
+The header selects the published crash ceiling. A closed empty ceiling
+publishes no routes. When lowering requests inference, every cause the
+body reaches contributes a route with the guard `Truth`. Callers need only
+the causes while settling their own rows. The published table retains the
+authored guards for the checker.
 
 Published service reach follows the same page: "published reach = authored
 ceiling, when a clause is present; published reach = derived body reach,
@@ -194,6 +187,20 @@ impl CrashCauseSet {
         (self.0 & Self::bit(*cause)) != 0
     }
 
+    fn union(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    // A requirement that defers its routes to its selected member can
+    // contribute either cause during generic checking.
+    fn inferred(self, requirement: bool) -> Self {
+        if requirement {
+            Self(Self::bit(CrashCause::Trap) | Self::bit(CrashCause::Abort))
+        } else {
+            self
+        }
+    }
+
     fn iter(&self) -> impl Iterator<Item = &CrashCause> {
         let bits = self.0;
         Self::ALL
@@ -202,9 +209,27 @@ impl CrashCauseSet {
     }
 }
 
+// Indexed once with the outcome so calls need no requirement roster scan.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum BodyKind {
+    #[default]
+    External,
+    Local,
+    Requirement {
+        returns: bool,
+    },
+}
+
+impl BodyKind {
+    fn is_requirement(self) -> bool {
+        matches!(self, Self::Requirement { .. })
+    }
+}
+
 /// What structure reaches in one body, against the table as it stands.
 #[derive(Clone, Default, PartialEq)]
 struct Reached {
+    kind: BodyKind,
     operational: [bool; 2],
     completes_normally: bool,
     /// Every cause a path of the body may crash with, from a `crash`
@@ -226,44 +251,88 @@ struct Contributed {
     open: bool,
 }
 
-/// One flag per case selected by this body, independent of roster indices.
-/// Sorted keys keep repeated alternatives bounded by this dispatch's size.
-struct CaseProgress(Vec<(usize, bool)>);
+impl Contributed {
+    fn include(&mut self, ceiling: &Ceiling, reached: &Self, requirement: bool) {
+        match ceiling {
+            Ceiling::Authored(services) => self.services.extend_from_slice(services),
+            Ceiling::Inferred => {
+                self.services.extend_from_slice(&reached.services);
+                self.open |= reached.open || requirement;
+            }
+        }
+    }
+}
+
+// Case indices are zero-based. The first 64 fit in the dispatch itself.
+// Store only occupied words above that range, even for sparse rosters.
+struct CaseProgress {
+    closed: u64,
+    higher_words: Box<[CaseWord]>,
+}
+
+struct CaseWord {
+    index: usize,
+    closed: u64,
+}
+
+struct CaseFlag<'a> {
+    word: &'a mut u64,
+    bit: u64,
+}
+
+impl CaseFlag<'_> {
+    fn closed(&self) -> bool {
+        *self.word & self.bit != 0
+    }
+
+    fn close(self) {
+        *self.word |= self.bit;
+    }
+}
 
 impl CaseProgress {
+    const WIDTH: usize = u64::BITS as usize;
+
     fn new(cases: impl Iterator<Item = usize>) -> Self {
-        let mut cases = cases.map(|case| (case, false)).collect::<Vec<_>>();
-        cases.sort_unstable_by_key(|(case, _)| *case);
-        cases.dedup_by_key(|(case, _)| *case);
-        Self(cases)
+        let mut higher_words: Vec<CaseWord> = Vec::new();
+        for case in cases {
+            let index = case / Self::WIDTH;
+            // Consecutive alternatives commonly share a word.
+            if index != 0 && higher_words.last().is_none_or(|word| word.index != index) {
+                higher_words.push(CaseWord { index, closed: 0 });
+            }
+        }
+        higher_words.sort_unstable_by_key(|word| word.index);
+        higher_words.dedup_by_key(|word| word.index);
+        Self {
+            closed: 0,
+            higher_words: higher_words.into_boxed_slice(),
+        }
     }
 
-    fn position(&self, case: usize) -> usize {
-        self.0
-            .binary_search_by_key(&case, |(case, _)| *case)
-            .expect("an alternative names a case indexed for this dispatch")
-    }
-
-    fn closed(&self, case: usize) -> bool {
-        self.0[self.position(case)].1
-    }
-
-    fn close(&mut self, case: usize) {
-        let position = self.position(case);
-        self.0[position].1 = true;
+    // Keep the same word through the guard and body so closing an arm
+    // never needs a second search.
+    fn flag(&mut self, case: usize) -> CaseFlag<'_> {
+        let word = if case < Self::WIDTH {
+            &mut self.closed
+        } else {
+            let position = self
+                .higher_words
+                .binary_search_by_key(&(case / Self::WIDTH), |word| word.index)
+                .expect("an alternative names a case indexed for this dispatch");
+            &mut self.higher_words[position].closed
+        };
+        CaseFlag {
+            word,
+            bit: 1u64 << (case % Self::WIDTH),
+        }
     }
 }
 
 struct Walk<'b> {
     signatures: Signatures<'b>,
     callables: &'b crate::callables::CallableNamespace,
-    /// Whether a machine's normal-completion inference is its own body's.
-    local: IdTable<MachineId, bool>,
     inhabitation: &'b terminal_semantics::inhabitation::Inhabitation,
-    /// Machines that are a requirement's contract and have no body.
-    requirements: &'b [MachineId],
-    /// Stubbed requirement callees whose original body does not return normally.
-    non_returning_requirements: &'b [MachineId],
     reached: IdTable<MachineId, Reached>,
     /// Every cause a path of the body being walked may crash with.
     causes: CrashCauseSet,
@@ -284,8 +353,8 @@ impl<'b> Walk<'b> {
     fn new(
         bodies: &IdTable<MachineId, Body>,
         signatures: Signatures<'b>,
-        requirements: &'b [MachineId],
-        non_returning_requirements: &'b [MachineId],
+        requirements: &[MachineId],
+        non_returning_requirements: &[MachineId],
         callables: &'b crate::callables::CallableNamespace,
         local_bodies: Option<&[MachineId]>,
         inhabitation: &'b terminal_semantics::inhabitation::Inhabitation,
@@ -293,20 +362,39 @@ impl<'b> Walk<'b> {
         // A closed-body input has no source-unit boundary. Source compilations
         // supply their exact local-body roster, independently of whether result
         // facts can be published as additional clauses of those bodies.
-        let mut local = bodies.map(|_, _| local_bodies.is_none());
+        let mut reached = bodies.map(|_, _| Reached {
+            kind: if local_bodies.is_none() {
+                BodyKind::Local
+            } else {
+                BodyKind::External
+            },
+            ..Reached::default()
+        });
         for &machine in local_bodies.unwrap_or_default() {
-            *local.get_mut(machine).ok_or_else(|| {
-                crate::publication::identity(machine, "local body summary outside the module")
-            })? = true;
+            reached
+                .get_mut(machine)
+                .ok_or_else(|| {
+                    crate::publication::identity(machine, "local body summary outside the module")
+                })?
+                .kind = BodyKind::Local;
+        }
+        for &machine in requirements {
+            if let Some(row) = reached.get_mut(machine) {
+                row.kind = BodyKind::Requirement { returns: true };
+            }
+        }
+        for &machine in non_returning_requirements {
+            if let Some(row) = reached.get_mut(machine)
+                && row.kind.is_requirement()
+            {
+                row.kind = BodyKind::Requirement { returns: false };
+            }
         }
         Ok(Walk {
             signatures,
             callables,
-            local,
-            requirements,
-            non_returning_requirements,
             inhabitation,
-            reached: bodies.map(|_, _| Reached::default()),
+            reached,
             causes: CrashCauseSet::new(),
             contributed: Default::default(),
             operational: [false; 2],
@@ -324,42 +412,55 @@ impl<'b> Walk<'b> {
         bodies: &IdTable<MachineId, Body>,
         components: &Components,
     ) -> Checked<()> {
-        let mut stale = vec![false; bodies.len()];
-        let mut refused = vec![false; bodies.len()];
+        #[derive(Clone, Copy, PartialEq)]
+        enum VisitState {
+            Pending,
+            Settled,
+            Refused,
+        }
+
+        // Components partition the machine table. Each cycle starts with
+        // every member pending. Acyclic members need only a single visit.
+        let mut states: Box<[VisitState]> = Box::default();
         let mut refusal: Option<(MachineId, Refusal)> = None;
         for (members, cyclic) in components.callee_first() {
-            let mut pending = members.len();
-            for &member in members {
-                stale[index(member)] = true;
+            if cyclic && states.is_empty() {
+                states = vec![VisitState::Pending; bodies.len()].into_boxed_slice();
             }
+            let mut pending = members.len();
             while pending > 0 {
                 for &machine in members {
-                    let this = index(machine);
-                    if !std::mem::replace(&mut stale[this], false) {
-                        continue;
+                    if pending == 0 {
+                        break;
+                    }
+                    let member = index(machine);
+                    if cyclic {
+                        if states[member] != VisitState::Pending {
+                            continue;
+                        }
+                        states[member] = VisitState::Settled;
                     }
                     pending -= 1;
                     let body =
                         terminal_check_tables::row(bodies, machine, machine, Construct::Machine)?;
                     match self.visit(machine, body) {
-                        Ok(changed) => {
-                            if !(changed && cyclic) {
-                                continue;
-                            }
-                            for caller in components.callers(this) {
-                                if components.same_component(caller, this)
-                                    && !refused[caller]
-                                    && !std::mem::replace(&mut stale[caller], true)
+                        Ok(true) if cyclic => {
+                            for caller in components.callers(member) {
+                                if components.same_component(caller, member)
+                                    && states[caller] == VisitState::Settled
                                 {
+                                    states[caller] = VisitState::Pending;
                                     pending += 1;
                                 }
                             }
                         }
-                        // A refused body keeps the row it had; the program is
-                        // refused, and the rest is walked only to choose the
-                        // lowest refusing machine.
+                        Ok(_) => {}
+                        // Keep the previous row and continue only to select
+                        // the lowest refusing machine.
                         Err(error) => {
-                            refused[this] = true;
+                            if cyclic {
+                                states[member] = VisitState::Refused;
+                            }
                             if refusal.as_ref().is_none_or(|(first, _)| machine < *first) {
                                 refusal = Some((machine, error));
                             }
@@ -382,124 +483,97 @@ impl<'b> Walk<'b> {
             self.visits += 1;
         }
         self.causes.clear();
-        self.contributed = Default::default();
+        for row in &mut self.contributed {
+            row.services.clear();
+            row.open = false;
+        }
         self.operational = [false; 2];
         self.returned_normally = false;
         let declared_empty = crate::body::inhabitation::excludes_result(
             self.inhabitation,
             self.signatures.get(machine.into(), machine)?.result,
         );
-        let completes_normally = if self.requirements.contains(&machine) {
-            !declared_empty && !self.non_returning_requirements.contains(&machine)
-        } else {
-            // Always walk the body for its other effects. Only its
-            // normal-completion inference is private to the unit.
-            let completes =
-                self.statements(machine, &body.statements, false)? || self.returned_normally;
-            !declared_empty && (completes || self.local.get(machine) != Some(&true))
+        let kind = self
+            .reached
+            .get(machine)
+            .ok_or_else(|| crate::publication::identity(machine, "callee outside the module"))?
+            .kind;
+        let completes_normally = match kind {
+            BodyKind::Requirement { returns } => !declared_empty && returns,
+            BodyKind::Local | BodyKind::External => {
+                // Always walk the body for its other effects. Only its
+                // normal-completion inference is private to the unit.
+                let completes =
+                    self.statements(machine, &body.statements, false)? || self.returned_normally;
+                !declared_empty && (completes || kind == BodyKind::External)
+            }
         };
-        let found = Reached {
-            operational: self.operational,
-            completes_normally,
-            causes: std::mem::take(&mut self.causes),
-            contributed: std::mem::take(&mut self.contributed).map(|mut row| {
-                row.services.sort_unstable();
-                row.services.dedup();
-                row
-            }),
-        };
+        for row in &mut self.contributed {
+            row.services.sort_unstable();
+            row.services.dedup();
+        }
         let slot = self
             .reached
             .get_mut(machine)
-            .ok_or_else(|| crate::publication::identity(machine, "callee outside the module"))?;
-        Ok(if *slot != found {
-            *slot = found;
-            true
-        } else {
-            false
-        })
+            .expect("walked machine has a reached row");
+        let mut found = Reached {
+            kind,
+            operational: self.operational,
+            completes_normally,
+            causes: self.causes,
+            contributed: std::mem::take(&mut self.contributed),
+        };
+        let changed = *slot != found;
+        if changed {
+            std::mem::swap(slot, &mut found);
+        }
+        // Keep the displaced or unchanged buffers for the next body walk.
+        self.contributed = found.contributed;
+        Ok(changed)
     }
 
-    /// The published table, once every row is settled.
+    /// Materialize guarded routes only once the effects have settled.
     fn table(&self) -> Checked<IdTable<MachineId, Outcome>> {
         let mut table = IdTable::default();
         for (machine, reached) in self.reached.iter() {
-            table.push(Outcome {
-                operational: self
-                    .signatures
-                    .get(machine.into(), machine)?
-                    .operational
-                    .published(reached.operational),
-                completes_normally: reached.completes_normally,
-                crash_routes: self.published(machine, &reached.causes)?,
-                service_reach: self.published_row(machine, Axis::Reach, reached, true)?,
-                synchronous_entries: self.published_row(machine, Axis::Entries, reached, true)?,
-            });
-        }
-        Ok(table)
-    }
-
-    /// The routes `machine` publishes, given the causes its body reaches.
-    fn published(
-        &self,
-        machine: MachineId,
-        causes: &CrashCauseSet,
-    ) -> Checked<Vec<CrashRouteBucket>> {
-        let signature = self.signatures.get(machine.into(), machine)?;
-        Ok(match &signature.crashes {
-            CrashCeiling::Authored(routes) => {
-                self.signatures
-                    .relax_crash_routes(machine, routes, |cause| causes.contains(&cause))
-            }
-            // A requirement that defers its crash routes to the selected
-            // member admits either cause in the generic check form, so a
-            // `crashes none` (or public omitted-crashes) caller must not treat
-            // it as crash-free without declaring the corresponding ceiling.
-            CrashCeiling::Inferred if self.requirements.contains(&machine) => canonical::routes([
-                (CrashCause::Trap, CrashRouteGuard::Truth),
-                (CrashCause::Abort, CrashRouteGuard::Truth),
-            ]),
-            CrashCeiling::Inferred => {
-                canonical::routes(causes.iter().map(|cause| (*cause, CrashRouteGuard::Truth)))
-            }
-            // The author promised no crash route, so nothing is inferred and
-            // none is published. Each crash site the body reaches then owes
-            // coverage by no route, which holds only where the site is
-            // unreachable: terminal-psi-to-terminal-psi proves that from what is known
-            // there (`requires d != 0` against a `d == 0` guard) or rejects.
-            CrashCeiling::DeclaredNone => Vec::new(),
-        })
-    }
-
-    /// The row `machine` publishes on `axis`, given what its body's calls
-    /// contribute: one rule for reach and for synchronous entries.
-    ///
-    /// Open callback reach stays deferred here. The lowered-form checker
-    /// substitutes the exact callback contracts before comparing a call with
-    /// its caller's ceiling. A still-open projection cannot prove a finite
-    /// bound; an unresolved set is never an asserted empty contribution.
-    fn published_row(
-        &self,
-        machine: MachineId,
-        axis: Axis,
-        reached: &Reached,
-        judged: bool,
-    ) -> Checked<Vec<ServiceId>> {
-        let signature = self.signatures.get(machine.into(), machine)?;
-        let contributed = &reached.contributed[axis as usize];
-        Ok(match signature.ceiling(axis) {
-            Ceiling::Authored(_) if judged && contributed.open && axis == Axis::Entries => {
-                // Honest Unsupported: deferred callback `invokes` ceilings are not yet substituted
-                // in Stage 06.
+            let signature = self.signatures.get(machine.into(), machine)?;
+            let crash_routes = match &signature.crashes {
+                CrashCeiling::Authored(routes) => {
+                    self.signatures
+                        .relax_crash_routes(machine, routes, |cause| {
+                            reached.causes.contains(&cause)
+                        })
+                }
+                CrashCeiling::Inferred => {
+                    let causes = reached.causes.inferred(reached.kind.is_requirement());
+                    canonical::routes(causes.iter().map(|cause| (*cause, CrashRouteGuard::Truth)))
+                }
+                CrashCeiling::DeclaredNone => Vec::new(),
+            };
+            // Open callback reach stays deferred to the lowered-form checker.
+            // It cannot yet substitute deferred invokes ceilings.
+            if matches!(signature.invokes, Ceiling::Authored(_))
+                && reached.contributed[Axis::Entries as usize].open
+            {
                 return Err(refuse(
                     machine,
                     Construct::Machine,
                     Unserved::Machine("invokes ceiling over a requirement that defers its entries"),
                 ));
             }
-            Ceiling::Authored(ceiling) => ceiling.clone(),
-            Ceiling::Inferred => contributed.services.clone(),
-        })
+            let published = |axis: Axis| match signature.ceiling(axis) {
+                Ceiling::Authored(services) => services.clone(),
+                Ceiling::Inferred => reached.contributed[axis as usize].services.clone(),
+            };
+            table.push(Outcome {
+                operational: signature.operational.published(reached.operational),
+                completes_normally: reached.completes_normally,
+                crash_routes,
+                service_reach: published(Axis::Reach),
+                synchronous_entries: published(Axis::Entries),
+            });
+        }
+        Ok(table)
     }
 
     /// Whether the statements can fall through to a normal completion or
@@ -601,18 +675,19 @@ impl<'b> Walk<'b> {
                     let mut ended_cases =
                         CaseProgress::new(arms.iter().map(|(selector, _, _)| selector.case));
                     for (selector, target, _) in arms {
-                        if ended_cases.closed(selector.case) {
+                        let flag = ended_cases.flag(selector.case);
+                        if flag.closed() {
                             continue;
                         }
                         if let Some(condition) = selector.condition.as_deref()
                             && !self.expression(machine, condition)?
                         {
-                            ended_cases.close(selector.case);
+                            flag.close();
                             continue;
                         }
                         normal |= self.target(machine, target)?;
                         if selector.condition.is_none() {
-                            ended_cases.close(selector.case);
+                            flag.close();
                         }
                     }
                     if let Some((target, _)) = default {
@@ -783,24 +858,26 @@ impl<'b> Walk<'b> {
                     CaseProgress::new(arms.iter().filter_map(|(selector, _)| selector.case()));
                 let mut reaches_default = true;
                 for (selector, arm) in arms {
-                    if selector.case().is_some_and(|case| ended_cases.closed(case)) {
+                    let flag = selector.case().map(|case| ended_cases.flag(case));
+                    if flag.as_ref().is_some_and(CaseFlag::closed) {
                         continue;
                     }
-                    if let Some(condition) = selector.test()
+                    let test = selector.test();
+                    if let Some(condition) = test
                         && !self.expression(machine, condition)?
                     {
-                        if let Some(case) = selector.case() {
-                            ended_cases.close(case);
+                        if let Some(flag) = flag {
+                            flag.close();
                             continue;
                         }
                         reaches_default = false;
                         break;
                     }
                     completes |= self.expression(machine, arm)?;
-                    if let crate::body::Selector::Case(case) = selector
-                        && case.condition.is_none()
+                    if let Some(flag) = flag
+                        && test.is_none()
                     {
-                        ended_cases.close(case.case);
+                        flag.close();
                     }
                 }
                 if let Some(arm) = default
@@ -955,7 +1032,7 @@ impl<'b> Walk<'b> {
                             };
                             self.contributed[axis as usize]
                                 .services
-                                .extend(row.iter().copied());
+                                .extend_from_slice(row);
                         }
                         return Ok(!crate::body::inhabitation::excludes_result(
                             self.inhabitation,
@@ -993,7 +1070,7 @@ impl<'b> Walk<'b> {
                             };
                             self.contributed[axis as usize]
                                 .services
-                                .extend(row.iter().copied());
+                                .extend_from_slice(row);
                         }
                         return Ok(!crate::body::inhabitation::excludes_result(
                             self.inhabitation,
@@ -1006,17 +1083,14 @@ impl<'b> Walk<'b> {
                     }
                     CallTarget::Machine(callee) => callee,
                 };
-                // A caller sees the causes the callee publishes, as the
-                // table stands: its ceiling when it authors one, what its
-                // body reaches when the routes are inferred, none under
-                // `crashes none` or a deferring requirement.
+                // The routed contract governs each written axis. An omitted
+                // axis falls back to the selected machine's published row.
                 let reached = self.reached.get(*callee).ok_or_else(|| {
                     crate::publication::identity(machine, "callee outside the module")
                 })?;
                 // Every call admits a continuation unless its visible result type,
                 // postcondition, or guaranteed `crashes` contract excludes one.
                 // The body contributes effects.
-                let causes = reached.causes;
                 let signature =
                     self.signatures
                         .invocation((*callee).into(), *required_contract, machine)?;
@@ -1030,38 +1104,46 @@ impl<'b> Walk<'b> {
                 for (contributes, published) in self.operational.iter_mut().zip(published) {
                     *contributes |= published;
                 }
-                let mut joins = Vec::with_capacity(Axis::ALL.len());
-                for axis in Axis::ALL {
-                    let (row, open) = match signature.ceiling(axis) {
-                        Ceiling::Authored(row) => (row.clone(), false),
-                        Ceiling::Inferred => {
-                            let physical = self.signatures.get((*callee).into(), machine)?;
-                            let open = matches!(physical.ceiling(axis), Ceiling::Inferred)
-                                && (reached.contributed[axis as usize].open
-                                    || self.requirements.contains(callee));
-                            (self.published_row(*callee, axis, reached, false)?, open)
-                        }
-                    };
-                    joins.push((axis, row, open));
-                }
-                // A routed public requirement's written ceiling governs this
-                // call even if its selected implementation promises less. Direct
-                // calls use the callee's published routes (which already apply
-                // binder crash relaxation on closed callback specializations).
-                let published = if required_contract.is_some() {
-                    match signature.declared_crash_routes() {
-                        Some(routes) => routes.to_vec(),
-                        None => self.published(*callee, &causes)?,
-                    }
+                let physical = if required_contract.is_some()
+                    && (matches!(signature.reaches, Ceiling::Inferred)
+                        || matches!(signature.invokes, Ceiling::Inferred)
+                        || matches!(signature.crashes, CrashCeiling::Inferred))
+                {
+                    self.signatures.get((*callee).into(), machine)?
                 } else {
-                    self.published(*callee, &causes)?
+                    signature
                 };
-                self.causes
-                    .extend(published.iter().map(|bucket| bucket.cause));
-                for (axis, row, open) in joins {
-                    let contributed = &mut self.contributed[axis as usize];
-                    contributed.services.extend(row);
-                    contributed.open |= open;
+                let requirement = reached.kind.is_requirement();
+                for axis in Axis::ALL {
+                    let ceiling = match signature.ceiling(axis) {
+                        Ceiling::Inferred => physical.ceiling(axis),
+                        authored => authored,
+                    };
+                    self.contributed[axis as usize].include(
+                        ceiling,
+                        &reached.contributed[axis as usize],
+                        requirement,
+                    );
+                }
+                if required_contract.is_some()
+                    && let Some(routes) = signature.declared_crash_routes()
+                {
+                    self.causes.extend(routes.iter().map(|route| route.cause));
+                } else {
+                    match &physical.crashes {
+                        CrashCeiling::Authored(routes) => {
+                            let retained =
+                                self.signatures
+                                    .retained_crash_routes(*callee, routes, |cause| {
+                                        reached.causes.contains(&cause)
+                                    });
+                            self.causes.extend(retained.map(|route| route.cause));
+                        }
+                        CrashCeiling::Inferred => {
+                            self.causes.union(reached.causes.inferred(requirement));
+                        }
+                        CrashCeiling::DeclaredNone => {}
+                    }
                 }
                 Ok(completes)
             }
@@ -1074,6 +1156,145 @@ mod tests {
     use super::*;
     use crate::Signature;
     use terminal_check_tables::RefusalReason::ForeignIdentity;
+
+    #[test]
+    fn dispatch_tracks_only_occupied_case_words() {
+        let mut inline = CaseProgress::new([63, 0, 7, 63].into_iter());
+        assert!(inline.higher_words.is_empty());
+        inline.flag(63).close();
+        assert!(inline.flag(63).closed());
+        assert!(!inline.flag(0).closed());
+        assert!(!inline.flag(7).closed());
+
+        let cases = [usize::MAX, 64, 127, 0, 63, 64, usize::MAX];
+        let mut progress = CaseProgress::new(cases.into_iter());
+        assert_eq!(progress.higher_words.len(), 2);
+        for case in [64, usize::MAX, 64] {
+            progress.flag(case).close();
+        }
+        for case in cases {
+            assert_eq!(
+                progress.flag(case).closed(),
+                case == 64 || case == usize::MAX
+            );
+        }
+    }
+
+    #[test]
+    fn guarded_cases_fall_through_until_the_first_unguarded_arm() {
+        use crate::body::{ArmGuard, CaseSelector, MatchOperand, Selector};
+        use crate::{SourceOrigin, Unpositioned};
+
+        let source = || SourceOrigin::Unpositioned(Unpositioned::SpanAbsent);
+        let expression = |kind| Expression {
+            call_context: None,
+            kind,
+            result: None,
+            source: source(),
+        };
+        let crash = |cause| {
+            expression(ExpressionKind::Block {
+                statements: vec![Statement::Arm {
+                    guard: ArmGuard::Always,
+                    target: Target::Crash(cause),
+                    source: source(),
+                }],
+                value: None,
+            })
+        };
+        let signatures = Signatures {
+            theorems: &[],
+            machines: &IdTable::default(),
+            declarations: &IdTable::default(),
+            declaration_aliases: None,
+            binder_crash_relaxations: None,
+            boundaries: &crate::declare::boundaries::BoundaryNamespace::default(),
+        };
+        let callables = crate::callables::CallableNamespace::default();
+        let inhabitation = terminal_semantics::inhabitation::Inhabitation::default();
+        let machine = MachineId::new(1).unwrap();
+        for case in [0, 63, 64, 127, 4096] {
+            let mut walk = Walk::new(
+                &IdTable::default(),
+                signatures,
+                &[],
+                &[],
+                &callables,
+                None,
+                &inhabitation,
+            )
+            .unwrap();
+            let guarded = CaseSelector {
+                case,
+                condition: Some(Box::new(expression(ExpressionKind::Boolean(false)))),
+            };
+            let subject = expression(ExpressionKind::Slot(0));
+            let dispatch = Statement::Dispatch {
+                subject: subject.clone(),
+                arms: vec![
+                    (guarded.clone(), Target::Unit, source()),
+                    (
+                        CaseSelector::tag(case),
+                        Target::Crash(CrashCause::Trap),
+                        source(),
+                    ),
+                    (
+                        CaseSelector::tag(case),
+                        Target::Crash(CrashCause::Abort),
+                        source(),
+                    ),
+                ],
+                default: None,
+                source: source(),
+            };
+            assert!(walk.statements(machine, &[dispatch], false).unwrap());
+            assert!(walk.causes.contains(&CrashCause::Trap));
+            assert!(!walk.causes.contains(&CrashCause::Abort));
+
+            walk.causes.clear();
+            let matched = expression(ExpressionKind::Match {
+                subjects: vec![MatchOperand {
+                    capture: arena::Handle::from_arena_index(1),
+                    value: subject,
+                }],
+                arms: vec![
+                    (
+                        Selector::Case(guarded),
+                        expression(ExpressionKind::Boolean(true)),
+                    ),
+                    (
+                        Selector::Case(CaseSelector::tag(case)),
+                        crash(CrashCause::Trap),
+                    ),
+                    (
+                        Selector::Case(CaseSelector::tag(case)),
+                        crash(CrashCause::Abort),
+                    ),
+                ],
+                default: None,
+            });
+            assert!(walk.expression(machine, &matched).unwrap());
+            assert!(walk.causes.contains(&CrashCause::Trap));
+            assert!(!walk.causes.contains(&CrashCause::Abort));
+        }
+    }
+
+    #[test]
+    fn authored_services_close_a_deferred_axis_without_inheriting_its_contents() {
+        let declared = ServiceId::new(3).unwrap();
+        let inferred = ServiceId::new(5).unwrap();
+        let reached = Contributed {
+            services: vec![inferred],
+            open: true,
+        };
+        let mut caller = Contributed::default();
+        caller.include(&Ceiling::Authored(vec![declared]), &reached, true);
+        assert_eq!(caller.services, [declared]);
+        assert!(!caller.open);
+        caller.include(&Ceiling::Inferred, &reached, false);
+        assert_eq!(caller.services, [declared, inferred]);
+        assert!(caller.open);
+    }
 
     #[test]
     fn walk_new_rejects_out_of_module_local_body_as_foreign_identity() {

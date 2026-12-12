@@ -94,8 +94,9 @@ pub(in crate::encoding::recovery) fn state_plan(
 pub(in crate::encoding::recovery) fn state_set(
     reader: &mut Reader<'_>,
 ) -> Result<PackagePolicyMachineStateSet, Error> {
+    let mut previous = None;
     let states = reader.sequence(1, |reader| {
-        Ok(super::tag!(reader => {
+        let state = super::tag!(reader => {
             0 => PackagePolicyMachineState::GeneralRegisters,
             1 => PackagePolicyMachineState::VectorRegisters,
             2 => PackagePolicyMachineState::Flags,
@@ -105,7 +106,12 @@ pub(in crate::encoding::recovery) fn state_set(
             6 => PackagePolicyMachineState::ControlState,
             7 => PackagePolicyMachineState::DebugState,
             8 => PackagePolicyMachineState::ExtendedState,
-        }))
+        });
+        if previous.is_some_and(|prior| prior >= state) {
+            return Err(Error::NonCanonicalEncoding);
+        }
+        previous = Some(state);
+        Ok(state)
     })?;
     PackagePolicyMachineStateSet::from_canonical(states).ok_or(Error::NonCanonicalEncoding)
 }

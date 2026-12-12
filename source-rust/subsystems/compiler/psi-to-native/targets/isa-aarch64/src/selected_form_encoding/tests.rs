@@ -47,6 +47,80 @@ fn fact() -> AcceptedObligationFactIdentity {
     AcceptedObligationFactIdentity::from_bytes([3; 32])
 }
 
+// GNU as 2.42, little endian. Assemble ADD x2,x1,#value, SUB x2,x1,#value
+// and CMP x0,#value in order for each unshifted value, then each nonzero
+// shifted value. The optional .text section enables a byte-for-byte replay.
+#[test]
+fn add_sub_compare_match_gnu_as_for_both_immediate_ranges() {
+    let physical = phys();
+    let arithmetic = vs(physical, &["x1", "x2"]);
+    let comparison = vs(physical, &["x0"]);
+    let mut actual = Vec::with_capacity(8191 * 12);
+    for value in (0..=4095_u128).chain((1..=4095_u128).map(|field| field << 12)) {
+        let immediate = IntegerValue::Unsigned(value);
+        let add = Kind::ExactAddI64Immediate {
+            immediate,
+            obligation: ob(),
+            accepted_fact: fact(),
+        };
+        let subtract = Kind::WrappingSubtractI64Immediate { immediate };
+        let compare = Kind::CompareI64Immediate { immediate };
+        for (kind, family, registers) in [
+            (add, Fam::ExactAddI64Immediate, &arithmetic),
+            (subtract, Fam::WrappingSubtractI64Immediate, &arithmetic),
+            (compare, Fam::CompareI64Immediate, &comparison),
+        ] {
+            let encoded =
+                encode_aarch64_selected_form(physical, kind, key(family), registers).unwrap();
+            assert_eq!(encoded.bytes().len(), 4);
+            actual.extend_from_slice(encoded.bytes());
+        }
+    }
+    if let Some(path) = std::env::var_os("OMEGA_AARCH64_GNU_IMMEDIATES") {
+        let reference = std::fs::read(path).unwrap();
+        assert_eq!(actual.len(), reference.len());
+        for (index, (bytes, expected)) in actual
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(reference.as_chunks::<4>().0)
+            .enumerate()
+        {
+            assert_eq!(bytes, expected, "GNU as word {index}");
+        }
+    }
+    let checksum = actual.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+    });
+    assert_eq!(checksum, 0x8b5c_934b_0eb5_78c9);
+    for value in [4097, 8191, 4096 << 12, u128::MAX] {
+        let kind = Kind::WrappingSubtractI64Immediate {
+            immediate: IntegerValue::Unsigned(value),
+        };
+        assert!(
+            encode_aarch64_selected_form(
+                physical,
+                kind,
+                key(Fam::WrappingSubtractI64Immediate),
+                &arithmetic
+            )
+            .is_err()
+        );
+    }
+    for offset in [4097, -4097, i32::MIN] {
+        let kind = Kind::WrappingAddI64Immediate { offset };
+        assert!(
+            encode_aarch64_selected_form(
+                physical,
+                kind,
+                key(Fam::WrappingAddI64Immediate),
+                &arithmetic
+            )
+            .is_err()
+        );
+    }
+}
+
 #[test]
 fn scalar_forms_match_golden_words_and_reject_bit_flips() {
     let extend_thirteen = |sign| {
@@ -135,6 +209,12 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         (Kind::ExactAddI64Immediate { immediate: IntegerValue::Unsigned(16), obligation: ob(), accepted_fact: fact() }, Fam::ExactAddI64Immediate, &["x1", "x2"], &[0x9100_4022], false),
         (Kind::ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(16), obligation: ob(), accepted_fact: fact() }, Fam::ExactSubtractI64Immediate, &["x1", "x2"], &[0xd100_4022], false),
         (Kind::WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(55) }, Fam::WrappingSubtractI64Immediate, &["x1", "x2"], &[0xd100_dc22], false),
+        (Kind::ExactAddI64Immediate { immediate: IntegerValue::Unsigned(4096), obligation: ob(), accepted_fact: fact() }, Fam::ExactAddI64Immediate, &["x1", "x2"], &[0x9140_0422], false),
+        (Kind::ExactSubtractI64Immediate { immediate: IntegerValue::Unsigned(4095 << 12), obligation: ob(), accepted_fact: fact() }, Fam::ExactSubtractI64Immediate, &["x1", "x2"], &[0xd17f_fc22], false),
+        (Kind::WrappingAddI64Immediate { offset: 42 << 12 }, Fam::WrappingAddI64Immediate, &["x30", "x30"], &[0x9140_abde], false),
+        (Kind::WrappingAddI64Immediate { offset: -(42 << 12) }, Fam::WrappingAddI64Immediate, &["x1", "x2"], &[0xd140_a822], false),
+        (Kind::WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(4096) }, Fam::WrappingSubtractI64Immediate, &["x1", "x2"], &[0xd140_0422], false),
+        (Kind::CompareI64Immediate { immediate: IntegerValue::Unsigned(4095 << 12) }, Fam::CompareI64Immediate, &["x0"], &[0xf17f_fc1f], true),
         (Kind::ExactDivideU64 { obligation: ob(), accepted_fact: fact() }, Fam::ExactDivideU64, &["x9", "x10", "x11"], &[0x9aca_092b], false),
         (Kind::MultiplyHighU64, Fam::MultiplyHighU64, &["x9", "x10", "x11"], &[0x9bca_7d2b], false),
         (Kind::MultiplyHighI64, Fam::MultiplyHighI64, &["x9", "x10", "x11"], &[0x9b4a_7d2b], false),
@@ -201,7 +281,7 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         encode_aarch64_selected_form(
             p,
             Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(4096)
+                immediate: IntegerValue::Unsigned(4097)
             },
             key(Fam::CompareI64Immediate),
             &vs(p, &["x0"])
@@ -3270,6 +3350,253 @@ fn materialize_i64_uses_minimal_movz_and_movn_sequences() {
     assert_eq!(neg_one.bytes(), le(&[0x9280_0005])); // movn x5, #0
 }
 
+fn arm64_reference_seeds(include_w_aliases: bool) -> Vec<(u64, u32)> {
+    // Generate every element width, run length and right rotation. Logical W
+    // constants with a single nonwrapping run are already in the X set.
+    let mut candidates = Vec::new();
+    for width in [64u32, 32] {
+        for size in [2u32, 4, 8, 16, 32, 64] {
+            if size > width {
+                break;
+            }
+            for ones in 1..size {
+                for rotation in 0..size {
+                    let mut value = 0u64;
+                    for bit in 0..width {
+                        if (bit + rotation) % size < ones {
+                            value |= 1u64 << bit;
+                        }
+                    }
+                    if !include_w_aliases
+                        && width == 32
+                        && (value >> value.trailing_zeros()).trailing_ones() == value.count_ones()
+                    {
+                        continue;
+                    }
+                    let opcode = if width == 64 {
+                        0xb200_03e2
+                    } else {
+                        0x3200_03e2
+                    };
+                    let size_bit = u32::from(size == 64);
+                    let length = (128 - 2 * size + ones - 1) % 64;
+                    candidates.push((
+                        value,
+                        opcode | size_bit << 22 | rotation << 16 | length << 10,
+                    ));
+                }
+            }
+        }
+    }
+    let logical_count = if include_w_aliases { 6636 } else { 6109 };
+    assert_eq!(candidates.len(), logical_count);
+    for halfword in 0..=1 {
+        let first = if halfword == 0 { 0 } else { 1 };
+        for immediate in first..0xffffu32 {
+            let value = u64::from(!(immediate << (16 * halfword)));
+            candidates.push((value, 0x1280_0002 | halfword << 21 | immediate << 5));
+        }
+    }
+    assert_eq!(candidates.len(), logical_count + 131_069);
+    candidates
+}
+
+#[test]
+fn arm64_materialization_repairs_are_minimal_for_each_seed_and_lane_pattern() {
+    use super::movn_materialization::canonical_materialization_words;
+    use selected_instructions::instructions::aarch64_materialization;
+
+    // Independent oracle. Project every possible ORR X/W and MOVN W value
+    // on every subset of at least two retained halfwords. The complement
+    // costs one MOVK per lane. One retained lane can only tie MOVZ X.
+    let mut seeds = arm64_reference_seeds(true);
+    let mut masks = Vec::new();
+    for subset in 0..16u32 {
+        if subset.count_ones() < 2 {
+            continue;
+        }
+        let mut mask = 0u64;
+        for lane in 0..4 {
+            if subset & (1 << lane) != 0 {
+                mask |= 0xffffu64 << (lane * 16);
+            }
+        }
+        let mut values: Vec<u64> = seeds.iter().map(|&(seed, _)| seed & mask).collect();
+        values.sort_unstable();
+        values.dedup();
+        masks.push((mask, 5 - subset.count_ones() as usize, values));
+    }
+    seeds.sort_unstable_by_key(|entry| entry.1);
+    let check = |value: u64| {
+        let differing = |fill: u16| {
+            (0..4)
+                .filter(|lane| (value >> (16 * lane)) as u16 != fill)
+                .count()
+        };
+        let wide = differing(0).min(differing(u16::MAX)).max(1);
+        let mut expected = wide;
+        for (mask, cost, values) in &masks {
+            if *cost < expected && values.binary_search(&(value & mask)).is_ok() {
+                expected = *cost;
+            }
+        }
+        let (instructions, count) = canonical_materialization_words(2, value);
+        assert_eq!(count, expected, "constant {value:#018x}");
+        assert_eq!(
+            usize::from(aarch64_materialization(value, 2).word_count()),
+            count
+        );
+        let first = instructions[0];
+        let immediate = u64::from((first >> 5) & 65535) << (((first >> 21) & 3) * 16);
+        let mut decoded = if expected == wide {
+            // A tie must stay a move-wide X sequence.
+            assert_eq!(first & 31, 2);
+            match first & 0xff80_0000 {
+                0xd280_0000 => immediate,
+                0x9280_0000 => !immediate,
+                _ => panic!("lost wide tie for {value:#018x}"),
+            }
+        } else {
+            let index = seeds
+                .binary_search_by_key(&first, |entry| entry.1)
+                .expect("legal seed");
+            seeds[index].0
+        };
+        let mut previous_shift = None;
+        for word in &instructions[1..count] {
+            assert_eq!(word & 0xff80_001f, 0xf280_0002);
+            let shift = ((word >> 21) & 3) * 16;
+            assert!(previous_shift.is_none_or(|previous| previous < shift));
+            previous_shift = Some(shift);
+            decoded = (decoded & !(0xffffu64 << shift)) | (u64::from((word >> 5) & 65535) << shift);
+        }
+        assert_eq!(decoded, value, "constant {value:#018x}");
+        assert_eq!(canonical_materialization_words(31, value).1, wide);
+        count
+    };
+
+    // Try each singleton and pair of changed lanes on every logical seed
+    // and each upper halfword on every narrow move seed.
+    for &(seed, word) in &seeds {
+        if word & 0xff80_0000 == 0x1280_0000 {
+            check(seed | 0x1234_0000_0000);
+            check(seed | 0x5678_0000_0000_0000);
+        } else {
+            for first_lane in 0..4 {
+                let changed = seed ^ (0x1234u64 << (16 * first_lane));
+                check(changed);
+                for second_lane in (first_lane + 1)..4 {
+                    check(changed ^ (0x9abcu64 << (16 * second_lane)));
+                }
+            }
+        }
+    }
+    for (value, words) in [
+        (0x0000_0001_5555_5555, 2),
+        (0x0000_0001_ffff_1234, 2),
+        (0x1234_5555_5555_5555, 2),
+        (0x5555_1234_5555_9abc, 3),
+        (0x0123_4567_89ab_cdef, 4),
+        // Distinct missed constants in the historical compiler and sample graphs.
+        (0x400b_3333_3333_3333, 2),
+        (0x400c_cccc_cccc_cccd, 3),
+        (0x4013_9999_9999_999a, 3),
+        (0x4014_6666_6666_6666, 2),
+        (0x400f_3333_3333_3333, 2),
+        (0x4010_6666_6666_6666, 2),
+        (0x1999_9999_9999_9999, 2),
+        (0x0000_0001_0100_0001, 2),
+        (0x0000_0001_0300_0001, 2),
+        (0x0600_0001_0000_0001, 2),
+        (0x0000_0001_0001_0001, 2),
+        (0x1999_9999_9999_9998, 3),
+        (0x0000_0002_0001_0002, 2),
+        (0x0003_8d7e_a4c6_8000, 3),
+    ] {
+        assert_eq!(check(value), words);
+    }
+}
+
+#[test]
+fn arm64_materialization_covers_all_logical_masks_and_zero_extended_movn() {
+    use super::movn_materialization::canonical_materialization_words;
+    let mut candidates = arm64_reference_seeds(false);
+    // Optional GNU as replay in the same order. Check every alternative,
+    // including masks which tie the existing MOVZ or MOVN forms.
+    let generated: Vec<u8> = candidates
+        .iter()
+        .flat_map(|(_, word)| word.to_le_bytes())
+        .collect();
+    if let Some(path) = std::env::var_os("OMEGA_AARCH64_GNU_MATERIALIZATION") {
+        let reference = std::fs::read(path).unwrap();
+        assert_eq!(reference.len(), generated.len());
+        for (index, (actual, expected)) in generated
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(reference.as_chunks::<4>().0)
+            .enumerate()
+        {
+            assert_eq!(actual, expected, "GNU as word {index}");
+        }
+    }
+    let checksum = generated
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+        });
+    assert_eq!(checksum, 0x19c9_5da4_74c4_0c98);
+    // On ties retain X logical over W logical, and logical over W MOVN.
+    candidates.sort_by_key(|&(value, _)| value);
+    candidates.dedup_by_key(|entry| entry.0);
+    assert_eq!(candidates.len(), 6109 + 131_069 - 271);
+    let mut reduced = 0;
+    for (value, word) in candidates {
+        let (actual, count) = canonical_materialization_words(2, value);
+        assert_eq!(count, 1, "value {value:#018x}");
+        let wide = (0..4).find_map(|halfword| {
+            let shift = 16 * halfword;
+            let mask = !(0xffffu64 << shift);
+            let chunk = (value >> shift) as u16;
+            if value & mask == 0 {
+                Some(0xd280_0002 | halfword << 21 | u32::from(chunk) << 5)
+            } else if value & mask == mask {
+                Some(0x9280_0002 | halfword << 21 | u32::from(!chunk) << 5)
+            } else {
+                None
+            }
+        });
+        if wide.is_none() {
+            reduced += 1;
+        }
+        assert_eq!(actual[0], wide.unwrap_or(word), "value {value:#018x}");
+    }
+    assert_eq!(reduced, 135_819);
+    // A logical-immediate Rd of 31 would write SP. Never substitute it for ZR.
+    assert_eq!(
+        canonical_materialization_words(31, 0x5555_5555_5555_5555).1,
+        4
+    );
+}
+
+#[test]
+fn arm64_move_wide_one_word_ties_keep_their_original_encoding() {
+    use super::movn_materialization::canonical_materialization_words;
+
+    for halfword in 0..4 {
+        for immediate in 0..=u16::MAX {
+            let shifted = u64::from(immediate) << (16 * halfword);
+            let canonical = if immediate == 0 { 0 } else { halfword };
+            let fields = canonical << 21 | u32::from(immediate) << 5 | 2;
+            for (value, opcode) in [(shifted, 0xd280_0000), (!shifted, 0x9280_0000)] {
+                let (actual, count) = canonical_materialization_words(2, value);
+                assert_eq!(count, 1);
+                assert_eq!(actual[0], opcode | fields);
+            }
+        }
+    }
+}
+
 #[test]
 fn vfmaddpd_and_vpabsb_vpabsd_neon_words_match_golden() {
     let p = phys();
@@ -4193,6 +4520,44 @@ fn indexed_load_and_store_encode_all_aarch64_forms_and_reject_invalid_modes() {
         reject_every_bit_flip(encoded.bytes(), "aarch64 load indexed", |b| {
             validate_aarch64_selected_memory_form(p, kind, key(family), &ops, 0, b).is_err()
         });
+    }
+
+    // LDRSB, LDRSH and LDRSW X2, [X0, X1{, LSL #shift}].
+    for (byte_size, scale, family, expected) in [
+        (1, 1, Fam::LoadIndexed8, 0x38a1_6802_u32),
+        (2, 1, Fam::LoadIndexed16, 0x78a1_6802),
+        (2, 2, Fam::LoadIndexed16, 0x78a1_7802),
+        (4, 1, Fam::LoadIndexed32, 0xb8a1_6802),
+        (4, 4, Fam::LoadIndexed32, 0xb8a1_7802),
+    ] {
+        let kind = Kind::LoadIndexed {
+            byte_offset: 0,
+            byte_size,
+            scale,
+            signed: true,
+        };
+        let encoded = encode_aarch64_selected_memory_form(p, kind, key(family), &ops, 0).unwrap();
+        assert_eq!(encoded.bytes(), expected.to_le_bytes());
+        reject_every_bit_flip(encoded.bytes(), "aarch64 signed indexed load", |bytes| {
+            validate_aarch64_selected_memory_form(p, kind, key(family), &ops, 0, bytes).is_err()
+        });
+    }
+    for (byte_size, scale, byte_offset, family) in [
+        (8, 8, 0, Fam::LoadIndexed64),
+        (4, 2, 0, Fam::LoadIndexed32),
+        (2, 1, 2, Fam::LoadIndexed16),
+        (1, 1, 0, Fam::LoadIndexed32),
+    ] {
+        let kind = Kind::LoadIndexed {
+            byte_offset,
+            byte_size,
+            scale,
+            signed: true,
+        };
+        assert!(
+            encode_aarch64_selected_memory_form(p, kind, key(family), &ops, i64::from(byte_offset))
+                .is_err()
+        );
     }
 
     let store_cases = [

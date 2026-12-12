@@ -30,6 +30,16 @@ public machine empty_pending_slot(
     PendingSlot { callee: 0u32, slot: 0u32 }
 }
 
+// Mirrors the zero-allocation fast-path gates in `ForwardedConsts::discover`:
+// skips table and worklist allocation unless at least one cyclic component exists
+// and at least one cyclic member carries static formal slots.
+public machine should_run_cycle_const_discovery(
+    has_cyclic_component: bool,
+    has_cyclic_static_slots: bool
+) -> bool {
+    has_cyclic_component && has_cyclic_static_slots
+}
+
 // Tests whether `candidate_slot` of `first_member` is preserved identically across
 // every intra-component call edge of `first_member`'s SCC. When true, populates
 // `selected[member]` with each component member's corresponding slot.

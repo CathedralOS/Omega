@@ -1,0 +1,182 @@
+// Domain-separated, length-prefixed, chunked BLAKE3 hashing and store entry naming
+// for local core-state and toolchain parse stores.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/core_artifact_store.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+
+// 1 MiB leaf chunk size (`core_artifact_store.rs:11`).
+public const PARALLEL_HASH_CHUNK_BYTES: u64 = 1048576u64;
+
+public data ByteSegment [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data DomainHashResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+// Hashes `domain` and `segments` using exact `core_artifact_store.rs::blake3_hash_domain_with_workers`
+// framing with configurable `chunk_bytes` (so tests can exercise multi-chunk leaf folding cleanly).
+public machine blake3_hash_domain_chunked(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    domain: @[u8],
+    pool: @[u8],
+    segments: @[ByteSegment],
+    chunk_bytes: u64
+) -> DomainHashResult {
+    mutable fail: DomainHashResult;
+    transition chunk_bytes == 0u64 || chunk_bytes > 4611686018427387903u64 {
+        true -> fail,
+        _ -> {
+            |dde|::dde_init(enc, "");
+            |dde|::dde_bytes(enc, domain);
+            let threshold: u64 = chunk_bytes * 2u64;
+            let ok: bool = hash_segments(enc, pool, segments, chunk_bytes, threshold, 0u64);
+            match ok {
+                true -> DomainHashResult { ok: true, digest: |dde|::dde_finish(enc) },
+                _ -> fail
+            }
+        }
+    }
+
+    machine hash_chunks(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        src: @[u8],
+        pos: u64,
+        rem: u64,
+        chunk_bytes: u64
+    )
+        requires pos <= src.length && rem <= src.length - pos && chunk_bytes > 0u64
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let step: u64 = match rem > chunk_bytes {
+                    true -> chunk_bytes,
+                    _ -> rem
+                };
+                let leaf: [u8; 32] = |dde|::content_identity(@src[pos..(pos + step)]);
+                |dde|::dde_raw(enc, @leaf[..]);
+                hash_chunks(enc, src, pos + step, rem - step, chunk_bytes)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine hash_segments(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        segs: @[ByteSegment],
+        chunk_bytes: u64,
+        threshold: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= segs.length && chunk_bytes > 0u64
+        terminates by segs.length - idx
+    {
+        transition idx < segs.length {
+            true -> {
+                let seg: ByteSegment = segs[idx];
+                let s_start: u64 = seg.start;
+                let s_len: u64 = seg.len;
+                transition s_start <= pool.length && s_len <= pool.length - s_start {
+                    true -> {
+                        let slice: @[u8] = @pool[s_start..(s_start + s_len)];
+                        |dde|::dde_u64(enc, s_len);
+                        match s_len >= threshold {
+                            true -> {
+                                |dde|::dde_byte(enc, 1u8);
+                                hash_chunks(enc, slice, 0u64, slice.length, chunk_bytes);
+                            },
+                            _ -> {
+                                |dde|::dde_byte(enc, 0u8);
+                                |dde|::dde_raw(enc, slice);
+                            }
+                        };
+                        hash_segments(enc, pool, segs, chunk_bytes, threshold, idx + 1u64)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Default 1 MiB chunk threshold (`core_artifact_store.rs::blake3_hash_domain`).
+public machine blake3_hash_domain(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    domain: @[u8],
+    pool: @[u8],
+    segments: @[ByteSegment]
+) -> DomainHashResult {
+    blake3_hash_domain_chunked(enc, domain, pool, segments, PARALLEL_HASH_CHUNK_BYTES)
+}
+
+// Formats `"{sublane}-{key_hex}.bin"` into `out` (`core_artifact_store.rs:99,107`).
+public machine format_store_entry_name(
+    sublane: @[u8],
+    key_hex: @[u8],
+    out: @mutable [u8]
+) -> |cb|::WriteResult {
+    let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, sublane);
+    transition !w0.ok {
+        true -> w0,
+        _ -> {
+            let w1: |cb|::WriteResult = |cb|::write_byte(out, w0.next_pos, 45u8);
+            transition !w1.ok {
+                true -> w1,
+                _ -> {
+                    let w2: |cb|::WriteResult = |cb|::write_bytes(out, w1.next_pos, key_hex);
+                    transition !w2.ok {
+                        true -> w2,
+                        _ -> |cb|::write_bytes(out, w2.next_pos, ".bin")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Formats `"{hex64}-{os}-{arch}"` into `out` (`core_artifact_store.rs:155-160`).
+public machine format_compiler_binary_identity(
+    compiler_digest: [u8; 32],
+    os_name: @[u8],
+    arch_name: @[u8],
+    out: @mutable [u8]
+) -> |cb|::WriteResult {
+    mutable hex_buf: [u8; 64];
+    let hex_res: |dde|::HexEncodeResult = |dde|::hex_encode(@compiler_digest[..], @mutable hex_buf[..]);
+    transition !hex_res.ok {
+        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+        _ -> {
+            let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @hex_buf[..]);
+            transition !w0.ok {
+                true -> w0,
+                _ -> {
+                    let w1: |cb|::WriteResult = |cb|::write_byte(out, w0.next_pos, 45u8);
+                    transition !w1.ok {
+                        true -> w1,
+                        _ -> {
+                            let w2: |cb|::WriteResult = |cb|::write_bytes(out, w1.next_pos, os_name);
+                            transition !w2.ok {
+                                true -> w2,
+                                _ -> {
+                                    let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, 45u8);
+                                    transition !w3.ok {
+                                        true -> w3,
+                                        _ -> |cb|::write_bytes(out, w3.next_pos, arch_name)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

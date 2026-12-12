@@ -8,7 +8,7 @@ pub(super) fn virtual_entries(
     succ_offsets: &[usize],
     succ_targets: &[BlockId],
     ordered: &[BlockId],
-) -> Vec<bool> {
+) -> (Vec<bool>, bool) {
     let count = pred_offsets.len().saturating_sub(1);
     let mut reachable = vec![false; count];
     let mut pending = vec![entry];
@@ -28,7 +28,7 @@ pub(super) fn virtual_entries(
     if reachable.iter().all(|&reached| reached) {
         reachable.fill(false);
         reachable[index(entry.get())] = true;
-        return reachable;
+        return (reachable, false);
     }
     // Kosaraju's reverse walk in decreasing forward finish order identifies
     // SCCs without recursion. Only the entry-unreachable subgraph participates.
@@ -68,13 +68,15 @@ pub(super) fn virtual_entries(
     }
     let mut roots = vec![false; count];
     roots[index(entry.get())] = true;
+    let mut has_disconnected_roots = false;
     for block in 0..count {
         // Root every member of a disconnected source cycle: no arbitrary
         // cycle member or unrelated reachable block may supply its premises.
         // Blocks downstream of that component still keep their dominators.
         if !reachable[block] && source_components[components[block]] {
             roots[block] = true;
+            has_disconnected_roots = true;
         }
     }
-    roots
+    (roots, has_disconnected_roots)
 }

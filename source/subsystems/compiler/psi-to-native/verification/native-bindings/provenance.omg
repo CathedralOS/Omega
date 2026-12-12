@@ -1,0 +1,742 @@
+// Function-table issuer provenance, structural type containment, wrapper call
+// closure verification, and 3-tier external entry supplier admission.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/native-bindings/function_field.rs` 1:1.
+
+use bindings.omg as bd;
+
+public const MAX_GRAPH_NODES: u64 = 64u64;
+
+public const LIFECYCLE_OP_VIEW: u8 = 1u8;
+public const LIFECYCLE_OP_OTHER: u8 = 0u8;
+
+public const ACCESS_OWNER_EXTENT: u8 = 1u8;
+public const ACCESS_OWNER_OTHER: u8 = 0u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_READING_BORROW: u8 = 1u8;
+public const ACCESS_MUTATING_BORROW: u8 = 2u8;
+
+public const WRAPPER_OP_OTHER: u8 = 0u8;
+public const WRAPPER_OP_INDIRECT_OR_BORROW_AT: u8 = 1u8;
+public const WRAPPER_OP_BOUNDARY_CALL: u8 = 2u8;
+public const WRAPPER_OP_ESTABLISH_STRUCTURAL: u8 = 3u8;
+
+public const WRAPPER_PLAN_OK: u8 = 0u8;
+public const WRAPPER_PLAN_NOT_ACCESS_VIEW_OR_LOCAL: u8 = 1u8;
+public const WRAPPER_PLAN_NO_MATCHING_PLAN: u8 = 2u8;
+public const WRAPPER_PLAN_INVALID_LIFECYCLE: u8 = 3u8;
+public const WRAPPER_PLAN_INCONSISTENT_EXTENT_STORAGE: u8 = 4u8;
+
+public data StructuralTypeEdge [copy] {
+    parent_type_id: u32;
+    child_type_id: u32;
+}
+
+public data MachineCallEdge [copy] {
+    caller_machine_id: u32;
+    callee_machine_id: u32;
+}
+
+public data WrapperMachineOperation [copy] {
+    owner_machine_id: u32;
+    operation_kind: u8;
+    boundary_id: u32;
+    result_type_id: u32;
+    has_structural_result: bool;
+}
+
+public data AccessLifecyclePlanRow [copy] {
+    matches_target_profile: bool;
+    produces_carrier: bool;
+    operation_kind: u8;
+    is_compiler_primitive: bool;
+    storage_owner: u8;
+    extent_carrier_type_id: u32;
+    granted_domain_id: u32;
+    boundary_id: u32;
+}
+
+public data WrapperLifecycleCheckResult [copy] {
+    status: u8;
+    extent_carrier_type_id: u32;
+    granted_domain_id: u32;
+}
+
+public data WrapperIssuerParameter [copy] {
+    structural_type_id: u32;
+    access_kind: u8;
+    has_granted_domain: bool;
+    has_admitted_extent_domain: bool;
+}
+
+public data ViewExtentPlanCheck [copy] {
+    operation_kind: u8;
+    is_compiler_primitive: bool;
+    storage_owner: u8;
+    has_first_structural_param: bool;
+    first_param_type_id: u32;
+    storage_carrier_type_id: u32;
+    first_param_access_kind: u8;
+    has_granted_domain: bool;
+    has_admitted_extent_domain: bool;
+}
+
+public data ProviderExportMemberRow [copy] {
+    export_members_checked: bool;
+    boundary_supplies_domain: bool;
+    machine_supplies_domain: bool;
+}
+
+public data ExternalSupplierFact [copy] {
+    supplier: |bd|::EntryTableSupplier;
+    machine_exists: bool;
+    machine_supplies_domain: bool;
+    boundary_supplies_domain: bool;
+    provider_candidate_matches: bool;
+}
+
+public data CheckedBodyCandidateRow [copy] {
+    source_requirement_matches: bool;
+    declaration_matches: bool;
+    callable_matches: bool;
+    specialized_template_matches: bool;
+}
+
+public data ClosedConformanceRow [copy] {
+    public_requirement_matches: bool;
+    declaration_matches: bool;
+    has_realization_callable: bool;
+}
+
+public data BoundaryDomainQualification [copy] {
+    result_has_domain: bool;
+    result_projected_has_domain: bool;
+    membership_ensures_domain: bool;
+    normal_qualification_has_domain: bool;
+}
+
+// Mirrors `function_field.rs::structural_type_contains` using cycle-safe
+// monotonic reachability closure over `type_count <= MAX_GRAPH_NODES`.
+public machine structural_type_contains_in_graph(
+    type_count: u64,
+    edges: @[StructuralTypeEdge],
+    root_type_id: u32,
+    target_type_id: u32
+) -> bool {
+    match root_type_id == target_type_id {
+        true -> true,
+        _ ->
+            match type_count == 0u64 || type_count > MAX_GRAPH_NODES || (root_type_id as u64) >= type_count || (target_type_id as u64) >= type_count {
+                true -> false,
+                _ -> {
+                    mutable reachable: [bool; 64];
+                    reachable[root_type_id as u64] = true;
+                    relax_rounds(@mutable reachable, type_count, edges, target_type_id, 0u64)
+                }
+            }
+    }
+
+    machine relax_rounds(
+        reachable: @mutable [bool; 64],
+        type_count: u64,
+        edges: @[StructuralTypeEdge],
+        target_type_id: u32,
+        round_index: u64
+    ) -> bool
+        requires type_count <= MAX_GRAPH_NODES && round_index <= type_count && (target_type_id as u64) < type_count
+        terminates by type_count - round_index
+    {
+        transition round_index < type_count {
+            true -> {
+                let changed: bool = relax_edges(reachable, type_count, edges, 0u64, false);
+                match reachable[target_type_id as u64] {
+                    true -> true,
+                    _ ->
+                        match changed {
+                            true -> relax_rounds(reachable, type_count, edges, target_type_id, round_index + 1u64),
+                            _ -> false
+                        }
+                }
+            },
+            _ -> reachable[target_type_id as u64]
+        }
+    }
+
+    machine relax_edges(
+        reachable: @mutable [bool; 64],
+        type_count: u64,
+        edges: @[StructuralTypeEdge],
+        edge_index: u64,
+        changed: bool
+    ) -> bool
+        requires type_count <= MAX_GRAPH_NODES && edge_index <= edges.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            true -> {
+                let edge: StructuralTypeEdge = edges[edge_index];
+                let parent_slot: u64 = edge.parent_type_id as u64;
+                let child_slot: u64 = edge.child_type_id as u64;
+                let next_changed: bool = match parent_slot < type_count && child_slot < type_count && reachable[parent_slot] && !reachable[child_slot] {
+                    true -> {
+                        reachable[child_slot] = true;
+                        true
+                    },
+                    _ -> changed
+                };
+                relax_edges(reachable, type_count, edges, edge_index + 1u64, next_changed)
+            },
+            _ -> changed
+        }
+    }
+}
+
+// Mirrors `function_field.rs::wrapper_closure_only_views_input_extent` over an
+// arbitrary cyclic machine call graph (`Call` and `InvokeNoNormal` edges).
+public machine wrapper_closure_only_views_input_extent_graph(
+    machine_count: u64,
+    root_machine_id: u32,
+    call_edges: @[MachineCallEdge],
+    operations: @[WrapperMachineOperation],
+    type_count: u64,
+    type_edges: @[StructuralTypeEdge],
+    carrier_type_id: u32,
+    extent_carrier_type_id: u32,
+    allowed_view_boundaries: @[u32]
+) -> bool {
+    match machine_count == 0u64 || machine_count > MAX_GRAPH_NODES || (root_machine_id as u64) >= machine_count {
+        true -> false,
+        _ -> {
+            mutable reachable_machines: [bool; 64];
+            reachable_machines[root_machine_id as u64] = true;
+            let all_callees_resolved: bool = expand_call_closure(@mutable reachable_machines, machine_count, call_edges, 0u64);
+            match !all_callees_resolved {
+                true -> false,
+                _ ->
+                    verify_reachable_operations(
+                        @reachable_machines,
+                        machine_count,
+                        operations,
+                        type_count,
+                        type_edges,
+                        carrier_type_id,
+                        extent_carrier_type_id,
+                        allowed_view_boundaries,
+                        0u64,
+                        false
+                    )
+            }
+        }
+    }
+
+    machine expand_call_closure(
+        reachable_machines: @mutable [bool; 64],
+        machine_count: u64,
+        call_edges: @[MachineCallEdge],
+        round_index: u64
+    ) -> bool
+        requires machine_count <= MAX_GRAPH_NODES && round_index <= machine_count
+        terminates by machine_count - round_index
+    {
+        transition round_index < machine_count {
+            true -> {
+                let step_status: u8 = step_call_edges(reachable_machines, machine_count, call_edges, 0u64, false);
+                match step_status {
+                    2u8 -> false,
+                    1u8 -> expand_call_closure(reachable_machines, machine_count, call_edges, round_index + 1u64),
+                    _ -> true
+                }
+            },
+            _ -> true
+        }
+    }
+
+    // Returns 0 = unchanged & valid, 1 = changed & valid, 2 = missing callee machine.
+    machine step_call_edges(
+        reachable_machines: @mutable [bool; 64],
+        machine_count: u64,
+        call_edges: @[MachineCallEdge],
+        edge_index: u64,
+        changed: bool
+    ) -> u8
+        requires machine_count <= MAX_GRAPH_NODES && edge_index <= call_edges.length
+        terminates by call_edges.length - edge_index
+    {
+        transition edge_index < call_edges.length {
+            true -> {
+                let edge: MachineCallEdge = call_edges[edge_index];
+                let caller_slot: u64 = edge.caller_machine_id as u64;
+                let callee_slot: u64 = edge.callee_machine_id as u64;
+                match caller_slot < machine_count && reachable_machines[caller_slot] {
+                    true ->
+                        match callee_slot >= machine_count {
+                            true -> 2u8,
+                            _ -> {
+                                let next_changed: bool = match !reachable_machines[callee_slot] {
+                                    true -> {
+                                        reachable_machines[callee_slot] = true;
+                                        true
+                                    },
+                                    _ -> changed
+                                };
+                                step_call_edges(reachable_machines, machine_count, call_edges, edge_index + 1u64, next_changed)
+                            }
+                        },
+                    _ -> step_call_edges(reachable_machines, machine_count, call_edges, edge_index + 1u64, changed)
+                }
+            },
+            _ ->
+                match changed {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+        }
+    }
+
+    machine boundary_in_allowed(
+        allowed_view_boundaries: @[u32],
+        target_boundary_id: u32,
+        boundary_index: u64
+    ) -> bool
+        requires boundary_index <= allowed_view_boundaries.length
+        terminates by allowed_view_boundaries.length - boundary_index
+    {
+        transition boundary_index < allowed_view_boundaries.length {
+            true ->
+                match allowed_view_boundaries[boundary_index] == target_boundary_id {
+                    true -> true,
+                    _ -> boundary_in_allowed(allowed_view_boundaries, target_boundary_id, boundary_index + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine verify_reachable_operations(
+        reachable_machines: @[bool; 64],
+        machine_count: u64,
+        operations: @[WrapperMachineOperation],
+        type_count: u64,
+        type_edges: @[StructuralTypeEdge],
+        carrier_type_id: u32,
+        extent_carrier_type_id: u32,
+        allowed_view_boundaries: @[u32],
+        operation_index: u64,
+        invoked_view_boundary: bool
+    ) -> bool
+        requires machine_count <= MAX_GRAPH_NODES && operation_index <= operations.length
+        terminates by operations.length - operation_index
+    {
+        transition operation_index < operations.length {
+            true -> {
+                let operation: WrapperMachineOperation = operations[operation_index];
+                let owner_slot: u64 = operation.owner_machine_id as u64;
+                match owner_slot < machine_count && reachable_machines[owner_slot] {
+                    false ->
+                        verify_reachable_operations(
+                            reachable_machines,
+                            machine_count,
+                            operations,
+                            type_count,
+                            type_edges,
+                            carrier_type_id,
+                            extent_carrier_type_id,
+                            allowed_view_boundaries,
+                            operation_index + 1u64,
+                            invoked_view_boundary
+                        ),
+                    _ ->
+                        match operation.operation_kind {
+                            1u8 -> false,
+                            2u8 -> {
+                                let is_allowed_view: bool = boundary_in_allowed(allowed_view_boundaries, operation.boundary_id, 0u64);
+                                match operation.has_structural_result {
+                                    true ->
+                                        match structural_type_contains_in_graph(type_count, type_edges, operation.result_type_id, extent_carrier_type_id) {
+                                            true -> false,
+                                            _ ->
+                                                match structural_type_contains_in_graph(type_count, type_edges, operation.result_type_id, carrier_type_id) {
+                                                    true ->
+                                                        match is_allowed_view {
+                                                            true ->
+                                                                verify_reachable_operations(
+                                                                    reachable_machines,
+                                                                    machine_count,
+                                                                    operations,
+                                                                    type_count,
+                                                                    type_edges,
+                                                                    carrier_type_id,
+                                                                    extent_carrier_type_id,
+                                                                    allowed_view_boundaries,
+                                                                    operation_index + 1u64,
+                                                                    true
+                                                                ),
+                                                            _ -> false
+                                                        },
+                                                    _ ->
+                                                        verify_reachable_operations(
+                                                            reachable_machines,
+                                                            machine_count,
+                                                            operations,
+                                                            type_count,
+                                                            type_edges,
+                                                            carrier_type_id,
+                                                            extent_carrier_type_id,
+                                                            allowed_view_boundaries,
+                                                            operation_index + 1u64,
+                                                            invoked_view_boundary
+                                                        )
+                                                }
+                                        },
+                                    _ -> {
+                                        let next_invoked: bool = invoked_view_boundary || is_allowed_view;
+                                        verify_reachable_operations(
+                                            reachable_machines,
+                                            machine_count,
+                                            operations,
+                                            type_count,
+                                            type_edges,
+                                            carrier_type_id,
+                                            extent_carrier_type_id,
+                                            allowed_view_boundaries,
+                                            operation_index + 1u64,
+                                            next_invoked
+                                        )
+                                    }
+                                }
+                            },
+                            3u8 ->
+                                match operation.has_structural_result && structural_type_contains_in_graph(
+                                        type_count,
+                                        type_edges,
+                                        operation.result_type_id,
+                                        extent_carrier_type_id
+                                    ) {
+                                    true -> false,
+                                    _ ->
+                                        verify_reachable_operations(
+                                            reachable_machines,
+                                            machine_count,
+                                            operations,
+                                            type_count,
+                                            type_edges,
+                                            carrier_type_id,
+                                            extent_carrier_type_id,
+                                            allowed_view_boundaries,
+                                            operation_index + 1u64,
+                                            invoked_view_boundary
+                                        )
+                                },
+                            _ ->
+                                verify_reachable_operations(
+                                    reachable_machines,
+                                    machine_count,
+                                    operations,
+                                    type_count,
+                                    type_edges,
+                                    carrier_type_id,
+                                    extent_carrier_type_id,
+                                    allowed_view_boundaries,
+                                    operation_index + 1u64,
+                                    invoked_view_boundary
+                                )
+                        }
+                }
+            },
+            _ -> invoked_view_boundary
+        }
+    }
+}
+
+// Mirrors `function_field.rs::admits_view_extent_wrapper_machine` lifecycle
+// plan validation: every matching plan must be a compiler-primitive View over
+// Extent sharing one exact `(extent_carrier, granted_domain)`.
+public machine validate_wrapper_lifecycle_plans(
+    is_access_view_carrier: bool,
+    has_local_access_view_establishment: bool,
+    lifecycle_plans: @[AccessLifecyclePlanRow]
+) -> WrapperLifecycleCheckResult {
+    match !is_access_view_carrier || has_local_access_view_establishment {
+        true -> WrapperLifecycleCheckResult {
+                status: WRAPPER_PLAN_NOT_ACCESS_VIEW_OR_LOCAL,
+                extent_carrier_type_id: 0u32,
+                granted_domain_id: 0u32
+            },
+        _ -> scan_plans(lifecycle_plans, 0u64, false, 0u32, 0u32)
+    }
+
+    machine scan_plans(
+        lifecycle_plans: @[AccessLifecyclePlanRow],
+        plan_index: u64,
+        has_storage_pair: bool,
+        extent_carrier_type_id: u32,
+        granted_domain_id: u32
+    ) -> WrapperLifecycleCheckResult
+        requires plan_index <= lifecycle_plans.length
+        terminates by lifecycle_plans.length - plan_index
+    {
+        transition plan_index < lifecycle_plans.length {
+            true -> {
+                let plan: AccessLifecyclePlanRow = lifecycle_plans[plan_index];
+                match plan.matches_target_profile && plan.produces_carrier {
+                    false -> scan_plans(lifecycle_plans, plan_index + 1u64, has_storage_pair, extent_carrier_type_id, granted_domain_id),
+                    _ ->
+                        match plan.operation_kind != LIFECYCLE_OP_VIEW || !plan.is_compiler_primitive || plan.storage_owner != ACCESS_OWNER_EXTENT {
+                            true ->
+                                WrapperLifecycleCheckResult {
+                                    status: WRAPPER_PLAN_INVALID_LIFECYCLE,
+                                    extent_carrier_type_id: 0u32,
+                                    granted_domain_id: 0u32
+                                },
+                            _ ->
+                                match has_storage_pair {
+                                    true ->
+                                        match plan.extent_carrier_type_id != extent_carrier_type_id || plan.granted_domain_id != granted_domain_id {
+                                            true ->
+                                                WrapperLifecycleCheckResult {
+                                                    status: WRAPPER_PLAN_INCONSISTENT_EXTENT_STORAGE,
+                                                    extent_carrier_type_id: 0u32,
+                                                    granted_domain_id: 0u32
+                                                },
+                                            _ -> scan_plans(lifecycle_plans, plan_index + 1u64, true, extent_carrier_type_id, granted_domain_id)
+                                        },
+                                    _ -> scan_plans(lifecycle_plans, plan_index + 1u64, true, plan.extent_carrier_type_id, plan.granted_domain_id)
+                                }
+                        }
+                }
+            },
+            _ ->
+                match has_storage_pair {
+                    true ->
+                        WrapperLifecycleCheckResult {
+                            status: WRAPPER_PLAN_OK,
+                            extent_carrier_type_id: extent_carrier_type_id,
+                            granted_domain_id: granted_domain_id
+                        },
+                    _ -> WrapperLifecycleCheckResult {
+                            status: WRAPPER_PLAN_NO_MATCHING_PLAN,
+                            extent_carrier_type_id: 0u32,
+                            granted_domain_id: 0u32
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `function_field.rs::admits_view_extent_wrapper_machine` issuer
+// parameter anti-laundering and Extent provenance requirements.
+public machine validate_wrapper_issuer_parameters(
+    type_count: u64,
+    type_edges: @[StructuralTypeEdge],
+    carrier_type_id: u32,
+    has_view_schema: bool,
+    view_schema_type_id: u32,
+    extent_carrier_type_id: u32,
+    parameters: @[WrapperIssuerParameter]
+) -> bool {
+    scan_parameters(type_count, type_edges, carrier_type_id, has_view_schema, view_schema_type_id, extent_carrier_type_id, parameters, 0u64, false)
+
+    machine scan_parameters(
+        type_count: u64,
+        type_edges: @[StructuralTypeEdge],
+        carrier_type_id: u32,
+        has_view_schema: bool,
+        view_schema_type_id: u32,
+        extent_carrier_type_id: u32,
+        parameters: @[WrapperIssuerParameter],
+        parameter_index: u64,
+        saw_admitted_extent: bool
+    ) -> bool
+        requires parameter_index <= parameters.length
+        terminates by parameters.length - parameter_index
+    {
+        transition parameter_index < parameters.length {
+            true -> {
+                let parameter: WrapperIssuerParameter = parameters[parameter_index];
+                let launders_carrier: bool = structural_type_contains_in_graph(type_count, type_edges, parameter.structural_type_id, carrier_type_id);
+                let launders_schema: bool = has_view_schema && structural_type_contains_in_graph(
+                    type_count,
+                    type_edges,
+                    parameter.structural_type_id,
+                    view_schema_type_id
+                );
+                match launders_carrier || launders_schema {
+                    true -> false,
+                    _ ->
+                        match structural_type_contains_in_graph(type_count, type_edges, parameter.structural_type_id, extent_carrier_type_id) {
+                            false ->
+                                scan_parameters(
+                                    type_count,
+                                    type_edges,
+                                    carrier_type_id,
+                                    has_view_schema,
+                                    view_schema_type_id,
+                                    extent_carrier_type_id,
+                                    parameters,
+                                    parameter_index + 1u64,
+                                    saw_admitted_extent
+                                ),
+                            _ -> {
+                                let is_readable: bool = parameter.access_kind == ACCESS_OWNED || parameter.access_kind == ACCESS_READING_BORROW;
+                                match parameter.structural_type_id != extent_carrier_type_id || !is_readable || !parameter.has_granted_domain
+                                        || !parameter.has_admitted_extent_domain {
+                                    true -> false,
+                                    _ ->
+                                        scan_parameters(
+                                            type_count,
+                                            type_edges,
+                                            carrier_type_id,
+                                            has_view_schema,
+                                            view_schema_type_id,
+                                            extent_carrier_type_id,
+                                            parameters,
+                                            parameter_index + 1u64,
+                                            true
+                                        )
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> saw_admitted_extent
+        }
+    }
+}
+
+// Mirrors `function_field.rs::admits_view_extent_plan`.
+public machine admits_view_extent_plan(
+    plan: ViewExtentPlanCheck
+) -> bool {
+    plan.operation_kind == LIFECYCLE_OP_VIEW && plan.is_compiler_primitive && plan.storage_owner == ACCESS_OWNER_EXTENT && plan.has_first_structural_param
+        && plan.first_param_type_id == plan.storage_carrier_type_id && plan.first_param_access_kind == ACCESS_READING_BORROW && plan.has_granted_domain
+        && plan.has_admitted_extent_domain
+}
+
+// Mirrors `function_field.rs::boundary_returns_or_qualifies_domain`.
+public machine boundary_returns_or_qualifies_domain(
+    qualification: BoundaryDomainQualification
+) -> bool {
+    qualification.result_has_domain || qualification.result_projected_has_domain || qualification.membership_ensures_domain || qualification.normal_qualification_has_domain
+}
+
+// Mirrors `function_field.rs::route_authorizes_any_checked_body`.
+public machine route_authorizes_any_checked_body(
+    candidates: @[CheckedBodyCandidateRow],
+    conformance_rows: @[ClosedConformanceRow]
+) -> bool {
+    match any_candidate_matches(candidates, 0u64) {
+        true -> true,
+        _ -> any_conformance_matches(conformance_rows, 0u64)
+    }
+
+    machine any_candidate_matches(
+        candidates: @[CheckedBodyCandidateRow],
+        candidate_index: u64
+    ) -> bool
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        transition candidate_index < candidates.length {
+            true -> {
+                let candidate: CheckedBodyCandidateRow = candidates[candidate_index];
+                let same_direct: bool = candidate.declaration_matches && (candidate.source_requirement_matches || candidate.callable_matches);
+                match candidate.source_requirement_matches || same_direct || candidate.specialized_template_matches {
+                    true -> true,
+                    _ -> any_candidate_matches(candidates, candidate_index + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine any_conformance_matches(
+        conformance_rows: @[ClosedConformanceRow],
+        row_index: u64
+    ) -> bool
+        requires row_index <= conformance_rows.length
+        terminates by conformance_rows.length - row_index
+    {
+        transition row_index < conformance_rows.length {
+            true -> {
+                let row: ClosedConformanceRow = conformance_rows[row_index];
+                match row.public_requirement_matches && row.declaration_matches && row.has_realization_callable {
+                    true -> true,
+                    _ -> any_conformance_matches(conformance_rows, row_index + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `function_field.rs::admits_external_entry_table_supplier`:
+// 1. ProgramEntryContract supplies the domain on its entry machine;
+// 2. A validated ProviderExport member supplies the domain on boundary & machine;
+// 3. A retained PhysicalEntry or ForeignExport supplier supplies the domain.
+public machine admits_external_entry_table_supplier(
+    has_entry_contract: bool,
+    entry_contract_machine_id: u64,
+    entry_contract_machine_supplies_domain: bool,
+    provider_export_members: @[ProviderExportMemberRow],
+    retained_suppliers: @[ExternalSupplierFact]
+) -> bool {
+    match has_entry_contract && entry_contract_machine_supplies_domain {
+        true -> true,
+        _ ->
+            match any_provider_export_supplies(provider_export_members, 0u64) {
+                true -> true,
+                _ -> any_retained_supplier_admits(has_entry_contract, entry_contract_machine_id, retained_suppliers, 0u64)
+            }
+    }
+
+    machine any_provider_export_supplies(
+        provider_export_members: @[ProviderExportMemberRow],
+        member_index: u64
+    ) -> bool
+        requires member_index <= provider_export_members.length
+        terminates by provider_export_members.length - member_index
+    {
+        transition member_index < provider_export_members.length {
+            true -> {
+                let member: ProviderExportMemberRow = provider_export_members[member_index];
+                match member.export_members_checked && member.boundary_supplies_domain && member.machine_supplies_domain {
+                    true -> true,
+                    _ -> any_provider_export_supplies(provider_export_members, member_index + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine any_retained_supplier_admits(
+        has_entry_contract: bool,
+        entry_contract_machine_id: u64,
+        retained_suppliers: @[ExternalSupplierFact],
+        supplier_index: u64
+    ) -> bool
+        requires supplier_index <= retained_suppliers.length
+        terminates by retained_suppliers.length - supplier_index
+    {
+        transition supplier_index < retained_suppliers.length {
+            true -> {
+                let fact: ExternalSupplierFact = retained_suppliers[supplier_index];
+                let admitted: bool = match fact.supplier.kind == |bd|::SUPPLIER_PHYSICAL_ENTRY {
+                    true ->
+                        match !fact.machine_exists || !fact.machine_supplies_domain {
+                            true -> false,
+                            _ ->
+                                match fact.supplier.boundary_id != 0u64 {
+                                    true -> has_entry_contract && fact.boundary_supplies_domain && fact.provider_candidate_matches,
+                                    _ -> has_entry_contract && fact.supplier.machine_id == entry_contract_machine_id
+                                }
+                        },
+                    _ -> fact.supplier.kind == |bd|::SUPPLIER_FOREIGN_EXPORT && fact.machine_exists && fact.machine_supplies_domain
+                };
+                match admitted {
+                    true -> true,
+                    _ -> any_retained_supplier_admits(has_entry_contract, entry_contract_machine_id, retained_suppliers, supplier_index + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}

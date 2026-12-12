@@ -1,0 +1,407 @@
+use access_lifecycles.omg as al;
+
+public trait AccessLifecyclesTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition condition {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_compact_primitive_plans()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable plans: [|al|::AccessLifecyclePlanRow; 16];
+    plans[0].boundary_id = 30;
+    plans[0].execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
+    plans[0].schema_type_id = 100;
+
+    plans[1].boundary_id = 10;
+    plans[1].execution_kind = |al|::LIFECYCLE_EXECUTION_PROVIDER;
+    plans[1].schema_type_id = 999;
+
+    plans[2].boundary_id = 20;
+    plans[2].execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
+    plans[2].schema_type_id = 200;
+
+    plans[3].boundary_id = 30;
+    plans[3].execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
+    plans[3].schema_type_id = 300;
+
+    let compacted: |al|::CompactPlansResult = |al|::compact_primitive_plans(@plans, 4);
+    require_true(compacted.plan_count == 2);
+    require_true(compacted.plans[0].boundary_id == 20 && compacted.plans[0].schema_type_id == 200);
+    // Last-write-wins for duplicate boundary 30.
+    require_true(compacted.plans[1].boundary_id == 30 && compacted.plans[1].schema_type_id == 300);
+}
+
+public machine test_require_image_contract()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none
+{
+    // Diamond DAG: root (1) -> left (2), right (3); both -> leaf (4).
+    mutable schemas: [|al|::StructuralSchemaRow; 16];
+    schemas[0].schema_type_id = 1;
+    schemas[0].shape_kind = |al|::SHAPE_RECORD;
+    schemas[0].field_count = 2;
+    schemas[0].fields[0].field_id = 10;
+    schemas[0].fields[0].has_structural_child = true;
+    schemas[0].fields[0].child_type_id = 2;
+    schemas[0].fields[1].field_id = 11;
+    schemas[0].fields[1].has_structural_child = true;
+    schemas[0].fields[1].child_type_id = 3;
+
+    schemas[1].schema_type_id = 2;
+    schemas[1].shape_kind = |al|::SHAPE_RECORD;
+    schemas[1].field_count = 1;
+    schemas[1].fields[0].field_id = 20;
+    schemas[1].fields[0].has_structural_child = true;
+    schemas[1].fields[0].child_type_id = 4;
+
+    schemas[2].schema_type_id = 3;
+    schemas[2].shape_kind = |al|::SHAPE_FIXED_ARRAY;
+    schemas[2].array_element_type_id = 4;
+    schemas[2].array_length = 4;
+    schemas[2].array_length_is_literal_zero = false;
+
+    schemas[3].schema_type_id = 4;
+    schemas[3].shape_kind = |al|::SHAPE_SCALAR;
+
+    mutable plan: |al|::AccessLifecyclePlanRow;
+    plan.operation_kind = |al|::LIFECYCLE_OPERATION_INITIALIZE;
+    plan.schema_type_id = 1;
+    plan.image_field_count = 2;
+    plan.image_fields[0] = 10;
+    plan.image_fields[1] = 11;
+
+    let ok_dag: |al|::RuntimeValueCheckResult = |al|::require_image_contract(@schemas, 4, @plan);
+    require_true(ok_dag.status == |al|::STATUS_OK);
+    // Leaf (4) is visited once thanks to verified_mask DAG reuse (4 nodes, not 5).
+    require_true(ok_dag.visited_nodes == 4);
+
+    // Missing Initialize image field is refused.
+    mutable bad_field_plan: |al|::AccessLifecyclePlanRow = plan;
+    bad_field_plan.image_fields[1] = 99;
+    require_true(|al|::require_image_contract(@schemas, 4, @bad_field_plan).status == |al|::STATUS_ERR_IMAGE_FIELD_ABSENT);
+
+    // Erased field is refused.
+    mutable erased_schemas: [|al|::StructuralSchemaRow; 16] = schemas;
+    erased_schemas[1].fields[0].is_erased = true;
+    require_true(|al|::require_image_contract(@erased_schemas, 4, @plan).status == |al|::STATUS_ERR_NON_RUNTIME_FIELD);
+
+    // Zero-sized structural reference field is refused.
+    mutable zst_schemas: [|al|::StructuralSchemaRow; 16] = schemas;
+    zst_schemas[1].fields[0].reference_storage_size_is_zero = true;
+    require_true(|al|::require_image_contract(@zst_schemas, 4, @plan).status == |al|::STATUS_ERR_NON_RUNTIME_FIELD);
+
+    // Cyclic inline storage (4 -> 1) is refused.
+    mutable cyclic_schemas: [|al|::StructuralSchemaRow; 16] = schemas;
+    cyclic_schemas[3].shape_kind = |al|::SHAPE_RECORD;
+    cyclic_schemas[3].field_count = 1;
+    cyclic_schemas[3].fields[0].field_id = 40;
+    cyclic_schemas[3].fields[0].has_structural_child = true;
+    cyclic_schemas[3].fields[0].child_type_id = 1;
+    require_true(|al|::require_image_contract(@cyclic_schemas, 4, @plan).status == |al|::STATUS_ERR_CYCLIC_INLINE_STORAGE);
+
+    // Zero-length FixedArray skips element cycle.
+    mutable zero_arr_schemas: [|al|::StructuralSchemaRow; 16] = cyclic_schemas;
+    zero_arr_schemas[2].array_length = 0;
+    zero_arr_schemas[2].array_length_is_literal_zero = true;
+    zero_arr_schemas[1].fields[0].has_structural_child = false;
+    require_true(|al|::require_image_contract(@zero_arr_schemas, 4, @plan).status == |al|::STATUS_OK);
+
+    // View operation delegates to view_content_valid.
+    mutable view_plan: |al|::AccessLifecyclePlanRow;
+    view_plan.operation_kind = |al|::LIFECYCLE_OPERATION_VIEW;
+    view_plan.view_content_valid = false;
+    require_true(|al|::require_image_contract(@schemas, 4, @view_plan).status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID);
+    view_plan.view_content_valid = true;
+    require_true(|al|::require_image_contract(@schemas, 4, @view_plan).status == |al|::STATUS_OK);
+}
+
+public machine test_selected_profile_call()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable calls: [|al|::InstalledProviderCallRow; 16];
+    calls[0].caller_machine_id = 3;
+    calls[0].invocation_site_kind = |al|::INVOCATION_SITE_OPERATION;
+    calls[0].invocation_site_id = 11;
+    calls[0].boundary_id = 7;
+
+    let ok_lookup: |al|::SelectedCallLookupResult = |al|::selected_profile_call(@calls, 1, 3, 11, 7);
+    require_true(ok_lookup.status == |al|::STATUS_OK && ok_lookup.call_index == 0);
+
+    // Empty calls -> missing.
+    require_true(|al|::selected_profile_call(@calls, 0, 3, 11, 7).status == |al|::STATUS_ERR_PROFILE_CALL_MISSING);
+
+    // Duplicate matching occurrence -> mismatch.
+    mutable dup_calls: [|al|::InstalledProviderCallRow; 16] = calls;
+    dup_calls[1] = calls[0];
+    require_true(|al|::selected_profile_call(@dup_calls, 2, 3, 11, 7).status == |al|::STATUS_ERR_PROFILE_CALL_MISMATCH);
+
+    // Wrong caller, boundary, operation, or ExternalCompletion site -> rejected.
+    require_true(|al|::selected_profile_call(@calls, 1, 5, 11, 7).status == |al|::STATUS_ERR_PROFILE_CALL_MISSING);
+    require_true(|al|::selected_profile_call(@calls, 1, 3, 11, 8).status == |al|::STATUS_ERR_PROFILE_CALL_MISMATCH);
+    require_true(|al|::selected_profile_call(@calls, 1, 3, 12, 7).status == |al|::STATUS_ERR_PROFILE_CALL_MISSING);
+
+    mutable ext_calls: [|al|::InstalledProviderCallRow; 16] = calls;
+    ext_calls[0].invocation_site_kind = |al|::INVOCATION_SITE_EXTERNAL_COMPLETION;
+    require_true(|al|::selected_profile_call(@ext_calls, 1, 3, 11, 7).status == |al|::STATUS_ERR_PROFILE_CALL_MISSING);
+}
+
+public machine test_profile_binding_and_traces()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable input: |al|::ProfileBindingInput;
+    input.caller_machine_id = 3;
+    input.call_position_id = 12;
+    input.plan.boundary_id = 50;
+    input.plan.execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
+    input.plan.operation_kind = |al|::LIFECYCLE_OPERATION_RETIRE;
+    input.plan.profile_type_id = 900;
+    input.plan.profile_requirement_count = 1;
+    input.plan.profile_requirement_boundaries[0] = 77;
+    input.plan.has_owner_storage_path = true;
+    input.plan.owner_storage_segment = 4;
+
+    input.operand_count = 1;
+    input.operands[0].storage_argument_index = 0;
+    input.operands[0].profile_argument_index = 1;
+    input.operands[0].occupied = true;
+
+    input.argument_count = 2;
+    input.arguments[0].place_id = 101;
+    input.arguments[0].access_kind = |al|::ACCESS_OWNED;
+    input.arguments[0].path_len = 0;
+
+    input.arguments[1].place_id = 201;
+    input.arguments[1].access_kind = |al|::ACCESS_SHARED_BORROW;
+    input.arguments[1].path_len = 0;
+
+    input.installed_call_count = 1;
+    input.installed_calls[0].caller_machine_id = 3;
+    input.installed_calls[0].invocation_site_kind = |al|::INVOCATION_SITE_OPERATION;
+    input.installed_calls[0].invocation_site_id = 11;
+    input.installed_calls[0].boundary_id = 77;
+    input.installed_calls[0].result_matches_producer = true;
+    input.installed_calls[0].result_is_structural = true;
+    input.installed_calls[0].result_place_id = 200;
+    input.installed_calls[0].result_structural_type_id = 900;
+    input.installed_calls[0].structural_argument_count = 1;
+    input.installed_calls[0].first_structural_argument_access = |al|::ACCESS_SHARED_BORROW;
+    input.installed_calls[0].scalar_argument_count = 0;
+    input.installed_calls[0].supplied_storage_root = 100;
+    input.installed_calls[0].supplied_storage_path_len = 2;
+    input.installed_calls[0].supplied_storage_path[0] = 2;
+    input.installed_calls[0].supplied_storage_path[1] = 4;
+
+    input.local_step_count = 2;
+    input.local_steps[0].local_place_id = 201;
+    input.local_steps[0].direct_producer_ok = false;
+    input.local_steps[0].is_unique_structural_local = true;
+    input.local_steps[0].has_unique_vacant_whole_store = true;
+    input.local_steps[0].store_position_id = 8;
+    input.local_steps[0].source_place_id = 200;
+    input.local_steps[0].unchanged_since_store = true;
+
+    input.local_steps[1].local_place_id = 200;
+    input.local_steps[1].direct_producer_ok = true;
+    input.local_steps[1].direct_producer_operation_id = 11;
+    input.local_steps[1].direct_producer_position_id = 5;
+    input.local_steps[1].direct_payload_root = 200;
+
+    input.move_step_count = 1;
+    input.move_steps[0].destination_place_id = 101;
+    input.move_steps[0].has_unique_producer = true;
+    input.move_steps[0].is_owned_move = true;
+    input.move_steps[0].source_place_id = 100;
+    input.move_steps[0].source_path_len = 1;
+    input.move_steps[0].source_path[0] = 2;
+    input.move_steps[0].move_position_id = 9;
+    input.move_steps[0].unchanged_since_move = true;
+
+    input.unchanged_from_producer_to_observed = true;
+
+    require_true(|al|::bind_profile(@input) == |al|::STATUS_OK);
+
+    // Storage changed since move is refused.
+    mutable changed_move: |al|::ProfileBindingInput = input;
+    changed_move.move_steps[0].unchanged_since_move = false;
+    require_true(|al|::bind_profile(@changed_move) == |al|::STATUS_ERR_STORAGE_CHANGED);
+
+    // Storage changed since local store is refused.
+    mutable changed_local: |al|::ProfileBindingInput = input;
+    changed_local.local_steps[0].unchanged_since_store = false;
+    require_true(|al|::bind_profile(@changed_local) == |al|::STATUS_ERR_STORAGE_CHANGED);
+
+    // Different supplied root refuses extent mismatch.
+    mutable mismatch_extent: |al|::ProfileBindingInput = input;
+    mismatch_extent.installed_calls[0].supplied_storage_root = 999;
+    require_true(|al|::bind_profile(@mismatch_extent) == |al|::STATUS_ERR_EXTENT_MISMATCH);
+}
+
+public machine test_settle_native_lifecycles()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable schemas: [|al|::StructuralSchemaRow; 16];
+    schemas[0].schema_type_id = 1;
+    schemas[0].shape_kind = |al|::SHAPE_RECORD;
+    schemas[0].field_count = 1;
+    schemas[0].fields[0].field_id = 10;
+
+    mutable plans: [|al|::AccessLifecyclePlanRow; 16];
+    plans[0].boundary_id = 40;
+    plans[0].execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
+    plans[0].operation_kind = |al|::LIFECYCLE_OPERATION_INITIALIZE;
+    plans[0].schema_type_id = 1;
+    plans[0].image_field_count = 1;
+    plans[0].image_fields[0] = 10;
+    plans[0].policy_allowed = true;
+    plans[0].catalog_present = true;
+
+    mutable sites: [|al|::LifecycleCallSiteRow; 16];
+    sites[0].machine_id = 1;
+    sites[0].operation_id = 1;
+    sites[0].boundary_id = 40;
+    sites[0].reached = true;
+    sites[0].profile_binding_ok = true;
+
+    sites[1].machine_id = 1;
+    sites[1].operation_id = 2;
+    sites[1].boundary_id = 40;
+    sites[1].reached = true;
+    sites[1].profile_binding_ok = true;
+
+    let settled: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@plans, 1, @schemas, 1, @sites, 2, true);
+    require_true(settled.status == |al|::STATUS_OK && settled.settlement_count == 1);
+    require_true(settled.settlements[0].boundary_id == 40);
+    // Distinct plan image contract checked only once across two call sites.
+    require_true(settled.image_checks_performed == 1);
+
+    // Missing installation refused.
+    let no_install: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@plans, 1, @schemas, 1, @sites, 2, false);
+    require_true(no_install.status == |al|::STATUS_ERR_NO_INSTALLATION);
+}
+
+public machine test_settle_empty_releases()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable reached: [u64; 16];
+    reached[0] = 30;
+    reached[1] = 10;
+    reached[2] = 30;
+    reached[3] = 20;
+
+    mutable boundaries: [|al|::EmptyReleaseBoundaryRow; 16];
+    boundaries[0].boundary_id = 10;
+    boundaries[0].declared = true;
+    boundaries[0].execution_kind = |al|::CHECKED_EXECUTION_EMPTY_RUN_RELEASE;
+    boundaries[0].contract_ok = true;
+    boundaries[0].policy_allowed = true;
+    boundaries[0].catalog_present = true;
+
+    boundaries[1].boundary_id = 20;
+    boundaries[1].declared = true;
+    boundaries[1].execution_kind = |al|::CHECKED_EXECUTION_OTHER;
+
+    boundaries[2].boundary_id = 30;
+    boundaries[2].declared = true;
+    boundaries[2].execution_kind = |al|::CHECKED_EXECUTION_ZEROED_RUN;
+    boundaries[2].contract_ok = true;
+    boundaries[2].policy_allowed = true;
+    boundaries[2].catalog_present = true;
+
+    let settled: |al|::EmptyReleaseSettlementResult = |al|::settle_empty_releases(@reached, 4, @boundaries, 3);
+    require_true(settled.status == |al|::STATUS_OK && settled.settlement_count == 2);
+    require_true(settled.settlements[0].boundary_id == 10 && settled.settlements[0].mechanism_kind == |al|::CHECKED_EXECUTION_EMPTY_RUN_RELEASE);
+    require_true(settled.settlements[1].boundary_id == 30 && settled.settlements[1].mechanism_kind == |al|::CHECKED_EXECUTION_ZEROED_RUN);
+
+    // Missing Terminal declaration refuses.
+    mutable missing_decl: [|al|::EmptyReleaseBoundaryRow; 16] = boundaries;
+    missing_decl[2].declared = false;
+    let refused: |al|::EmptyReleaseSettlementResult = |al|::settle_empty_releases(@reached, 4, @missing_decl, 3);
+    require_true(refused.status == |al|::STATUS_ERR_BOUNDARY_ABSENT && refused.error_boundary_id == 30);
+}
+
+public machine test_settle_native_accessors()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable accessors: [|al|::GeneratedAccessorRow; 16];
+    accessors[0].boundary_id = 100;
+    accessors[0].demand_valid = true;
+    accessors[0].accessor_kind = |al|::ACCESSOR_KIND_READ;
+    accessors[0].uses_stable_observation = false;
+    accessors[0].container_complete = true;
+    accessors[0].backing_origins_ok = true;
+    accessors[0].policy_allowed = true;
+    accessors[0].catalog_present = true;
+
+    accessors[1].boundary_id = 200;
+    accessors[1].demand_valid = true;
+    accessors[1].accessor_kind = |al|::ACCESSOR_KIND_TAKE;
+    accessors[1].uses_stable_observation = true;
+    accessors[1].container_complete = true;
+    accessors[1].backing_origins_ok = true;
+    accessors[1].policy_allowed = true;
+    accessors[1].catalog_present = true;
+
+    mutable already_settled: [u64; 16];
+    already_settled[0] = 100;
+    mutable reached: [u64; 16];
+    reached[0] = 200;
+    reached[1] = 100;
+    reached[2] = 200;
+
+    require_true(|al|::is_generated_accessor_boundary(@accessors, 2, 200));
+    require_true(!|al|::is_generated_accessor_boundary(@accessors, 2, 999));
+
+    let settled: |al|::AccessorSettlementResult = |al|::settle_native_accessors(@accessors, 2, @already_settled, 1, @reached, 3);
+    require_true(settled.status == |al|::STATUS_OK && !settled.skipped_empty_plans_fast_path);
+    require_true(settled.settlement_count == 1 && settled.settlements[0].boundary_id == 200);
+
+    // Unstable Take is refused.
+    mutable unstable: [|al|::GeneratedAccessorRow; 16] = accessors;
+    unstable[1].uses_stable_observation = false;
+    let refused: |al|::AccessorSettlementResult = |al|::settle_native_accessors(@unstable, 2, @already_settled, 1, @reached, 3);
+    require_true(refused.status == |al|::STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY && refused.error_boundary_id == 200);
+
+    // All accessors already settled takes fast path.
+    mutable both_settled: [u64; 16];
+    both_settled[0] = 100;
+    both_settled[1] = 200;
+    let fast: |al|::AccessorSettlementResult = |al|::settle_native_accessors(@accessors, 2, @both_settled, 2, @reached, 3);
+    require_true(fast.status == |al|::STATUS_OK && fast.skipped_empty_plans_fast_path && fast.settlement_count == 0);
+}

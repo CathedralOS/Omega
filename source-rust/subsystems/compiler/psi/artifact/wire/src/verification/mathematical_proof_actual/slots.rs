@@ -148,9 +148,13 @@ fn find_block_by_id(blocks: &[Block], id: semantic_vocabulary::BlockId) -> Optio
     if first.id == id {
         return Some(first);
     }
-    let last = &blocks[blocks.len() - 1];
+    let last_index = blocks.len() - 1;
+    let last = &blocks[last_index];
     if last.id == id {
         return Some(last);
+    }
+    if last_index <= 1 {
+        return None;
     }
     if let Some(slot) = id
         .get()
@@ -161,10 +165,11 @@ fn find_block_by_id(blocks: &[Block], id: semantic_vocabulary::BlockId) -> Optio
     {
         return Some(block);
     }
-    let position = blocks.partition_point(|block| block.id < id);
-    match blocks.get(position) {
+    let interior = &blocks[1..last_index];
+    let position = interior.partition_point(|block| block.id < id);
+    match interior.get(position) {
         Some(block) if block.id == id => Some(block),
-        _ => blocks.iter().find(|block| block.id == id),
+        _ => interior.iter().find(|block| block.id == id),
     }
 }
 

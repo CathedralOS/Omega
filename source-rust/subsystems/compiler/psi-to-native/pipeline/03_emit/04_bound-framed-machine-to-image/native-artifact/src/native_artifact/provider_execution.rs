@@ -25,6 +25,7 @@ pub(super) fn replay_provider_executions(
     native_calling: &[calling_conventions::BoundaryCallingApplication],
 ) -> Result<(), ProviderExecutionReplayError> {
     let mut required_executions = Vec::new();
+    let mut required_strictly_increasing = true;
     for installed in boundary_settlements {
         if matches!(
             installed.settlement.execution,
@@ -49,7 +50,11 @@ pub(super) fn replay_provider_executions(
             .text(boundary.identity)
             .unwrap_or_default();
         let key = required_report_key(requirement, execution, selected_provider_plans)?;
-        required_executions.push(key);
+        push_unique_sorted_tracking(
+            &mut required_executions,
+            &mut required_strictly_increasing,
+            key,
+        );
     }
     for foreign in foreign_calls {
         let (boundary_id, completion) = match foreign.owner {
@@ -155,16 +160,37 @@ pub(super) fn replay_provider_executions(
         )
         .map_err(ProviderExecutionReplayError::Shared)?;
         let key = required_report_key(requirement, execution, selected_provider_plans)?;
-        required_executions.push(key);
+        push_unique_sorted_tracking(
+            &mut required_executions,
+            &mut required_strictly_increasing,
+            key,
+        );
     }
-    required_executions.sort_unstable();
-    required_executions.dedup();
+    if !required_strictly_increasing {
+        required_executions.sort_unstable();
+        required_executions.dedup();
+    }
     validate_provider_execution_reports_borrowed(
         selected_provider_plans,
         provider_executions,
         &required_executions,
     )
     .map_err(ProviderExecutionReplayError::Shared)
+}
+
+fn push_unique_sorted_tracking<T: Ord>(
+    values: &mut Vec<T>,
+    strictly_increasing: &mut bool,
+    key: T,
+) {
+    if let Some(last) = values.last() {
+        match last.cmp(&key) {
+            std::cmp::Ordering::Equal => return,
+            std::cmp::Ordering::Greater => *strictly_increasing = false,
+            std::cmp::Ordering::Less => {}
+        }
+    }
+    values.push(key);
 }
 
 /// Recover the worker and reply from the source declaration that authorized this operation.
@@ -375,7 +401,7 @@ pub(crate) fn validate_foreign_provider_binding(
             selected_provider_plans,
         )?;
     } else if let Some(kernel) = foreign.binding.system_call() {
-        if !selected_provider_plans.iter().any(|plan| {
+        let matches_plan = |plan: &NativeSelectedProviderPlan| {
             kernel.execution
                 == target_vocabulary::NormalizedForeignExecution::ProviderPlan {
                     report: plan.report_identity,
@@ -386,7 +412,8 @@ pub(crate) fn validate_foreign_provider_binding(
                     .requirement_identities
                     .binary_search_by(|candidate| candidate.as_str().cmp(requirement))
                     .is_ok()
-        }) {
+        };
+        if !matches_plan(selected_plan) && !selected_provider_plans.iter().any(matches_plan) {
             return Err("native kernel entry differs from its selected provider commitment");
         }
         if foreign.x86_floating_control.is_some()
@@ -588,15 +615,28 @@ fn validate_provider_execution_reports_borrowed<S: AsRef<str>>(
             }
         }
         prior_execution = Some(key);
-        let Some(plan) = selected_provider_plans
-            .iter()
-            .find(|plan| plan.report_identity == execution.provider_plan_report_identity())
+        let Ok(plan_index) = selected_provider_plans
+            .binary_search_by_key(&execution.provider_plan_report_identity(), |plan| {
+                plan.report_identity
+            })
         else {
             return Err("native artifact provider execution names an unselected plan");
         };
-        if !plan.requirement_identities.iter().any(|identity| {
-            plan.selected_requirement_identity(identity) == execution.requirement_identity()
-        }) {
+        let plan = &selected_provider_plans[plan_index];
+        let requirement_id = execution.requirement_identity();
+        let in_plan = plan
+            .requirement_identities
+            .binary_search_by(|candidate| candidate.as_str().cmp(requirement_id))
+            .ok()
+            .is_some_and(|index| {
+                plan.selected_requirement_identity(&plan.requirement_identities[index])
+                    == requirement_id
+            })
+            || plan
+                .requirement_identities
+                .iter()
+                .any(|identity| plan.selected_requirement_identity(identity) == requirement_id);
+        if !in_plan {
             return Err("native artifact provider execution is absent from its selected plan");
         }
     }

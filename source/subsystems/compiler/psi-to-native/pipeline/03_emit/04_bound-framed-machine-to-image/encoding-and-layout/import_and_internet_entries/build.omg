@@ -1,0 +1,8 @@
+use import_and_internet_entries_test.omg as entries_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_and_layout_import_and_internet_entries" };
+    _ = builder.tests.group::<|entries_test|::ImportAndInternetEntriesTests::run>();
+}

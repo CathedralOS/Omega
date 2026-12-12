@@ -214,11 +214,7 @@ impl OverlappingFields {
                 && schema_fields.is_sorted_by_key(|input| input.record_field);
             for member in &layout.overlay_members {
                 let field = if fields_sorted {
-                    layout
-                        .fields
-                        .binary_search_by_key(&member.field, |placed| placed.field)
-                        .ok()
-                        .map(|position| &layout.fields[position])
+                    lookup_sorted_field_by_key(&layout.fields, member.field, |placed| placed.field)
                 } else {
                     layout
                         .fields
@@ -227,10 +223,9 @@ impl OverlappingFields {
                 }
                 .ok_or("overlay member lost its placement")?;
                 let input = if schema_sorted {
-                    schema_fields
-                        .binary_search_by_key(&member.field, |input| input.record_field)
-                        .ok()
-                        .map(|position| &schema_fields[position])
+                    lookup_sorted_field_by_key(schema_fields, member.field, |input| {
+                        input.record_field
+                    })
                 } else {
                     schema_fields
                         .iter()
@@ -279,7 +274,8 @@ impl OverlappingFields {
                 self.0.len()
             }
             Some(&(first, _)) if field == first => 0,
-            Some(_) => self.0.partition_point(|(a, _)| *a < field),
+            Some(_) if self.0.len() == 2 => 1,
+            Some(_) => 1 + self.0[1..].partition_point(|(a, _)| *a < field),
         };
         self.0[start..]
             .iter()
@@ -298,15 +294,42 @@ impl OverlappingFields {
         if key == first {
             return true;
         }
-        let last = self.0[self.0.len() - 1];
+        let last_index = self.0.len() - 1;
+        let last = self.0[last_index];
         if key > last {
             return false;
         }
         if key == last {
             return true;
         }
-        self.0.binary_search(&key).is_ok()
+        if last_index <= 1 {
+            return false;
+        }
+        self.0[1..last_index].binary_search(&key).is_ok()
     }
+}
+
+fn lookup_sorted_field_by_key<T>(
+    items: &[T],
+    target: StructuralFieldId,
+    key: impl Fn(&T) -> StructuralFieldId,
+) -> Option<&T> {
+    let (first, rest) = items.split_first()?;
+    match key(first).cmp(&target) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(first),
+        std::cmp::Ordering::Less => {}
+    }
+    let (last, middle) = rest.split_last()?;
+    match key(last).cmp(&target) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(last),
+        std::cmp::Ordering::Greater => {}
+    }
+    middle
+        .binary_search_by_key(&target, key)
+        .ok()
+        .map(|offset| &middle[offset])
 }
 
 impl TargetLayoutRealization {
@@ -318,18 +341,21 @@ impl TargetLayoutRealization {
         if field == first.field {
             return Some(first.group);
         }
-        let last = &self.overlay_members[self.overlay_members.len() - 1];
+        let last_index = self.overlay_members.len() - 1;
+        let last = &self.overlay_members[last_index];
         if field > last.field {
             return None;
         }
         if field == last.field {
             return Some(last.group);
         }
-        let index = self
-            .overlay_members
+        if last_index <= 1 {
+            return None;
+        }
+        let offset = self.overlay_members[1..last_index]
             .binary_search_by_key(&field, |member| member.field)
             .ok()?;
-        Some(self.overlay_members[index].group)
+        Some(self.overlay_members[1 + offset].group)
     }
 
     /// Join source field coordinates and case membership with the placements

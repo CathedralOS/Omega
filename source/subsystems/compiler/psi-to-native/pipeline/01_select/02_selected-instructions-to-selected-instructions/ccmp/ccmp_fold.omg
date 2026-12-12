@@ -1041,6 +1041,7 @@ public machine fold_block_ccmp_chains(
                 delete_flags,
                 0u64,
                 0u64,
+                0u64,
                 inst_count
             )
     }
@@ -1059,11 +1060,13 @@ machine fixpoint_loop(
     delete_flags: @mutable [bool],
     meta_len: u64,
     folds: u64,
-    fuel: u64
+    round: u64,
+    max_rounds: u64
 ) -> BlockFoldResult
-    terminates by fuel
+    requires round <= max_rounds
+    terminates by max_rounds - round
 {
-    transition fuel == 0u64 || inst_count < 4u64 {
+    transition round >= max_rounds || inst_count < 4u64 {
         true -> finish_block_fold(insts, inst_count, can_transfer_work, is_multi_def, use_counts, delete_flags, folds),
         false -> {
             _ = clear_u8_val(const_01, |cm|::CONST_NONE, 0u64);
@@ -1102,7 +1105,8 @@ machine fixpoint_loop(
                         delete_flags,
                         out.new_meta_len,
                         sat_inc_u64(folds),
-                        fuel - 1u64
+                        round + 1u64,
+                        max_rounds
                     ),
                 false -> finish_block_fold(insts, inst_count, can_transfer_work, is_multi_def, use_counts, delete_flags, folds)
             }

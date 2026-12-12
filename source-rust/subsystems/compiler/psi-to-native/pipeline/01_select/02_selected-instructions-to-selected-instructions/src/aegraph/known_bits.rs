@@ -94,6 +94,7 @@ impl KnownBits {
             }
             ENode::External(..)
             | ENode::Sub(..)
+            | ENode::MulImm(..)
             | ENode::Mul(..)
             | ENode::SubImm(..)
             | ENode::AddShiftedLeft { .. }

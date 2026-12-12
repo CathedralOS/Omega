@@ -1,0 +1,146 @@
+use recovery_terminal_and_physical_calling.omg as rec;
+
+public trait RecoveryTerminalAndPhysicalCallingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_terminal_disposition_and_intrinsic_recovery()
+    satisfies RecoveryTerminalAndPhysicalCallingTests::run
+    crashes? Trap
+{
+    // Canonical terminal disposition: [FilesystemContentRead(0), PortIo(9), OffMachineNetworkTransmit(15)].
+    mutable buf: [u8; 128];
+    buf[0u64] = 3u8;
+    buf[8u64] = 0u8;
+    buf[9u64] = 9u8;
+    buf[10u64] = 15u8;
+    mutable c: |rec|::RecCursor = |rec|::cursor_new(buf, 11u64);
+    let ok: |rec|::MaskResult = |rec|::decode_terminal_disposition(@mutable c);
+    assert_true(ok.status == |rec|::REC_OK);
+    assert_true(ok.count == 3u64);
+    assert_true(ok.mask == (1u16 | (1u16 << 9u16) | (1u16 << 15u16)));
+    assert_true(|rec|::cursor_finish(c) == |rec|::REC_OK);
+
+    // Non-canonical descending disposition [9, 0] fails closed immediately.
+    mutable bad_order: [u8; 128];
+    bad_order[0u64] = 2u8;
+    bad_order[8u64] = 9u8;
+    bad_order[9u64] = 0u8;
+    mutable c_bad: |rec|::RecCursor = |rec|::cursor_new(bad_order, 10u64);
+    let r_bad: |rec|::MaskResult = |rec|::decode_terminal_disposition(@mutable c_bad);
+    assert_true(r_bad.status == |rec|::REC_NON_CANONICAL);
+
+    // Out-of-range authority class tag 16 fails with REC_INVALID_TAG.
+    mutable bad_tag: [u8; 128];
+    bad_tag[0u64] = 1u8;
+    bad_tag[8u64] = 16u8;
+    mutable c_tag: |rec|::RecCursor = |rec|::cursor_new(bad_tag, 9u64);
+    assert_true(|rec|::decode_terminal_disposition(@mutable c_tag).status == |rec|::REC_INVALID_TAG);
+
+    // StaticInterrupt valid code 4 (ArrivalFrame) vs invalid code 5.
+    mutable intr: [u8; 128];
+    intr[0u64] = |rec|::INTR_STATIC_INTERRUPT;
+    intr[1u64] = 4u8;
+    intr[2u64] = |rec|::INTR_STATIC_INTERRUPT;
+    intr[3u64] = 5u8;
+    mutable ci: |rec|::RecCursor = |rec|::cursor_new(intr, 4u64);
+    let i_ok: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op(@mutable ci);
+    assert_true(i_ok.status == |rec|::REC_OK && i_ok.op == 4u8);
+    let i_err: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op(@mutable ci);
+    assert_true(i_err.status == |rec|::REC_INVALID_TAG);
+
+    // PrimitiveIntegerComparison rejects float numeric tag (>= 12).
+    mutable cmp: [u8; 128];
+    cmp[0u64] = |rec|::INTR_PRIMITIVE_INTEGER_COMPARISON;
+    cmp[1u64] = 2u8;
+    cmp[2u64] = 12u8;
+    mutable cc: |rec|::RecCursor = |rec|::cursor_new(cmp, 3u64);
+    assert_true(|rec|::decode_intrinsic_tag_op(@mutable cc).status == |rec|::REC_INVALID_TAG);
+}
+
+public machine test_physical_calling_policy_state_plan_and_shapes()
+    satisfies RecoveryTerminalAndPhysicalCallingTests::run
+    crashes? Trap
+{
+    // EntryControl::SupervisorCall { number_register: Aarch64X(8), immediate: 0x0080 }.
+    mutable eb: [u8; 128];
+    eb[0u64] = |rec|::ENTRY_SUPERVISOR_CALL;
+    eb[1u64] = |rec|::REG_AARCH64_X;
+    eb[2u64] = 8u8;
+    eb[3u64] = 0x80u8;
+    eb[4u64] = 0x00u8;
+    mutable ce: |rec|::RecCursor = |rec|::cursor_new(eb, 5u64);
+    let ec: |rec|::EntryControlValue = |rec|::decode_entry_control(@mutable ce);
+    assert_true(ec.status == |rec|::REC_OK);
+    assert_true(ec.kind == |rec|::ENTRY_SUPERVISOR_CALL);
+    assert_true(ec.reg_kind == |rec|::REG_AARCH64_X && ec.reg_index == 8u8);
+    assert_true(ec.immediate == 128u16);
+    assert_true(|rec|::cursor_finish(ce) == |rec|::REC_OK);
+
+    // StatePlan: Aarch64A64 { el: 1 }, interrupted={0,2}, saved={0}, restored={0}, transitive={}, Dedicated { class: 3 }, Nestable { max_depth: 4 }.
+    mutable spb: [u8; 128];
+    spb[0u64] = 1u8;
+    spb[1u64] = 1u8;
+    // interrupted: len=2, [0, 2]
+    spb[2u64] = 2u8;
+    spb[10u64] = 0u8;
+    spb[11u64] = 2u8;
+    // saved: len=1, [0]
+    spb[12u64] = 1u8;
+    spb[20u64] = 0u8;
+    // restored: len=1, [0]
+    spb[21u64] = 1u8;
+    spb[29u64] = 0u8;
+    // transitive: len=0
+    spb[30u64] = 0u8;
+    // stack: Dedicated(1), class=3
+    spb[38u64] = 1u8;
+    spb[39u64] = 3u8;
+    spb[40u64] = 0u8;
+    // preemption: Nestable(2), max_depth=4
+    spb[41u64] = 2u8;
+    spb[42u64] = 4u8;
+    spb[43u64] = 0u8;
+    mutable csp: |rec|::RecCursor = |rec|::cursor_new(spb, 44u64);
+    let sp: |rec|::StatePlanValue = |rec|::decode_state_plan(@mutable csp);
+    assert_true(sp.status == |rec|::REC_OK);
+    assert_true(sp.regime_kind == 1u8 && sp.exception_level == 1u8);
+    assert_true(sp.interrupted_mask == 5u16 && sp.saved_mask == 1u16 && sp.restored_mask == 1u16 && sp.transitive_mask == 0u16);
+    assert_true(sp.stack_kind == 1u8 && sp.stack_class == 3u16);
+    assert_true(sp.preemption_kind == 2u8 && sp.max_depth == 4u16);
+    assert_true(|rec|::cursor_finish(csp) == |rec|::REC_OK);
+
+    // StateSet rejects duplicate entries immediately without waiting for post-pass.
+    mutable dup: [u8; 128];
+    dup[0u64] = 2u8;
+    dup[8u64] = 3u8;
+    dup[9u64] = 3u8;
+    mutable cdup: |rec|::RecCursor = |rec|::cursor_new(dup, 10u64);
+    assert_true(|rec|::decode_state_set(@mutable cdup).status == |rec|::REC_NON_CANONICAL);
+
+    // ValueShape distinguishes IntegerAggregate (6) from Integer (0).
+    mutable vsb: [u8; 128];
+    vsb[0u64] = |rec|::VAL_CLASS_INTEGER_AGGREGATE;
+    vsb[1u64] = 4u8;
+    vsb[5u64] = 2u8;
+    mutable cvs: |rec|::RecCursor = |rec|::cursor_new(vsb, 7u64);
+    let vs: |rec|::ValueShapeValue = |rec|::decode_value_shape(@mutable cvs);
+    assert_true(vs.status == |rec|::REC_OK && vs.class_tag == |rec|::VAL_CLASS_INTEGER_AGGREGATE);
+    assert_true(vs.byte_size == 4u32 && vs.alignment == 2u16);
+    assert_true(|rec|::cursor_finish(cvs) == |rec|::REC_OK);
+}

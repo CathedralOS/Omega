@@ -3,69 +3,51 @@ mod aarch64;
 use super::adapters::{AdapterEncodingError, encode_operation};
 use calling_conventions::{CallingPolicy, MachineRegister};
 use physical_recipes::fixed_activation::{
-    CALLER_CONTEXT, EXECUTION_STACK_TOP, FixedControlLayout, FixedTransfer, FixedTransferPlan,
-    LEASE_PAYLOAD, LEASE_TAG, MXCSR, PENDING_PUBLICATION, PHASE, Phase, REPLY_DESTINATION,
-    REPLY_SIZE, REPLY_TYPE, SAVED_REGISTERS, SplitSwitchSite, WIN64_SAVED_GPRS, WORKER_CONTEXT,
-    X87_CONTROL,
+    CALLER_CONTEXT, EXECUTION_STACK_TOP, FixedControlLayout, FixedTransfer, LEASE_PAYLOAD,
+    LEASE_TAG, MXCSR, PENDING_PUBLICATION, PHASE, Phase, REPLY_DESTINATION, REPLY_SIZE, REPLY_TYPE,
+    SAVED_REGISTERS, SplitSwitchSite, WIN64_SAVED_GPRS, WORKER_CONTEXT, X87_CONTROL,
 };
 use post_allocation_machine::adapters::AdapterOperation;
 use target::Architecture;
 
 /// The link in the first step targets the selected worker's argument/result adapter.
 /// No parked activation supplies executable code to the linker.
+#[cfg(any(
+    all(test, target_os = "linux", target_arch = "x86_64"),
+    all(test, target_arch = "aarch64")
+))]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EncodedFixedTransfer {
-    pub step: Vec<u8>,
-    pub worker_call: usize,
-    pub prepare: Vec<u8>,
-    pub park: Vec<u8>,
-    pub resume: Vec<u8>,
+struct EncodedFixedTransfer {
+    step: Vec<u8>,
+    worker_call: usize,
+    park: Vec<u8>,
+    resume: Vec<u8>,
 }
 
-pub fn encode<Origin>(
-    plan: &FixedTransferPlan<Origin>,
-) -> Result<EncodedFixedTransfer, AdapterEncodingError> {
-    let transfer = plan.transfer();
-    if transfer.target.architecture == Architecture::Aarch64 {
-        return aarch64::encode(plan);
-    }
-    let win64 = CallingPolicy::native_for_target(transfer.target) == CallingPolicy::MicrosoftX64;
-    let layout = FixedControlLayout::for_target(transfer.target);
-    let mut code = if win64 {
-        encode_win64_stack(layout, transfer.stack_top)?
+fn encode_step_only(
+    transfer: &FixedTransfer,
+    win64: bool,
+    layout: FixedControlLayout,
+) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
+    let (mut step, mut worker_call) = if win64 {
+        encode_win64_step_core(layout, transfer.stack_top)?
     } else {
-        encode_stack(transfer.stack_top)?
+        encode_sysv_step_core(transfer.stack_top)?
     };
     // The start path calls this measured adapter on the worker stack. Only
     // the adapter's own call remains to be linked to the published entry.
-    let (adapter, worker_call) = super::adapters::encode_instructions(&transfer.job)?;
-    let adapter_offset = code.step.len();
-    patch_forward(&mut code.step, code.worker_call, adapter_offset)?;
-    code.worker_call = adapter_offset
-        .checked_add(worker_call)
+    let (adapter, adapter_call) = super::adapters::encode_instructions(&transfer.job)?;
+    let adapter_offset = step.len();
+    patch_forward(&mut step, worker_call, adapter_offset)?;
+    worker_call = adapter_offset
+        .checked_add(adapter_call)
         .ok_or(AdapterEncodingError)?;
-    code.step.extend_from_slice(&adapter);
-    code.prepare = if win64 {
-        encode_win64_prepare(
-            layout,
-            transfer.stack_top,
-            transfer.alignment,
-            transfer.argument_offset,
-            transfer.argument_bytes,
-        )?
-    } else {
-        encode_prepare(
-            transfer.stack_top,
-            transfer.alignment,
-            transfer.argument_offset,
-            transfer.argument_bytes,
-        )?
-    };
-    Ok(code)
+    step.extend_from_slice(&adapter);
+    Ok((step, worker_call))
 }
 
-fn encode_stack(stack_top: u32) -> Result<EncodedFixedTransfer, AdapterEncodingError> {
-    let mut step = Vec::new();
+fn encode_sysv_step_core(stack_top: u32) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
+    let mut step = Vec::with_capacity(256);
     // RDI is the exclusively owned job. Its saved worker stack is empty until
     // park first records a real, unfinished invocation on that stack.
     expect_phase(&mut step, Phase::Ready);
@@ -92,12 +74,16 @@ fn encode_stack(stack_top: u32) -> Result<EncodedFixedTransfer, AdapterEncodingE
     patch_forward(&mut step, resume_offset, resume_entry)?;
     context(&mut step, WORKER_CONTEXT, true)?;
     step.push(0xc3);
+    Ok((step, worker_call))
+}
 
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+fn encode_stack(stack_top: u32) -> Result<EncodedFixedTransfer, AdapterEncodingError> {
+    let (step, worker_call) = encode_sysv_step_core(stack_top)?;
     Ok(EncodedFixedTransfer {
         step,
         worker_call,
         park: encode_park()?,
-        prepare: Vec::new(),
         resume: encode_resume()?,
     })
 }
@@ -105,7 +91,7 @@ fn encode_stack(stack_top: u32) -> Result<EncodedFixedTransfer, AdapterEncodingE
 fn encode_park() -> Result<Vec<u8>, AdapterEncodingError> {
     // A park takes the actual publication and the typed result destination.
     // The latter remains live on this worker's stack until a matching reply.
-    let mut park = Vec::new();
+    let mut park = Vec::with_capacity(256);
     // RDI carries the issued publication; use volatile R9 to keep it while
     // authenticating the running owner before touching the pending record.
     park.extend_from_slice(&[0x49, 0x89, 0xf9, 0x4c, 0x89, 0xe7]); // mov rdi,r9; mov r12,rdi
@@ -192,11 +178,13 @@ fn encode_prepare(
 ) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
     use physical_recipes::fixed_activation::{BACKING_BASE, BACKING_LENGTH};
-    let mut bytes = Vec::new();
-    let mut rejected = Vec::new();
+    let mut bytes = Vec::with_capacity(200);
+    let mut rejected = [0usize; 5];
+    let mut rejected_len = 0usize;
     let mut refuse = |bytes: &mut Vec<u8>, condition: u8| {
         bytes.extend_from_slice(&[0x0f, condition]);
-        rejected.push(bytes.len());
+        rejected[rejected_len] = bytes.len();
+        rejected_len += 1;
         bytes.extend_from_slice(&[0; 4]);
     };
     bytes.extend_from_slice(&[0x48, 0x85, 0xff]); // test %rdi,%rdi
@@ -242,7 +230,7 @@ fn encode_prepare(
     }
     bytes.extend_from_slice(&[0x4c, 0x89, 0xc2, 0xb8, 1, 0, 0, 0, 0xc3]); // Ready, private owner in RDX
     let failure = bytes.len();
-    for offset in rejected {
+    for &offset in &rejected[..rejected_len] {
         patch_forward(&mut bytes, offset, failure)?;
     }
     bytes.extend_from_slice(&[0x31, 0xc0, 0xc3]); // Rejected
@@ -254,7 +242,8 @@ fn encode_prepare(
 // artifact. The caller materializes either result variant from the return bit.
 fn encode_resume() -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
-    let mut bytes = vec![0x48, 0x85, 0xf6, 0x0f, 0x84]; // test %rsi,%rsi; jz mismatch
+    let mut bytes = Vec::with_capacity(144);
+    bytes.extend_from_slice(&[0x48, 0x85, 0xf6, 0x0f, 0x84]); // test %rsi,%rsi; jz mismatch
     let null = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     compare_phase(&mut bytes, Phase::Parked);
@@ -307,7 +296,7 @@ fn encode_resume() -> Result<Vec<u8>, AdapterEncodingError> {
 fn encode_park_lease(lease_tag: u64) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
     // RDI=publication, RSI=reply_dst, RDX=payload_ptr, RCX=reply_type, R8=reply_size; R12=owner.
-    let mut park = Vec::new();
+    let mut park = Vec::with_capacity(256);
     park.extend_from_slice(&[0x49, 0x89, 0xf9, 0x4c, 0x89, 0xe7]); // mov %rdi,%r9; mov %r12,%rdi
     expect_phase(&mut park, Phase::Running);
     pointer_word(&mut park, R::X86R9, R::X86R12, PENDING_PUBLICATION, false)?;
@@ -330,37 +319,43 @@ fn encode_park_lease(lease_tag: u64) -> Result<Vec<u8>, AdapterEncodingError> {
 
 fn encode_open_lease() -> Result<Vec<u8>, AdapterEncodingError> {
     // RDI=owner, RSI=permit_anchor, RDX=reply_type, RCX=lease_tag.
-    let mut bytes = Vec::new();
-    let mut mismatch = Vec::new();
+    let mut bytes = Vec::with_capacity(96);
     bytes.extend_from_slice(&[0x48, 0x85, 0xff, 0x0f, 0x84]); // test %rdi,%rdi; jz
-    mismatch.push(bytes.len());
+    let null_owner = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x48, 0x85, 0xf6, 0x0f, 0x84]); // test %rsi,%rsi; jz
-    mismatch.push(bytes.len());
+    let null_anchor = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     compare_phase(&mut bytes, Phase::Parked);
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    mismatch.push(bytes.len());
+    let wrong_phase = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x48, 0x39, 0xb7]); // cmp %rsi,pending(%rdi)
     bytes.extend_from_slice(&PENDING_PUBLICATION.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    mismatch.push(bytes.len());
+    let wrong_anchor = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x48, 0x39, 0x97]); // cmp %rdx,reply_type(%rdi)
     bytes.extend_from_slice(&REPLY_TYPE.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    mismatch.push(bytes.len());
+    let wrong_type = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x48, 0x39, 0x8f]); // cmp %rcx,lease_tag(%rdi)
     bytes.extend_from_slice(&LEASE_TAG.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    mismatch.push(bytes.len());
+    let wrong_tag = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     set_phase(&mut bytes, Phase::Leased);
     bytes.extend_from_slice(&[0xb8, 1, 0, 0, 0, 0xc3]);
     let failure = bytes.len();
-    for offset in mismatch {
+    for offset in [
+        null_owner,
+        null_anchor,
+        wrong_phase,
+        wrong_anchor,
+        wrong_type,
+        wrong_tag,
+    ] {
         patch_forward(&mut bytes, offset, failure)?;
     }
     bytes.extend_from_slice(&[0x31, 0xc0, 0xc3]);
@@ -370,7 +365,8 @@ fn encode_open_lease() -> Result<Vec<u8>, AdapterEncodingError> {
 fn encode_lease_get() -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
     // RDI = &lease.
-    let mut bytes = vec![0x48, 0x8b, 0x3f]; // mov (%rdi), %rdi
+    let mut bytes = Vec::with_capacity(32);
+    bytes.extend_from_slice(&[0x48, 0x8b, 0x3f]); // mov (%rdi), %rdi
     expect_phase(&mut bytes, Phase::Leased);
     pointer_word(&mut bytes, R::X86Rax, R::X86Rdi, LEASE_PAYLOAD, true)?;
     bytes.push(0xc3);
@@ -380,23 +376,22 @@ fn encode_lease_get() -> Result<Vec<u8>, AdapterEncodingError> {
 fn encode_resume_lease() -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
     // RDI=owner, RSI=reply_ptr, RDX=reply_size, RCX=reply_type, R8=lease_tag.
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(144);
     expect_phase(&mut bytes, Phase::Leased);
-    let mut traps = Vec::new();
     bytes.extend_from_slice(&[0x48, 0x39, 0x8f]); // cmp %rcx,reply_type(%rdi)
     bytes.extend_from_slice(&REPLY_TYPE.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    traps.push(bytes.len());
+    let wrong_type = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x48, 0x39, 0x97]); // cmp %rdx,reply_size(%rdi)
     bytes.extend_from_slice(&REPLY_SIZE.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    traps.push(bytes.len());
+    let wrong_size = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x4c, 0x39, 0x87]); // cmp %r8,lease_tag(%rdi)
     bytes.extend_from_slice(&LEASE_TAG.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    traps.push(bytes.len());
+    let wrong_tag = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     set_phase(&mut bytes, Phase::Ready);
     pointer_word(&mut bytes, R::X86R9, R::X86Rdi, REPLY_DESTINATION, true)?;
@@ -413,7 +408,7 @@ fn encode_resume_lease() -> Result<Vec<u8>, AdapterEncodingError> {
     // Copy RDX bytes from RSI to R9 using rep movsb (RDI=dst, RSI=src, RCX=count).
     bytes.extend_from_slice(&[0x4c, 0x89, 0xcf, 0x48, 0x89, 0xd1, 0xf3, 0xa4, 0xc3]);
     let trap = bytes.len();
-    for offset in traps {
+    for offset in [wrong_type, wrong_size, wrong_tag] {
         patch_forward(&mut bytes, offset, trap)?;
     }
     bytes.extend_from_slice(&[0x0f, 0x0b]); // ud2
@@ -633,11 +628,11 @@ fn win64_copy_bytes_r11_r8_r9(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&[0x75, 0xef]); // jnz -17
 }
 
-fn encode_win64_stack(
+fn encode_win64_step_core(
     layout: FixedControlLayout,
     stack_top: u32,
-) -> Result<EncodedFixedTransfer, AdapterEncodingError> {
-    let mut step = Vec::new();
+) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
+    let mut step = Vec::with_capacity(512);
     // RCX = owner
     win64_expect_phase(&mut step, layout, Phase::Ready);
     win64_set_phase(&mut step, layout, Phase::Running);
@@ -663,14 +658,7 @@ fn encode_win64_stack(
     patch_forward(&mut step, resume_offset, resume_entry)?;
     encode_win64_context(&mut step, layout, layout.worker_context, true)?;
     step.push(0xc3);
-
-    Ok(EncodedFixedTransfer {
-        step,
-        worker_call,
-        park: encode_win64_park(layout)?,
-        prepare: Vec::new(),
-        resume: encode_win64_resume(layout)?,
-    })
+    Ok((step, worker_call))
 }
 
 fn encode_win64_prepare(
@@ -682,11 +670,13 @@ fn encode_win64_prepare(
 ) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
     // RCX = base, RDX = len, R8 = job_ptr. Returns EAX=1 & RDX=owner, or EAX=0.
-    let mut bytes = Vec::new();
-    let mut rejected = Vec::new();
+    let mut bytes = Vec::with_capacity(224);
+    let mut rejected = [0usize; 5];
+    let mut rejected_len = 0usize;
     let mut refuse = |bytes: &mut Vec<u8>, condition: u8| {
         bytes.extend_from_slice(&[0x0f, condition]);
-        rejected.push(bytes.len());
+        rejected[rejected_len] = bytes.len();
+        rejected_len += 1;
         bytes.extend_from_slice(&[0; 4]);
     };
     bytes.extend_from_slice(&[0x48, 0x85, 0xc9]); // test %rcx, %rcx
@@ -736,7 +726,7 @@ fn encode_win64_prepare(
     }
     bytes.extend_from_slice(&[0x48, 0x89, 0xca, 0xb8, 1, 0, 0, 0, 0xc3]); // mov rcx,rdx; mov 1,eax; ret
     let failure = bytes.len();
-    for offset in rejected {
+    for &offset in &rejected[..rejected_len] {
         patch_forward(&mut bytes, offset, failure)?;
     }
     bytes.extend_from_slice(&[0x31, 0xc0, 0xc3]);
@@ -746,7 +736,7 @@ fn encode_win64_prepare(
 fn encode_win64_park(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
     // RCX=publication, RDX=reply_dst, R8=reply_type, R9=reply_size; R12=owner.
-    let mut park = Vec::new();
+    let mut park = Vec::with_capacity(448);
     park.extend_from_slice(&[0x49, 0x89, 0xca, 0x4c, 0x89, 0xe1]); // mov rcx,r10; mov r12,rcx
     win64_expect_phase(&mut park, layout, Phase::Running);
     pointer_word(
@@ -786,7 +776,8 @@ fn encode_win64_park(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncod
 fn encode_win64_resume(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
     // RCX=owner, RDX=permit_anchor, R8=reply_ptr, R9=reply_size, R10=reply_type.
-    let mut bytes = vec![0x48, 0x85, 0xd2, 0x0f, 0x84]; // test %rdx,%rdx; jz mismatch
+    let mut bytes = Vec::with_capacity(160);
+    bytes.extend_from_slice(&[0x48, 0x85, 0xd2, 0x0f, 0x84]); // test %rdx,%rdx; jz mismatch
     let null = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     win64_compare_phase(&mut bytes, layout, Phase::Parked);
@@ -861,7 +852,7 @@ fn encode_win64_park_lease(
 ) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
     // RCX=publication, RDX=reply_dst, R8=payload_ptr, R9=reply_type, R10=reply_size; R12=owner.
-    let mut park = Vec::new();
+    let mut park = Vec::with_capacity(448);
     park.extend_from_slice(&[0x49, 0x89, 0xcb, 0x4c, 0x89, 0xe1]); // mov rcx,r11; mov r12,rcx
     win64_expect_phase(&mut park, layout, Phase::Running);
     pointer_word(
@@ -902,37 +893,43 @@ fn encode_win64_park_lease(
 
 fn encode_win64_open_lease(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
     // RCX=owner, RDX=permit_anchor, R8=reply_type, R9=lease_tag.
-    let mut bytes = Vec::new();
-    let mut mismatch = Vec::new();
+    let mut bytes = Vec::with_capacity(96);
     bytes.extend_from_slice(&[0x48, 0x85, 0xc9, 0x0f, 0x84]); // test rcx,rcx; jz
-    mismatch.push(bytes.len());
+    let null_owner = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x48, 0x85, 0xd2, 0x0f, 0x84]); // test rdx,rdx; jz
-    mismatch.push(bytes.len());
+    let null_anchor = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     win64_compare_phase(&mut bytes, layout, Phase::Parked);
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    mismatch.push(bytes.len());
+    let wrong_phase = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x48, 0x39, 0x91]); // cmp rdx, pending(%rcx)
     bytes.extend_from_slice(&layout.pending_publication.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    mismatch.push(bytes.len());
+    let wrong_anchor = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x4c, 0x39, 0x81]); // cmp r8, reply_type(%rcx)
     bytes.extend_from_slice(&layout.reply_type.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    mismatch.push(bytes.len());
+    let wrong_type = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x4c, 0x39, 0x89]); // cmp r9, lease_tag(%rcx)
     bytes.extend_from_slice(&layout.lease_tag.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    mismatch.push(bytes.len());
+    let wrong_tag = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     win64_set_phase(&mut bytes, layout, Phase::Leased);
     bytes.extend_from_slice(&[0xb8, 1, 0, 0, 0, 0xc3]);
     let failure = bytes.len();
-    for offset in mismatch {
+    for offset in [
+        null_owner,
+        null_anchor,
+        wrong_phase,
+        wrong_anchor,
+        wrong_type,
+        wrong_tag,
+    ] {
         patch_forward(&mut bytes, offset, failure)?;
     }
     bytes.extend_from_slice(&[0x31, 0xc0, 0xc3]);
@@ -942,7 +939,8 @@ fn encode_win64_open_lease(layout: FixedControlLayout) -> Result<Vec<u8>, Adapte
 fn encode_win64_lease_get(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
     // RCX = &lease.
-    let mut bytes = vec![0x48, 0x8b, 0x09]; // mov (%rcx), %rcx
+    let mut bytes = Vec::with_capacity(32);
+    bytes.extend_from_slice(&[0x48, 0x8b, 0x09]); // mov (%rcx), %rcx
     win64_expect_phase(&mut bytes, layout, Phase::Leased);
     pointer_word(&mut bytes, R::X86Rax, R::X86Rcx, layout.lease_payload, true)?;
     bytes.push(0xc3);
@@ -952,23 +950,22 @@ fn encode_win64_lease_get(layout: FixedControlLayout) -> Result<Vec<u8>, Adapter
 fn encode_win64_resume_lease(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
     use MachineRegister as R;
     // RCX=owner, RDX=reply_ptr, R8=reply_size, R9=reply_type, R10=lease_tag.
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(160);
     win64_expect_phase(&mut bytes, layout, Phase::Leased);
-    let mut traps = Vec::new();
     bytes.extend_from_slice(&[0x4c, 0x39, 0x89]); // cmp r9, reply_type(%rcx)
     bytes.extend_from_slice(&layout.reply_type.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    traps.push(bytes.len());
+    let wrong_type = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x4c, 0x39, 0x81]); // cmp r8, reply_size(%rcx)
     bytes.extend_from_slice(&layout.reply_size.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    traps.push(bytes.len());
+    let wrong_size = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0x4c, 0x39, 0x91]); // cmp r10, lease_tag(%rcx)
     bytes.extend_from_slice(&layout.lease_tag.to_le_bytes());
     bytes.extend_from_slice(&[0x0f, 0x85]);
-    traps.push(bytes.len());
+    let wrong_tag = bytes.len();
     bytes.extend_from_slice(&[0; 4]);
     win64_set_phase(&mut bytes, layout, Phase::Ready);
     pointer_word(
@@ -993,7 +990,7 @@ fn encode_win64_resume_lease(layout: FixedControlLayout) -> Result<Vec<u8>, Adap
     win64_copy_bytes_r11_r8_r9(&mut bytes);
     bytes.push(0xc3);
     let trap = bytes.len();
-    for offset in traps {
+    for offset in [wrong_type, wrong_size, wrong_tag] {
         patch_forward(&mut bytes, offset, trap)?;
     }
     bytes.extend_from_slice(&[0x0f, 0x0b]); // ud2
@@ -1004,11 +1001,13 @@ fn encode_split_step(transfer: &FixedTransfer) -> Result<(Vec<u8>, usize), Adapt
     use MachineRegister as R;
     // SysV: RDI = owner, RSI = exec_base, RDX = exec_len.
     // Returns 0 = Returned, 1 = Parked, 2 = Rejected.
-    let mut step = Vec::new();
-    let mut rejected = Vec::new();
+    let mut step = Vec::with_capacity(384);
+    let mut rejected = [0usize; 5];
+    let mut rejected_len = 0usize;
     let mut refuse = |bytes: &mut Vec<u8>, condition: u8| {
         bytes.extend_from_slice(&[0x0f, condition]);
-        rejected.push(bytes.len());
+        rejected[rejected_len] = bytes.len();
+        rejected_len += 1;
         bytes.extend_from_slice(&[0; 4]);
     };
     if transfer.execution_stack_bytes != 0 {
@@ -1071,7 +1070,7 @@ fn encode_split_step(transfer: &FixedTransfer) -> Result<(Vec<u8>, usize), Adapt
         step.push(0xc3);
     }
     let reject_entry = step.len();
-    for offset in rejected {
+    for &offset in &rejected[..rejected_len] {
         patch_forward(&mut step, offset, reject_entry)?;
     }
     step.extend_from_slice(&[0xb8, 2, 0, 0, 0, 0xc3]); // mov $2, %eax; ret
@@ -1092,11 +1091,13 @@ fn encode_win64_split_step(
     use MachineRegister as R;
     // Win64: RCX = owner, RDX = exec_base, R8 = exec_len.
     // Returns 0 = Returned, 1 = Parked, 2 = Rejected.
-    let mut step = Vec::new();
-    let mut rejected = Vec::new();
+    let mut step = Vec::with_capacity(640);
+    let mut rejected = [0usize; 5];
+    let mut rejected_len = 0usize;
     let mut refuse = |bytes: &mut Vec<u8>, condition: u8| {
         bytes.extend_from_slice(&[0x0f, condition]);
-        rejected.push(bytes.len());
+        rejected[rejected_len] = bytes.len();
+        rejected_len += 1;
         bytes.extend_from_slice(&[0; 4]);
     };
     if transfer.execution_stack_bytes != 0 {
@@ -1173,7 +1174,7 @@ fn encode_win64_split_step(
         step.push(0xc3);
     }
     let reject_entry = step.len();
-    for offset in rejected {
+    for &offset in &rejected[..rejected_len] {
         patch_forward(&mut step, offset, reject_entry)?;
     }
     step.extend_from_slice(&[0xb8, 2, 0, 0, 0, 0xc3]); // mov $2, %eax; ret
@@ -1193,7 +1194,7 @@ fn encode_x86_64_split_switch_stub(
     site: SplitSwitchSite,
 ) -> Result<machine_code::fixed_activation::EncodedSplitSwitchStub, AdapterEncodingError> {
     use MachineRegister as R;
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(64 + (site.outgoing_copy_bytes as usize) * 2);
     pointer_word(
         &mut bytes,
         R::X86R11,
@@ -1342,11 +1343,14 @@ pub fn encode_call<Origin>(
             None
         }
         Action::Step { worker, .. } => {
-            let encoded = encode(call.transfer.as_ref().ok_or(AdapterEncodingError)?)?;
-            let mut field = helper
-                .checked_add(encoded.worker_call)
-                .ok_or(AdapterEncodingError)?;
-            code.extend(encoded.step);
+            let t = call
+                .transfer
+                .as_ref()
+                .ok_or(AdapterEncodingError)?
+                .transfer();
+            let (step_bytes, step_call) = encode_step_only(t, win64, layout)?;
+            let mut field = helper.checked_add(step_call).ok_or(AdapterEncodingError)?;
+            code.extend(step_bytes);
             if let Some(bridge) = &call.entry_bridge {
                 let (bridge, callee) = super::adapters::encode_instructions(bridge.instructions())?;
                 let at = code.len();
@@ -1376,6 +1380,7 @@ pub fn encode_call<Origin>(
                 field = at.checked_add(callee).ok_or(AdapterEncodingError)?;
                 code.extend(bridge);
             }
+            split_switch_stubs.reserve_exact(t.split_switches.len());
             for &site in &t.split_switches {
                 split_switch_stubs.push(encode_x86_64_split_switch_stub(layout, win64, site)?);
             }

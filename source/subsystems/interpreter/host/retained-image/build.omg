@@ -1,0 +1,8 @@
+use retained_image_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "retained_image" };
+    _ = builder.tests.group::<|test|::RetainedImageTests::run>();
+}

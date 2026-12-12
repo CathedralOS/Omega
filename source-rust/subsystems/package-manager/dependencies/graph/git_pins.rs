@@ -190,10 +190,43 @@ fn is_duplicate_package<'a, K: Ord>(
             seen.extend(items[..item_index].iter());
             seen.sort_unstable();
         }
-        match seen.binary_search(&current) {
+        let lookup = if let Some(&last) = seen.last() {
+            let last_index = seen.len() - 1;
+            match last.cmp(current) {
+                std::cmp::Ordering::Less => Err(seen.len()),
+                std::cmp::Ordering::Equal => Ok(last_index),
+                std::cmp::Ordering::Greater => {
+                    if last_index == 0 {
+                        Err(0)
+                    } else {
+                        match seen[0].cmp(current) {
+                            std::cmp::Ordering::Greater => Err(0),
+                            std::cmp::Ordering::Equal => Ok(0),
+                            std::cmp::Ordering::Less => {
+                                if last_index == 1 {
+                                    Err(1)
+                                } else {
+                                    match seen[1..last_index].binary_search(&current) {
+                                        Ok(offset) => Ok(offset + 1),
+                                        Err(offset) => Err(offset + 1),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Err(0)
+        };
+        match lookup {
             Ok(_) => true,
             Err(insert_position) => {
-                seen.insert(insert_position, current);
+                if insert_position == seen.len() {
+                    seen.push(current);
+                } else {
+                    seen.insert(insert_position, current);
+                }
                 false
             }
         }

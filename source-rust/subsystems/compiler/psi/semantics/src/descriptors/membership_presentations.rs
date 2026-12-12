@@ -29,11 +29,13 @@ pub(crate) fn present_structural_membership_contract<'types, 'domains>(
     if whole.is_empty() && projected.is_empty() && additional_input.is_empty() {
         return Ok(());
     }
-    let present = |domain: StructuralDomainId, carrier: StructuralTypeId| {
-        let source = domains
-            .clone()
-            .find(|row| row.id == domain)
+    let index = DomainPresentationIndex::new(domains);
+    let mut scratch = TheorySearchScratch::new(index.rows.len());
+    let mut present = |domain: StructuralDomainId, carrier: StructuralTypeId| {
+        let source_index = index
+            .find_by_id(domain)
             .ok_or("membership presentation has no source domain")?;
+        let source = index.rows[source_index];
         if source.carrier == carrier {
             return Ok(domain);
         }
@@ -42,18 +44,16 @@ pub(crate) fn present_structural_membership_contract<'types, 'domains>(
         {
             return Err("membership presentation changes its observed carrier");
         }
-        let mut matches = domains.clone().filter(|row| {
-            row.carrier == carrier
-                && row.semantic_domain == source.semantic_domain
-                && same_presented_theory(domains.clone(), source, row)
-        });
-        let destination = matches
-            .next()
-            .ok_or("membership presentation has no identical destination theory")?;
-        if matches.next().is_some() {
-            return Err("membership presentation has ambiguous destination theories");
+        let mut matched: Option<StructuralDomainId> = None;
+        for &(_, candidate_index) in index.candidates_for(source.semantic_domain, carrier) {
+            if same_presented_theory(&index, source_index, candidate_index, &mut scratch) {
+                if matched.is_some() {
+                    return Err("membership presentation has ambiguous destination theories");
+                }
+                matched = Some(index.rows[candidate_index].id);
+            }
         }
-        Ok(destination.id)
+        matched.ok_or("membership presentation has no identical destination theory")
     };
     for domain in whole.iter_mut() {
         *domain = present(*domain, destination)?;
@@ -63,19 +63,150 @@ pub(crate) fn present_structural_membership_contract<'types, 'domains>(
             .ok_or("membership presentation has no destination path carrier")?;
         row.domain = present(row.domain, carrier)?;
     }
-    if whole.len() > 1 {
+    if whole.len() > 1 && !whole.is_sorted_by(|left, right| left < right) {
         whole.sort_unstable();
         whole.dedup();
     }
-    if projected.len() > 1 {
+    if projected.len() > 1 && !projected.is_sorted_by(|left, right| left < right) {
         projected.sort_unstable();
         projected.dedup();
     }
-    if additional_input.len() > 1 {
+    if additional_input.len() > 1 && !additional_input.is_sorted_by(|left, right| left < right) {
         additional_input.sort_unstable();
         additional_input.dedup();
     }
     Ok(())
+}
+
+struct DomainPresentationIndex<'domains> {
+    rows: Vec<&'domains StructuralDomainDeclaration>,
+    dense_by_id: Option<(u64, Vec<usize>)>,
+    sparse_by_id: Vec<(StructuralDomainId, usize)>,
+    by_semantic_carrier: Vec<(
+        (semantic_vocabulary::DomainSemanticId, StructuralTypeId),
+        usize,
+    )>,
+}
+
+impl<'domains> DomainPresentationIndex<'domains> {
+    fn new(domains: impl Iterator<Item = &'domains StructuralDomainDeclaration>) -> Self {
+        let rows: Vec<&'domains StructuralDomainDeclaration> = domains.collect();
+        let mut min_id = u64::MAX;
+        let mut max_id = 0u64;
+        for row in &rows {
+            let raw_id = row.id.get();
+            min_id = min_id.min(raw_id);
+            max_id = max_id.max(raw_id);
+        }
+        let dense_limit = rows.len().saturating_mul(4).saturating_add(64) as u64;
+        let (dense_by_id, sparse_by_id) = if !rows.is_empty() && max_id - min_id <= dense_limit {
+            let mut dense = vec![usize::MAX; (max_id - min_id) as usize + 1];
+            for (row_index, row) in rows.iter().enumerate() {
+                let slot = &mut dense[(row.id.get() - min_id) as usize];
+                if *slot == usize::MAX {
+                    *slot = row_index;
+                }
+            }
+            (Some((min_id, dense)), Vec::new())
+        } else {
+            let mut entries: Vec<(StructuralDomainId, usize)> = rows
+                .iter()
+                .enumerate()
+                .map(|(row_index, row)| (row.id, row_index))
+                .collect();
+            if !entries.is_sorted_by_key(|(id, _)| *id) {
+                entries.sort_by_key(|(id, _)| *id);
+            }
+            entries.dedup_by_key(|(id, _)| *id);
+            (None, entries)
+        };
+        let mut by_semantic_carrier: Vec<(
+            (semantic_vocabulary::DomainSemanticId, StructuralTypeId),
+            usize,
+        )> = rows
+            .iter()
+            .enumerate()
+            .map(|(row_index, row)| ((row.semantic_domain, row.carrier), row_index))
+            .collect();
+        if !by_semantic_carrier.is_sorted_by_key(|(key, _)| *key) {
+            by_semantic_carrier.sort_unstable_by_key(|(key, _)| *key);
+        }
+        Self {
+            rows,
+            dense_by_id,
+            sparse_by_id,
+            by_semantic_carrier,
+        }
+    }
+
+    fn find_by_id(&self, domain_id: StructuralDomainId) -> Option<usize> {
+        if let Some((base_id, dense)) = &self.dense_by_id {
+            let offset = usize::try_from(domain_id.get().checked_sub(*base_id)?).ok()?;
+            let row_index = *dense.get(offset)?;
+            (row_index != usize::MAX).then_some(row_index)
+        } else {
+            self.sparse_by_id
+                .binary_search_by_key(&domain_id, |(id, _)| *id)
+                .ok()
+                .map(|pos| self.sparse_by_id[pos].1)
+        }
+    }
+
+    fn candidates_for(
+        &self,
+        semantic_domain: semantic_vocabulary::DomainSemanticId,
+        carrier: StructuralTypeId,
+    ) -> &[(
+        (semantic_vocabulary::DomainSemanticId, StructuralTypeId),
+        usize,
+    )] {
+        let target = (semantic_domain, carrier);
+        let start = self
+            .by_semantic_carrier
+            .partition_point(|(key, _)| *key < target);
+        let rest = &self.by_semantic_carrier[start..];
+        let count = rest.partition_point(|(key, _)| *key == target);
+        &rest[..count]
+    }
+
+    fn resolve_unique(
+        &self,
+        semantic_domain: semantic_vocabulary::DomainSemanticId,
+        carrier: StructuralTypeId,
+    ) -> Option<usize> {
+        let matches = self.candidates_for(semantic_domain, carrier);
+        (matches.len() == 1).then(|| matches[0].1)
+    }
+}
+
+struct TheorySearchScratch {
+    pending: Vec<(usize, usize, bool)>,
+    active_stack: Vec<usize>,
+    active_marks: Vec<bool>,
+    visited_marks: Vec<bool>,
+    touched_visited: Vec<usize>,
+}
+
+impl TheorySearchScratch {
+    fn new(domain_count: usize) -> Self {
+        Self {
+            pending: Vec::new(),
+            active_stack: Vec::new(),
+            active_marks: vec![false; domain_count],
+            visited_marks: vec![false; domain_count],
+            touched_visited: Vec::new(),
+        }
+    }
+
+    fn clear_marks(&mut self) {
+        self.pending.clear();
+        for row_index in self.active_stack.drain(..) {
+            self.active_marks[row_index] = false;
+        }
+        for row_index in self.touched_visited.drain(..) {
+            self.visited_marks[row_index] = false;
+        }
+    }
 }
 
 fn domains_have_same_local_theory<'a>(
@@ -106,23 +237,24 @@ fn domains_have_same_local_theory<'a>(
     Some(source_required.as_slice())
 }
 
-fn same_presented_theory<'domains>(
-    domains: impl Iterator<Item = &'domains StructuralDomainDeclaration> + Clone,
-    source: &'domains StructuralDomainDeclaration,
-    destination: &'domains StructuralDomainDeclaration,
+fn same_presented_theory(
+    index: &DomainPresentationIndex<'_>,
+    source_index: usize,
+    destination_index: usize,
+    scratch: &mut TheorySearchScratch,
 ) -> bool {
+    let source = index.rows[source_index];
+    let destination = index.rows[destination_index];
     let Some(root_required) = domains_have_same_local_theory(source, destination) else {
         return false;
     };
-    let resolve = |semantic_domain, carrier| {
-        let mut matches = domains
-            .clone()
-            .filter(|row| row.semantic_domain == semantic_domain && row.carrier == carrier);
-        let row = matches.next()?;
-        matches.next().is_none().then_some(row)
-    };
-    if resolve(source.semantic_domain, source.carrier).map(|row| row.id) != Some(source.id)
-        || resolve(destination.semantic_domain, destination.carrier).map(|row| row.id)
+    if index
+        .resolve_unique(source.semantic_domain, source.carrier)
+        .map(|row_index| index.rows[row_index].id)
+        != Some(source.id)
+        || index
+            .resolve_unique(destination.semantic_domain, destination.carrier)
+            .map(|row_index| index.rows[row_index].id)
             != Some(destination.id)
     {
         return false;
@@ -130,47 +262,83 @@ fn same_presented_theory<'domains>(
     if root_required.is_empty() {
         return true;
     }
-    let mut pending = Vec::with_capacity(root_required.len() + 1);
-    pending.push((source, destination, true));
+    scratch.clear_marks();
+    scratch
+        .pending
+        .push((source_index, destination_index, true));
     for required in root_required.iter().rev() {
-        let Some(source_parent) = resolve(*required, source.carrier) else {
+        let Some(source_parent) = index.resolve_unique(*required, source.carrier) else {
+            scratch.clear_marks();
             return false;
         };
-        let Some(destination_parent) = resolve(*required, destination.carrier) else {
+        let Some(destination_parent) = index.resolve_unique(*required, destination.carrier) else {
+            scratch.clear_marks();
             return false;
         };
-        pending.push((source_parent, destination_parent, false));
+        scratch
+            .pending
+            .push((source_parent, destination_parent, false));
     }
-    let mut active = vec![source.id];
-    let mut visited = Vec::new();
-    while let Some((source, destination, completed)) = pending.pop() {
+    scratch.active_stack.push(source_index);
+    scratch.active_marks[source_index] = true;
+    let mut matches = true;
+    while let Some((current_source_index, current_destination_index, completed)) =
+        scratch.pending.pop()
+    {
         if completed {
-            if active.pop() != Some(source.id) {
-                return false;
+            if scratch.active_stack.pop() != Some(current_source_index) {
+                matches = false;
+                break;
             }
-            visited.push(source.id);
+            scratch.active_marks[current_source_index] = false;
+            if !scratch.visited_marks[current_source_index] {
+                scratch.visited_marks[current_source_index] = true;
+                scratch.touched_visited.push(current_source_index);
+            }
             continue;
         }
-        if active.contains(&source.id) {
-            return false;
+        if scratch.active_marks[current_source_index] {
+            matches = false;
+            break;
         }
-        if visited.contains(&source.id) {
+        if scratch.visited_marks[current_source_index] {
             continue;
         }
-        let Some(source_required) = domains_have_same_local_theory(source, destination) else {
-            return false;
+        let current_source = index.rows[current_source_index];
+        let current_destination = index.rows[current_destination_index];
+        let Some(source_required) =
+            domains_have_same_local_theory(current_source, current_destination)
+        else {
+            matches = false;
+            break;
         };
-        active.push(source.id);
-        pending.push((source, destination, true));
+        scratch.active_stack.push(current_source_index);
+        scratch.active_marks[current_source_index] = true;
+        scratch
+            .pending
+            .push((current_source_index, current_destination_index, true));
+        let mut parents_ok = true;
         for required in source_required.iter().rev() {
-            let Some(source_parent) = resolve(*required, source.carrier) else {
-                return false;
+            let Some(source_parent) = index.resolve_unique(*required, current_source.carrier)
+            else {
+                parents_ok = false;
+                break;
             };
-            let Some(destination_parent) = resolve(*required, destination.carrier) else {
-                return false;
+            let Some(destination_parent) =
+                index.resolve_unique(*required, current_destination.carrier)
+            else {
+                parents_ok = false;
+                break;
             };
-            pending.push((source_parent, destination_parent, false));
+            scratch
+                .pending
+                .push((source_parent, destination_parent, false));
+        }
+        if !parents_ok {
+            matches = false;
+            break;
         }
     }
-    true
+    scratch.clear_marks();
+    matches
 }

@@ -177,187 +177,181 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     context: ExpressionContext,
 ) -> Result<Option<(UnaryPrefix<'tokens, 'source>, Input<'tokens, 'source>)>, crate::ParseError> {
-    if context.allows_type_expression()
-        && crate::expressions::primary::starts_lifetime_reference_type(input)
-    {
+    let Some(token) = input.first_token() else {
         return Ok(None);
-    }
-    let starts_non_clause_call_target = |rest: Input<'_, '_>| -> bool {
-        let Some(token) = rest.first_token() else {
-            return false;
-        };
-        match token.kind {
-            tokens::TokenKind::Punctuation(PunctuationKind::LeftParen) => {
-                starts_parenthesized_call(rest)
-            }
-            tokens::TokenKind::NumericLiteral(_)
-            | tokens::TokenKind::StringLiteral
-            | tokens::TokenKind::Punctuation(
-                PunctuationKind::Tilde
-                | PunctuationKind::Exclamation
-                | PunctuationKind::Dollar
-                | PunctuationKind::At
-                | PunctuationKind::Pipe,
-            ) => true,
-            tokens::TokenKind::Identifier => !matches!(
-                rest.spelling(token),
-                "requires"
-                    | "ensures"
-                    | "reaches"
-                    | "invokes"
-                    | "crashes"
-                    | "terminates"
-                    | "satisfies"
-                    | "suspends"
-                    | "blocks"
-            ),
-            tokens::TokenKind::Keyword(keyword) => keyword != tokens::KeywordKind::SelfValue,
-            _ => false,
-        }
     };
-    fn strip_opt_q<'a, 'b>(rest: Input<'a, 'b>) -> Input<'a, 'b> {
-        if rest.at_punctuation(PunctuationKind::Question) {
-            rest.take_punctuation(PunctuationKind::Question, "?")
-                .unwrap_or(rest)
-        } else {
-            rest
-        }
-    }
-    let starts_ack_target = |rest: Input<'_, '_>| -> bool {
-        if rest.at_contextual("suspends") {
-            return rest
-                .take_contextual("suspends")
-                .is_ok_and(|after_s| starts_non_clause_call_target(strip_opt_q(after_s)));
-        }
-        if rest.at_contextual("blocks") {
-            return rest
-                .take_contextual("blocks")
-                .is_ok_and(|after_b| starts_non_clause_call_target(strip_opt_q(after_b)));
-        }
-        starts_non_clause_call_target(rest)
-    };
-    if (input.at_contextual("suspend") || input.at_contextual("block"))
-        && input
-            .take_contextual(if input.at_contextual("suspend") {
-                "suspend"
-            } else {
-                "block"
-            })
-            .is_ok_and(|rest| {
-                if rest.at_contextual("block") || rest.at_contextual("suspend") {
-                    rest.take_contextual(if rest.at_contextual("block") {
-                        "block"
-                    } else {
-                        "suspend"
-                    })
-                    .is_ok_and(&starts_non_clause_call_target)
-                } else {
-                    starts_non_clause_call_target(rest)
+    match token.kind {
+        tokens::TokenKind::Punctuation(punctuation) => match punctuation {
+            PunctuationKind::At => {
+                if context.allows_type_expression()
+                    && crate::expressions::primary::starts_lifetime_reference_type(input)
+                {
+                    return Ok(None);
                 }
+                let borrow_span = input.source_span(token);
+                let input = input.take_punctuation(PunctuationKind::At, "@")?;
+                let (access, input) = input.take_reference_access()?;
+                Ok(Some((UnaryPrefix::Borrow(access, borrow_span), input)))
+            }
+            PunctuationKind::Exclamation => Ok(Some((
+                UnaryPrefix::Operator(UnaryOperator::LogicalNot, input.source_span(token)),
+                input.take_punctuation(PunctuationKind::Exclamation, "!")?,
+            ))),
+            PunctuationKind::Tilde => Ok(Some((
+                UnaryPrefix::Operator(UnaryOperator::BitwiseNot, input.source_span(token)),
+                input.take_punctuation(PunctuationKind::Tilde, "~")?,
+            ))),
+            PunctuationKind::Dollar => Ok(Some((
+                UnaryPrefix::Operator(UnaryOperator::Dereference, input.source_span(token)),
+                input.take_punctuation(PunctuationKind::Dollar, "$")?,
+            ))),
+            PunctuationKind::Minus => Ok(Some((
+                UnaryPrefix::Negate(input.source_span(token)),
+                input.take_punctuation(PunctuationKind::Minus, "-")?,
+            ))),
+            _ => Ok(None),
+        },
+        tokens::TokenKind::Identifier | tokens::TokenKind::Keyword(_) => {
+            match input.spelling(token) {
+                keyword @ ("suspend" | "block") => {
+                    if input.take_contextual(keyword).is_ok_and(|rest| {
+                        match rest.current_word_spelling() {
+                            Some(second @ ("block" | "suspend")) => rest
+                                .take_contextual(second)
+                                .is_ok_and(starts_non_clause_call_target),
+                            _ => starts_non_clause_call_target(rest),
+                        }
+                    }) {
+                        return Err(input.error_here_with_kind(
+                            diagnostics::ParseRefusalKind::RetiredSyntax,
+                            "singular `suspend`/`block` call acknowledgements are retired: write `suspends`/`suspends?` or `blocks`/`blocks?`",
+                        ));
+                    }
+                    Ok(None)
+                }
+                "suspends" => {
+                    let after_keyword = input.take_contextual("suspends")?;
+                    if !starts_ack_target(strip_optional_question(after_keyword)) {
+                        return Ok(None);
+                    }
+                    let (suspend, input) =
+                        crate::contracts::effects::operational_modality(after_keyword)?;
+                    if input.at_contextual("suspends") {
+                        return Err(input.error_here(
+                            "duplicate `suspends` call acknowledgement; write it exactly once",
+                        ));
+                    }
+                    let (block, input) = if input.at_contextual("blocks") {
+                        let after_block = input.take_contextual("blocks")?;
+                        crate::contracts::effects::operational_modality(after_block)?
+                    } else {
+                        (language_core::OperationalModality::Never, input)
+                    };
+                    Ok(Some((
+                        UnaryPrefix::Acknowledge {
+                            input,
+                            suspend,
+                            block,
+                        },
+                        input,
+                    )))
+                }
+                "blocks" => {
+                    let after_keyword = input.take_contextual("blocks")?;
+                    if !starts_ack_target(strip_optional_question(after_keyword)) {
+                        return Ok(None);
+                    }
+                    let (block, input) =
+                        crate::contracts::effects::operational_modality(after_keyword)?;
+                    if input.at_contextual("suspends") {
+                        return Err(input.error_here(
+                            "call modifiers must be written `suspends[?] blocks[?]`, not `blocks[?] suspends[?]`",
+                        ));
+                    }
+                    if input.at_contextual("blocks") {
+                        return Err(input.error_here(
+                            "duplicate `blocks` call acknowledgement; write it exactly once",
+                        ));
+                    }
+                    Ok(Some((
+                        UnaryPrefix::Acknowledge {
+                            input,
+                            suspend: language_core::OperationalModality::Never,
+                            block,
+                        },
+                        input,
+                    )))
+                }
+                "move" => {
+                    let after_move = input.take_contextual("move")?;
+                    if after_move.at_name_like()
+                        || after_move.at_punctuation(PunctuationKind::Dollar)
+                    {
+                        return Ok(Some((UnaryPrefix::Move, after_move)));
+                    }
+                    Ok(None)
+                }
+                _ => Ok(None),
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+fn starts_non_clause_call_target(rest: Input<'_, '_>) -> bool {
+    let Some(token) = rest.first_token() else {
+        return false;
+    };
+    match token.kind {
+        tokens::TokenKind::Punctuation(PunctuationKind::LeftParen) => {
+            starts_parenthesized_call(rest)
+        }
+        tokens::TokenKind::NumericLiteral(_)
+        | tokens::TokenKind::StringLiteral
+        | tokens::TokenKind::Punctuation(
+            PunctuationKind::Tilde
+            | PunctuationKind::Exclamation
+            | PunctuationKind::Dollar
+            | PunctuationKind::At
+            | PunctuationKind::Pipe,
+        ) => true,
+        tokens::TokenKind::Identifier => !matches!(
+            rest.spelling(token),
+            "requires"
+                | "ensures"
+                | "reaches"
+                | "invokes"
+                | "crashes"
+                | "terminates"
+                | "satisfies"
+                | "suspends"
+                | "blocks"
+        ),
+        tokens::TokenKind::Keyword(keyword) => keyword != tokens::KeywordKind::SelfValue,
+        _ => false,
+    }
+}
+
+fn strip_optional_question<'tokens, 'source>(
+    rest: Input<'tokens, 'source>,
+) -> Input<'tokens, 'source> {
+    if rest.at_punctuation(PunctuationKind::Question) {
+        rest.take_punctuation(PunctuationKind::Question, "?")
+            .unwrap_or(rest)
+    } else {
+        rest
+    }
+}
+
+fn starts_ack_target(rest: Input<'_, '_>) -> bool {
+    match rest.current_word_spelling() {
+        Some(keyword @ ("suspends" | "blocks")) => {
+            rest.take_contextual(keyword).is_ok_and(|after_modifier| {
+                starts_non_clause_call_target(strip_optional_question(after_modifier))
             })
-    {
-        return Err(input.error_here_with_kind(
-            diagnostics::ParseRefusalKind::RetiredSyntax,
-            "singular `suspend`/`block` call acknowledgements are retired: write `suspends`/`suspends?` or `blocks`/`blocks?`",
-        ));
-    }
-    if input.at_contextual("suspends")
-        && input.take_contextual("suspends").is_ok_and(|rest| {
-            let after_q = strip_opt_q(rest);
-            starts_ack_target(after_q)
-        })
-    {
-        let after_kw = input.take_contextual("suspends")?;
-        let (suspend, input) = crate::contracts::effects::operational_modality(after_kw)?;
-        if input.at_contextual("suspends") {
-            return Err(input
-                .error_here("duplicate `suspends` call acknowledgement; write it exactly once"));
         }
-        let (block, input) = if input.at_contextual("blocks") {
-            let after_block = input.take_contextual("blocks")?;
-            crate::contracts::effects::operational_modality(after_block)?
-        } else {
-            (language_core::OperationalModality::Never, input)
-        };
-        return Ok(Some((
-            UnaryPrefix::Acknowledge {
-                input,
-                suspend,
-                block,
-            },
-            input,
-        )));
+        _ => starts_non_clause_call_target(rest),
     }
-    if input.at_contextual("blocks")
-        && input.take_contextual("blocks").is_ok_and(|rest| {
-            let after_q = strip_opt_q(rest);
-            if after_q.at_contextual("suspends") {
-                return after_q
-                    .take_contextual("suspends")
-                    .is_ok_and(|after_s| starts_non_clause_call_target(strip_opt_q(after_s)));
-            }
-            if after_q.at_contextual("blocks") {
-                return after_q
-                    .take_contextual("blocks")
-                    .is_ok_and(|after_b| starts_non_clause_call_target(strip_opt_q(after_b)));
-            }
-            starts_non_clause_call_target(after_q)
-        })
-    {
-        let after_kw = input.take_contextual("blocks")?;
-        let (block, input) = crate::contracts::effects::operational_modality(after_kw)?;
-        if input.at_contextual("suspends") {
-            return Err(input.error_here(
-                "call modifiers must be written `suspends[?] blocks[?]`, not `blocks[?] suspends[?]`",
-            ));
-        }
-        if input.at_contextual("blocks") {
-            return Err(
-                input.error_here("duplicate `blocks` call acknowledgement; write it exactly once")
-            );
-        }
-        return Ok(Some((
-            UnaryPrefix::Acknowledge {
-                input,
-                suspend: language_core::OperationalModality::Never,
-                block,
-            },
-            input,
-        )));
-    }
-    if input.at_punctuation(PunctuationKind::At) {
-        let borrow_span = input.current_source_span();
-        let input = input.take_punctuation(PunctuationKind::At, "@")?;
-        let (access, input) = input.take_reference_access()?;
-        return Ok(Some((UnaryPrefix::Borrow(access, borrow_span), input)));
-    }
-    for (punctuation, operator, label) in [
-        (PunctuationKind::Exclamation, UnaryOperator::LogicalNot, "!"),
-        (PunctuationKind::Tilde, UnaryOperator::BitwiseNot, "~"),
-        (PunctuationKind::Dollar, UnaryOperator::Dereference, "$"),
-    ] {
-        if input.at_punctuation(punctuation) {
-            return Ok(Some((
-                UnaryPrefix::Operator(operator, input.current_source_span()),
-                input.take_punctuation(punctuation, label)?,
-            )));
-        }
-    }
-    if input.at_punctuation(PunctuationKind::Minus) {
-        return Ok(Some((
-            UnaryPrefix::Negate(input.current_source_span()),
-            input.take_punctuation(PunctuationKind::Minus, "-")?,
-        )));
-    }
-    if input.at_contextual_then_name("move")
-        || (input.at_contextual("move")
-            && input
-                .take_contextual("move")?
-                .at_punctuation(PunctuationKind::Dollar))
-    {
-        return Ok(Some((UnaryPrefix::Move, input.take_contextual("move")?)));
-    }
-    Ok(None)
 }
 
 pub(crate) fn apply_unary_prefix(

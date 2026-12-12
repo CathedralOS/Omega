@@ -9,13 +9,15 @@ impl ExpressionTableLowerer<'_, '_> {
     ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
         let outer_captures = self.match_captures.len();
         let lowered = (|| {
-            let mut captures = Vec::new();
-            for &authored in self.source.match_captures(dispatch) {
+            let source_captures = self.source.match_captures(dispatch);
+            let mut captures = Vec::with_capacity(source_captures.len());
+            for &authored in source_captures {
                 let subject = self.source.match_subject(authored).subject;
                 let value = self.lower_value(subject)?;
                 let capture = self.target().insert_match_subject(value);
                 captures.push((authored, subject, capture));
             }
+            self.match_captures.reserve(captures.len());
             self.match_captures.extend(
                 captures
                     .iter()
@@ -24,39 +26,32 @@ impl ExpressionTableLowerer<'_, '_> {
             let subjects = self
                 .target()
                 .insert_match_captures(captures.iter().map(|&(_, _, capture)| capture));
-            let mut arms = Vec::new();
-            for arm in self.source.match_arms(dispatch.arms) {
+            let source_arms = self.source.match_arms(dispatch.arms);
+            let mut arms = Vec::with_capacity(source_arms.len());
+            for arm in source_arms {
                 let components = self.source.match_patterns(arm.patterns);
                 if !components.is_empty() && components.len() != captures.len() {
                     return Err(Diagnostic::error("resolved match row lost a subject")
                         .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect));
                 }
-                let mut patterns = Vec::with_capacity(components.len());
-                for (&component, &(_, subject, capture)) in components.iter().zip(&captures) {
-                    let pattern = match component {
-                        resolved::expression::MatchPattern::Value(value) => {
-                            typed::expression::MatchPattern::Value(self.lower_value(value)?)
-                        }
-                        resolved::expression::MatchPattern::Wildcard => {
-                            typed::expression::MatchPattern::Wildcard
-                        }
-                        resolved::expression::MatchPattern::Destructure(pattern)
-                            if pattern.subject_binding.is_valid() =>
+                let patterns = match (components, captures.as_slice()) {
+                    ([], _) => arena::HandleSpan::empty(),
+                    ([component], &[(_, subject, capture)]) => {
+                        let pattern = self.lower_match_pattern(*component, subject, capture)?;
+                        self.target().insert_match_patterns([pattern])
+                    }
+                    _ => {
+                        let mut lowered_patterns = Vec::with_capacity(components.len());
+                        for (&component, &(_, subject, capture)) in components.iter().zip(&captures)
                         {
-                            // Uses of a whole-value binding already name this capture.
-                            // Binding the subject performs no run-time test.
-                            typed::expression::MatchPattern::Wildcard
+                            lowered_patterns
+                                .push(self.lower_match_pattern(component, subject, capture)?);
                         }
-                        resolved::expression::MatchPattern::Destructure(pattern) => {
-                            typed::expression::MatchPattern::Destructure(
-                                self.lower_destructure_pattern(pattern, subject, capture, None)?,
-                            )
-                        }
-                    };
-                    patterns.push(pattern);
-                }
+                        self.target().insert_match_patterns(lowered_patterns)
+                    }
+                };
                 arms.push(typed::expression::TableMatchArm {
-                    patterns: self.target().insert_match_patterns(patterns),
+                    patterns,
                     guard: self.lower_value(arm.guard)?,
                     value: self.lower(arm.value)?,
                     source_span: arm.source_span,
@@ -71,6 +66,34 @@ impl ExpressionTableLowerer<'_, '_> {
         })();
         self.match_captures.truncate(outer_captures);
         lowered
+    }
+
+    fn lower_match_pattern(
+        &mut self,
+        component: resolved::expression::MatchPattern,
+        subject: resolved::expression::ExpressionHandle,
+        capture: Handle<typed::expression::CompletedValueCapture>,
+    ) -> Result<typed::expression::MatchPattern, Diagnostic> {
+        match component {
+            resolved::expression::MatchPattern::Value(value) => Ok(
+                typed::expression::MatchPattern::Value(self.lower_value(value)?),
+            ),
+            resolved::expression::MatchPattern::Wildcard => {
+                Ok(typed::expression::MatchPattern::Wildcard)
+            }
+            resolved::expression::MatchPattern::Destructure(pattern)
+                if pattern.subject_binding.is_valid() =>
+            {
+                // Uses of a whole-value binding already name this capture.
+                // Binding the subject performs no run-time test.
+                Ok(typed::expression::MatchPattern::Wildcard)
+            }
+            resolved::expression::MatchPattern::Destructure(pattern) => {
+                Ok(typed::expression::MatchPattern::Destructure(
+                    self.lower_destructure_pattern(pattern, subject, capture, None)?,
+                ))
+            }
+        }
     }
 
     fn lower_destructure_pattern(
@@ -95,56 +118,61 @@ impl ExpressionTableLowerer<'_, '_> {
         let application_type =
             self.lower_application_type(pattern.application_type, pattern.head)?;
         let head = self.lower_value(pattern.head)?;
-        let mut fields = Vec::new();
         let written = self.source.match_fields(pattern.fields);
-        // A positional pattern's rows name no field. The
-        // subject's record gives each place its field here.
-        // The arm keeps its own `has_rest`, so a field only
-        // `..` covers gets no row.
-        let record = self.types_at(program, subject).record(subject)?;
-        let placed =
-            crate::patterns::data_patterns::field_rows(self.source, subject, written, record)?;
-        let written = if placed.is_some() { &[][..] } else { written };
-        for row in placed
-            .into_iter()
-            .flat_map(|placed| placed.fields)
-            .filter(|row| row.written)
-        {
-            use typed::expression::MatchFieldAction;
-            let action = match &row.action {
-                resolved::expression::MatchFieldAction::Bind(binding) => {
-                    MatchFieldAction::Bind(lower_name(binding))
-                }
-                resolved::expression::MatchFieldAction::Equal(value) => {
-                    MatchFieldAction::Equal(self.lower_value(*value)?)
-                }
-                resolved::expression::MatchFieldAction::Waive => MatchFieldAction::Waive,
-            };
-            fields.push(typed::expression::TableMatchField {
-                component: language_core::PatternComponent::Fields,
-                member: lower_name(&row.field.name),
-                field_symbol: row.field.symbol,
-                action,
-            });
-        }
-        for field in written {
-            use typed::expression::MatchFieldAction;
-            let action = match &field.action {
-                resolved::expression::MatchFieldAction::Bind(binding) => {
-                    MatchFieldAction::Bind(lower_name(binding))
-                }
-                resolved::expression::MatchFieldAction::Equal(value) => {
-                    MatchFieldAction::Equal(self.lower_value(*value)?)
-                }
-                resolved::expression::MatchFieldAction::Waive => MatchFieldAction::Waive,
-            };
-            fields.push(typed::expression::TableMatchField {
-                component: field.component,
-                member: lower_name(&field.member),
-                field_symbol: field.field_symbol,
-                action,
-            });
-        }
+        let fields = if written.is_empty() {
+            Vec::new()
+        } else {
+            let mut fields = Vec::with_capacity(written.len());
+            // A positional pattern's rows name no field. The
+            // subject's record gives each place its field here.
+            // The arm keeps its own `has_rest`, so a field only
+            // `..` covers gets no row.
+            let record = self.types_at(program, subject).record(subject)?;
+            let placed =
+                crate::patterns::data_patterns::field_rows(self.source, subject, written, record)?;
+            let written = if placed.is_some() { &[][..] } else { written };
+            for row in placed
+                .into_iter()
+                .flat_map(|placed| placed.fields)
+                .filter(|row| row.written)
+            {
+                use typed::expression::MatchFieldAction;
+                let action = match &row.action {
+                    resolved::expression::MatchFieldAction::Bind(binding) => {
+                        MatchFieldAction::Bind(lower_name(binding))
+                    }
+                    resolved::expression::MatchFieldAction::Equal(value) => {
+                        MatchFieldAction::Equal(self.lower_value(*value)?)
+                    }
+                    resolved::expression::MatchFieldAction::Waive => MatchFieldAction::Waive,
+                };
+                fields.push(typed::expression::TableMatchField {
+                    component: language_core::PatternComponent::Fields,
+                    member: lower_name(&row.field.name),
+                    field_symbol: row.field.symbol,
+                    action,
+                });
+            }
+            for field in written {
+                use typed::expression::MatchFieldAction;
+                let action = match &field.action {
+                    resolved::expression::MatchFieldAction::Bind(binding) => {
+                        MatchFieldAction::Bind(lower_name(binding))
+                    }
+                    resolved::expression::MatchFieldAction::Equal(value) => {
+                        MatchFieldAction::Equal(self.lower_value(*value)?)
+                    }
+                    resolved::expression::MatchFieldAction::Waive => MatchFieldAction::Waive,
+                };
+                fields.push(typed::expression::TableMatchField {
+                    component: field.component,
+                    member: lower_name(&field.member),
+                    field_symbol: field.field_symbol,
+                    action,
+                });
+            }
+            fields
+        };
         let guard = self.lower_value(pattern.guard)?;
         let predicate = self.lower_value(pattern.condition)?;
         use typed::expression::{
@@ -174,10 +202,9 @@ impl ExpressionTableLowerer<'_, '_> {
             // Any other subject, such as a call, has the type it evaluates to.
             let declared =
                 super::super::member_binding::declared_type(program, self.source, subject, 0);
-            let mut types = self.types_at(program, subject);
             let inferred = match declared {
                 Some(_) => None,
-                None => types.infer(subject)?,
+                None => self.types_at(program, subject).infer(subject)?,
             };
             let selected = match declared {
                 Some(mut reference) => {
@@ -269,17 +296,26 @@ impl ExpressionTableLowerer<'_, '_> {
         } else {
             predicate
         };
-        let fields = self.target().insert_match_fields(fields);
-        let proof_selectors = self
-            .source
-            .match_proof_selectors(pattern.proof_selectors)
-            .iter()
-            .map(|selector| typed::statement::OutcomeProofSelector {
-                output_field: lower_name(&selector.output_field),
-                binding: lower_name(&selector.binding),
-            })
-            .collect::<Vec<_>>();
-        let proof_selectors = self.target().insert_match_proof_selectors(proof_selectors);
+        let fields = if fields.is_empty() {
+            arena::HandleSpan::empty()
+        } else {
+            self.target().insert_match_fields(fields)
+        };
+        let proof_selectors = if pattern.proof_selectors.is_empty() {
+            arena::HandleSpan::empty()
+        } else {
+            let lowered_selectors = self
+                .source
+                .match_proof_selectors(pattern.proof_selectors)
+                .iter()
+                .map(|selector| typed::statement::OutcomeProofSelector {
+                    output_field: lower_name(&selector.output_field),
+                    binding: lower_name(&selector.binding),
+                })
+                .collect::<Vec<_>>();
+            self.target()
+                .insert_match_proof_selectors(lowered_selectors)
+        };
         Ok(typed::expression::TableDestructurePattern {
             application_type,
             head,

@@ -144,19 +144,7 @@ fn intern_actual(
 /// partially supplied invocation is never repaired; the receiving checker
 /// validates the same rows without calling this producer routine.
 pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
-    let catalog = Catalog::new(&elaboration.module).map_err(|detail| {
-        crate::refusal(
-            RefusalReason::ForeignIdentity,
-            elaboration
-                .module
-                .machines
-                .first()
-                .map(|machine| machine.id)
-                .unwrap_or_else(|| semantic_vocabulary::MachineId::new(1).expect("one is nonzero")),
-            Construct::Machine,
-            detail,
-        )
-    })?;
+    let mut catalog: Option<Catalog<'_>> = None;
     let mut pending = Vec::new();
     for (machine_index, machine) in elaboration.module.machines.iter().enumerate() {
         for (block_index, block) in machine.blocks.iter().enumerate() {
@@ -165,8 +153,30 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
                     let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action else {
                         continue;
                     };
+                    let catalog_ref = match &catalog {
+                        Some(existing) => existing,
+                        None => {
+                            let built = Catalog::new(&elaboration.module).map_err(|detail| {
+                                crate::refusal(
+                                    RefusalReason::ForeignIdentity,
+                                    elaboration
+                                        .module
+                                        .machines
+                                        .first()
+                                        .map(|first| first.id)
+                                        .unwrap_or_else(|| {
+                                            semantic_vocabulary::MachineId::new(1)
+                                                .expect("one is nonzero")
+                                        }),
+                                    Construct::Machine,
+                                    detail,
+                                )
+                            })?;
+                            catalog.insert(built)
+                        }
+                    };
                     let ordinal = crate::position(ordinal, machine.id)?;
-                    let target = catalog.target(cleanup).map_err(|detail| {
+                    let target = catalog_ref.target(cleanup).map_err(|detail| {
                         crate::refusal(
                             RefusalReason::ForeignIdentity,
                             machine.id,
@@ -202,15 +212,31 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
         return Ok(());
     }
     let mut site_counts = elaboration.tables.machines.map(|_, tables| {
+        let mut cleanup_sites: Vec<InvocationSite> = tables
+            .invocations
+            .values()
+            .filter_map(|call| {
+                matches!(call.site, InvocationSite::Cleanup { .. }).then_some(call.site)
+            })
+            .collect();
+        if cleanup_sites.len() > 1 && !cleanup_sites.is_sorted() {
+            cleanup_sites.sort_unstable();
+        }
         let mut counts: Vec<(InvocationSite, usize)> = Vec::new();
-        for call in tables.invocations.values() {
-            match counts.binary_search_by_key(&call.site, |(site, _)| *site) {
-                Ok(pos) => counts[pos].1 += 1,
-                Err(pos) => counts.insert(pos, (call.site, 1)),
+        for site in cleanup_sites {
+            if let Some((last_site, last_count)) = counts.last_mut()
+                && *last_site == site
+            {
+                *last_count += 1;
+            } else {
+                counts.push((site, 1));
             }
         }
         counts
     });
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &elaboration.module.types.structural_types,
+    );
     for (machine_index, id, block, edge, action_ordinal, cleanup, clauses) in pending {
         let site = InvocationSite::Cleanup {
             edge,
@@ -265,9 +291,6 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
                     "cleanup caller lost its exact source position",
                 )
             })?;
-        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-            &elaboration.module.types.structural_types,
-        );
         let actual = intern_actual(&type_index, caller, tables, &cleanup.subject)?;
         let counts = site_counts.get_mut(id).expect("the machine was indexed");
         match counts.binary_search_by_key(&site, |(key, _)| *key) {

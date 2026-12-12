@@ -65,6 +65,10 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         let table = &self.typed_trees.type_reference_table;
         let definition = ty
             .and_then(|ty| table.type_head_symbol(table.peeled_type_reference(ty)))
+            .filter(|head| {
+                head.is_valid()
+                    && self.source_trees.symbols.get(*head).kind == symbols::SymbolKind::Data
+            })
             .and_then(|head| self.source_trees.data_definition_by_symbol(head));
         Ok(match definition {
             Some(definition) => data_patterns::defined_record(self.source_trees, definition),
@@ -77,47 +81,44 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         initial_value: ExpressionHandle,
     ) -> Result<Option<typed::types::TypeReferenceHandle>, Diagnostic> {
         let expressions = self.expressions;
-
-        if let ExpressionNode::SavedSubject(saved) = expressions.expression(initial_value)
-            && !saved.pattern_head.is_valid()
-            && saved.component == language_core::PatternComponent::Fields
-        {
-            return self.infer(expressions.match_subject(saved.capture).subject);
-        }
-
-        if let ExpressionNode::Borrow(borrow) = expressions.expression(initial_value) {
-            let (target, access) = (borrow.target, borrow.access);
-            let Some(referee) = self.infer(target)? else {
-                return Ok(None);
-            };
-            return Ok(Some(self.typed_trees.type_reference_table.insert(
-                typed::types::TypeReferenceNode::Reference {
-                    referee,
-                    access,
-                    lifetime: None,
-                },
-            )));
-        }
-
-        if let ExpressionNode::Member(member) = expressions.expression(initial_value)
-            && member.position.is_none()
-        {
-            let (selection, _) =
-                crate::expressions::expression::table::member_binding::selected_member(
-                    Some(self.source_trees),
-                    expressions,
-                    member,
-                )?;
-            if selection
-                == typed::expression::MemberSelection::CollectionMeasure(
-                    typed::expression::CollectionMeasure::Length,
-                )
-            {
-                return self.builtin_primitive_type(symbols::BuiltinTypeAtom::U64, "u64");
-            }
-        }
-
         match expressions.expression(initial_value) {
+            ExpressionNode::SavedSubject(saved)
+                if !saved.pattern_head.is_valid()
+                    && saved.component == language_core::PatternComponent::Fields =>
+            {
+                self.infer(expressions.match_subject(saved.capture).subject)
+            }
+            ExpressionNode::Borrow(borrow) => {
+                let (target, access) = (borrow.target, borrow.access);
+                let Some(referee) = self.infer(target)? else {
+                    return Ok(None);
+                };
+                Ok(Some(self.typed_trees.type_reference_table.insert(
+                    typed::types::TypeReferenceNode::Reference {
+                        referee,
+                        access,
+                        lifetime: None,
+                    },
+                )))
+            }
+            ExpressionNode::Member(member) => {
+                if member.position.is_none() {
+                    let (selection, _) =
+                        crate::expressions::expression::table::member_binding::selected_member(
+                            Some(self.source_trees),
+                            expressions,
+                            member,
+                        )?;
+                    if selection
+                        == typed::expression::MemberSelection::CollectionMeasure(
+                            typed::expression::CollectionMeasure::Length,
+                        )
+                    {
+                        return self.builtin_primitive_type(symbols::BuiltinTypeAtom::U64, "u64");
+                    }
+                }
+                self.declared_projection_type(initial_value)
+            }
             ExpressionNode::StructLiteral(literal) => {
                 let reference = if literal.application_type.is_valid() {
                     let declared = self
@@ -136,7 +137,7 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                 } else {
                     return Ok(None);
                 };
-                return Ok(Some(reference));
+                Ok(Some(reference))
             }
             ExpressionNode::Call(call)
                 if language_core::data_layout_queries::is_data_layout_query_spelling(
@@ -145,7 +146,7 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                     call.receiver.is_valid(),
                 ) =>
             {
-                return self.builtin_primitive_type(symbols::BuiltinTypeAtom::U64, "u64");
+                self.builtin_primitive_type(symbols::BuiltinTypeAtom::U64, "u64")
             }
             ExpressionNode::Call(call) => {
                 let target_symbol = if call.target_symbol.is_valid() {
@@ -249,45 +250,40 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                     )?;
                 }
                 self.instantiate_declared_call_result(call, declaration, declared_return)?;
-                return Ok(Some(declared_return));
+                Ok(Some(declared_return))
             }
-            _ => {}
-        }
-
-        if matches!(
-            expressions.expression(initial_value),
-            ExpressionNode::Name(_) | ExpressionNode::Member(_) | ExpressionNode::Indexed(_)
-        ) {
-            return self.declared_projection_type(initial_value);
-        }
-
-        // A captured Boolean result has the same type as an authored
-        // local. Membership and negation need no operand-type guess;
-        // lowering still checks the selected case/domain and operands.
-        let boolean_result = match expressions.expression(initial_value) {
-            ExpressionNode::Boolean(_) | ExpressionNode::Membership(_) => true,
-            ExpressionNode::Unary(unary) => {
-                unary.operator == resolved::expression::UnaryOperator::LogicalNot
+            ExpressionNode::Name(path) => self.binding_type(path),
+            ExpressionNode::Indexed(_) => self.declared_projection_type(initial_value),
+            // A captured Boolean result has the same type as an authored
+            // local. Membership and negation need no operand-type guess;
+            // lowering still checks the selected case/domain and operands.
+            ExpressionNode::Boolean(_) | ExpressionNode::Membership(_) => {
+                self.builtin_primitive_type(symbols::BuiltinTypeAtom::Bool, "bool")
             }
-            ExpressionNode::Binary(binary) => binary.operator.result_is_boolean(),
-            _ => false,
-        };
-        if boolean_result {
-            return self.builtin_primitive_type(symbols::BuiltinTypeAtom::Bool, "bool");
+            ExpressionNode::Unary(unary)
+                if unary.operator == resolved::expression::UnaryOperator::LogicalNot =>
+            {
+                self.builtin_primitive_type(symbols::BuiltinTypeAtom::Bool, "bool")
+            }
+            ExpressionNode::Binary(binary) if binary.operator.result_is_boolean() => {
+                self.builtin_primitive_type(symbols::BuiltinTypeAtom::Bool, "bool")
+            }
+            _ => Ok(None),
         }
-
-        Ok(None)
     }
 
     fn declared_projection_type(
         &mut self,
         place: ExpressionHandle,
     ) -> Result<Option<typed::types::TypeReferenceHandle>, Diagnostic> {
+        const INLINE_STEP_CAPACITY: usize = 4;
         let expressions = self.expressions;
         if let ExpressionNode::Name(path) = expressions.expression(place) {
             return self.binding_type(path);
         }
-        let mut steps = Vec::new();
+        let mut inline_steps: [Option<&ExpressionNode>; INLINE_STEP_CAPACITY] = [None; 4];
+        let mut inline_count = 0usize;
+        let mut overflow_steps = Vec::new();
         let mut root = place;
         loop {
             let node = expressions.expression(root);
@@ -299,11 +295,21 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                     ) {
                         return Ok(None);
                     }
-                    steps.push(node);
+                    if inline_count < INLINE_STEP_CAPACITY {
+                        inline_steps[inline_count] = Some(node);
+                        inline_count += 1;
+                    } else {
+                        overflow_steps.push(node);
+                    }
                     root = indexed.collection;
                 }
                 ExpressionNode::Member(member) => {
-                    steps.push(node);
+                    if inline_count < INLINE_STEP_CAPACITY {
+                        inline_steps[inline_count] = Some(node);
+                        inline_count += 1;
+                    } else {
+                        overflow_steps.push(node);
+                    }
                     root = member.receiver;
                 }
                 ExpressionNode::Borrow(borrow) => root = borrow.target,
@@ -317,7 +323,7 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         let Some(root_type) = root_type else {
             return Ok(None);
         };
-        if steps.is_empty() {
+        if inline_count == 0 {
             return Ok(Some(root_type));
         }
         typed_trees::data_applications::prepare(self.typed_trees, root_type).map_err(|reason| {
@@ -325,7 +331,13 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                 .with_refusal_kind(diagnostics::TypingRefusalKind::DataApplicationInvalid)
         })?;
         let mut current = root_type;
-        for step in steps.into_iter().rev() {
+        let step_iter = overflow_steps.into_iter().rev().chain(
+            inline_steps[..inline_count]
+                .iter()
+                .rev()
+                .filter_map(|step| *step),
+        );
+        for step in step_iter {
             let projected = match step {
                 ExpressionNode::Indexed(_) => {
                     crate::types::typing_queries::collection_element_type(self.typed_trees, current)
@@ -420,15 +432,30 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         &self,
         call: &resolved::expression::TableCallExpression,
     ) -> Option<(symbols::SymbolHandle, &'program TypeReference)> {
+        if !call.receiver.is_valid() {
+            return None;
+        }
         let ExpressionNode::Name(receiver) = self.expressions.expression(call.receiver) else {
             return None;
         };
+        if !receiver.symbol.is_valid()
+            || self.source_trees.symbols.get(receiver.symbol).kind
+                != symbols::SymbolKind::ConformanceParameter
+        {
+            return None;
+        }
         let state_symbol = self.locals.map_or(self.source_owner, |locals| locals.owner);
-        let owner = state_symbol
-            .is_valid()
-            .then(|| self.source_trees.symbols.get(state_symbol))
-            .filter(|declaration| declaration.kind == symbols::SymbolKind::State)
-            .and_then(|declaration| self.source_trees.machines.by_symbol(declaration.parent))
+        if !state_symbol.is_valid() {
+            return None;
+        }
+        let state_declaration = self.source_trees.symbols.get(state_symbol);
+        if state_declaration.kind != symbols::SymbolKind::State {
+            return None;
+        }
+        let owner = self
+            .source_trees
+            .machines
+            .by_symbol(state_declaration.parent)
             .filter(|machine| {
                 self.source_trees
                     .machine_state_handles(machine.states)
@@ -445,6 +472,9 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                         })
                 })
             })?;
+        if owner.conformance_bounds.is_empty() {
+            return None;
+        }
         let mut bounds = owner
             .conformance_bounds
             .iter()
@@ -458,16 +488,13 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
             .roots
             .trait_definition(bound.trait_symbol)?;
         let mut matched = None;
-        let mut pending = vec![trait_definition];
-        let mut visited = Vec::new();
-        while let Some(definition) = pending.pop() {
-            if visited.contains(&definition.symbol) {
-                continue;
-            }
-            visited.push(definition.symbol);
+        let root_requires = self
+            .source_trees
+            .trait_requirements(trait_definition.requires);
+        if root_requires.is_empty() {
             for requirement in self
                 .source_trees
-                .trait_machine_signatures(definition.machines)
+                .trait_machine_signatures(trait_definition.machines)
                 .iter()
                 .filter(|requirement| requirement.name.as_str() == call.target.as_str())
             {
@@ -475,14 +502,33 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                     return None;
                 }
             }
-            pending.extend(
-                self.source_trees
-                    .trait_requirements(definition.requires)
+        } else {
+            let mut pending = vec![trait_definition];
+            let mut visited = Vec::new();
+            while let Some(definition) = pending.pop() {
+                if visited.contains(&definition.symbol) {
+                    continue;
+                }
+                visited.push(definition.symbol);
+                for requirement in self
+                    .source_trees
+                    .trait_machine_signatures(definition.machines)
                     .iter()
-                    .filter_map(|required| {
-                        self.source_trees.roots.trait_definition(required.symbol)
-                    }),
-            );
+                    .filter(|requirement| requirement.name.as_str() == call.target.as_str())
+                {
+                    if matched.replace(requirement).is_some() {
+                        return None;
+                    }
+                }
+                pending.extend(
+                    self.source_trees
+                        .trait_requirements(definition.requires)
+                        .iter()
+                        .filter_map(|required| {
+                            self.source_trees.roots.trait_definition(required.symbol)
+                        }),
+                );
+            }
         }
         let requirement = matched?;
         requirement
@@ -536,6 +582,9 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
             let formal_parameters = declared_call_parameters(self.source_trees, target);
             let arguments = self.expressions.expression_handles(call.arguments);
             for (formal, &argument) in formal_parameters.iter().zip(arguments) {
+                if substitutions.len() >= type_parameters.len() {
+                    break;
+                }
                 let Some(concrete) = self.infer(argument)? else {
                     continue;
                 };

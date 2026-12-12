@@ -293,6 +293,24 @@ machine collect_carried_step(
     }
 }
 
+machine zero_carried_offsets_step(
+    offset_index: u64,
+    limit: u64,
+    carried_offsets: @mutable [u64]
+)
+    requires offset_index <= limit && limit <= carried_offsets.length
+    terminates by limit - offset_index
+{
+    match offset_index < limit {
+        false -> {
+        },
+        true -> {
+            carried_offsets[offset_index] = 0u64;
+            zero_carried_offsets_step(offset_index + 1u64, limit, carried_offsets)
+        }
+    }
+}
+
 // Flat CSR port of `witnesses::carried_for_witness`:
 // For each machine `m`, `carried_forms[carried_offsets[m]..carried_offsets[m+1]]`
 // holds every `Examined` generic form ID sharing `m`'s template identity.
@@ -305,5 +323,11 @@ public machine collect_carried_forms(
     requires machine_specs.length < carried_offsets.length
     ensures result <= carried_forms.length
 {
-    collect_carried_step(machine_specs, forms, 0u64, carried_offsets, carried_forms, 0u64)
+    match forms.length == 0u64 {
+        true -> {
+            zero_carried_offsets_step(0u64, machine_specs.length + 1u64, carried_offsets);
+            0u64
+        },
+        false -> collect_carried_step(machine_specs, forms, 0u64, carried_offsets, carried_forms, 0u64)
+    }
 }

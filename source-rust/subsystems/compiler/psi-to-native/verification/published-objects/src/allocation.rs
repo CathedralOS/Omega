@@ -109,19 +109,41 @@ pub(crate) mod replay {
         let environment = &source.environment;
         let preservation = selected_abi_preservation(environment)
             .map_err(|_| AllocatedCalleeSavedRequirementError::UnsupportedTargetConvention)?;
-        let ordinary_homes = keyed_homes(&source.homes.functions)?;
-        if ordinary_homes.len() != selected.functions.len() {
+        let home_functions = &source.homes.functions;
+        if home_functions.len() != selected.functions.len() {
             return Err(AllocatedCalleeSavedRequirementError::FunctionRosterMismatch);
         }
         let mut traversal = ReplayTraversal::new(
             environment.physical(),
             &preservation.convention.callee_saved,
         );
-        for function in &selected.functions {
-            let index = ordinary_homes
-                .binary_search_by_key(&function.machine, |(machine, _)| *machine)
-                .map_err(|_| AllocatedCalleeSavedRequirementError::FunctionRosterMismatch)?;
-            let homes = ordinary_homes[index].1;
+        let homes_strictly_increasing = home_functions
+            .windows(2)
+            .all(|pair| pair[0].machine < pair[1].machine);
+        let homes_aligned = homes_strictly_increasing
+            && selected
+                .functions
+                .iter()
+                .zip(home_functions)
+                .all(|(function, homes)| function.machine == homes.machine);
+        let ordinary_homes = (!homes_strictly_increasing)
+            .then(|| keyed_homes(home_functions))
+            .transpose()?;
+        for (index, function) in selected.functions.iter().enumerate() {
+            let homes = if homes_aligned {
+                &home_functions[index]
+            } else if homes_strictly_increasing {
+                let found = home_functions
+                    .binary_search_by_key(&function.machine, |homes| homes.machine)
+                    .map_err(|_| AllocatedCalleeSavedRequirementError::FunctionRosterMismatch)?;
+                &home_functions[found]
+            } else {
+                let ordinary_homes = ordinary_homes.as_deref().unwrap_or(&[]);
+                let found = ordinary_homes
+                    .binary_search_by_key(&function.machine, |(machine, _)| *machine)
+                    .map_err(|_| AllocatedCalleeSavedRequirementError::FunctionRosterMismatch)?;
+                ordinary_homes[found].1
+            };
             if selected
                 .contracts
                 .function_abi(function.machine)

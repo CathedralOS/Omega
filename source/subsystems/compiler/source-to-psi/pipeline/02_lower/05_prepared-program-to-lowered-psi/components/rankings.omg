@@ -111,8 +111,31 @@ public machine compute_forwarded_inputs(
     match raw_count <= 1u64 {
         true -> raw_count,
         false -> {
-            sort_raw(out, raw_count, 1u64);
+            match is_non_decreasing(@out[0u64..raw_count], 1u64) {
+                true -> {
+                },
+                false -> {
+                    sort_raw(out, raw_count, 1u64);
+                }
+            };
             collapse_duplicates(out, raw_count, 1u64, 1u64)
+        }
+    }
+
+    machine is_non_decreasing(
+        rows: @[ForwardedInput],
+        index: u64
+    ) -> bool
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            false -> true,
+            true ->
+                match index > 0u64 && rows[index - 1u64].source_slot > rows[index].source_slot {
+                    true -> false,
+                    false -> is_non_decreasing(rows, index + 1u64)
+                }
         }
     }
 

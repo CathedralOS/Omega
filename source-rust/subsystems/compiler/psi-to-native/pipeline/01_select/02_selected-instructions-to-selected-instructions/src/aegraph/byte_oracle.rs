@@ -92,6 +92,21 @@ fn minimum_costs(graph: &Graph) -> Result<Vec<u32>, &'static str> {
 /// choice replaces that class's minimum and adds only newly demanded children.
 /// An exhausted search never returns its incumbent as a certified answer.
 pub(super) fn solve(graph: &Graph, budget: usize) -> Result<Solution, &'static str> {
+    search(graph, budget, u64::MAX, |_, _| Ok(Some((0, ()))))?
+        .map(|(solution, ())| solution)
+        .ok_or("invalid_graph")
+}
+
+/// Find a complete plan below an exclusive ceiling. The base cost is a
+/// lower bound because placement charges only additional copies. Price each
+/// complete cover before pruning its competitors, including equal-cost ones.
+/// Returning None from price means no placement fits the remaining bytes.
+pub(super) fn search<Witness>(
+    graph: &Graph,
+    budget: usize,
+    mut ceiling: u64,
+    mut price: impl FnMut(&[Option<usize>], u64) -> Result<Option<(u64, Witness)>, &'static str>,
+) -> Result<Option<(Solution, Witness)>, &'static str> {
     let minimum = minimum_costs(graph)?;
     let mut demanded = vec![false; graph.classes.len()];
     let mut order = Vec::new();
@@ -103,8 +118,13 @@ pub(super) fn solve(graph: &Graph, budget: usize) -> Result<Solution, &'static s
         }
     }
     let mut plan = vec![None; graph.classes.len()];
+    if bound >= ceiling {
+        return Ok(None);
+    }
     if order.is_empty() {
-        return Ok(Solution { bytes: 0, plan });
+        return Ok(price(&plan, ceiling)?
+            .filter(|(bytes, _)| *bytes < ceiling)
+            .map(|(bytes, witness)| (Solution { bytes, plan }, witness)));
     }
 
     // Each frame owns one position in the demand list. Removing a suffix
@@ -120,7 +140,7 @@ pub(super) fn solve(graph: &Graph, budget: usize) -> Result<Solution, &'static s
         lower_bound: bound,
     }];
     let mut remaining = budget.min(MAX_STEPS);
-    let mut best: Option<Solution> = None;
+    let mut best = None;
     while !stack.is_empty() {
         let depth = stack.len() - 1;
         let frame = &mut stack[depth];
@@ -148,20 +168,28 @@ pub(super) fn solve(graph: &Graph, budget: usize) -> Result<Solution, &'static s
                 next_bound += u64::from(minimum[child]);
             }
         }
-        if best
-            .as_ref()
-            .is_some_and(|winner| next_bound >= winner.bytes)
-        {
+        if next_bound >= ceiling {
             continue;
         }
         plan[class] = Some(index);
         if order.len() == stack.len() {
             remaining = remaining.checked_sub(plan.len() / 64).ok_or("budget")?;
-            best = Some(Solution {
-                bytes: next_bound,
-                plan: plan.clone(),
-            });
-            if next_bound == bound {
+            let room = ceiling - next_bound;
+            let Some((premium, witness)) = price(&plan, room)? else {
+                continue;
+            };
+            if premium >= room {
+                continue;
+            }
+            ceiling = next_bound + premium;
+            best = Some((
+                Solution {
+                    bytes: ceiling,
+                    plan: plan.clone(),
+                },
+                witness,
+            ));
+            if ceiling == bound {
                 break;
             }
         } else {
@@ -172,7 +200,7 @@ pub(super) fn solve(graph: &Graph, budget: usize) -> Result<Solution, &'static s
             });
         }
     }
-    best.ok_or("invalid_graph")
+    Ok(best)
 }
 
 /// Replay the supplied witness independently. Follow only its chosen edges,

@@ -88,9 +88,7 @@ pub fn run_project_cases(
         let insert_at = if name.is_empty() || name.contains(['\t', '\r', '\n']) {
             None
         } else {
-            seen_names
-                .binary_search_by(|&existing| inputs[existing].name.as_str().cmp(name.as_str()))
-                .err()
+            search_seen_case_name(&seen_names, &inputs, name.as_str()).err()
         };
         let Some(insert_at) = insert_at else {
             return Err(RunError::StandardInput(std::io::Error::new(
@@ -192,4 +190,31 @@ fn psi_cases(
         });
     }
     Ok((cases, table))
+}
+
+fn search_seen_case_name(
+    seen_names: &[usize],
+    inputs: &[InputCase],
+    name: &str,
+) -> Result<usize, usize> {
+    let Some((&first, rest)) = seen_names.split_first() else {
+        return Err(0);
+    };
+    match inputs[first].name.as_str().cmp(name) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let Some((&last, middle)) = rest.split_last() else {
+        return Err(1);
+    };
+    match inputs[last].name.as_str().cmp(name) {
+        std::cmp::Ordering::Less => return Err(seen_names.len()),
+        std::cmp::Ordering::Equal => return Ok(seen_names.len() - 1),
+        std::cmp::Ordering::Greater => {}
+    }
+    match middle.binary_search_by(|&existing| inputs[existing].name.as_str().cmp(name)) {
+        Ok(offset) => Ok(1 + offset),
+        Err(offset) => Err(1 + offset),
+    }
 }

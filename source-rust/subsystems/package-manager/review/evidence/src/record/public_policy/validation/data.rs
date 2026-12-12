@@ -49,7 +49,7 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
             return Err("public data repeats a live member name or identity");
         }
         if identity
-            .is_some_and(|identity| value.retired_identities.binary_search(&identity).is_ok())
+            .is_some_and(|identity| lookup_sorted(&value.retired_identities, &identity).is_some())
         {
             return Err("public data reuses a retired member identity");
         }
@@ -84,7 +84,7 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
                         return Err("public variant repeats a payload field name or identity");
                     }
                     if field.identity.is_some_and(|identity| {
-                        retired_payload_identities.binary_search(&identity).is_ok()
+                        lookup_sorted(retired_payload_identities, &identity).is_some()
                     }) {
                         return Err("public variant reuses a retired payload identity");
                     }
@@ -95,11 +95,37 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
     Ok(())
 }
 
+fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
+    let first = slice.first()?;
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search(target)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
 fn earliest_duplicate_coordinate<'a>(
     entries: impl ExactSizeIterator<Item = (&'a str, Option<u64>)> + Clone,
 ) -> Option<usize> {
     let mut names_strictly_ascending = true;
     let mut identities_strictly_ascending = true;
+    let mut present_identities = 0usize;
     let mut previous_name: Option<&'a str> = None;
     let mut previous_identity: Option<u64> = None;
     for (name, identity) in entries.clone() {
@@ -110,6 +136,7 @@ fn earliest_duplicate_coordinate<'a>(
         }
         previous_name = Some(name);
         if let Some(current_identity) = identity {
+            present_identities += 1;
             if let Some(prior_identity) = previous_identity
                 && prior_identity >= current_identity
             {
@@ -128,12 +155,20 @@ fn earliest_duplicate_coordinate<'a>(
     } else {
         Vec::with_capacity(len)
     };
-    let mut identities: Vec<(u64, usize)> = Vec::new();
+    let mut identities: Vec<(u64, usize)> =
+        if identities_strictly_ascending || present_identities <= 1 {
+            Vec::new()
+        } else {
+            Vec::with_capacity(present_identities)
+        };
     for (entry_index, (name, identity)) in entries.enumerate() {
         if !names_strictly_ascending {
             names.push((name, entry_index));
         }
-        if !identities_strictly_ascending && let Some(id) = identity {
+        if !identities_strictly_ascending
+            && present_identities > 1
+            && let Some(id) = identity
+        {
             identities.push((id, entry_index));
         }
     }

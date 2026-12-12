@@ -801,6 +801,29 @@ machine find_existing_set_loop(
     }
 }
 
+machine is_sorted_u64_loop(
+    buf: @[u64],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= buf.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> true,
+        false ->
+            match pos == 0u64 {
+                true -> is_sorted_u64_loop(buf, count, 1u64),
+                false ->
+                    match buf[pos - 1u64] <= buf[pos] {
+                        false -> false,
+                        true -> is_sorted_u64_loop(buf, count, pos + 1u64)
+                    }
+            }
+    }
+}
+
 // Interns a sorted scalar qualification domain set (returning ZERO when empty,
 // reusing an existing set ID when present, or minting `set_count + 1`).
 public machine intern_scalar_set(
@@ -825,9 +848,13 @@ public machine intern_scalar_set(
                         is_new: false
                     },
                 false -> {
-                    let _sorted: u64 = match cand_len > 1u64 {
-                        true -> sort_u64_loop(candidate_ids, cand_len, 1u64),
-                        false -> cand_len
+                    let already_sorted: bool = match cand_len > 1u64 {
+                        true -> is_sorted_u64_loop(@candidate_ids[..], cand_len, 1u64),
+                        false -> true
+                    };
+                    let _sorted: u64 = match already_sorted {
+                        true -> cand_len,
+                        false -> sort_u64_loop(candidate_ids, cand_len, 1u64)
                     };
                     let existing: FoundIdx = find_existing_set_loop(candidate_ids, cand_len, sets, set_count, set_members, 0u64);
                     match existing.found {
@@ -837,6 +864,178 @@ public machine intern_scalar_set(
                                 false -> InternSetOutcome { status: QUAL_ERR_CAPACITY, set_id: 0u64, is_new: false },
                                 true -> InternSetOutcome { status: QUAL_OK, set_id: set_count + 1u64, is_new: true }
                             }
+                    }
+                }
+            }
+    }
+}
+
+public data ScalarDomainBinding [copy] {
+    symbol_id: u64;
+    domain_id: u64;
+}
+
+public data ScalarSetsDifferOutcome [copy] {
+    status: u64;
+    differs: bool;
+}
+
+machine find_bound_scalar_domain_loop(
+    bindings: @[ScalarDomainBinding],
+    symbol_id: u64,
+    pos: u64
+) -> FoundIdx
+    requires pos <= bindings.length
+    terminates by bindings.length - pos
+{
+    match pos == bindings.length {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false ->
+            match bindings[pos].symbol_id == symbol_id {
+                true -> FoundIdx { found: true, index: bindings[pos].domain_id },
+                false -> find_bound_scalar_domain_loop(bindings, symbol_id, pos + 1u64)
+            }
+    }
+}
+
+machine resolve_scalar_domains_loop(
+    carrier: u64,
+    symbols: @[u64],
+    count: u64,
+    bindings: @[ScalarDomainBinding],
+    domains: @[ScalarDomainRow],
+    pos: u64,
+    out_ids: @mutable [u64]
+) -> u64
+    requires count <= symbols.length
+    requires count <= out_ids.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> QUAL_OK,
+        false -> {
+            let bound: FoundIdx = find_bound_scalar_domain_loop(bindings, symbols[pos], 0u64);
+            match bound.found {
+                false -> QUAL_ERR_MISSING_DOMAIN,
+                true -> {
+                    let row_idx: FoundIdx = find_scalar_domain_idx(domains, bound.index);
+                    match row_idx.found {
+                        false -> QUAL_ERR_MISSING_DOMAIN,
+                        true ->
+                            match domains[row_idx.index].carrier == carrier {
+                                false -> QUAL_ERR_MISSING_DOMAIN,
+                                true -> {
+                                    out_ids[pos] = bound.index;
+                                    resolve_scalar_domains_loop(carrier, symbols, count, bindings, domains, pos + 1u64, out_ids)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_scalar_domains_into(
+    carrier: u64,
+    is_integer_carrier: bool,
+    has_policy: bool,
+    symbols: @[u64],
+    count: u64,
+    bindings: @[ScalarDomainBinding],
+    domains: @[ScalarDomainRow],
+    out_ids: @mutable [u64]
+) -> u64
+    requires count <= symbols.length
+    requires count <= out_ids.length
+{
+    match count == 0u64 && !has_policy {
+        true -> QUAL_OK,
+        false -> {
+            let status: u64 = resolve_scalar_domains_loop(carrier, symbols, count, bindings, domains, 0u64, out_ids);
+            match status == QUAL_OK {
+                false -> status,
+                true ->
+                    match has_policy && !is_integer_carrier {
+                        true -> QUAL_ERR_POLICY_NONINTEGER,
+                        false -> {
+                            let already_sorted: bool = match count > 1u64 {
+                                true -> is_sorted_u64_loop(@out_ids[..], count, 1u64),
+                                false -> true
+                            };
+                            let _sorted: u64 = match already_sorted {
+                                true -> count,
+                                false -> sort_u64_loop(out_ids, count, 1u64)
+                            };
+                            QUAL_OK
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Compares two scalar qualifications using caller-supplied stack buffers,
+// validating once when identical and short-circuiting without heap allocation.
+public machine scalar_sets_differ(
+    carrier: u64,
+    is_integer_carrier: bool,
+    orig_policy: u64,
+    orig_symbols: @[u64],
+    orig_count: u64,
+    upd_policy: u64,
+    upd_symbols: @[u64],
+    upd_count: u64,
+    bindings: @[ScalarDomainBinding],
+    domains: @[ScalarDomainRow],
+    before_buf: @mutable [u64],
+    after_buf: @mutable [u64]
+) -> ScalarSetsDifferOutcome
+    requires orig_count <= orig_symbols.length
+    requires orig_count <= before_buf.length
+    requires upd_count <= upd_symbols.length
+    requires upd_count <= after_buf.length
+{
+    let same_raw: bool = orig_policy == upd_policy && orig_count == upd_count && slices_equal_loop(orig_symbols, upd_symbols, 0u64, orig_count, 0u64);
+    let orig_status: u64 = resolve_scalar_domains_into(
+        carrier,
+        is_integer_carrier,
+        orig_policy != 0u64,
+        orig_symbols,
+        orig_count,
+        bindings,
+        domains,
+        before_buf
+    );
+    match orig_status == QUAL_OK {
+        false -> ScalarSetsDifferOutcome { status: orig_status, differs: false },
+        true ->
+            match same_raw {
+                true -> ScalarSetsDifferOutcome { status: QUAL_OK, differs: false },
+                false -> {
+                    let upd_status: u64 = resolve_scalar_domains_into(
+                        carrier,
+                        is_integer_carrier,
+                        upd_policy != 0u64,
+                        upd_symbols,
+                        upd_count,
+                        bindings,
+                        domains,
+                        after_buf
+                    );
+                    match upd_status == QUAL_OK {
+                        false -> ScalarSetsDifferOutcome { status: upd_status, differs: false },
+                        true -> {
+                            let same_resolved: bool = orig_policy == upd_policy && orig_count == upd_count && slices_equal_loop(
+                                @before_buf[..],
+                                @after_buf[..],
+                                0u64,
+                                orig_count,
+                                0u64
+                            );
+                            ScalarSetsDifferOutcome { status: QUAL_OK, differs: !same_resolved }
+                        }
                     }
                 }
             }

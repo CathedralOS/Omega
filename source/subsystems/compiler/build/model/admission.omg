@@ -196,6 +196,54 @@ public machine has_authority_request(
     }
 }
 
+machine has_authority_request_fast(
+    requests: @[DeclarationAuthorityReq],
+    start: u64,
+    end: u64,
+    requester_pkg: u64,
+    owner_pkg: u64
+) -> bool
+    requires start <= end && end <= requests.length
+    reaches none
+{
+    match start == end {
+        true -> false,
+        false -> {
+            let first: DeclarationAuthorityReq = requests[start];
+            match first.requester_pkg == requester_pkg && first.owner_pkg == owner_pkg {
+                true -> true,
+                false ->
+                    match requester_pkg < first.requester_pkg || (requester_pkg == first.requester_pkg && owner_pkg < first.owner_pkg) {
+                        true -> false,
+                        false -> {
+                            let last_index: u64 = end - 1u64;
+                            match last_index == start {
+                                true -> false,
+                                false -> {
+                                    let last: DeclarationAuthorityReq = requests[last_index];
+                                    match last.requester_pkg == requester_pkg && last.owner_pkg == owner_pkg {
+                                        true -> true,
+                                        false ->
+                                            match last.requester_pkg < requester_pkg || (last.requester_pkg == requester_pkg && last.owner_pkg < owner_pkg) {
+                                                true -> false,
+                                                false -> {
+                                                    let next_start: u64 = start + 1u64;
+                                                    match last_index > next_start {
+                                                        true -> has_authority_request(requests, next_start, last_index - next_start, requester_pkg, owner_pkg),
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 // Mirrors `require_invocation_selection` + `declaration_scope::require_declaration_selection`:
 // enforces custody provenance, same-package and toolchain access, explicit
 // package-to-package authority edges, and private source-selection consent.
@@ -231,7 +279,7 @@ public machine check_declaration_selection(
                         false ->
                             match requester.kind == CUSTODY_PACKAGE && owner.kind == CUSTODY_PACKAGE {
                                 true ->
-                                    match requester.package_id == owner.package_id || has_authority_request(
+                                    match requester.package_id == owner.package_id || has_authority_request_fast(
                                             allowed_edges,
                                             0u64,
                                             allowed_edges.length,
@@ -424,6 +472,47 @@ public machine validate_invocation_selections(
         }
     }
 
+    machine find_supplier_fast(
+        rows: @[SupplierDispatchRow],
+        caller: u64,
+        ord: u64
+    ) -> u64 {
+        match rows.length == 0u64 {
+            true -> rows.length,
+            false -> {
+                let first: SupplierDispatchRow = rows[0u64];
+                match first.caller_decl == caller && first.call_ordinal == ord {
+                    true -> 0u64,
+                    false ->
+                        match caller < first.caller_decl || (caller == first.caller_decl && ord < first.call_ordinal) {
+                            true -> rows.length,
+                            false -> {
+                                let last_index: u64 = rows.length - 1u64;
+                                match last_index == 0u64 {
+                                    true -> rows.length,
+                                    false -> {
+                                        let last: SupplierDispatchRow = rows[last_index];
+                                        match last.caller_decl == caller && last.call_ordinal == ord {
+                                            true -> last_index,
+                                            false ->
+                                                match last.caller_decl < caller || (last.caller_decl == caller && last.call_ordinal < ord) {
+                                                    true -> rows.length,
+                                                    false ->
+                                                        match last_index > 1u64 {
+                                                            true -> find_supplier(rows, caller, ord, 1u64, last_index - 1u64),
+                                                            false -> rows.length
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
     machine check_edges(
         ds: @[DeclarationSummary],
         reqs: @[DeclarationAuthorityReq],
@@ -452,7 +541,7 @@ public machine validate_invocation_selections(
                                 let src: DeclarationSummary = ds[src_idx];
                                 let tgt: DeclarationSummary = ds[tgt_idx];
                                 let sup_idx: u64 = match e.has_ordinal {
-                                    true -> find_supplier(srows, e.caller_decl, e.call_ordinal, 0u64, srows.length),
+                                    true -> find_supplier_fast(srows, e.caller_decl, e.call_ordinal),
                                     false -> srows.length
                                 };
                                 match sup_idx < srows.length {
@@ -467,18 +556,17 @@ public machine validate_invocation_selections(
                                                         match src.req_start <= src.req_end && src.req_end <= reqs.length {
                                                             false -> ADMIT_ERR_SUPPLIER_REQUEST_MISSING,
                                                             true -> {
-                                                                let span: u64 = src.req_end - src.req_start;
-                                                                let has1: bool = has_authority_request(
+                                                                let has1: bool = has_authority_request_fast(
                                                                     reqs,
                                                                     src.req_start,
-                                                                    span,
+                                                                    src.req_end,
                                                                     src.custody.package_id,
                                                                     sup.supplier_pkg
                                                                 );
-                                                                let has2: bool = has_authority_request(
+                                                                let has2: bool = has_authority_request_fast(
                                                                     reqs,
                                                                     src.req_start,
-                                                                    span,
+                                                                    src.req_end,
                                                                     sup.supplier_pkg,
                                                                     tgt.custody.package_id
                                                                 );

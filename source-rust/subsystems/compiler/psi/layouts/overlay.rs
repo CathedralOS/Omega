@@ -121,23 +121,30 @@ impl OverlayFields {
                     .into_iter()
                     .map(|bit| {
                         if let (Some(first), Some(last)) = (first_coord, last_coord) {
+                            if bit < first || bit > last {
+                                return Err("overlay bit missing from its group");
+                            }
                             if bit == first {
                                 return Ok(0);
                             }
+                            let last_index = coordinates.len() - 1;
                             if bit == last {
-                                return Ok(coordinates.len() - 1);
+                                return Ok(last_index);
                             }
-                            if bit > first
-                                && bit < last
-                                && let Ok(offset) = usize::try_from(bit - first)
+                            if last_index <= 1 {
+                                return Err("overlay bit missing from its group");
+                            }
+                            if let Ok(offset) = usize::try_from(bit - first)
                                 && coordinates.get(offset) == Some(&bit)
                             {
                                 return Ok(offset);
                             }
+                            return coordinates[1..last_index]
+                                .binary_search(&bit)
+                                .map(|offset| 1 + offset)
+                                .map_err(|_| "overlay bit missing from its group");
                         }
-                        coordinates
-                            .binary_search(&bit)
-                            .map_err(|_| "overlay bit missing from its group")
+                        Err("overlay bit missing from its group")
                     })
                     .collect::<Result<_, _>>()?;
                 self.members.push(((record.id, field), index));
@@ -222,15 +229,21 @@ impl OverlayFields {
         if key == first.0 {
             return Some(&self.groups[first.1]);
         }
-        let last = &self.members[self.members.len() - 1];
+        let last_index = self.members.len() - 1;
+        let last = &self.members[last_index];
         if key > last.0 {
             return None;
         }
         if key == last.0 {
             return Some(&self.groups[last.1]);
         }
-        let i = self.members.binary_search_by_key(&key, |m| m.0).ok()?;
-        Some(&self.groups[self.members[i].1])
+        if last_index <= 1 {
+            return None;
+        }
+        let offset = self.members[1..last_index]
+            .binary_search_by_key(&key, |m| m.0)
+            .ok()?;
+        Some(&self.groups[self.members[1 + offset].1])
     }
 
     pub const fn is_empty(&self) -> bool {
@@ -249,12 +262,16 @@ fn find_placement_field(
     if target == first.field {
         return Some(first);
     }
-    let last = &fields[fields.len() - 1];
+    let last_index = fields.len() - 1;
+    let last = &fields[last_index];
     if target > last.field {
         return None;
     }
     if target == last.field {
         return Some(last);
+    }
+    if last_index <= 1 {
+        return None;
     }
     if let Some(offset) = target
         .get()
@@ -265,8 +282,8 @@ fn find_placement_field(
     {
         return Some(row);
     }
-    fields
+    fields[1..last_index]
         .binary_search_by_key(&target, |placement| placement.field)
         .ok()
-        .map(|i| &fields[i])
+        .map(|offset| &fields[1 + offset])
 }

@@ -482,11 +482,53 @@ impl Write for Output {
     }
 }
 
-fn find_change_index(changes: &PackagePolicyChangeSet, key: &PackageKey) -> Option<usize> {
-    changes
-        .packages()
-        .binary_search_by_key(&key, |change| change.key())
+fn lookup_sorted_by<T>(
+    entries: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = entries.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&entries[last_index]) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    entries[1..last_index]
+        .binary_search_by(compare)
         .ok()
+        .map(|offset| offset + 1)
+}
+
+fn partition_point_sorted<T>(entries: &[T], mut predicate: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = entries.first() else {
+        return 0;
+    };
+    if !predicate(first) {
+        return 0;
+    }
+    let last_index = entries.len() - 1;
+    if predicate(&entries[last_index]) {
+        return entries.len();
+    }
+    if last_index <= 1 {
+        return 1;
+    }
+    1 + entries[1..last_index].partition_point(predicate)
+}
+
+fn find_change_index(changes: &PackagePolicyChangeSet, key: &PackageKey) -> Option<usize> {
+    lookup_sorted_by(changes.packages(), |change| change.key().cmp(key))
 }
 
 fn identity_for_package_key(
@@ -494,10 +536,7 @@ fn identity_for_package_key(
     source_identities: &[PackageKeyIdentity],
     key: &PackageKey,
 ) -> PackageKeyIdentity {
-    source
-        .packages()
-        .binary_search_by_key(&key, |package| package.key())
-        .ok()
+    lookup_sorted_by(source.packages(), |package| package.key().cmp(key))
         .and_then(|package_index| source_identities.get(package_index).copied())
         .unwrap_or_else(|| key.identity())
 }
@@ -549,17 +588,29 @@ impl AcceptedOccurrenceLookup {
                 }
             }
             Self::DirectSorted => {
-                let mut lo = 0;
-                let mut hi = count;
-                while lo < hi {
-                    let mid = lo + (hi - lo) / 2;
-                    if key_at(mid) < package_identity {
-                        lo = mid + 1;
-                    } else {
-                        hi = mid;
-                    }
+                if count == 0 {
+                    return;
                 }
-                for index in lo..count {
+                let start = if key_at(0) >= package_identity {
+                    0
+                } else {
+                    let last_index = count - 1;
+                    if key_at(last_index) < package_identity {
+                        return;
+                    }
+                    let mut lo = 1;
+                    let mut hi = last_index;
+                    while lo < hi {
+                        let mid = lo + (hi - lo) / 2;
+                        if key_at(mid) < package_identity {
+                            lo = mid + 1;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    lo
+                };
+                for index in start..count {
                     if key_at(index) != package_identity {
                         break;
                     }
@@ -567,7 +618,8 @@ impl AcceptedOccurrenceLookup {
                 }
             }
             Self::Sorted(order) => {
-                let start = order.partition_point(|&index| key_at(index) < package_identity);
+                let start =
+                    partition_point_sorted(order, |&index| key_at(index) < package_identity);
                 for &index in &order[start..] {
                     if key_at(index) != package_identity {
                         break;
@@ -616,7 +668,7 @@ impl ReviewLookup {
             Self::Linear => reviews.review_occurrence(key, purpose),
             Self::DirectSorted => {
                 let entries = reviews.reviews();
-                let start = entries.partition_point(|review| review.key() < key);
+                let start = partition_point_sorted(entries, |review| review.key() < key);
                 for review in &entries[start..] {
                     if review.key() != key {
                         break;
@@ -629,8 +681,9 @@ impl ReviewLookup {
             }
             Self::Sorted(review_order) => {
                 let entries = reviews.reviews();
-                let start =
-                    review_order.partition_point(|&review_index| entries[review_index].key() < key);
+                let start = partition_point_sorted(review_order, |&review_index| {
+                    entries[review_index].key() < key
+                });
                 for &review_index in &review_order[start..] {
                     let review = &entries[review_index];
                     if review.key() != key {
@@ -660,7 +713,7 @@ impl ReviewLookup {
             }
             Self::DirectSorted => {
                 let entries = reviews.reviews();
-                let start = entries.partition_point(|review| review.key() < key);
+                let start = partition_point_sorted(entries, |review| review.key() < key);
                 for review in &entries[start..] {
                     if review.key() != key {
                         break;
@@ -671,8 +724,9 @@ impl ReviewLookup {
             }
             Self::Sorted(review_order) => {
                 let entries = reviews.reviews();
-                let start =
-                    review_order.partition_point(|&review_index| entries[review_index].key() < key);
+                let start = partition_point_sorted(review_order, |&review_index| {
+                    entries[review_index].key() < key
+                });
                 for &review_index in &review_order[start..] {
                     let review = &entries[review_index];
                     if review.key() != key {
@@ -769,10 +823,8 @@ impl<'a> PackageDisplayIndex<'a> {
         &self,
         identity: PackageKeyIdentity,
     ) -> Option<&PackageDisplayEntry<'a>> {
-        let entry_index = self
-            .by_identity
-            .binary_search_by_key(&identity, |entry| entry.identity)
-            .ok()?;
+        let entry_index =
+            lookup_sorted_by(&self.by_identity, |entry| entry.identity.cmp(&identity))?;
         Some(&self.by_identity[entry_index])
     }
 }

@@ -127,15 +127,17 @@ machine u64_at(
             match offset + 8u64 <= bytes.length {
                 false -> U64Result { ok: false, value: 0u64 },
                 true -> {
-                    let lo: U32Result = u32_at(bytes, offset);
-                    let hi: U32Result = u32_at(bytes, offset + 4u64);
-                    match lo.ok && hi.ok {
-                        false -> U64Result { ok: false, value: 0u64 },
-                        true -> {
-                            let lo64: u64 = lo.value as u64;
-                            let hi64: u64 = hi.value as u64;
-                            U64Result { ok: true, value: lo64 | (hi64 << 32u64) }
-                        }
+                    let b0: u64 = bytes[offset] as u64;
+                    let b1: u64 = bytes[offset + 1u64] as u64;
+                    let b2: u64 = bytes[offset + 2u64] as u64;
+                    let b3: u64 = bytes[offset + 3u64] as u64;
+                    let b4: u64 = bytes[offset + 4u64] as u64;
+                    let b5: u64 = bytes[offset + 5u64] as u64;
+                    let b6: u64 = bytes[offset + 6u64] as u64;
+                    let b7: u64 = bytes[offset + 7u64] as u64;
+                    U64Result {
+                        ok: true,
+                        value: b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64) | (b4 << 32u64) | (b5 << 40u64) | (b6 << 48u64) | (b7 << 56u64)
                     }
                 }
             }
@@ -182,25 +184,15 @@ machine bytes_equal_at_loop(
     expected: @[u8],
     index: u64
 ) -> bool
-    requires index <= expected.length
+    requires offset <= haystack.length && expected.length <= haystack.length - offset && index <= expected.length
     terminates by expected.length - index
 {
     match index >= expected.length {
         true -> true,
         false ->
-            match offset <= MAX_U64 - index {
+            match haystack[offset + index] == expected[index] {
                 false -> false,
-                true -> {
-                    let pos: u64 = offset + index;
-                    match pos < haystack.length {
-                        false -> false,
-                        true ->
-                            match haystack[pos] == expected[index] {
-                                false -> false,
-                                true -> bytes_equal_at_loop(haystack, offset, expected, index + 1u64)
-                            }
-                    }
-                }
+                true -> bytes_equal_at_loop(haystack, offset, expected, index + 1u64)
             }
     }
 }
@@ -210,13 +202,9 @@ machine bytes_equal_at(
     offset: u64,
     expected: @[u8]
 ) -> bool {
-    match offset <= MAX_U64 - expected.length {
+    match offset <= haystack.length && expected.length <= haystack.length - offset {
         false -> false,
-        true ->
-            match offset + expected.length <= haystack.length {
-                false -> false,
-                true -> bytes_equal_at_loop(haystack, offset, expected, 0u64)
-            }
+        true -> bytes_equal_at_loop(haystack, offset, expected, 0u64)
     }
 }
 
@@ -330,8 +318,8 @@ machine is_pe_text_name(
     bytes: @[u8],
     header: u64
 ) -> bool {
-    let expected: [u8; 8] = [46u8, 116u8, 101u8, 120u8, 116u8, 0u8, 0u8, 0u8];
-    bytes_equal_at(bytes, header, @expected[..])
+    let word: U64Result = u64_at(bytes, header);
+    word.ok && word.value == 0x000000747865742eu64
 }
 
 machine invalid_pe_section(
@@ -565,27 +553,37 @@ machine elf_check_program_header(
                 false -> U64Result { ok: false, value: 0u64 },
                 true -> {
                     let header: u64 = header_res.value;
+                    let kind: U32Result = u32_at(bytes, header);
                     let flags_off: U64Result = checked_add_u64(header, 4u64);
-                    let seg_off_pos: U64Result = checked_add_u64(header, 8u64);
-                    let seg_addr_pos: U64Result = checked_add_u64(header, 16u64);
-                    let seg_size_pos: U64Result = checked_add_u64(header, 32u64);
-                    match flags_off.ok && seg_off_pos.ok && seg_addr_pos.ok && seg_size_pos.ok {
+                    match kind.ok && kind.value == 1u32 && flags_off.ok {
                         false -> U64Result { ok: false, value: 0u64 },
                         true -> {
-                            let kind: U32Result = u32_at(bytes, header);
                             let flags: U32Result = u32_at(bytes, flags_off.value);
-                            let seg_off: U64Result = u64_at(bytes, seg_off_pos.value);
-                            let seg_addr: U64Result = u64_at(bytes, seg_addr_pos.value);
-                            let seg_size: U64Result = u64_at(bytes, seg_size_pos.value);
-                            match kind.ok && flags.ok && seg_off.ok && seg_addr.ok && seg_size.ok && kind.value == 1u32 && (flags.value & 1u32) != 0u32 {
+                            match flags.ok && (flags.value & 1u32) != 0u32 {
                                 false -> U64Result { ok: false, value: 0u64 },
                                 true -> {
-                                    let seg_end: U64Result = checked_add_u64(seg_addr.value, seg_size.value);
-                                    match seg_end.ok && entry >= seg_addr.value && entry < seg_end.value {
+                                    let seg_off_pos: U64Result = checked_add_u64(header, 8u64);
+                                    let seg_addr_pos: U64Result = checked_add_u64(header, 16u64);
+                                    let seg_size_pos: U64Result = checked_add_u64(header, 32u64);
+                                    match seg_off_pos.ok && seg_addr_pos.ok && seg_size_pos.ok {
                                         false -> U64Result { ok: false, value: 0u64 },
                                         true -> {
-                                            let rel: u64 = entry - seg_addr.value;
-                                            checked_add_u64(seg_off.value, rel)
+                                            let seg_off: U64Result = u64_at(bytes, seg_off_pos.value);
+                                            let seg_addr: U64Result = u64_at(bytes, seg_addr_pos.value);
+                                            let seg_size: U64Result = u64_at(bytes, seg_size_pos.value);
+                                            match seg_off.ok && seg_addr.ok && seg_size.ok {
+                                                false -> U64Result { ok: false, value: 0u64 },
+                                                true -> {
+                                                    let seg_end: U64Result = checked_add_u64(seg_addr.value, seg_size.value);
+                                                    match seg_end.ok && entry >= seg_addr.value && entry < seg_end.value {
+                                                        false -> U64Result { ok: false, value: 0u64 },
+                                                        true -> {
+                                                            let rel: u64 = entry - seg_addr.value;
+                                                            checked_add_u64(seg_off.value, rel)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -653,25 +651,20 @@ machine is_macho_text_name(
     bytes: @[u8],
     section: u64
 ) -> bool {
-    let expected: [u8; 16] = [
-        95u8,
-        95u8,
-        116u8,
-        101u8,
-        120u8,
-        116u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    bytes_equal_at(bytes, section, @expected[..])
+    let lo: U64Result = u64_at(bytes, section);
+    match lo.ok && lo.value == 0x0000747865745f5fu64 {
+        false -> false,
+        true -> {
+            let hi_off: U64Result = checked_add_u64(section, 8u64);
+            match hi_off.ok {
+                false -> false,
+                true -> {
+                    let hi: U64Result = u64_at(bytes, hi_off.value);
+                    hi.ok && hi.value == 0u64
+                }
+            }
+        }
+    }
 }
 
 machine failed_macho_text_scan(

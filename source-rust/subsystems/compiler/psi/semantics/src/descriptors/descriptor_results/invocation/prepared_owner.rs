@@ -310,8 +310,10 @@ pub(super) fn invocation(
                     .map(|slot| slot.location.path),
             )
             .collect();
-        if paths.len() > 1 {
-            paths.sort();
+        if paths.len() > 1 && !paths.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !paths.is_sorted() {
+                paths.sort_unstable();
+            }
             paths.dedup();
         }
         worker_result.reserve(paths.len());

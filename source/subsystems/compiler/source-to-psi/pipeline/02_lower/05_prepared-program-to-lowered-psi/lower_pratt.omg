@@ -1220,11 +1220,30 @@ public machine lower_qualified_atom(
         let is_mem_tf: bool = k5 == |lex|::TOK_COLON2 && (k6 == |lex|::TOK_IDENT || k6 == |lex|::TOK_WRITE) && i < 4083 && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_COLON2
             && |lcor|::tok_kind(ts, i + 8) == |lex|::TOK_LT;
         let is_q_sum: bool = !is_mem_tf && is_qual_sum_variant(src, prog, ts, i, cur_fid, a_s, a_l, n_s, n_l, base);
+        let float_type: u16 = match {
+            |lcor|::span_eq(src, n_s, n_l, "F32") -> |psi|::TY_F32,
+            |lcor|::span_eq(src, n_s, n_l, "F64") -> |psi|::TY_F64,
+            _ -> |psi|::TY_NONE
+        };
         transition {
             is_mem_tf -> lower_path_tf_call(src, prog, mono, prov, ts, i + 4, base, expected_ty, ir),
             k5 == |lex|::TOK_COLON2 && k6 == |lex|::TOK_LT ->
                 do_q_tf_call(src, prog, mono, prov, ts, i + 6, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
             is_q_sum && i < 4087 -> do_q_sum_case(src, prog, mono, prov, ts, i + 6, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
+            float_type != |psi|::TY_NONE && k5 == |lex|::TOK_COLON2 && k6 == |lex|::TOK_IDENT && i < 4086 && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_LPAREN && |arena|::is_omega_module_alias(src, prog, cur_fid, a_s, a_l, "language/core/float/float_operations.omg") ->
+                |lpth|::lower_named_float_call(
+                    src,
+                    prog,
+                    ts,
+                    float_type,
+                    |lcor|::tok_abs_start(ts, i + 6, base),
+                    |lcor|::tok_len(ts, i + 6),
+                    i + 8,
+                    pos,
+                    base,
+                    expected_ty,
+                    ir
+                ),
             k5 == |lex|::TOK_COLON2 && (k6 == |lex|::TOK_IDENT || k6 == |lex|::TOK_WRITE) && i < 4086 && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_LPAREN ->
                 |lpth|::lower_path_call(
                     src,
@@ -7493,8 +7512,10 @@ machine pratt_expect_atom(
             ts,
             i
         ) == |lex|::TOK_BLOCKS) && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LPAREN;
-        let is_var_ref: bool = is_plain_id && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LBRACE && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_DOT
-            && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LBRACKET && |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i)) > 0;
+        // A local before the opening brace of transition arms still has
+        // its declared type. Only an unresolved name can start a record here.
+        let is_var_ref: bool = is_plain_id && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_DOT && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LBRACKET
+            && |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i)) > 0;
         let a_exp: u16 = match is_var_ref {
             true -> |psi|::TY_NONE,
             _ ->
@@ -7512,21 +7533,11 @@ machine pratt_expect_atom(
                 }
         };
         let fast_int: bool = i < 4094 && |lcor|::tok_kind(ts, i) == |lex|::TOK_INT && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_AS;
-        let raw_int_exp: u16 = match fast_int && a_exp > |psi|::TY_QUAL_BASE {
-            true -> |psi|::strip_domains(prog, a_exp),
-            _ -> a_exp
-        };
-        let peek_pid: u64 = match fast_int && raw_int_exp == |psi|::TY_NONE && i < 4093 && |lcor|::infix_bp(|lcor|::tok_kind(ts, i + 1)) >= 3
-                && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT {
-            true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, i + 2, base), |lcor|::tok_len(ts, i + 2)),
-            _ -> 0
-        };
-        let int_exp: u16 = match peek_pid > 0 && peek_pid < 128 && |lcor|::is_int_type(|psi|::strip_domains(prog, ir.places[peek_pid].type_id)) {
-            true -> |psi|::strip_domains(prog, ir.places[peek_pid].type_id),
-            _ -> raw_int_exp
-        };
         let a: |lcor|::ExprResult = match fast_int {
-            true -> |llfp|::lower_leaf(src, ts, i, base, int_exp, ir),
+            true -> {
+                let carrier: u16 = |llfp|::integer_literal_carrier(src, prog, ts, i, base, a_exp, ir);
+                |llfp|::lower_leaf(src, ts, i, base, carrier, ir)
+            },
             _ -> lower_simple_atom(src, prog, mono, prov, ts, i, base, a_exp, ir)
         };
         transition a.val_id > 0 {

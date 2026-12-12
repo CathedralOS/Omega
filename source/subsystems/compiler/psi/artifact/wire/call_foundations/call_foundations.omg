@@ -261,31 +261,31 @@ machine binary_search_u64(
     items: @[u64],
     needle: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> bool
     requires lo <= hi
     requires hi <= items.length
-    terminates by fuel
+    terminates by hi - lo
 {
     match lo >= hi {
         true -> false,
-        false ->
-            match fuel == 0u64 {
-                true -> false,
-                false -> {
-                    let mid: u64 = lo + ((hi - lo) / 2u64);
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
                     let v: u64 = items[mid];
                     match v == needle {
                         true -> true,
                         false ->
                             match v < needle {
-                                true -> binary_search_u64(items, needle, mid + 1u64, hi, fuel - 1u64),
-                                false -> binary_search_u64(items, needle, lo, mid, fuel - 1u64)
+                                true -> binary_search_u64(items, needle, mid + 1u64, hi),
+                                false -> binary_search_u64(items, needle, lo, mid)
                             }
                     }
                 }
             }
+        }
     }
 }
 
@@ -466,7 +466,7 @@ machine all_result_claims_in_sorted_expected(
     match idx >= bindings.length {
         true -> true,
         false ->
-            match binary_search_u64(expected_keys, bindings[idx].target_key, 0u64, expected_keys.length, expected_keys.length) {
+            match binary_search_u64(expected_keys, bindings[idx].target_key, 0u64, expected_keys.length) {
                 false -> false,
                 true -> all_result_claims_in_sorted_expected(bindings, expected_keys, idx + 1u64)
             }

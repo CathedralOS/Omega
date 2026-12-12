@@ -180,7 +180,11 @@ fn push_public_result(
     path: &[StructuralPathSegment],
     candidate: ReferenceCallSource,
 ) {
-    if let Some(result) = results.iter_mut().find(|result| result.path == path) {
+    if let Some(last) = results.last_mut()
+        && last.path == path
+    {
+        last.sources.push(candidate);
+    } else if let Some(result) = results.iter_mut().find(|result| result.path == path) {
         result.sources.push(candidate);
     } else {
         results.push(ReferenceCallResult {

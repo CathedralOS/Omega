@@ -106,7 +106,7 @@ machine write_u64_decimal(
 }
 
 machine write_hex32(
-    digest: [u8; 32],
+    digest: @[u8; 32],
     out: @mutable [u8]
 ) -> bool {
     match out.length < 64u64 {
@@ -118,7 +118,7 @@ machine write_hex32(
     }
 
     machine hex_loop(
-        d: [u8; 32],
+        d: @[u8; 32],
         buf: @mutable [u8],
         i: u64
     )
@@ -131,8 +131,9 @@ machine write_hex32(
                 let b: u8 = d[i];
                 let hi: u64 = ((b >> 4u8) & 15u8) as u64;
                 let lo: u64 = (b & 15u8) as u64;
-                buf[i * 2u64] = HEX_DIGITS[hi];
-                buf[(i * 2u64) + 1u64] = HEX_DIGITS[lo];
+                let pos: u64 = i * 2u64;
+                buf[pos] = HEX_DIGITS[hi];
+                buf[pos + 1u64] = HEX_DIGITS[lo];
                 hex_loop(d, buf, i + 1u64)
             },
             _ -> done()
@@ -166,7 +167,7 @@ machine write_hex_u64_fixed16(
     {
         transition i < 16u64 {
             true -> {
-                let shift: u64 = (15u64 - i) * 4u64;
+                let shift: u64 = (15u64 - i) << 2u64;
                 let nib: u64 = (v >> shift) & 15u64;
                 buf[i] = HEX_DIGITS[nib];
                 hex_loop(v, buf, i + 1u64)
@@ -202,7 +203,7 @@ public machine write_private_callback_symbol_name(
                         true -> {
                             out[p2] = 95u8; // '_'
                             let p3: u64 = p2 + 1u64;
-                            _ = write_hex32(fingerprint, @mutable out[p3..p3 + 64u64]);
+                            _ = write_hex32(@fingerprint, @mutable out[p3..p3 + 64u64]);
                             let p4: u64 = p3 + 64u64;
                             out[p4] = 95u8; // '_'
                             out[p4 + 1u64] = 112u8; // 'p'
@@ -246,7 +247,7 @@ public machine write_component_import_symbol_name(
         true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
             _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..25u64]);
-            _ = write_hex32(digest, @mutable out[25u64..89u64]);
+            _ = write_hex32(@digest, @mutable out[25u64..89u64]);
             |tm|::WriteNameResult { ok: true, len: 89u64 }
         }
     }
@@ -277,11 +278,16 @@ public machine matches_canonical_private_machine_symbol_name(
     name: @[u8],
     machine_id: u64
 ) -> bool {
-    mutable expected: [u8; 48];
-    let w: |tm|::WriteNameResult = write_canonical_private_machine_symbol_name(machine_id, @mutable expected[..]);
-    match w.ok && w.len <= 48u64 {
-        true -> |tm|::bytes_eq(name, @expected[0u64..w.len]),
-        _ -> false
+    match name.length < 26u64 || name.length > 45u64 {
+        true -> false,
+        _ -> {
+            mutable expected: [u8; 48];
+            let w: |tm|::WriteNameResult = write_canonical_private_machine_symbol_name(machine_id, @mutable expected[..]);
+            match w.ok && w.len <= 48u64 {
+                true -> |tm|::bytes_eq(name, @expected[0u64..w.len]),
+                _ -> false
+            }
+        }
     }
 }
 
@@ -326,23 +332,28 @@ public machine matches_canonical_foreign_import_symbol_name(
     boundary_id: u64,
     ordinal: u32
 ) -> bool {
-    mutable expected: [u8; 80];
-    let w: |tm|::WriteNameResult = write_canonical_foreign_import_symbol_name(boundary_id, ordinal, @mutable expected[..]);
-    match w.ok && w.len <= 80u64 {
-        true -> |tm|::bytes_eq(name, @expected[0u64..w.len]),
-        _ -> false
+    match name.length < 46u64 || name.length > 74u64 {
+        true -> false,
+        _ -> {
+            mutable expected: [u8; 80];
+            let w: |tm|::WriteNameResult = write_canonical_foreign_import_symbol_name(boundary_id, ordinal, @mutable expected[..]);
+            match w.ok && w.len <= 80u64 {
+                true -> |tm|::bytes_eq(name, @expected[0u64..w.len]),
+                _ -> false
+            }
+        }
     }
 }
 
 machine digest_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    a: @[u8; 32],
+    b: @[u8; 32]
 ) -> bool {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
-        a: [u8; 32],
-        b: [u8; 32],
+        a: @[u8; 32],
+        b: @[u8; 32],
         i: u64
     ) -> bool
         requires i <= 32u64
@@ -365,12 +376,12 @@ public machine find_unique_import_symbol(
     symbols: @[SymbolPlanView],
     locator_digest: [u8; 32]
 ) -> |cb|::OptU64 {
-    scan(imports, symbols, locator_digest, 0u64, 0u64, 0u64)
+    scan(imports, symbols, @locator_digest, 0u64, 0u64, 0u64)
 
     machine scan(
         rows: @[NormalizedImportRow],
         syms: @[SymbolPlanView],
-        digest: [u8; 32],
+        digest: @[u8; 32],
         i: u64,
         matches: u64,
         sym_idx: u64
@@ -380,7 +391,7 @@ public machine find_unique_import_symbol(
     {
         transition i < rows.length {
             true ->
-                match digest_eq(rows[i].locator_digest, digest) {
+                match digest_eq(@rows[i].locator_digest, digest) {
                     true ->
                         match matches > 0u64 {
                             true -> |cb|::OptU64 { some: false, value: 0u64 },

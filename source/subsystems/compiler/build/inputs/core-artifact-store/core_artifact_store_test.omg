@@ -1,0 +1,204 @@
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use core_artifact_store.omg as cas;
+use declaration_queries.omg as dq;
+
+public trait CoreArtifactStoreTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> ok_branch(),
+        _ -> fail_branch()
+    }
+
+    machine ok_branch() {
+    }
+
+    machine fail_branch()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    transition a.length != b.length {
+        true -> false,
+        _ -> walk(a, b, 0u64)
+    }
+
+    machine walk(
+        x: @[u8],
+        y: @[u8],
+        idx: u64
+    ) -> bool
+        requires x.length == y.length && idx <= x.length
+        terminates by x.length - idx
+    {
+        transition idx < x.length {
+            true ->
+                match x[idx] == y[idx] {
+                    true -> walk(x, y, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine test_blake3_domain_hash_separation_and_chunked_tamper()
+    satisfies CoreArtifactStoreTests::run
+    crashes? Trap
+{
+    // Mirrors `core_artifact_store.rs::blake3_domain_hash_separates_domains_and_segment_boundaries`.
+    mutable enc: |dde|::DomainDigestEncoder;
+    let payload: @[u8] = "payload";
+    let seg1: [|cas|::ByteSegment; 1] = [|cas|::ByteSegment { start: 0u64, len: 7u64 }];
+    let da: |cas|::DomainHashResult = |cas|::blake3_hash_domain(@mutable enc, "domain-a", payload, @seg1[..]);
+    let db: |cas|::DomainHashResult = |cas|::blake3_hash_domain(@mutable enc, "domain-b", payload, @seg1[..]);
+    require_true(da.ok && db.ok && !bytes_eq(@da.digest[..], @db.digest[..]));
+
+    let abc: @[u8] = "abc";
+    let s_ab_c: [|cas|::ByteSegment; 2] = [
+        |cas|::ByteSegment { start: 0u64, len: 2u64 },
+        |cas|::ByteSegment { start: 2u64, len: 1u64 }
+    ];
+    let s_a_bc: [|cas|::ByteSegment; 2] = [
+        |cas|::ByteSegment { start: 0u64, len: 1u64 },
+        |cas|::ByteSegment { start: 1u64, len: 2u64 }
+    ];
+    let h1: |cas|::DomainHashResult = |cas|::blake3_hash_domain(@mutable enc, "domain", abc, @s_ab_c[..]);
+    let h2: |cas|::DomainHashResult = |cas|::blake3_hash_domain(@mutable enc, "domain", abc, @s_a_bc[..]);
+    require_true(h1.ok && h2.ok && !bytes_eq(@h1.digest[..], @h2.digest[..]));
+
+    // Chunked leaf-folding mode (`chunk_bytes = 8`, `threshold = 16`, segment len = 21 => 3 chunks: 8 + 8 + 5).
+    mutable chunk_pool: [u8; 21] = [
+        1u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        2u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        90u8,
+        3u8
+    ];
+    let cseg: [|cas|::ByteSegment; 1] = [|cas|::ByteSegment { start: 0u64, len: 21u64 }];
+    let hc_base: |cas|::DomainHashResult = |cas|::blake3_hash_domain_chunked(@mutable enc, "payload", @chunk_pool[..], @cseg[..], 8u64);
+    let hc_raw: |cas|::DomainHashResult = |cas|::blake3_hash_domain_chunked(@mutable enc, "payload", @chunk_pool[..], @cseg[..], 64u64);
+    require_true(hc_base.ok && hc_raw.ok);
+    // Chunked (`tag=1` + leaf digests) differs from unchunked (`tag=0` + raw bytes).
+    require_true(!bytes_eq(@hc_base.digest[..], @hc_raw.digest[..]));
+
+    // Single-byte tamper in first, middle, and final chunk changes digest.
+    chunk_pool[0u64] = chunk_pool[0u64] ^ 1u8;
+    let hc_t0: |cas|::DomainHashResult = |cas|::blake3_hash_domain_chunked(@mutable enc, "payload", @chunk_pool[..], @cseg[..], 8u64);
+    require_true(hc_t0.ok && !bytes_eq(@hc_base.digest[..], @hc_t0.digest[..]));
+    chunk_pool[0u64] = chunk_pool[0u64] ^ 1u8;
+
+    chunk_pool[8u64] = chunk_pool[8u64] ^ 1u8;
+    let hc_t1: |cas|::DomainHashResult = |cas|::blake3_hash_domain_chunked(@mutable enc, "payload", @chunk_pool[..], @cseg[..], 8u64);
+    require_true(hc_t1.ok && !bytes_eq(@hc_base.digest[..], @hc_t1.digest[..]));
+    chunk_pool[8u64] = chunk_pool[8u64] ^ 1u8;
+
+    chunk_pool[20u64] = chunk_pool[20u64] ^ 1u8;
+    let hc_t2: |cas|::DomainHashResult = |cas|::blake3_hash_domain_chunked(@mutable enc, "payload", @chunk_pool[..], @cseg[..], 8u64);
+    require_true(hc_t2.ok && !bytes_eq(@hc_base.digest[..], @hc_t2.digest[..]));
+}
+
+machine test_entry_and_compiler_identity_formatting()
+    satisfies CoreArtifactStoreTests::run
+    crashes? Trap
+{
+    mutable out: [u8; 128];
+    let w_entry: |cb|::WriteResult = |cas|::format_store_entry_name("parses", "abcd", @mutable out[..]);
+    require_true(w_entry.ok && w_entry.next_pos == 15u64);
+    match w_entry.next_pos <= out.length {
+        true -> require_true(bytes_eq(@out[0u64..w_entry.next_pos], "parses-abcd.bin")),
+        _ -> require_true(false)
+    };
+
+    let dig: [u8; 32] = |dde|::content_identity("compiler");
+    let w_id: |cb|::WriteResult = |cas|::format_compiler_binary_identity(dig, "macos", "aarch64", @mutable out[..]);
+    // 64 + 1 + 5 + 1 + 7 = 78
+    require_true(w_id.ok && w_id.next_pos == 78u64);
+    require_true(out[64u64] == 45u8 && out[70u64] == 45u8);
+}
+
+machine test_declaration_query_alias_and_profile_dedup()
+    satisfies CoreArtifactStoreTests::run
+    crashes? Trap
+{
+    let q1: @[u8] = "|math|::add";
+    let a1: |dq|::AliasSpanResult = |dq|::extract_qualified_alias(q1);
+    require_true(a1.has_alias && a1.start == 1u64 && a1.len == 4u64);
+
+    let q_unqual: @[u8] = "plain::add";
+    let a_unqual: |dq|::AliasSpanResult = |dq|::extract_qualified_alias(q_unqual);
+    require_true(!a_unqual.has_alias);
+
+    let q_bad: @[u8] = "|math|:add";
+    let a_bad: |dq|::AliasSpanResult = |dq|::extract_qualified_alias(q_bad);
+    require_true(!a_bad.has_alias);
+
+    // DeclarationLookup deduplication ignores span and matches (author_source_id, alias).
+    let pool: @[u8] = "mathio";
+    mutable rows: [|dq|::DeclarationLookupRow; 4];
+    let r_math_1: |dq|::DeclarationLookupRow = |dq|::DeclarationLookupRow {
+        author_source_id: 7u64,
+        span_start: 10u64,
+        span_end: 20u64,
+        has_alias: true,
+        alias_start: 0u64,
+        alias_len: 4u64
+    };
+    let r_math_2: |dq|::DeclarationLookupRow = |dq|::DeclarationLookupRow {
+        author_source_id: 7u64,
+        span_start: 50u64,
+        span_end: 60u64,
+        has_alias: true,
+        alias_start: 0u64,
+        alias_len: 4u64
+    };
+    let r_io: |dq|::DeclarationLookupRow = |dq|::DeclarationLookupRow {
+        author_source_id: 7u64,
+        span_start: 70u64,
+        span_end: 80u64,
+        has_alias: true,
+        alias_start: 4u64,
+        alias_len: 2u64
+    };
+    let c1: u64 = |dq|::insert_unique_declaration_lookup(r_math_1, pool, @mutable rows[..], 0u64);
+    let c2: u64 = |dq|::insert_unique_declaration_lookup(r_math_2, pool, @mutable rows[..], c1);
+    let c3: u64 = |dq|::insert_unique_declaration_lookup(r_io, pool, @mutable rows[..], c2);
+    require_true(c1 == 1u64 && c2 == 1u64 && c3 == 2u64);
+    require_true(rows[0u64].span_start == 10u64 && rows[1u64].alias_start == 4u64);
+
+    // First-seen target profile deduplication.
+    let raw_profiles: [u8; 5] = [3u8, 2u8, 3u8, 4u8, 2u8];
+    mutable deduped: [u8; 5];
+    let dcount: u64 = |dq|::dedup_source_target_profiles(@raw_profiles[..], @mutable deduped[..]);
+    require_true(dcount == 3u64 && deduped[0u64] == 3u8 && deduped[1u64] == 2u8 && deduped[2u64] == 4u8);
+}

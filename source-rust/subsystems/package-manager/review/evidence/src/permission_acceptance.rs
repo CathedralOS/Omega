@@ -82,13 +82,12 @@ impl TerminalPermissionAcceptance {
             let text = row.into_canonical_text();
             if component {
                 let accepted = if self_is_sorted {
-                    self.rows
-                        .binary_search_by(|(accepted_key, accepted_text)| {
-                            accepted_key
-                                .cmp(&key)
-                                .then_with(|| accepted_text.as_str().cmp(text.as_str()))
-                        })
-                        .is_ok()
+                    lookup_sorted_by(&self.rows, |(accepted_key, accepted_text)| {
+                        accepted_key
+                            .cmp(&key)
+                            .then_with(|| accepted_text.as_str().cmp(text.as_str()))
+                    })
+                    .is_some()
                 } else if self.rows.len() <= 8 {
                     self.rows.iter().any(|(accepted_key, accepted_text)| {
                         *accepted_key == key && accepted_text == &text
@@ -99,13 +98,12 @@ impl TerminalPermissionAcceptance {
                         entries.sort_unstable();
                         entries
                     });
-                    index
-                        .binary_search_by(|(accepted_key, accepted_text)| {
-                            accepted_key
-                                .cmp(&key)
-                                .then_with(|| accepted_text.as_str().cmp(text.as_str()))
-                        })
-                        .is_ok()
+                    lookup_sorted_by(index, |(accepted_key, accepted_text)| {
+                        accepted_key
+                            .cmp(&key)
+                            .then_with(|| accepted_text.as_str().cmp(text.as_str()))
+                    })
+                    .is_some()
                 };
                 if !accepted {
                     unaccepted_components.push(text.clone());
@@ -161,6 +159,34 @@ impl TerminalPermissionAcceptance {
             ).with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid)]);
         }
         Ok(())
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }
 

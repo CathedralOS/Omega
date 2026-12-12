@@ -168,7 +168,11 @@ pub(in crate::function_fragments) fn validate_settlements(
     let mut cursor = 0;
     for placed in &source.text_section().functions {
         let settlements = boundary_settlements(source, placed.machine)?;
+        if settlements.is_empty() {
+            continue;
+        }
         let fragment = fragment(source, placed.machine)?;
+        let mut publication_fn = None;
         for located in settlements {
             let actual = rows
                 .get(cursor)
@@ -186,6 +190,14 @@ pub(in crate::function_fragments) fn validate_settlements(
             };
             let row = &actual.settlement;
             validate_settlement_position(fragment, located, row.code_offset)?;
+            let publication = match publication_fn {
+                Some(publication) => publication,
+                None => {
+                    let publication = source::publication_function(source, placed.machine)?;
+                    publication_fn = Some(publication);
+                    publication
+                }
+            };
             if actual.machine != placed.machine
                 || actual.text_offset != placed_text_offset(placed.section_offset, row.code_offset)?
                 || row.invocation_site != expected.operation.into()
@@ -207,7 +219,7 @@ pub(in crate::function_fragments) fn validate_settlements(
                 || !row.native_result.is_unit()
                 || row.operation_ordinal
                     != attribution::ordinal(
-                        source::publication_function(source, placed.machine)?,
+                        publication,
                         SemanticCodeSite::Operation(expected.operation),
                     )?
                 || row.byte_count != 0
@@ -248,15 +260,26 @@ pub(in crate::function_fragments) fn validate_settlement_attributions(
     rows: &[SemanticCodeAttribution],
 ) -> Result<Vec<SemanticCodeAttribution>, Error> {
     let settlements = boundary_settlements(source, machine)?;
+    if settlements.is_empty() {
+        return Ok(rows.to_vec());
+    }
     let fragment = fragment(source, machine)?;
+    let publication = source::publication_function(source, machine)?;
     let invalid = || Error::Mismatch("settlement attribution differs from admitted operation");
-    let mut sites = Vec::new();
+    let mut sites = Vec::with_capacity(settlements.len());
+    let mut claim_completion_sites = Vec::new();
     for located in settlements {
         let site = semantic_code_site(located.settlement.invocation_site());
         if sites.contains(&site) {
             return Err(invalid());
         }
         sites.push(site);
+        if matches!(
+            located.settlement,
+            selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(_)
+        ) {
+            claim_completion_sites.push(site);
+        }
         let mut matching = rows.iter().filter(|row| row.site == site);
         let row = matching.next().ok_or_else(invalid)?;
         let expected_byte_count = if matches!(
@@ -275,23 +298,18 @@ pub(in crate::function_fragments) fn validate_settlement_attributions(
         };
         if matching.next().is_some()
             || row.byte_count != expected_byte_count
-            || row.operation_ordinal
-                != attribution::ordinal(source::publication_function(source, machine)?, site)?
+            || row.operation_ordinal != attribution::ordinal(publication, site)?
         {
             return Err(invalid());
         }
         validate_settlement_position(fragment, located, row.code_offset)?;
     }
+    if claim_completion_sites.is_empty() {
+        return Ok(rows.to_vec());
+    }
     Ok(rows
         .iter()
-        .filter(|row| {
-            !settlements.iter().any(|located| {
-                matches!(
-                    located.settlement,
-                    selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(_)
-                ) && row.site == semantic_code_site(located.settlement.invocation_site())
-            })
-        })
+        .filter(|row| !claim_completion_sites.contains(&row.site))
         .copied()
         .collect())
 }

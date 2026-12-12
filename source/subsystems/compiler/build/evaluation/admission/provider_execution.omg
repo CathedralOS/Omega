@@ -273,13 +273,24 @@ machine contains_sorted_u64(
                     transition target_value == first {
                         true -> true,
                         false -> {
-                            let last: u64 = sorted_values[count - 1u64];
-                            transition target_value > last {
+                            let last_idx: u64 = count - 1u64;
+                            transition last_idx == 0u64 {
                                 true -> false,
                                 false -> {
-                                    transition target_value == last {
-                                        true -> true,
-                                        false -> binary_search_u64(sorted_values, 0u64, count, target_value)
+                                    let last: u64 = sorted_values[last_idx];
+                                    transition target_value > last {
+                                        true -> false,
+                                        false -> {
+                                            transition target_value == last {
+                                                true -> true,
+                                                false -> {
+                                                    transition last_idx > 1u64 {
+                                                        true -> binary_search_u64(sorted_values, 1u64, last_idx, target_value),
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -310,13 +321,23 @@ machine lookup_sorted_binding_index(
                         true -> 0u64,
                         false -> {
                             let last_idx: u64 = binding_count - 1u64;
-                            let last: u64 = sorted_bindings[last_idx].boundary_identity;
-                            transition target_boundary > last {
+                            transition last_idx == 0u64 {
                                 true -> binding_count,
                                 false -> {
-                                    transition target_boundary == last {
-                                        true -> last_idx,
-                                        false -> binary_search_binding_index(sorted_bindings, binding_count, 0u64, binding_count, target_boundary)
+                                    let last: u64 = sorted_bindings[last_idx].boundary_identity;
+                                    transition target_boundary > last {
+                                        true -> binding_count,
+                                        false -> {
+                                            transition target_boundary == last {
+                                                true -> last_idx,
+                                                false -> {
+                                                    transition last_idx > 1u64 {
+                                                        true -> binary_search_binding_index(sorted_bindings, binding_count, 1u64, last_idx, target_boundary),
+                                                        false -> binding_count
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

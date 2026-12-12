@@ -46,12 +46,41 @@ impl<K: Ord, V> SortedIdMap<K, V> {
             std::cmp::Ordering::Greater => {}
         }
         let last_index = self.rows.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
         match key.cmp(&self.rows[last_index].0) {
             std::cmp::Ordering::Greater => return None,
             std::cmp::Ordering::Equal => return Some(last_index),
             std::cmp::Ordering::Less => {}
         }
-        self.rows.binary_search_by(|(k, _)| k.cmp(key)).ok()
+        if last_index <= 1 {
+            return None;
+        }
+        self.rows[1..last_index]
+            .binary_search_by(|(k, _)| k.cmp(key))
+            .ok()
+            .map(|offset| offset + 1)
+    }
+
+    #[inline]
+    fn search_below_last(&self, key: &K) -> Result<usize, usize> {
+        let last_index = self.rows.len() - 1;
+        if last_index == 0 {
+            return Err(0);
+        }
+        match self.rows[0].0.cmp(key) {
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Greater => return Err(0),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index <= 1 {
+            return Err(1);
+        }
+        match self.rows[1..last_index].binary_search_by(|(k, _)| k.cmp(key)) {
+            Ok(offset) => Ok(offset + 1),
+            Err(offset) => Err(offset + 1),
+        }
     }
 
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
@@ -84,7 +113,7 @@ impl<K: Ord, V> SortedIdMap<K, V> {
             self.rows.push((key, value));
             return None;
         }
-        match self.rows.binary_search_by(|(k, _)| k.cmp(&key)) {
+        match self.search_below_last(&key) {
             Ok(index) => Some(std::mem::replace(&mut self.rows[index].1, value)),
             Err(index) => {
                 self.rows.insert(index, (key, value));
@@ -109,7 +138,7 @@ impl<K: Ord, V> SortedIdMap<K, V> {
             self.rows.push((key, value));
             return &mut self.rows.last_mut().expect("pushed entry").1;
         }
-        match self.rows.binary_search_by(|(k, _)| k.cmp(&key)) {
+        match self.search_below_last(&key) {
             Ok(index) => &mut self.rows[index].1,
             Err(index) => {
                 self.rows.insert(index, (key, value));
@@ -259,12 +288,21 @@ impl<K: Ord> SortedIdSet<K> {
             std::cmp::Ordering::Greater => {}
         }
         let last_index = self.rows.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
         match key.cmp(&self.rows[last_index]) {
             std::cmp::Ordering::Greater => return None,
             std::cmp::Ordering::Equal => return Some(last_index),
             std::cmp::Ordering::Less => {}
         }
-        self.rows.binary_search(key).ok()
+        if last_index <= 1 {
+            return None;
+        }
+        self.rows[1..last_index]
+            .binary_search(key)
+            .ok()
+            .map(|offset| offset + 1)
     }
 
     pub(crate) fn contains(&self, key: &K) -> bool {
@@ -285,10 +323,27 @@ impl<K: Ord> SortedIdSet<K> {
             self.rows.push(key);
             return true;
         }
-        match self.rows.binary_search(&key) {
+        let last_index = self.rows.len() - 1;
+        if last_index == 0 {
+            self.rows.insert(0, key);
+            return true;
+        }
+        match self.rows[0].cmp(&key) {
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {
+                self.rows.insert(0, key);
+                return true;
+            }
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index <= 1 {
+            self.rows.insert(1, key);
+            return true;
+        }
+        match self.rows[1..last_index].binary_search(&key) {
             Ok(_) => false,
-            Err(index) => {
-                self.rows.insert(index, key);
+            Err(offset) => {
+                self.rows.insert(offset + 1, key);
                 true
             }
         }
@@ -325,13 +380,20 @@ impl<K: Ord> SortedIdSet<K> {
         }
         let start = match bounds.start_bound() {
             Bound::Unbounded => 0,
-            Bound::Included(key) => self.rows.partition_point(|row| row < key),
-            Bound::Excluded(key) => self.rows.partition_point(|row| row <= key),
+            Bound::Included(key) => partition_point_sorted(&self.rows, |row| row < key),
+            Bound::Excluded(key) => partition_point_sorted(&self.rows, |row| row <= key),
         };
+        if start >= self.rows.len() {
+            return [].iter();
+        }
         let end = match bounds.end_bound() {
             Bound::Unbounded => self.rows.len(),
-            Bound::Included(key) => self.rows.partition_point(|row| row <= key),
-            Bound::Excluded(key) => self.rows.partition_point(|row| row < key),
+            Bound::Included(key) => {
+                start + partition_point_sorted(&self.rows[start..], |row| row <= key)
+            }
+            Bound::Excluded(key) => {
+                start + partition_point_sorted(&self.rows[start..], |row| row < key)
+            }
         };
         if start >= end {
             [].iter()
@@ -339,6 +401,24 @@ impl<K: Ord> SortedIdSet<K> {
             self.rows[start..end].iter()
         }
     }
+}
+
+#[inline]
+fn partition_point_sorted<T>(rows: &[T], mut predicate: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = rows.first() else {
+        return 0;
+    };
+    if !predicate(first) {
+        return 0;
+    }
+    let last_index = rows.len() - 1;
+    if predicate(&rows[last_index]) {
+        return rows.len();
+    }
+    if last_index <= 1 {
+        return 1;
+    }
+    1 + rows[1..last_index].partition_point(predicate)
 }
 
 impl<K: Ord> Extend<K> for SortedIdSet<K> {

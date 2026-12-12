@@ -72,24 +72,128 @@ machine default_call(
     }
 }
 
-machine empty_contract_row(
-) -> |inh|::TypeContractRow {
-    |inh|::TypeContractRow {
-        type_id: 0u64,
-        shape_kind: 3u8,
-        case_count: 0u32,
-        array_length: 0u64,
-        element_type_id: 0u64,
-        requires_false: false,
-        excluded_case_mask: 0u64,
-        field_start: 0u32,
-        field_end: 0u32
-    }
+machine check_closed_contract_call(
+    kind: u8
+)
+    crashes? Trap
+{
+    mutable specs: [|out|::MachineOutcomeSpec; 1] = [default_spec()];
+    specs[0].call_end = 1u32;
+    mutable calls: [|out|::CallSiteSpec; 1] = [default_call()];
+    calls[0].kind = kind;
+    calls[0].contract_crash_mode = |out|::CRASH_DECLARED_NONE;
+    calls[0].contract_crash_mask = 3u8;
+    calls[0].contract_reach_mode = |out|::AXIS_AUTHORED;
+    calls[0].contract_reach_mask = 4u64;
+    calls[0].contract_entries_mode = |out|::AXIS_AUTHORED;
+    calls[0].contract_entries_mask = 2u64;
+    mutable reached: [|out|::ReachedRow; 1];
+    mutable outcomes: [|out|::OutcomeRow; 1];
+    let result: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(1u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(result.error_code == |out|::SETTLE_OK);
+    require_true(outcomes[0].published_reach_mask == 4u64 && outcomes[0].published_entries_mask == 2u64);
+    require_true(outcomes[0].published_causes_mask == 0u8);
+
+    calls[0].contract_crash_mode = |out|::CRASH_AUTHORED;
+    let authored: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(1u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(authored.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 3u8);
+
+    calls[0].contract_crash_mode = |out|::CRASH_INFERRED;
+    let deferred: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(1u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(deferred.error_code == |out|::SETTLE_ERR_OPEN_CONTRACT);
+    require_true(outcomes[0].published_causes_mask == 3u8);
 }
 
-machine empty_field_edge(
-) -> |inh|::OwnedFieldEdge {
-    |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 0u64 }
+public machine test_declared_none_ignores_inactive_crash_masks()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    check_closed_contract_call(|out|::CALL_BOUNDARY);
+    check_closed_contract_call(|out|::CALL_SELECTED);
+}
+
+public machine test_routed_calls_override_only_written_effects()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    mutable specs: [|out|::MachineOutcomeSpec; 2] = [default_spec(), default_spec()];
+    specs[0].call_end = 1u32;
+    specs[1].body_causes_mask = 1u8;
+    specs[1].reach_mode = |out|::AXIS_AUTHORED;
+    specs[1].authored_reach_mask = 8u64;
+    specs[1].entries_mode = |out|::AXIS_AUTHORED;
+    specs[1].authored_entries_mask = 16u64;
+    mutable calls: [|out|::CallSiteSpec; 1] = [default_call()];
+    calls[0].kind = |out|::CALL_ROUTED_MACHINE;
+    calls[0].callee_index = 1u32;
+    calls[0].contract_reach_mode = |out|::AXIS_AUTHORED;
+    calls[0].contract_reach_mask = 4u64;
+    calls[0].contract_entries_mask = 32u64;
+    mutable reached: [|out|::ReachedRow; 2];
+    mutable outcomes: [|out|::OutcomeRow; 2];
+    let inherited: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(inherited.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 1u8);
+    require_true(outcomes[0].published_reach_mask == 4u64 && outcomes[0].published_entries_mask == 16u64);
+
+    calls[0].contract_crash_mode = |out|::CRASH_DECLARED_NONE;
+    calls[0].contract_crash_mask = 3u8;
+    calls[0].contract_entries_mode = |out|::AXIS_AUTHORED;
+    calls[0].contract_reach_mode = |out|::AXIS_INFERRED;
+    let closed: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(closed.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 0u8);
+    require_true(outcomes[0].published_reach_mask == 8u64 && outcomes[0].published_entries_mask == 32u64);
+
+    calls[0].kind = |out|::CALL_DIRECT_MACHINE;
+    let direct: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(direct.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 1u8);
+    require_true(outcomes[0].published_reach_mask == 8u64 && outcomes[0].published_entries_mask == 16u64);
+
+    let short: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 0u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(short.error_code == |out|::SETTLE_ERR_INCOMPLETE && outcomes[0].published_causes_mask == 1u8);
+}
+
+public machine test_formal_numbering_preserves_wide_proof_ranges()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    let formals: [|sig|::FormalDescriptor; 4] = [
+        |sig|::FormalDescriptor {
+            value_kind: |sig|::VALUE_RECORD,
+            is_erased: true,
+            is_borrowed: true,
+            proof_field_count: 4294967295u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: |sig|::VALUE_SCALAR,
+            is_erased: false,
+            is_borrowed: false,
+            proof_field_count: 0u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: |sig|::VALUE_RECORD,
+            is_erased: true,
+            is_borrowed: true,
+            proof_field_count: 65537u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: |sig|::VALUE_SCALAR,
+            is_erased: true,
+            is_borrowed: false,
+            proof_field_count: 0u32
+        }
+    ];
+    require_true(|sig|::source_parameter_position(@formals[..], 4u64, 0u64) == 1u64);
+    require_true(|sig|::source_parameter_position(@formals[..], 4u64, 1u64) == 4u64);
+    require_true(|sig|::runtime_parameter_position(@formals[..], 4u64, 1u64) == 0u64);
+    mutable starts: [u64; 4];
+    mutable ends: [u64; 4];
+    mutable value_ids: [u64; 4];
+    let positions: u64 = |sig|::compute_formal_positions(@formals[..], 4u64, @mutable starts[..], @mutable ends[..]);
+    let values: u64 = |sig|::compute_formal_value_columns(@formals[..], 4u64, true, @mutable value_ids[..]);
+    require_true(positions == 4295032834u64 && ends[0] == 4294967295u64);
+    require_true(starts[2] == 4294967296u64 && ends[2] == 4295032833u64);
+    require_true(values == 4295032835u64 && value_ids[0] == 3u64 && value_ids[1] == 1u64);
+    require_true(value_ids[2] == 4294967298u64 && value_ids[3] == 4295032835u64);
 }
 
 public machine test_signatures_formal_numbering_and_relaxation()
@@ -204,265 +308,671 @@ public machine test_signatures_formal_numbering_and_relaxation()
     require_true(|sig|::relax_crash_cause_mask(3u8, false, false, 0u8) == 3u8);
 }
 
+machine check_reverse_link_chain(
+    capacity: u64,
+    extra_cases: u32
+)
+    crashes? Trap
+    requires capacity <= 5u64
+{
+    // Three owners depend on type 4. Its field in turn requires the empty
+    // type 5. Type 6 has only a self-edge, which supplies no evidence.
+    mutable contracts: [|inh|::TypeContractRow; 6];
+    contracts[0].type_id = 1u64;
+    contracts[0].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[0].field_end = 1u32;
+    contracts[1].type_id = 2u64;
+    contracts[1].shape_kind = |inh|::SHAPE_SUM;
+    contracts[1].case_count = 1u32;
+    contracts[1].field_start = 1u32;
+    contracts[1].field_end = 2u32;
+    contracts[2].type_id = 3u64;
+    contracts[2].shape_kind = |inh|::SHAPE_FIXED_ARRAY;
+    contracts[2].array_length = 1u64;
+    contracts[2].element_type_id = 4u64;
+    contracts[3].type_id = 4u64;
+    contracts[3].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[3].field_start = 2u32;
+    contracts[3].field_end = 3u32;
+    contracts[4].type_id = 5u64;
+    contracts[4].requires_false = true;
+    contracts[4].shape_kind = |inh|::SHAPE_SUM;
+    contracts[4].case_count = extra_cases;
+    contracts[5].type_id = 6u64;
+    contracts[5].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[5].field_start = 3u32;
+    contracts[5].field_end = 4u32;
+    mutable fields: [|inh|::OwnedFieldEdge; 4];
+    fields[0].child_type_id = 4u64;
+    fields[1].child_type_id = 4u64;
+    fields[1].is_case = true;
+    fields[2].child_type_id = 5u64;
+    fields[3].child_type_id = 6u64;
+
+    mutable sparse_ids: [u64; 1];
+    mutable type_empty: [bool; 6];
+    mutable type_cases_left: [u32; 6];
+    mutable type_first_case: [u32; 6];
+    mutable type_first_link: [u32; 6];
+    mutable pending_case_owner: [u32; 1];
+    mutable link_is_case: [bool; 5];
+    mutable link_dependent: [u32; 5];
+    mutable link_next: [u32; 5];
+    mutable queue: [u32; 6];
+    type_first_link[0] = 17u32;
+    let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        |inh|::empty_inhabitation_meta(),
+        @contracts[..],
+        6u64,
+        @fields[..],
+        4u64,
+        @mutable sparse_ids[0u64..0u64],
+        @mutable type_empty[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[0u64..capacity],
+        @mutable link_dependent[0u64..capacity],
+        @mutable link_next[0u64..capacity],
+        @mutable queue[..]
+    );
+    match capacity < 5u64 || extra_cases > 0u32 {
+        true -> {
+            require_true(graph.error_code == |inh|::EXTEND_CAPACITY && graph.type_count == 0u64);
+            require_true(extra_cases < 4294967295u32 || graph.error_id == 5u64);
+            require_true(type_first_link[0] == 17u32 && sparse_ids[0] == 0u64 && !type_empty[4]);
+        },
+        false -> {
+            require_true(graph.error_code == |inh|::EXTEND_OK);
+            require_true(type_first_link[0] == 0u32 && link_next[0] == 0u32);
+            require_true(type_empty[0] && type_empty[1] && type_empty[2] && pending_case_owner[0] == 0u32);
+            require_true(type_empty[3] && type_empty[4] && !type_empty[5]);
+            require_true(|inh|::query_case_status(graph, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 1u64, 0u64) == |inh|::STATUS_UNKNOWN);
+            require_true(|inh|::query_case_status(graph, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 2u64, 0u64) == |inh|::STATUS_PROVED_EMPTY);
+            require_true(|inh|::query_case_status(
+                graph,
+                @sparse_ids[0u64..0u64],
+                @type_empty[..],
+                @type_first_case[..],
+                @pending_case_owner[..],
+                2u64,
+                18446744073709551615u64
+            ) == |inh|::STATUS_UNKNOWN);
+            require_true(|inh|::query_case_status(graph, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 5u64, 0u64) == |inh|::STATUS_UNKNOWN);
+        }
+    }
+}
+
+public machine test_excluded_cases_skip_links_and_validate_children()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    mutable contracts: [|inh|::TypeContractRow; 3];
+    contracts[0].type_id = 1u64;
+    contracts[0].shape_kind = |inh|::SHAPE_SUM;
+    contracts[0].case_count = 3u32;
+    contracts[0].excluded_case_mask = 1u64;
+    contracts[0].field_end = 3u32;
+    contracts[1].type_id = 2u64;
+    contracts[1].requires_false = true;
+    contracts[2].type_id = 3u64;
+    mutable fields: [|inh|::OwnedFieldEdge; 3];
+    fields[0].is_case = true;
+    fields[0].child_type_id = 3u64;
+    fields[1].is_case = true;
+    fields[1].case_index = 1u32;
+    fields[1].child_type_id = 2u64;
+    fields[2] = fields[1];
+    fields[2].child_type_id = 3u64;
+    mutable sparse_ids: [u64; 1];
+    mutable type_empty: [bool; 3];
+    mutable type_cases_left: [u32; 3];
+    mutable type_first_case: [u32; 3];
+    mutable type_first_link: [u32; 3];
+    mutable pending_case_owner: [u32; 3];
+    mutable link_is_case: [bool; 3];
+    mutable link_dependent: [u32; 3];
+    mutable link_next: [u32; 3];
+    mutable queue: [u32; 3];
+    link_next[0] = 99u32;
+    let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        |inh|::empty_inhabitation_meta(),
+        @contracts[..],
+        3u64,
+        @fields[..],
+        3u64,
+        @mutable sparse_ids[..],
+        @mutable type_empty[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[..],
+        @mutable link_dependent[..],
+        @mutable link_next[..],
+        @mutable queue[..]
+    );
+    require_true(graph.error_code == |inh|::EXTEND_OK && graph.link_count == 0u64);
+    require_true(!type_empty[0] && type_cases_left[0] == 1u32 && type_first_link[2] == 0u32 && link_next[0] == 99u32);
+    require_true(pending_case_owner[0] == 0u32 && pending_case_owner[1] == 0u32 && pending_case_owner[2] == 1u32);
+    fields[0].child_type_id = 4u64;
+    let invalid: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        |inh|::empty_inhabitation_meta(),
+        @contracts[..],
+        3u64,
+        @fields[..],
+        3u64,
+        @mutable sparse_ids[..],
+        @mutable type_empty[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[..],
+        @mutable link_dependent[..],
+        @mutable link_next[..],
+        @mutable queue[..]
+    );
+    require_true(invalid.error_code == |inh|::EXTEND_MISSING_TYPE && invalid.error_id == 4u64);
+}
+
+public machine test_seed_mask_ends_at_the_sixty_fourth_case()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    mutable contracts: [|inh|::TypeContractRow; 3];
+    contracts[0].type_id = 1u64;
+    contracts[0].shape_kind = |inh|::SHAPE_SUM;
+    contracts[0].case_count = 65u32;
+    contracts[0].excluded_case_mask = 18446744073709551615u64;
+    contracts[1].type_id = 2u64;
+    contracts[1].shape_kind = |inh|::SHAPE_SUM;
+    contracts[1].case_count = 1u32;
+    contracts[1].excluded_case_mask = 1u64;
+    contracts[2].type_id = 3u64;
+    contracts[2].shape_kind = |inh|::SHAPE_SUM;
+    contracts[2].excluded_case_mask = 1u64;
+    mutable fields: [|inh|::OwnedFieldEdge; 1];
+    mutable sparse_ids: [u64; 1];
+    mutable type_empty: [bool; 3];
+    mutable type_cases_left: [u32; 3];
+    mutable type_first_case: [u32; 3];
+    mutable type_first_link: [u32; 3];
+    mutable pending_case_owner: [u32; 66];
+    mutable link_is_case: [bool; 3];
+    mutable link_dependent: [u32; 3];
+    mutable link_next: [u32; 3];
+    mutable queue: [u32; 3];
+    queue[0] = 99u32;
+    let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        |inh|::empty_inhabitation_meta(),
+        @contracts[..],
+        3u64,
+        @fields[..],
+        0u64,
+        @mutable sparse_ids[..],
+        @mutable type_empty[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[..],
+        @mutable link_dependent[..],
+        @mutable link_next[..],
+        @mutable queue[..]
+    );
+    require_true(graph.error_code == |inh|::EXTEND_OK && graph.case_count == 66u64 && queue[0] == 99u32);
+    require_true(!type_empty[0] && type_cases_left[0] == 1u32 && type_empty[1] && !type_empty[2]);
+    require_true(pending_case_owner[0] == 0u32 && pending_case_owner[63] == 0u32 && pending_case_owner[64] == 1u32 && pending_case_owner[65] == 0u32);
+}
+
+public machine test_repeated_fields_exclude_a_case_once()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    // Both sums wait for type 3. Type 1 has two fields in its first case
+    // and must retain its second case even after both fields report empty.
+    mutable contracts: [|inh|::TypeContractRow; 4];
+    contracts[0].type_id = 1u64;
+    contracts[0].shape_kind = |inh|::SHAPE_SUM;
+    contracts[0].case_count = 2u32;
+    contracts[0].field_end = 2u32;
+    contracts[1].type_id = 2u64;
+    contracts[1].shape_kind = |inh|::SHAPE_SUM;
+    contracts[1].case_count = 1u32;
+    contracts[1].field_start = 2u32;
+    contracts[1].field_end = 3u32;
+    contracts[2].type_id = 3u64;
+    contracts[2].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[2].field_start = 3u32;
+    contracts[2].field_end = 4u32;
+    contracts[3].type_id = 4u64;
+    contracts[3].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[3].requires_false = true;
+    mutable fields: [|inh|::OwnedFieldEdge; 4];
+    fields[0].is_case = true;
+    fields[0].child_type_id = 3u64;
+    fields[1] = fields[0];
+    fields[2] = fields[0];
+    fields[3].child_type_id = 4u64;
+
+    mutable sparse_ids: [u64; 1];
+    mutable type_empty: [bool; 4];
+    mutable type_cases_left: [u32; 4];
+    mutable type_first_case: [u32; 4];
+    mutable type_first_link: [u32; 4];
+    mutable pending_case_owner: [u32; 3];
+    mutable link_is_case: [bool; 4];
+    mutable link_dependent: [u32; 4];
+    mutable link_next: [u32; 4];
+    mutable queue: [u32; 4];
+    queue[1] = 99u32;
+    let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        |inh|::empty_inhabitation_meta(),
+        @contracts[..],
+        4u64,
+        @fields[..],
+        4u64,
+        @mutable sparse_ids[..],
+        @mutable type_empty[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[..],
+        @mutable link_dependent[..],
+        @mutable link_next[..],
+        @mutable queue[..]
+    );
+    require_true(graph.error_code == |inh|::EXTEND_OK && graph.case_count == 3u64);
+    // Only type 3 has waiting fields, starting at link 3.
+    require_true(queue[0] == 3u32 && queue[1] == 99u32);
+    require_true(!type_empty[0] && type_cases_left[0] == 1u32 && type_empty[1]);
+    require_true(pending_case_owner[0] == 0u32 && pending_case_owner[1] == 1u32 && pending_case_owner[2] == 0u32);
+    require_true(|inh|::query_case_status(graph, @sparse_ids[..], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 1u64, 0u64) == |inh|::STATUS_PROVED_EMPTY);
+    require_true(|inh|::query_case_status(graph, @sparse_ids[..], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 1u64, 1u64) == |inh|::STATUS_UNKNOWN);
+}
+
+public machine test_reverse_links_propagate_to_every_owner()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    check_reverse_link_chain(2u64, 0u32);
+    // One case already belongs to type 2. Type 5 would overflow the case table.
+    check_reverse_link_chain(5u64, 4294967295u32);
+    check_reverse_link_chain(5u64, 0u32);
+}
+
+public machine test_sparse_id_search_preserves_row_positions()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    let last: u64 = 18446744073709551615u64;
+    let sparse_ids: [u64; 3] = [10u64, 11u64, last];
+    require_true(|inh|::find_type_index(@sparse_ids[..], 3u64, 0u64, 10u64) == 0u64);
+    require_true(|inh|::find_type_index(@sparse_ids[..], 3u64, 0u64, 1u64) == 3u64);
+    require_true(|inh|::find_type_index(@sparse_ids[..], 5u64, 2u64, 11u64) == 3u64);
+    require_true(|inh|::find_type_index(@sparse_ids[..], 5u64, 2u64, 12u64) == 5u64);
+    require_true(|inh|::find_type_index(@sparse_ids[..], 5u64, 2u64, last) == 4u64);
+    require_true(|inh|::find_type_index(@sparse_ids[0u64..2u64], 5u64, 2u64, last) == 5u64);
+}
+
 public machine test_inhabitation_incremental_cycles_and_errors()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap
 {
-    let zc: |inh|::TypeContractRow = empty_contract_row();
-    mutable contracts: [|inh|::TypeContractRow; 8] = [zc, zc, zc, zc, zc, zc, zc, zc];
-    let zf: |inh|::OwnedFieldEdge = empty_field_edge();
-    mutable fields: [|inh|::OwnedFieldEdge; 8] = [zf, zf, zf, zf, zf, zf, zf, zf];
+    mutable contracts: [|inh|::TypeContractRow; 8];
+    mutable fields: [|inh|::OwnedFieldEdge; 5];
+    contracts[0].type_id = 1u64;
+    contracts[0].shape_kind = |inh|::SHAPE_OPAQUE_OR_REF;
+    contracts[1].type_id = 2u64;
+    contracts[1].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[1].requires_false = true;
+    // This field is validated but cannot consume a fifth link slot.
+    contracts[1].field_start = 3u32;
+    contracts[1].field_end = 4u32;
+    fields[3].child_type_id = 7u64;
+    contracts[2].type_id = 3u64;
+    contracts[2].shape_kind = |inh|::SHAPE_SUM;
+    contracts[2].case_count = 2u32;
+    contracts[2].excluded_case_mask = 2u64;
+    contracts[2].field_end = 1u32;
+    fields[0].is_case = true;
+    fields[0].child_type_id = 2u64;
 
-    contracts[0u64] = |inh|::TypeContractRow {
-        type_id: 1u64,
-        shape_kind: 3u8,
-        case_count: 0u32,
-        array_length: 0u64,
-        element_type_id: 0u64,
-        requires_false: false,
-        excluded_case_mask: 0u64,
-        field_start: 0u32,
-        field_end: 0u32
-    };
-    contracts[1u64] = |inh|::TypeContractRow {
-        type_id: 2u64,
-        shape_kind: 0u8,
-        case_count: 0u32,
-        array_length: 0u64,
-        element_type_id: 0u64,
-        requires_false: true,
-        excluded_case_mask: 0u64,
-        field_start: 0u32,
-        field_end: 0u32
-    };
-    fields[0u64] = |inh|::OwnedFieldEdge { is_case: true, case_index: 0u32, child_type_id: 2u64 };
-    contracts[2u64] = |inh|::TypeContractRow {
-        type_id: 3u64,
-        shape_kind: 1u8,
-        case_count: 2u32,
-        array_length: 0u64,
-        element_type_id: 0u64,
-        requires_false: false,
-        excluded_case_mask: 2u64,
-        field_start: 0u32,
-        field_end: 1u32
-    };
-    contracts[3u64] = |inh|::TypeContractRow {
-        type_id: 4u64,
-        shape_kind: 2u8,
-        case_count: 0u32,
-        array_length: 4u64,
-        element_type_id: 3u64,
-        requires_false: false,
-        excluded_case_mask: 0u64,
-        field_start: 0u32,
-        field_end: 0u32
-    };
-    contracts[4u64] = |inh|::TypeContractRow {
-        type_id: 5u64,
-        shape_kind: 2u8,
-        case_count: 0u32,
-        array_length: 0u64,
-        element_type_id: 3u64,
-        requires_false: false,
-        excluded_case_mask: 0u64,
-        field_start: 0u32,
-        field_end: 0u32
-    };
-    fields[1u64] = |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 7u64 };
-    contracts[5u64] = |inh|::TypeContractRow {
-        type_id: 6u64,
-        shape_kind: 0u8,
-        case_count: 0u32,
-        array_length: 0u64,
-        element_type_id: 0u64,
-        requires_false: false,
-        excluded_case_mask: 0u64,
-        field_start: 1u32,
-        field_end: 2u32
-    };
-    fields[2u64] = |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 6u64 };
-    contracts[6u64] = |inh|::TypeContractRow {
-        type_id: 7u64,
-        shape_kind: 0u8,
-        case_count: 0u32,
-        array_length: 0u64,
-        element_type_id: 0u64,
-        requires_false: false,
-        excluded_case_mask: 0u64,
-        field_start: 2u32,
-        field_end: 3u32
-    };
+    // Only the nonempty array requires an element.
+    contracts[3].type_id = 4u64;
+    contracts[3].shape_kind = |inh|::SHAPE_FIXED_ARRAY;
+    contracts[3].array_length = 4u64;
+    contracts[3].element_type_id = 3u64;
+    contracts[4].type_id = 5u64;
+    contracts[4].shape_kind = |inh|::SHAPE_FIXED_ARRAY;
+    contracts[4].element_type_id = 3u64;
 
-    mutable ids: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable type_empty: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable type_has_cases: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable type_cases_left: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable type_first_case: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable type_first_link: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable case_owner: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable case_empty: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable link_is_case: [bool; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    mutable link_dep: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    mutable link_next: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    mutable queue: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    // A cycle alone supplies no proof of emptiness.
+    contracts[5].type_id = 6u64;
+    contracts[5].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[5].field_start = 1u32;
+    contracts[5].field_end = 2u32;
+    fields[1].child_type_id = 7u64;
+    contracts[6].type_id = 7u64;
+    contracts[6].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[6].field_start = 2u32;
+    contracts[6].field_end = 3u32;
+    fields[2].child_type_id = 6u64;
 
-    let m1: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+    mutable sparse_ids: [u64; 1];
+    mutable type_empty: [bool; 8];
+    mutable type_cases_left: [u32; 8];
+    mutable type_first_case: [u32; 8];
+    mutable type_first_link: [u32; 8];
+    mutable pending_case_owner: [u32; 2];
+    mutable link_is_case: [bool; 4];
+    mutable link_dependent: [u32; 4];
+    mutable link_next: [u32; 4];
+    mutable queue: [u32; 8];
+
+    let prefix: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
         |inh|::empty_inhabitation_meta(),
         @contracts[..],
         7u64,
         @fields[..],
-        3u64,
-        @mutable ids[..],
+        4u64,
+        @mutable sparse_ids[0u64..0u64],
         @mutable type_empty[..],
-        @mutable type_has_cases[..],
         @mutable type_cases_left[..],
         @mutable type_first_case[..],
         @mutable type_first_link[..],
-        @mutable case_owner[..],
-        @mutable case_empty[..],
+        @mutable pending_case_owner[..],
         @mutable link_is_case[..],
-        @mutable link_dep[..],
+        @mutable link_dependent[..],
         @mutable link_next[..],
         @mutable queue[..]
     );
-    require_true(m1.error_code == 0u8 && m1.dense && m1.type_count == 7u64);
-    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 1u64) == 0u8);
-    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 2u64) == 1u8);
-    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 3u64) == 1u8);
-    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 4u64) == 1u8);
-    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 5u64) == 0u8);
-    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 6u64) == 0u8);
-    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 7u64) == 0u8);
-    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_has_cases[..], @type_first_case[..], @case_empty[..], 3u64, 0u64) == 1u8);
-    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_has_cases[..], @type_first_case[..], @case_empty[..], 3u64, 1u64) == 1u8);
-    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_has_cases[..], @type_first_case[..], @case_empty[..], 3u64, 2u64) == 0u8);
-    require_true(|inh|::excludes_result(m1, @ids[..], @type_empty[..], true, 4u64));
-    require_true(!|inh|::excludes_result(m1, @ids[..], @type_empty[..], false, 4u64));
+    require_true(prefix.error_code == |inh|::EXTEND_OK && prefix.dense_count == 7u64 && prefix.type_count == 7u64);
+    require_true(prefix.link_count == 2u64);
+    require_true(|inh|::query_type_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], 1u64) == |inh|::STATUS_UNKNOWN);
+    require_true(|inh|::query_type_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], 2u64) == |inh|::STATUS_PROVED_EMPTY);
+    require_true(|inh|::query_type_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], 3u64) == |inh|::STATUS_PROVED_EMPTY);
+    require_true(|inh|::query_type_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], 4u64) == |inh|::STATUS_PROVED_EMPTY);
+    require_true(|inh|::query_type_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], 5u64) == |inh|::STATUS_UNKNOWN);
+    require_true(|inh|::query_type_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], 6u64) == |inh|::STATUS_UNKNOWN);
+    require_true(|inh|::query_type_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], 7u64) == |inh|::STATUS_UNKNOWN);
+    require_true(|inh|::query_case_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 3u64, 0u64) == |inh|::STATUS_PROVED_EMPTY);
+    require_true(|inh|::query_case_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 3u64, 1u64) == |inh|::STATUS_PROVED_EMPTY);
+    require_true(|inh|::query_case_status(prefix, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 3u64, 2u64) == |inh|::STATUS_UNKNOWN);
+    require_true(|inh|::excludes_result(prefix, @sparse_ids[0u64..0u64], @type_empty[..], true, 4u64));
+    require_true(!|inh|::excludes_result(prefix, @sparse_ids[0u64..0u64], @type_empty[..], false, 4u64));
 
-    fields[3u64] = |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 99u64 };
-    contracts[7u64] = |inh|::TypeContractRow {
-        type_id: 10u64,
-        shape_kind: 0u8,
-        case_count: 0u32,
-        array_length: 0u64,
-        element_type_id: 0u64,
-        requires_false: false,
-        excluded_case_mask: 0u64,
-        field_start: 3u32,
-        field_end: 4u32
-    };
-    let m_bad: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        m1,
+    contracts[7].type_id = 10u64;
+    contracts[7].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[7].field_start = 4u32;
+    contracts[7].field_end = 5u32;
+    fields[4].child_type_id = 99u64;
+    // Only one new edge is possible. Reuse one slot from the earlier cycle.
+    let short_buffer: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        prefix,
         @contracts[..],
         8u64,
         @fields[..],
-        4u64,
-        @mutable ids[..],
+        5u64,
+        @mutable sparse_ids[0u64..0u64],
         @mutable type_empty[..],
-        @mutable type_has_cases[..],
         @mutable type_cases_left[..],
         @mutable type_first_case[..],
         @mutable type_first_link[..],
-        @mutable case_owner[..],
-        @mutable case_empty[..],
-        @mutable link_is_case[..],
-        @mutable link_dep[..],
-        @mutable link_next[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[0u64..1u64],
+        @mutable link_dependent[0u64..1u64],
+        @mutable link_next[0u64..1u64],
         @mutable queue[..]
     );
-    require_true(m_bad.error_code == 4u8 && m_bad.error_id == 99u64 && m_bad.type_count == 7u64);
-
-    fields[3u64] = |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 4u64 };
-    let m2: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        m1,
+    require_true(short_buffer.error_code == |inh|::EXTEND_CAPACITY);
+    require_true(short_buffer.type_count == 7u64 && short_buffer.dense_count == 7u64 && sparse_ids[0] == 0u64);
+    let missing_child: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        short_buffer,
         @contracts[..],
         8u64,
         @fields[..],
-        4u64,
-        @mutable ids[..],
+        5u64,
+        @mutable sparse_ids[..],
         @mutable type_empty[..],
-        @mutable type_has_cases[..],
         @mutable type_cases_left[..],
         @mutable type_first_case[..],
         @mutable type_first_link[..],
-        @mutable case_owner[..],
-        @mutable case_empty[..],
-        @mutable link_is_case[..],
-        @mutable link_dep[..],
-        @mutable link_next[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[0u64..1u64],
+        @mutable link_dependent[0u64..1u64],
+        @mutable link_next[0u64..1u64],
         @mutable queue[..]
     );
-    require_true(m2.error_code == 0u8 && !m2.dense && m2.type_count == 8u64);
-    require_true(|inh|::query_type_status(m2, @ids[..], @type_empty[..], 10u64) == 1u8);
-    require_true(|inh|::query_type_status(m2, @ids[..], @type_empty[..], 1u64) == 0u8);
+    require_true(missing_child.error_code == |inh|::EXTEND_MISSING_TYPE && missing_child.error_id == 99u64 && missing_child.type_count == 7u64);
+
+    fields[4].child_type_id = 4u64;
+    let extended: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        missing_child,
+        @contracts[..],
+        8u64,
+        @fields[..],
+        5u64,
+        @mutable sparse_ids[..],
+        @mutable type_empty[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[0u64..1u64],
+        @mutable link_dependent[0u64..1u64],
+        @mutable link_next[0u64..1u64],
+        @mutable queue[..]
+    );
+    require_true(extended.link_count == 0u64);
+    require_true(|inh|::find_type_index(@sparse_ids[..], 8u64, 7u64, 0u64) == 8u64);
+    require_true(|inh|::find_type_index(@sparse_ids[..], 8u64, 7u64, 7u64) == 6u64);
+    require_true(sparse_ids[0] == 10u64);
+    require_true(|inh|::query_type_status(extended, @sparse_ids[..], @type_empty[..], 8u64) == |inh|::STATUS_UNKNOWN);
+    require_true(|inh|::query_type_status(extended, @sparse_ids[..], @type_empty[..], 4u64) == |inh|::STATUS_PROVED_EMPTY);
+    require_true(extended.error_code == |inh|::EXTEND_OK && extended.dense_count == 7u64 && extended.type_count == 8u64);
+    require_true(|inh|::query_type_status(extended, @sparse_ids[..], @type_empty[..], 10u64) == |inh|::STATUS_PROVED_EMPTY);
+    require_true(|inh|::query_type_status(extended, @sparse_ids[..], @type_empty[..], 1u64) == |inh|::STATUS_UNKNOWN);
 }
 
-public machine test_case_progress_and_outcome_scc_vs_rounds()
+machine check_single_outcome(
+    cyclic: bool,
+    capacity: u64,
+    expected_error: u8
+)
+    requires capacity <= 1u64
+    crashes? Trap
+{
+    mutable specs: [|out|::MachineOutcomeSpec; 1];
+    specs[0].body_suspends = true;
+    let count: u32 = match cyclic {
+        true -> 1u32,
+        false -> 0u32
+    };
+    specs[0].call_end = count;
+    mutable calls: [|out|::CallSiteSpec; 1];
+    let members: [u32; 1] = [0u32];
+    let components: [u32; 1] = [0u32];
+    let offsets: [u32; 2] = [0u32, 1u32];
+    let reverse_offsets: [u32; 2] = [0u32, count];
+    let cycles: [bool; 1] = [cyclic];
+    mutable reached: [|out|::ReachedRow; 1];
+    mutable states: [u8; 1] = [255u8];
+    mutable outcomes: [|out|::OutcomeRow; 1];
+    outcomes[0].blocks = true;
+    let result: |out|::SettleSummary = |out|::settle_outcomes_scc(
+        1u64,
+        @specs[..],
+        @calls[..],
+        count as u64,
+        1u64,
+        @offsets[..],
+        @members[..],
+        @cycles[..],
+        @components[..],
+        @reverse_offsets[..],
+        @members[..],
+        @mutable reached[..],
+        @mutable states[0u64..capacity],
+        @mutable outcomes[..]
+    );
+    require_true(result.error_code == expected_error);
+    match expected_error == |out|::SETTLE_OK {
+        true -> {
+            require_true(outcomes[0].suspends && !outcomes[0].blocks);
+            require_true(result.visit_count == 1u64 + (count as u64));
+        },
+        false -> require_true(result.visit_count == 0u64 && !outcomes[0].suspends && outcomes[0].blocks)
+    }
+}
+
+public machine test_outcome_visit_storage_is_only_needed_for_cycles()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap
 {
-    let raw: [u32; 5] = [7u32, 2u32, 7u32, 5u32, 2u32];
-    mutable cases: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable closed: [bool; 5] = [false, false, false, false, false];
-    let u_len: u64 = |inh|::init_case_progress(@raw[..], 5u64, @mutable cases[..], @mutable closed[..]);
-    require_true(u_len == 3u64 && cases[0u64] == 2u32 && cases[1u64] == 5u32 && cases[2u64] == 7u32);
-    require_true(!|inh|::case_progress_is_closed(@cases[..], @closed[..], u_len, 5u32));
-    require_true(|inh|::case_progress_close(@cases[..], @mutable closed[..], u_len, 5u32));
-    require_true(|inh|::case_progress_is_closed(@cases[..], @closed[..], u_len, 5u32));
-    require_true(!|inh|::case_progress_is_closed(@cases[..], @closed[..], u_len, 2u32));
+    check_single_outcome(false, 0u64, |out|::SETTLE_OK);
+    check_single_outcome(true, 0u64, |out|::SETTLE_ERR_INCOMPLETE);
+    check_single_outcome(true, 1u64, |out|::SETTLE_OK);
+}
 
+machine initialize_outcome_cycle(
+    specs: @mutable [|out|::MachineOutcomeSpec; 257],
+    calls: @mutable [|out|::CallSiteSpec; 257],
+    members: @mutable [u32; 257],
+    offsets: @mutable [u32; 258],
+    callers: @mutable [u32; 257],
+    index: u64
+)
+    requires index <= 257u64
+    terminates by 257u64 - index
+{
+    transition index < 257u64 {
+        false -> {
+            offsets[257] = 257u32;
+        },
+        true -> {
+            let next: u64 = match index == 256u64 {
+                true -> 0u64,
+                false -> index + 1u64
+            };
+            specs[index].is_local_body = true;
+            specs[index].body_suspends = index == 256u64;
+            specs[index].call_start = index as u32;
+            specs[index].call_end = (index + 1u64) as u32;
+            calls[index].callee_index = next as u32;
+            members[index] = index as u32;
+            offsets[index] = index as u32;
+            callers[next] = index as u32;
+            initialize_outcome_cycle(specs, calls, members, offsets, callers, index + 1u64)
+        }
+    }
+}
+
+public machine test_outcome_propagates_around_long_cycle()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    mutable specs: [|out|::MachineOutcomeSpec; 257];
+    mutable calls: [|out|::CallSiteSpec; 257];
+    mutable members: [u32; 257];
+    mutable offsets: [u32; 258];
+    mutable callers: [u32; 257];
+    initialize_outcome_cycle(@mutable specs, @mutable calls, @mutable members, @mutable offsets, @mutable callers, 0u64);
+    let boundaries: [u32; 2] = [0u32, 257u32];
+    let cyclic: [bool; 1] = [true];
+    mutable components: [u32; 257];
+    mutable reached: [|out|::ReachedRow; 257];
+    mutable states: [u8; 257];
+    states[0] = 2u8;
+    mutable outcomes: [|out|::OutcomeRow; 257];
+    let result: |out|::SettleSummary = |out|::settle_outcomes_scc(
+        257u64,
+        @specs[..],
+        @calls[..],
+        257u64,
+        1u64,
+        @boundaries[..],
+        @members[..],
+        @cyclic[..],
+        @components[..],
+        @offsets[..],
+        @callers[..],
+        @mutable reached[..],
+        @mutable states[..],
+        @mutable outcomes[..]
+    );
+    require_true(result.error_code == 0u8);
+    require_true(outcomes[256].suspends && outcomes[1].suspends);
+    require_true(outcomes[0].suspends);
+}
+
+public machine test_inline_case_progress_needs_no_scratch()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    let cases: [u32; 7] = [7u32, 2u32, 7u32, 5u32, 2u32, 0u32, 63u32];
+    mutable words: [|inh|::CaseWord; 1];
+    mutable progress: |inh|::CaseProgress = |inh|::init_case_progress(@cases[..], @mutable words[0u64..0u64]);
+    require_true(progress.valid && progress.word_count == 0u64);
+    require_true(!|inh|::case_progress_is_closed(progress, @words[..], 5u32));
+    require_true(|inh|::case_progress_close(@mutable progress, @mutable words[0u64..0u64], 5u32));
+    require_true(|inh|::case_progress_is_closed(progress, @words[..], 5u32));
+    require_true(!|inh|::case_progress_is_closed(progress, @words[..], 2u32));
+    require_true(!|inh|::case_progress_close(@mutable progress, @mutable words[..], 6u32));
+    require_true(|inh|::case_progress_close(@mutable progress, @mutable words[..], 0u32));
+    require_true(|inh|::case_progress_close(@mutable progress, @mutable words[..], 63u32));
+    require_true(|inh|::case_progress_is_closed(progress, @words[..], 0u32));
+    require_true(|inh|::case_progress_is_closed(progress, @words[..], 63u32));
+
+    progress = |inh|::init_case_progress(@cases[0u64..0u64], @mutable words[..]);
+    require_true(progress.valid && !|inh|::case_progress_close(@mutable progress, @mutable words[..], 0u32));
+}
+
+public machine test_sparse_case_progress_reuses_occupied_words()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    let cases: [u32; 7] = [
+        4294967295u32,
+        64u32,
+        127u32,
+        0u32,
+        63u32,
+        64u32,
+        4294967295u32
+    ];
+    mutable words: [|inh|::CaseWord; 2];
+    mutable progress: |inh|::CaseProgress = |inh|::init_case_progress(@cases[..], @mutable words[..]);
+    require_true(progress.valid && progress.word_count == 2u64);
+    require_true(|inh|::case_progress_close(@mutable progress, @mutable words[..], 64u32));
+    require_true(|inh|::case_progress_close(@mutable progress, @mutable words[..], 4294967295u32));
+    require_true(|inh|::case_progress_close(@mutable progress, @mutable words[..], 64u32));
+    require_true(|inh|::case_progress_is_closed(progress, @words[..], 64u32));
+    require_true(|inh|::case_progress_is_closed(progress, @words[..], 4294967295u32));
+    require_true(!|inh|::case_progress_is_closed(progress, @words[..], 0u32));
+    require_true(!|inh|::case_progress_is_closed(progress, @words[..], 63u32));
+    require_true(!|inh|::case_progress_is_closed(progress, @words[..], 127u32));
+    require_true(!|inh|::case_progress_close(@mutable progress, @mutable words[..], 65u32));
+    require_true(!|inh|::case_progress_close(@mutable progress, @mutable words[..], 128u32));
+
+    progress = |inh|::init_case_progress(@cases[1u64..6u64], @mutable words[..]);
+    require_true(progress.valid && progress.word_count == 1u64);
+    require_true(!|inh|::case_progress_is_closed(progress, @words[..], 64u32));
+    require_true(!|inh|::case_progress_close(@mutable progress, @mutable words[..], 4294967295u32));
+
+    progress = |inh|::init_case_progress(@cases[..], @mutable words[0u64..1u64]);
+    require_true(!progress.valid && progress.word_count == 0u64);
+    require_true(!|inh|::case_progress_close(@mutable progress, @mutable words[..], 0u32));
+    require_true(!|inh|::case_progress_close(@mutable progress, @mutable words[..], 4294967295u32));
+}
+
+public machine test_outcome_scc_vs_rounds()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
     let ds: |out|::MachineOutcomeSpec = default_spec();
     mutable specs: [|out|::MachineOutcomeSpec; 4] = [ds, ds, ds, ds];
     let dc: |out|::CallSiteSpec = default_call();
@@ -650,8 +1160,7 @@ public machine test_case_progress_and_outcome_scc_vs_rounds()
     let er: |out|::ReachedRow = |out|::empty_reached();
     mutable r_scc: [|out|::ReachedRow; 4] = [er, er, er, er];
     mutable r_rnd: [|out|::ReachedRow; 4] = [er, er, er, er];
-    mutable stale: [bool; 4] = [false, false, false, false];
-    mutable refused: [bool; 4] = [false, false, false, false];
+    mutable states: [u8; 4] = [1u8, 2u8, 1u8, 2u8];
     let eo: |out|::OutcomeRow = |out|::empty_outcome();
     mutable out_scc: [|out|::OutcomeRow; 4] = [eo, eo, eo, eo];
     mutable out_rnd: [|out|::OutcomeRow; 4] = [eo, eo, eo, eo];
@@ -669,8 +1178,7 @@ public machine test_case_progress_and_outcome_scc_vs_rounds()
         @rev_offsets[..],
         @rev_callers[..],
         @mutable r_scc[..],
-        @mutable stale[..],
-        @mutable refused[..],
+        @mutable states[..],
         @mutable out_scc[..]
     );
     let s_rnd: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(4u64, @specs[..], @calls[..], 5u64, @mutable r_rnd[..], @mutable out_rnd[..]);

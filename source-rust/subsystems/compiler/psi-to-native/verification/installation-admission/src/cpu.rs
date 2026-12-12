@@ -208,6 +208,8 @@ impl Footprint {
         let mut registers = Vec::new();
         let mut reads = Vec::new();
         let mut floating_control = false;
+        let unit_table = (!self.units.is_empty() || !self.reads.is_empty())
+            .then(|| UnitRegisterTable::build(model));
         let mut ui = 0;
         let mut ri = 0;
         while ui < self.units.len() || ri < self.reads.len() {
@@ -262,7 +264,9 @@ impl Footprint {
                         | RegisterUnitKind::StackPointer
                 );
             let register = if in_reads || tracks_write {
-                register_for_unit(model, unit, declaration.kind)
+                unit_table
+                    .as_ref()
+                    .and_then(|table| table.register_for_unit(unit, declaration.kind))
             } else {
                 None
             };
@@ -273,7 +277,9 @@ impl Footprint {
                 if let Some(register) = register {
                     registers.push(register);
                 } else if declaration.kind != RegisterUnitKind::StackPointer
-                    && !is_evex_volatile_zmm_unit(model, unit)
+                    && !unit_table
+                        .as_ref()
+                        .is_some_and(|table| table.is_evex_volatile_zmm(unit))
                 {
                     return Err(Error::Unsupported(
                         "entry register unit has no calling-plan identity",
@@ -295,122 +301,167 @@ impl Footprint {
     }
 }
 
-const AARCH64_X_NAMES: [&str; 31] = [
-    "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14",
-    "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27",
-    "x28", "x29", "x30",
-];
-const AARCH64_Q_NAMES: [&str; 32] = [
-    "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11", "q12", "q13", "q14",
-    "q15", "q16", "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25", "q26", "q27",
-    "q28", "q29", "q30", "q31",
-];
-const AARCH64_D_NAMES: [&str; 32] = [
-    "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10", "d11", "d12", "d13", "d14",
-    "d15", "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "d24", "d25", "d26", "d27",
-    "d28", "d29", "d30", "d31",
-];
-const X86_YMM_NAMES: [&str; 16] = [
-    "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10",
-    "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
-];
-const X86_XMM_NAMES: [&str; 16] = [
-    "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10",
-    "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
-];
-// EVEX-only zmm16..zmm31 are caller-saved on both System V and Microsoft x64
-// ABIs and are never part of the 16-lane XMM calling-plan register bank; their
-// architectural use/clobber is still tracked via `MachineState::VectorRegisters`.
-const X86_EVEX_ZMM_NAMES: [&str; 16] = [
-    "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23", "zmm24", "zmm25",
-    "zmm26", "zmm27", "zmm28", "zmm29", "zmm30", "zmm31",
-];
-
-fn is_evex_volatile_zmm_unit(model: &PhysicalRegisterModel, unit: RegisterUnitId) -> bool {
-    X86_EVEX_ZMM_NAMES.iter().any(|name| {
-        model
-            .view_named(name)
-            .is_some_and(|view| view.units.contains(&unit))
-    })
+#[derive(Clone, Copy, Default)]
+struct UnitRegisterEntry {
+    general: Option<MachineRegister>,
+    vector: Option<MachineRegister>,
+    evex_volatile_zmm: bool,
 }
 
-fn register_for_unit(
-    model: &PhysicalRegisterModel,
-    unit: RegisterUnitId,
-    kind: RegisterUnitKind,
-) -> Option<MachineRegister> {
-    use MachineRegister::*;
-    let check_general = !matches!(kind, RegisterUnitKind::VectorLane);
-    let check_vector = !matches!(
-        kind,
-        RegisterUnitKind::IntegerLane | RegisterUnitKind::StackPointer
-    );
-    if model.view_named("x0").is_some() {
-        if check_general {
-            for (index, name) in AARCH64_X_NAMES.iter().enumerate() {
-                if model
-                    .view_named(name)
-                    .is_some_and(|view| view.units.contains(&unit))
-                {
-                    return Some(Aarch64X(index as u8));
-                }
-            }
-        }
-        if check_vector {
-            for index in 0..32 {
-                if model
-                    .view_named(AARCH64_Q_NAMES[index])
-                    .or_else(|| model.view_named(AARCH64_D_NAMES[index]))
-                    .is_some_and(|view| view.units.contains(&unit))
-                {
-                    return Some(Aarch64V(index as u8));
-                }
-            }
-        }
+struct UnitRegisterTable {
+    entries: Vec<UnitRegisterEntry>,
+}
+
+fn parse_numbered_reg(name: &str, prefix: &str, limit: usize) -> Option<usize> {
+    let suffix = name.strip_prefix(prefix)?;
+    if suffix.is_empty() || (suffix.len() > 1 && suffix.starts_with('0')) {
         return None;
     }
-    if check_general {
-        const GENERAL: [(&str, MachineRegister); 16] = [
-            ("rax", X86Rax),
-            ("rcx", X86Rcx),
-            ("rdx", X86Rdx),
-            ("rbx", X86Rbx),
-            ("rsp", X86Rsp),
-            ("rbp", X86Rbp),
-            ("rsi", X86Rsi),
-            ("rdi", X86Rdi),
-            ("r8", X86R8),
-            ("r9", X86R9),
-            ("r10", X86R10),
-            ("r11", X86R11),
-            ("r12", X86R12),
-            ("r13", X86R13),
-            ("r14", X86R14),
-            ("r15", X86R15),
+    let idx = suffix.parse::<usize>().ok()?;
+    (idx < limit).then_some(idx)
+}
+
+fn x86_general_index(name: &str) -> Option<usize> {
+    match name {
+        "rax" => Some(0),
+        "rcx" => Some(1),
+        "rdx" => Some(2),
+        "rbx" => Some(3),
+        "rsp" => Some(4),
+        "rbp" => Some(5),
+        "rsi" => Some(6),
+        "rdi" => Some(7),
+        "r8" => Some(8),
+        "r9" => Some(9),
+        "r10" => Some(10),
+        "r11" => Some(11),
+        "r12" => Some(12),
+        "r13" => Some(13),
+        "r14" => Some(14),
+        "r15" => Some(15),
+        _ => None,
+    }
+}
+
+impl UnitRegisterTable {
+    fn build(model: &PhysicalRegisterModel) -> Self {
+        use MachineRegister::*;
+        const X86_GENERAL_REGS: [MachineRegister; 16] = [
+            X86Rax, X86Rcx, X86Rdx, X86Rbx, X86Rsp, X86Rbp, X86Rsi, X86Rdi, X86R8, X86R9, X86R10,
+            X86R11, X86R12, X86R13, X86R14, X86R15,
         ];
-        for (name, register) in GENERAL {
-            if model
-                .view_named(name)
-                .is_some_and(|view| view.units.contains(&unit))
+        let mut aarch64_x = [None::<usize>; 31];
+        let mut aarch64_q = [None::<usize>; 32];
+        let mut aarch64_d = [None::<usize>; 32];
+        let mut x86_gen = [None::<usize>; 16];
+        let mut x86_ymm = [None::<usize>; 16];
+        let mut x86_xmm = [None::<usize>; 16];
+        // EVEX-only zmm16..zmm31 are caller-saved on both System V and Microsoft x64
+        // ABIs and are never part of the 16-lane XMM calling-plan register bank; their
+        // architectural use/clobber is still tracked via `MachineState::VectorRegisters`.
+        let mut x86_evex_zmm = [None::<usize>; 16];
+        let mut max_unit = 0usize;
+        let mut any_unit = false;
+        for (vidx, view) in model.views.iter().enumerate() {
+            for unit in &view.units {
+                max_unit = max_unit.max(unit.0 as usize);
+                any_unit = true;
+            }
+            let name = view.name.as_str();
+            if let Some(i) = parse_numbered_reg(name, "x", 31) {
+                aarch64_x[i].get_or_insert(vidx);
+            } else if let Some(i) = parse_numbered_reg(name, "q", 32) {
+                aarch64_q[i].get_or_insert(vidx);
+            } else if let Some(i) = parse_numbered_reg(name, "d", 32) {
+                aarch64_d[i].get_or_insert(vidx);
+            } else if let Some(i) = x86_general_index(name) {
+                x86_gen[i].get_or_insert(vidx);
+            } else if let Some(i) = parse_numbered_reg(name, "ymm", 16) {
+                x86_ymm[i].get_or_insert(vidx);
+            } else if let Some(i) = parse_numbered_reg(name, "xmm", 16) {
+                x86_xmm[i].get_or_insert(vidx);
+            } else if let Some(i) = parse_numbered_reg(name, "zmm", 32)
+                && i >= 16
             {
-                return Some(register);
+                x86_evex_zmm[i - 16].get_or_insert(vidx);
             }
         }
-    }
-    if check_vector {
-        for index in 0..16 {
-            if model
-                .view_named(X86_YMM_NAMES[index])
-                .is_some_and(|view| view.units.contains(&unit))
-                || model
-                    .view_named(X86_XMM_NAMES[index])
-                    .is_some_and(|view| view.units.contains(&unit))
-            {
-                return Some(X86Xmm(index as u8));
+        let table_len = if any_unit { max_unit + 1 } else { 0 };
+        let mut entries = vec![UnitRegisterEntry::default(); table_len];
+        if aarch64_x[0].is_some() {
+            for (index, slot) in aarch64_x.into_iter().enumerate() {
+                if let Some(vidx) = slot {
+                    for &unit in &model.views[vidx].units {
+                        entries[unit.0 as usize]
+                            .general
+                            .get_or_insert(Aarch64X(index as u8));
+                    }
+                }
+            }
+            for index in 0..32 {
+                if let Some(vidx) = aarch64_q[index].or(aarch64_d[index]) {
+                    for &unit in &model.views[vidx].units {
+                        entries[unit.0 as usize]
+                            .vector
+                            .get_or_insert(Aarch64V(index as u8));
+                    }
+                }
+            }
+        } else {
+            for (index, slot) in x86_gen.into_iter().enumerate() {
+                if let Some(vidx) = slot {
+                    for &unit in &model.views[vidx].units {
+                        entries[unit.0 as usize]
+                            .general
+                            .get_or_insert(X86_GENERAL_REGS[index]);
+                    }
+                }
+            }
+            for index in 0..16 {
+                for vidx in [x86_ymm[index], x86_xmm[index]].into_iter().flatten() {
+                    for &unit in &model.views[vidx].units {
+                        entries[unit.0 as usize]
+                            .vector
+                            .get_or_insert(X86Xmm(index as u8));
+                    }
+                }
             }
         }
+        for vidx in x86_evex_zmm.into_iter().flatten() {
+            for &unit in &model.views[vidx].units {
+                entries[unit.0 as usize].evex_volatile_zmm = true;
+            }
+        }
+        Self { entries }
     }
-    None
+
+    #[inline]
+    fn register_for_unit(
+        &self,
+        unit: RegisterUnitId,
+        kind: RegisterUnitKind,
+    ) -> Option<MachineRegister> {
+        let entry = self.entries.get(unit.0 as usize)?;
+        let check_general = !matches!(kind, RegisterUnitKind::VectorLane);
+        let check_vector = !matches!(
+            kind,
+            RegisterUnitKind::IntegerLane | RegisterUnitKind::StackPointer
+        );
+        if check_general && let Some(reg) = entry.general {
+            return Some(reg);
+        }
+        if check_vector && let Some(reg) = entry.vector {
+            return Some(reg);
+        }
+        None
+    }
+
+    #[inline]
+    fn is_evex_volatile_zmm(&self, unit: RegisterUnitId) -> bool {
+        self.entries
+            .get(unit.0 as usize)
+            .is_some_and(|entry| entry.evex_volatile_zmm)
+    }
 }
 
 pub fn authenticated_callable_cpu_targets<'a>(
@@ -591,5 +642,80 @@ mod tests {
             .finish(&model)
             .expect_err("unrecognized VectorLane unit must still fail closed");
         assert!(err.to_string().contains("no calling-plan identity"));
+    }
+
+    #[test]
+    fn unit_register_table_matches_aarch64_and_x86_precedence() {
+        let aarch64 = PhysicalRegisterModel {
+            architecture: target::Architecture::Aarch64,
+            units: vec![
+                RegisterUnit {
+                    id: RegisterUnitId(0),
+                    name: "x0.bits0_63".into(),
+                    bits: 64,
+                    kind: RegisterUnitKind::IntegerLane,
+                },
+                RegisterUnit {
+                    id: RegisterUnitId(1),
+                    name: "v0.bits0_127".into(),
+                    bits: 128,
+                    kind: RegisterUnitKind::VectorLane,
+                },
+                RegisterUnit {
+                    id: RegisterUnitId(2),
+                    name: "v1.bits0_63".into(),
+                    bits: 64,
+                    kind: RegisterUnitKind::VectorLane,
+                },
+            ],
+            views: vec![
+                RegisterView {
+                    id: RegisterViewId(0),
+                    name: "x0".into(),
+                    class: RegisterClassId(0),
+                    units: vec![RegisterUnitId(0)],
+                    write_units: vec![RegisterUnitId(0)],
+                    bits: 64,
+                    write_semantics: RegisterWriteSemantics::ExactView,
+                    allocatable: true,
+                },
+                RegisterView {
+                    id: RegisterViewId(1),
+                    name: "q0".into(),
+                    class: RegisterClassId(1),
+                    units: vec![RegisterUnitId(1)],
+                    write_units: vec![RegisterUnitId(1)],
+                    bits: 128,
+                    write_semantics: RegisterWriteSemantics::ExactView,
+                    allocatable: true,
+                },
+                RegisterView {
+                    id: RegisterViewId(2),
+                    name: "d1".into(),
+                    class: RegisterClassId(1),
+                    units: vec![RegisterUnitId(2)],
+                    write_units: vec![RegisterUnitId(2)],
+                    bits: 64,
+                    write_semantics: RegisterWriteSemantics::ExactView,
+                    allocatable: true,
+                },
+            ],
+            classes: Vec::new(),
+            conventions: Vec::new(),
+            reservations: Vec::new(),
+        };
+        let table = UnitRegisterTable::build(&aarch64);
+        assert_eq!(
+            table.register_for_unit(RegisterUnitId(0), RegisterUnitKind::IntegerLane),
+            Some(MachineRegister::Aarch64X(0))
+        );
+        assert_eq!(
+            table.register_for_unit(RegisterUnitId(1), RegisterUnitKind::VectorLane),
+            Some(MachineRegister::Aarch64V(0))
+        );
+        assert_eq!(
+            table.register_for_unit(RegisterUnitId(2), RegisterUnitKind::VectorLane),
+            Some(MachineRegister::Aarch64V(1))
+        );
     }
 }

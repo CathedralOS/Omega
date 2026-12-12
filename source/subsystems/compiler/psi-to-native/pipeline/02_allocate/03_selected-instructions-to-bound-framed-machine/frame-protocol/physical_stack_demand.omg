@@ -179,65 +179,67 @@ public machine architecture_linkage_bytes(
     }
 }
 
-// Binary search for a `u32` in a sorted slice using `(lo, hi, budget)` for zero-warning termination.
-machine binary_search_u32(
+// Binary search for a `u32` in a sorted slice using `(lo, span)` for structurally total zero-fuel termination.
+machine binary_search_u32_span(
     lo: u64,
-    hi: u64,
-    budget: u64,
+    span: u64,
     needle: u32,
     sorted: @[u32]
 ) -> bool
-    requires lo <= hi
-    requires hi <= sorted.length
-    terminates by budget
+    requires lo <= sorted.length
+    requires span <= sorted.length - lo
+    terminates by span
 {
-    match lo >= hi || budget == 0u64 {
+    match span == 0u64 {
         true -> false,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < sorted.length - lo {
+                false -> false,
                 true -> {
+                    let mid: u64 = lo + half;
                     let v: u32 = sorted[mid];
                     match v == needle {
                         true -> true,
                         false ->
                             match v < needle {
-                                true -> binary_search_u32(mid + 1u64, hi, budget - 1u64, needle, sorted),
-                                false -> binary_search_u32(lo, mid, budget - 1u64, needle, sorted)
+                                true -> binary_search_u32_span(mid + 1u64, span_m1 - half, needle, sorted),
+                                false -> binary_search_u32_span(lo, half, needle, sorted)
                             }
                     }
-                },
-                false -> false
+                }
             }
         }
     }
 }
 
 // Lower-bound binary search for the first call contract with `inst_id >= needle`.
-machine lower_bound_contract(
+machine lower_bound_contract_span(
     lo: u64,
-    hi: u64,
-    budget: u64,
+    span: u64,
     needle: u32,
     contracts: @[CallContractRow]
 ) -> u64
-    requires lo <= hi
-    requires hi <= contracts.length
-    terminates by budget
+    requires lo <= contracts.length
+    requires span <= contracts.length - lo
+    terminates by span
 {
-    match lo >= hi || budget == 0u64 {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < contracts.length - lo {
+                false -> lo,
                 true -> {
+                    let mid: u64 = lo + half;
                     let c: CallContractRow = contracts[mid];
                     match c.inst_id < needle {
-                        true -> lower_bound_contract(mid + 1u64, hi, budget - 1u64, needle, contracts),
-                        false -> lower_bound_contract(lo, mid, budget - 1u64, needle, contracts)
+                        true -> lower_bound_contract_span(mid + 1u64, span_m1 - half, needle, contracts),
+                        false -> lower_bound_contract_span(lo, half, needle, contracts)
                     }
-                },
-                false -> lo
+                }
             }
         }
     }
@@ -252,17 +254,22 @@ machine find_contract_for_inst(
     requires start <= contracts.length
     requires count <= contracts.length - start
 {
-    let end: u64 = start + count;
-    let pos: u64 = lower_bound_contract(start, end, count, inst_id, contracts);
-    match pos < end && pos < contracts.length {
-        true -> {
-            let c: CallContractRow = contracts[pos];
-            match c.inst_id == inst_id {
-                true -> FindU64 { found: true, index: pos },
+    match count == 0u64 {
+        true -> FindU64 { found: false, index: 0u64 },
+        false -> {
+            let end: u64 = start + count;
+            let pos: u64 = lower_bound_contract_span(start, count, inst_id, contracts);
+            match pos < end && pos < contracts.length {
+                true -> {
+                    let c: CallContractRow = contracts[pos];
+                    match c.inst_id == inst_id {
+                        true -> FindU64 { found: true, index: pos },
+                        false -> FindU64 { found: false, index: 0u64 }
+                    }
+                },
                 false -> FindU64 { found: false, index: 0u64 }
             }
-        },
-        false -> FindU64 { found: false, index: 0u64 }
+        }
     }
 }
 
@@ -285,6 +292,20 @@ machine has_function_machine(
                 false -> has_function_machine(i + 1u64, count, machine_id, functions)
             }
         }
+    }
+}
+
+machine lookup_has_function_machine(
+    count: u64,
+    machine_id: u32,
+    functions: @[StackFunctionIn]
+) -> bool
+    requires count <= functions.length
+{
+    let direct: u64 = machine_id as u64;
+    match direct < count && functions[direct].machine_id == machine_id {
+        true -> true,
+        false -> has_function_machine(0u64, count, machine_id, functions)
     }
 }
 
@@ -367,7 +388,7 @@ machine emit_callable_targets(
             },
         false -> {
             let target_m: u32 = callable_targets[targets_start + t_idx];
-            match !has_function_machine(0u64, fn_count, target_m, functions) {
+            match !lookup_has_function_machine(fn_count, target_m, functions) {
                 true -> InstScanResult {
                         status: STACK_ERR_MISSING_TARGET_FUNCTION,
                         local_peak: local_peak,
@@ -499,7 +520,7 @@ machine scan_function_insts(
                                                         calls_cursor: calls_cursor
                                                     },
                                                 false ->
-                                                    match !has_function_machine(0u64, fn_count, c.target_machine_or_callee, functions) {
+                                                    match !lookup_has_function_machine(fn_count, c.target_machine_or_callee, functions) {
                                                         true ->
                                                             InstScanResult {
                                                                 status: STACK_ERR_MISSING_TARGET_FUNCTION,
@@ -641,7 +662,7 @@ machine handle_callable_call_inst(
                     let inv_res: FindU64 = find_callable_invocation(0u64, inv_count, machine_id, c.owner_kind, c.owner_id, c.owner_action_ordinal, invocations);
                     match !inv_res.found {
                         true -> {
-                            let reached: bool = binary_search_u32(0u64, reached_count, reached_count, machine_id, reached_machines);
+                            let reached: bool = reached_count > 0u64 && binary_search_u32_span(0u64, reached_count, machine_id, reached_machines);
                             match reached {
                                 true -> InstScanResult {
                                         status: STACK_ERR_LOST_REACHED_CALLABLE,

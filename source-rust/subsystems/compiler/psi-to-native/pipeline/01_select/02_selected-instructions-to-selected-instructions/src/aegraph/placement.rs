@@ -1,142 +1,485 @@
 //! Schedule the first write of each live result alongside its computation.
 //! Later destinations of the same class can copy that live result at the end.
-use super::{AeGraph, DpExtraction, EClassId, ENode, VirtualRegisterId};
+use super::{AeGraph, Architecture, DpExtraction, EClassId, ENode, VirtualRegisterId};
 
 #[derive(Clone, Copy, Default)]
 struct Action {
-    predecessors: u64,
     dependencies: u64,
-    destination_position: Option<usize>,
+    // Rooted external operands may be consumed before their first copy.
+    rooted_inputs: u64,
+    // Unrooted inputs stay live until their last scheduled consumer.
+    raw_inputs: u64,
+    threatened: u64,
+    destination: Option<usize>,
     input_last_use: Option<usize>,
+    literal: Option<u64>,
 }
 
 pub(super) struct Placement {
     pub(super) order: Vec<EClassId>,
+    pub(super) inputs: Vec<Option<VirtualRegisterId>>,
     pub(super) deferred: Vec<bool>,
-    pub(super) literals: Vec<Option<u64>>,
+    replacements: Vec<Option<Replacement>>,
+}
+
+#[derive(Clone, Copy)]
+enum Replacement {
+    Constant(u64),
+    Equivalent(super::egraph::ENodeId),
+}
+
+impl Replacement {
+    fn node(self, graph: &AeGraph) -> ENode {
+        match self {
+            Self::Constant(value) => ENode::Const(value),
+            Self::Equivalent(id) => graph.node(id),
+        }
+    }
+}
+
+impl Placement {
+    pub(super) fn replacement(&self, graph: &AeGraph, class: EClassId) -> Option<ENode> {
+        self.replacements[graph.find_const(class).0 as usize].map(|choice| choice.node(graph))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Plan {
+    pending: u64,
+    deferred: u64,
+    literals: u64,
+    order: [u8; 64],
+}
+
+impl Plan {
+    fn issue(mut self, index: usize) -> Self {
+        self.order[64 - self.pending.count_ones() as usize] = index as u8;
+        self.pending &= !(1 << index);
+        self
+    }
+
+    // In the distinct low-register model an x86 scalar copy is three
+    // bytes, a vector copy four and a small literal five. All are one
+    // word on Arm. Break ties by avoiding temporaries and then
+    // unnecessary rematerializations.
+    fn cost(&self, architecture: Architecture, vectors: u64) -> (u32, u32, u32) {
+        let copies = self.deferred.count_ones();
+        let literals = self.literals.count_ones();
+        let bytes = match architecture {
+            Architecture::X86_64 => {
+                3 * copies + (self.deferred & vectors).count_ones() + 2 * literals
+            }
+            Architecture::Aarch64 => 4 * copies,
+            // No native byte prices. Minimize the number of saves.
+            Architecture::Wasm32 | Architecture::Wasm64 => copies,
+        };
+        (bytes, copies, literals)
+    }
+}
+
+fn indices(mut mask: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let index = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        Some(index)
+    })
+}
+
+struct Search<'actions> {
+    architecture: Architecture,
+    actions: &'actions [Action],
+    rematerializable: u64,
+    vectors: u64,
+    remaining: usize,
+    best: Option<Plan>,
+}
+
+impl Search<'_> {
+    /// When all actions are independent, the earliest mutually blocked
+    /// writer and its partners form a clique. Keep the earliest and defer
+    /// a partner. This is sufficient if there are no cheaper literals or
+    /// shared inputs to preserve, and gives a first plan otherwise.
+    fn cycle_partner(&self, ready: u64, plan: Plan) -> Option<usize> {
+        let blocks = |reader: usize, writer: usize| {
+            let reads = (1 << reader) | self.actions[reader].raw_inputs;
+            reads & self.actions[writer].threatened & !(plan.deferred | plan.literals) != 0
+        };
+        let mut earliest = None;
+        for writer in indices(ready) {
+            let Some(position) = self.actions[writer].destination else {
+                continue;
+            };
+            if earliest.is_some_and(|(prior, _)| prior < position) {
+                continue;
+            }
+            if let Some(partner) = indices(ready & !(1 << writer))
+                .filter(|&other| blocks(writer, other) && blocks(other, writer))
+                .max_by_key(|&other| self.actions[other].destination)
+            {
+                earliest = Some((position, partner));
+            }
+        }
+        earliest.map(|(_, partner)| partner)
+    }
+
+    fn visit(&mut self, mut plan: Plan) {
+        if self.remaining == 0
+            || self.best.is_some_and(|best| {
+                best.cost(self.architecture, self.vectors)
+                    <= plan.cost(self.architecture, self.vectors)
+            })
+        {
+            return;
+        }
+        self.remaining -= 1;
+        while plan.pending != 0 {
+            let mut raw = 0;
+            let mut shared = 0;
+            let mut ready = 0;
+            for index in indices(plan.pending) {
+                let action = self.actions[index];
+                shared |= raw & action.raw_inputs;
+                raw |= action.raw_inputs;
+                // After a clobber, remaining users of a proved constant
+                // must wait for its literal. Earlier users read the input.
+                let dependencies = action.dependencies | (action.rooted_inputs & plan.literals);
+                if dependencies & plan.pending == 0 {
+                    ready |= 1 << index;
+                }
+            }
+            // A writer reads before it writes. Its own last use is safe.
+            let live = (plan.pending | raw) & !(plan.deferred | plan.literals);
+            let hazards = |index: usize| {
+                let action = self.actions[index];
+                action.threatened & live & !(1 << index) & (!action.raw_inputs | shared)
+            };
+            if let Some(index) = indices(ready).find(|&index| hazards(index) == 0) {
+                plan = plan.issue(index);
+                continue;
+            }
+
+            // Any ready computation can run in a temporary. The first
+            // branch always reaches a complete order before the budget.
+            let Some(first) = self
+                .cycle_partner(ready, plan)
+                .or_else(|| indices(ready).next())
+            else {
+                return;
+            };
+            let defer = |index: usize| {
+                let mut next = plan.issue(index);
+                next.deferred |= 1 << index;
+                next
+            };
+            self.visit(defer(first));
+            if ready == plan.pending
+                && shared == 0
+                && self.rematerializable & live == 0
+                && (self.architecture != Architecture::X86_64
+                    || self.vectors & ready == 0
+                    || self.vectors & ready == ready)
+            {
+                return;
+            }
+            for index in indices(ready) {
+                let blocked = hazards(index);
+                // Preserve each unrooted input once, even when several
+                // users need it. A rooted input has its own action that
+                // can be deferred separately or replaced by a literal.
+                if blocked & plan.pending & !self.rematerializable == 0 {
+                    let mut next = plan.issue(index);
+                    next.deferred |= blocked & raw;
+                    next.literals |= blocked & plan.pending;
+                    self.visit(next);
+                }
+                if index != first {
+                    self.visit(defer(index));
+                }
+            }
+            return;
+        }
+        self.best = Some(plan);
+    }
+}
+
+fn live_actions(actions: &[Action]) -> u64 {
+    let mut live = 0u64;
+    for (index, action) in actions.iter().enumerate() {
+        if action.destination.is_some() {
+            live |= 1 << index;
+        }
+    }
+    let mut work = live;
+    while work != 0 {
+        let index = work.trailing_zeros() as usize;
+        let found = actions[index].dependencies & !live;
+        work = (work & (work - 1)) | found;
+        live |= found;
+    }
+    live
 }
 
 /// The caller makes all external inputs available before issuing any action.
-/// A rooted input's action is its output copy, so a consumer of the raw input
-/// may precede that action. Unrooted inputs appear first and emit no code.
-///
-/// Use one machine word per predecessor set to bound the pairwise hazard
-/// checks. Larger regions use the scratch fallback.
+/// Unrooted inputs appear first and emit a copy only when preserved.
+/// Use one machine word per predecessor set. Larger regions keep the fallback.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn schedule(
     graph: &AeGraph,
     dp: &DpExtraction,
     order: &[EClassId],
     outputs: &[(VirtualRegisterId, usize)],
     roots: &[EClassId],
-    last_use: &[Option<usize>],
-    literal: impl Fn(VirtualRegisterId) -> Option<u64>,
+    architecture: Architecture,
+    price: impl Fn(ENode) -> Option<u32>,
+    input: impl Fn(EClassId, VirtualRegisterId) -> Option<(usize, Option<u64>)>,
 ) -> Option<Placement> {
     if order.len() > u64::BITS as usize || outputs.len() != roots.len() {
         return None;
     }
     let mut slots = vec![None; graph.class_count()];
     let mut actions = vec![Action::default(); order.len()];
+    let mut inputs = vec![None; graph.class_count()];
+    let mut vectors = 0;
     for (index, &class) in order.iter().enumerate() {
         let slot = &mut slots[graph.find_const(class).0 as usize];
         if slot.replace(index).is_some() {
             return None;
         }
         let node = graph.node(dp.class_cost(graph, class)?.best_node);
+        if matches!(node.reg_class(), super::RegFileClass::Vec128) {
+            vectors |= 1 << index;
+        }
         if let ENode::External(source) | ENode::ExternalVec(source) = node {
-            actions[index].input_last_use = Some((*last_use.get(source.0 as usize)?)?);
+            let (mut last_use, literal) = input(class, source)?;
+            let mut home = source;
+            if matches!(node, ENode::External(_)) {
+                actions[index].literal = literal;
+                // Equivalent scalar homes can die at different original
+                // instructions. The later cutoff dominates all earlier
+                // ones. Require the same proved value and a use in this
+                // region before selecting another home.
+                if let Some(value) = literal {
+                    for &alternative in graph.class_nodes(class) {
+                        if let ENode::External(candidate) = graph.node(alternative)
+                            && candidate != source
+                            && let Some((cutoff, Some(known))) = input(class, candidate)
+                            && known == value
+                            && cutoff > last_use
+                        {
+                            home = candidate;
+                            last_use = cutoff;
+                        }
+                    }
+                }
+            }
+            actions[index].input_last_use = Some(last_use);
+            inputs[graph.find_const(class).0 as usize] = Some(home);
         }
     }
     let slot_of = |class| slots[graph.find_const(class).0 as usize];
     for (&root, &(_, position)) in roots.iter().zip(outputs) {
-        actions[slot_of(root)?]
-            .destination_position
-            .get_or_insert(position);
+        actions[slot_of(root)?].destination.get_or_insert(position);
     }
 
+    // Original nodes, alternatives and their newly priced producers
+    // obey the same dependencies and read-before-write constraints.
+    let operands = |action: Action, node: ENode, actions: &[Action], slots: &[Option<usize>]| {
+        let mut updated = Action {
+            dependencies: 0,
+            rooted_inputs: 0,
+            raw_inputs: 0,
+            ..action
+        };
+        let (children, count) = node.children();
+        for &child in &children[..count] {
+            let dependency = slots[graph.find_const(child).0 as usize]?;
+            if actions[dependency].input_last_use.is_none() {
+                updated.dependencies |= 1 << dependency;
+            } else if actions[dependency].destination.is_some() {
+                updated.rooted_inputs |= 1 << dependency;
+            } else {
+                updated.raw_inputs |= 1 << dependency;
+            }
+        }
+        Some(updated)
+    };
     let mut result = Vec::with_capacity(order.len());
     let mut pending = 0u64;
+    let mut rematerializable = 0;
     for (index, &class) in order.iter().enumerate() {
         let action = actions[index];
-        if action.input_last_use.is_some() && action.destination_position.is_none() {
+        if action.input_last_use.is_some() && action.destination.is_none() {
             result.push(class);
             continue;
         }
         pending |= 1 << index;
-        // A rooted input reads itself. Other actions read the raw inputs
-        // among their children and wait for each computed child.
-        let mut earliest = action.input_last_use;
-        let (children, count) = graph
-            .node(dp.class_cost(graph, class)?.best_node)
-            .children();
-        for &child in &children[..count] {
-            let dependency = slot_of(child)?;
-            if let Some(position) = actions[dependency].input_last_use {
-                earliest = Some(earliest.map_or(position, |prior| prior.min(position)));
-            } else {
-                actions[index].dependencies |= 1 << dependency;
-            }
+        if action.literal.is_some() {
+            rematerializable |= 1 << index;
         }
-        // A destination can overlap an input that died at or before its
-        // original definition. Finish all such reads before the write. The
-        // same instruction reads its operands before defining its result.
-        if let Some(last) = earliest {
-            for (writer, other) in actions.iter_mut().enumerate() {
-                if writer != index && other.destination_position.is_some_and(|pos| last <= pos) {
-                    other.predecessors |= 1 << index;
+        actions[index] = operands(
+            action,
+            graph.node(dp.class_cost(graph, class)?.best_node),
+            &actions,
+            &slots,
+        )?;
+        if let Some(destination) = action.destination {
+            let mut threatened = 0;
+            for (reader, other) in actions.iter().enumerate() {
+                if other.input_last_use.is_some_and(|last| last <= destination) {
+                    threatened |= 1 << reader;
                 }
             }
+            actions[index].threatened = threatened;
         }
     }
 
-    // Break a write hazard by issuing a ready computation into a fresh
-    // temporary. Never break a true data dependency. Prefer a reader
-    // that unblocks other writes over a constant that cannot help.
-    let mut deferred = vec![false; graph.class_count()];
-    let mut literals = vec![None; graph.class_count()];
-    while pending != 0 {
-        let ready = |index: usize| {
-            pending & (1 << index) != 0 && pending & actions[index].dependencies == 0
+    // Spend one shared budget across the original and any cheaper ways
+    // to materialize a computed result. A partial order never wins.
+    let mut remaining = 256;
+    let mut place = |actions: &[Action], pending: u64| {
+        let mut search = Search {
+            architecture,
+            actions,
+            rematerializable,
+            vectors,
+            remaining,
+            best: None,
         };
-        let index = if let Some(index) = (0..actions.len())
-            .find(|&index| ready(index) && pending & actions[index].predecessors == 0)
-        {
-            index
-        } else {
-            let blockers = actions
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| pending & (1 << index) != 0)
-                .fold(0u64, |mask, (_, action)| mask | action.predecessors);
-            // A proved literal can remove a blocking copy's raw read.
-            // Other readers retain their own dependencies on that input.
-            let blocking = |index| ready(index) && blockers & (1 << index) != 0;
-            if let Some((reader, value)) = (0..actions.len())
-                .filter(|&index| blocking(index))
-                .find_map(|index| {
-                    let node = graph.node(dp.class_cost(graph, order[index])?.best_node);
-                    let ENode::External(source) = node else {
-                        return None;
-                    };
-                    Some((index, literal(source)?))
-                })
+        search.visit(Plan {
+            pending,
+            deferred: 0,
+            literals: 0,
+            order: [0; 64],
+        });
+        remaining = search.remaining;
+        search.best
+    };
+    let mut best = place(&actions, pending)?;
+    let mut replacements = vec![None::<Replacement>; graph.class_count()];
+    let mut order = std::borrow::Cow::Borrowed(order);
+    // A legal alternative can avoid a save by reusing a result or by
+    // reading an input early. Keep all live roots and shared dependencies.
+    for index in indices(pending) {
+        if best.deferred == 0 && best.literals == 0 {
+            break;
+        }
+        if pending & (1 << index) == 0 || actions[index].input_last_use.is_some() {
+            continue;
+        }
+        let class = graph.find_const(order[index]);
+        let original = dp.class_cost(graph, class)?.best_node;
+        for &alternative in graph.class_nodes(class) {
+            let node = graph.node(alternative);
+            if alternative == original
+                || matches!(node, ENode::External(_) | ENode::ExternalVec(_))
+                || node.reg_class() != graph.node(original).reg_class()
             {
-                literals[graph.find_const(order[reader]).0 as usize] = Some(value);
-                for action in &mut actions {
-                    action.predecessors &= !(1 << reader);
-                }
                 continue;
             }
-            let index = (0..actions.len()).find(|&index| blocking(index))?;
-            deferred[graph.find_const(order[index]).0 as usize] = true;
-            index
-        };
-        pending &= !(1 << index);
-        result.push(order[index]);
+            let Some(candidate_bytes) = price(node) else {
+                continue;
+            };
+            // A different encoding can free a threatened input earlier
+            // by first computing an intermediate absent from this cover.
+            // Only use original inputs whose lifetimes are already known.
+            let (children, count) = node.children();
+            let children = &children[..count];
+            let initial_len = order.len();
+            if children
+                .iter()
+                .any(|&child| slots[graph.find_const(child).0 as usize].is_none())
+            {
+                for producer in dp.schedule_roots(graph, children) {
+                    let slot = graph.find_const(producer).0 as usize;
+                    if slots[slot].is_some() {
+                        continue;
+                    }
+                    let Some(cost) = dp.class_cost(graph, producer) else {
+                        break;
+                    };
+                    let selected = graph.node(cost.best_node);
+                    if order.len() == u64::BITS as usize
+                        || matches!(selected, ENode::External(_) | ENode::ExternalVec(_))
+                        || price(selected).is_none()
+                    {
+                        break;
+                    }
+                    let Some(action) = operands(Action::default(), selected, &actions, &slots)
+                    else {
+                        break;
+                    };
+                    slots[slot] = Some(order.len());
+                    order.to_mut().push(producer);
+                    actions.push(action);
+                }
+            }
+            // A rejected alternative must leave all unused slots available
+            // for later candidates, even if only some producers fit.
+            let discard_producers =
+                |order: &mut std::borrow::Cow<'_, [EClassId]>,
+                 actions: &mut Vec<Action>,
+                 slots: &mut [Option<usize>]| {
+                    if actions.len() > initial_len {
+                        for producer in order.to_mut().drain(initial_len..) {
+                            slots[graph.find_const(producer).0 as usize] = None;
+                        }
+                        actions.truncate(initial_len);
+                    }
+                };
+            let operation = actions[index];
+            let Some(candidate) = operands(operation, node, &actions, &slots) else {
+                discard_producers(&mut order, &mut actions, &mut slots);
+                continue;
+            };
+            actions[index] = candidate;
+            let required = live_actions(&actions);
+            let removed = (pending & !required) | (1 << index);
+            // Only changed computations and placement premiums differ.
+            // Missing encoder prices leave the previous schedule intact.
+            let charge = |set: u64, base: u32| {
+                indices(set).try_fold(base, |sum, slot| {
+                    let prior_class = graph.find_const(order[slot]);
+                    let previous = match replacements[prior_class.0 as usize] {
+                        Some(choice) => choice.node(graph),
+                        None => graph.node(dp.class_cost(graph, prior_class)?.best_node),
+                    };
+                    sum.checked_add(price(previous)?)
+                })
+            };
+            if let Some(old_bytes) = charge(removed, best.cost(architecture, vectors).0)
+                && let Some(new_bytes) = charge(required & !pending, candidate_bytes)
+                && new_bytes < old_bytes
+                && let Some(next) = place(&actions, required)
+                && next.cost(architecture, vectors).0 < old_bytes - new_bytes
+            {
+                best = next;
+                pending = required;
+                replacements[class.0 as usize] = Some(Replacement::Equivalent(alternative));
+            } else {
+                actions[index] = operation;
+                discard_producers(&mut order, &mut actions, &mut slots);
+            }
+        }
+    }
+    let mut deferred = vec![false; graph.class_count()];
+    for index in indices(best.deferred) {
+        deferred[graph.find_const(order[index]).0 as usize] = true;
+    }
+    for index in indices(best.literals) {
+        replacements[graph.find_const(order[index]).0 as usize] =
+            Some(Replacement::Constant(actions[index].literal?));
+    }
+    for &index in &best.order[64 - pending.count_ones() as usize..] {
+        result.push(order[index as usize]);
     }
     Some(Placement {
         order: result,
+        inputs,
         deferred,
-        literals,
+        replacements,
     })
 }
 
@@ -161,9 +504,18 @@ mod tests {
         let model = TargetCostModel::for_architecture(Architecture::X86_64);
         let dp = DpExtraction::solve_roots(graph, &model, roots);
         let order = dp.schedule_roots(graph, roots);
-        schedule(graph, &dp, &order, &outputs, roots, last_use, |_| None)
-            .filter(|plan| !plan.deferred.contains(&true))
-            .map(|plan| plan.order)
+        schedule(
+            graph,
+            &dp,
+            &order,
+            &outputs,
+            roots,
+            model.arch,
+            |_| None,
+            |_, source| Some((last_use[source.0 as usize]?, None)),
+        )
+        .filter(|plan| !plan.deferred.contains(&true))
+        .map(|plan| plan.order)
     }
 
     #[test]
@@ -184,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn finish_raw_reads_before_a_rooted_input_copy_and_respect_computed_edges() {
+    fn consumers_can_read_before_or_after_a_rooted_input_copy() {
         let mut graph = AeGraph::with_capacity(4);
         let input = graph.add(ENode::External(VirtualRegisterId(0)));
         let other = graph.add(ENode::External(VirtualRegisterId(1)));
@@ -192,6 +544,10 @@ mod tests {
         let difference = graph.add(ENode::Sub(sum, sum));
         assert_eq!(
             placed(&graph, &[input, difference], &[Some(0), Some(1)]),
+            Some(vec![other, input, sum, difference])
+        );
+        assert_eq!(
+            placed(&graph, &[input, difference], &[Some(0), Some(0)]),
             Some(vec![other, sum, input, difference])
         );
     }
@@ -212,8 +568,9 @@ mod tests {
             &roots,
             &outputs,
             &roots,
-            &[Some(0), Some(0)],
+            model.arch,
             |_| None,
+            |_, _| Some((0, None)),
         )
         .unwrap();
         assert_eq!(
@@ -227,6 +584,387 @@ mod tests {
     }
 
     #[test]
+    fn save_the_copy_that_breaks_both_overwrite_cycles() {
+        // Output 1 conflicts with both neighbours. Saving output 2
+        // first would leave outputs 0 and 1 waiting on each other.
+        let mut graph = AeGraph::with_capacity(3);
+        let roots = [0, 1, 2].map(|index| graph.add(ENode::External(VirtualRegisterId(index))));
+        let outputs = [0, 1, 2].map(|index| (VirtualRegisterId(3 + index), index as usize));
+        for architecture in [Architecture::X86_64, Architecture::Aarch64] {
+            let model = TargetCostModel::for_architecture(architecture);
+            let extraction = DpExtraction::solve_roots(&graph, &model, &roots);
+            let plan = schedule(
+                &graph,
+                &extraction,
+                &roots,
+                &outputs,
+                &roots,
+                architecture,
+                |_| None,
+                |_, source| Some(([0, 0, 1][source.0 as usize], None)),
+            )
+            .unwrap();
+            assert_eq!(plan.order, [roots[1], roots[0], roots[2]]);
+            assert_eq!(plan.deferred, [false, true, false]);
+        }
+    }
+
+    #[test]
+    fn independent_copies_minimize_saves_over_every_four_output_cutoff() {
+        // Exhaust all issue orders. Writing directly would clobber a
+        // future read exactly when its cutoff reaches this destination.
+        fn fewest_saves(order: &mut [usize], cutoffs: &[usize; 4]) -> usize {
+            if order.is_empty() {
+                return 0;
+            }
+            let mut best = order.len();
+            for candidate in 0..order.len() {
+                order.swap(0, candidate);
+                let save = order[1..].iter().any(|&later| cutoffs[later] <= order[0]);
+                best = best.min(usize::from(save) + fewest_saves(&mut order[1..], cutoffs));
+                order.swap(0, candidate);
+            }
+            best
+        }
+        let mut graph = AeGraph::with_capacity(4);
+        let roots = [0, 1, 2, 3].map(|index| graph.add(ENode::External(VirtualRegisterId(index))));
+        let outputs = [0, 1, 2, 3].map(|index| (VirtualRegisterId(4 + index), index as usize));
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let extraction = DpExtraction::solve_roots(&graph, &model, &roots);
+        // Shuffle the input schedule so the class order cannot stand in
+        // for the original destination positions.
+        let order = [roots[2], roots[0], roots[3], roots[1]];
+        for pattern in 0..5usize.pow(4) {
+            let cutoffs = [0, 1, 2, 3].map(|digit| pattern / 5usize.pow(digit) % 5);
+            let plan = schedule(
+                &graph,
+                &extraction,
+                &order,
+                &outputs,
+                &roots,
+                model.arch,
+                |_| None,
+                |_, source| Some((cutoffs[source.0 as usize], None)),
+            )
+            .unwrap();
+            let saves = plan.deferred.iter().filter(|&&saved| saved).count();
+            assert_eq!(
+                saves,
+                fewest_saves(&mut [0, 1, 2, 3], &cutoffs),
+                "{cutoffs:?}"
+            );
+            for (index, &writer) in plan.order.iter().enumerate() {
+                let destination = writer.0 as usize;
+                if !plan.deferred[destination] {
+                    for &later in &plan.order[index + 1..] {
+                        assert!(cutoffs[later.0 as usize] > destination, "{cutoffs:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn read_before_rematerializing_a_live_input() {
+        let mut graph = AeGraph::with_capacity(3);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        let other = graph.add(ENode::External(VirtualRegisterId(1)));
+        let sum = graph.add(ENode::Add(input, other));
+        let roots = [input, sum];
+        let outputs = [(VirtualRegisterId(2), 0), (VirtualRegisterId(3), 1)];
+        for architecture in [Architecture::X86_64, Architecture::Aarch64] {
+            let model = TargetCostModel::for_architecture(architecture);
+            let extraction = DpExtraction::solve_roots(&graph, &model, &roots);
+            let order = extraction.schedule_roots(&graph, &roots);
+            let plan = schedule(
+                &graph,
+                &extraction,
+                &order,
+                &outputs,
+                &roots,
+                architecture,
+                |_| None,
+                |_, source| Some((0, (source.0 == 0).then_some(1))),
+            )
+            .unwrap();
+            assert_eq!(plan.order, [other, sum, input]);
+            assert_eq!(plan.replacement(&graph, input), Some(ENode::Const(1)));
+            assert!(!plan.deferred.contains(&true));
+        }
+    }
+
+    #[test]
+    fn preserve_a_shared_input_once_instead_of_deferring_both_users() {
+        let mut graph = AeGraph::with_capacity(5);
+        let shared = graph.add(ENode::External(VirtualRegisterId(0)));
+        let other = graph.add(ENode::External(VirtualRegisterId(1)));
+        let constant = graph.add(ENode::Const(42));
+        let first = graph.add(ENode::Sub(constant, shared));
+        let second = graph.add(ENode::Add(shared, other));
+        let roots = [first, second, constant];
+        let outputs =
+            [0, 1, 2].map(|position| (VirtualRegisterId(2 + position), position as usize));
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let extraction = DpExtraction::solve_roots(&graph, &model, &roots);
+        let order = extraction.schedule_roots(&graph, &roots);
+        let plan = schedule(
+            &graph,
+            &extraction,
+            &order,
+            &outputs,
+            &roots,
+            model.arch,
+            |_| None,
+            |_, source| Some((source.0 as usize, None)),
+        )
+        .unwrap();
+        assert!(plan.deferred[shared.0 as usize]);
+        assert_eq!(plan.deferred.iter().filter(|&&saved| saved).count(), 1);
+    }
+
+    #[test]
+    fn avoid_an_unnecessary_literal_when_one_preservation_is_mandatory() {
+        let mut graph = AeGraph::with_capacity(3);
+        let [first, second, third] =
+            [0, 1, 2].map(|index| graph.add(ENode::External(VirtualRegisterId(index))));
+        let roots = [first, first, second, third];
+        let outputs =
+            [0, 1, 2, 3].map(|position| (VirtualRegisterId(3 + position), position as usize));
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let extraction = DpExtraction::solve_roots(&graph, &model, &roots);
+        let order = [first, second, third];
+        let plan = schedule(
+            &graph,
+            &extraction,
+            &order,
+            &outputs,
+            &roots,
+            model.arch,
+            |_| None,
+            |_, source| Some(([1, 2, 0][source.0 as usize], (source.0 == 0).then_some(0))),
+        )
+        .unwrap();
+        assert!(!plan.replacements.iter().any(Option::is_some));
+        assert!(plan.deferred[third.0 as usize]);
+        assert_eq!(plan.deferred.iter().filter(|&&saved| saved).count(), 1);
+    }
+
+    #[test]
+    fn prefer_the_cheaper_scalar_save_in_a_mixed_x86_cycle() {
+        let mut graph = AeGraph::with_capacity(2);
+        let scalar = graph.add(ENode::External(VirtualRegisterId(0)));
+        let vector = graph.add(ENode::ExternalVec(VirtualRegisterId(1)));
+        let roots = [scalar, vector];
+        let outputs = [(VirtualRegisterId(2), 0), (VirtualRegisterId(3), 1)];
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let extraction = DpExtraction::solve_roots(&graph, &model, &roots);
+        let plan = schedule(
+            &graph,
+            &extraction,
+            &roots,
+            &outputs,
+            &roots,
+            model.arch,
+            |_| None,
+            |_, _| Some((0, None)),
+        )
+        .unwrap();
+        assert_eq!(plan.deferred, [true, false]);
+    }
+
+    #[test]
+    fn vector_copy_prices_match_the_selected_encodings() {
+        use super::super::*;
+        use register_environment::baseline_target_register_environment;
+        use target::NativeTarget;
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let rows = EmitRows::resolve(
+                &environment,
+                &environment.selected_keys(),
+                target.architecture,
+            )
+            .unwrap();
+            let copy = rows
+                .build_vec_copy(
+                    VirtualRegisterId(0),
+                    VirtualRegisterId(1),
+                    SelectedInstructionId(0),
+                    SelectedInstructionProvenance::default(),
+                )
+                .unwrap();
+            assert_eq!(
+                byte_cost::encoded_bytes(target.architecture, &copy),
+                Some(4)
+            );
+        }
+    }
+
+    #[test]
+    fn an_equivalent_input_with_a_later_last_use_can_avoid_the_literal() {
+        let mut graph = AeGraph::with_capacity(3);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        graph.add_equivalent(input, ENode::External(VirtualRegisterId(2)));
+        let other = graph.add(ENode::External(VirtualRegisterId(1)));
+        let roots = [input, other];
+        let outputs = [(VirtualRegisterId(3), 0), (VirtualRegisterId(4), 1)];
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let extraction = DpExtraction::solve_roots(&graph, &model, &roots);
+        let ENode::External(early) =
+            graph.node(extraction.class_cost(&graph, input).unwrap().best_node)
+        else {
+            panic!()
+        };
+        let late = VirtualRegisterId(2 - early.0);
+        for available in [true, false] {
+            let plan = schedule(
+                &graph,
+                &extraction,
+                &roots,
+                &outputs,
+                &roots,
+                model.arch,
+                |_| None,
+                |_, source| {
+                    if source == early {
+                        Some((0, Some(7)))
+                    } else if source == late {
+                        available.then_some((2, Some(7)))
+                    } else {
+                        Some((0, None))
+                    }
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                plan.inputs[input.0 as usize],
+                Some(if available { late } else { early })
+            );
+            assert_eq!(
+                plan.replacement(&graph, input),
+                (!available).then_some(ENode::Const(7))
+            );
+            assert_eq!(plan.order, [other, input]);
+            assert!(!plan.deferred.contains(&true));
+        }
+    }
+
+    #[test]
+    fn users_after_the_clobber_wait_for_the_live_literal() {
+        let mut graph = AeGraph::with_capacity(4);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        let other = graph.add(ENode::External(VirtualRegisterId(1)));
+        let sum = graph.add(ENode::Add(input, other));
+        let difference = graph.add(ENode::Sub(sum, input));
+        let roots = [input, sum, difference];
+        let order = [other, sum, difference, input];
+        let outputs =
+            [0, 1, 2].map(|position| (VirtualRegisterId(2 + position), position as usize));
+        let model = TargetCostModel::for_architecture(Architecture::X86_64);
+        let extraction = DpExtraction::solve_roots(&graph, &model, &roots);
+        let plan = schedule(
+            &graph,
+            &extraction,
+            &order,
+            &outputs,
+            &roots,
+            model.arch,
+            |_| None,
+            |_, source| Some((0, (source.0 == 0).then_some(7))),
+        )
+        .unwrap();
+        assert_eq!(plan.order, [other, sum, input, difference]);
+        assert!(!plan.deferred.contains(&true));
+        assert_eq!(plan.replacement(&graph, input), Some(ENode::Const(7)));
+    }
+
+    #[test]
+    fn an_unrooted_input_is_saved_once_and_both_operands_use_the_temporary() {
+        use super::super::*;
+        use register_environment::baseline_target_register_environment;
+        use target::NativeTarget;
+
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment.selected_keys();
+            let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+            let register_class = environment
+                .constraint(keys.materialize_i64)
+                .unwrap()
+                .operands[0]
+                .class;
+            let copy = |source, destination| {
+                rows.build_copy(
+                    VirtualRegisterId(source),
+                    VirtualRegisterId(destination),
+                    SelectedInstructionId(destination - 2),
+                    SelectedInstructionProvenance::default(),
+                )
+            };
+            let row = |node, destination| {
+                rows.build_instruction(
+                    node,
+                    VirtualRegisterId(destination),
+                    SelectedInstructionId(destination - 2),
+                    SelectedInstructionProvenance::default(),
+                    |child| Some(VirtualRegisterId(child.0)),
+                )
+                .unwrap()
+            };
+            let constant = ENode::Const(u32::MAX.into());
+            let region = [
+                copy(0, 2),
+                copy(2, 3),
+                row(constant, 4),
+                row(ENode::Sub(EClassId(4), EClassId(3)), 5),
+                row(ENode::Add(EClassId(3), EClassId(1)), 6),
+                row(constant, 7),
+            ];
+            let mut temporary = Vec::new();
+            let (output, _) = optimize_pure_region(
+                &region,
+                None,
+                8,
+                &[1, 1, 1, 2, 1, 1, 1, 1],
+                &[None; 8],
+                &[None; 8],
+                &[false; 8],
+                &rows,
+                &TargetCostModel::for_architecture(target.architecture),
+                register_class,
+                &mut 6,
+                &mut 8,
+                &mut temporary,
+                &mut RegionScratch::new(8),
+                #[cfg(feature = "dag-profile")]
+                None,
+                #[cfg(feature = "dag-bytes")]
+                None,
+            )
+            .unwrap();
+            assert_eq!(output.len(), 4);
+            assert_eq!(temporary.len(), 1);
+            assert_eq!(output[0].kind, SelectedInstructionKind::CopyI64);
+            assert_eq!(output[0].operands[0].virtual_register, VirtualRegisterId(0));
+            assert_eq!(output[0].operands[1].virtual_register, VirtualRegisterId(8));
+            for destination in [5, 6] {
+                let user = output
+                    .iter()
+                    .find(|row| {
+                        row.operands.last().unwrap().virtual_register
+                            == VirtualRegisterId(destination)
+                    })
+                    .unwrap();
+                assert!(
+                    user.operands[..2]
+                        .iter()
+                        .any(|operand| operand.virtual_register == VirtualRegisterId(8))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_full_predecessor_mask_is_usable_and_larger_schedules_fall_back() {
         let mut graph = AeGraph::with_capacity(65);
         let roots = (0..65)
@@ -234,5 +972,462 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(placed(&graph, &roots[..64], &[]).unwrap(), roots[..64]);
         assert_eq!(placed(&graph, &roots, &[]), None);
+    }
+
+    #[cfg(feature = "dag-bytes")]
+    #[test]
+    fn select_reads_the_input_before_its_equivalent_literal_is_written() {
+        use super::super::*;
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::SelectI64Condition;
+        use target::NativeTarget;
+
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment.selected_keys();
+            let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+            let register_class = environment
+                .constraint(keys.materialize_i64)
+                .unwrap()
+                .operands[0]
+                .class;
+            let copy = |source, destination| {
+                rows.build_copy(
+                    VirtualRegisterId(source),
+                    VirtualRegisterId(destination),
+                    SelectedInstructionId(destination - 2),
+                    SelectedInstructionProvenance::default(),
+                )
+            };
+            let region = [
+                copy(1, 2),
+                copy(0, 3),
+                rows.build_instruction(
+                    ENode::Select {
+                        transform: None,
+                        cond: SelectI64Condition::Equal,
+                        true_val: EClassId(3),
+                        false_val: EClassId(2),
+                    },
+                    VirtualRegisterId(4),
+                    SelectedInstructionId(2),
+                    SelectedInstructionProvenance::default(),
+                    |child| Some(VirtualRegisterId(child.0)),
+                )
+                .unwrap(),
+            ];
+            for from_range in [false, true] {
+                let mut capture = byte_capture::Capture::default();
+                let (output, _) = optimize_pure_region(
+                    &region,
+                    None,
+                    5,
+                    &[1, 1, 1, 2, 1],
+                    &[(!from_range).then_some(65536), None, None, None, None],
+                    &[
+                        if from_range {
+                            operation_evidence::value_ranges::ValueRange::new(65536, 65536)
+                        } else {
+                            None
+                        },
+                        None,
+                        None,
+                        None,
+                        None,
+                    ],
+                    &[false; 5],
+                    &rows,
+                    &TargetCostModel::for_architecture(target.architecture),
+                    register_class,
+                    &mut 3,
+                    &mut 5,
+                    &mut Vec::new(),
+                    &mut RegionScratch::new(5),
+                    #[cfg(feature = "dag-profile")]
+                    None,
+                    Some(&mut capture),
+                )
+                .unwrap();
+                assert_eq!(output.len(), 2);
+                assert!(matches!(
+                    output[0].kind,
+                    SelectedInstructionKind::SelectI64 { .. }
+                ));
+                assert_eq!(output[0].operands[0].virtual_register, VirtualRegisterId(0));
+                assert_eq!(output[0].operands[1].virtual_register, VirtualRegisterId(1));
+                assert_eq!(output[0].operands[2].virtual_register, VirtualRegisterId(4));
+                assert_eq!(
+                    output[1].kind,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(65536)
+                    }
+                );
+                assert_eq!(output[1].operands[0].virtual_register, VirtualRegisterId(3));
+                let trace = capture.row(target.architecture, &region, Some(&output));
+                let expected = if target.architecture == Architecture::X86_64 {
+                    "rewrite 13 12 1,0,0/"
+                } else {
+                    "rewrite 12 8 1,0,0/"
+                };
+                assert!(trace.starts_with(expected), "{trace}");
+                assert!(
+                    trace.contains("Const(65536)") && trace.contains(";input~0@0|Select"),
+                    "{trace}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_proved_extension_or_shift_beats_the_cost_of_protecting_the_raw_input() {
+        use super::super::*;
+        use register_environment::baseline_target_register_environment;
+        use target::NativeTarget;
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment.selected_keys();
+            let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+            let register_class = environment
+                .constraint(keys.materialize_i64)
+                .unwrap()
+                .operands[0]
+                .class;
+            let copy = |source, destination| {
+                rows.build_copy(
+                    VirtualRegisterId(source),
+                    VirtualRegisterId(destination),
+                    SelectedInstructionId(destination - 2),
+                    SelectedInstructionProvenance::default(),
+                )
+            };
+            for (operation, expected) in [
+                (ENode::Zext(EClassId(2), 8), 0),
+                (ENode::ShrUImm(EClassId(2), 16), 2),
+            ] {
+                let region = [
+                    copy(1, 2),
+                    copy(0, 3),
+                    rows.build_instruction(
+                        operation,
+                        VirtualRegisterId(4),
+                        SelectedInstructionId(2),
+                        SelectedInstructionProvenance::default(),
+                        |child| Some(VirtualRegisterId(child.0)),
+                    )
+                    .unwrap(),
+                ];
+                let optimize = |known| {
+                    optimize_pure_region(
+                        &region,
+                        None,
+                        5,
+                        &[1; 5],
+                        &[None, known, None, None, None],
+                        &[None; 5],
+                        &[false; 5],
+                        &rows,
+                        &TargetCostModel::for_architecture(target.architecture),
+                        register_class,
+                        &mut 3,
+                        &mut 5,
+                        &mut Vec::new(),
+                        &mut RegionScratch::new(5),
+                        #[cfg(feature = "dag-profile")]
+                        None,
+                        #[cfg(feature = "dag-bytes")]
+                        None,
+                    )
+                };
+                assert!(optimize(None).is_none());
+                let (output, _) = optimize(Some(132096)).unwrap();
+                assert_eq!(output.len(), 2);
+                let literal = output
+                    .iter()
+                    .find(|row| {
+                        row.operands.last().unwrap().virtual_register == VirtualRegisterId(4)
+                    })
+                    .unwrap();
+                assert_eq!(
+                    literal.kind,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(expected)
+                    }
+                );
+                assert_eq!(
+                    byte_cost::sequence_bytes(target.architecture, &output),
+                    Some(8)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reuse_the_live_sum_instead_of_reading_an_overwritten_source_twice() {
+        use super::super::*;
+        use register_environment::baseline_target_register_environment;
+        use target::NativeTarget;
+
+        for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment.selected_keys();
+            let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+            let register_class = environment
+                .constraint(keys.materialize_i64)
+                .unwrap()
+                .operands[0]
+                .class;
+            let row = |node, destination| {
+                rows.build_instruction(
+                    node,
+                    VirtualRegisterId(destination),
+                    SelectedInstructionId(destination - 2),
+                    SelectedInstructionProvenance::default(),
+                    |child| Some(VirtualRegisterId(child.0)),
+                )
+                .unwrap()
+            };
+            for (offset, known) in [(19, None), (8, Some(8))] {
+                let constant = if known.is_some() {
+                    rows.build_copy(
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(2),
+                        SelectedInstructionId(0),
+                        SelectedInstructionProvenance::default(),
+                    )
+                } else {
+                    row(ENode::Const(offset as u64), 2)
+                };
+                let region = [
+                    constant,
+                    row(ENode::Const(1), 3),
+                    row(ENode::Add(EClassId(0), EClassId(3)), 4),
+                    row(ENode::Add(EClassId(4), EClassId(2)), 5),
+                    row(ENode::Const(255), 6),
+                ];
+                let mut scratch_registers = Vec::new();
+                let (output, _) = optimize_pure_region(
+                    &region,
+                    None,
+                    7,
+                    &[1, 1, 1, 1, 2, 1, 1],
+                    &[None, known, None, None, None, None, None],
+                    &[None; 7],
+                    &[false; 7],
+                    &rows,
+                    &TargetCostModel::for_architecture(target.architecture),
+                    register_class,
+                    &mut 5,
+                    &mut 7,
+                    &mut scratch_registers,
+                    &mut RegionScratch::new(7),
+                    #[cfg(feature = "dag-profile")]
+                    None,
+                    #[cfg(feature = "dag-bytes")]
+                    None,
+                )
+                .unwrap();
+                assert!(
+                    scratch_registers.is_empty(),
+                    "{:?} {offset}",
+                    target.architecture
+                );
+                let bytes = if target.architecture == Architecture::X86_64 {
+                    13
+                } else {
+                    12
+                };
+                assert_eq!(
+                    byte_cost::sequence_bytes(target.architecture, &output),
+                    Some(bytes)
+                );
+                for (destination, source, immediate) in [(4, 0, 1), (5, 4, offset)] {
+                    let result = output
+                        .iter()
+                        .find(|row| {
+                            row.operands.last().unwrap().virtual_register
+                                == VirtualRegisterId(destination)
+                        })
+                        .unwrap();
+                    assert_eq!(
+                        result.kind,
+                        SelectedInstructionKind::WrappingAddI64Immediate { offset: immediate }
+                    );
+                    assert_eq!(
+                        result.operands[0].virtual_register,
+                        VirtualRegisterId(source)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_private_shift_can_end_a_raw_read_before_the_first_output() {
+        use super::super::*;
+        use register_environment::baseline_target_register_environment;
+        use target::NativeTarget;
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let model = TargetCostModel::for_architecture(target.architecture);
+        // Both graphs choose a four-byte scaled address with a five-byte
+        // constant base. The raw index dies at the first output. A shift
+        // and immediate add cost ten or eleven bytes but avoid a three-byte save.
+        for (shift, offset, cutoffs, expected) in [
+            (1, 1, &[0, 1, 0][..], 29),
+            (3, 104, &[0, 1, 2, 4, 5, 0][..], 26),
+        ] {
+            let mut graph = AeGraph::with_capacity(12);
+            let inputs = (0..cutoffs.len())
+                .map(|index| graph.add(ENode::External(VirtualRegisterId(index as u32))))
+                .collect::<Vec<_>>();
+            let index = *inputs.last().unwrap();
+            let shifted = graph.add(ENode::ShlImm(index, shift));
+            let base = graph.add(ENode::Const(offset as u64));
+            let scaled = ENode::AddShiftedLeft { base, index, shift };
+            let result = graph.add(scaled);
+            let immediate = ENode::AddImm(shifted, offset);
+            graph.add_equivalent(result, immediate);
+            graph.add_equivalent(result, ENode::Add(shifted, base));
+            let roots = if shift == 1 {
+                graph.add_equivalent(result, ENode::Or(shifted, base));
+                [
+                    inputs[0],
+                    inputs[1],
+                    graph.add(ENode::Const(0)),
+                    result,
+                    inputs[0],
+                    graph.add(ENode::Const(102)),
+                ]
+            } else {
+                [
+                    inputs[0], inputs[1], inputs[2], result, inputs[3], inputs[4],
+                ]
+            };
+            let outputs = [0, 1, 2, 3, 4, 5]
+                .map(|position| (VirtualRegisterId(10 + position), position as usize));
+            let price = |node| byte_cost::node_bytes(&graph, &rows, node);
+            let extraction =
+                DpExtraction::solve_legal_roots(&graph, &model, &roots, |_| true, price).unwrap();
+            let order = extraction.schedule_roots(&graph, &roots);
+            assert_eq!(
+                graph.node(extraction.class_cost(&graph, result).unwrap().best_node),
+                scaled
+            );
+            assert!(!order.contains(&shifted));
+            for priced in [false, true] {
+                let plan = schedule(
+                    &graph,
+                    &extraction,
+                    &order,
+                    &outputs,
+                    &roots,
+                    model.arch,
+                    |node| {
+                        if !priced && matches!(node, ENode::ShlImm(..)) {
+                            None
+                        } else {
+                            price(node)
+                        }
+                    },
+                    |_, source| Some((cutoffs[source.0 as usize], None)),
+                )
+                .unwrap();
+                if !priced {
+                    assert!(!plan.order.contains(&shifted));
+                    assert!(plan.order.contains(&base));
+                    assert!(plan.deferred.contains(&true));
+                    continue;
+                }
+                assert_eq!(plan.replacement(&graph, result), Some(immediate));
+                assert!(!plan.order.contains(&base));
+                assert!(!plan.deferred.contains(&true));
+                assert!(
+                    plan.order
+                        .iter()
+                        .position(|&class| class == shifted)
+                        .unwrap()
+                        < plan
+                            .order
+                            .iter()
+                            .position(|&class| class == inputs[0])
+                            .unwrap()
+                );
+                let mut bytes = 0;
+                for &class in &plan.order {
+                    let original =
+                        graph.node(extraction.class_cost(&graph, class).unwrap().best_node);
+                    let node = plan.replacement(&graph, class).unwrap_or(original);
+                    if matches!(node, ENode::External(_)) {
+                        bytes += 3 * roots.iter().filter(|&&root| root == class).count() as u32;
+                    } else {
+                        bytes += price(node).unwrap();
+                    }
+                }
+                assert_eq!(bytes, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn a_replaced_add_can_discard_a_private_producer_but_not_a_live_output() {
+        let mut graph = AeGraph::with_capacity(4);
+        let first = graph.add(ENode::External(VirtualRegisterId(0)));
+        let high = graph.add(ENode::External(VirtualRegisterId(1)));
+        let low = graph.add(ENode::Const(16384));
+        let sum = graph.add(ENode::Add(low, high));
+        graph.add_equivalent(high, ENode::Const(4294967296));
+        graph.add_equivalent(sum, ENode::Const(4294983680));
+        let model = TargetCostModel::for_architecture(Architecture::Aarch64);
+        let target = target::NativeTarget::linux_arm64();
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let rows = super::super::EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let prices = |node| super::super::byte_cost::node_bytes(&graph, &rows, node);
+        for shared in [false, true] {
+            let roots = [first, sum, low];
+            let roots = &roots[..if shared { 3 } else { 2 }];
+            let outputs = [0, 1, 2].map(|index| (VirtualRegisterId(2 + index), index as usize));
+            // Exercise placement even when byte pricing can fold the sum earlier.
+            let latency = DpExtraction::solve_roots(&graph, &model, roots);
+            assert!(matches!(
+                graph.node(latency.class_cost(&graph, sum).unwrap().best_node),
+                ENode::Add(..)
+            ));
+            let priced =
+                DpExtraction::solve_legal_roots(&graph, &model, roots, |_| true, prices).unwrap();
+            for extraction in [&latency, &priced] {
+                let order = extraction.schedule_roots(&graph, roots);
+                let plan = schedule(
+                    &graph,
+                    extraction,
+                    &order,
+                    &outputs[..roots.len()],
+                    roots,
+                    model.arch,
+                    prices,
+                    |_, _| Some((0, None)),
+                )
+                .unwrap();
+                assert_eq!(plan.order.contains(&low), shared);
+                let selected = graph.node(extraction.class_cost(&graph, sum).unwrap().best_node);
+                let result = plan.replacement(&graph, sum).unwrap_or(selected);
+                if shared {
+                    assert!(matches!(result, ENode::Add(..)));
+                } else {
+                    assert_eq!(result, ENode::Const(4294983680));
+                }
+            }
+        }
     }
 }

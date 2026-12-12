@@ -1,4 +1,5 @@
 use scalar_float_promotion.omg as sfp;
+use block_params_and_dead_pruning.omg as bp;
 
 public trait ScalarFloatPromotionTests {
     machine run()
@@ -175,4 +176,270 @@ public machine test_frame_addrs_invalidation_and_rpo()
     require_true(rpo[0u64] == 0u32);
     require_true(rpo[3u64] == 3u32);
     require_true(rpo[4u64] == 4u32);
+}
+
+public machine test_float_block_param_planning_and_materialization()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+{
+    let blocks: [|bp|::FloatBlockDescriptor; 3] = [
+        |bp|::FloatBlockDescriptor {
+            is_entry_block: true,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false
+        },
+        |bp|::FloatBlockDescriptor {
+            is_entry_block: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false
+        },
+        |bp|::FloatBlockDescriptor {
+            is_entry_block: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: true
+        }
+    ];
+    // Block 1 has 2 incoming edges with 4 bindings; params 0, 2, 3 carry Registers transport on both edges, param 1 does not.
+    let edges: [|bp|::FloatIncomingEdge; 3] = [
+        |bp|::FloatIncomingEdge {
+            successor_block: 1u32,
+            is_semantic_or_edge_transfer: true,
+            has_structural_case: false,
+            binding_count: 4u32,
+            register_transport_mask: 15u64
+        },
+        |bp|::FloatIncomingEdge {
+            successor_block: 1u32,
+            is_semantic_or_edge_transfer: true,
+            has_structural_case: false,
+            binding_count: 4u32,
+            register_transport_mask: 13u64
+        },
+        |bp|::FloatIncomingEdge {
+            successor_block: 2u32,
+            is_semantic_or_edge_transfer: true,
+            has_structural_case: false,
+            binding_count: 2u32,
+            register_transport_mask: 3u64
+        }
+    ];
+    // Unsorted candidates for block 1: param 3 (f64, used), param 0 (f32, used), param 1 (not reg on edge 2), param 2 (unused).
+    let candidates: [|bp|::FloatBlockParamCandidate; 5] = [
+        |bp|::FloatBlockParamCandidate {
+            block_index: 1u32,
+            original_param_index: 3u32,
+            param_gpr: 30u32,
+            is_double: true,
+            is_float_used: true,
+            is_ieee_float: true
+        },
+        |bp|::FloatBlockParamCandidate {
+            block_index: 1u32,
+            original_param_index: 1u32,
+            param_gpr: 10u32,
+            is_double: false,
+            is_float_used: true,
+            is_ieee_float: true
+        },
+        |bp|::FloatBlockParamCandidate {
+            block_index: 1u32,
+            original_param_index: 0u32,
+            param_gpr: 5u32,
+            is_double: false,
+            is_float_used: true,
+            is_ieee_float: true
+        },
+        |bp|::FloatBlockParamCandidate {
+            block_index: 1u32,
+            original_param_index: 2u32,
+            param_gpr: 20u32,
+            is_double: false,
+            is_float_used: false,
+            is_ieee_float: true
+        },
+        |bp|::FloatBlockParamCandidate {
+            block_index: 2u32,
+            original_param_index: 0u32,
+            param_gpr: 40u32,
+            is_double: false,
+            is_float_used: true,
+            is_ieee_float: true
+        }
+    ];
+
+    let empty_plan: |bp|::PlannedFloatBlockParam = |bp|::PlannedFloatBlockParam {
+        block_index: 0u32,
+        original_param_index: 0u32,
+        shadow_param_index: 0u32,
+        param_gpr: 0u32,
+        is_double: false
+    };
+    mutable planned: [|bp|::PlannedFloatBlockParam; 8] = [
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan,
+        empty_plan
+    ];
+    let count: u64 = |bp|::plan_scalar_float_block_params(true, true, @blocks[..], @edges[..], @candidates[..], @mutable planned[..]);
+    require_true(count == 2u64);
+    require_true(planned[0u64].block_index == 1u32 && planned[0u64].original_param_index == 0u32 && planned[0u64].shadow_param_index == 4u32 && !planned[0u64].is_double);
+    require_true(planned[1u64].block_index == 1u32 && planned[1u64].original_param_index == 3u32 && planned[1u64].shadow_param_index == 5u32 && planned[1u64].is_double);
+
+    // Ensure-XMM materialization priority checks.
+    require_true(|bp|::plan_scalar_float_materialization(|bp|::EnsureXmmQuery {
+        has_existing_xmm: true,
+        is_double: false,
+        scalar_class_is_vec128: true,
+        has_pending_vec_lane: true,
+        pending_vec_lane: 2u8,
+        has_shuffle_u32x4: true,
+        bits_use_float64: false,
+        has_gpr_to_float64: false,
+        has_matching_offset_load: true
+    }) == |bp|::MATERIALIZE_EXISTING_XMM);
+
+    require_true(|bp|::plan_scalar_float_materialization(|bp|::EnsureXmmQuery {
+        has_existing_xmm: false,
+        is_double: false,
+        scalar_class_is_vec128: true,
+        has_pending_vec_lane: true,
+        pending_vec_lane: 0u8,
+        has_shuffle_u32x4: false,
+        bits_use_float64: false,
+        has_gpr_to_float64: false,
+        has_matching_offset_load: true
+    }) == |bp|::MATERIALIZE_VEC_LANE_ZERO);
+
+    require_true(|bp|::plan_scalar_float_materialization(|bp|::EnsureXmmQuery {
+        has_existing_xmm: false,
+        is_double: false,
+        scalar_class_is_vec128: true,
+        has_pending_vec_lane: true,
+        pending_vec_lane: 2u8,
+        has_shuffle_u32x4: true,
+        bits_use_float64: false,
+        has_gpr_to_float64: false,
+        has_matching_offset_load: false
+    }) == |bp|::MATERIALIZE_VEC_LANE_SHUFFLE);
+
+    require_true(|bp|::plan_scalar_float_materialization(|bp|::EnsureXmmQuery {
+        has_existing_xmm: false,
+        is_double: true,
+        scalar_class_is_vec128: false,
+        has_pending_vec_lane: false,
+        pending_vec_lane: 0u8,
+        has_shuffle_u32x4: false,
+        bits_use_float64: true,
+        has_gpr_to_float64: false,
+        has_matching_offset_load: true
+    }) == |bp|::MATERIALIZE_LOAD_TO_FLOAT64_BRIDGED);
+
+    // Edge argument copy checks.
+    require_true(!|bp|::needs_float_edge_argument_copy(|bp|::FloatEdgeArgCopyQuery {
+        already_seen_on_edge: false,
+        defined_in_block: true,
+        matches_target_param_xmm: false,
+        has_supported_type_and_origin: true
+    }));
+    require_true(!|bp|::needs_float_edge_argument_copy(|bp|::FloatEdgeArgCopyQuery {
+        already_seen_on_edge: false,
+        defined_in_block: false,
+        matches_target_param_xmm: true,
+        has_supported_type_and_origin: true
+    }));
+    require_true(|bp|::needs_float_edge_argument_copy(|bp|::FloatEdgeArgCopyQuery {
+        already_seen_on_edge: false,
+        defined_in_block: false,
+        matches_target_param_xmm: false,
+        has_supported_type_and_origin: true
+    }));
+    require_true(|bp|::needs_float_edge_argument_copy(|bp|::FloatEdgeArgCopyQuery {
+        already_seen_on_edge: true,
+        defined_in_block: true,
+        matches_target_param_xmm: true,
+        has_supported_type_and_origin: true
+    }));
+}
+
+public machine test_cascading_dead_promoted_gpr_param_pruning()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+{
+    // Param 10 (block 1, idx 0) feeds param 20 (block 2, idx 0); param 20 only self-loops.
+    // Param 30 (block 1, idx 1) is used in an instruction body and must stay live.
+    // Round 1 prunes param 20 (marking its edge bindings unused, including the one consuming param 10).
+    // Round 2 then prunes param 10 (whose only remaining edge is a self-loop).
+    mutable promoted: [|bp|::PromotedGprParamRecord; 3] = [
+        |bp|::PromotedGprParamRecord {
+            active: true,
+            param_gpr: 10u32,
+            block_index: 1u32,
+            original_param_index: 0u32
+        },
+        |bp|::PromotedGprParamRecord {
+            active: true,
+            param_gpr: 20u32,
+            block_index: 2u32,
+            original_param_index: 0u32
+        },
+        |bp|::PromotedGprParamRecord {
+            active: true,
+            param_gpr: 30u32,
+            block_index: 1u32,
+            original_param_index: 1u32
+        }
+    ];
+    let body_uses: [u32; 1] = [30u32];
+    mutable bindings: [|bp|::EdgeTransportBinding; 4] = [
+        |bp|::EdgeTransportBinding {
+            active: true,
+            target_block: 1u32,
+            original_param_index: 0u32,
+            argument_register: 10u32,
+            parameter_register: 10u32
+        },
+        |bp|::EdgeTransportBinding {
+            active: true,
+            target_block: 2u32,
+            original_param_index: 0u32,
+            argument_register: 10u32,
+            parameter_register: 20u32
+        },
+        |bp|::EdgeTransportBinding {
+            active: true,
+            target_block: 2u32,
+            original_param_index: 0u32,
+            argument_register: 20u32,
+            parameter_register: 20u32
+        },
+        |bp|::EdgeTransportBinding {
+            active: true,
+            target_block: 1u32,
+            original_param_index: 1u32,
+            argument_register: 30u32,
+            parameter_register: 30u32
+        }
+    ];
+    mutable dead_flags: [bool; 3] = [false, false, false];
+
+    let summary: |bp|::DeadParamPruneSummary = |bp|::prune_dead_promoted_gpr_params(
+        @mutable promoted[..],
+        @body_uses[..],
+        @mutable bindings[..],
+        @mutable dead_flags[..]
+    );
+    require_true(summary.pruned_param_count == 2u32);
+    require_true(summary.marked_unused_edge_count == 3u32);
+    require_true(summary.iterations == 2u32);
+    require_true(!promoted[0u64].active);
+    require_true(!promoted[1u64].active);
+    require_true(promoted[2u64].active);
+    require_true(!bindings[0u64].active);
+    require_true(!bindings[1u64].active);
+    require_true(!bindings[2u64].active);
+    require_true(bindings[3u64].active);
 }

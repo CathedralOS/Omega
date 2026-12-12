@@ -93,7 +93,7 @@ impl Substitution<'_> {
         )
     }
 
-    fn membership_slices(
+    pub(super) fn membership_slices(
         &self,
         module: &TerminalModule,
         public_whole: &[semantic_vocabulary::StructuralDomainId],

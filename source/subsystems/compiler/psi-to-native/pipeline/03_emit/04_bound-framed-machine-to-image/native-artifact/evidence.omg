@@ -111,6 +111,113 @@ public machine validate_realization_uniqueness(
     c0 + c1 + c2 <= 1u8
 }
 
+machine settlement_key_lt(
+    a: SettlementKey,
+    b: SettlementKey
+) -> bool {
+    a.
+    machine < b.machine ||(
+        a.machine == b.machine && (a.site_kind < b.site_kind || (a.site_kind == b.site_kind && (a.site_id < b.site_id || (a.site_id == b.site_id && (a.boundary < b.boundary || (a.boundary == b.boundary && a.operation_ordinal < b.operation_ordinal))))))
+    )
+}
+
+machine settlements_strictly_increasing(
+    rows: @[SettlementKey],
+    i: u64
+) -> bool
+    requires i >= 1u64 && i <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        false -> true,
+        _ ->
+            match settlement_key_lt(rows[i - 1u64], rows[i]) {
+                false -> false,
+                true -> settlements_strictly_increasing(rows, i + 1u64)
+            }
+    }
+}
+
+machine settlements_nondecreasing(
+    rows: @[SettlementKey],
+    i: u64
+) -> bool
+    requires i >= 1u64 && i <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        false -> true,
+        _ ->
+            match settlement_key_lt(rows[i], rows[i - 1u64]) {
+                true -> false,
+                false -> settlements_nondecreasing(rows, i + 1u64)
+            }
+    }
+}
+
+machine advance_expected_settlement(
+    expected: @[SettlementKey],
+    ei: u64,
+    needle: SettlementKey
+) -> u64
+    requires ei <= expected.length
+    ensures result <= expected.length
+    terminates by expected.length - ei
+{
+    transition ei < expected.length {
+        false -> ei,
+        _ ->
+            match settlement_key_lt(expected[ei], needle) {
+                true -> advance_expected_settlement(expected, ei + 1u64, needle),
+                false -> ei
+            }
+    }
+}
+
+machine merge_settlements_loop(
+    settlements: @[SettlementKey],
+    expected: @[SettlementKey],
+    si: u64,
+    ei: u64
+) -> u8
+    requires si <= settlements.length && ei <= expected.length
+    terminates by settlements.length - si
+{
+    transition si < settlements.length {
+        false -> EVIDENCE_OK,
+        _ -> {
+            let cur: SettlementKey = settlements[si];
+            let next_ei: u64 = advance_expected_settlement(expected, ei, cur);
+            match next_ei < expected.length {
+                false -> EVIDENCE_STALE_SETTLEMENT,
+                true ->
+                    match settlement_key_eq(expected[next_ei], cur) {
+                        false -> EVIDENCE_STALE_SETTLEMENT,
+                        true -> merge_settlements_loop(settlements, expected, si + 1u64, next_ei)
+                    }
+            }
+        }
+    }
+}
+
+machine check_settlements_membership_linear(
+    settlements: @[SettlementKey],
+    expected_occurrences: @[SettlementKey],
+    i: u64
+) -> u8
+    requires i <= settlements.length
+    terminates by settlements.length - i
+{
+    transition i < settlements.length {
+        false -> EVIDENCE_OK,
+        _ ->
+            match has_settlement_from(expected_occurrences, 0u64, settlements[i]) {
+                false -> EVIDENCE_STALE_SETTLEMENT,
+                true -> check_settlements_membership_linear(settlements, expected_occurrences, i + 1u64)
+            }
+    }
+}
+
 machine has_settlement_from(
     rows: @[SettlementKey],
     i: u64,
@@ -157,7 +264,145 @@ public machine validate_settlements(
     settlements: @[SettlementKey],
     expected_occurrences: @[SettlementKey]
 ) -> u8 {
-    validate_settlements_loop(settlements, expected_occurrences, 0u64)
+    match settlements.length == 0u64 {
+        true -> EVIDENCE_OK,
+        false -> {
+            let strict: bool = match settlements.length <= 1u64 {
+                true -> true,
+                false -> settlements_strictly_increasing(settlements, 1u64)
+            };
+            match strict {
+                false -> validate_settlements_loop(settlements, expected_occurrences, 0u64),
+                true -> {
+                    let exp_sorted: bool = match expected_occurrences.length <= 1u64 {
+                        true -> true,
+                        false -> settlements_nondecreasing(expected_occurrences, 1u64)
+                    };
+                    match exp_sorted {
+                        true -> merge_settlements_loop(settlements, expected_occurrences, 0u64, 0u64),
+                        false -> check_settlements_membership_linear(settlements, expected_occurrences, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine foreign_key_lt(
+    a: ForeignCallKey,
+    b: ForeignCallKey
+) -> bool {
+    a.
+    machine < b.machine ||(
+        a.machine == b.machine && (a.site_kind < b.site_kind || (a.site_kind == b.site_kind && a.site_id < b.site_id))
+    )
+}
+
+machine occ_foreign_key(
+    occ: SettlementKey
+) -> ForeignCallKey {
+    ForeignCallKey {
+        machine: occ.machine,
+        site_kind: occ.site_kind,
+        site_id: occ.site_id
+    }
+}
+
+machine foreign_calls_strictly_increasing(
+    rows: @[ForeignCallKey],
+    i: u64
+) -> bool
+    requires i >= 1u64 && i <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        false -> true,
+        _ ->
+            match foreign_key_lt(rows[i - 1u64], rows[i]) {
+                false -> false,
+                true -> foreign_calls_strictly_increasing(rows, i + 1u64)
+            }
+    }
+}
+
+machine expected_foreign_nondecreasing(
+    rows: @[SettlementKey],
+    i: u64
+) -> bool
+    requires i >= 1u64 && i <= rows.length
+    terminates by rows.length - i
+{
+    transition i < rows.length {
+        false -> true,
+        _ ->
+            match foreign_key_lt(occ_foreign_key(rows[i]), occ_foreign_key(rows[i - 1u64])) {
+                true -> false,
+                false -> expected_foreign_nondecreasing(rows, i + 1u64)
+            }
+    }
+}
+
+machine advance_expected_foreign(
+    expected: @[SettlementKey],
+    ei: u64,
+    needle: ForeignCallKey
+) -> u64
+    requires ei <= expected.length
+    ensures result <= expected.length
+    terminates by expected.length - ei
+{
+    transition ei < expected.length {
+        false -> ei,
+        _ ->
+            match foreign_key_lt(occ_foreign_key(expected[ei]), needle) {
+                true -> advance_expected_foreign(expected, ei + 1u64, needle),
+                false -> ei
+            }
+    }
+}
+
+machine merge_foreign_calls_loop(
+    foreign_calls: @[ForeignCallKey],
+    expected: @[SettlementKey],
+    fi: u64,
+    ei: u64
+) -> u8
+    requires fi <= foreign_calls.length && ei <= expected.length
+    terminates by foreign_calls.length - fi
+{
+    transition fi < foreign_calls.length {
+        false -> EVIDENCE_OK,
+        _ -> {
+            let cur: ForeignCallKey = foreign_calls[fi];
+            let next_ei: u64 = advance_expected_foreign(expected, ei, cur);
+            match next_ei < expected.length {
+                false -> EVIDENCE_STALE_FOREIGN,
+                true ->
+                    match foreign_key_eq(occ_foreign_key(expected[next_ei]), cur) {
+                        false -> EVIDENCE_STALE_FOREIGN,
+                        true -> merge_foreign_calls_loop(foreign_calls, expected, fi + 1u64, next_ei)
+                    }
+            }
+        }
+    }
+}
+
+machine check_foreign_membership_linear(
+    foreign_calls: @[ForeignCallKey],
+    expected_occurrences: @[SettlementKey],
+    i: u64
+) -> u8
+    requires i <= foreign_calls.length
+    terminates by foreign_calls.length - i
+{
+    transition i < foreign_calls.length {
+        false -> EVIDENCE_OK,
+        _ ->
+            match contains_foreign_in_occurrences(expected_occurrences, 0u64, foreign_calls[i]) {
+                false -> EVIDENCE_STALE_FOREIGN,
+                true -> check_foreign_membership_linear(foreign_calls, expected_occurrences, i + 1u64)
+            }
+    }
 }
 
 machine has_foreign_from(
@@ -226,7 +471,28 @@ public machine validate_foreign_calls(
     foreign_calls: @[ForeignCallKey],
     expected_occurrences: @[SettlementKey]
 ) -> u8 {
-    validate_foreign_calls_loop(foreign_calls, expected_occurrences, 0u64)
+    match foreign_calls.length == 0u64 {
+        true -> EVIDENCE_OK,
+        false -> {
+            let strict: bool = match foreign_calls.length <= 1u64 {
+                true -> true,
+                false -> foreign_calls_strictly_increasing(foreign_calls, 1u64)
+            };
+            match strict {
+                false -> validate_foreign_calls_loop(foreign_calls, expected_occurrences, 0u64),
+                true -> {
+                    let exp_sorted: bool = match expected_occurrences.length <= 1u64 {
+                        true -> true,
+                        false -> expected_foreign_nondecreasing(expected_occurrences, 1u64)
+                    };
+                    match exp_sorted {
+                        true -> merge_foreign_calls_loop(foreign_calls, expected_occurrences, 0u64, 0u64),
+                        false -> check_foreign_membership_linear(foreign_calls, expected_occurrences, 0u64)
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine find_occurrence_from(

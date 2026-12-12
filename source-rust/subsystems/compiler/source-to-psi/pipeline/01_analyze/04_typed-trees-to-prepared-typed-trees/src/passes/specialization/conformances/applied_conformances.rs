@@ -24,6 +24,12 @@ use super::GeneratedMachines;
 use super::copy::{copied_symbol, copy_declarations};
 use super::substitution::{substitute_widths, substituted_const_aggregate, substituted_const_int};
 
+fn has_closeable_generic_conformance(program: &TypedTrees) -> bool {
+    program.conformances().iter().any(|conformance| {
+        !conformance.type_parameters.is_empty() && conformance.lifetime_parameters.is_empty()
+    })
+}
+
 fn is_candidate_conformance_occurrence(
     program: &TypedTrees,
     occurrence: TypeReferenceHandle,
@@ -38,7 +44,13 @@ fn is_candidate_conformance_occurrence(
         TypeReferenceNode::Generic { base_symbol, .. } => {
             base_symbol.is_valid()
                 && program.symbols.symbols().nodes().is_valid(*base_symbol)
-                && program.conformance_by_symbol(*base_symbol).is_some()
+                && program.symbols.get(*base_symbol).kind == SymbolKind::Conformance
+                && program
+                    .conformance_by_symbol(*base_symbol)
+                    .is_some_and(|conformance| {
+                        !conformance.type_parameters.is_empty()
+                            && conformance.lifetime_parameters.is_empty()
+                    })
         }
         TypeReferenceNode::ConstExpression(expression) => {
             program.expression_table.expression_is_valid(*expression)
@@ -59,6 +71,9 @@ pub(super) fn close_declared_applications(
     program: &mut TypedTrees,
     generated: &mut GeneratedMachines,
 ) -> Served<()> {
+    if !has_closeable_generic_conformance(program) {
+        return Ok(());
+    }
     let mut roots = Vec::new();
     for trait_def in program.traits() {
         let owner = trait_def.symbol;
@@ -67,6 +82,9 @@ pub(super) fn close_declared_applications(
             .iter()
             .chain(trait_def.refines.iter())
         {
+            if requirement.arguments.is_empty() {
+                continue;
+            }
             for &arg in program
                 .type_reference_table
                 .type_reference_handles(requirement.arguments)
@@ -78,6 +96,9 @@ pub(super) fn close_declared_applications(
         }
     }
     for conformance in program.conformances() {
+        if conformance.arguments.is_empty() {
+            continue;
+        }
         let owner = conformance.symbol;
         for &arg in program
             .type_reference_table
@@ -121,6 +142,7 @@ fn close_type_reference(
                 // data type's identity from occurrences outside trait headers.
                 if !base_symbol.is_valid()
                     || !program.symbols.symbols().nodes().is_valid(base_symbol)
+                    || program.symbols.get(base_symbol).kind != SymbolKind::Conformance
                     || program.conformance_by_symbol(base_symbol).is_none()
                 {
                     return Ok(());
@@ -246,6 +268,9 @@ pub(super) fn close_static_arguments(
     supplying_owner: SymbolHandle,
     generated: &mut GeneratedMachines,
 ) -> Served<bool> {
+    if arguments.is_empty() {
+        return Ok(false);
+    }
     let mut changed = false;
     for argument in arguments {
         let Some(application) = &mut argument.application else {
@@ -337,11 +362,7 @@ pub(super) fn specialize_conformance(
     supplying_owner: SymbolHandle,
     generated: &mut GeneratedMachines,
 ) -> Served<SymbolHandle> {
-    let identity_key = operands
-        .iter()
-        .map(|operand| operand.identity.clone())
-        .collect::<Vec<_>>();
-    generated.get_or_generate_conformance(template_symbol, identity_key, |definitions| {
+    generated.get_or_generate_conformance(template_symbol, operands, |definitions| {
         let template = program
             .conformance_by_symbol(template_symbol)
             .cloned()
@@ -382,71 +403,77 @@ pub(super) fn specialize_conformance(
             .collect::<Vec<_>>();
 
         let type_start = program.type_reference_table.type_reference_count();
-        let template_args = program
-            .type_reference_table
-            .type_reference_handles(template.arguments)
-            .to_vec();
-        let mut closed_args = Vec::with_capacity(template_args.len());
-        let mut has_const_expression = false;
-        for arg in template_args {
-            let substituted = program
-                .substitute_type_parameters(arg, template_symbol, &substitutions)
-                .map_err(unserved)?;
-            let argument = match program.type_reference_table.type_reference(substituted) {
-                TypeReferenceNode::Generic {
-                    base_symbol,
-                    arguments,
-                    lifetime_arguments,
-                    ..
-                } if lifetime_arguments.is_empty()
-                    && program.symbols.symbols().nodes().is_valid(*base_symbol)
-                    && program.symbols.get(*base_symbol).kind
-                        == SymbolKind::MathematicalDefinition =>
-                {
-                    let symbol = super::mathematical_definitions::relation(
-                        program,
-                        *base_symbol,
-                        *arguments,
-                        definitions,
-                    )?;
-                    named_type_reference(program, symbol)
-                }
-                TypeReferenceNode::ConstExpression(_) => {
-                    has_const_expression = true;
-                    substituted
-                }
-                _ => substituted,
-            };
-            closed_args.push(argument);
-        }
-        substitute_widths(program, type_start, operands)?;
-        if has_const_expression {
-            for arg in &mut closed_args {
-                if let TypeReferenceNode::ConstExpression(expr) =
-                    *program.type_reference_table.type_reference(*arg)
-                {
-                    if let Some(literal) = substituted_const_int(program, expr, operands)? {
-                        let static_arg = StaticMachineArgument {
-                            const_literal: Some(literal),
-                            ..Default::default()
-                        };
-                        *arg = program
-                            .static_operand_type_reference(&static_arg)
-                            .map_err(Stop::Defect)?;
-                    } else if let Some(folded) =
-                        substituted_const_aggregate(program, expr, operands)?
+        let arguments = if template.arguments.is_empty() {
+            HandleSpan::empty()
+        } else {
+            let template_args = program
+                .type_reference_table
+                .type_reference_handles(template.arguments)
+                .to_vec();
+            let mut closed_args = Vec::with_capacity(template_args.len());
+            let mut has_const_expression = false;
+            for arg in template_args {
+                let substituted = program
+                    .substitute_type_parameters(arg, template_symbol, &substitutions)
+                    .map_err(unserved)?;
+                let argument = match program.type_reference_table.type_reference(substituted) {
+                    TypeReferenceNode::Generic {
+                        base_symbol,
+                        arguments,
+                        lifetime_arguments,
+                        ..
+                    } if lifetime_arguments.is_empty()
+                        && program.symbols.symbols().nodes().is_valid(*base_symbol)
+                        && program.symbols.get(*base_symbol).kind
+                            == SymbolKind::MathematicalDefinition =>
                     {
-                        *arg = program
-                            .type_reference_table
-                            .insert(TypeReferenceNode::ConstExpression(folded));
+                        let symbol = super::mathematical_definitions::relation(
+                            program,
+                            *base_symbol,
+                            *arguments,
+                            definitions,
+                        )?;
+                        named_type_reference(program, symbol)
+                    }
+                    TypeReferenceNode::ConstExpression(_) => {
+                        has_const_expression = true;
+                        substituted
+                    }
+                    _ => substituted,
+                };
+                closed_args.push(argument);
+            }
+            substitute_widths(program, type_start, operands)?;
+            if has_const_expression {
+                for arg in &mut closed_args {
+                    if let TypeReferenceNode::ConstExpression(expr) =
+                        *program.type_reference_table.type_reference(*arg)
+                    {
+                        if let Some(literal) = substituted_const_int(program, expr, operands)? {
+                            let static_arg = StaticMachineArgument {
+                                const_literal: Some(literal),
+                                ..Default::default()
+                            };
+                            *arg = program
+                                .static_operand_type_reference(&static_arg)
+                                .map_err(Stop::Defect)?;
+                        } else if let Some(folded) =
+                            substituted_const_aggregate(program, expr, operands)?
+                        {
+                            *arg = program
+                                .type_reference_table
+                                .insert(TypeReferenceNode::ConstExpression(folded));
+                        }
                     }
                 }
             }
-        }
-        data_applications::prepare_from(program, type_start).map_err(Stop::Rejected)?;
-        let arguments = program
-            .type_reference_table
-            .insert_type_reference_handles(closed_args);
+            if program.type_reference_table.type_reference_count() > type_start {
+                data_applications::prepare_from(program, type_start).map_err(Stop::Rejected)?;
+            }
+            program
+                .type_reference_table
+                .insert_type_reference_handles(closed_args)
+        };
 
         let mut rows = template.rows;
         let mut copied_members: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)> =

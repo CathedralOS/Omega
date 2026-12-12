@@ -14,21 +14,42 @@ pub(crate) fn lower_transition_statement(
     transition: &resolved::statement::TableTransition,
     closes_run: bool,
 ) -> Result<typed::statement::TableTransition, Diagnostic> {
-    let patterns = resolved_statements(lowerer.source_trees)
-        .transition_patterns(transition.patterns)
-        .iter()
-        // A whole-subject binding has already become a reference to
-        // the saved dispatch value. Its optional guard is on the edge.
-        .filter(|pattern| !pattern.pattern.subject_binding.is_valid())
-        .map(|pattern| {
-            crate::expressions::expression::table::lowerer::ExpressionTableLowerer::for_body(
-                lowerer,
-            )
-            .lower_transition_pattern(*pattern)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let patterns =
-        statement_table_mut(&mut lowerer.typed_trees).insert_transition_patterns(patterns);
+    let patterns = if transition.patterns.is_empty() {
+        arena::HandleSpan::empty()
+    } else {
+        let lowered_patterns = resolved_statements(lowerer.source_trees)
+            .transition_patterns(transition.patterns)
+            .iter()
+            // A whole-subject binding has already become a reference to
+            // the saved dispatch value. Its optional guard is on the edge.
+            .filter(|pattern| !pattern.pattern.subject_binding.is_valid())
+            .map(|pattern| {
+                crate::expressions::expression::table::lowerer::ExpressionTableLowerer::for_body(
+                    lowerer,
+                )
+                .lower_transition_pattern(*pattern)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if lowered_patterns.is_empty() {
+            arena::HandleSpan::empty()
+        } else {
+            statement_table_mut(&mut lowerer.typed_trees)
+                .insert_transition_patterns(lowered_patterns)
+        }
+    };
+    let proof_selectors = if transition.proof_selectors.is_empty() {
+        arena::HandleSpan::empty()
+    } else {
+        statement_table_mut(&mut lowerer.typed_trees).insert_outcome_proof_selectors(
+            resolved_statements(lowerer.source_trees)
+                .outcome_proof_selectors(transition.proof_selectors)
+                .iter()
+                .map(|selector| typed::statement::OutcomeProofSelector {
+                    output_field: crate::lowerer::name::lower_name(&selector.output_field),
+                    binding: crate::lowerer::name::lower_name(&selector.binding),
+                }),
+        )
+    };
     Ok(typed::statement::TableTransition {
         patterns,
         has_row_guard: transition.has_row_guard,
@@ -46,16 +67,7 @@ pub(crate) fn lower_transition_statement(
             &transition.guard,
             closes_run && !transition.continuation.is_valid(),
         )?,
-        proof_selectors: statement_table_mut(&mut lowerer.typed_trees)
-            .insert_outcome_proof_selectors(
-                resolved_statements(lowerer.source_trees)
-                    .outcome_proof_selectors(transition.proof_selectors)
-                    .iter()
-                    .map(|selector| typed::statement::OutcomeProofSelector {
-                        output_field: crate::lowerer::name::lower_name(&selector.output_field),
-                        binding: crate::lowerer::name::lower_name(&selector.binding),
-                    }),
-            ),
+        proof_selectors,
         exit: match transition.exit {
             resolved::statement::TransitionExit::Ordinary => {
                 typed::statement::TransitionExit::Ordinary
@@ -108,6 +120,15 @@ fn lower_transition_target(
             operational_acknowledgement,
         } => {
             let lowered_arguments = lower_statement_argument_span(lowerer, *arguments)?;
+            let lowered_evidence = if evidence_arguments.is_empty() {
+                Box::default()
+            } else {
+                evidence_arguments
+                    .iter()
+                    .map(crate::lowerer::name::lower_name)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice()
+            };
 
             typed::statement::TransitionTargetNode::Named {
                 static_machine_parameter: symbols::SymbolHandle::invalid(),
@@ -119,11 +140,7 @@ fn lower_transition_target(
                     symbol: path.symbol,
                 },
                 arguments: lowered_arguments,
-                evidence_arguments: evidence_arguments
-                    .iter()
-                    .map(crate::lowerer::name::lower_name)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
+                evidence_arguments: lowered_evidence,
                 source_span: *source_span,
                 authored_call_selection: *authored_call_selection,
                 operational_acknowledgement: *operational_acknowledgement,

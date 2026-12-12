@@ -142,24 +142,31 @@ pub(in crate::entries::hosted_receiver) fn validate(
         &[0x48, 0x83, 0xec, 64],
         "semantic call lost its shadow/stack arguments",
     )?;
+    if recipes.len() > 5 {
+        return Err(invalid());
+    }
     let mut end = receiver;
-    let mut residences = Vec::with_capacity(recipes.len());
-    for recipe in recipes {
-        if !recipe.alignment().is_power_of_two() {
+    let mut residences = [(0u64, 0u64); 5];
+    let mut observation_headers: [Vec<u8>; 5] = std::array::from_fn(|_| Vec::new());
+    for (index, recipe) in recipes.iter().enumerate() {
+        let alignment = recipe.alignment();
+        if !alignment.is_power_of_two() {
             return Err(invalid());
         }
         let start = end
-            .checked_add(recipe.alignment() - 1)
-            .map(|value| value & !(recipe.alignment() - 1))
+            .checked_add(alignment - 1)
+            .map(|value| value & !(alignment - 1))
             .ok_or_else(invalid)?;
         reader.initialize(start, recipe.contents())?;
         let header = start
             .checked_add(recipe.contents().len() as u64)
             .ok_or_else(invalid)?;
-        residences.push((start, header));
+        let metadata = recipe.observation_header();
         end = header
-            .checked_add(recipe.observation_header().len() as u64)
+            .checked_add(metadata.len() as u64)
             .ok_or_else(invalid)?;
+        residences[index] = (start, header);
+        observation_headers[index] = metadata;
     }
     if end
         != output
@@ -194,9 +201,10 @@ pub(in crate::entries::hosted_receiver) fn validate(
         &[0x48, 0x83, 0xe4, 0xf0, 0x48, 0x83, 0xec, 64],
         "observer Win32 calls lost their guarded stack frame",
     )?;
-    for (recipe, &(original, header)) in recipes.iter().zip(&residences) {
-        let contents = recipe.observation_header();
-        reader.initialize(header, &contents)?;
+    for (index, recipe) in recipes.iter().enumerate() {
+        let (original, header) = residences[index];
+        let contents = &observation_headers[index];
+        reader.initialize(header, contents)?;
         for (source, length) in [
             (header, contents.len()),
             (original, recipe.contents().len()),

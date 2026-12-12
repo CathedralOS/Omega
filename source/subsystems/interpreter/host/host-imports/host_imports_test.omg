@@ -270,7 +270,13 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
         }
     ];
     require_true(|nps|::find_completed_schema_node(@completed_entries[..], 3u64, 1u64, 3u16) == 5u64);
+    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 3u64, 1u64, 0u16) == 2u64);
+    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 3u64, 4u64, 1u16) == 9u64);
     require_true(|nps|::find_completed_schema_node(@completed_entries[..], 3u64, 2u64, 0u16) == |nps|::SCHEMA_NODE_NOT_FOUND);
+    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 0u64, 1u64, 0u16) == |nps|::SCHEMA_NODE_NOT_FOUND);
+    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 1u64, 1u64, 0u16) == 2u64);
+    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 1u64, 1u64, 3u16) == |nps|::SCHEMA_NODE_NOT_FOUND);
+    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 2u64, 1u64, 2u16) == |nps|::SCHEMA_NODE_NOT_FOUND);
 
     // Offset-indexed integer record matching: scalar i32 + array [i32; 2] + 4-byte pad? Here 0..4 (u32), 4..12 ([u32; 2]), + aligned ref at 16..24 -> total 24.
     // Wait: matches_integer_record advances tightly: u64 (0..8) + [u32; 2] (8..16) + ref (16..24) = 24 bytes, align 8.
@@ -415,6 +421,20 @@ public machine test_clock_environment_and_wasm_host_runtime()
     require_true(|cwh|::find_cabi_span_for_range(@spans[..], 2u64, alloc_a.allocated_address + 1u64, 4u64) == 0u64);
     require_true(|cwh|::find_cabi_span_for_range(@spans[..], 2u64, alloc_b.allocated_address + 4u64, 8u64) == 1u64);
     require_true(|cwh|::find_cabi_span_for_range(@spans[..], 2u64, alloc_a.allocated_address + 4u64, 4u64) == |cwh|::CABI_SPAN_NOT_FOUND);
+    require_true(|cwh|::find_cabi_span_for_range(@spans[..], 0u64, alloc_a.allocated_address, 1u64) == |cwh|::CABI_SPAN_NOT_FOUND);
+    require_true(|cwh|::find_cabi_span_for_range(@spans[..], 1u64, alloc_a.allocated_address, 5u64) == 0u64);
+    let spans4: [|cwh|::CabiAllocationSpan; 4] = [
+        |cwh|::CabiAllocationSpan { base_address: 1000u64, byte_length: 8u64 },
+        |cwh|::CabiAllocationSpan { base_address: 1016u64, byte_length: 8u64 },
+        |cwh|::CabiAllocationSpan { base_address: 1032u64, byte_length: 8u64 },
+        |cwh|::CabiAllocationSpan { base_address: 1048u64, byte_length: 8u64 }
+    ];
+    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 996u64, 4u64) == |cwh|::CABI_SPAN_NOT_FOUND);
+    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 1000u64, 8u64) == 0u64);
+    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 1018u64, 4u64) == 1u64);
+    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 1032u64, 8u64) == 2u64);
+    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 1050u64, 4u64) == 3u64);
+    require_true(|cwh|::find_cabi_span_for_range(@spans4[..], 4u64, 1024u64, 4u64) == |cwh|::CABI_SPAN_NOT_FOUND);
 
     // 4. Wasm atomic wait decision & Linux-to-WASI errno mapping.
     require_true(|cwh|::decide_wasm_atomic_wait(1u64, 2u64, -1i64) == |cwh|::WASM_WAIT_NOT_EQUAL);

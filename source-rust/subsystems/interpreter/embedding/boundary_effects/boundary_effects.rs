@@ -504,13 +504,21 @@ fn sorted_position<K: Ord, V>(rows: &[(K, V)], key: &K) -> Option<usize> {
         std::cmp::Ordering::Greater => {}
     }
     let last_index = rows.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
     match key.cmp(&rows[last_index].0) {
         std::cmp::Ordering::Greater => return None,
         std::cmp::Ordering::Equal => return Some(last_index),
         std::cmp::Ordering::Less => {}
     }
-    rows.binary_search_by(|(existing, _)| existing.cmp(key))
+    if last_index <= 1 {
+        return None;
+    }
+    rows[1..last_index]
+        .binary_search_by(|(existing, _)| existing.cmp(key))
         .ok()
+        .map(|offset| offset + 1)
 }
 
 fn sorted_get<K: Ord, V: Copy>(rows: &[(K, V)], key: &K) -> Option<V> {
@@ -539,9 +547,29 @@ fn sorted_insert<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
         rows.push((key, value));
         return;
     }
-    match rows.binary_search_by(|(existing, _)| existing.cmp(&key)) {
-        Ok(index) => rows[index].1 = value,
-        Err(index) => rows.insert(index, (key, value)),
+    let last_index = rows.len() - 1;
+    if last_index == 0 {
+        rows.insert(0, (key, value));
+        return;
+    }
+    match rows[0].0.cmp(&key) {
+        std::cmp::Ordering::Equal => {
+            rows[0].1 = value;
+            return;
+        }
+        std::cmp::Ordering::Greater => {
+            rows.insert(0, (key, value));
+            return;
+        }
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        rows.insert(1, (key, value));
+        return;
+    }
+    match rows[1..last_index].binary_search_by(|(existing, _)| existing.cmp(&key)) {
+        Ok(offset) => rows[offset + 1].1 = value,
+        Err(offset) => rows.insert(offset + 1, (key, value)),
     }
 }
 

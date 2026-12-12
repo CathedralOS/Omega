@@ -104,118 +104,154 @@ public machine declared_operational_ceilings(
     }
 }
 
-// --- Fast-path sorted u64 set union (empty fast path + binary search insert) ---
+// The live prefix is sorted and unique. A capacity error preserves the
+// prefix and its length. Unused slots may contain staged candidates.
+public data UnionResult [copy] {
+    count: u64;
+    capacity_error: bool;
+}
 
-machine lower_bound_u64_loop(
+machine lower_bound(
     sorted: @[u64],
-    count: u64,
-    lo: u64,
-    hi: u64,
-    target: u64,
-    fuel: u64
-) -> u64
-    requires count <= sorted.length
-    requires lo <= hi
-    requires hi <= count
-    ensures result <= count
-    terminates by fuel
-{
-    match fuel == 0u64 || lo >= hi {
-        true -> lo,
-        false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match sorted[mid] < target {
-                true -> lower_bound_u64_loop(sorted, count, mid + 1u64, hi, target, fuel - 1u64),
-                false -> lower_bound_u64_loop(sorted, count, lo, mid, target, fuel - 1u64)
-            }
-        }
-    }
-}
-
-machine shift_right_loop(
-    dst: @mutable [u64],
-    pos: u64,
-    cur: u64
-) -> u64
-    requires pos <= cur
-    requires cur < dst.length
-    terminates by cur - pos
-{
-    match cur <= pos {
-        true -> pos,
-        false -> {
-            dst[cur] = dst[cur - 1u64];
-            shift_right_loop(dst, pos, cur - 1u64)
-        }
-    }
-}
-
-// Insert one element into sorted `dst[0..dst_len]` using O(log N) binary
-// search; skips insertion when already present.
-public machine insert_sorted_u64(
-    dst: @mutable [u64],
-    dst_len: u64,
+    start: u64,
+    end: u64,
     value: u64
 ) -> u64
-    requires dst_len <= dst.length
-    ensures result <= dst.length
+    requires start <= end && end <= sorted.length
+    ensures result <= sorted.length
+    terminates by end - start
 {
-    let pos: u64 = lower_bound_u64_loop(@dst[..], dst_len, 0u64, dst_len, value, 64u64);
-    let exists: bool = match pos < dst_len {
-        true -> dst[pos] == value,
-        false -> false
-    };
-    match exists {
-        true -> dst_len,
-        false ->
-            match dst_len < dst.length {
-                false -> dst_len,
-                true -> {
-                    let _shifted: u64 = shift_right_loop(dst, pos, dst_len);
-                    dst[pos] = value;
-                    dst_len + 1u64
-                }
+    let middle: u64 = start + (end - start) / 2u64;
+    transition middle >= start && middle < end && end - (middle + 1u64) < end - start && middle - start < end - start {
+        false -> start,
+        true -> {
+            transition sorted[middle] < value {
+                true -> lower_bound(sorted, middle + 1u64, end, value),
+                false -> lower_bound(sorted, start, middle, value)
             }
-    }
-}
-
-machine union_sorted_loop(
-    dst: @mutable [u64],
-    dst_len: u64,
-    src: @[u64],
-    src_len: u64,
-    pos: u64
-) -> u64
-    requires dst_len <= dst.length
-    requires src_len <= src.length
-    requires pos <= src_len
-    ensures result <= dst.length
-    terminates by src_len - pos
-{
-    match pos >= src_len {
-        true -> dst_len,
-        false -> {
-            let next_len: u64 = insert_sorted_u64(dst, dst_len, src[pos]);
-            union_sorted_loop(dst, next_len, src, src_len, pos + 1u64)
         }
     }
 }
 
-// Union `src[0..src_len]` into sorted `dst[0..dst_len]`, preserving sorted
-// uniqueness. Empty `src` returns immediately in O(1); single-element `src`
-// performs one binary-search probe with zero full-slice sort.
-public machine union_sorted_u64(
-    dst: @mutable [u64],
-    dst_len: u64,
-    src: @[u64],
-    src_len: u64
-) -> u64
-    requires dst_len <= dst.length
-    requires src_len <= src.length
-    ensures result <= dst.length
+machine shift_right(
+    destination: @mutable [u64],
+    position: u64,
+    cursor: u64
+)
+    requires position <= cursor && cursor < destination.length
+    terminates by cursor - position
 {
-    match src_len == 0u64 {
-        true -> dst_len,
-        false -> union_sorted_loop(dst, dst_len, src, src_len, 0u64)
+    transition cursor > position {
+        false -> {
+        },
+        true -> {
+            destination[cursor] = destination[cursor - 1u64];
+            shift_right(destination, position, cursor - 1u64)
+        }
+    }
+}
+
+public machine insert_sorted_u64(
+    destination: @mutable [u64],
+    count: u64,
+    value: u64
+) -> UnionResult
+    requires count <= destination.length
+    ensures result.count <= destination.length
+{
+    let position: u64 = match count > 0u64 && destination[count - 1u64] < value {
+        true -> count,
+        false -> lower_bound(@destination[0u64..count], 0u64, count, value)
+    };
+    transition {
+        position < count && destination[position] == value -> UnionResult { count: count, capacity_error: false },
+        count == destination.length -> UnionResult { count: count, capacity_error: true },
+        _ -> {
+            shift_right(destination, position, count);
+            destination[position] = value;
+            UnionResult { count: count + 1u64, capacity_error: false }
+        }
+    }
+}
+
+// Stage only new values in the spare tail. Keeping the tail sorted also
+// coalesces repeated values in an unordered source without a scratch buffer.
+machine stage_missing(
+    destination: @mutable [u64],
+    count: u64,
+    source: @[u64],
+    index: u64,
+    staged: u64
+) -> UnionResult
+    requires count <= destination.length && staged <= destination.length - count
+    requires index <= source.length
+    ensures result.count <= destination.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        false -> UnionResult { count: count + staged, capacity_error: false },
+        true -> {
+            let value: u64 = source[index];
+            let position: u64 = lower_bound(@destination[0u64..count], 0u64, count, value);
+            transition position < count && destination[position] == value {
+                true -> stage_missing(destination, count, source, index + 1u64, staged),
+                false -> {
+                    let added: UnionResult = insert_sorted_u64(@mutable destination[count..], staged, value);
+                    transition added.capacity_error {
+                        true -> UnionResult { count: count, capacity_error: true },
+                        false -> stage_missing(destination, count, source, index + 1u64, added.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The next staged value can only move into the suffix after the last
+// insertion. A disjoint ascending tail is already in its final position.
+machine merge_staged(
+    destination: @mutable [u64],
+    start: u64,
+    cursor: u64,
+    end: u64
+)
+    requires start <= cursor && cursor <= end && end <= destination.length
+    terminates by end - cursor
+{
+    transition cursor < end && cursor > 0u64 && destination[cursor] < destination[cursor - 1u64] {
+        false -> {
+        },
+        true -> {
+            let value: u64 = destination[cursor];
+            let position: u64 = lower_bound(@destination[0u64..cursor], start, cursor, value);
+            shift_right(destination, position, cursor);
+            destination[position] = value;
+            merge_staged(destination, position + 1u64, cursor + 1u64, end)
+        }
+    }
+}
+
+public machine union_sorted_u64(
+    destination: @mutable [u64],
+    count: u64,
+    source: @[u64],
+    source_count: u64
+) -> UnionResult
+    requires count <= destination.length && source_count <= source.length
+    ensures result.count <= destination.length
+{
+    transition {
+        source_count == 0u64 -> UnionResult { count: count, capacity_error: false },
+        source_count == 1u64 -> insert_sorted_u64(destination, count, source[0u64]),
+        _ -> {
+            let staged: UnionResult = stage_missing(destination, count, @source[0u64..source_count], 0u64, 0u64);
+            transition staged.count > count && staged.count <= destination.length {
+                true -> {
+                    merge_staged(destination, 0u64, count, staged.count);
+                    staged
+                },
+                false -> staged
+            }
+        }
     }
 }

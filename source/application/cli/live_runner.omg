@@ -9,6 +9,7 @@ use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/driver/driver.omg as frontend;
+use {execution_policy}/execution_policy.omg;
 use cli/standalone.omg as cli;
 use cli/command_spec.omg as cli_spec;
 use cli/project_loader.omg as loader;
@@ -240,8 +241,7 @@ machine os_exec_with_file(
     av: @|cli_spec|::CliArgv,
     plan: @|cli_spec|::SpecCliPlan,
     path: @[u8],
-    out_path: @[u8],
-    budget: u64
+    out_path: @[u8]
 ) -> i32
     requires true
     blocks?
@@ -254,7 +254,7 @@ machine os_exec_with_file(
         |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
             mutable storage: ProjectStorage in |run|::Run::Live<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena> = |run|::Run::initialize_zeroed::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(move pages);
             let slots: @mutable [|pops|::ProgramArena] = |run|::Run::as_mut_slice::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(@mutable storage);
-            let status: i32 = blocks? run_project(av, plan, path, out_path, budget, slots);
+            let status: i32 = blocks? run_project(av, plan, path, out_path, slots);
             release_program(move storage);
             status
         },
@@ -288,7 +288,6 @@ machine run_project(
     plan: @|cli_spec|::SpecCliPlan,
     path: @[u8],
     out_path: @[u8],
-    budget: u64,
     slots: @mutable [|pops|::ProgramArena]
 ) -> i32
     requires true
@@ -306,7 +305,7 @@ machine run_project(
             1
         },
         plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable pool, @mutable ts, @mutable slots[0]),
-        _ -> blocks? do_project_cmd(av, plan, path, out_path, budget, @mutable pool, @mutable ts, @mutable slots[0])
+        _ -> blocks? do_project_cmd(av, plan, path, out_path, @mutable pool, @mutable ts, @mutable slots[0])
     }
 
     machine do_source_parse(
@@ -358,7 +357,6 @@ machine run_project(
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
         out_path: @[u8],
-        budget: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
@@ -380,7 +378,7 @@ machine run_project(
             || (plan.cmd == |cli_spec|::SCMD_BUILD && !plan.emit_psi && !plan.compare_tests));
         let admitted: bool = loaded && (plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN || |loader|::admit_declarations(pool, prog));
         let rc: i32 = match admitted && pool.len <= |loader|::POOL_CAP {
-            true -> blocks? run_loaded_project(av, plan, path, out_path, budget, use_stream_p2, t_start, load_us, pool, @mutable sidx, ts, prog),
+            true -> blocks? run_loaded_project(av, plan, path, out_path, use_stream_p2, t_start, load_us, pool, @mutable sidx, ts, prog),
             _ -> {
                 match pool.streaming_mode {
                     true -> report_stream_summary(pool, true),
@@ -410,7 +408,6 @@ machine run_project(
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
         out_path: @[u8],
-        budget: u64,
         use_stream_p2: bool,
         t_start: u64,
         load_us: u64,
@@ -442,7 +439,7 @@ machine run_project(
         let t_cmd: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable pol: |lr_hlp|::BuildPolicyState;
         let plen0: u64 = pool.len;
-        let cmd_rc: i32 = blocks? load_and_run_project(av, plan, path, out_path, budget, use_stream_p2, plen0, pool, sidx, ts, prog, @mutable pol);
+        let cmd_rc: i32 = blocks? load_and_run_project(av, plan, path, out_path, use_stream_p2, plen0, pool, sidx, ts, prog, @mutable pol);
         let cmd_us: u64 = |lr_hlp|::elapsed_us_since(t_cmd);
         let ver_rc: i32 = match plan.verify && cmd_rc == 0 && plan.cmd == |cli_spec|::SCMD_BUILD && !pool.streaming_mode && pool.len <= |loader|::POOL_CAP {
             true -> run_post_verify(plan, path, @pool.buf[0..pool.len], pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog),
@@ -471,7 +468,6 @@ machine run_project(
             plan: @|cli_spec|::SpecCliPlan,
             path: @[u8],
             out_path: @[u8],
-            budget: u64,
             use_stream_p2: bool,
             plen: u64,
             pool: @mutable |pl_pool|::ProjectPool,
@@ -530,7 +526,7 @@ machine run_project(
                     |lr_hlp|::report_err_simple("cli", path, "streaming mode does not support run, --emit-psi, or --compare-tests");
                     1
                 },
-                _ -> blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, pol, ts, prog)
+                _ -> blocks? dispatch_loaded(av, plan, path, out_path, pool, pol, ts, prog)
             }
         }
         machine first_bound_target(
@@ -1131,7 +1127,6 @@ machine run_project(
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
         out_path: @[u8],
-        budget: u64,
         pool: @|pl_pool|::ProjectPool,
         pol: @mutable |lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
@@ -1179,7 +1174,20 @@ machine run_project(
                     prog
                 ),
             plan.cmd == |cli_spec|::SCMD_CHECK -> |lr_pol|::os_handle_check_loaded(path, src, bld_efid, bld_ens, bld_enl, pol, ts, prog),
-            plan.cmd == |cli_spec|::SCMD_RUN -> blocks? |lr_stm|::os_handle_run_loaded(path, av, plan, src, req_efid, req_ens, req_enl, budget, pol, ts, prog),
+            plan.cmd == |cli_spec|::SCMD_RUN ->
+                blocks? |lr_stm|::os_handle_run_loaded(
+                    path,
+                    av,
+                    plan,
+                    src,
+                    req_efid,
+                    req_ens,
+                    req_enl,
+                    |execution_policy|::resolve_run_work_budget(plan.has_psi_work_budget, plan.psi_work_budget, false),
+                    pol,
+                    ts,
+                    prog
+                ),
             plan.cmd == |cli_spec|::SCMD_BUILD && !multi_tgt && bld_unbound -> {
                 |lr_hlp|::report_err_simple("build", path, "build.omg does not bind ProgramEntry for requested target");
                 1
@@ -1195,7 +1203,7 @@ machine run_project(
                     bld_enl,
                     plan.target,
                     eff_dmask,
-                    budget,
+                    |execution_policy|::resolve_cases_work_budget(plan.has_psi_work_budget, plan.psi_work_budget),
                     pol,
                     ts,
                     prog
@@ -1354,7 +1362,7 @@ public machine run_os_argv(
             _ -> 0
         };
         transition in_l > 0 && in_s <= in_e && in_e <= 2048 {
-            true -> blocks? finish(blocks? os_exec_with_file(av, plan, @av.buf[in_s..in_e], "", 0)),
+            true -> blocks? finish(blocks? os_exec_with_file(av, plan, @av.buf[in_s..in_e], "")),
             _ -> fail_usage(64, "usage: omega batch-check <manifest.txt> | omega scan-list <manifest.txt>")
         }
     }
@@ -1446,18 +1454,14 @@ public machine run_os_argv(
         let in_l: u64 = plan.input_len as u64;
         let out_s: u64 = plan.output_start as u64;
         let out_l: u64 = plan.output_len as u64;
-        let budget: u64 = match plan.has_psi_work_budget {
-            true -> plan.psi_work_budget,
-            _ -> 10000000
-        };
         transition {
             !is_file_cmd -> fail_usage(64, "error: unsupported or retired command"),
             in_l == 0 && plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> fail_usage(2, "usage: omega source parse [--] <file.omg>"),
-            in_l == 0 && plan.cmd == |cli_spec|::SCMD_CHECK -> blocks? check_enclosing_build(av, plan, budget),
+            in_l == 0 && plan.cmd == |cli_spec|::SCMD_CHECK -> blocks? check_enclosing_build(av, plan),
             in_l == 0 -> fail_usage(64, "error: missing input <file.omg>"),
             plan.run_tests || (plan.test_groups_mask | plan.test_tags_mask | plan.excluded_test_tags_mask) != 0u32 ->
                 fail_usage(2, "error: registered-test execution is unavailable in this compiler"),
-            _ -> blocks? check_in_span(av, plan, in_s, in_l, out_s, out_l, budget)
+            _ -> blocks? check_in_span(av, plan, in_s, in_l, out_s, out_l)
         }
     }
 
@@ -1467,8 +1471,7 @@ public machine run_os_argv(
         in_s: u64,
         in_l: u64,
         out_s: u64,
-        out_l: u64,
-        budget: u64
+        out_l: u64
     )
         blocks?
         terminates?
@@ -1481,15 +1484,14 @@ public machine run_os_argv(
             _ -> 0
         };
         transition in_s <= in_e && in_e <= 2048 {
-            true -> blocks? dispatch_with_in(av, plan, @av.buf[in_s..in_e], out_s, out_l, budget),
+            true -> blocks? dispatch_with_in(av, plan, @av.buf[in_s..in_e], out_s, out_l),
             _ -> fail_usage(64, "error: invalid input path span")
         }
     }
 
     machine check_enclosing_build(
         av: @|cli_spec|::CliArgv,
-        plan: @|cli_spec|::SpecCliPlan,
-        budget: u64
+        plan: @|cli_spec|::SpecCliPlan
     )
         blocks?
         terminates?
@@ -1500,7 +1502,7 @@ public machine run_os_argv(
         mutable found: [u8; 512];
         let flen: u64 = blocks? |loader|::find_enclosing_build(@mutable found);
         transition flen > 0 && flen <= 512 {
-            true -> blocks? finish(blocks? os_exec_with_file(av, plan, @found[0..flen], "omega-out.exe", budget)),
+            true -> blocks? finish(blocks? os_exec_with_file(av, plan, @found[0..flen], "omega-out.exe")),
             _ -> fail_usage(1, "error: no enclosing build.omg found")
         }
     }
@@ -1510,8 +1512,7 @@ public machine run_os_argv(
         plan: @|cli_spec|::SpecCliPlan,
         in_path: @[u8],
         out_s: u64,
-        out_l: u64,
-        budget: u64
+        out_l: u64
     )
         blocks?
         terminates?
@@ -1531,10 +1532,15 @@ public machine run_os_argv(
         };
         transition {
             plan.cmd == |cli_spec|::SCMD_RUN && |lr_hlp|::ends_with_psi_path(in_path) ->
-                blocks? finish(blocks? |lr_stm|::os_handle_run_psi_file(in_path, av, plan, budget)),
-            out_l > 0 && out_s <= out_e && out_e <= 2048 -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @av.buf[out_s..out_e], budget)),
-            bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 -> blocks? dispatch_with_build_dir(av, plan, in_path, @av.buf[bd_s..bd_e], budget),
-            _ -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, "omega-out.exe", budget))
+                blocks? finish(blocks? |lr_stm|::os_handle_run_psi_file(
+                    in_path,
+                    av,
+                    plan,
+                    |execution_policy|::resolve_run_work_budget(plan.has_psi_work_budget, plan.psi_work_budget, true)
+                )),
+            out_l > 0 && out_s <= out_e && out_e <= 2048 -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @av.buf[out_s..out_e])),
+            bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 -> blocks? dispatch_with_build_dir(av, plan, in_path, @av.buf[bd_s..bd_e]),
+            _ -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, "omega-out.exe"))
         }
     }
 
@@ -1542,8 +1548,7 @@ public machine run_os_argv(
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         in_path: @[u8],
-        build_dir: @[u8],
-        budget: u64
+        build_dir: @[u8]
     )
         blocks?
         terminates?
@@ -1559,7 +1564,7 @@ public machine run_os_argv(
         };
         let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
         transition olen > 0 && olen <= 512 {
-            true -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @out_buf[0..olen], budget)),
+            true -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @out_buf[0..olen])),
             _ -> fail_usage(64, "error: --build-dir path too long")
         }
     }

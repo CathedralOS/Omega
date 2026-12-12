@@ -2,7 +2,8 @@
   Bottom-up Sethi-Ullman register-pressure-aware DP extractor over `AeGraph`.
 
   For each canonical e-class in topological order, we compute the optimal
-  `(cycle_cost, regs_needed, total_cost)` across all equivalent e-nodes:
+  encoded cost and pressure-adjusted latency across equivalent e-nodes.
+  Shared subgraphs can change the result, so compare complete schedules too.
 
   - Sethi-Ullman (Ershov) register-need recurrence:
       - Leaf (`External` / `Const`): `regs = 1`
@@ -243,7 +244,7 @@ impl TargetCostModel {
             | ENode::ShrUImm(_, _)
             | ENode::ShrSImm(_, _)
             | ENode::AndMask(_, _) => t.shift_bitwise,
-            ENode::Mul(_, _) => t.mul,
+            ENode::Mul(_, _) | ENode::MulImm(_, _) => t.mul,
             ENode::Madd { .. } => t.madd,
             ENode::Select { .. } => t.select,
             ENode::VecZero => t.vec_zero,
@@ -296,24 +297,8 @@ impl TargetCostModel {
     const fn const_materialize_cost(&self, c: u64) -> u32 {
         match self.arch {
             Architecture::Aarch64 => {
-                if c == 0 {
-                    return 1;
-                }
-                let inv = !c;
-                let chunks = (((c & 0xffff) != 0) as u32)
-                    + ((((c >> 16) & 0xffff) != 0) as u32)
-                    + ((((c >> 32) & 0xffff) != 0) as u32)
-                    + ((((c >> 48) & 0xffff) != 0) as u32);
-                let inv_chunks = (((inv & 0xffff) != 0) as u32)
-                    + ((((inv >> 16) & 0xffff) != 0) as u32)
-                    + ((((inv >> 32) & 0xffff) != 0) as u32)
-                    + ((((inv >> 48) & 0xffff) != 0) as u32);
-                let min_chunks = if chunks < inv_chunks {
-                    chunks
-                } else {
-                    inv_chunks
-                };
-                if min_chunks > 1 { min_chunks } else { 1 }
+                selected_instructions::instructions::aarch64_materialization(c, 0).word_count()
+                    as u32
             }
             Architecture::X86_64 => {
                 if c <= u32::MAX as u64
@@ -333,6 +318,7 @@ impl TargetCostModel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ClassCost {
     pub(crate) cycle_cost: u32,
+    subtree_bytes: u64,
     pub(crate) throughput_q4: u32,
     /// Peak register need in the winning node's own register file class.
     pub(crate) regs_needed: u16,
@@ -353,12 +339,13 @@ impl DpExtraction {
     /// Runs bottom-up Sethi-Ullman register-pressure-aware DP over `eg`.
     #[cfg(any(test, feature = "dag-profile"))]
     pub(crate) fn solve(eg: &AeGraph, model: &TargetCostModel) -> Self {
-        Self::solve_ordered(eg, model, &eg.topological_order(), &[], &|_| true)
+        Self::solve_ordered(eg, model, &eg.topological_order(), &[], &|_| true, &[])
     }
 
     #[cfg(test)]
     pub(crate) fn solve_roots(eg: &AeGraph, model: &TargetCostModel, roots: &[EClassId]) -> Self {
-        Self::solve_legal_roots(eg, model, roots, |_| true).expect("test graph has a cover")
+        Self::solve_legal_roots(eg, model, roots, |_| true, |_| None)
+            .expect("test graph has a cover")
     }
 
     /// Compare complete DAGs. The second DP proposes alternatives
@@ -369,9 +356,32 @@ impl DpExtraction {
         model: &TargetCostModel,
         roots: &[EClassId],
         can_emit: impl Fn(ENode) -> bool,
+        price: impl Fn(ENode) -> Option<u32>,
     ) -> Option<Self> {
         let order = eg.topological_order();
-        let tree = Self::solve_ordered(eg, model, &order, &[], &can_emit);
+        let competing = order.iter().any(|&class| eg.class_nodes(class).len() > 1);
+        // A single unknown price prevents a consistent comparison. In that
+        // case the empty table keeps the existing latency objective for the
+        // whole solve. Never remove an alternative because its cost is unknown.
+        let mut prices = Vec::new();
+        if competing {
+            for &node_id in order.iter().flat_map(|&class| eg.class_nodes(class)) {
+                let node = eg.node(node_id);
+                if !can_emit(node) {
+                    continue;
+                }
+                let Some(bytes) = price(node) else {
+                    prices.clear();
+                    break;
+                };
+                let index = node_id.0 as usize;
+                if prices.len() <= index {
+                    prices.resize(index + 1, 0);
+                }
+                prices[index] = bytes;
+            }
+        }
+        let tree = Self::solve_ordered(eg, model, &order, &[], &can_emit, &prices);
         // A schedule omits classes with no cover. Reject incomplete plans
         // before comparing costs or recording a partial schedule.
         for &root in roots {
@@ -379,7 +389,7 @@ impl DpExtraction {
         }
         // With only one encoding per value there is nothing to choose, even
         // for a DAG. A single output, on the other hand, can hide a diamond.
-        if roots.is_empty() || !order.iter().any(|&class| eg.class_nodes(class).len() > 1) {
+        if roots.is_empty() || !competing {
             return Some(tree);
         }
         let mut reachable = vec![false; eg.class_count()];
@@ -421,12 +431,75 @@ impl DpExtraction {
         {
             return Some(tree);
         }
-        let proposal = Self::solve_ordered(eg, model, &order, &shared, &can_emit);
-        if proposal.forest_score(eg, model, roots) < tree.forest_score(eg, model, roots) {
-            Some(proposal)
+        let proposal = Self::solve_ordered(eg, model, &order, &shared, &can_emit, &prices);
+        let tree_score = tree.forest_score(eg, model, roots, &prices);
+        let proposal_score = proposal.forest_score(eg, model, roots, &prices);
+        let (mut winner, mut score) = if proposal_score < tree_score {
+            (proposal, proposal_score)
         } else {
-            Some(tree)
+            (tree, tree_score)
+        };
+
+        // A new consumer can reuse any selected value. The old consumer
+        // can also remove its private producer by changing its encoding.
+        // Price both opportunities, then compare complete schedules.
+        if !prices.is_empty() {
+            reachable.fill(false);
+            shared.fill(false);
+            last_parent.fill(None);
+            for &root in roots {
+                shared[eg.find_const(root).0 as usize] = true;
+            }
+            let schedule = winner.schedule_roots(eg, roots);
+            for &parent in &schedule {
+                reachable[parent.0 as usize] = true;
+                let cost = winner.class_cost(eg, parent)?;
+                let (children, count) = eg.node(cost.best_node).children();
+                for &child in &children[..count] {
+                    let index = eg.find_const(child).0 as usize;
+                    shared[index] |= last_parent[index]
+                        .replace(parent)
+                        .is_some_and(|previous| previous != parent);
+                }
+            }
+            let has_private_work = schedule.iter().any(|class| {
+                let index = class.0 as usize;
+                !shared[index] && winner.costs[index].is_some_and(|cost| cost.cycle_cost != 0)
+            });
+            for available in [&reachable, &shared]
+                .into_iter()
+                .take(1 + usize::from(has_private_work))
+            {
+                let reuse = Self::solve_ordered(eg, model, &order, available, &can_emit, &prices);
+                let reuse_score = reuse.forest_score(eg, model, roots, &prices);
+                if reuse_score < score {
+                    winner = reuse;
+                    score = reuse_score;
+                }
+            }
+            // Treat only required results as free. Two users can switch
+            // together and discard their shared intermediate, even when
+            // either user alone would prefer to keep it.
+            if roots.len() > 1 {
+                reachable.fill(false);
+                for &root in roots {
+                    reachable[eg.find_const(root).0 as usize] = true;
+                }
+                if schedule.iter().any(|class| {
+                    let index = class.0 as usize;
+                    shared[index]
+                        && !reachable[index]
+                        && winner.costs[index].is_some_and(|cost| cost.cycle_cost != 0)
+                }) {
+                    let outputs =
+                        Self::solve_ordered(eg, model, &order, &reachable, &can_emit, &prices);
+                    if outputs.forest_score(eg, model, roots, &prices) < score {
+                        return Some(outputs);
+                    }
+                }
+            }
         }
+        Some(winner)
     }
 
     // schedule_roots visits each canonical class once, irrespective of how
@@ -436,18 +509,23 @@ impl DpExtraction {
         eg: &AeGraph,
         model: &TargetCostModel,
         roots: &[EClassId],
-    ) -> (u64, u64, u64) {
+        prices: &[u32],
+    ) -> (u64, u64, u64, u64) {
+        let mut bytes = 0u64;
         let mut cycles = 0u64;
         let mut throughput = 0u64;
         let mut spill = 0u32;
         for class in self.schedule_roots(eg, roots) {
             let cost = self.costs[class.0 as usize].expect("scheduled class has a selected node");
+            if !prices.is_empty() {
+                bytes += u64::from(prices[cost.best_node.0 as usize]);
+            }
             let op = model.node_cost(eg.node(cost.best_node));
             cycles += u64::from(op.latency);
             throughput += u64::from(op.recip_throughput_q4);
             spill = spill.max(cost.total_cost - cost.cycle_cost);
         }
-        (cycles + u64::from(spill), cycles, throughput)
+        (bytes, cycles + u64::from(spill), cycles, throughput)
     }
 
     fn solve_ordered(
@@ -456,10 +534,12 @@ impl DpExtraction {
         order: &[EClassId],
         shared: &[bool],
         can_emit: &impl Fn(ENode) -> bool,
+        prices: &[u32],
     ) -> Self {
         let mut costs: Vec<Option<ClassCost>> = vec![None; eg.class_count()];
         for &class in order {
-            let mut best: Option<(u32, u32, u32, u16, u8, ClassCost)> = None;
+            type Rank = (u64, u8, u32, u32, u32, u16, u8);
+            let mut best: Option<(Rank, ClassCost)> = None;
             for &nid in eg.class_nodes(class) {
                 let node = eg.node(nid);
                 if !can_emit(node) {
@@ -486,8 +566,14 @@ impl DpExtraction {
                     continue;
                 }
 
+                let mut subtree_bytes = if prices.is_empty() {
+                    0
+                } else {
+                    u64::from(prices[nid.0 as usize])
+                };
                 let op_cost = model.node_cost(node);
                 let mut cycle_cost = op_cost.latency;
+                let mut literal_reads = 0u8;
                 let mut throughput_q4 = u32::from(op_cost.recip_throughput_q4);
                 let mut child_gpr_regs = [0u16; 3];
                 let mut child_vec_regs = [0u16; 3];
@@ -495,12 +581,19 @@ impl DpExtraction {
                 let mut max_child_vec = 0u16;
                 for i in 0..uniq_len {
                     let cc = costs[uniq_children[i].0 as usize].expect("checked ready");
+                    if !prices.is_empty()
+                        && matches!(eg.node(cc.best_node), ENode::External(_))
+                        && eg.const_val(uniq_children[i]).is_some()
+                    {
+                        literal_reads += 1;
+                    }
                     if !shared
                         .get(uniq_children[i].0 as usize)
                         .copied()
                         .unwrap_or(false)
                     {
                         cycle_cost = cycle_cost.saturating_add(cc.cycle_cost);
+                        subtree_bytes = subtree_bytes.saturating_add(cc.subtree_bytes);
                     }
                     // A shared value may be ready, but producing it still takes
                     // execution resources. Keep that tie-breaker so a folded
@@ -533,6 +626,7 @@ impl DpExtraction {
                 let tie_rank = node_tie_rank(node);
 
                 let candidate = ClassCost {
+                    subtree_bytes,
                     cycle_cost,
                     throughput_q4,
                     regs_needed,
@@ -541,17 +635,21 @@ impl DpExtraction {
                     total_cost,
                     best_node: nid,
                 };
-                let key = (total_cost, cycle_cost, throughput_q4, regs_needed, tie_rank);
-                if best.is_none_or(|(bt, bc, bq, br, bk, _)| key < (bt, bc, bq, br, bk)) {
-                    best = Some((
-                        total_cost,
-                        cycle_cost,
-                        throughput_q4,
-                        regs_needed,
-                        tie_rank,
-                        candidate,
-                    ));
-                    if total_cost == 0
+                // An equally short immediate need not keep a constant's
+                // external home live across an overlapping output copy.
+                let key = (
+                    subtree_bytes,
+                    literal_reads,
+                    total_cost,
+                    cycle_cost,
+                    throughput_q4,
+                    regs_needed,
+                    tie_rank,
+                );
+                if best.is_none_or(|(prior, _)| key < prior) {
+                    best = Some((key, candidate));
+                    if subtree_bytes == 0
+                        && total_cost == 0
                         && cycle_cost == 0
                         && throughput_q4 == 0
                         && regs_needed == 1
@@ -561,7 +659,7 @@ impl DpExtraction {
                     }
                 }
             }
-            if let Some((_, _, _, _, _, chosen)) = best {
+            if let Some((_, chosen)) = best {
                 costs[class.0 as usize] = Some(chosen);
             }
         }
@@ -701,7 +799,8 @@ const fn node_tie_rank(node: ENode) -> u8 {
         | ENode::VecFmaF32x4 { .. }
         | ENode::VecFmaF64x2 { .. }
         | ENode::VecSraNarrowI16x8ToU8x8Sat(..) => 2,
-        ENode::AddImm(_, _)
+        ENode::MulImm(_, _)
+        | ENode::AddImm(_, _)
         | ENode::SubImm(_, _)
         | ENode::ShlImm(_, _)
         | ENode::ShrUImm(_, _)
@@ -847,9 +946,13 @@ mod tests {
         let unsupported = graph.add(ENode::AndMask(input, 34));
         let dependent = graph.add(ENode::Not(unsupported));
         let solve = |roots: &[EClassId]| {
-            DpExtraction::solve_legal_roots(&graph, &model, roots, |node| {
-                rows.can_emit_node(node, &[])
-            })
+            DpExtraction::solve_legal_roots(
+                &graph,
+                &model,
+                roots,
+                |node| rows.can_emit_node(node, &[]),
+                |node| super::super::byte_cost::node_bytes(&graph, &rows, node),
+            )
         };
         let plan = solve(&[root]).unwrap();
         assert_eq!(

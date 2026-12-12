@@ -530,16 +530,23 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
     } else {
         Vec::new()
     };
+    let has_any_zero_calling_commitment = plan
+        .schema
+        .calling_applications
+        .iter()
+        .any(|application| application.plan.commitment.is_zero());
     for (method_index, method) in methods.iter().enumerate() {
         let context = || MethodContext {
             plan: &plan.name,
             trait_name,
             method: &method.name,
         };
-        if plan.schema.calling_applications.iter().any(|application| {
-            application.requirement == method.requirement_identity
-                && application.plan.commitment.is_zero()
-        }) {
+        if has_any_zero_calling_commitment
+            && plan.schema.calling_applications.iter().any(|application| {
+                application.requirement == method.requirement_identity
+                    && application.plan.commitment.is_zero()
+            })
+        {
             errors.push(PlanValidationError::EmptyCallingPlanCommitment(context()));
         }
         if method.name.is_empty() {
@@ -559,8 +566,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                     previous.requirement_identity == method.requirement_identity
                 })
             } else {
-                let start =
-                    sorted_methods.partition_point(|&(req, _)| req < method.requirement_identity);
+                let start = first_sorted_method_index(&sorted_methods, method.requirement_identity);
                 let first_index = sorted_methods[start].1;
                 (first_index < method_index).then_some(first_index)
             };
@@ -603,19 +609,23 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                     profile: &premise.profile,
                 });
             }
-            if premise
-                .establishment_routes
-                .iter()
-                .any(|route| !route.requirement_identity.is_valid())
-            {
+            let mut has_missing_route_identity = false;
+            let mut has_non_boundary_route = false;
+            for route in &premise.establishment_routes {
+                if !route.requirement_identity.is_valid() {
+                    has_missing_route_identity = true;
+                }
+                if route.kind != ServiceProgressEstablishmentRouteKind::BoundaryRequirement {
+                    has_non_boundary_route = true;
+                }
+            }
+            if has_missing_route_identity {
                 errors.push(PlanValidationError::ProgressPremiseMissingRouteIdentity {
                     context: context(),
                     profile: &premise.profile,
                 });
             }
-            if premise.establishment_routes.iter().any(|route| {
-                route.kind != ServiceProgressEstablishmentRouteKind::BoundaryRequirement
-            }) {
+            if has_non_boundary_route {
                 errors.push(PlanValidationError::ProgressPremiseNonBoundaryRoute {
                     context: context(),
                     profile: &premise.profile,
@@ -628,31 +638,26 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                     .establishment_routes
                     .iter()
                     .enumerate()
-                    .any(|(i, route)| premise.establishment_routes[i + 1..].contains(route))
+                    .any(|(route_index, route)| {
+                        premise.establishment_routes[route_index + 1..].contains(route)
+                    })
             } else {
-                let route_cmp =
-                    |left: &crate::plans::ServiceProgressEstablishmentRoute,
-                     right: &crate::plans::ServiceProgressEstablishmentRoute| {
-                        left.kind.cmp(&right.kind).then_with(|| {
-                            plan.schema
-                                .identity_text(left.requirement_identity)
-                                .cmp(plan.schema.identity_text(right.requirement_identity))
-                        })
-                    };
+                let route_key = |route: &crate::plans::ServiceProgressEstablishmentRoute| {
+                    (route.kind, route.requirement_identity)
+                };
                 if premise
                     .establishment_routes
                     .windows(2)
-                    .all(|pair| route_cmp(&pair[0], &pair[1]) == std::cmp::Ordering::Less)
+                    .all(|pair| route_key(&pair[0]) < route_key(&pair[1]))
                 {
                     false
                 } else {
-                    let mut route_refs = premise.establishment_routes.iter().collect::<Vec<_>>();
-                    if !route_refs.is_sorted_by(|left, right| {
-                        route_cmp(left, right) != std::cmp::Ordering::Greater
-                    }) {
-                        route_refs.sort_unstable_by(|left, right| route_cmp(left, right));
+                    let mut route_keys: Vec<_> =
+                        premise.establishment_routes.iter().map(route_key).collect();
+                    if !route_keys.is_sorted() {
+                        route_keys.sort_unstable();
                     }
-                    route_refs.windows(2).any(|pair| pair[0] == pair[1])
+                    route_keys.windows(2).any(|pair| pair[0] == pair[1])
                 }
             };
             if has_duplicate_route {
@@ -992,7 +997,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                     }
                 }
             } else {
-                let start = sorted_methods.partition_point(|&(id, _)| id < req);
+                let start = first_sorted_method_index(&sorted_methods, req);
                 for &(id, method_index) in &sorted_methods[start..] {
                     if id != req {
                         break;
@@ -1040,4 +1045,24 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
         }
     }
     errors
+}
+
+fn first_sorted_method_index<K: Ord>(sorted_methods: &[(K, usize)], target: K) -> usize {
+    let Some((first_key, _)) = sorted_methods.first() else {
+        return 0;
+    };
+    if *first_key >= target {
+        return 0;
+    }
+    let last_index = sorted_methods.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if sorted_methods[last_index].0 < target {
+        return sorted_methods.len();
+    }
+    if last_index == 1 || sorted_methods[last_index - 1].0 < target {
+        return last_index;
+    }
+    1 + sorted_methods[1..last_index].partition_point(|(key, _)| *key < target)
 }

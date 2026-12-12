@@ -144,14 +144,13 @@ machine walk_parent_chain(
     origin: u64,
     current: u64,
     chain: @mutable [u64],
-    chain_len: u64,
-    fuel: u64
+    chain_len: u64
 ) -> u64
     requires chain_len <= chain.length
     ensures result <= chain.length
-    terminates by fuel
+    terminates by chain.length - chain_len
 {
-    match fuel == 0u64 || current >= defs.length {
+    match current >= defs.length {
         true -> chain_len,
         false -> {
             let d: DomainDef = defs[current];
@@ -166,7 +165,7 @@ machine walk_parent_chain(
                                 false -> chain_len,
                                 true -> {
                                     chain[chain_len] = next;
-                                    walk_parent_chain(defs, origin, next, chain, chain_len + 1u64, fuel - 1u64)
+                                    walk_parent_chain(defs, origin, next, chain, chain_len + 1u64)
                                 }
                             }
                     }
@@ -227,7 +226,7 @@ machine ancestor_members_loop(
         false -> AncestorResult { status: PRED_OK, out_len: anc_len },
         true -> {
             let inst: u64 = members[idx];
-            let c_len: u64 = walk_parent_chain(defs, inst, inst, chain, 0u64, 32u64);
+            let c_len: u64 = walk_parent_chain(defs, inst, inst, chain, 0u64);
             let next_len: u64 = match c_len == 0u64 {
                 true -> anc_len,
                 false -> append_chain_rev(@chain[..], c_len, members, ancestors, anc_len)
@@ -312,45 +311,62 @@ machine collect_stack_loop(
     exp_len: u64,
     out_facts: @mutable [u64],
     out_len: u64,
-    fuel: u64
+    rem_unpushed: u64,
+    rem_stack_facts: u64
 ) -> CollectResult
+    requires facts.length <= 1024u64
     requires frames.length <= 32u64
     requires sp <= frames.length
+    requires sp <= 32u64
     requires exp_len <= expanded_dom.length
     requires exp_len <= expanded_nested.length
     requires out_len <= out_facts.length
+    requires rem_unpushed <= 2048u64
+    requires rem_stack_facts <= 32768u64
     ensures result.out_len <= out_facts.length
     ensures result.expanded_len <= expanded_dom.length
     ensures result.expanded_len <= expanded_nested.length
-    terminates by fuel
+    terminates by 32802u64 * rem_unpushed + rem_stack_facts + sp
 {
     match sp == 0u64 {
         true -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
-        false ->
-            match fuel == 0u64 {
-                true -> CollectResult {
-                        status: PRED_FOREIGN,
-                        out_len: out_len,
-                        expanded_len: exp_len
-                    },
-                false -> {
-                    let top: u64 = sp - 1u64;
-                    let fr: CollectFrame = frames[top];
-                    match fr.f_idx < fr.f_end && fr.f_idx < facts.length && fr.dom < defs.length {
-                        false ->
-                            match exp_len < expanded_dom.length && exp_len < expanded_nested.length {
-                                false -> CollectResult {
-                                        status: PRED_FOREIGN,
-                                        out_len: out_len,
-                                        expanded_len: exp_len
-                                    },
-                                true -> {
-                                    expanded_dom[exp_len] = fr.dom;
-                                    expanded_nested[exp_len] = fr.nested;
-                                    collect_stack_loop(defs, facts, frames, top, expanded_dom, expanded_nested, exp_len + 1u64, out_facts, out_len, fuel - 1u64)
-                                }
+        false -> {
+            let top: u64 = sp - 1u64;
+            let fr: CollectFrame = frames[top];
+            match fr.f_idx < fr.f_end && fr.f_idx < facts.length && fr.dom < defs.length {
+                false ->
+                    match exp_len < expanded_dom.length && exp_len < expanded_nested.length {
+                        false -> CollectResult {
+                                status: PRED_FOREIGN,
+                                out_len: out_len,
+                                expanded_len: exp_len
                             },
                         true -> {
+                            expanded_dom[exp_len] = fr.dom;
+                            expanded_nested[exp_len] = fr.nested;
+                            collect_stack_loop(
+                                defs,
+                                facts,
+                                frames,
+                                top,
+                                expanded_dom,
+                                expanded_nested,
+                                exp_len + 1u64,
+                                out_facts,
+                                out_len,
+                                rem_unpushed,
+                                rem_stack_facts
+                            )
+                        }
+                    },
+                true ->
+                    match rem_stack_facts == 0u64 {
+                        true -> CollectResult {
+                                status: PRED_FOREIGN,
+                                out_len: out_len,
+                                expanded_len: exp_len
+                            },
+                        false -> {
                             let f: DomainFact = facts[fr.f_idx];
                             frames[top] = CollectFrame {
                                 dom: fr.dom,
@@ -358,11 +374,24 @@ machine collect_stack_loop(
                                 f_idx: fr.f_idx + 1u64,
                                 f_end: fr.f_end
                             };
+                            let after_fact: u64 = rem_stack_facts - 1u64;
                             match f.kind {
                                 1u64 ->
                                     match !fr.nested && f.is_parent_fact {
                                         true ->
-                                            collect_stack_loop(defs, facts, frames, sp, expanded_dom, expanded_nested, exp_len, out_facts, out_len, fuel - 1u64),
+                                            collect_stack_loop(
+                                                defs,
+                                                facts,
+                                                frames,
+                                                sp,
+                                                expanded_dom,
+                                                expanded_nested,
+                                                exp_len,
+                                                out_facts,
+                                                out_len,
+                                                rem_unpushed,
+                                                after_fact
+                                            ),
                                         false ->
                                             match f.target_domain < defs.length {
                                                 false -> CollectResult {
@@ -401,7 +430,8 @@ machine collect_stack_loop(
                                                                                 exp_len,
                                                                                 out_facts,
                                                                                 out_len,
-                                                                                fuel - 1u64
+                                                                                rem_unpushed,
+                                                                                after_fact
                                                                             ),
                                                                         false ->
                                                                             match visiting_has_dom(@frames[..], sp, f.target_domain, 0u64) {
@@ -424,11 +454,13 @@ machine collect_stack_loop(
                                                                                                 exp_len,
                                                                                                 out_facts,
                                                                                                 out_len,
-                                                                                                fuel - 1u64
+                                                                                                rem_unpushed,
+                                                                                                after_fact
                                                                                             ),
                                                                                         false ->
-                                                                                            match sp < frames.length && theory.facts_start <= facts.length
-                                                                                                    && theory.facts_len <= facts.length - theory.facts_start {
+                                                                                            match sp < frames.length && rem_unpushed > 0u64 && theory.facts_start <= facts.length
+                                                                                                    && theory.facts_len <= facts.length - theory.facts_start
+                                                                                                    && theory.facts_len <= 32768u64 - after_fact {
                                                                                                 false ->
                                                                                                     CollectResult {
                                                                                                         status: PRED_FOREIGN,
@@ -436,24 +468,38 @@ machine collect_stack_loop(
                                                                                                         expanded_len: exp_len
                                                                                                     },
                                                                                                 true -> {
-                                                                                                    frames[sp] = CollectFrame {
-                                                                                                        dom: f.target_domain,
-                                                                                                        nested: true,
-                                                                                                        f_idx: theory.facts_start,
-                                                                                                        f_end: theory.facts_start + theory.facts_len
-                                                                                                    };
-                                                                                                    collect_stack_loop(
-                                                                                                        defs,
-                                                                                                        facts,
-                                                                                                        frames,
-                                                                                                        sp + 1u64,
-                                                                                                        expanded_dom,
-                                                                                                        expanded_nested,
-                                                                                                        exp_len,
-                                                                                                        out_facts,
-                                                                                                        out_len,
-                                                                                                        fuel - 1u64
-                                                                                                    )
+                                                                                                    let next_facts: u64 = after_fact + theory.facts_len;
+                                                                                                    let next_sp: u64 = sp + 1u64;
+                                                                                                    let next_unpushed: u64 = rem_unpushed - 1u64;
+                                                                                                    match next_facts <= 32768u64 && (32802u64 * next_unpushed + next_facts + next_sp) < (32802u64 * rem_unpushed + rem_stack_facts + sp) {
+                                                                                                        false ->
+                                                                                                            CollectResult {
+                                                                                                                status: PRED_FOREIGN,
+                                                                                                                out_len: out_len,
+                                                                                                                expanded_len: exp_len
+                                                                                                            },
+                                                                                                        true -> {
+                                                                                                            frames[sp] = CollectFrame {
+                                                                                                                dom: f.target_domain,
+                                                                                                                nested: true,
+                                                                                                                f_idx: theory.facts_start,
+                                                                                                                f_end: theory.facts_start + theory.facts_len
+                                                                                                            };
+                                                                                                            collect_stack_loop(
+                                                                                                                defs,
+                                                                                                                facts,
+                                                                                                                frames,
+                                                                                                                next_sp,
+                                                                                                                expanded_dom,
+                                                                                                                expanded_nested,
+                                                                                                                exp_len,
+                                                                                                                out_facts,
+                                                                                                                out_len,
+                                                                                                                next_unpushed,
+                                                                                                                next_facts
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
                                                                                                 }
                                                                                             }
                                                                                     }
@@ -498,7 +544,8 @@ machine collect_stack_loop(
                                                                 exp_len,
                                                                 out_facts,
                                                                 out_len + 1u64,
-                                                                fuel - 1u64
+                                                                rem_unpushed,
+                                                                after_fact
                                                             )
                                                         }
                                                     }
@@ -524,14 +571,27 @@ machine collect_stack_loop(
                                                 exp_len,
                                                 out_facts,
                                                 out_len + 1u64,
-                                                fuel - 1u64
+                                                rem_unpushed,
+                                                after_fact
                                             )
                                         }
                                     },
                                 _ ->
                                     match f.states_nothing {
                                         true ->
-                                            collect_stack_loop(defs, facts, frames, sp, expanded_dom, expanded_nested, exp_len, out_facts, out_len, fuel - 1u64),
+                                            collect_stack_loop(
+                                                defs,
+                                                facts,
+                                                frames,
+                                                sp,
+                                                expanded_dom,
+                                                expanded_nested,
+                                                exp_len,
+                                                out_facts,
+                                                out_len,
+                                                rem_unpushed,
+                                                after_fact
+                                            ),
                                         false ->
                                             match out_len < out_facts.length {
                                                 false -> CollectResult {
@@ -551,7 +611,8 @@ machine collect_stack_loop(
                                                         exp_len,
                                                         out_facts,
                                                         out_len + 1u64,
-                                                        fuel - 1u64
+                                                        rem_unpushed,
+                                                        after_fact
                                                     )
                                                 }
                                             }
@@ -559,8 +620,8 @@ machine collect_stack_loop(
                             }
                         }
                     }
-                }
             }
+        }
     }
 }
 
@@ -599,20 +660,36 @@ public machine collect_domain_one(
                     match !d.has_predicates {
                         true -> CollectResult { status: PRED_OK, out_len: out_len, expanded_len: exp_len },
                         false ->
-                            match frames.length > 0u64 && d.facts_start <= facts.length && d.facts_len <= facts.length - d.facts_start {
+                            match frames.length > 0u64 && facts.length <= 1024u64 && d.facts_start <= facts.length && d.facts_len <= facts.length - d.facts_start {
                                 false -> CollectResult {
                                         status: PRED_FOREIGN,
                                         out_len: out_len,
                                         expanded_len: exp_len
                                     },
                                 true -> {
+                                    let init_unpushed: u64 = match defs.length <= 1024u64 {
+                                        true -> 2u64 * defs.length,
+                                        false -> 2048u64
+                                    };
                                     frames[0u64] = CollectFrame {
                                         dom: dom,
                                         nested: nested,
                                         f_idx: d.facts_start,
                                         f_end: d.facts_start + d.facts_len
                                     };
-                                    collect_stack_loop(defs, facts, frames, 1u64, expanded_dom, expanded_nested, exp_len, out_facts, out_len, 65536u64)
+                                    collect_stack_loop(
+                                        defs,
+                                        facts,
+                                        frames,
+                                        1u64,
+                                        expanded_dom,
+                                        expanded_nested,
+                                        exp_len,
+                                        out_facts,
+                                        out_len,
+                                        init_unpushed,
+                                        d.facts_len
+                                    )
                                 }
                             }
                     }

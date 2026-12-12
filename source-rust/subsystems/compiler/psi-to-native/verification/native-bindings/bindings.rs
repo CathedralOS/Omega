@@ -624,6 +624,8 @@ pub fn validate_native_binding_realization(
     {
         return Err("native binding changed its exact physical calling plan".into());
     }
+    let boundary = contract.boundary();
+    let declared_identity = module.identities.text(boundary.identity);
     let mechanism_matches = match (&row.binding, &binding.mechanism) {
         (
             EvaluatedNativeBinding::Import(evaluated),
@@ -634,13 +636,10 @@ pub fn validate_native_binding_realization(
                 requirement_identity,
             },
         ) => {
-            let declared = module
-                .boundary_machine(row.boundary)
-                .and_then(|boundary| module.identities.text(boundary.identity));
             *stack == contract.caller_stack(execution)?
                 && evaluated.locator() == locator
                 && *receipt == execution.receipt()
-                && declared == Some(requirement_identity.as_str())
+                && declared_identity == Some(requirement_identity.as_str())
         }
         (
             EvaluatedNativeBinding::FunctionField(field),
@@ -657,14 +656,11 @@ pub fn validate_native_binding_realization(
                     },
             },
         ) => {
-            let boundary = module
-                .boundary_machine(row.boundary)
-                .ok_or("function field lost its exact declaration")?;
             let dispatch = function_field_dispatch(module, boundary, field, application)?;
             *stack == contract.caller_stack(execution)?
                 && *target == profile
                 && *receipt == execution.receipt()
-                && module.identities.text(boundary.identity) == Some(requirement_identity.as_str())
+                && declared_identity == Some(requirement_identity.as_str())
                 && *byte_offset == dispatch.byte_offset
                 && *table_operand == dispatch.table_operand
                 && *dispatch_only == dispatch.dispatch_only
@@ -675,10 +671,7 @@ pub fn validate_native_binding_realization(
         ) => {
             evaluated.target() == syscall.target
                 && evaluated.number() == syscall.number
-                && module
-                    .boundary_machine(row.boundary)
-                    .and_then(|boundary| module.identities.text(boundary.identity))
-                    == Some(syscall.requirement_identity.as_str())
+                && declared_identity == Some(syscall.requirement_identity.as_str())
         }
         _ => false,
     };

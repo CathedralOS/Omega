@@ -93,8 +93,20 @@ fn join_ordered<T: Ord>(values: &mut Vec<T>, mut incoming: Vec<T>) {
                     std::cmp::Ordering::Less => values.push(item),
                     std::cmp::Ordering::Equal => {}
                     std::cmp::Ordering::Greater => {
-                        if let Err(insert_index) = values.binary_search(&item) {
-                            values.insert(insert_index, item);
+                        let first = &values[0];
+                        match item.cmp(first) {
+                            std::cmp::Ordering::Less => values.insert(0, item),
+                            std::cmp::Ordering::Equal => {}
+                            std::cmp::Ordering::Greater => {
+                                let last_index = values.len() - 1;
+                                if last_index <= 1 {
+                                    values.insert(1, item);
+                                } else if let Err(offset) =
+                                    values[1..last_index].binary_search(&item)
+                                {
+                                    values.insert(1 + offset, item);
+                                }
+                            }
                         }
                     }
                 }
@@ -104,11 +116,14 @@ fn join_ordered<T: Ord>(values: &mut Vec<T>, mut incoming: Vec<T>) {
             return;
         }
         let first = &values[0];
-        let last = &values[values.len() - 1];
+        let last_index = values.len() - 1;
+        let last = &values[last_index];
         if incoming.iter().all(|item| {
             item >= first
                 && item <= last
-                && (item == first || item == last || values.binary_search(item).is_ok())
+                && (item == first
+                    || item == last
+                    || (last_index > 1 && values[1..last_index].binary_search(item).is_ok()))
         }) {
             return;
         }
@@ -190,7 +205,8 @@ impl ReachableCallableInvocations {
         if key == first_key {
             return Some(first);
         }
-        let last = &self.invocations[self.invocations.len() - 1];
+        let last_index = self.invocations.len() - 1;
+        let last = &self.invocations[last_index];
         let last_key = (last.caller, last.invocation.site);
         if key > last_key {
             return None;
@@ -198,10 +214,13 @@ impl ReachableCallableInvocations {
         if key == last_key {
             return Some(last);
         }
-        self.invocations
+        if last_index <= 1 {
+            return None;
+        }
+        self.invocations[1..last_index]
             .binary_search_by_key(&key, |row| (row.caller, row.invocation.site))
             .ok()
-            .map(|position| &self.invocations[position])
+            .map(|offset| &self.invocations[1 + offset])
     }
 
     pub fn operation(
@@ -212,13 +231,16 @@ impl ReachableCallableInvocations {
         let Some(first) = self.invocations.first() else {
             return Ok(None);
         };
-        if caller < first.caller || caller > self.invocations[self.invocations.len() - 1].caller {
+        let last_index = self.invocations.len() - 1;
+        if caller < first.caller || caller > self.invocations[last_index].caller {
             return Ok(None);
         }
         let start = if caller == first.caller {
             0
+        } else if last_index == 1 {
+            1
         } else {
-            self.invocations.partition_point(|row| row.caller < caller)
+            1 + self.invocations[1..].partition_point(|row| row.caller < caller)
         };
         let mut matches = self.invocations[start..]
             .iter()

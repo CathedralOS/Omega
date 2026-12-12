@@ -4,8 +4,16 @@ use parallel.omg as par;
 public data BudgetTestBufs {
     pool: |wb|::BudgetPoolState;
     scope: |wb|::ScopeTracker;
+    batch: |wb|::BatchExecutionState;
     earliest: |par|::EarliestMatchTracker;
     try_col: |par|::TryCollectTracker;
+    try_for_each: |par|::TryForEachTracker;
+    optional_slots: [|par|::OptionalSlotU64; 6];
+    result_slots: [|par|::ResultSlotU64; 5];
+    segment_spans: [|par|::SegmentSpan; 4];
+    source_values: [u64; 8];
+    output_values: [u64; 8];
+    keyed_items: [|par|::KeyedItemU64; 5];
 }
 
 public data BudgetTestFn = machine(bufs: @mutable BudgetTestBufs) crashes? Trap;
@@ -161,4 +169,153 @@ public machine test_scope_lifecycle_and_earliest_match_and_try_collect(
     |par|::try_collect_record_error(@mutable bufs.try_col, 33u64, 33u32);
     |par|::try_collect_record_error(@mutable bufs.try_col, 17u64, 17u32);
     require_ok(bufs.try_col.cancelled && bufs.try_col.has_error && bufs.try_col.first_err_code == 17u32);
+}
+
+public machine test_join_context_and_batch_execution_panic_cancellation(
+    bufs: @mutable BudgetTestBufs
+)
+    satisfies WorkerBudgetTests::run
+    crashes? Trap
+{
+    let outside: |wb|::WorkerContextState = |wb|::WorkerContextState { on_budget_worker: false, pool_workers: 4u64 };
+    require_ok(|wb|::context_current_workers(@outside) == 1u64);
+    require_ok(|wb|::context_needs_worker_entry(@outside));
+
+    let inside: |wb|::WorkerContextState = |wb|::WorkerContextState { on_budget_worker: true, pool_workers: 4u64 };
+    require_ok(|wb|::context_current_workers(@inside) == 4u64);
+    require_ok(!|wb|::context_needs_worker_entry(@inside));
+
+    let join_single: |wb|::JoinDispatchPlan = |wb|::plan_join_dispatch(1u64);
+    require_ok(join_single.runs_inline && !join_single.spawns_right_helper);
+    let join_multi: |wb|::JoinDispatchPlan = |wb|::plan_join_dispatch(4u64);
+    require_ok(!join_multi.runs_inline && join_multi.spawns_right_helper);
+
+    let left_wins: |wb|::JoinPanicOutcome = |wb|::resolve_join_panic(true, 11u32, true, 22u32);
+    require_ok(left_wins.panicked && left_wins.from_left && left_wins.panic_code == 11u32);
+    let right_only: |wb|::JoinPanicOutcome = |wb|::resolve_join_panic(false, 0u32, true, 22u32);
+    require_ok(right_only.panicked && !right_only.from_left && right_only.panic_code == 22u32);
+    let no_panic: |wb|::JoinPanicOutcome = |wb|::resolve_join_panic(false, 0u32, false, 0u32);
+    require_ok(!no_panic.panicked);
+
+    // 20 items, step 4, 4 workers -> 5 chunks, 3 helpers.
+    |wb|::batch_execution_init(@mutable bufs.batch, 20u64, 4u64, 4u64);
+    require_ok(bufs.batch.remaining_helpers == 3u64 && !bufs.batch.done);
+    let first_chunk: |wb|::ChunkClaim = |wb|::batch_claim_next_chunk(@mutable bufs.batch);
+    require_ok(first_chunk.has_work && first_chunk.start == 0u64 && first_chunk.end == 4u64);
+
+    // Helper panic cancels remaining work claims immediately; first helper panic wins.
+    |wb|::batch_record_helper_panic(@mutable bufs.batch, 77u32);
+    |wb|::batch_record_helper_panic(@mutable bufs.batch, 88u32);
+    let cancelled_chunk: |wb|::ChunkClaim = |wb|::batch_claim_next_chunk(@mutable bufs.batch);
+    require_ok(!cancelled_chunk.has_work);
+
+    require_ok(|wb|::batch_finish_helper(@mutable bufs.batch));
+    require_ok(|wb|::batch_finish_helper(@mutable bufs.batch));
+    require_ok(!bufs.batch.done);
+    require_ok(|wb|::batch_finish_helper(@mutable bufs.batch));
+    require_ok(bufs.batch.done);
+
+    let helper_outcome: |wb|::BatchPanicOutcome = |wb|::batch_resolve_panic(@bufs.batch);
+    require_ok(helper_outcome.panicked && !helper_outcome.from_caller && helper_outcome.panic_code == 77u32);
+
+    // Caller panic takes precedence over helper panic.
+    |wb|::batch_record_caller_panic(@mutable bufs.batch, 55u32);
+    let caller_outcome: |wb|::BatchPanicOutcome = |wb|::batch_resolve_panic(@bufs.batch);
+    require_ok(caller_outcome.panicked && caller_outcome.from_caller && caller_outcome.panic_code == 55u32);
+}
+
+public machine test_parallel_combinators_flattening_and_collectors(
+    bufs: @mutable BudgetTestBufs
+)
+    satisfies WorkerBudgetTests::run
+    crashes? Trap
+{
+    // Range planning including inverted empty ranges.
+    let valid_range: |par|::ParRangePlan = |par|::par_range_plan(10u64, 15u64);
+    require_ok(valid_range.length == 5u64);
+    let item_two: |par|::RangeItemResult = |par|::par_range_item_at(@valid_range, 2u64);
+    let item_oob: |par|::RangeItemResult = |par|::par_range_item_at(@valid_range, 5u64);
+    require_ok(item_two.valid && item_two.value == 12u64);
+    require_ok(!item_oob.valid);
+
+    let empty_range: |par|::ParRangePlan = |par|::par_range_plan(15u64, 10u64);
+    require_ok(empty_range.length == 0u64);
+
+    // Zip length, step propagation (max), and zip_eq flag.
+    let zip_plan: |par|::ZipPlan = |par|::plan_zip(16u64, 4u64, 12u64, 8u64);
+    require_ok(zip_plan.length == 12u64 && zip_plan.chunk_step == 8u64 && !zip_plan.equal_lengths);
+    let zip_eq_plan: |par|::ZipPlan = |par|::plan_zip(12u64, 0u64, 12u64, 3u64);
+    require_ok(zip_eq_plan.length == 12u64 && zip_eq_plan.chunk_step == 3u64 && zip_eq_plan.equal_lengths);
+
+    // TryForEach zero-slot earliest-error tracking.
+    |par|::try_for_each_init(@mutable bufs.try_for_each);
+    require_ok(!|par|::try_for_each_should_stop(@bufs.try_for_each));
+    |par|::try_for_each_record_error(@mutable bufs.try_for_each, 29u64, 290u32);
+    require_ok(|par|::try_for_each_should_stop(@bufs.try_for_each));
+    |par|::try_for_each_record_error(@mutable bufs.try_for_each, 11u64, 110u32);
+    |par|::try_for_each_record_error(@mutable bufs.try_for_each, 19u64, 190u32);
+    require_ok(bufs.try_for_each.has_error && bufs.try_for_each.earliest_error_index == 11u64 && bufs.try_for_each.earliest_error_code == 110u32);
+
+    // EarliestMatch any/all reduction queries.
+    |par|::earliest_init(@mutable bufs.earliest);
+    require_ok(!|par|::earliest_match_any_found(@bufs.earliest));
+    require_ok(|par|::earliest_match_all_passed(@bufs.earliest));
+    |par|::earliest_record(@mutable bufs.earliest, 9u64, 1u64);
+    require_ok(|par|::earliest_match_any_found(@bufs.earliest));
+    require_ok(!|par|::earliest_match_all_passed(@bufs.earliest));
+
+    // Flatten optional slots (Filter / FilterMap).
+    bufs.optional_slots[0u64] = |par|::OptionalSlotU64 { is_some: false, value: 0u64 };
+    bufs.optional_slots[1u64] = |par|::OptionalSlotU64 { is_some: true, value: 10u64 };
+    bufs.optional_slots[2u64] = |par|::OptionalSlotU64 { is_some: false, value: 0u64 };
+    bufs.optional_slots[3u64] = |par|::OptionalSlotU64 { is_some: true, value: 30u64 };
+    bufs.optional_slots[4u64] = |par|::OptionalSlotU64 { is_some: true, value: 40u64 };
+    bufs.optional_slots[5u64] = |par|::OptionalSlotU64 { is_some: false, value: 0u64 };
+    let flat_opt: |par|::FlattenOutcome = |par|::flatten_optional_slots_u64(@bufs.optional_slots[0u64..6u64], @mutable bufs.output_values[0u64..8u64]);
+    require_ok(flat_opt.complete && flat_opt.written_count == 3u64 && flat_opt.total_count == 3u64);
+    require_ok(bufs.output_values[0u64] == 10u64 && bufs.output_values[1u64] == 30u64 && bufs.output_values[2u64] == 40u64);
+
+    // Flatten segmented slots (FlatMap).
+    bufs.source_values[0u64] = 100u64;
+    bufs.source_values[1u64] = 101u64;
+    bufs.source_values[2u64] = 200u64;
+    bufs.source_values[3u64] = 300u64;
+    bufs.source_values[4u64] = 301u64;
+    bufs.source_values[5u64] = 302u64;
+    bufs.segment_spans[0u64] = |par|::SegmentSpan { start_offset: 0u64, item_count: 2u64 };
+    bufs.segment_spans[1u64] = |par|::SegmentSpan { start_offset: 2u64, item_count: 0u64 };
+    bufs.segment_spans[2u64] = |par|::SegmentSpan { start_offset: 2u64, item_count: 1u64 };
+    bufs.segment_spans[3u64] = |par|::SegmentSpan { start_offset: 3u64, item_count: 3u64 };
+    let flat_seg: |par|::FlattenOutcome = |par|::flatten_segmented_slots_u64(
+        @bufs.segment_spans[0u64..4u64],
+        @bufs.source_values[0u64..6u64],
+        @mutable bufs.output_values[0u64..8u64]
+    );
+    require_ok(flat_seg.complete && flat_seg.written_count == 6u64 && flat_seg.total_count == 6u64);
+    require_ok(bufs.output_values[0u64] == 100u64 && bufs.output_values[2u64] == 200u64 && bufs.output_values[5u64] == 302u64);
+
+    // Collect Result slots (short-circuits at earliest Err, or succeeds on all Ok).
+    bufs.result_slots[0u64] = |par|::ResultSlotU64 { is_ok: true, ok_value: 1u64, error_code: 0u32 };
+    bufs.result_slots[1u64] = |par|::ResultSlotU64 { is_ok: true, ok_value: 2u64, error_code: 0u32 };
+    bufs.result_slots[2u64] = |par|::ResultSlotU64 { is_ok: false, ok_value: 0u64, error_code: 17u32 };
+    bufs.result_slots[3u64] = |par|::ResultSlotU64 { is_ok: false, ok_value: 0u64, error_code: 33u32 };
+    let res_err: |par|::ResultCollectOutcome = |par|::collect_result_slots_u64(@bufs.result_slots[0u64..4u64], @mutable bufs.output_values[0u64..8u64]);
+    require_ok(!res_err.is_ok && res_err.first_error_index == 2u64 && res_err.first_error_code == 17u32);
+
+    let res_ok: |par|::ResultCollectOutcome = |par|::collect_result_slots_u64(@bufs.result_slots[0u64..2u64], @mutable bufs.output_values[0u64..8u64]);
+    require_ok(res_ok.is_ok && res_ok.written_count == 2u64 && bufs.output_values[1u64] == 2u64);
+
+    // Collect Option slots (short-circuits at first None).
+    let opt_none: |par|::OptionCollectOutcome = |par|::collect_option_slots_u64(@bufs.optional_slots[0u64..6u64], @mutable bufs.output_values[0u64..8u64]);
+    require_ok(!opt_none.is_some && opt_none.first_none_index == 0u64);
+    let opt_some: |par|::OptionCollectOutcome = |par|::collect_option_slots_u64(@bufs.optional_slots[3u64..5u64], @mutable bufs.output_values[0u64..8u64]);
+    require_ok(opt_some.is_some && opt_some.written_count == 2u64 && bufs.output_values[0u64] == 30u64);
+
+    // MinByKey preserves earliest item on key tie.
+    bufs.keyed_items[0u64] = |par|::KeyedItemU64 { value: 500u64, key: 50u64 };
+    bufs.keyed_items[1u64] = |par|::KeyedItemU64 { value: 100u64, key: 10u64 };
+    bufs.keyed_items[2u64] = |par|::KeyedItemU64 { value: 200u64, key: 10u64 };
+    bufs.keyed_items[3u64] = |par|::KeyedItemU64 { value: 300u64, key: 20u64 };
+    let min_res: |par|::MinByKeyResult = |par|::min_by_key_u64(@bufs.keyed_items[0u64..4u64]);
+    require_ok(min_res.found && min_res.winning_index == 1u64 && min_res.winning_value == 100u64 && min_res.winning_key == 10u64);
 }

@@ -67,9 +67,28 @@ impl ResolvedSourceIdentity {
     }
 
     pub(crate) fn index_in(packages: &[Self], key: &PackageKey) -> Option<usize> {
-        packages
+        let first = packages.first()?;
+        match first.key().cmp(key) {
+            std::cmp::Ordering::Equal => return Some(0),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = packages.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        match packages[last_index].key().cmp(key) {
+            std::cmp::Ordering::Equal => return Some(last_index),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index == 1 {
+            return None;
+        }
+        packages[1..last_index]
             .binary_search_by(|source| source.key().cmp(key))
             .ok()
+            .map(|offset| offset + 1)
     }
 
     pub(crate) fn exact_index_in(packages: &[Self], identity: &Self) -> Option<usize> {
@@ -164,14 +183,52 @@ fn lookup_package_position(
     key: &PackageKey,
 ) -> Option<usize> {
     if package_indices.is_empty() {
-        packages
+        let first = packages.first()?;
+        match first.source.key().cmp(key) {
+            std::cmp::Ordering::Equal => return Some(0),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = packages.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        match packages[last_index].source.key().cmp(key) {
+            std::cmp::Ordering::Equal => return Some(last_index),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index == 1 {
+            return None;
+        }
+        packages[1..last_index]
             .binary_search_by(|node| node.source.key().cmp(key))
             .ok()
+            .map(|offset| offset + 1)
     } else {
-        package_indices
+        let first_slot = package_indices[0];
+        match packages[first_slot].source.key().cmp(key) {
+            std::cmp::Ordering::Equal => return Some(first_slot),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = package_indices.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let last_slot = package_indices[last_index];
+        match packages[last_slot].source.key().cmp(key) {
+            std::cmp::Ordering::Equal => return Some(last_slot),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index == 1 {
+            return None;
+        }
+        package_indices[1..last_index]
             .binary_search_by(|&index| packages[index].source.key().cmp(key))
             .ok()
-            .map(|position| package_indices[position])
+            .map(|offset| package_indices[offset + 1])
     }
 }
 
@@ -442,16 +499,30 @@ pub(crate) enum PackageClosureValidationError {
 }
 
 fn lookup_sorted<T: Ord>(sorted: &[T], value: &T) -> Result<usize, usize> {
-    if let Some(last) = sorted.last() {
-        match last.cmp(value) {
-            std::cmp::Ordering::Less => return Err(sorted.len()),
-            std::cmp::Ordering::Equal => return Ok(sorted.len() - 1),
-            std::cmp::Ordering::Greater => {
-                return sorted[..sorted.len() - 1].binary_search(value);
-            }
-        }
+    let Some(last) = sorted.last() else {
+        return Err(0);
+    };
+    let last_index = sorted.len() - 1;
+    match last.cmp(value) {
+        std::cmp::Ordering::Less => return Err(sorted.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
     }
-    Err(0)
+    if last_index == 0 {
+        return Err(0);
+    }
+    match sorted[0].cmp(value) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        return Err(1);
+    }
+    match sorted[1..last_index].binary_search(value) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
 }
 
 fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {

@@ -43,10 +43,42 @@ impl FlatKeySet {
             }
         }
     }
+}
+
+struct ExprSeenStamps {
+    stamps: Vec<(u32, u32)>,
+    current: u32,
+}
+
+impl ExprSeenStamps {
+    fn new(capacity: usize) -> Self {
+        Self {
+            stamps: vec![(0, 0); capacity],
+            current: 0,
+        }
+    }
 
     #[inline]
-    fn clear(&mut self) {
-        self.keys.clear();
+    fn reset(&mut self) {
+        self.current = self.current.wrapping_add(1);
+        if self.current == 0 {
+            self.stamps.fill((0, 0));
+            self.current = 1;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, expr: ExpressionHandle) -> bool {
+        let idx = expr.arena_index() as usize;
+        if idx >= self.stamps.len() {
+            self.stamps.resize(idx + 1, (0, 0));
+        }
+        let stamp = (self.current, expr.generation());
+        if self.stamps[idx] == stamp {
+            return false;
+        }
+        self.stamps[idx] = stamp;
+        true
     }
 }
 
@@ -62,10 +94,6 @@ fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
 
 fn type_key(ty: TypeReferenceHandle) -> (u32, u32) {
     (ty.arena_index(), ty.generation())
-}
-
-fn expr_key(expr: ExpressionHandle) -> (u32, u32) {
-    (expr.arena_index(), expr.generation())
 }
 
 fn unwrap_constrained(program: &TypedTrees, mut ty: TypeReferenceHandle) -> TypeReferenceHandle {
@@ -93,11 +121,15 @@ fn is_scalar_domain(
             continue;
         }
 
-        for alias_app in program.type_reference_table.type_alias_applications(ty) {
-            if let Ok(pos) = type_aliases
-                .binary_search_by_key(&symbol_key(alias_app.declaration), |(s, _)| symbol_key(*s))
-            {
-                pending.push(type_aliases[pos].1);
+        if !type_aliases.is_empty() {
+            for alias_app in program.type_reference_table.type_alias_applications(ty) {
+                if let Ok(pos) = type_aliases
+                    .binary_search_by_key(&symbol_key(alias_app.declaration), |(s, _)| {
+                        symbol_key(*s)
+                    })
+                {
+                    pending.push(type_aliases[pos].1);
+                }
             }
         }
         match program.type_reference_table.type_reference(ty) {
@@ -106,8 +138,9 @@ fn is_scalar_domain(
                 if symbol.is_valid() && program.symbols.builtin_type_atom(*symbol).is_some() {
                     return true;
                 }
-                if let Ok(pos) =
-                    type_aliases.binary_search_by_key(&symbol_key(*symbol), |(s, _)| symbol_key(*s))
+                if !type_aliases.is_empty()
+                    && let Ok(pos) = type_aliases
+                        .binary_search_by_key(&symbol_key(*symbol), |(s, _)| symbol_key(*s))
                 {
                     pending.push(type_aliases[pos].1);
                 }
@@ -180,24 +213,22 @@ fn is_access_vocabulary_call_or_template(program: &TypedTrees, target: SymbolHan
 struct DomainDemandCollector<'a> {
     program: &'a TypedTrees,
     candidates: Vec<CandidateDomain>,
+    remaining_undemanded: usize,
     /// Sorted by `symbol_key(symbol)` -> index in `candidates`.
     candidate_index: Vec<(SymbolHandle, usize)>,
     /// Sorted by `symbol_key(symbol)` -> `target_type`.
     type_aliases: Vec<(SymbolHandle, TypeReferenceHandle)>,
     pending_roots: Vec<SymbolHandle>,
+    /// Reusable O(1) stamp table for `scan_type_domains`: 2 slots per type
+    /// (`arena_index * 2 + only_scalar`), storing `(stamp, generation)`.
+    type_scan_stamps: Vec<(u32, u32)>,
+    type_scan_stamp: u32,
+    type_scan_pending: Vec<(TypeReferenceHandle, bool)>,
 }
 
 impl<'a> DomainDemandCollector<'a> {
     fn new(program: &'a TypedTrees) -> Self {
-        let mut type_aliases = program
-            .type_aliases()
-            .iter()
-            .map(|alias| (alias.symbol, alias.expansion))
-            .collect::<Vec<_>>();
-        type_aliases.sort_unstable_by_key(|(sym, _)| symbol_key(*sym));
-
-        let mut candidates = Vec::new();
-        let mut candidate_index = Vec::new();
+        let mut raw_candidates = Vec::new();
         // Walk only the live root span (`roots.domain_definitions`), not the raw
         // `RetainedArena`, which retains superseded copies of earlier package
         // merges under the same `domain.symbol`.
@@ -210,28 +241,63 @@ impl<'a> DomainDemandCollector<'a> {
                 && !program.symbols.is_build_prelude_symbol(domain.symbol)
                 && program.deferred_refusal(domain.symbol).is_none();
             if needs_eval {
-                let domain_candidate_index = candidates.len();
-                let is_scalar = is_scalar_domain(program, &type_aliases, domain.target_type);
-                candidates.push(CandidateDomain {
-                    handle,
-                    is_scalar,
-                    demanded: false,
-                });
-                candidate_index.push((domain.symbol, domain_candidate_index));
+                raw_candidates.push((handle, domain.symbol, domain.target_type));
             }
         }
-        candidate_index.sort_unstable_by_key(|(sym, _)| symbol_key(*sym));
+        if raw_candidates.is_empty() {
+            return Self {
+                program,
+                candidates: Vec::new(),
+                remaining_undemanded: 0,
+                candidate_index: Vec::new(),
+                type_aliases: Vec::new(),
+                pending_roots: Vec::new(),
+                type_scan_stamps: Vec::new(),
+                type_scan_stamp: 0,
+                type_scan_pending: Vec::new(),
+            };
+        }
+
+        let mut type_aliases = program
+            .type_aliases()
+            .iter()
+            .map(|alias| (alias.symbol, alias.expansion))
+            .collect::<Vec<_>>();
+        if type_aliases.len() > 1 {
+            type_aliases.sort_unstable_by_key(|(sym, _)| symbol_key(*sym));
+        }
+
+        let mut candidates = Vec::with_capacity(raw_candidates.len());
+        let mut candidate_index = Vec::with_capacity(raw_candidates.len());
+        for (handle, symbol, target_type) in raw_candidates {
+            let domain_candidate_index = candidates.len();
+            let is_scalar = is_scalar_domain(program, &type_aliases, target_type);
+            candidates.push(CandidateDomain {
+                handle,
+                is_scalar,
+                demanded: false,
+            });
+            candidate_index.push((symbol, domain_candidate_index));
+        }
+        if candidate_index.len() > 1 {
+            candidate_index.sort_unstable_by_key(|(sym, _)| symbol_key(*sym));
+        }
+        let remaining_undemanded = candidates.len();
         Self {
             program,
             candidates,
+            remaining_undemanded,
             candidate_index,
             type_aliases,
             pending_roots: Vec::new(),
+            type_scan_stamps: vec![(0, 0); program.type_reference_table.type_reference_count() * 2],
+            type_scan_stamp: 0,
+            type_scan_pending: Vec::new(),
         }
     }
 
     fn demand_domain(&mut self, symbol: SymbolHandle) {
-        if !symbol.is_valid() {
+        if self.remaining_undemanded == 0 || !symbol.is_valid() {
             return;
         }
         let target_key = symbol_key(symbol);
@@ -244,6 +310,7 @@ impl<'a> DomainDemandCollector<'a> {
         {
             if !self.candidates[domain_candidate_index].demanded {
                 self.candidates[domain_candidate_index].demanded = true;
+                self.remaining_undemanded -= 1;
                 let domain = self
                     .program
                     .domain_definitions
@@ -258,6 +325,9 @@ impl<'a> DomainDemandCollector<'a> {
     }
 
     fn demand_proof_facts(&mut self, facts: arena::HandleSpan<ProofFact>) {
+        if self.remaining_undemanded == 0 {
+            return;
+        }
         for fact in self.program.proof_facts.span_or_empty(facts) {
             if let ProofFact::Membership(membership) = fact {
                 self.demand_domain(membership.domain_symbol);
@@ -277,28 +347,50 @@ impl<'a> DomainDemandCollector<'a> {
         only_scalar_or_layout_storage: bool,
         unwrap_reference: bool,
     ) {
-        let mut visited = FlatKeySet::default();
-        let mut pending = vec![root_ty];
-        while let Some(ty) = pending.pop() {
+        if self.remaining_undemanded == 0 || !root_ty.is_valid() {
+            return;
+        }
+        self.type_scan_stamp = self.type_scan_stamp.wrapping_add(1);
+        if self.type_scan_stamp == 0 {
+            self.type_scan_stamps.fill((0, 0));
+            self.type_scan_stamp = 1;
+        }
+        let stamp = self.type_scan_stamp;
+        self.type_scan_pending.clear();
+        self.type_scan_pending
+            .push((root_ty, only_scalar_or_layout_storage));
+        while let Some((ty, only_scalar)) = self.type_scan_pending.pop() {
+            if self.remaining_undemanded == 0 {
+                break;
+            }
             if !ty.is_valid() {
                 continue;
             }
-            if !visited.insert(type_key(ty)) {
+            let slot = (ty.arena_index() as usize) * 2 + usize::from(only_scalar);
+            if slot >= self.type_scan_stamps.len() {
+                self.type_scan_stamps.resize(slot + 2, (0, 0));
+            }
+            let key = (stamp, ty.generation());
+            if self.type_scan_stamps[slot] == key {
                 continue;
             }
+            self.type_scan_stamps[slot] = key;
 
-            for alias_app in self
-                .program
-                .type_reference_table
-                .type_alias_applications(ty)
-            {
-                if let Ok(pos) = self
-                    .type_aliases
-                    .binary_search_by_key(&symbol_key(alias_app.declaration), |(s, _)| {
-                        symbol_key(*s)
-                    })
+            if !self.type_aliases.is_empty() {
+                for alias_app in self
+                    .program
+                    .type_reference_table
+                    .type_alias_applications(ty)
                 {
-                    pending.push(self.type_aliases[pos].1);
+                    if let Ok(pos) = self
+                        .type_aliases
+                        .binary_search_by_key(&symbol_key(alias_app.declaration), |(s, _)| {
+                            symbol_key(*s)
+                        })
+                    {
+                        self.type_scan_pending
+                            .push((self.type_aliases[pos].1, only_scalar));
+                    }
                 }
             }
 
@@ -307,10 +399,14 @@ impl<'a> DomainDemandCollector<'a> {
                     base_type,
                     constraints,
                 } => {
-                    let layout_storage = is_layout_storage_type(self.program, *base_type);
+                    let mut layout_storage: Option<bool> = None;
                     for constraint in self.program.type_reference_table.constraints(*constraints) {
                         if let TypeConstraintNode::Domain(domain) = constraint {
-                            if !only_scalar_or_layout_storage || layout_storage {
+                            if !only_scalar
+                                || *layout_storage.get_or_insert_with(|| {
+                                    is_layout_storage_type(self.program, *base_type)
+                                })
+                            {
                                 self.demand_domain(domain.symbol);
                             } else {
                                 let target_key = symbol_key(domain.symbol);
@@ -329,22 +425,24 @@ impl<'a> DomainDemandCollector<'a> {
                             }
                         }
                     }
-                    pending.push(*base_type);
+                    self.type_scan_pending.push((*base_type, only_scalar));
                 }
                 TypeReferenceNode::Reference { referee, .. } => {
                     if unwrap_reference {
-                        pending.push(*referee);
+                        self.type_scan_pending.push((*referee, only_scalar));
                     }
                 }
                 TypeReferenceNode::Named { symbol, .. } => {
-                    if !only_scalar_or_layout_storage {
+                    if !only_scalar {
                         self.demand_domain(*symbol);
                     }
-                    if let Ok(pos) = self
-                        .type_aliases
-                        .binary_search_by_key(&symbol_key(*symbol), |(s, _)| symbol_key(*s))
+                    if !self.type_aliases.is_empty()
+                        && let Ok(pos) = self
+                            .type_aliases
+                            .binary_search_by_key(&symbol_key(*symbol), |(s, _)| symbol_key(*s))
                     {
-                        pending.push(self.type_aliases[pos].1);
+                        self.type_scan_pending
+                            .push((self.type_aliases[pos].1, only_scalar));
                     }
                 }
                 TypeReferenceNode::Generic {
@@ -352,14 +450,14 @@ impl<'a> DomainDemandCollector<'a> {
                     arguments,
                     ..
                 } => {
-                    if !only_scalar_or_layout_storage {
+                    if !only_scalar {
                         self.demand_domain(*base_symbol);
                         for arg in self
                             .program
                             .type_reference_table
                             .type_reference_handles(*arguments)
                         {
-                            pending.push(*arg);
+                            self.type_scan_pending.push((*arg, false));
                         }
                     } else if base_symbol.is_valid()
                         && self
@@ -383,15 +481,15 @@ impl<'a> DomainDemandCollector<'a> {
                             .type_reference_table
                             .type_reference_handles(*arguments)
                         {
-                            self.scan_type_domains(*arg, false, unwrap_reference);
+                            self.type_scan_pending.push((*arg, false));
                         }
                     }
                 }
                 TypeReferenceNode::FixedArray { element_type, .. }
                 | TypeReferenceNode::Slice { element_type }
-                    if !only_scalar_or_layout_storage =>
+                    if !only_scalar =>
                 {
-                    pending.push(*element_type);
+                    self.type_scan_pending.push((*element_type, false));
                 }
                 _ => {}
             }
@@ -447,10 +545,16 @@ impl<'a> DomainDemandCollector<'a> {
     /// nested `DataDefinition` / `FixedArray` / `Slice` fields checked by
     /// `Psi 05`'s `zero_needs_field_construction`.
     fn scan_zeroed_type_domains(&mut self, root_ty: TypeReferenceHandle) {
+        if self.remaining_undemanded == 0 || !root_ty.is_valid() {
+            return;
+        }
         let mut visited_types = FlatKeySet::default();
         let mut visited_data = FlatKeySet::default();
         let mut pending = vec![root_ty];
         while let Some(ty) = pending.pop() {
+            if self.remaining_undemanded == 0 {
+                break;
+            }
             if !ty.is_valid() {
                 continue;
             }
@@ -458,18 +562,20 @@ impl<'a> DomainDemandCollector<'a> {
                 continue;
             }
             self.scan_type_domains(ty, false, true);
-            for alias_app in self
-                .program
-                .type_reference_table
-                .type_alias_applications(ty)
-            {
-                if let Ok(pos) = self
-                    .type_aliases
-                    .binary_search_by_key(&symbol_key(alias_app.declaration), |(s, _)| {
-                        symbol_key(*s)
-                    })
+            if !self.type_aliases.is_empty() {
+                for alias_app in self
+                    .program
+                    .type_reference_table
+                    .type_alias_applications(ty)
                 {
-                    pending.push(self.type_aliases[pos].1);
+                    if let Ok(pos) = self
+                        .type_aliases
+                        .binary_search_by_key(&symbol_key(alias_app.declaration), |(s, _)| {
+                            symbol_key(*s)
+                        })
+                    {
+                        pending.push(self.type_aliases[pos].1);
+                    }
                 }
             }
             match self.program.type_reference_table.type_reference(ty) {
@@ -482,9 +588,10 @@ impl<'a> DomainDemandCollector<'a> {
                     base_symbol: symbol,
                     ..
                 } => {
-                    if let Ok(pos) = self
-                        .type_aliases
-                        .binary_search_by_key(&symbol_key(*symbol), |(s, _)| symbol_key(*s))
+                    if !self.type_aliases.is_empty()
+                        && let Ok(pos) = self
+                            .type_aliases
+                            .binary_search_by_key(&symbol_key(*symbol), |(s, _)| symbol_key(*s))
                     {
                         pending.push(self.type_aliases[pos].1);
                     }
@@ -622,12 +729,12 @@ impl<'a> DomainDemandCollector<'a> {
         expr: ExpressionHandle,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut FlatKeySet,
+        seen_exprs: &mut ExprSeenStamps,
     ) {
-        if !expr.is_valid() {
+        if self.remaining_undemanded == 0 || !expr.is_valid() {
             return;
         }
-        if !seen_exprs.insert(expr_key(expr)) {
+        if !seen_exprs.insert(expr) {
             return;
         }
 
@@ -788,7 +895,7 @@ impl<'a> DomainDemandCollector<'a> {
         destructure: &TableDestructurePattern,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut FlatKeySet,
+        seen_exprs: &mut ExprSeenStamps,
     ) {
         let fields = self
             .program
@@ -817,7 +924,7 @@ impl<'a> DomainDemandCollector<'a> {
         match_expr: &TableMatchExpression,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut FlatKeySet,
+        seen_exprs: &mut ExprSeenStamps,
     ) {
         for subject in self
             .program
@@ -850,7 +957,7 @@ impl<'a> DomainDemandCollector<'a> {
         stmt: &StatementNode,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut FlatKeySet,
+        seen_exprs: &mut ExprSeenStamps,
     ) {
         match stmt {
             StatementNode::LocalData(local) => {
@@ -942,7 +1049,7 @@ impl<'a> DomainDemandCollector<'a> {
         local: &TableLocalData,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut FlatKeySet,
+        seen_exprs: &mut ExprSeenStamps,
     ) {
         if local.symbol.is_valid() && local.type_reference.is_valid() {
             locals.push((local.symbol, local.type_reference));
@@ -967,7 +1074,7 @@ impl<'a> DomainDemandCollector<'a> {
         &mut self,
         decl: SymbolHandle,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
-        seen_exprs: &mut FlatKeySet,
+        seen_exprs: &mut ExprSeenStamps,
     ) {
         if let Some(machine) = self
             .program
@@ -983,7 +1090,7 @@ impl<'a> DomainDemandCollector<'a> {
                 self.demand_proof_facts(contract.facts);
             }
             locals.clear();
-            seen_exprs.clear();
+            seen_exprs.reset();
             for state in self.program.machine_states(machine) {
                 let params = self.program.state_parameters(state);
                 for param in params.iter() {
@@ -1011,7 +1118,7 @@ impl<'a> DomainDemandCollector<'a> {
         if let Some(constant) = self.program.const_declaration_by_symbol(decl) {
             self.scan_type_domains(constant.declared_type, true, false);
             locals.clear();
-            seen_exprs.clear();
+            seen_exprs.reset();
             for expr in [
                 constant.authored_initializer,
                 constant.materialized_initializer,
@@ -1078,7 +1185,7 @@ impl<'a> DomainDemandCollector<'a> {
             }
             self.scan_type_domains(measure.return_type, true, false);
             locals.clear();
-            seen_exprs.clear();
+            seen_exprs.reset();
             for &expr in self
                 .program
                 .expression_table
@@ -1439,10 +1546,13 @@ pub(super) fn demanded_policy_domains(
     let mut visited = vec![false; dependencies.len()];
     let mut seen_unindexed = FlatKeySet::default();
     let mut decl_locals = Vec::new();
-    let mut decl_seen_exprs = FlatKeySet::default();
+    let mut decl_seen_exprs = ExprSeenStamps::new(program.expression_table.expression_count());
     collector.pending_roots = initial;
 
     while let Some(symbol) = collector.pending_roots.pop() {
+        if collector.remaining_undemanded == 0 {
+            break;
+        }
         if !symbol.is_valid() || !program.symbols.symbols().nodes().is_valid(symbol) {
             continue;
         }
@@ -1459,9 +1569,10 @@ pub(super) fn demanded_policy_domains(
                 if !edge.is_valid() {
                     continue;
                 }
-                if only_described
-                    .binary_search_by_key(&symbol_key(edge), |item| symbol_key(*item))
-                    .is_err()
+                if only_described.is_empty()
+                    || only_described
+                        .binary_search_by_key(&symbol_key(edge), |item| symbol_key(*item))
+                        .is_err()
                 {
                     collector.pending_roots.push(edge);
                 }
@@ -1473,37 +1584,43 @@ pub(super) fn demanded_policy_domains(
         // Follow lazily activated selected providers when `symbol` is a reached
         // trait or a requirement owned by that trait (matching `Psi 05`'s
         // `prepare_provider_selections` lowering of selected providers).
-        let trait_owner = program
-            .trait_machine_signature(symbol)
-            .map(|(owner, _)| owner.symbol);
-        for trigger in std::iter::once(symbol).chain(trait_owner) {
-            let prov_start = selected_provider_targets
-                .partition_point(|(slot, _)| symbol_key(*slot) < symbol_key(trigger));
-            collector.pending_roots.extend(
-                selected_provider_targets[prov_start..]
-                    .iter()
-                    .take_while(|(slot, _)| *slot == trigger)
-                    .map(|(_, prov)| *prov),
-            );
+        if !selected_provider_targets.is_empty() {
+            let trait_owner = program
+                .trait_machine_signature(symbol)
+                .map(|(owner, _)| owner.symbol);
+            for trigger in std::iter::once(symbol).chain(trait_owner) {
+                let prov_start = selected_provider_targets
+                    .partition_point(|(slot, _)| symbol_key(*slot) < symbol_key(trigger));
+                collector.pending_roots.extend(
+                    selected_provider_targets[prov_start..]
+                        .iter()
+                        .take_while(|(slot, _)| *slot == trigger)
+                        .map(|(_, prov)| *prov),
+                );
+            }
         }
 
         // Follow lazily activated supply realizations if `symbol` is a reached requirement.
-        let direct_start =
-            direct_supply_targets.partition_point(|(req, _)| symbol_key(*req) < symbol_key(symbol));
-        collector.pending_roots.extend(
-            direct_supply_targets[direct_start..]
-                .iter()
-                .take_while(|(req, _)| *req == symbol)
-                .map(|(_, target)| *target),
-        );
-        let spec_start =
-            specialized_calls.partition_point(|(req, _)| symbol_key(*req) < symbol_key(symbol));
-        collector.pending_roots.extend(
-            specialized_calls[spec_start..]
-                .iter()
-                .take_while(|(req, _)| *req == symbol)
-                .map(|(_, instance)| *instance),
-        );
+        if !direct_supply_targets.is_empty() {
+            let direct_start = direct_supply_targets
+                .partition_point(|(req, _)| symbol_key(*req) < symbol_key(symbol));
+            collector.pending_roots.extend(
+                direct_supply_targets[direct_start..]
+                    .iter()
+                    .take_while(|(req, _)| *req == symbol)
+                    .map(|(_, target)| *target),
+            );
+        }
+        if !specialized_calls.is_empty() {
+            let spec_start =
+                specialized_calls.partition_point(|(req, _)| symbol_key(*req) < symbol_key(symbol));
+            collector.pending_roots.extend(
+                specialized_calls[spec_start..]
+                    .iter()
+                    .take_while(|(req, _)| *req == symbol)
+                    .map(|(_, instance)| *instance),
+            );
+        }
 
         collector.scan_declaration(symbol, &mut decl_locals, &mut decl_seen_exprs);
     }

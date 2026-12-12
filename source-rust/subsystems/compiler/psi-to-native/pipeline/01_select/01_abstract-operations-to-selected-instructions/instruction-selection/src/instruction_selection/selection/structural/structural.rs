@@ -176,20 +176,20 @@ pub(crate) fn transport_register(
 /// Unit stride returns `index_register` directly; power-of-two strides `2^k`
 /// (`1 <= k <= 63`) select `ShiftLeftI64Immediate { shift: k }` instead of
 /// materializing the stride and multiplying.
-pub(crate) fn scale_by_stride(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scale_by_stride_lazy(
     builder: &mut Builder<'_>,
     place: PlaceId,
     byte_offset: u32,
     index_register: VirtualRegisterId,
     stride: u64,
-    materialize_provenance: SelectedInstructionProvenance,
-    scale_provenance: SelectedInstructionProvenance,
+    pure: bool,
+    make_materialize_provenance: impl FnOnce() -> SelectedInstructionProvenance,
+    make_scale_provenance: impl FnOnce() -> SelectedInstructionProvenance,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     if stride == 1 {
         return Ok(index_register);
     }
-    let pure = scale_provenance.as_data().work.is_empty()
-        && materialize_provenance.as_data().work.is_empty();
     if pure && let Some(existing) = builder.lookup_scaled_index(index_register, stride) {
         return Ok(existing);
     }
@@ -201,7 +201,7 @@ pub(crate) fn scale_by_stride(
             SelectedInstructionKind::ShiftLeftI64Immediate { shift: shift_b },
             builder.constraints.keys.extend_integer_word,
             &[index_register, scaled],
-            scale_provenance,
+            make_scale_provenance(),
         )?;
         builder.record_scaled_index(index_register, stride, scaled);
         return Ok(scaled);
@@ -211,13 +211,13 @@ pub(crate) fn scale_by_stride(
     builder.emit_materialize_i64(
         IntegerValue::Unsigned(u128::from(stride)),
         stride_register,
-        materialize_provenance,
+        make_materialize_provenance(),
     )?;
     builder.emit(
         SelectedInstructionKind::WrappingMultiplyI64,
         builder.constraints.keys.multiply_i64,
         &[index_register, stride_register, scaled],
-        scale_provenance,
+        make_scale_provenance(),
     )?;
     builder.record_scaled_index(index_register, stride, scaled);
     Ok(scaled)
@@ -227,20 +227,18 @@ pub(crate) fn scale_by_stride(
 /// directly into a single `AddShiftedLeftI64` instruction when supported by
 /// the target ISA.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn add_scaled_stride(
+pub(crate) fn add_scaled_stride_lazy(
     builder: &mut Builder<'_>,
     place: PlaceId,
     byte_offset: u32,
     base: VirtualRegisterId,
     index_register: VirtualRegisterId,
     stride: u64,
-    materialize_provenance: SelectedInstructionProvenance,
-    scale_provenance: SelectedInstructionProvenance,
-    join_provenance: SelectedInstructionProvenance,
+    pure: bool,
+    make_materialize_provenance: impl FnOnce() -> SelectedInstructionProvenance,
+    make_scale_provenance: impl FnOnce() -> SelectedInstructionProvenance,
+    make_join_provenance: impl FnOnce() -> SelectedInstructionProvenance,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let pure = materialize_provenance.as_data().work.is_empty()
-        && scale_provenance.as_data().work.is_empty()
-        && join_provenance.as_data().work.is_empty();
     if pure && let Some(existing) = builder.lookup_scaled_address(base, index_register, stride) {
         return Ok(existing);
     }
@@ -254,25 +252,26 @@ pub(crate) fn add_scaled_stride(
             index_register,
             shift_b,
             joined,
-            join_provenance,
+            make_join_provenance(),
         )?;
         builder.record_scaled_address(base, index_register, stride, joined);
         return Ok(joined);
     }
-    let scaled = scale_by_stride(
+    let scaled = scale_by_stride_lazy(
         builder,
         place,
         byte_offset,
         index_register,
         stride,
-        materialize_provenance,
-        scale_provenance,
+        pure,
+        make_materialize_provenance,
+        make_scale_provenance,
     )?;
     if pure && let Some(existing) = builder.lookup_indexed_address(base, scaled) {
         return Ok(existing);
     }
     let joined = transport_register(builder, place, byte_offset)?;
-    builder.emit_byte_view_address(base, scaled, joined, join_provenance)?;
+    builder.emit_byte_view_address(base, scaled, joined, make_join_provenance())?;
     builder.record_indexed_address(base, scaled, joined);
     builder.record_scaled_address(base, index_register, stride, joined);
     Ok(joined)
@@ -292,16 +291,20 @@ pub(crate) fn scaled_element_index(
     accepted_fact: AcceptedObligationFactIdentity,
     row: &LegalizedScalarInstruction,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let scaled_provenance = obligation_provenance(row, &[index, length], &[obligation]);
-    let scaled_index = scale_by_stride(
-        builder,
-        place,
-        0,
-        index_register,
-        u64::from(stride),
-        scaled_provenance.clone(),
-        scaled_provenance,
-    )?;
+    let scaled_index = if stride == 1 {
+        index_register
+    } else {
+        scale_by_stride_lazy(
+            builder,
+            place,
+            0,
+            index_register,
+            u64::from(stride),
+            true,
+            || obligation_provenance(row, &[index, length], &[obligation]),
+            || obligation_provenance(row, &[index, length], &[obligation]),
+        )?
+    };
     let physical_index = if let Some(view) = active_view {
         let offset = transport_register(builder, place, 0)?;
         builder.emit(
@@ -326,6 +329,21 @@ pub(crate) fn place_pointer(
     place: PlaceId,
     byte_offset: u32,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    if row.invocation_work().is_empty()
+        && let Some(input) = builder
+            .transport
+            .pointers
+            .iter()
+            .find(|(source, _)| *source == place)
+            .map(|(_, pointer)| *pointer)
+    {
+        if byte_offset == 0 {
+            return Ok(input);
+        }
+        if let Some(existing) = builder.lookup_offset_address(input, byte_offset) {
+            return Ok(existing);
+        }
+    }
     place_pointer_at_site(builder, invocation_provenance(row), place, byte_offset)
 }
 
@@ -408,16 +426,17 @@ pub(crate) fn view_element_pointer(
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let input = runtime_address::projection_base(source, builder, row, place, byte_offset)?
         .ok_or_else(|| invalid())?;
-    let provenance = invocation_provenance(row);
-    if byte_offset == 0 && provenance.as_data().work.is_empty() {
+    let work_is_empty = row.invocation_work().is_empty();
+    if byte_offset == 0 && work_is_empty {
         return Ok(input);
     }
     if byte_offset != 0
-        && provenance.as_data().work.is_empty()
-        && let Some(cached) = builder.lookup_offset_address(input, byte_offset)
+        && work_is_empty
+        && let Some(existing) = builder.lookup_offset_address(input, byte_offset)
     {
-        return Ok(cached);
+        return Ok(existing);
     }
+    let provenance = invocation_provenance(row);
     let output = transport_register(builder, place, byte_offset)?;
     let address = transport_at_byte_offset(builder, input, output, byte_offset, provenance)?;
     if byte_offset != 0 {
@@ -627,6 +646,23 @@ pub(in crate::instruction_selection::selection::structural) fn store_scalar_to_p
     )
 }
 
+#[inline]
+pub(crate) fn admits_memory_displacement(
+    builder: &Builder<'_>,
+    byte_offset: u32,
+    byte_size: u32,
+) -> bool {
+    if matches!(byte_size, 16 | 32 | 64) {
+        builder
+            .environment
+            .admits_packed_vector_displacement(byte_offset, byte_size)
+    } else {
+        builder
+            .environment
+            .admits_pointer_displacement(byte_offset, byte_size)
+    }
+}
+
 pub(crate) fn memory_pointer(
     builder: &mut Builder<'_>,
     row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
@@ -635,14 +671,18 @@ pub(crate) fn memory_pointer(
     byte_offset: u32,
     byte_size: u32,
 ) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
-    displaced_memory_pointer(
-        builder,
-        place,
-        pointer,
-        byte_offset,
-        byte_size,
-        provenance(row),
-    )
+    if admits_memory_displacement(builder, byte_offset, byte_size) {
+        return Ok((pointer, byte_offset));
+    }
+    if row.invocation_work().is_empty()
+        && let Some(existing) = builder.lookup_offset_address(pointer, byte_offset)
+    {
+        return Ok((existing, 0));
+    }
+    let address = transport_register(builder, place, byte_offset)?;
+    builder.emit_address_offset(byte_offset, pointer, address, provenance(row))?;
+    builder.record_offset_address(pointer, byte_offset, address);
+    Ok((address, 0))
 }
 
 pub(crate) fn displaced_memory_pointer(
@@ -653,22 +693,13 @@ pub(crate) fn displaced_memory_pointer(
     byte_size: u32,
     provenance: SelectedInstructionProvenance,
 ) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
-    let admits = if matches!(byte_size, 16 | 32 | 64) {
-        builder
-            .environment
-            .admits_packed_vector_displacement(byte_offset, byte_size)
-    } else {
-        builder
-            .environment
-            .admits_pointer_displacement(byte_offset, byte_size)
-    };
-    if admits {
+    if admits_memory_displacement(builder, byte_offset, byte_size) {
         return Ok((pointer, byte_offset));
     }
     if provenance.as_data().work.is_empty()
-        && let Some(cached) = builder.lookup_offset_address(pointer, byte_offset)
+        && let Some(existing) = builder.lookup_offset_address(pointer, byte_offset)
     {
-        return Ok((cached, 0));
+        return Ok((existing, 0));
     }
     let address = transport_register(builder, place, byte_offset)?;
     builder.emit_address_offset(byte_offset, pointer, address, provenance)?;

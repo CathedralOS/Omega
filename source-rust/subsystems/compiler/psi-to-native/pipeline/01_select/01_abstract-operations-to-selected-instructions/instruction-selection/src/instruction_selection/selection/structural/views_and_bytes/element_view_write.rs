@@ -1,5 +1,5 @@
 use crate::instruction_selection::SelectedInstructionError;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::add_scaled_stride;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::add_scaled_stride_lazy;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::obligation_provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
@@ -91,17 +91,17 @@ pub(crate) fn write(
         )?
     };
     let address = if active_view.is_none() {
-        let prov = obligation_provenance(row, &[index, length], &[obligation]);
-        add_scaled_stride(
+        add_scaled_stride_lazy(
             builder,
             destination.place,
             0,
             pointer,
             index_register,
             u64::from(stride),
-            prov.clone(),
-            prov.clone(),
-            prov,
+            true,
+            || obligation_provenance(row, &[index, length], &[obligation]),
+            || obligation_provenance(row, &[index, length], &[obligation]),
+            || obligation_provenance(row, &[index, length], &[obligation]),
         )?
     } else {
         let physical_index = scaled_element_index(

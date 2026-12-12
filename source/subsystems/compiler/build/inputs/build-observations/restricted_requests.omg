@@ -1,0 +1,201 @@
+// Normalized restricted build-host request projection and snapshot capture selection.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/{restricted_requests.rs,snapshot_request.rs}` 1:1.
+// Canonical filesystem grant root identities (`filesystem_scope.rs`).
+public const BUILD_SOURCE_ROOT_IDENTITY: u64 = 1u64;
+public const BUILD_OUTPUT_ROOT_IDENTITY: u64 = 2u64;
+
+// `BuildMachineExecutionMode` tags.
+public const EXEC_MODE_PURE: u8 = 0u8;
+public const EXEC_MODE_GRANTED: u8 = 1u8;
+
+// `BuildMachineFilesystemAccess` tags (`restricted_requests.rs`).
+public const FS_ACCESS_VIRTUAL: u8 = 0u8;
+public const FS_ACCESS_REAL_SCOPED: u8 = 1u8;
+public const FS_ACCESS_REAL_SCOPED_SPONSORED: u8 = 2u8;
+public const FS_ACCESS_CAPTURED_SCOPED: u8 = 3u8;
+public const FS_ACCESS_REAL_UNSCOPED: u8 = 4u8;
+
+// `RestrictedBuildOperation` tags (`restricted_requests.rs`).
+public const RESTRICTED_OP_NONE: u8 = 0u8;
+public const RESTRICTED_OP_SCOPED_FILESYSTEM: u8 = 1u8;
+public const RESTRICTED_OP_UNSCOPED_FILESYSTEM: u8 = 2u8;
+
+// `RestrictedBuildGrantRoot` tags (`restricted_requests.rs`).
+public const GRANT_ROOT_SOURCE_INVENTORY: u8 = 0u8;
+public const GRANT_ROOT_STAGED_OUTPUT: u8 = 1u8;
+public const GRANT_ROOT_OTHER: u8 = 2u8;
+
+// `BuildSnapshotCapture` tags (`snapshot_request.rs`).
+public const SNAPSHOT_CAPTURE_REQUIRED_SOURCES: u8 = 0u8;
+public const SNAPSHOT_CAPTURE_PACKAGE_INVENTORY: u8 = 1u8;
+public const SNAPSHOT_CAPTURE_SCOPED: u8 = 2u8;
+
+public data FilesystemGrantRootInput [copy] {
+    root_identity: u64;
+    has_canonical_metadata: bool;
+}
+
+public data ProjectedGrant [copy] {
+    root_kind: u8;
+    other_identity: u64;
+    canonical_metadata: bool;
+    has_captured_inventory: bool;
+}
+
+public data RestrictedRequestSummary [copy] {
+    has_request: bool;
+    overflow: bool;
+    operation: u8;
+    read_grant_count: u64;
+    write_grant_count: u64;
+    has_filesystem_sponsor: bool;
+    has_evaluation_sponsor: bool;
+    artifact_only: bool;
+}
+
+// `BuildSnapshotRequest::for_activation` (`snapshot_request.rs:25`).
+public machine snapshot_capture_for_activation(
+    dependency_activation: bool
+) -> u8 {
+    match dependency_activation {
+        true -> SNAPSHOT_CAPTURE_PACKAGE_INVENTORY,
+        _ -> SNAPSHOT_CAPTURE_REQUIRED_SOURCES
+    }
+}
+
+// Classifies one `FilesystemGrantRoot` into a `ProjectedGrant` (`restricted_requests.rs:73-87`).
+public machine project_filesystem_grant(
+    grant_root: FilesystemGrantRootInput,
+    has_captured_source_inventory: bool
+) -> ProjectedGrant {
+    match grant_root.root_identity == BUILD_SOURCE_ROOT_IDENTITY {
+        true ->
+            ProjectedGrant {
+                root_kind: GRANT_ROOT_SOURCE_INVENTORY,
+                other_identity: 0u64,
+                canonical_metadata: grant_root.has_canonical_metadata,
+                has_captured_inventory: has_captured_source_inventory
+            },
+        _ ->
+            match grant_root.root_identity == BUILD_OUTPUT_ROOT_IDENTITY {
+                true ->
+                    ProjectedGrant {
+                        root_kind: GRANT_ROOT_STAGED_OUTPUT,
+                        other_identity: 0u64,
+                        canonical_metadata: grant_root.has_canonical_metadata,
+                        has_captured_inventory: false
+                    },
+                _ ->
+                    ProjectedGrant {
+                        root_kind: GRANT_ROOT_OTHER,
+                        other_identity: grant_root.root_identity,
+                        canonical_metadata: grant_root.has_canonical_metadata,
+                        has_captured_inventory: false
+                    }
+            }
+    }
+}
+
+// Projects `BuildMachineFilesystemScope::restricted_build_requests` (`restricted_requests.rs:31-110`).
+public machine project_restricted_build_request(
+    execution_mode: u8,
+    filesystem_access: u8,
+    is_private_snapshot_execution: bool,
+    has_captured_source_inventory: bool,
+    has_filesystem_sponsor: bool,
+    has_evaluation_sponsor: bool,
+    artifact_only: bool,
+    read_roots: @[FilesystemGrantRootInput],
+    write_roots: @[FilesystemGrantRootInput],
+    read_grants_out: @mutable [ProjectedGrant],
+    write_grants_out: @mutable [ProjectedGrant]
+) -> RestrictedRequestSummary {
+    mutable empty: RestrictedRequestSummary;
+    transition execution_mode != EXEC_MODE_GRANTED || is_private_snapshot_execution || filesystem_access == FS_ACCESS_VIRTUAL {
+        true -> empty,
+        _ -> {
+            let is_unscoped: bool = filesystem_access == FS_ACCESS_REAL_UNSCOPED;
+            let op: u8 = match is_unscoped {
+                true -> RESTRICTED_OP_UNSCOPED_FILESYSTEM,
+                _ -> RESTRICTED_OP_SCOPED_FILESYSTEM
+            };
+            let is_captured_scoped: bool = filesystem_access == FS_ACCESS_CAPTURED_SCOPED;
+            let eff_read_len: u64 = match is_unscoped {
+                true -> 0u64,
+                _ -> read_roots.length
+            };
+            let eff_write_len: u64 = match is_unscoped {
+                true -> 0u64,
+                _ -> write_roots.length
+            };
+            let extra_captured: u64 = match is_captured_scoped {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            let fs_sponsor_present: bool = match filesystem_access {
+                2u8 -> true,
+                3u8 -> has_filesystem_sponsor,
+                _ -> false
+            };
+            transition eff_read_len > read_grants_out.length || extra_captured > read_grants_out.length - eff_read_len || eff_write_len > write_grants_out.length {
+                true ->
+                    RestrictedRequestSummary {
+                        has_request: false,
+                        overflow: true,
+                        operation: op,
+                        read_grant_count: 0u64,
+                        write_grant_count: 0u64,
+                        has_filesystem_sponsor: fs_sponsor_present,
+                        has_evaluation_sponsor: has_evaluation_sponsor,
+                        artifact_only: artifact_only
+                    },
+                _ -> {
+                    copy_grants(read_roots, eff_read_len, has_captured_source_inventory, read_grants_out, 0u64);
+                    match is_captured_scoped && eff_read_len < read_grants_out.length {
+                        true -> {
+                            read_grants_out[eff_read_len] = ProjectedGrant {
+                                root_kind: GRANT_ROOT_SOURCE_INVENTORY,
+                                other_identity: 0u64,
+                                canonical_metadata: true,
+                                has_captured_inventory: true
+                            };
+                        },
+                        _ -> {
+                        }
+                    };
+                    copy_grants(write_roots, eff_write_len, has_captured_source_inventory, write_grants_out, 0u64);
+                    RestrictedRequestSummary {
+                        has_request: true,
+                        overflow: false,
+                        operation: op,
+                        read_grant_count: eff_read_len + extra_captured,
+                        write_grant_count: eff_write_len,
+                        has_filesystem_sponsor: fs_sponsor_present,
+                        has_evaluation_sponsor: has_evaluation_sponsor,
+                        artifact_only: artifact_only
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_grants(
+        src: @[FilesystemGrantRootInput],
+        count: u64,
+        has_captured: bool,
+        dst: @mutable [ProjectedGrant],
+        idx: u64
+    )
+        requires count <= src.length && count <= dst.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            true -> {
+                dst[idx] = project_filesystem_grant(src[idx], has_captured);
+                copy_grants(src, count, has_captured, dst, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

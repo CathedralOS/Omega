@@ -232,6 +232,88 @@ public machine test_nominal_calls_positive_and_refusals()
         @const_args[..]
     );
     expect(r_compat.status == |nc|::NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS);
+
+    // Sparse machine IDs (10, 20, 30): caller 10 calls non-nominal callee 30 (site fast skip)
+    // and nominal callee 20 (fallback binary search on non-dense IDs).
+    let sparse_machines: [|nc|::MachineRosterRow; 3] = [
+        |nc|::MachineRosterRow {
+            machine_id: 10u32,
+            total_parameter_count: 0u32,
+            value_parameter_count: 0u32,
+            structural_params_start: 0u64,
+            structural_params_count: 0u64,
+            has_structural_result: false,
+            result_structural_type: 0u32,
+            result_presentation_hash: 0u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 0u64,
+            call_sites_count: 2u64
+        },
+        |nc|::MachineRosterRow {
+            machine_id: 20u32,
+            total_parameter_count: 2u32,
+            value_parameter_count: 1u32,
+            structural_params_start: 0u64,
+            structural_params_count: 1u64,
+            has_structural_result: false,
+            result_structural_type: 0u32,
+            result_presentation_hash: 0u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 2u64,
+            call_sites_count: 0u64
+        },
+        |nc|::MachineRosterRow {
+            machine_id: 30u32,
+            total_parameter_count: 0u32,
+            value_parameter_count: 0u32,
+            structural_params_start: 0u64,
+            structural_params_count: 1u64,
+            has_structural_result: false,
+            result_structural_type: 0u32,
+            result_presentation_hash: 0u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 2u64,
+            call_sites_count: 0u64
+        }
+    ];
+    let sparse_sites: [|nc|::EmittedCallSiteRow; 2] = [
+        |nc|::EmittedCallSiteRow {
+            site_kind: |nc|::SITE_OPERATION,
+            site_id: 50u32,
+            callee_machine: 30u32,
+            actual_args_start: 0u64,
+            actual_args_count: 1u64,
+            has_actual_result: false,
+            actual_result_type: 0u32,
+            actual_result_presentation_hash: 0u64
+        },
+        |nc|::EmittedCallSiteRow {
+            site_kind: |nc|::SITE_OPERATION,
+            site_id: 60u32,
+            callee_machine: 20u32,
+            actual_args_start: 0u64,
+            actual_args_count: 1u64,
+            has_actual_result: false,
+            actual_result_type: 0u32,
+            actual_result_presentation_hash: 0u64
+        }
+    ];
+    let sparse_types: [|nc|::NominalTypePair; 1] = [|nc|::NominalTypePair { owner_machine: 20u32, structural_type: 10u32 }];
+    let sparse_calls: [|nc|::NominalCallRow; 1] = [|nc|::NominalCallRow { caller: 10u32, site_kind: |nc|::SITE_OPERATION, site_id: 60u32, pos_kind: |nc|::POS_PARAMETER, pos_ordinal: 0u32, callee: 20u32, expected_type: 10u32, actual_type: 11u32, const_args_start: 0u64, const_args_count: 1u64, actual_app_valid: true, expected_app_valid: true, nominal_type_matches: true, same_family_transport: false }];
+    let sparse_ok: |nc|::NominalValidationResult = |nc|::validate_nominal_calls(
+        3u64,
+        1u64,
+        1u64,
+        @sparse_machines[..],
+        @formals[..],
+        @sparse_sites[..],
+        @actual_args[..],
+        @sparse_types[..],
+        @sparse_calls[..],
+        @const_args[..]
+    );
+    expect(sparse_ok.status == |nc|::NOMINAL_OK);
+    expect(sparse_ok.observed_count == 1u64);
 }
 
 public machine test_generic_storage_binder_and_permission_checks()

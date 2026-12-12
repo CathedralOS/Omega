@@ -123,7 +123,6 @@ impl Site {
                     target: &mut call.target_symbol,
                     parameter: &mut call.static_machine_parameter,
                     arguments: &mut call.machine_arguments,
-                    application: call.authored_machine_application,
                 })
             }
             Self::Statement(handle) => {
@@ -132,7 +131,6 @@ impl Site {
                     target: &mut call.target_symbol,
                     parameter: &mut call.static_machine_parameter,
                     arguments: &mut call.machine_arguments,
-                    application: call.authored_machine_application,
                 })
             }
             Self::MachineValue(_) => None,
@@ -250,13 +248,19 @@ pub(super) struct StaticCallFields<'a> {
     pub(super) target: &'a mut SymbolHandle,
     pub(super) parameter: &'a mut SymbolHandle,
     pub(super) arguments: &'a mut Box<[StaticMachineArgument]>,
-    pub(super) application: StaticMachineApplicationHandle,
 }
 
 /// Collect finite-family `MachineValue`s in constant declarations' initializers
 /// so `const CHOSEN: FamilyRow = Selected::row;` specializes and lowers
 /// alongside machine bodies.
 pub(super) fn const_finite_family_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
+    if !program
+        .runtime_callable_contracts
+        .iter()
+        .any(|(_, contract)| !contract.signature.type_parameters.is_empty())
+    {
+        return Vec::new();
+    }
     let mut sites = Vec::new();
     for constant in program.const_declarations() {
         for root in [
@@ -407,6 +411,20 @@ pub(super) fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: 
 
 /// The machine a call target enters, and whether the call named the
 /// machine's state (as an authored call does) rather than the machine.
+fn contract_is_finite_family(
+    program: &TypedTrees,
+    contract: crate::source_state::callable_values::RuntimeCallableContractHandle,
+) -> bool {
+    program.runtime_callable_contracts.is_valid(contract)
+        && !program
+            .runtime_callable_contracts
+            .get(contract)
+            .signature
+            .type_parameters
+            .is_empty()
+        && matches!(program.finite_callable_family(contract), Ok(Some(_)))
+}
+
 fn is_finite_family_machine_value(program: &TypedTrees, mut carrier: TypeReferenceHandle) -> bool {
     if !program
         .type_reference_table
@@ -416,7 +434,7 @@ fn is_finite_family_machine_value(program: &TypedTrees, mut carrier: TypeReferen
     }
     match program.type_reference_table.type_reference(carrier) {
         crate::source_state::types::TypeReferenceNode::Callable { contract } => {
-            matches!(program.finite_callable_family(*contract), Ok(Some(_)))
+            contract_is_finite_family(program, *contract)
         }
         crate::source_state::types::TypeReferenceNode::Constrained { base_type, .. } => {
             let first = carrier;
@@ -454,7 +472,7 @@ fn is_finite_family_machine_value(program: &TypedTrees, mut carrier: TypeReferen
                         carrier = *base_type;
                     }
                     crate::source_state::types::TypeReferenceNode::Callable { contract } => {
-                        return matches!(program.finite_callable_family(*contract), Ok(Some(_)));
+                        return contract_is_finite_family(program, *contract);
                     }
                     _ => return false,
                 }

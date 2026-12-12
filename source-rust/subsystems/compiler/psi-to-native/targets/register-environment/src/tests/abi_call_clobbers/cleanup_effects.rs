@@ -54,6 +54,17 @@ fn temporary_stack_shape(
     key: RegisterConstraintKey,
     stack_pointer: RegisterViewId,
 ) -> Option<(u16, MachineEncodedMemoryEffect)> {
+    if architecture == Architecture::Aarch64 && key == target_aarch64::AARCH64_CPU_FEATURE_PROBE {
+        // Saved GPRs and vectors occupy [0, 672), followed by the result
+        // and size slots. The probe restores SP before falling through.
+        return Some((
+            688,
+            MachineEncodedMemoryEffect::TemporaryStackStorageV1 {
+                stack_pointer,
+                byte_count: 688,
+            },
+        ));
+    }
     if architecture != Architecture::X86_64 {
         return None;
     }

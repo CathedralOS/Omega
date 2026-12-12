@@ -124,3 +124,27 @@ public machine test_find_reflection_site_from_resumes_after_rewritten_prefix()
     let done_site: |targets|::ReflectionSiteResult = |targets|::find_reflection_site_from(@statements[0u64..5u64], 5u64, @entries[0u64..2u64], envelope);
     assert_true(!done_site.found);
 }
+
+public machine test_statement_replacement_in_place_fast_path()
+    satisfies Stage04ReflectionTargetsTests::run
+    crashes? Trap
+{
+    // Single Call sharing original arguments overwrites in place in O(1).
+    assert_true(|targets|::classify_statement_replacement_strategy(1u64, true, true) == |targets|::REPLACE_IN_PLACE_SHARED_CALL);
+    // Multi-statement record expansion or non-shared arguments rebuild body span.
+    assert_true(|targets|::classify_statement_replacement_strategy(3u64, true, true) == |targets|::REPLACE_REBUILD_BODY_SPAN);
+    assert_true(|targets|::classify_statement_replacement_strategy(1u64, false, true) == |targets|::REPLACE_REBUILD_BODY_SPAN);
+    assert_true(|targets|::classify_statement_replacement_strategy(1u64, true, false) == |targets|::REPLACE_REBUILD_BODY_SPAN);
+}
+
+public machine test_case_info_schema_field_validation()
+    satisfies Stage04ReflectionTargetsTests::run
+    crashes? Trap
+{
+    assert_true(|targets|::validate_case_info_schema_fields(7u64, true, 127u8, false) == |targets|::CASE_INFO_SCHEMA_OK);
+    assert_true(|targets|::validate_case_info_schema_fields(7u64, false, 127u8, false) == |targets|::CASE_INFO_SCHEMA_NOT_RECORD);
+    assert_true(|targets|::validate_case_info_schema_fields(6u64, false, 63u8, false) == |targets|::CASE_INFO_SCHEMA_NOT_RECORD);
+    assert_true(|targets|::validate_case_info_schema_fields(6u64, true, 63u8, false) == |targets|::CASE_INFO_SCHEMA_WRONG_ROSTER);
+    assert_true(|targets|::validate_case_info_schema_fields(7u64, true, 127u8, true) == |targets|::CASE_INFO_SCHEMA_MISSING_OR_DUP_FIELD);
+    assert_true(|targets|::validate_case_info_schema_fields(7u64, true, 125u8, false) == |targets|::CASE_INFO_SCHEMA_MISSING_OR_DUP_FIELD);
+}

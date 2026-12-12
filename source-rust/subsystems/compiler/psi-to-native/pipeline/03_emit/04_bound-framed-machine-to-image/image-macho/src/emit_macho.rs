@@ -129,11 +129,12 @@ fn build_macho_symtab(
         strtab.extend_from_slice(sym.name.as_bytes());
         strtab.push(0);
         // nlist_64: n_strx (u32), n_type (u8 = N_SECT 0x0e), n_sect (u8), n_desc (u16), n_value (u64)
-        nlists.extend_from_slice(&strx.to_le_bytes());
-        nlists.push(0x0e);
-        nlists.push(n_sect);
-        nlists.extend_from_slice(&0u16.to_le_bytes());
-        nlists.extend_from_slice(&n_value.to_le_bytes());
+        let mut entry = [0u8; 16];
+        entry[0..4].copy_from_slice(&strx.to_le_bytes());
+        entry[4] = 0x0e;
+        entry[5] = n_sect;
+        entry[8..16].copy_from_slice(&n_value.to_le_bytes());
+        nlists.extend_from_slice(&entry);
         nsyms += 1;
     }
     if nsyms == 0 {

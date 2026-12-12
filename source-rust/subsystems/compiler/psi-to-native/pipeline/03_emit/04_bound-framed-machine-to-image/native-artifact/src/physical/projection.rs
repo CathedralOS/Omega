@@ -18,7 +18,6 @@ use super::{
     optimized_boundary_occurrence, optimized_operator_occurrence,
     validated_optimized_native_physical_evidence_scope,
 };
-use semantic_vocabulary::InvocationSite;
 
 const OPTIMIZED_SCOPE_IDENTITY_DOMAIN: &[u8] =
     b"omega.native-artifact.validated-optimized-physical-scope.blake3.v2\0";
@@ -98,9 +97,13 @@ fn derive_optimized_scope_iter(
         }
         d29_operations.push(reference.operation);
     }
-    d29_operations.sort_unstable();
-    if d29_operations.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("optimized physical scope contains duplicate D29 references");
+    if d29_operations.len() > 1 {
+        if !d29_operations.is_sorted() {
+            d29_operations.sort_unstable();
+        }
+        if d29_operations.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("optimized physical scope contains duplicate D29 references");
+        }
     }
 
     // Ordinary operation numbers belong to their machine. D29 demands have a
@@ -115,20 +118,27 @@ fn derive_optimized_scope_iter(
     let mut surviving_d29 = vec![false; d29_operations.len()];
     let mut operator_occurrences = Vec::with_capacity(d29_operations.len());
     let mut boundary_occurrences = Vec::new();
+    let mut occurrence_scratch = validated_authority_bytes(authority);
+    let authority_len = occurrence_scratch.len();
+    let has_d29 = !d29_operations.is_empty();
     for function in &final_plan.functions {
         for (operation_ordinal, operation) in function.source_occurrences.iter().enumerate() {
             if let Some(psi_operation) = operation.operation {
                 final_operations.push((function.machine, psi_operation));
-                if let Ok(ordinal) = d29_operations.binary_search(&psi_operation) {
+                if has_d29 && let Ok(ordinal) = d29_operations.binary_search(&psi_operation) {
                     if surviving_d29[ordinal] {
                         return Err("optimized physical scope repeats a surviving D29 operation");
                     }
                     surviving_d29[ordinal] = true;
-                    let identity = optimized_operator_occurrence_identity(
-                        authority,
+                    occurrence_scratch.truncate(authority_len);
+                    super::identity_bytes::append_operator_occurrence_identity(
+                        &mut occurrence_scratch,
                         function.machine,
                         psi_operation,
                         operation_ordinal,
+                    );
+                    let identity = OptimizedOperatorOccurrenceIdentity::from_canonical_bytes(
+                        &occurrence_scratch,
                     );
                     operator_occurrences.push(optimized_operator_occurrence(
                         authority.terminal,
@@ -140,13 +150,16 @@ fn derive_optimized_scope_iter(
                 }
             }
             if let Some((boundary, site)) = operation.boundary {
-                let identity = optimized_boundary_occurrence_identity(
-                    authority,
+                occurrence_scratch.truncate(authority_len);
+                super::identity_bytes::append_boundary_occurrence_identity(
+                    &mut occurrence_scratch,
                     function.machine,
                     site,
                     boundary,
                     operation_ordinal,
                 );
+                let identity =
+                    OptimizedBoundaryOccurrenceIdentity::from_canonical_bytes(&occurrence_scratch);
                 boundary_occurrences.push(optimized_boundary_occurrence(
                     authority.terminal,
                     function.machine,
@@ -158,13 +171,18 @@ fn derive_optimized_scope_iter(
             }
         }
     }
-    final_operations.sort_unstable();
-    if final_operations.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("optimized physical scope contains duplicate final operation identities");
+    if final_operations.len() > 1 {
+        if !final_operations.is_sorted() {
+            final_operations.sort_unstable();
+        }
+        if final_operations.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("optimized physical scope contains duplicate final operation identities");
+        }
     }
 
+    occurrence_scratch.truncate(authority_len);
     let projection_identity = optimized_projection_identity(
-        authority,
+        &occurrence_scratch,
         boundary_application_coverage_identity,
         &operator_occurrences,
         &boundary_occurrences,
@@ -176,7 +194,7 @@ fn derive_optimized_scope_iter(
         projection_identity,
     );
     let scope_identity = optimized_scope_identity(
-        authority,
+        &occurrence_scratch,
         boundary_application_coverage_identity,
         projection_identity,
     );
@@ -190,12 +208,21 @@ fn derive_optimized_scope_iter(
 }
 
 fn optimized_projection_identity(
-    authority: ValidatedProjectionCoordinates,
+    authority_bytes: &[u8],
     boundary_application_coverage: [u8; 32],
     operator_occurrences: &[super::OptimizedOperatorOccurrence],
     boundary_occurrences: &[super::OptimizedBoundaryOccurrence],
 ) -> NativeOptimizationProjectionIdentity {
-    let mut canonical = validated_authority_bytes(authority);
+    let capacity = authority_bytes.len()
+        + 32
+        + 1
+        + 8
+        + operator_occurrences.len() * 32
+        + 1
+        + 8
+        + boundary_occurrences.len() * 32;
+    let mut canonical = Vec::with_capacity(capacity);
+    canonical.extend_from_slice(authority_bytes);
     canonical.extend_from_slice(&boundary_application_coverage);
     canonical.push(1);
     crate::codec_bytes::push_count_u64(&mut canonical, operator_occurrences.len());
@@ -211,54 +238,20 @@ fn optimized_projection_identity(
 }
 
 fn optimized_scope_identity(
-    authority: ValidatedProjectionCoordinates,
+    authority_bytes: &[u8],
     boundary_application_coverage: [u8; 32],
     projection: NativeOptimizationProjectionIdentity,
 ) -> [u8; 32] {
     let mut digest =
         crate::digest_encoder::DomainDigestEncoder::new(OPTIMIZED_SCOPE_IDENTITY_DOMAIN);
-    digest.raw(&validated_authority_bytes(authority));
+    digest.raw(authority_bytes);
     digest.raw(&boundary_application_coverage);
     digest.raw(&projection.bytes());
     digest.finish()
 }
 
-fn optimized_operator_occurrence_identity(
-    authority: ValidatedProjectionCoordinates,
-    machine: semantic_vocabulary::MachineId,
-    operation: OperationId,
-    operation_ordinal: usize,
-) -> OptimizedOperatorOccurrenceIdentity {
-    let mut canonical = validated_authority_bytes(authority);
-    super::identity_bytes::append_operator_occurrence_identity(
-        &mut canonical,
-        machine,
-        operation,
-        operation_ordinal,
-    );
-    OptimizedOperatorOccurrenceIdentity::from_canonical_bytes(&canonical)
-}
-
-fn optimized_boundary_occurrence_identity(
-    authority: ValidatedProjectionCoordinates,
-    machine: semantic_vocabulary::MachineId,
-    site: impl Into<InvocationSite>,
-    boundary: semantic_vocabulary::BoundaryMachineId,
-    operation_ordinal: usize,
-) -> OptimizedBoundaryOccurrenceIdentity {
-    let mut canonical = validated_authority_bytes(authority);
-    super::identity_bytes::append_boundary_occurrence_identity(
-        &mut canonical,
-        machine,
-        site,
-        boundary,
-        operation_ordinal,
-    );
-    OptimizedBoundaryOccurrenceIdentity::from_canonical_bytes(&canonical)
-}
-
 fn validated_authority_bytes(authority: ValidatedProjectionCoordinates) -> Vec<u8> {
-    let mut canonical = Vec::with_capacity(104);
+    let mut canonical = Vec::with_capacity(136);
     canonical.extend_from_slice(&super::identity_bytes::terminal_identity_bytes(
         authority.terminal,
     ));

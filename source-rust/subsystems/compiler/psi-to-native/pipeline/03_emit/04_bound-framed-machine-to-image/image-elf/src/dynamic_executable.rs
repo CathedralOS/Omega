@@ -406,7 +406,9 @@ fn write_fragment(
 /// start, any overlap also shows between two neighbors, so the check costs one
 /// sort over the fragments rather than a flag per file byte.
 fn require_disjoint_fragments(fragments: &mut [std::ops::Range<usize>]) -> Result<(), Diagnostic> {
-    fragments.sort_unstable_by_key(|fragment| fragment.start);
+    if fragments.len() > 1 && !fragments.is_sorted_by_key(|fragment| fragment.start) {
+        fragments.sort_unstable_by_key(|fragment| fragment.start);
+    }
     require(
         fragments
             .windows(2)

@@ -530,6 +530,48 @@ machine perm_rows_bsearch(
     }
 }
 
+machine perm_rows_contains_sorted(
+    rows: @[PermRow],
+    target: PermRow
+) -> bool {
+    let count: u64 = rows.length;
+    transition count == 0u64 {
+        true -> false,
+        false -> {
+            let first: PermRow = rows[0u64];
+            match perm_row_eq(first, target) {
+                true -> true,
+                false ->
+                    match perm_row_less(target, first) {
+                        true -> false,
+                        false -> {
+                            let last_idx: u64 = count - 1u64;
+                            transition last_idx == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let last: PermRow = rows[last_idx];
+                                    match perm_row_eq(last, target) {
+                                        true -> true,
+                                        false ->
+                                            match perm_row_less(last, target) {
+                                                true -> false,
+                                                false -> {
+                                                    transition last_idx > 1u64 {
+                                                        true -> perm_rows_bsearch(rows, target, 1u64, last_idx - 1u64),
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine count_unaccepted_components(
     accepted: @[PermRow],
     accepted_sorted: bool,
@@ -546,7 +588,7 @@ machine count_unaccepted_components(
             let next_acc: u64 = match row.is_component {
                 true -> {
                     let present: bool = match accepted_sorted {
-                        true -> perm_rows_bsearch(accepted, row, 0, accepted.length),
+                        true -> perm_rows_contains_sorted(accepted, row),
                         false -> perm_rows_contains_linear(accepted, row, 0)
                     };
                     match present {

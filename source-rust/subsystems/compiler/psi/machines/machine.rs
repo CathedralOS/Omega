@@ -149,11 +149,12 @@ impl TerminalMachine {
             if first.id == id {
                 return Some(first);
             }
-            let last = &ops[ops.len() - 1];
+            let last_index = ops.len() - 1;
+            let last = &ops[last_index];
             if last.id == id {
                 return Some(last);
             }
-            if id > first.id && id < last.id {
+            if last_index > 1 && id > first.id && id < last.id {
                 if let Some(offset) = id
                     .get()
                     .checked_sub(first.id.get())
@@ -163,7 +164,8 @@ impl TerminalMachine {
                 {
                     return Some(operation);
                 }
-                let operation_position = ops.partition_point(|operation| operation.id < id);
+                let operation_position =
+                    1 + ops[1..last_index].partition_point(|operation| operation.id < id);
                 if let Some(operation) = ops.get(operation_position)
                     && operation.id == id
                 {

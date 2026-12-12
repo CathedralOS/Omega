@@ -80,6 +80,8 @@ machine push_succs_dfs(
 ) -> u64
     requires succ_index <= succ_end
     requires succ_end <= succs.length
+    requires f_len <= frontier.length
+    ensures result >= f_len && result <= frontier.length
     terminates by succ_end - succ_index
 {
     transition succ_index >= succ_end {
@@ -106,12 +108,12 @@ machine equality_dfs_loop(
     visited: @mutable [bool],
     frontier: @mutable [u32],
     f_len: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> bool
-    requires f_len <= frontier.length
-    terminates by fuel
+    requires f_len <= frontier.length && frontier.length <= 1048576u64 && rem_unvisited <= 1048576u64
+    terminates by 2u64 * rem_unvisited + f_len
 {
-    transition f_len == 0u64 || fuel == 0u64 {
+    transition f_len == 0u64 {
         true -> true,
         _ -> {
             let next_len: u64 = f_len - 1u64;
@@ -132,12 +134,19 @@ machine equality_dfs_loop(
                                 true -> false,
                                 _ -> {
                                     transition res.killed {
-                                        true -> equality_dfs_loop(blocks, insts, succs, unit_mask, visited, frontier, next_len, fuel - 1u64),
+                                        true -> equality_dfs_loop(blocks, insts, succs, unit_mask, visited, frontier, next_len, rem_unvisited),
                                         _ -> {
                                             let pushed: u64 = push_succs_dfs(succs, s_start, s_end, visited, frontier, next_len);
-                                            transition pushed > frontier.length {
-                                                true -> false,
-                                                _ -> equality_dfs_loop(blocks, insts, succs, unit_mask, visited, frontier, pushed, fuel - 1u64)
+                                            let added: u64 = pushed - next_len;
+                                            transition added <= rem_unvisited {
+                                                false -> true,
+                                                true -> {
+                                                    let next_rem: u64 = rem_unvisited - added;
+                                                    transition 2u64 * next_rem + pushed < 2u64 * rem_unvisited + f_len {
+                                                        true -> equality_dfs_loop(blocks, insts, succs, unit_mask, visited, frontier, pushed, next_rem),
+                                                        false -> true
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -162,8 +171,8 @@ public machine swapped_unit_readers_equality_only(
     visited: @mutable [bool],
     frontier: @mutable [u32]
 ) -> bool {
-    let max_steps: u64 = visited.length;
-    transition block_index >= blocks.length {
+    let vis_cap: u64 = visited.length;
+    transition block_index >= blocks.length || vis_cap > 1048576u64 || frontier.length > 1048576u64 {
         true -> false,
         _ -> {
             let b: CfgBlock = blocks[block_index];
@@ -187,10 +196,11 @@ public machine swapped_unit_readers_equality_only(
                                         true -> true,
                                         _ -> {
                                             let pushed: u64 = push_succs_dfs(succs, s_start, s_end, visited, frontier, 0u64);
-                                            transition pushed > frontier.length {
-                                                true -> false,
-                                                _ -> equality_dfs_loop(blocks, insts, succs, unit_mask, visited, frontier, pushed, max_steps)
-                                            }
+                                            let rem: u64 = match pushed <= vis_cap {
+                                                true -> vis_cap - pushed,
+                                                false -> 0u64
+                                            };
+                                            equality_dfs_loop(blocks, insts, succs, unit_mask, visited, frontier, pushed, rem)
                                         }
                                     }
                                 }

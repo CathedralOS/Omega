@@ -18,14 +18,13 @@
     strength-reduction saturation (`rewrites.rs`), and compares single- and multi-root
     schedules using sharing-aware, register-pressure-aware extraction
     (`dp_extract.rs`).
-  - Re-emits a pure region only when the extracted plan strictly lowers summed
-    latency, instruction count, peak register pressure or a known encoding cost,
+  - Compares complete placements using target-encoded bytes, with summed
+    latency, instruction count and peak register pressure as tie breakers,
     preserving provenance and all `SelectedInstructionPlan` invariants.
 */
 
 #[cfg(feature = "dag-bytes")]
 mod byte_capture;
-#[cfg(feature = "dag-bytes")]
 mod byte_cost;
 #[cfg(all(test, feature = "dag-bytes"))]
 mod byte_matrix;
@@ -38,6 +37,10 @@ mod byte_replay;
 #[cfg(test)]
 mod byte_report;
 #[cfg(test)]
+mod byte_site_replay;
+#[cfg(feature = "dag-bytes")]
+pub(crate) mod byte_sites;
+#[cfg(test)]
 pub(crate) mod cost_calibrator;
 #[cfg(any(test, feature = "dag-profile"))]
 mod dag_oracle;
@@ -47,6 +50,8 @@ mod dag_profile;
 mod dag_tests;
 pub(crate) mod dp_extract;
 pub(crate) mod egraph;
+#[cfg(test)]
+mod encoded_cost_tests;
 mod known_bits;
 mod placement;
 #[cfg(test)]
@@ -116,6 +121,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
         return false;
     }
     let Some(emit_rows) = EmitRows::resolve(environment, keys, arch) else {
+        #[cfg(feature = "dag-bytes")]
+        byte_sites::bypass(arch, function, 'u');
         return false;
     };
 
@@ -126,6 +133,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
         .max()
         .unwrap_or(0);
     if vreg_cap == 0 {
+        #[cfg(feature = "dag-bytes")]
+        byte_sites::bypass(arch, function, 'n');
         return false;
     }
 
@@ -274,6 +283,20 @@ pub(crate) fn optimize_function_aegraph_with_model(
     mem_inst_ids.dedup();
 
     let has_settlements = !function.boundary_settlements.is_empty();
+
+    #[cfg(feature = "dag-bytes")]
+    let visit = byte_sites::inventory(arch, function, |instruction| {
+        is_pure_aegraph_inst(
+            instruction,
+            &def_count,
+            &is_gpr64,
+            &is_vec128,
+            &is_edge_transfer_arg,
+            &mem_inst_ids,
+            &protected_foreign_ops,
+            &emit_rows,
+        )
+    });
 
     let mut next_vreg_id = vreg_cap as u32;
     let mut new_scratch_vregs: Vec<VirtualRegister> = Vec::new();
@@ -531,6 +554,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
             #[cfg(feature = "dag-bytes")]
             capture.finish(
                 model.arch,
+                visit.map(|serial| (serial, block_idx, start)),
                 region_slice,
                 selected.as_ref().map(|(rows, _)| rows.as_slice()),
             );
@@ -1210,9 +1234,28 @@ fn is_pure_aegraph_inst(
         SelectedInstructionKind::BitwiseAndI64Mask { width } => {
             n_ops == 2 && (1..=63).contains(&width)
         }
-        SelectedInstructionKind::WrappingAddI64Immediate { .. } => n_ops == 2,
-        SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } => {
-            n_ops == 2 && integer_value_to_u64(immediate).is_some_and(|v| v <= 4095)
+        SelectedInstructionKind::WrappingAddI64Immediate { offset } => {
+            n_ops == 2
+                && emit_rows.add_imm_key.is_some()
+                && register_environment::admits_scalar_add_offset(emit_rows.arch, offset)
+        }
+        SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
+        | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
+        | SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } => {
+            let row = if matches!(
+                inst.kind,
+                SelectedInstructionKind::ExactAddI64Immediate { .. }
+            ) {
+                emit_rows.add_imm_key
+            } else {
+                emit_rows.sub_imm_key
+            };
+            n_ops == 2
+                && row.is_some()
+                && matches!(immediate, IntegerValue::Unsigned(_))
+                && integer_value_to_u64(immediate).is_some_and(|value| {
+                    register_environment::admits_scalar_unsigned_immediate(emit_rows.arch, value)
+                })
         }
         SelectedInstructionKind::WrappingAddI64
         | SelectedInstructionKind::ExactAddI64 { .. }
@@ -1390,6 +1433,7 @@ fn optimize_pure_region(
     // Baseline cost of the unoptimized region (sum of latencies of instructions
     // currently in the region).
     let mut baseline_cycles: u32 = 0;
+    let mut checked_arithmetic = Vec::new();
 
     for inst in region {
         let dst = inst.operands[inst.operands.len() - 1].virtual_register;
@@ -1407,41 +1451,93 @@ fn optimize_pure_region(
                 get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register)
             }
             SelectedInstructionKind::WrappingAddI64
-            | SelectedInstructionKind::ExactAddI64 { .. } => {
-                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
-                let n = ENode::Add(a, b);
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                eg.add(n)
-            }
-            SelectedInstructionKind::WrappingSubtractI64
-            | SelectedInstructionKind::ExactSubtractI64 { .. } => {
-                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
-                let n = ENode::Sub(a, b);
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                eg.add(n)
-            }
-            SelectedInstructionKind::WrappingMultiplyI64
+            | SelectedInstructionKind::ExactAddI64 { .. }
+            | SelectedInstructionKind::WrappingSubtractI64
+            | SelectedInstructionKind::ExactSubtractI64 { .. }
+            | SelectedInstructionKind::WrappingMultiplyI64
             | SelectedInstructionKind::ExactMultiplyI64 { .. } => {
-                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
-                let n = ENode::Mul(a, b);
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                eg.add(n)
+                use SelectedInstructionKind as Kind;
+                let left =
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let right =
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
+                let node = match inst.kind {
+                    Kind::WrappingAddI64 | Kind::ExactAddI64 { .. } => ENode::Add(left, right),
+                    Kind::WrappingSubtractI64 | Kind::ExactSubtractI64 { .. } => {
+                        ENode::Sub(left, right)
+                    }
+                    Kind::WrappingMultiplyI64 | Kind::ExactMultiplyI64 { .. } => {
+                        ENode::Mul(left, right)
+                    }
+                    _ => return None,
+                };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(node));
+                let result = eg.add(node);
+                if let Kind::ExactAddI64 {
+                    obligation,
+                    accepted_fact,
+                }
+                | Kind::ExactSubtractI64 {
+                    obligation,
+                    accepted_fact,
+                }
+                | Kind::ExactMultiplyI64 {
+                    obligation,
+                    accepted_fact,
+                } = inst.kind
+                {
+                    checked_arithmetic.push((result, node, obligation, accepted_fact));
+                }
+                result
             }
-            SelectedInstructionKind::WrappingAddI64Immediate { offset } => {
-                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
-                let n = ENode::AddImm(a, offset);
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                eg.add(n)
-            }
-            SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } => {
-                let imm = integer_value_to_u64(immediate)? as u16;
-                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
-                let n = ENode::SubImm(a, imm);
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                eg.add(n)
+            SelectedInstructionKind::WrappingAddI64Immediate { .. }
+            | SelectedInstructionKind::ExactAddI64Immediate { .. }
+            | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
+            | SelectedInstructionKind::ExactSubtractI64Immediate { .. } => {
+                let source =
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let (node, register_form) = match inst.kind {
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset } => {
+                        let literal = eg.add(ENode::Const(offset as i64 as u64));
+                        (ENode::AddImm(source, offset), ENode::Add(source, literal))
+                    }
+                    SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
+                        let value = integer_value_to_u64(immediate)?;
+                        let literal = eg.add(ENode::Const(value));
+                        (
+                            ENode::AddImm(source, i32::try_from(value).ok()?),
+                            ENode::Add(source, literal),
+                        )
+                    }
+                    SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
+                    | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
+                        let value = integer_value_to_u64(immediate)?;
+                        let literal = eg.add(ENode::Const(value));
+                        (
+                            ENode::SubImm(source, u32::try_from(value).ok()?),
+                            ENode::Sub(source, literal),
+                        )
+                    }
+                    _ => return None,
+                };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(node));
+                // An earlier scalar fold must not hide the register alternative.
+                let class = eg.add(node);
+                eg.add_equivalent(class, register_form);
+                if let SelectedInstructionKind::ExactAddI64Immediate {
+                    obligation,
+                    accepted_fact,
+                    ..
+                }
+                | SelectedInstructionKind::ExactSubtractI64Immediate {
+                    obligation,
+                    accepted_fact,
+                    ..
+                } = inst.kind
+                {
+                    checked_arithmetic.push((class, register_form, obligation, accepted_fact));
+                }
+                eg.find(class)
             }
             SelectedInstructionKind::AddShiftedLeftI64 { shift } => {
                 let base =
@@ -1836,35 +1932,29 @@ fn optimize_pure_region(
 
     let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
     rewrites::saturate(&mut eg, caps, MAX_SATURATION_ITERS);
+    for (result, ..) in &mut checked_arithmetic {
+        *result = eg.find_const(*result);
+    }
+    checked_arithmetic.sort_unstable_by_key(|(result, ..)| result.0);
 
     scratch.root_classes.extend(
         scratch.live_out_vregs.iter().map(|&(v, _)| {
             eg.find_const(scratch.vreg_to_class[v.0 as usize].expect("root defined"))
         }),
     );
-    let dp = DpExtraction::solve_legal_roots(&eg, model, &scratch.root_classes, |node| {
-        emit_rows.can_emit_node(node, &scratch.region_live_units)
-    })?;
+    let dp = DpExtraction::solve_legal_roots(
+        &eg,
+        model,
+        &scratch.root_classes,
+        |node| emit_rows.can_emit_node(node, &scratch.region_live_units),
+        |node| byte_cost::node_bytes(&eg, emit_rows, node),
+    )?;
     let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
     #[cfg(feature = "dag-profile")]
     if let Some(profile) = profile
         && profile.record(&eg, model, &scratch.root_classes, &dp, &schedule)
     {
         return None;
-    }
-
-    // Check whether the extracted schedule is strictly better than the original
-    // region (fewer cycles, fewer instructions, or lower peak live pressure).
-    let mut new_cycles: u32 = 0;
-    let mut new_inst_count: usize = 0;
-    for &c in &schedule {
-        let cost = dp.class_cost(&eg, c)?;
-        let node = eg.node(cost.best_node);
-        if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
-            continue;
-        }
-        new_cycles = new_cycles.saturating_add(model.node_latency(node));
-        new_inst_count += 1;
     }
 
     // Track original last use of external virtual registers so we never define a
@@ -1980,7 +2070,7 @@ fn optimize_pure_region(
     // Only search for a new order if the current one needs a temporary.
     // Materialize each class in its first output and fan out from there.
     // Defer cyclic writes. Oversized regions keep the plan above.
-    let direct = if !preserved.is_empty()
+    let mut direct = if !preserved.is_empty()
         || internal_outputs
             .iter()
             .any(|&(class, _, _)| primary_root_for_class[class.0 as usize].is_none())
@@ -1991,39 +2081,77 @@ fn optimize_pure_region(
             &schedule,
             &scratch.live_out_vregs,
             &scratch.root_classes,
-            &scratch.orig_last_ext_use,
-            |source| {
-                let value = (*known_consts.get(source.0 as usize)?)?;
-                let node = ENode::Const(value);
-                (u16::try_from(value).is_ok()
-                    && model.node_latency(node) == 1
-                    && emit_rows.can_emit_node(node, &scratch.region_live_units))
-                .then_some(value)
+            model.arch,
+            |node| {
+                if !emit_rows.can_emit_node(node, &scratch.region_live_units) {
+                    return None;
+                }
+                byte_cost::node_bytes(&eg, emit_rows, node)
+            },
+            |class, source| {
+                let index = source.0 as usize;
+                let last_use = (*scratch.orig_last_ext_use.get(index)?)?;
+                // The class also carries singleton ranges and folded facts
+                // proved during saturation, beyond literal producers.
+                let literal = eg.const_val(class).filter(|&value| {
+                    let node = ENode::Const(value);
+                    // A larger encoding costs at least as much as saving
+                    // the input. Use the encoder for shifted and inverted
+                    // immediates too, independent of the source width.
+                    let bytes = match model.arch {
+                        Architecture::X86_64 => 5,
+                        Architecture::Aarch64 => 4,
+                        Architecture::Wasm32 | Architecture::Wasm64 => return false,
+                    };
+                    model.node_latency(node) == 1
+                        && emit_rows.can_emit_node(node, &scratch.region_live_units)
+                        && byte_cost::node_bytes(&eg, emit_rows, node) == Some(bytes)
+                });
+                Some((last_use, literal))
             },
         )
     } else {
         None
     };
+    // Placement can replace a computation and discard its private
+    // producers. Charge just the surviving work.
+    let mut new_cycles: u32 = 0;
+    let mut new_inst_count: usize = 0;
+    for &class in direct.as_ref().map_or(&schedule, |plan| &plan.order) {
+        let node = eg.node(dp.class_cost(&eg, class)?.best_node);
+        if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
+            continue;
+        }
+        let emitted = direct
+            .as_ref()
+            .and_then(|plan| plan.replacement(&eg, class))
+            .unwrap_or(node);
+        new_cycles = new_cycles.saturating_add(model.node_latency(emitted));
+        new_inst_count += 1;
+    }
     let mut direct_copies = 0;
     if let Some(placement) = &direct {
         external_copies.clear();
         internal_outputs.clear();
         preserved.clear();
         primary_root_for_class.fill(None);
+        // Each saved external, including one shared by internal users
+        // alone, emits one copy before the writes that could clobber it.
+        for &class in &placement.order {
+            if placement.deferred[eg.find_const(class).0 as usize]
+                && matches!(
+                    eg.node(dp.class_cost(&eg, class)?.best_node),
+                    ENode::External(_) | ENode::ExternalVec(_)
+                )
+            {
+                direct_copies += 1;
+            }
+        }
         for (&class, &(destination, position)) in
             scratch.root_classes.iter().zip(&scratch.live_out_vregs)
         {
             let primary = &mut primary_root_for_class[class.0 as usize];
-            if placement.deferred[class.0 as usize] {
-                if matches!(
-                    eg.node(dp.class_cost(&eg, class)?.best_node),
-                    ENode::External(_) | ENode::ExternalVec(_)
-                ) && !internal_outputs.iter().any(|&(prior, _, _)| prior == class)
-                {
-                    direct_copies += 1;
-                }
-                internal_outputs.push((class, destination, position));
-            } else if primary.is_some() {
+            if placement.deferred[class.0 as usize] || primary.is_some() {
                 internal_outputs.push((class, destination, position));
             } else {
                 *primary = Some((destination, position));
@@ -2041,127 +2169,11 @@ fn optimize_pure_region(
     let total_new_insts = new_inst_count + extra_copies;
     let new_cycles = new_cycles.saturating_add(extra_copies as u32);
 
-    // Forward repeated literals and subtraction identities as copies.
-    // With all results live and no temporaries, output pressure cannot
-    // increase. Under distinct low-register bindings the original x86
-    // immediates and subtractions cost at least five bytes. Only small
-    // five-byte literals and three-byte copies are allowed in the tie.
-    let shorter_output_moves = || {
-        if model.arch != Architecture::X86_64
-            || !preserved.is_empty()
-            || direct.as_ref().is_some_and(|plan| {
-                plan.deferred.contains(&true) || plan.literals.iter().any(Option::is_some)
-            })
-            || scratch.live_out_vregs.len() != region.len()
-        {
-            return false;
-        }
-        let mut original_non_copies = 0;
-        for row in region {
-            if matches!(
-                row.kind,
-                SelectedInstructionKind::MaterializeI64 { .. }
-                    | SelectedInstructionKind::WrappingSubtractI64
-                    | SelectedInstructionKind::ExactSubtractI64 { .. }
-            ) {
-                original_non_copies += 1;
-            } else if !matches!(row.kind, SelectedInstructionKind::CopyI64) {
-                return false;
-            }
-        }
-        original_non_copies > new_inst_count
-            && schedule.iter().all(|&class| {
-                dp.class_cost(&eg, class).is_some_and(|cost| {
-                    let node = eg.node(cost.best_node);
-                    matches!(node, ENode::External(_))
-                        || matches!(node, ENode::Const(value) if primary_root_for_class[class.0 as usize].is_some() && u16::try_from(value).is_ok())
-                })
-            })
-    };
-
-    // Lazily evaluate peak live registers only when cycles and instruction count tie.
-    let strictly_better = if new_cycles < baseline_cycles
-        || (new_cycles == baseline_cycles
-            && (total_new_insts < region.len()
-                || (total_new_insts == region.len() && shorter_output_moves())))
-    {
-        true
-    } else if new_cycles == baseline_cycles
-        && total_new_insts == region.len()
-        && preserved.is_empty()
-        && direct.is_none()
-    {
-        // The graph peak does not account for scratch lifetimes.
-        let old_peak = region_peak_live_regs(
-            region,
-            vreg_cap,
-            &scratch.defined_in_region,
-            &scratch.live_out_vregs,
-            &mut scratch.peak_rem_uses,
-            &mut scratch.peak_live,
-        );
-        let new_peak = schedule_peak_live_regs(&eg, &dp, &schedule, &scratch.root_classes);
-        // With a distinct result, a small x86 displacement uses one LEA
-        // instead of copying the input before SUB. Accept the tie only
-        // when every other result keeps its original instruction kind.
-        let shorter = || {
-            let mut changed = false;
-            // Match the original producers, including internal values
-            // that have no live-out destination. Each scheduled producer
-            // must match once, and no producer may disappear in this tie.
-            let mut matched = vec![false; eg.class_count()];
-            for original in region {
-                let destination = original.operands.last()?.virtual_register;
-                let class = eg.find_const(scratch.vreg_to_class[destination.0 as usize]?);
-                let index = class.0 as usize;
-                if class_sched_pos[index].is_none() || std::mem::replace(&mut matched[index], true)
-                {
-                    return None;
-                }
-                let node = eg.node(dp.class_cost(&eg, class)?.best_node);
-                if let (SelectedInstructionKind::MaterializeI64 { value }, ENode::Const(constant)) =
-                    (&original.kind, node)
-                    && integer_value_to_u64(*value) == Some(constant)
-                {
-                    continue;
-                }
-                if matches!(
-                    original.kind,
-                    SelectedInstructionKind::WrappingSubtractI64
-                        | SelectedInstructionKind::ExactSubtractI64 { .. }
-                ) && matches!(
-                    node,
-                    ENode::SubImm(_, 1..=128) | ENode::AddImm(_, -128..=127)
-                ) {
-                    changed = true;
-                } else if emit_rows
-                    .build_instruction(
-                        node,
-                        destination,
-                        original.id,
-                        SelectedInstructionProvenance::default(),
-                        |child| Some(VirtualRegisterId(child.0)),
-                    )?
-                    .kind
-                    != original.kind
-                {
-                    return None;
-                }
-            }
-            Some(changed)
-        };
-        new_peak < old_peak
-            || (new_peak == old_peak
-                && model.arch == Architecture::X86_64
-                && extra_copies == 0
-                && shorter() == Some(true))
-    } else {
-        false
-    };
-
-    if !strictly_better {
-        return None;
-    }
+    // Pricing the emitted rows includes deferred copies, rematerialized
+    // literals and temporary saves. Keep the proposal private until it wins.
+    let mut proposed_instruction = *next_inst_id;
+    let mut proposed_register = *next_vreg_id;
+    let mut proposed_registers = Vec::new();
 
     // Merge provenance from the region's original instructions onto the first
     // emitted instruction for each live-out root so work/obligation provenance
@@ -2172,46 +2184,48 @@ fn optimize_pure_region(
     }
 
     // Emit instructions in Sethi-Ullman schedule order!
-    let mut class_vreg: Vec<Option<VirtualRegisterId>> = vec![None; eg.class_count()];
+    // The same selected home serves early users and the first output
+    // copy. Once materialized, later users read that destination.
+    let mut class_vreg = direct.as_mut().map_or_else(
+        || vec![None; eg.class_count()],
+        |placement| std::mem::take(&mut placement.inputs),
+    );
     let mut emitted: Vec<SelectedInstruction> = Vec::with_capacity(total_new_insts);
     let mut attached_merged_prov = false;
 
-    if direct.is_some() {
-        for &class in &schedule {
-            if let ENode::External(source) | ENode::ExternalVec(source) =
-                eg.node(dp.class_cost(&eg, class)?.best_node)
-            {
-                class_vreg[class.0 as usize] = Some(source);
-            }
-        }
-    }
     for &c in direct
         .as_ref()
         .map_or(&schedule, |placement| &placement.order)
     {
         let root = eg.find_const(c);
         let cost = dp.class_cost(&eg, root)?;
-        // A one-instruction literal replaces the already charged output
-        // copy. Its destination still obeys the original write hazards.
+        // Emit the same alternatives whose dependencies and write
+        // hazards determined the order.
         let node = direct
             .as_ref()
-            .and_then(|placement| placement.literals[root.0 as usize])
-            .map_or_else(|| eg.node(cost.best_node), ENode::Const);
-        if let ENode::External(v) | ENode::ExternalVec(v) = node {
+            .and_then(|placement| placement.replacement(&eg, root))
+            .unwrap_or_else(|| eg.node(cost.best_node));
+        if let ENode::External(source) | ENode::ExternalVec(source) = node {
+            let v = class_vreg[root.0 as usize].unwrap_or(source);
             class_vreg[root.0 as usize] = Some(v);
             if direct
                 .as_ref()
                 .is_some_and(|placement| placement.deferred[root.0 as usize])
             {
-                let id = alloc_inst_id(next_inst_id);
+                let id = alloc_inst_id(&mut proposed_instruction);
                 let vector = is_vec128[v.0 as usize];
                 let register_class = if vector {
                     emit_rows.vec128_class?
                 } else {
                     gpr64_class
                 };
-                let temporary =
-                    alloc_scratch_vreg(next_vreg_id, register_class, vector, id, new_scratch_vregs);
+                let temporary = alloc_scratch_vreg(
+                    &mut proposed_register,
+                    register_class,
+                    vector,
+                    id,
+                    &mut proposed_registers,
+                );
                 let provenance = SelectedInstructionProvenance::default();
                 emitted.push(if vector {
                     emit_rows.build_vec_copy(v, temporary, id, provenance)?
@@ -2241,17 +2255,21 @@ fn optimize_pure_region(
                 let orig = &region[orig_pos];
                 (root_vreg, orig.id, orig.provenance.clone())
             } else {
-                let id = alloc_inst_id(next_inst_id);
+                let id = alloc_inst_id(&mut proposed_instruction);
                 let v = match node.reg_class() {
-                    RegFileClass::Gpr => {
-                        alloc_scratch_vreg(next_vreg_id, gpr64_class, false, id, new_scratch_vregs)
-                    }
+                    RegFileClass::Gpr => alloc_scratch_vreg(
+                        &mut proposed_register,
+                        gpr64_class,
+                        false,
+                        id,
+                        &mut proposed_registers,
+                    ),
                     RegFileClass::Vec128 => alloc_scratch_vreg(
-                        next_vreg_id,
+                        &mut proposed_register,
                         emit_rows.vec128_class?,
                         true,
                         id,
-                        new_scratch_vregs,
+                        &mut proposed_registers,
                     ),
                 };
                 (v, id, SelectedInstructionProvenance::default())
@@ -2262,9 +2280,23 @@ fn optimize_pure_region(
             attached_merged_prov = true;
         }
 
-        let inst = emit_rows.build_instruction(node, dst_vreg, inst_id, prov, |child| {
+        let mut inst = emit_rows.build_instruction(node, dst_vreg, inst_id, prov, |child| {
             class_vreg[eg.find_const(child).0 as usize]
         })?;
+        if !checked_arithmetic.is_empty() {
+            let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < root.0);
+            for &(result, checked, obligation, accepted_fact) in &checked_arithmetic[start..] {
+                if result != root {
+                    break;
+                }
+                if let Some(kind) =
+                    checked_arithmetic_kind(&eg, checked, node, obligation, accepted_fact)
+                {
+                    inst.kind = kind;
+                    break;
+                }
+            }
+        }
         class_vreg[root.0 as usize] = Some(dst_vreg);
         emitted.push(inst);
     }
@@ -2282,17 +2314,23 @@ fn optimize_pure_region(
         if let Some((_, register)) = slot
             && actual_src.is_none()
         {
-            let id = alloc_inst_id(next_inst_id);
+            let id = alloc_inst_id(&mut proposed_instruction);
             let scratch = if is_vec128[dst_vreg.0 as usize] {
                 alloc_scratch_vreg(
-                    next_vreg_id,
+                    &mut proposed_register,
                     emit_rows.vec128_class?,
                     true,
                     id,
-                    new_scratch_vregs,
+                    &mut proposed_registers,
                 )
             } else {
-                alloc_scratch_vreg(next_vreg_id, gpr64_class, false, id, new_scratch_vregs)
+                alloc_scratch_vreg(
+                    &mut proposed_register,
+                    gpr64_class,
+                    false,
+                    id,
+                    &mut proposed_registers,
+                )
             };
             let scratch_copy = if is_vec128[dst_vreg.0 as usize] {
                 emit_rows.build_vec_copy(
@@ -2352,6 +2390,42 @@ fn optimize_pure_region(
     }
 
     debug_assert_eq!(emitted.len(), total_new_insts);
+    // Production compares complete sequences, independently of which
+    // alternatives the offline verifier may later discover. A missing price
+    // leaves the original cycle, count and register-pressure policy in force.
+    let mut wins_tie = || {
+        if new_cycles != baseline_cycles {
+            return new_cycles < baseline_cycles;
+        }
+        if total_new_insts != region.len() {
+            return total_new_insts < region.len();
+        }
+        if !preserved.is_empty() || direct.is_some() {
+            return false;
+        }
+        // The graph peak does not account for scratch lifetimes.
+        let old_peak = region_peak_live_regs(
+            region,
+            vreg_cap,
+            &scratch.defined_in_region,
+            &scratch.live_out_vregs,
+            &mut scratch.peak_rem_uses,
+            &mut scratch.peak_live,
+        );
+        schedule_peak_live_regs(&eg, &dp, &schedule, &scratch.root_classes) < old_peak
+    };
+    let improved = match byte_cost::sequence_bytes(model.arch, region)
+        .zip(byte_cost::sequence_bytes(model.arch, &emitted))
+    {
+        Some((before, after)) if before != after => after < before,
+        _ => wins_tie(),
+    };
+    if !improved {
+        return None;
+    }
+    *next_inst_id = proposed_instruction;
+    *next_vreg_id = proposed_register;
+    new_scratch_vregs.extend(proposed_registers);
     Some((emitted, i64::from(baseline_cycles) - i64::from(new_cycles)))
 }
 
@@ -2528,6 +2602,7 @@ struct EmitRows<'env> {
     mul_row: &'env RegisterInstructionConstraint,
     ext_key: RegisterConstraintKey,
     ext_row: &'env RegisterInstructionConstraint,
+    mul_imm_key: Option<KeyRow<'env>>,
     add_imm_key: Option<KeyRow<'env>>,
     sub_imm_key: Option<KeyRow<'env>>,
     madd_key: Option<KeyRow<'env>>,
@@ -2564,13 +2639,15 @@ impl<'env> EmitRows<'env> {
         {
             return None;
         }
-        let add_imm_key = (arch == Architecture::X86_64)
-            .then(|| {
-                env.constraint(keys.add_i64_immediate)
-                    .filter(|r| is_untied(r, 2))
-                    .map(|r| (keys.add_i64_immediate, r))
-            })
-            .flatten();
+        let mul_imm_key = keys.multiply_i64_immediate.and_then(|key| {
+            env.constraint(key)
+                .filter(|row| is_untied(row, 2))
+                .map(|row| (key, row))
+        });
+        let add_imm_key = env
+            .constraint(keys.add_i64_immediate)
+            .filter(|r| is_untied(r, 2))
+            .map(|r| (keys.add_i64_immediate, r));
         let sub_imm_key = env
             .constraint(keys.subtract_i64_immediate)
             .filter(|r| is_untied(r, 2))
@@ -2634,6 +2711,7 @@ impl<'env> EmitRows<'env> {
             mul_row,
             ext_key: keys.extend_integer_word,
             ext_row,
+            mul_imm_key,
             add_imm_key,
             sub_imm_key,
             madd_key,
@@ -2665,10 +2743,14 @@ impl<'env> EmitRows<'env> {
                 .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
             has_select_transform: self.arch == Architecture::Aarch64 && self.select_key.is_some(),
             has_shifted_alu: self.arch == Architecture::Aarch64 && add_safe,
+            has_mul_imm: self
+                .mul_imm_key
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_add_imm: self
                 .add_imm_key
                 .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
-            has_sub_imm_u12: self
+            architecture: self.arch,
+            has_sub_imm: self
                 .sub_imm_key
                 .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
             can_introduce_shift_or_mask: ext_safe,
@@ -2724,13 +2806,28 @@ impl<'env> EmitRows<'env> {
                 self.sub_row
             }
             ENode::Mul(_, _) => self.mul_row,
-            ENode::AddImm(_, _) => match self.add_imm_key {
-                Some((_, r)) => r,
+            ENode::MulImm(..) => match self.mul_imm_key {
+                Some((_, row)) => row,
                 None => return false,
             },
-            ENode::SubImm(_, _) => match self.sub_imm_key {
-                Some((_, r)) => r,
-                None => return false,
+            ENode::AddImm(_, offset) => match self.add_imm_key {
+                Some((_, row))
+                    if register_environment::admits_scalar_add_offset(self.arch, offset) =>
+                {
+                    row
+                }
+                _ => return false,
+            },
+            ENode::SubImm(_, value) => match self.sub_imm_key {
+                Some((_, row))
+                    if register_environment::admits_scalar_unsigned_immediate(
+                        self.arch,
+                        u64::from(value),
+                    ) =>
+                {
+                    row
+                }
+                _ => return false,
             },
             ENode::AddShiftedLeft { shift, .. } => {
                 let max_s = match self.arch {
@@ -3020,6 +3117,15 @@ impl<'env> EmitRows<'env> {
                 self.mul_row,
                 &[resolve(a)?, resolve(b)?, dst],
             ),
+            ENode::MulImm(source, immediate) => {
+                let (key, row) = self.mul_imm_key?;
+                make(
+                    SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate },
+                    key,
+                    row,
+                    &[resolve(source)?, dst],
+                )
+            }
             ENode::AddImm(a, offset) => {
                 let (key, row) = self.add_imm_key?;
                 make(
@@ -3488,6 +3594,67 @@ fn make_operands(
         .collect()
 }
 
+/// A proof belongs to a particular operation and operands. Equality of the
+/// result class alone cannot authorize a reassociated expression.
+fn checked_arithmetic_kind(
+    graph: &AeGraph,
+    checked: ENode,
+    emitted: ENode,
+    obligation: semantic_vocabulary::ObligationId,
+    accepted_fact: optimization_core::AcceptedObligationFactIdentity,
+) -> Option<SelectedInstructionKind> {
+    use SelectedInstructionKind as Kind;
+    let checked = checked.canonicalize(|class| graph.find_const(class));
+    let emitted = emitted.canonicalize(|class| graph.find_const(class));
+    let matches =
+        |left, right, source, literal| left == source && graph.const_val(right) == Some(literal);
+    let commuted = |left, right, source, literal| {
+        matches(left, right, source, literal) || matches(right, left, source, literal)
+    };
+    Some(match (checked, emitted) {
+        (ENode::Add(..), _) if checked == emitted => Kind::ExactAddI64 {
+            obligation,
+            accepted_fact,
+        },
+        (ENode::Sub(..), _) if checked == emitted => Kind::ExactSubtractI64 {
+            obligation,
+            accepted_fact,
+        },
+        (ENode::Mul(..), _) if checked == emitted => Kind::ExactMultiplyI64 {
+            obligation,
+            accepted_fact,
+        },
+        (ENode::Add(left, right), ENode::AddImm(source, offset))
+            if offset >= 0 && commuted(left, right, source, offset as u64) =>
+        {
+            Kind::ExactAddI64Immediate {
+                immediate: IntegerValue::Unsigned(offset as u128),
+                obligation,
+                accepted_fact,
+            }
+        }
+        (ENode::Sub(left, right), ENode::SubImm(source, immediate))
+            if matches(left, right, source, u64::from(immediate)) =>
+        {
+            Kind::ExactSubtractI64Immediate {
+                immediate: IntegerValue::Unsigned(u128::from(immediate)),
+                obligation,
+                accepted_fact,
+            }
+        }
+        (ENode::Mul(left, right), ENode::MulImm(source, immediate))
+            if commuted(left, right, source, i64::from(immediate) as u64) =>
+        {
+            Kind::ExactMultiplyI64Immediate {
+                immediate,
+                obligation,
+                accepted_fact,
+            }
+        }
+        _ => return None,
+    })
+}
+
 const fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
     match value {
         IntegerValue::Unsigned(v) => {
@@ -3693,6 +3860,90 @@ mod tests {
             contracts: Arc::new(contracts),
         };
         (func, env, keys, gpr64_class)
+    }
+
+    #[test]
+    fn immediate_products_preserve_the_original_checked_operands() {
+        use SelectedInstructionKind as Kind;
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+        let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([39; 32]);
+        for factor in [
+            i64::from(i32::MIN) - 1,
+            i64::from(i32::MIN),
+            -129,
+            -128,
+            17,
+            48,
+            127,
+            129,
+            i64::from(i32::MAX),
+            i64::from(i32::MAX) + 2,
+            i64::from(u32::MAX),
+        ] {
+            for (left, right) in [(0, 1), (1, 0)] {
+                for checked in [false, true] {
+                    let build = |node, destination| {
+                        rows.build_instruction(
+                            node,
+                            VirtualRegisterId(destination),
+                            SelectedInstructionId(destination - 1),
+                            SelectedInstructionProvenance::default(),
+                            |child| Some(VirtualRegisterId(child.0)),
+                        )
+                        .unwrap()
+                    };
+                    let literal = build(ENode::Const(factor as u64), 1);
+                    let mut product = build(ENode::Mul(EClassId(left), EClassId(right)), 2);
+                    if checked {
+                        product.kind = Kind::ExactMultiplyI64 {
+                            obligation,
+                            accepted_fact,
+                        };
+                    }
+                    let (mut function, env, keys, class) = build_single_block_fn(
+                        target,
+                        1,
+                        2,
+                        vec![literal, product],
+                        VirtualRegisterId(2),
+                    );
+                    optimize_function_aegraph(&mut function, &env, &keys, class, None);
+                    selected_instructions::verify_selected_function_invariants(&function).unwrap();
+                    let selected = &function.blocks[0].instructions;
+                    let Ok(immediate) = i32::try_from(factor) else {
+                        assert!(!selected.iter().any(|row| matches!(
+                            row.kind,
+                            Kind::ExactMultiplyI64Immediate { .. }
+                                | Kind::WrappingMultiplyI64Immediate { .. }
+                        )));
+                        continue;
+                    };
+                    let expected = if checked {
+                        Kind::ExactMultiplyI64Immediate {
+                            immediate,
+                            obligation,
+                            accepted_fact,
+                        }
+                    } else {
+                        Kind::WrappingMultiplyI64Immediate { immediate }
+                    };
+                    assert_eq!(selected.len(), 1, "factor {factor} {selected:?}");
+                    assert_eq!(selected[0].kind, expected, "factor {factor}");
+                    assert_eq!(
+                        selected[0].operands[0].virtual_register,
+                        VirtualRegisterId(0)
+                    );
+                    assert_eq!(
+                        selected[0].operands[1].virtual_register,
+                        VirtualRegisterId(2)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

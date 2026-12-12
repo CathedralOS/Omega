@@ -52,9 +52,9 @@ pub(super) fn layout_schema(
             }
             DataMember::Variant(variant) => {
                 let key = next_key()?;
-                let mut fields = Vec::new();
-                for (position, field) in typed
-                    .data_payload_fields(variant)
+                let payload_fields = typed.data_payload_fields(variant);
+                let mut fields = Vec::with_capacity(payload_fields.len());
+                for (position, field) in payload_fields
                     .iter()
                     .enumerate()
                     .filter(|(_, f)| !f.relevance.is_erased())

@@ -108,13 +108,46 @@ public machine collect_evidence_requirements(
     work_stack: @mutable [u32],
     ordered_out: @mutable [EvidenceRequirementRow]
 ) -> u32 {
-    clear_bitmap(visited_traits, 0u64);
-    transition work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
+    let root_slot: u64 = root_trait_index as u64;
+    transition root_trait_index == EVIDENCE_ABSENT || root_slot >= traits.length {
         true -> 0u32,
         false -> {
-            work_stack[0u64] = root_trait_index;
-            let count: u64 = depth_first_collect(traits, requirements, parent_trait_indices, visited_traits, work_stack, 1u64, traits.length, ordered_out, 0u64);
-            clamp_u64_to_u32(count)
+            let root_node: EvidenceTraitNode = traits[root_slot];
+            // Leaf trait has no parents; copy its own requirements directly
+            // without clearing the visited bitmap or touching the work stack.
+            transition root_node.refines_trait_index == EVIDENCE_ABSENT && root_node.parent_edge_count == 0u32 {
+                true -> {
+                    let count: u64 = append_requirements(
+                        requirements,
+                        root_node.requirement_start as u64,
+                        root_node.requirement_count as u64,
+                        ordered_out,
+                        0u64
+                    );
+                    clamp_u64_to_u32(count)
+                },
+                false -> {
+                    clear_bitmap(visited_traits, 0u64);
+                    transition work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
+                        true -> 0u32,
+                        false -> {
+                            work_stack[0u64] = root_trait_index;
+                            let count: u64 = depth_first_collect(
+                                traits,
+                                requirements,
+                                parent_trait_indices,
+                                visited_traits,
+                                work_stack,
+                                1u64,
+                                traits.length,
+                                ordered_out,
+                                0u64
+                            );
+                            clamp_u64_to_u32(count)
+                        }
+                    }
+                }
+            }
         }
     }
 

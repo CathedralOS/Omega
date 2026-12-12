@@ -44,11 +44,69 @@ impl<Observation> IntegerBoundStep<Observation> {
     }
 }
 
+const INLINE_BOUND_STACK: usize = 8;
+
+struct InlineBoundStack {
+    inline: [Option<(BigInt, BigInt)>; INLINE_BOUND_STACK],
+    inline_len: usize,
+    overflow: Vec<(BigInt, BigInt)>,
+}
+
+impl InlineBoundStack {
+    fn new() -> Self {
+        Self {
+            inline: [const { None }; INLINE_BOUND_STACK],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.inline_len + self.overflow.len()
+    }
+
+    fn push(&mut self, value: (BigInt, BigInt)) {
+        if self.inline_len < INLINE_BOUND_STACK && self.overflow.is_empty() {
+            self.inline[self.inline_len] = Some(value);
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(value);
+        }
+    }
+
+    fn pop(&mut self) -> Option<(BigInt, BigInt)> {
+        if let Some(value) = self.overflow.pop() {
+            return Some(value);
+        }
+        if self.inline_len == 0 {
+            return None;
+        }
+        self.inline_len -= 1;
+        self.inline[self.inline_len].take()
+    }
+}
+
 pub fn evaluate<Observation>(
     steps: &[IntegerBoundStep<Observation>],
     observe: &mut impl FnMut(&Observation) -> Result<BigInt, String>,
 ) -> Result<(BigInt, BigInt), String> {
-    let mut values: Vec<(BigInt, BigInt)> = Vec::with_capacity(steps.len().min(16));
+    if let [single] = steps {
+        return match single {
+            IntegerBoundStep::Missing => Err("missing integer bound step".to_owned()),
+            IntegerBoundStep::Bounds { low, high } => {
+                if low > high {
+                    return Err("inverted captured integer bounds".to_owned());
+                }
+                Ok((low.clone(), high.clone()))
+            }
+            IntegerBoundStep::Observation(observation) => {
+                let value = observe(observation)?;
+                Ok((value.clone(), value))
+            }
+            _ => Err("missing right integer bounds".to_owned()),
+        };
+    }
+    let mut values = InlineBoundStack::new();
     for step in steps {
         match step {
             IntegerBoundStep::Missing => return Err("missing integer bound step".to_owned()),

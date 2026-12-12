@@ -130,6 +130,41 @@ machine dedup_callbacks_loop(
     }
 }
 
+machine u64_strictly_increasing_loop(
+    input: @[u64],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= input.length
+    terminates by input.length - idx
+{
+    transition idx < input.length {
+        true ->
+            match input[idx - 1u64] < input[idx] {
+                true -> u64_strictly_increasing_loop(input, idx + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine copy_u64_loop(
+    input: @[u64],
+    out: @mutable [u64],
+    idx: u64
+) -> u64
+    requires idx <= input.length && out.length >= input.length
+    ensures result == input.length
+    terminates by input.length - idx
+{
+    transition idx < input.length {
+        true -> {
+            out[idx] = input[idx];
+            copy_u64_loop(input, out, idx + 1u64)
+        },
+        _ -> input.length
+    }
+}
+
 public machine dedup_callbacks(
     input: @[u64],
     out: @mutable [u64]
@@ -137,7 +172,81 @@ public machine dedup_callbacks(
     requires out.length >= input.length
     ensures result <= input.length
 {
-    dedup_callbacks_loop(input, 0u64, out, 0u64)
+    match input.length <= 1u64 {
+        true -> copy_u64_loop(input, out, 0u64),
+        _ ->
+            match u64_strictly_increasing_loop(input, 1u64) {
+                true -> copy_u64_loop(input, out, 0u64),
+                _ -> dedup_callbacks_loop(input, 0u64, out, 0u64)
+            }
+    }
+}
+
+machine roster_strictly_sorted_loop(
+    roster: @[CallbackBody],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= roster.length
+    terminates by roster.length - idx
+{
+    transition idx < roster.length {
+        true ->
+            match roster[idx - 1u64].identity < roster[idx].identity {
+                true -> roster_strictly_sorted_loop(roster, idx + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine roster_is_strictly_sorted(
+    roster: @[CallbackBody]
+) -> bool {
+    match roster.length <= 1u64 {
+        true -> true,
+        _ -> roster_strictly_sorted_loop(roster, 1u64)
+    }
+}
+
+machine find_roster_row_binary(
+    roster: @[CallbackBody],
+    target_identity: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= roster.length && span <= roster.length - lo
+    ensures result <= roster.length
+    terminates by span
+{
+    let half: u64 = span >> 1u64;
+    match half < span && half < roster.length - lo {
+        false -> roster.length,
+        true -> {
+            let mid: u64 = lo + half;
+            let rem: u64 = span - half;
+            match mid < roster.length && rem >= 1u64 {
+                false -> roster.length,
+                true -> {
+                    let cur: u64 = roster[mid].identity;
+                    match cur == target_identity {
+                        true -> mid,
+                        false -> {
+                            let right_lo: u64 = mid + 1u64;
+                            let right_span: u64 = rem - 1u64;
+                            match right_lo <= roster.length && right_span <= roster.length - right_lo {
+                                false -> roster.length,
+                                true ->
+                                    match cur < target_identity {
+                                        true -> find_roster_row_binary(roster, target_identity, right_lo, right_span),
+                                        false -> find_roster_row_binary(roster, target_identity, lo, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine find_first_roster_row(
@@ -157,6 +266,19 @@ machine find_first_roster_row(
             }
         },
         _ -> roster.length
+    }
+}
+
+machine find_roster_row(
+    roster: @[CallbackBody],
+    roster_sorted: bool,
+    target_identity: u64
+) -> u64
+    ensures result <= roster.length
+{
+    match roster_sorted {
+        true -> find_roster_row_binary(roster, target_identity, 0u64, roster.length),
+        false -> find_first_roster_row(roster, target_identity, 0u64)
     }
 }
 
@@ -198,6 +320,7 @@ machine edge_seen_earlier(
 
 machine dfs_compose_loop(
     roster: @[CallbackBody],
+    roster_sorted: bool,
     edges: @[u64],
     ws: @mutable CallbackStackWorkspace,
     depth: u64,
@@ -224,10 +347,10 @@ machine dfs_compose_loop(
                                 true -> {
                                     let abs_edge: u64 = body.callback_start + edge_idx;
                                     match edge_seen_earlier(edges, abs_edge, body.callback_start) {
-                                        true -> dfs_compose_loop(roster, edges, ws, depth, post_count, budget - 1u64),
+                                        true -> dfs_compose_loop(roster, roster_sorted, edges, ws, depth, post_count, budget - 1u64),
                                         _ -> {
                                             let target_id: u64 = edges[abs_edge];
-                                            let child: u64 = find_first_roster_row(roster, target_id, 0u64);
+                                            let child: u64 = find_roster_row(roster, roster_sorted, target_id);
                                             match child < roster.length {
                                                 true -> {
                                                     let st: u8 = ws.states[child];
@@ -246,7 +369,15 @@ machine dfs_compose_loop(
                                                                             ws.states[child] = STATE_VISITING;
                                                                             ws.stack_node[depth] = child;
                                                                             ws.stack_edge[depth] = 0u64;
-                                                                            dfs_compose_loop(roster, edges, ws, depth + 1u64, post_count, budget - 1u64)
+                                                                            dfs_compose_loop(
+                                                                                roster,
+                                                                                roster_sorted,
+                                                                                edges,
+                                                                                ws,
+                                                                                depth + 1u64,
+                                                                                post_count,
+                                                                                budget - 1u64
+                                                                            )
                                                                         },
                                                                         _ -> DfsOutcome {
                                                                                 status: STATUS_CAPACITY,
@@ -255,7 +386,7 @@ machine dfs_compose_loop(
                                                                             }
                                                                     }
                                                                 },
-                                                                _ -> dfs_compose_loop(roster, edges, ws, depth, post_count, budget - 1u64)
+                                                                _ -> dfs_compose_loop(roster, roster_sorted, edges, ws, depth, post_count, budget - 1u64)
                                                             }
                                                         }
                                                     }
@@ -281,7 +412,7 @@ machine dfs_compose_loop(
                             match post_count < MAX_ROSTER_NODES {
                                 true -> {
                                     ws.post_order[post_count] = node;
-                                    dfs_compose_loop(roster, edges, ws, depth - 1u64, post_count + 1u64, budget - 1u64)
+                                    dfs_compose_loop(roster, roster_sorted, edges, ws, depth - 1u64, post_count + 1u64, budget - 1u64)
                                 },
                                 _ -> DfsOutcome {
                                         status: STATUS_CAPACITY,
@@ -318,6 +449,7 @@ machine dfs_compose_loop(
 
 machine aggregate_children_loop(
     roster: @[CallbackBody],
+    roster_sorted: bool,
     edges: @[u64],
     ws: @CallbackStackWorkspace,
     start: u64,
@@ -335,14 +467,14 @@ machine aggregate_children_loop(
             match in_bounds {
                 true -> {
                     let target_id: u64 = edges[start + idx];
-                    let child: u64 = find_first_roster_row(roster, target_id, 0u64);
+                    let child: u64 = find_roster_row(roster, roster_sorted, target_id);
                     match child < roster.length {
                         true -> {
                             let next_bytes: u64 = max_u64(acc_bytes, ws.node_bytes[child]);
                             let next_align: u64 = max_u64(acc_align, ws.node_align[child]);
-                            aggregate_children_loop(roster, edges, ws, start, count, idx + 1u64, next_bytes, next_align)
+                            aggregate_children_loop(roster, roster_sorted, edges, ws, start, count, idx + 1u64, next_bytes, next_align)
                         },
-                        _ -> aggregate_children_loop(roster, edges, ws, start, count, idx + 1u64, acc_bytes, acc_align)
+                        _ -> aggregate_children_loop(roster, roster_sorted, edges, ws, start, count, idx + 1u64, acc_bytes, acc_align)
                     }
                 },
                 _ -> ChildAgg { max_bytes: acc_bytes, max_align: acc_align }
@@ -354,6 +486,7 @@ machine aggregate_children_loop(
 
 machine eval_post_order_loop(
     roster: @[CallbackBody],
+    roster_sorted: bool,
     edges: @[u64],
     root_idx: u64,
     ws: @mutable CallbackStackWorkspace,
@@ -369,7 +502,17 @@ machine eval_post_order_loop(
             match node < roster.length {
                 true -> {
                     let body: CallbackBody = roster[node];
-                    let agg: ChildAgg = aggregate_children_loop(roster, edges, ws, body.callback_start, body.callback_count, 0u64, 0u64, body.stack_alignment);
+                    let agg: ChildAgg = aggregate_children_loop(
+                        roster,
+                        roster_sorted,
+                        edges,
+                        ws,
+                        body.callback_start,
+                        body.callback_count,
+                        0u64,
+                        0u64,
+                        body.stack_alignment
+                    );
                     let eff_align: u64 = max_u64(body.stack_alignment, agg.max_align);
                     match body.local_peak_bytes <= 18446744073709551615u64 - agg.max_bytes {
                         true -> {
@@ -379,7 +522,7 @@ machine eval_post_order_loop(
                                     let aligned: u64 = align_up_checked(body_total, eff_align);
                                     ws.node_bytes[node] = aligned;
                                     ws.node_align[node] = eff_align;
-                                    eval_post_order_loop(roster, edges, root_idx, ws, post_count, idx + 1u64)
+                                    eval_post_order_loop(roster, roster_sorted, edges, root_idx, ws, post_count, idx + 1u64)
                                 },
                                 _ -> {
                                     match body_total <= 18446744073709551615u64 - body.entry_cost {
@@ -388,7 +531,7 @@ machine eval_post_order_loop(
                                             let aligned: u64 = align_up_checked(raw_total, eff_align);
                                             ws.node_bytes[node] = aligned;
                                             ws.node_align[node] = eff_align;
-                                            eval_post_order_loop(roster, edges, root_idx, ws, post_count, idx + 1u64)
+                                            eval_post_order_loop(roster, roster_sorted, edges, root_idx, ws, post_count, idx + 1u64)
                                         },
                                         _ -> STATUS_OVERFLOW
                                     }
@@ -419,11 +562,12 @@ public machine derive_callback_stack_demand(
                 cycle_machine: 0u32
             },
         _ -> {
+            let roster_sorted: bool = roster_is_strictly_sorted(roster);
             _ = clear_states_loop(@mutable ws.states, 0u64, roster.length);
             ws.states[root_idx] = STATE_VISITING;
             ws.stack_node[0u64] = root_idx;
             ws.stack_edge[0u64] = 0u64;
-            let dfs: DfsOutcome = dfs_compose_loop(roster, edges, ws, 1u64, 0u64, MAX_DFS_STEPS);
+            let dfs: DfsOutcome = dfs_compose_loop(roster, roster_sorted, edges, ws, 1u64, 0u64, MAX_DFS_STEPS);
             match dfs.status != STATUS_OK {
                 true -> CallbackStackResult {
                         status: dfs.status,
@@ -432,7 +576,7 @@ public machine derive_callback_stack_demand(
                         cycle_machine: dfs.cycle_machine
                     },
                 _ -> {
-                    let eval_status: u32 = eval_post_order_loop(roster, edges, root_idx, ws, dfs.post_count, 0u64);
+                    let eval_status: u32 = eval_post_order_loop(roster, roster_sorted, edges, root_idx, ws, dfs.post_count, 0u64);
                     match eval_status != STATUS_OK {
                         true -> CallbackStackResult {
                                 status: eval_status,

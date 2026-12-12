@@ -1,0 +1,770 @@
+/*
+forward_fixed_views.omg:
+1:1 Omega port of
+`instruction-selection/src/instruction_selection/selection/transport/jump_contraction/forward_fixed_views.rs`:
+- Entry-block fixed-view source seeding (`seed_entry_fixed_sources`)
+- Per-block copy forwarding over `MAX_FORWARD_WINDOW` with clear-path verification,
+  call/clobber/fixed-view/redef invalidation, and fresh fixed-view `Def` recording
+  (`forward_fixed_views_in_block`)
+- Dead forwarded-copy filtering and boundary-settlement prefix-sum remapping
+  (`compute_settlement_prefix_map`)
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const MAX_FORWARD_WINDOW: u64 = 16u64;
+
+public data ForwardVregInfo [copy] {
+    has_entry_fixed_view: bool;
+    entry_fixed_view: u32;
+    entry_fixed_mask: u64;
+    class_and_type_tag: u32;
+    total_defs: u32;
+    total_uses: u32;
+    used_in_multiple_blocks: bool;
+    has_use_block: bool;
+    use_block_index: u32;
+    used_in_terminator: bool;
+    has_max_non_term_use: bool;
+    max_non_term_use_index: u32;
+    has_single_fixed_use: bool;
+    single_fixed_use_block: u32;
+    single_fixed_use_inst: u32;
+    single_fixed_use_view: u32;
+    use_ambiguous: bool;
+    all_fixed_views_mask: u64;
+}
+
+public data ForwardInstRow [copy] {
+    is_call: bool;
+    is_normalized_foreign_call: bool;
+    is_pure_copy: bool;
+    copy_source_register: u32;
+    copy_dest_register: u32;
+    clobber_and_implicit_def_mask: u64;
+    operand_fixed_view_mask: u64;
+    has_def_reg: bool;
+    def_register: u32;
+    def_has_fixed_view: bool;
+    def_fixed_view: u32;
+    def_fixed_view_mask: u64;
+    def_is_eligible_source: bool;
+}
+
+public data ForwardRewrite [copy] {
+    inst_index: u32;
+    old_source_register: u32;
+    new_source_register: u32;
+    copy_inst_index: u32;
+}
+
+data FixedSourceEntry [copy] {
+    register_id: u32;
+    fixed_view: u32;
+    view_mask: u64;
+}
+
+data FixedAliasEntry [copy] {
+    copy_register: u32;
+    source_register: u32;
+    fixed_view: u32;
+    view_mask: u64;
+    copy_inst_index: u32;
+}
+
+data SourceLookupResult [copy] {
+    found: bool;
+    fixed_view: u32;
+    view_mask: u64;
+}
+
+data AliasLookupResult [copy] {
+    found: bool;
+    alias_index: u64;
+    alias: FixedAliasEntry;
+}
+
+data BlockForwardCounts [copy] {
+    source_count: u64;
+    alias_count: u64;
+    rewrite_count: u64;
+}
+
+data CopyStepResult [copy] {
+    counts: BlockForwardCounts;
+    recorded_alias: bool;
+    forwarded: bool;
+    forwarded_mask: u64;
+}
+
+public machine views_overlap_mask(
+    mask_left: u64,
+    mask_right: u64
+) -> bool {
+    (mask_left & mask_right) != 0u64
+}
+
+// 1:1 port of per-block fixed-view copy forwarding in `forward_fixed_views`.
+public machine forward_fixed_views_in_block(
+    block_index: u32,
+    is_entry_block: bool,
+    entry_has_no_preds: bool,
+    instructions: @[ForwardInstRow],
+    vregs: @mutable [ForwardVregInfo],
+    rewrites_out: @mutable [ForwardRewrite]
+) -> u64
+    requires instructions.length <= 1024u64
+    requires vregs.length <= 1024u64
+{
+    match instructions.length < 2u64 {
+        true -> 0u64,
+        false -> {
+            mutable fixed_sources: [FixedSourceEntry; 32];
+            mutable aliases: [FixedAliasEntry; 32];
+            let initial_sources: u64 = match is_entry_block && entry_has_no_preds {
+                true -> seed_entry_sources(block_index, @vregs[..], @mutable fixed_sources[..], 0u64, 0u64),
+                false -> 0u64
+            };
+            let initial_counts: BlockForwardCounts = BlockForwardCounts {
+                source_count: initial_sources,
+                alias_count: 0u64,
+                rewrite_count: 0u64
+            };
+            let max_rewrites: u64 = rewrites_out.length;
+            let final_counts: BlockForwardCounts = scan_instructions(
+                block_index,
+                instructions,
+                vregs,
+                @mutable fixed_sources[..],
+                @mutable aliases[..],
+                rewrites_out,
+                max_rewrites,
+                0u64,
+                initial_counts
+            );
+            final_counts.rewrite_count
+        }
+    }
+
+    machine source_conflicts(
+        sources: @[FixedSourceEntry],
+        source_count: u64,
+        register_id: u32,
+        view_mask: u64,
+        entry_index: u64
+    ) -> bool
+        requires source_count <= sources.length && entry_index <= source_count
+        terminates by source_count - entry_index
+    {
+        transition (entry_index < source_count) {
+            false -> false,
+            true -> {
+                let entry: FixedSourceEntry = sources[entry_index];
+                match entry.register_id == register_id || views_overlap_mask(entry.view_mask, view_mask) {
+                    true -> true,
+                    false -> source_conflicts(sources, source_count, register_id, view_mask, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine alias_conflicts(
+        aliases: @[FixedAliasEntry],
+        alias_count: u64,
+        source_register: u32,
+        view_mask: u64,
+        entry_index: u64
+    ) -> bool
+        requires alias_count <= aliases.length && entry_index <= alias_count
+        terminates by alias_count - entry_index
+    {
+        transition (entry_index < alias_count) {
+            false -> false,
+            true -> {
+                let entry: FixedAliasEntry = aliases[entry_index];
+                match entry.source_register == source_register || views_overlap_mask(entry.view_mask, view_mask) {
+                    true -> true,
+                    false -> alias_conflicts(aliases, alias_count, source_register, view_mask, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine seed_entry_sources(
+        block_index: u32,
+        vregs: @[ForwardVregInfo],
+        sources: @mutable [FixedSourceEntry],
+        vreg_index: u64,
+        source_count: u64
+    ) -> u64
+        requires vregs.length <= 1024u64 && vreg_index <= vregs.length
+        requires source_count <= sources.length
+        ensures result <= sources.length
+        terminates by vregs.length - vreg_index
+    {
+        transition (vreg_index < vregs.length) {
+            false -> source_count,
+            true -> {
+                let info: ForwardVregInfo = vregs[vreg_index];
+                let reg_id: u32 = vreg_index as u32;
+                let eligible: bool = info.has_entry_fixed_view && info.total_defs == 0u32 && !info.used_in_multiple_blocks && info.has_use_block
+                    && info.use_block_index == block_index && !info.used_in_terminator && source_count < sources.length && !source_conflicts(
+                    @sources[..],
+                    source_count,
+                    reg_id,
+                    info.entry_fixed_mask,
+                    0u64
+                );
+                match eligible {
+                    true -> {
+                        sources[source_count] = FixedSourceEntry {
+                            register_id: reg_id,
+                            fixed_view: info.entry_fixed_view,
+                            view_mask: info.entry_fixed_mask
+                        };
+                        seed_entry_sources(block_index, vregs, sources, vreg_index + 1u64, source_count + 1u64)
+                    },
+                    false -> seed_entry_sources(block_index, vregs, sources, vreg_index + 1u64, source_count)
+                }
+            }
+        }
+    }
+
+    machine find_source(
+        sources: @[FixedSourceEntry],
+        source_count: u64,
+        register_id: u32,
+        entry_index: u64
+    ) -> SourceLookupResult
+        requires source_count <= sources.length && entry_index <= source_count
+        terminates by source_count - entry_index
+    {
+        transition (entry_index < source_count) {
+            false -> SourceLookupResult { found: false, fixed_view: 0u32, view_mask: 0u64 },
+            true -> {
+                let entry: FixedSourceEntry = sources[entry_index];
+                match entry.register_id == register_id {
+                    true -> SourceLookupResult {
+                            found: true,
+                            fixed_view: entry.fixed_view,
+                            view_mask: entry.view_mask
+                        },
+                    false -> find_source(sources, source_count, register_id, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_alias(
+        aliases: @[FixedAliasEntry],
+        alias_count: u64,
+        copy_register: u32,
+        entry_index: u64
+    ) -> AliasLookupResult
+        requires alias_count <= aliases.length && entry_index <= alias_count
+        terminates by alias_count - entry_index
+    {
+        transition (entry_index < alias_count) {
+            false ->
+                AliasLookupResult {
+                    found: false,
+                    alias_index: 0u64,
+                    alias: FixedAliasEntry {
+                        copy_register: 0u32,
+                        source_register: 0u32,
+                        fixed_view: 0u32,
+                        view_mask: 0u64,
+                        copy_inst_index: 0u32
+                    }
+                },
+            true -> {
+                let entry: FixedAliasEntry = aliases[entry_index];
+                match entry.copy_register == copy_register {
+                    true -> AliasLookupResult { found: true, alias_index: entry_index, alias: entry },
+                    false -> find_alias(aliases, alias_count, copy_register, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine path_is_clear(
+        instructions: @[ForwardInstRow],
+        vregs: @[ForwardVregInfo],
+        target_mask: u64,
+        mid_index: u64,
+        end_index: u64
+    ) -> bool
+        requires mid_index <= end_index && end_index <= instructions.length
+        terminates by end_index - mid_index
+    {
+        transition (mid_index < end_index) {
+            false -> true,
+            true -> {
+                let row: ForwardInstRow = instructions[mid_index];
+                let clobbered: bool = row.is_call || views_overlap_mask(row.clobber_and_implicit_def_mask, target_mask) || views_overlap_mask(
+                    row.operand_fixed_view_mask,
+                    target_mask
+                );
+                let def_slot: u64 = row.def_register as u64;
+                let def_clobbers: bool = row.has_def_reg && def_slot < vregs.length && views_overlap_mask(vregs[def_slot].all_fixed_views_mask, target_mask);
+                match clobbered || def_clobbers {
+                    true -> false,
+                    false -> path_is_clear(instructions, vregs, target_mask, mid_index + 1u64, end_index)
+                }
+            }
+        }
+    }
+
+    machine remove_alias_at(
+        aliases: @mutable [FixedAliasEntry],
+        alias_count: u64,
+        remove_index: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires alias_count <= aliases.length
+        requires write_index <= read_index && read_index <= alias_count
+        ensures result <= alias_count
+        terminates by alias_count - read_index
+    {
+        transition (read_index < alias_count) {
+            false -> write_index,
+            true -> {
+                match read_index == remove_index {
+                    true -> remove_alias_at(aliases, alias_count, remove_index, read_index + 1u64, write_index),
+                    false -> {
+                        aliases[write_index] = aliases[read_index];
+                        remove_alias_at(aliases, alias_count, remove_index, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine retain_sources_non_overlapping(
+        sources: @mutable [FixedSourceEntry],
+        source_count: u64,
+        evict_mask: u64,
+        has_evict_reg: bool,
+        evict_reg: u32,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires source_count <= sources.length
+        requires write_index <= read_index && read_index <= source_count
+        ensures result <= source_count
+        terminates by source_count - read_index
+    {
+        transition (read_index < source_count) {
+            false -> write_index,
+            true -> {
+                let entry: FixedSourceEntry = sources[read_index];
+                let evict: bool = views_overlap_mask(entry.view_mask, evict_mask) || (has_evict_reg && entry.register_id == evict_reg);
+                match evict {
+                    true -> retain_sources_non_overlapping(sources, source_count, evict_mask, has_evict_reg, evict_reg, read_index + 1u64, write_index),
+                    false -> {
+                        sources[write_index] = entry;
+                        retain_sources_non_overlapping(sources, source_count, evict_mask, has_evict_reg, evict_reg, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine retain_aliases_non_overlapping(
+        aliases: @mutable [FixedAliasEntry],
+        alias_count: u64,
+        evict_mask: u64,
+        has_evict_reg: bool,
+        evict_reg: u32,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires alias_count <= aliases.length
+        requires write_index <= read_index && read_index <= alias_count
+        ensures result <= alias_count
+        terminates by alias_count - read_index
+    {
+        transition (read_index < alias_count) {
+            false -> write_index,
+            true -> {
+                let entry: FixedAliasEntry = aliases[read_index];
+                let evict: bool = views_overlap_mask(entry.view_mask, evict_mask) || (has_evict_reg && (entry.copy_register == evict_reg || entry.source_register == evict_reg));
+                match evict {
+                    true -> retain_aliases_non_overlapping(aliases, alias_count, evict_mask, has_evict_reg, evict_reg, read_index + 1u64, write_index),
+                    false -> {
+                        aliases[write_index] = entry;
+                        retain_aliases_non_overlapping(aliases, alias_count, evict_mask, has_evict_reg, evict_reg, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine process_copy_step(
+        block_index: u32,
+        inst_index: u64,
+        inst: ForwardInstRow,
+        instructions: @[ForwardInstRow],
+        vregs: @mutable [ForwardVregInfo],
+        sources: @mutable [FixedSourceEntry],
+        aliases: @mutable [FixedAliasEntry],
+        rewrites_out: @mutable [ForwardRewrite],
+        max_rewrites: u64,
+        counts: BlockForwardCounts
+    ) -> CopyStepResult
+        requires instructions.length <= 1024u64 && vregs.length <= 1024u64
+        requires inst_index < instructions.length
+        requires sources.length == 32u64 && aliases.length == 32u64
+        requires max_rewrites == rewrites_out.length
+        requires counts.source_count <= 32u64 && counts.alias_count <= 32u64 && counts.rewrite_count <= max_rewrites
+        ensures result.counts.source_count <= 32u64
+        ensures result.counts.alias_count <= 32u64
+        ensures result.counts.rewrite_count <= max_rewrites
+    {
+        let src_slot: u64 = inst.copy_source_register as u64;
+        let dst_slot: u64 = inst.copy_dest_register as u64;
+        match inst.is_pure_copy && src_slot < vregs.length && dst_slot < vregs.length {
+            false -> CopyStepResult {
+                    counts: counts,
+                    recorded_alias: false,
+                    forwarded: false,
+                    forwarded_mask: 0u64
+                },
+            true -> {
+                let src_lookup: SourceLookupResult = find_source(@sources[..], counts.source_count, inst.copy_source_register, 0u64);
+                match src_lookup.found {
+                    true -> {
+                        let src_info: ForwardVregInfo = vregs[src_slot];
+                        let dst_info: ForwardVregInfo = vregs[dst_slot];
+                        let already_same_view: bool = !dst_info.use_ambiguous && dst_info.has_single_fixed_use && dst_info.single_fixed_use_block == block_index
+                            && dst_info.single_fixed_use_view == src_lookup.fixed_view;
+                        let can_record: bool = !already_same_view && !dst_info.has_entry_fixed_view && src_info.class_and_type_tag == dst_info.class_and_type_tag
+                            && !src_info.used_in_multiple_blocks && src_info.has_use_block && src_info.use_block_index == block_index && !src_info.used_in_terminator
+                            && counts.alias_count < 32u64 && !alias_conflicts(
+                            @aliases[..],
+                            counts.alias_count,
+                            inst.copy_source_register,
+                            src_lookup.view_mask,
+                            0u64
+                        );
+                        match can_record && counts.alias_count < 32u64 {
+                            false -> CopyStepResult {
+                                    counts: counts,
+                                    recorded_alias: false,
+                                    forwarded: false,
+                                    forwarded_mask: 0u64
+                                },
+                            true -> {
+                                aliases[counts.alias_count] = FixedAliasEntry {
+                                    copy_register: inst.copy_dest_register,
+                                    source_register: inst.copy_source_register,
+                                    fixed_view: src_lookup.fixed_view,
+                                    view_mask: src_lookup.view_mask,
+                                    copy_inst_index: inst_index as u32
+                                };
+                                CopyStepResult {
+                                    counts: BlockForwardCounts {
+                                        source_count: counts.source_count,
+                                        alias_count: counts.alias_count + 1u64,
+                                        rewrite_count: counts.rewrite_count
+                                    },
+                                    recorded_alias: true,
+                                    forwarded: false,
+                                    forwarded_mask: 0u64
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let alias_lookup: AliasLookupResult = find_alias(@aliases[..], counts.alias_count, inst.copy_source_register, 0u64);
+                        let alias_entry: FixedAliasEntry = alias_lookup.alias;
+                        let origin_slot: u64 = alias_entry.source_register as u64;
+                        match alias_lookup.found && origin_slot < vregs.length && counts.rewrite_count < max_rewrites {
+                            false -> CopyStepResult {
+                                    counts: counts,
+                                    recorded_alias: false,
+                                    forwarded: false,
+                                    forwarded_mask: 0u64
+                                },
+                            true -> {
+                                let dst_info: ForwardVregInfo = vregs[dst_slot];
+                                let origin_info: ForwardVregInfo = vregs[origin_slot];
+                                let copy_idx_u64: u64 = alias_entry.copy_inst_index as u64;
+                                let window_ok: bool = copy_idx_u64 <= inst_index && (inst_index - copy_idx_u64) <= MAX_FORWARD_WINDOW;
+                                let use_idx_u64: u64 = dst_info.single_fixed_use_inst as u64;
+                                let max_use_ok: bool = !origin_info.has_max_non_term_use || (origin_info.max_non_term_use_index as u64) < inst_index;
+                                let pre_ok: bool = dst_info.total_uses == 1u32 && !dst_info.used_in_multiple_blocks && !dst_info.use_ambiguous
+                                    && dst_info.has_single_fixed_use && dst_info.single_fixed_use_block == block_index && use_idx_u64 > inst_index
+                                    && dst_info.single_fixed_use_view == alias_entry.fixed_view && window_ok && origin_info.class_and_type_tag == dst_info.class_and_type_tag
+                                    && !origin_info.used_in_multiple_blocks && origin_info.has_use_block && origin_info.use_block_index == block_index
+                                    && !origin_info.used_in_terminator && max_use_ok;
+                                let scan_end: u64 = match use_idx_u64 < instructions.length {
+                                    true -> use_idx_u64,
+                                    false -> instructions.length
+                                };
+                                let path_ok: bool = match pre_ok && inst_index + 1u64 <= scan_end {
+                                    true -> path_is_clear(instructions, @vregs[..], alias_entry.view_mask, inst_index + 1u64, scan_end),
+                                    false -> pre_ok
+                                };
+                                match path_ok {
+                                    false -> CopyStepResult {
+                                            counts: counts,
+                                            recorded_alias: false,
+                                            forwarded: false,
+                                            forwarded_mask: 0u64
+                                        },
+                                    true -> {
+                                        rewrites_out[counts.rewrite_count] = ForwardRewrite {
+                                            inst_index: inst_index as u32,
+                                            old_source_register: inst.copy_source_register,
+                                            new_source_register: alias_entry.source_register,
+                                            copy_inst_index: alias_entry.copy_inst_index
+                                        };
+                                        let old_src_info: ForwardVregInfo = vregs[src_slot];
+                                        let dec_uses: u32 = match old_src_info.total_uses > 0u32 {
+                                            true -> old_src_info.total_uses - 1u32,
+                                            false -> 0u32
+                                        };
+                                        vregs[src_slot].total_uses = dec_uses;
+                                        let orig_info: ForwardVregInfo = vregs[origin_slot];
+                                        let inc_uses: u32 = match orig_info.total_uses < 4294967295u32 {
+                                            true -> orig_info.total_uses + 1u32,
+                                            false -> orig_info.total_uses
+                                        };
+                                        vregs[origin_slot].total_uses = inc_uses;
+                                        vregs[origin_slot].has_max_non_term_use = true;
+                                        vregs[origin_slot].max_non_term_use_index = inst_index as u32;
+                                        let next_aliases: u64 = remove_alias_at(aliases, counts.alias_count, alias_lookup.alias_index, 0u64, 0u64);
+                                        let next_sources: u64 = retain_sources_non_overlapping(
+                                            sources,
+                                            counts.source_count,
+                                            alias_entry.view_mask,
+                                            false,
+                                            0u32,
+                                            0u64,
+                                            0u64
+                                        );
+                                        CopyStepResult {
+                                            counts: BlockForwardCounts {
+                                                source_count: next_sources,
+                                                alias_count: next_aliases,
+                                                rewrite_count: counts.rewrite_count + 1u64
+                                            },
+                                            recorded_alias: false,
+                                            forwarded: true,
+                                            forwarded_mask: alias_entry.view_mask
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine maybe_retain_sources(
+        should_retain: bool,
+        sources: @mutable [FixedSourceEntry],
+        source_count: u64,
+        evict_mask: u64,
+        has_evict_reg: bool,
+        evict_reg: u32
+    ) -> u64
+        requires sources.length == 32u64 && source_count <= 32u64
+        ensures result <= 32u64
+    {
+        match should_retain {
+            true -> retain_sources_non_overlapping(sources, source_count, evict_mask, has_evict_reg, evict_reg, 0u64, 0u64),
+            false -> source_count
+        }
+    }
+
+    machine maybe_retain_aliases(
+        should_retain: bool,
+        aliases: @mutable [FixedAliasEntry],
+        alias_count: u64,
+        evict_mask: u64,
+        has_evict_reg: bool,
+        evict_reg: u32
+    ) -> u64
+        requires aliases.length == 32u64 && alias_count <= 32u64
+        ensures result <= 32u64
+    {
+        match should_retain {
+            true -> retain_aliases_non_overlapping(aliases, alias_count, evict_mask, has_evict_reg, evict_reg, 0u64, 0u64),
+            false -> alias_count
+        }
+    }
+
+    machine invalidate_step(
+        inst: ForwardInstRow,
+        vregs: @[ForwardVregInfo],
+        sources: @mutable [FixedSourceEntry],
+        aliases: @mutable [FixedAliasEntry],
+        copy_step: CopyStepResult
+    ) -> BlockForwardCounts
+        requires sources.length == 32u64 && aliases.length == 32u64
+        requires copy_step.counts.source_count <= 32u64 && copy_step.counts.alias_count <= 32u64
+        ensures result.source_count <= 32u64 && result.alias_count <= 32u64
+        ensures result.rewrite_count == copy_step.counts.rewrite_count
+    {
+        match inst.is_call {
+            true -> BlockForwardCounts {
+                    source_count: 0u64,
+                    alias_count: 0u64,
+                    rewrite_count: copy_step.counts.rewrite_count
+                },
+            false -> {
+                let def_slot: u64 = inst.def_register as u64;
+                let def_vreg_mask: u64 = match inst.has_def_reg && def_slot < vregs.length {
+                    true -> vregs[def_slot].all_fixed_views_mask,
+                    false -> 0u64
+                };
+                let effective_def_mask: u64 = match copy_step.forwarded {
+                    true -> def_vreg_mask & (~copy_step.forwarded_mask),
+                    false -> def_vreg_mask
+                };
+                let evict_mask: u64 = inst.clobber_and_implicit_def_mask | inst.operand_fixed_view_mask | effective_def_mask;
+                let evict_reg: bool = inst.has_def_reg && !(copy_step.recorded_alias && inst.def_register == inst.copy_dest_register);
+                let do_sources: bool = copy_step.counts.source_count > 0u64 && (evict_mask != 0u64 || evict_reg);
+                let do_aliases: bool = copy_step.counts.alias_count > 0u64 && (evict_mask != 0u64 || evict_reg);
+                let next_sources: u64 = maybe_retain_sources(do_sources, sources, copy_step.counts.source_count, evict_mask, evict_reg, inst.def_register);
+                let next_aliases: u64 = maybe_retain_aliases(do_aliases, aliases, copy_step.counts.alias_count, evict_mask, evict_reg, inst.def_register);
+                BlockForwardCounts {
+                    source_count: next_sources,
+                    alias_count: next_aliases,
+                    rewrite_count: copy_step.counts.rewrite_count
+                }
+            }
+        }
+    }
+
+    machine record_fresh_def_step(
+        block_index: u32,
+        inst: ForwardInstRow,
+        vregs: @[ForwardVregInfo],
+        sources: @mutable [FixedSourceEntry],
+        source_count: u64
+    ) -> u64
+        requires sources.length == 32u64 && source_count <= 32u64
+        ensures result <= 32u64
+    {
+        let def_slot: u64 = inst.def_register as u64;
+        match !inst.is_normalized_foreign_call && inst.has_def_reg && inst.def_has_fixed_view && inst.def_is_eligible_source && def_slot < vregs.length
+                && source_count < 32u64 {
+            false -> source_count,
+            true -> {
+                let def_info: ForwardVregInfo = vregs[def_slot];
+                let can_push: bool = def_info.total_defs == 1u32 && !def_info.has_entry_fixed_view && !def_info.used_in_multiple_blocks && def_info.has_use_block
+                    && def_info.use_block_index == block_index && !def_info.used_in_terminator && !source_conflicts(
+                    @sources[..],
+                    source_count,
+                    inst.def_register,
+                    inst.def_fixed_view_mask,
+                    0u64
+                );
+                match can_push {
+                    false -> source_count,
+                    true -> {
+                        sources[source_count] = FixedSourceEntry {
+                            register_id: inst.def_register,
+                            fixed_view: inst.def_fixed_view,
+                            view_mask: inst.def_fixed_view_mask
+                        };
+                        source_count + 1u64
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_instructions(
+        block_index: u32,
+        instructions: @[ForwardInstRow],
+        vregs: @mutable [ForwardVregInfo],
+        sources: @mutable [FixedSourceEntry],
+        aliases: @mutable [FixedAliasEntry],
+        rewrites_out: @mutable [ForwardRewrite],
+        max_rewrites: u64,
+        inst_index: u64,
+        counts: BlockForwardCounts
+    ) -> BlockForwardCounts
+        requires instructions.length <= 1024u64 && vregs.length <= 1024u64
+        requires sources.length == 32u64 && aliases.length == 32u64
+        requires max_rewrites == rewrites_out.length
+        requires inst_index <= instructions.length
+        requires counts.source_count <= 32u64
+        requires counts.alias_count <= 32u64
+        requires counts.rewrite_count <= max_rewrites
+        terminates by instructions.length - inst_index
+    {
+        transition (inst_index < instructions.length) {
+            false -> counts,
+            true -> {
+                let inst: ForwardInstRow = instructions[inst_index];
+                let copy_step: CopyStepResult = process_copy_step(
+                    block_index,
+                    inst_index,
+                    inst,
+                    instructions,
+                    vregs,
+                    sources,
+                    aliases,
+                    rewrites_out,
+                    max_rewrites,
+                    counts
+                );
+                let after_inval: BlockForwardCounts = invalidate_step(inst, @vregs[..], sources, aliases, copy_step);
+                let final_sources: u64 = record_fresh_def_step(block_index, inst, @vregs[..], sources, after_inval.source_count);
+                let next_counts: BlockForwardCounts = BlockForwardCounts {
+                    source_count: final_sources,
+                    alias_count: after_inval.alias_count,
+                    rewrite_count: after_inval.rewrite_count
+                };
+                scan_instructions(block_index, instructions, vregs, sources, aliases, rewrites_out, max_rewrites, inst_index + 1u64, next_counts)
+            }
+        }
+    }
+}
+
+// 1:1 port of boundary-settlement prefix-sum remapping in `forward_fixed_views` (lines 638-647).
+public machine compute_settlement_prefix_map(
+    remove_indices: @[bool],
+    prefix_out: @mutable [u32]
+) -> u32
+    requires remove_indices.length <= 1048576u64
+    requires prefix_out.length == remove_indices.length + 1u64
+{
+    build(remove_indices, prefix_out, 0u64, 0u32)
+
+    machine build(
+        remove_indices: @[bool],
+        prefix_out: @mutable [u32],
+        inst_index: u64,
+        kept_count: u32
+    ) -> u32
+        requires remove_indices.length <= 1048576u64
+        requires prefix_out.length == remove_indices.length + 1u64
+        requires inst_index <= remove_indices.length
+        requires (kept_count as u64) <= inst_index
+        terminates by remove_indices.length - inst_index
+    {
+        transition (inst_index < remove_indices.length) {
+            false -> {
+                prefix_out[inst_index] = kept_count;
+                kept_count
+            },
+            true -> {
+                prefix_out[inst_index] = kept_count;
+                let next_kept: u32 = match remove_indices[inst_index] {
+                    true -> kept_count,
+                    false -> kept_count + 1u32
+                };
+                build(remove_indices, prefix_out, inst_index + 1u64, next_kept)
+            }
+        }
+    }
+}

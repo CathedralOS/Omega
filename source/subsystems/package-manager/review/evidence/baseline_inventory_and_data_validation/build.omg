@@ -1,0 +1,8 @@
+use baseline_inventory_and_data_validation_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "baseline_inventory_and_data_validation" };
+    _ = builder.tests.group::<|test|::BaselineInventoryAndDataValidationTests::run>();
+}

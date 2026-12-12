@@ -306,3 +306,51 @@ public machine test_structural_equal_and_collection_length_plans()
     let len_with_src: |r|::CollectionLengthPlan = |r|::plan_collection_length(false, false, true);
     assert_true(!len_with_src.uses_field_length_op && !len_with_src.pops_final_segment && (len_with_src.path_clones == 1u64));
 }
+
+public machine test_dense_type_lookup_unique_snapshot_calls_and_erased_field_insert()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap
+{
+    // Dense 1-based lookup + sparse binary-search fallback.
+    let dense_ids: [u64; 3] = [1u64, 2u64, 3u64];
+    let hit_dense: |r|::FoundTypeIdx = |r|::find_structural_type_idx(@dense_ids[..], 2u64);
+    assert_true(hit_dense.found && hit_dense.index == 1u64);
+    let miss_dense: |r|::FoundTypeIdx = |r|::find_structural_type_idx(@dense_ids[..], 9u64);
+    assert_true(!miss_dense.found);
+
+    let sparse_ids: [u64; 3] = [2u64, 7u64, 15u64];
+    let hit_sparse: |r|::FoundTypeIdx = |r|::find_structural_type_idx(@sparse_ids[..], 7u64);
+    assert_true(hit_sparse.found && hit_sparse.index == 1u64);
+    let miss_sparse: |r|::FoundTypeIdx = |r|::find_structural_type_idx(@sparse_ids[..], 5u64);
+    assert_true(!miss_sparse.found);
+
+    // unique_snapshot_owner_calls: <=1 fast path, sorted with duplicates, unsorted with duplicates.
+    mutable single_call: [u64; 1] = [42u64];
+    assert_true(|r|::unique_snapshot_owner_calls(@mutable single_call[..], 1u64) == 1u64 && single_call[0u64] == 42u64);
+
+    mutable dup_calls: [u64; 6] = [9u64, 3u64, 5u64, 3u64, 7u64, 9u64];
+    let u_len: u64 = |r|::unique_snapshot_owner_calls(@mutable dup_calls[..], 6u64);
+    // 3 and 9 appear twice (dropped); 5 and 7 appear once (retained in sorted order).
+    assert_true(u_len == 2u64 && dup_calls[0u64] == 5u64 && dup_calls[1u64] == 7u64);
+
+    // insert_erased_field_index: empty, monotonic tail, tail overwrite, out-of-order insert, middle overwrite.
+    mutable entries: [|r|::ErasedFieldEntry; 4] = [
+        |r|::ErasedFieldEntry { place_id: 0u64, field_id: 0u64, term_id: 0u64 },
+        |r|::ErasedFieldEntry { place_id: 0u64, field_id: 0u64, term_id: 0u64 },
+        |r|::ErasedFieldEntry { place_id: 0u64, field_id: 0u64, term_id: 0u64 },
+        |r|::ErasedFieldEntry { place_id: 0u64, field_id: 0u64, term_id: 0u64 }
+    ];
+    let i1: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable entries[..], 0u64, 2u64, 1u64, 100u64);
+    assert_true(!i1.replaced && i1.new_count == 1u64);
+    let i2: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable entries[..], i1.new_count, 4u64, 0u64, 200u64);
+    assert_true(!i2.replaced && i2.new_count == 2u64);
+    let i3: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable entries[..], i2.new_count, 4u64, 0u64, 250u64);
+    assert_true(i3.replaced && i3.new_count == 2u64);
+    let i4: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable entries[..], i3.new_count, 1u64, 3u64, 50u64);
+    assert_true(!i4.replaced && i4.new_count == 3u64);
+    let i5: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable entries[..], i4.new_count, 2u64, 1u64, 150u64);
+    assert_true(i5.replaced && i5.new_count == 3u64);
+    assert_true(entries[0u64].place_id == 1u64 && entries[0u64].term_id == 50u64);
+    assert_true(entries[1u64].place_id == 2u64 && entries[1u64].term_id == 150u64);
+    assert_true(entries[2u64].place_id == 4u64 && entries[2u64].term_id == 250u64);
+}

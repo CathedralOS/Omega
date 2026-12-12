@@ -160,44 +160,41 @@ public machine validate_canonical_proposition_tree(
     ) -> u8 {
         match start > child_pool.length || child_pool.length - start < count {
             true -> 1u8,
-            false -> scan(nodes, child_pool, start, forbidden_kind, nested_err, false, 0u64, count)
+            false -> scan(nodes, child_pool, start, start + count, forbidden_kind, nested_err, false, 0u64)
         }
 
         machine scan(
             nodes: @[PropNode],
             child_pool: @[u64],
             cur: u64,
+            end: u64,
             forbidden_kind: u8,
             nested_err: u8,
             has_prev: bool,
-            prev_key: u64,
-            remaining: u64
+            prev_key: u64
         ) -> u8
-            terminates by remaining
+            requires cur <= end && end <= child_pool.length
+            terminates by end - cur
         {
-            transition remaining > 0u64 {
+            transition cur < end {
                 false -> 0u8,
-                true ->
-                    match cur >= child_pool.length {
+                true -> {
+                    let c_idx: u64 = child_pool[cur];
+                    match c_idx >= nodes.length {
                         true -> 1u8,
                         false -> {
-                            let c_idx: u64 = child_pool[cur];
-                            match c_idx >= nodes.length {
-                                true -> 1u8,
-                                false -> {
-                                    let c: PropNode = nodes[c_idx];
-                                    match c.kind == forbidden_kind {
-                                        true -> nested_err,
-                                        false ->
-                                            match has_prev && prev_key >= c.order_key {
-                                                true -> 5u8,
-                                                false -> scan(nodes, child_pool, cur + 1u64, forbidden_kind, nested_err, true, c.order_key, remaining - 1u64)
-                                            }
+                            let c: PropNode = nodes[c_idx];
+                            match c.kind == forbidden_kind {
+                                true -> nested_err,
+                                false ->
+                                    match has_prev && prev_key >= c.order_key {
+                                        true -> 5u8,
+                                        false -> scan(nodes, child_pool, cur + 1u64, end, forbidden_kind, nested_err, true, c.order_key)
                                     }
-                                }
                             }
                         }
                     }
+                }
             }
         }
     }
@@ -214,33 +211,42 @@ public machine validate_canonical_proposition_tree(
     {
         match count <= 1u64 {
             true -> sp,
-            false ->
+            false -> {
+                let to_push: u64 = count - 1u64;
                 match start >= child_pool.length {
                     true -> fail_cap(stack.length),
-                    false -> push_loop(child_pool, start + 1u64, count - 1u64, stack, sp)
+                    false -> {
+                        let src_base: u64 = start + 1u64;
+                        match to_push > child_pool.length - src_base || to_push > stack.length - sp {
+                            true -> fail_cap(stack.length),
+                            false -> push_loop(child_pool, src_base, stack, sp, 0u64, to_push)
+                        }
+                    }
                 }
+            }
         }
 
         machine push_loop(
             child_pool: @[u64],
-            cur: u64,
-            remaining: u64,
+            src_base: u64,
             stack: @mutable [u64],
-            sp: u64
+            dst_base: u64,
+            i: u64,
+            to_push: u64
         ) -> u64
-            requires sp <= stack.length
-            terminates by remaining
+            requires src_base <= child_pool.length && to_push <= child_pool.length - src_base
+            requires dst_base <= stack.length && to_push <= stack.length - dst_base
+            requires i <= to_push
+            terminates by to_push - i
         {
-            transition remaining > 0u64 {
-                false -> sp,
-                true ->
-                    match cur >= child_pool.length || sp >= stack.length {
-                        true -> fail_cap(stack.length),
-                        false -> {
-                            stack[sp] = child_pool[cur];
-                            push_loop(child_pool, cur + 1u64, remaining - 1u64, stack, sp + 1u64)
-                        }
-                    }
+            transition i < to_push {
+                false -> {
+                    dst_base + to_push
+                },
+                true -> {
+                    stack[dst_base + i] = child_pool[src_base + i];
+                    push_loop(child_pool, src_base, stack, dst_base, i + 1u64, to_push)
+                }
             }
         }
 
@@ -275,22 +281,21 @@ public machine crash_routes_are_canonical(
     buckets: @[CrashBucketEntry],
     guards: @[CrashGuardEntry]
 ) -> bool {
-    walk_buckets(buckets, guards, false, 0u8, buckets.length)
+    walk_buckets(buckets, guards, false, 0u8, 0u64)
 
     machine walk_buckets(
         buckets: @[CrashBucketEntry],
         guards: @[CrashGuardEntry],
         has_prev_cause: bool,
         prev_cause: u8,
-        remaining: u64
+        idx: u64
     ) -> bool
-        requires remaining <= buckets.length
-        terminates by remaining
+        requires idx <= buckets.length
+        terminates by buckets.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < buckets.length {
             false -> true,
             true -> {
-                let idx: u64 = buckets.length - remaining;
                 let b: CrashBucketEntry = buckets[idx];
                 match (has_prev_cause && prev_cause >= b.cause) || b.guard_count == 0u64 {
                     true -> false,
@@ -300,7 +305,7 @@ public machine crash_routes_are_canonical(
                             false ->
                                 match !guards_canonical(guards, b.first_guard, b.guard_count) {
                                     true -> false,
-                                    false -> walk_buckets(buckets, guards, true, b.cause, remaining - 1u64)
+                                    false -> walk_buckets(buckets, guards, true, b.cause, idx + 1u64)
                                 }
                         }
                 }
@@ -323,37 +328,28 @@ public machine crash_routes_are_canonical(
             false ->
                 match count == 1u64 {
                     true -> true,
-                    false -> scan_guards(guards, start + 1u64, first, count - 1u64)
+                    false -> scan_guards(guards, start + 1u64, start + count, first.predicate_key)
                 }
         }
 
         machine scan_guards(
             guards: @[CrashGuardEntry],
             cur: u64,
-            prev: CrashGuardEntry,
-            remaining: u64
+            end: u64,
+            prev_key: u64
         ) -> bool
-            terminates by remaining
+            requires cur <= end && end <= guards.length
+            terminates by end - cur
         {
-            transition remaining > 0u64 {
+            transition cur < end {
                 false -> true,
-                true ->
-                    match cur >= guards.length {
+                true -> {
+                    let g: CrashGuardEntry = guards[cur];
+                    match g.is_truth || prev_key >= g.predicate_key {
                         true -> false,
-                        false -> {
-                            let g: CrashGuardEntry = guards[cur];
-                            // Truth sorts before Predicate, so if prev < g strictly, g can never be Truth
-                            // and if prev is Predicate then prev.predicate_key < g.predicate_key.
-                            let lt: bool = match prev.is_truth {
-                                true -> !g.is_truth,
-                                false -> !g.is_truth && prev.predicate_key < g.predicate_key
-                            };
-                            match !lt {
-                                true -> false,
-                                false -> scan_guards(guards, cur + 1u64, g, remaining - 1u64)
-                            }
-                        }
+                        false -> scan_guards(guards, cur + 1u64, end, g.predicate_key)
                     }
+                }
             }
         }
     }

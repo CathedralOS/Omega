@@ -1558,6 +1558,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "backend_x86_64_encoding",
             "backend_isa_x86_64",
             "backend_isa_aarch64",
+            "selected_instruction_operations",
             "backend_target_layout",
             "native_intrinsics",
             "optimization_core",

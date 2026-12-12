@@ -1,0 +1,191 @@
+use physical_hashing_and_projection.omg as php;
+
+public trait PhysicalHashingAndProjectionTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_optimized_projection_and_d29_scoping()
+    satisfies PhysicalHashingAndProjectionTests::run
+    crashes? Trap
+    reaches none
+{
+    let empty_ref: |php|::D29RefRow = |php|::D29RefRow { terminal: 0u64, operation: 0u64 };
+    let refs: [|php|::D29RefRow; 16] = [
+        |php|::D29RefRow { terminal: 99u64, operation: 10u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 20u64 },
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref
+    ];
+
+    let empty_occ: |php|::SourceOccurrenceRow = |php|::SourceOccurrenceRow {
+        machine: 0u64,
+        has_operation: false,
+        operation: 0u64,
+        has_boundary: false
+    };
+    // Ordinary op 5 can appear in machine 1 and machine 2; D29 op 10 appears uniquely.
+    let ok_occs: [|php|::SourceOccurrenceRow; 16] = [
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 5u64,
+            has_boundary: false
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 1u64,
+            has_operation: true,
+            operation: 10u64,
+            has_boundary: true
+        },
+        |php|::SourceOccurrenceRow {
+            machine: 2u64,
+            has_operation: true,
+            operation: 5u64,
+            has_boundary: false
+        },
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ,
+        empty_occ
+    ];
+    let res: |php|::ProjectionSummary = |php|::validate_optimized_projection(99u64, 99u64, @refs, 2u64, @ok_occs, 3u64);
+    require_true(res.status == |php|::ERR_OK && res.surviving_operators == 1u64 && res.surviving_boundaries == 1u64);
+
+    // Detached final plan rejected.
+    require_true(|php|::validate_optimized_projection(99u64, 100u64, @refs, 2u64, @ok_occs, 3u64).status == |php|::ERR_DETACHED_PLAN);
+
+    // Ambiguous surviving D29 op across machines rejected.
+    mutable ambig_d29: [|php|::SourceOccurrenceRow; 16] = ok_occs;
+    ambig_d29[2u64].operation = 10u64;
+    require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs, 2u64, @ambig_d29, 3u64).status == |php|::ERR_REPEATED_SURVIVING_D29);
+
+    // Duplicate (machine, operation) in same machine rejected.
+    mutable dup_local: [|php|::SourceOccurrenceRow; 16] = ok_occs;
+    dup_local[2u64].
+    machine = 1u64;
+    require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs, 2u64, @dup_local, 3u64).status == |php|::ERR_DUPLICATE_FINAL_OP);
+}
+
+public machine test_originals_roster_and_hashing_tags()
+    satisfies PhysicalHashingAndProjectionTests::run
+    crashes? Trap
+    reaches none
+{
+    require_true(|php|::validate_private_original(7u64, 7u64, true) == |php|::ERR_OK);
+    require_true(|php|::validate_private_original(7u64, 8u64, true) == |php|::ERR_ORIGINAL_NAMESPACE);
+
+    let uniq_ids: [u64; 16] = [
+        101u64,
+        202u64,
+        303u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let dup_ids: [u64; 16] = [
+        101u64,
+        202u64,
+        101u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let emitted: [u64; 16] = [
+        303u64,
+        101u64,
+        202u64,
+        404u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    require_true(|php|::validate_originals_unique(@uniq_ids, 1u64) == |php|::ERR_OK);
+    require_true(|php|::validate_originals_unique(@uniq_ids, 3u64) == |php|::ERR_OK);
+    require_true(|php|::validate_originals_unique(@dup_ids, 3u64) == |php|::ERR_ORIGINAL_DUPLICATE);
+
+    require_true(|php|::require_originals_roster(@uniq_ids, 0u64, @emitted, 0u64) == |php|::ERR_OK);
+    require_true(|php|::require_originals_roster(@uniq_ids, 3u64, @emitted, 4u64) == |php|::ERR_OK);
+    require_true(|php|::require_originals_roster(@uniq_ids, 3u64, @emitted, 2u64) == |php|::ERR_ORIGINAL_ABSENT_BODY);
+
+    // Distinctness of StaticInterrupt vs EmptyRunRelease tags & float builtin tags (`tag_tests`).
+    require_true(|php|::BUILTIN_STATIC_INTERRUPT != |php|::BUILTIN_EMPTY_RUN_RELEASE);
+    require_true(|php|::REALIZE_STATIC_INTERRUPT != |php|::REALIZE_EMPTY_RUN_RELEASE);
+    require_true(|php|::nearest_float_builtin_tag(0u8, false) == 4u8);
+    require_true(|php|::nearest_float_builtin_tag(0u8, true) == 5u8);
+    require_true(|php|::is_valid_gap_subject_tag(8u8) && !|php|::is_valid_gap_subject_tag(1u8));
+    require_true(|php|::is_valid_mechanism_tag(7u8) && !|php|::is_valid_mechanism_tag(0u8));
+}

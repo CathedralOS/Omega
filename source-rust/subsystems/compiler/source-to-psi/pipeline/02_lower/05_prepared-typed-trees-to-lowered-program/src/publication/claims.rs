@@ -8,264 +8,336 @@ use terminal_psi::{
     TerminalMachine, TerminalModule, Terminator,
 };
 
-fn machine_ordinal_index(module: &TerminalModule) -> Option<Vec<(MachineId, usize)>> {
-    let mut index: Vec<(MachineId, usize)> = Vec::with_capacity(module.machines.len());
-    let mut strictly_sorted = true;
-    let mut prev: Option<MachineId> = None;
-    for (ordinal, machine) in module.machines.iter().enumerate() {
-        if let Some(last) = prev
-            && machine.id <= last
+// In publication order, one-based machine IDs usually name their slots
+// directly. Only sparse or reordered modules need an owned lookup table.
+enum MachineOrdinals {
+    Dense(usize),
+    Sparse(Box<[(MachineId, usize)]>),
+}
+
+impl MachineOrdinals {
+    fn new(module: &TerminalModule) -> Option<Self> {
+        if module
+            .machines
+            .iter()
+            .enumerate()
+            .all(|(ordinal, machine)| machine.id.get() == ordinal as u64 + 1)
         {
-            strictly_sorted = false;
+            return Some(Self::Dense(module.machines.len()));
         }
-        prev = Some(machine.id);
-        index.push((machine.id, ordinal));
+        let mut pairs: Box<[_]> = module
+            .machines
+            .iter()
+            .enumerate()
+            .map(|(ordinal, machine)| (machine.id, ordinal))
+            .collect();
+        if !pairs.is_sorted_by(|left, right| left.0 < right.0) {
+            pairs.sort_unstable_by_key(|&(id, _)| id);
+            if pairs.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return None;
+            }
+        }
+        Some(Self::Sparse(pairs))
     }
-    if !strictly_sorted {
-        index.sort_unstable_by_key(|(id, _)| *id);
-        if index.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+
+    fn get(&self, machine: MachineId) -> Option<usize> {
+        let candidate = usize::try_from(machine.get() - 1).ok();
+        match self {
+            Self::Dense(count) => candidate.filter(|ordinal| ordinal < count),
+            Self::Sparse(pairs) => {
+                if let Some(&(id, ordinal)) = candidate.and_then(|slot| pairs.get(slot))
+                    && id == machine
+                {
+                    return Some(ordinal);
+                }
+                pairs
+                    .binary_search_by_key(&machine, |&(id, _)| id)
+                    .ok()
+                    .map(|slot| pairs[slot].1)
+            }
+        }
+    }
+}
+
+// The sorted type table doubles as the pending stack. Links are one-based
+// positions in this table. Zero is the empty stack and the unused stamp.
+struct CleanupSlot<'module> {
+    declaration: &'module terminal_psi::StructuralTypeDeclaration,
+    stamp: usize,
+    previous: usize,
+}
+
+fn cleanup_slots(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+) -> Option<Box<[CleanupSlot<'_>]>> {
+    if !declarations
+        .iter()
+        .any(|declaration| declaration.nominal_cleanup.is_some())
+    {
+        return Some(Box::default());
+    }
+    let mut slots: Box<[_]> = declarations
+        .iter()
+        .map(|declaration| CleanupSlot {
+            declaration,
+            stamp: 0,
+            previous: 0,
+        })
+        .collect();
+    if !slots
+        .windows(2)
+        .all(|pair| pair[0].declaration.id < pair[1].declaration.id)
+    {
+        slots.sort_unstable_by_key(|slot| slot.declaration.id);
+        if slots
+            .windows(2)
+            .any(|pair| pair[0].declaration.id == pair[1].declaration.id)
+        {
             return None;
         }
     }
-    Some(index)
+    Some(slots)
 }
 
-fn lookup_ordinal(index: &[(MachineId, usize)], machine: MachineId) -> Option<usize> {
-    if let Ok(guess) = usize::try_from(machine.get() - 1)
-        && let Some(&(id, ordinal)) = index.get(guess)
-        && id == machine
-    {
-        return Some(ordinal);
-    }
-    index
-        .binary_search_by_key(&machine, |(id, _)| *id)
-        .ok()
-        .map(|pos| index[pos].1)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn collect_type_cleanup_machines(
-    module: &TerminalModule,
-    ordinals: &[(MachineId, usize)],
-    type_index: &[(StructuralTypeId, usize)],
-    root_type: StructuralTypeId,
-    visited_types: &mut [u32],
-    type_stamp: u32,
-    stack: &mut Vec<StructuralTypeId>,
-    targets: &mut Vec<usize>,
+fn schedule_cleanup_type(
+    slots: &mut [CleanupSlot<'_>],
+    type_id: StructuralTypeId,
+    stamp: usize,
+    pending: &mut usize,
 ) -> bool {
-    stack.clear();
-    stack.push(root_type);
-    while let Some(ty) = stack.pop() {
-        let slot = if let Ok(guess) = usize::try_from(ty.get() - 1)
-            && let Some(&(id, slot)) = type_index.get(guess)
-            && id == ty
-        {
-            slot
-        } else {
-            let Ok(pos) = type_index.binary_search_by_key(&ty, |(id, _)| *id) else {
-                return false;
-            };
-            type_index[pos].1
-        };
-        if visited_types[slot] == type_stamp {
-            continue;
-        }
-        visited_types[slot] = type_stamp;
-        let declaration = &module.types.structural_types[slot];
+    let index = if let Ok(index) = usize::try_from(type_id.get() - 1)
+        && slots
+            .get(index)
+            .is_some_and(|slot| slot.declaration.id == type_id)
+    {
+        index
+    } else if let Ok(index) = slots.binary_search_by_key(&type_id, |slot| slot.declaration.id) {
+        index
+    } else {
+        return false;
+    };
+    let slot = &mut slots[index];
+    if slot.stamp != stamp {
+        slot.stamp = stamp;
+        slot.previous = *pending;
+        *pending = index + 1;
+    }
+    true
+}
+
+fn collect_type_cleanup_machines(
+    slots: &mut [CleanupSlot<'_>],
+    ordinals: &MachineOrdinals,
+    root_type: StructuralTypeId,
+    stamp: usize,
+    record: &mut impl FnMut(usize),
+) -> bool {
+    let mut pending = 0;
+    if !schedule_cleanup_type(slots, root_type, stamp, &mut pending) {
+        return false;
+    }
+    while let Some(index) = pending.checked_sub(1) {
+        let declaration = slots[index].declaration;
+        pending = slots[index].previous;
         if let Some(selection) = &declaration.nominal_cleanup {
-            let Some(target) = lookup_ordinal(ordinals, selection.cleanup_machine) else {
+            let Some(target) = ordinals.get(selection.cleanup_machine) else {
                 return false;
             };
-            targets.push(target);
+            record(target);
         }
         for (_, field) in declaration.shape.fields_with_case() {
             if !field.relevance.is_erased()
                 && let StructuralFieldType::Structural(child) = field.field_type
+                && !schedule_cleanup_type(slots, child, stamp, &mut pending)
             {
-                stack.push(child);
+                return false;
             }
         }
-        if let StructuralTypeShape::FixedArray { element, .. } = declaration.shape {
-            stack.push(element);
+        if let StructuralTypeShape::FixedArray { element, .. } = declaration.shape
+            && !schedule_cleanup_type(slots, element, stamp, &mut pending)
+        {
+            return false;
         }
     }
     true
 }
 
-/// Build the static transitive callee/cleanup closure that
-/// `MachineAffine::plan_claims` can read from `module` for each machine.
-/// Returns `None` for a machine only when it (or a transitive callee) invokes
-/// an unresolved/dynamic callable or names a target outside `module.machines`.
-fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>> {
-    let count = module.machines.len();
-    let Some(ordinals) = machine_ordinal_index(module) else {
-        return vec![None; count];
-    };
-    let has_nominal_cleanup = module
-        .types
-        .structural_types
-        .iter()
-        .any(|ty| ty.nominal_cleanup.is_some());
-    let (type_index, type_index_valid) = if has_nominal_cleanup {
-        let mut index: Vec<(StructuralTypeId, usize)> =
-            Vec::with_capacity(module.types.structural_types.len());
-        let mut strictly_sorted = true;
-        let mut prev: Option<StructuralTypeId> = None;
-        for (slot, ty) in module.types.structural_types.iter().enumerate() {
-            if let Some(last) = prev
-                && ty.id <= last
-            {
-                strictly_sorted = false;
-            }
-            prev = Some(ty.id);
-            index.push((ty.id, slot));
+// Each row starts at the preceding end. An incomplete row consumes no
+// storage, but must stay distinguishable from a complete leaf.
+struct ClaimReadRow {
+    end: usize,
+    complete: bool,
+}
+
+struct ClaimRows<T> {
+    rows: Box<[ClaimReadRow]>,
+    entries: Box<[T]>,
+}
+
+impl<T> ClaimRows<T> {
+    fn build(count: usize, mut collect: impl FnMut(usize, &mut Vec<T>) -> bool) -> Self {
+        let mut entries = Vec::new();
+        let rows = (0..count)
+            .map(|ordinal| {
+                let start = entries.len();
+                let complete = collect(ordinal, &mut entries);
+                if !complete {
+                    entries.truncate(start);
+                }
+                ClaimReadRow {
+                    end: entries.len(),
+                    complete,
+                }
+            })
+            .collect();
+        Self {
+            rows,
+            entries: entries.into_boxed_slice(),
         }
-        let valid = if strictly_sorted {
-            true
+    }
+
+    fn get(&self, ordinal: usize) -> Option<&[T]> {
+        let row = self.rows.get(ordinal)?;
+        if !row.complete {
+            return None;
+        }
+        let start = if ordinal == 0 {
+            0
         } else {
-            index.sort_unstable_by_key(|(id, _)| *id);
-            !index.windows(2).any(|pair| pair[0].0 == pair[1].0)
+            self.rows[ordinal - 1].end
         };
-        if valid {
-            (index, true)
-        } else {
-            (Vec::new(), false)
+        Some(&self.entries[start..row.end])
+    }
+}
+
+// Both links and stamps are one-based machine positions. Zero ends the
+// pending stack and marks a slot that has never been scheduled.
+#[derive(Clone, Copy, Default)]
+struct ClaimVisit {
+    stamp: usize,
+    previous: usize,
+}
+
+fn collect_machine_reads(
+    machines: &[TerminalMachine],
+    direct: &ClaimRows<usize>,
+    root: usize,
+    visits: &mut [ClaimVisit],
+    reads: &mut Vec<MachineId>,
+) -> bool {
+    let stamp = root + 1;
+    visits[root] = ClaimVisit { stamp, previous: 0 };
+    let mut pending = stamp;
+    while let Some(machine) = pending.checked_sub(1) {
+        let Some(edges) = direct.get(machine) else {
+            return false;
+        };
+        pending = visits[machine].previous;
+        for &callee in edges {
+            if visits[callee].stamp != stamp {
+                visits[callee] = ClaimVisit {
+                    stamp,
+                    previous: pending,
+                };
+                pending = callee + 1;
+                reads.push(machines[callee].id);
+            }
         }
-    } else {
-        (Vec::new(), true)
-    };
-    let mut visited_types = if has_nominal_cleanup && type_index_valid {
-        vec![0u32; module.types.structural_types.len()]
-    } else {
-        Vec::new()
-    };
-    let mut type_stamp = 0u32;
-    let mut type_stack = Vec::new();
-    let mut direct: Vec<Option<Vec<usize>>> = Vec::with_capacity(count);
-    for machine in &module.machines {
-        let mut callees = Vec::new();
-        let mut complete = true;
-        'blocks: for block in &machine.blocks {
+    }
+    true
+}
+
+// Store each direct target once per caller, including targets shared by
+// ordinary calls, terminators and structural cleanup.
+fn direct_claim_edges(
+    module: &TerminalModule,
+    ordinals: &MachineOrdinals,
+    visits: &mut Box<[ClaimVisit]>,
+) -> ClaimRows<usize> {
+    let mut cleanup_types = cleanup_slots(&module.types.structural_types);
+    ClaimRows::build(module.machines.len(), |caller, edges| {
+        let machine = &module.machines[caller];
+        let stamp = caller + 1;
+        let mut record = |target: usize| {
+            if visits.is_empty() {
+                *visits = vec![ClaimVisit::default(); module.machines.len()].into_boxed_slice();
+            }
+            if visits[target].stamp != stamp {
+                visits[target].stamp = stamp;
+                edges.push(target);
+            }
+        };
+        for block in &machine.blocks {
             for operation in &block.operations {
                 if let Some(callee) = operation.kind.direct_callee() {
-                    let Some(target) = lookup_ordinal(&ordinals, callee) else {
-                        complete = false;
-                        break 'blocks;
+                    let Some(target) = ordinals.get(callee) else {
+                        return false;
                     };
-                    callees.push(target);
+                    record(target);
                 } else if matches!(operation.kind, OperationKind::CallMachine { .. }) {
-                    complete = false;
-                    break 'blocks;
+                    return false;
                 }
             }
             if let Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
-                let Some(target) = lookup_ordinal(&ordinals, *callee) else {
-                    complete = false;
-                    break 'blocks;
+                let Some(target) = ordinals.get(*callee) else {
+                    return false;
                 };
-                callees.push(target);
+                record(target);
             }
             for (_, actions) in block.terminator.cleanup_rosters() {
                 for action in actions {
                     if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
-                        let Some(target) = lookup_ordinal(&ordinals, cleanup.cleanup_machine)
-                        else {
-                            complete = false;
-                            break 'blocks;
+                        let Some(target) = ordinals.get(cleanup.cleanup_machine) else {
+                            return false;
                         };
-                        callees.push(target);
+                        record(target);
                     }
                 }
             }
         }
-        if complete && has_nominal_cleanup && !machine.structural_places.is_empty() {
-            if !type_index_valid {
-                complete = false;
-            } else {
-                type_stamp = type_stamp.wrapping_add(1);
-                if type_stamp == 0 {
-                    visited_types.fill(0);
-                    type_stamp = 1;
-                }
-                for place in &machine.structural_places {
-                    let Some(root_type) = machine.structural_place_type(place.id) else {
-                        complete = false;
-                        break;
-                    };
-                    if !collect_type_cleanup_machines(
-                        module,
-                        &ordinals,
-                        &type_index,
-                        root_type,
-                        &mut visited_types,
-                        type_stamp,
-                        &mut type_stack,
-                        &mut callees,
-                    ) {
-                        complete = false;
-                        break;
-                    }
-                }
-            }
+        match cleanup_types.as_deref_mut() {
+            None => machine.structural_places.is_empty(),
+            Some([]) => true,
+            Some(slots) => machine.structural_places.iter().all(|place| {
+                machine.structural_place_type(place.id).is_some_and(|root| {
+                    collect_type_cleanup_machines(slots, ordinals, root, stamp, &mut record)
+                })
+            }),
         }
-        if complete {
-            if callees.len() > 1 {
-                callees.sort_unstable();
-                callees.dedup();
-            }
-            direct.push(Some(callees));
-        } else {
-            direct.push(None);
-        }
-    }
+    })
+}
 
-    let mut closures = Vec::with_capacity(count);
-    let mut visited = vec![0u32; count];
-    let mut visit_stamp = 0u32;
-    let mut stack = Vec::new();
-    for root in 0..count {
-        let Some(root_edges) = &direct[root] else {
-            closures.push(None);
-            continue;
+/// Build the static transitive callee/cleanup closure that
+/// `MachineAffine::plan_claims` can read from `module` for each machine.
+/// An incomplete row falls back to reading the whole module. This includes
+/// unresolved calls and missing or ambiguous cleanup dependencies.
+fn static_claim_read_sets(
+    module: &TerminalModule,
+    ordinals: Option<&MachineOrdinals>,
+) -> ClaimRows<MachineId> {
+    let count = module.machines.len();
+    let Some(ordinals) = ordinals else {
+        return ClaimRows {
+            rows: Box::default(),
+            entries: Box::default(),
         };
-        if root_edges.is_empty() {
-            closures.push(Some(Vec::new()));
-            continue;
-        }
-        visit_stamp = visit_stamp.wrapping_add(1);
-        if visit_stamp == 0 {
-            visited.fill(0);
-            visit_stamp = 1;
-        }
-        visited[root] = visit_stamp;
-        stack.clear();
-        stack.push(root);
-        let mut reachable = Vec::new();
-        let mut complete = true;
-        while let Some(node) = stack.pop() {
-            let Some(edges) = &direct[node] else {
-                complete = false;
-                break;
-            };
-            for &next in edges {
-                if visited[next] != visit_stamp {
-                    visited[next] = visit_stamp;
-                    stack.push(next);
-                    reachable.push(module.machines[next].id);
-                }
+    };
+    let mut visits = Box::default();
+    let direct = direct_claim_edges(module, ordinals, &mut visits);
+    // Transitive visits use the same stamps as direct edge collection.
+    visits.fill(ClaimVisit::default());
+    ClaimRows::build(count, |root, reads| match direct.get(root) {
+        None => false,
+        Some([]) => true,
+        Some(_) => {
+            let start = reads.len();
+            if !collect_machine_reads(&module.machines, &direct, root, &mut visits, reads) {
+                return false;
             }
+            reads[start..].sort_unstable();
+            true
         }
-        if complete {
-            if reachable.len() > 1 {
-                reachable.sort_unstable();
-            }
-            closures.push(Some(reachable));
-        } else {
-            closures.push(None);
-        }
-    }
-    closures
+    })
 }
 
 /// One claim list in a machine's blocks that `ClaimsPlan::install`
@@ -483,7 +555,7 @@ fn type_flag(flags: &[bool], ty: StructuralTypeId) -> bool {
 fn machine_needs_claim_walk(
     machine: &TerminalMachine,
     type_flags: &[bool],
-    ordinals: &[(MachineId, usize)],
+    ordinals: &MachineOrdinals,
     callee_has_claims: &[bool],
 ) -> bool {
     if !machine.contract.entry_claims.is_empty()
@@ -545,7 +617,7 @@ fn machine_needs_claim_walk(
                 return true;
             }
             if let Some(callee) = operation.kind.direct_callee() {
-                let Some(slot) = lookup_ordinal(ordinals, callee) else {
+                let Some(slot) = ordinals.get(callee) else {
                     return true;
                 };
                 if callee_has_claims[slot] {
@@ -572,7 +644,7 @@ fn machine_needs_claim_walk(
                 if !claim_transfers.is_empty() {
                     return true;
                 }
-                let Some(slot) = lookup_ordinal(ordinals, *callee) else {
+                let Some(slot) = ordinals.get(*callee) else {
                     return true;
                 };
                 if callee_has_claims[slot] {
@@ -670,7 +742,7 @@ pub(crate) fn publish(
     // A walk reads only this machine and its transitive callees/cleanups,
     // falling back to `None` (all machines) only when an unresolved/dynamic
     // callable or missing target is encountered.
-    let machine_ordinals = machine_ordinal_index(module);
+    let machine_ordinals = MachineOrdinals::new(module);
     let needs_walk: Vec<bool> = match (&type_flags, &machine_ordinals) {
         (Some(flags), Some(ordinals)) => {
             let callee_has_claims: Vec<bool> = module
@@ -696,7 +768,7 @@ pub(crate) fn publish(
         _ => vec![true; module.machines.len()],
     };
     if needs_walk.iter().any(|&flag| flag) {
-        let read_sets = static_claim_read_sets(module);
+        let read_sets = static_claim_read_sets(module, machine_ordinals.as_ref());
         struct PlannedClaims<'a> {
             reads: Option<&'a [MachineId]>,
             plan: Result<
@@ -714,8 +786,8 @@ pub(crate) fn publish(
             },
             |walks, machine| {
                 let slot = machine_ordinals
-                    .as_deref()
-                    .and_then(|ordinals| lookup_ordinal(ordinals, machine.id));
+                    .as_ref()
+                    .and_then(|ordinals| ordinals.get(machine.id));
                 if let Some(slot) = slot
                     && !needs_walk[slot]
                 {
@@ -724,9 +796,7 @@ pub(crate) fn publish(
                         plan: Ok(None),
                     };
                 }
-                let reads = slot
-                    .and_then(|slot| read_sets.get(slot))
-                    .and_then(Option::as_deref);
+                let reads = slot.and_then(|slot| read_sets.get(slot));
                 let plan = walks
                     .affine(machine.id)
                     .and_then(|walks| walks.plan_claims())
@@ -794,7 +864,11 @@ mod tests {
     use super::*;
     use arena::NumericId;
     use semantic_vocabulary::{BlockId, CallableContractId, EdgeId, OperationId, ValueId};
-    use terminal_psi::{Block, MachineContract, Operation, OperationResult, TerminalMachine};
+    use terminal_psi::{
+        Block, MachineContract, Operation, OperationResult, StructuralFieldDeclaration,
+        StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
+        TerminalMachine,
+    };
 
     fn id<T: NumericId>(raw: u64) -> T {
         T::new(raw).unwrap()
@@ -877,11 +951,84 @@ mod tests {
             unit_machine(4, vec![call_machine_val]),
         ];
 
-        let sets = static_claim_read_sets(&module);
-        assert_eq!(sets[0], Some(vec![id(2), id(3)]));
-        assert_eq!(sets[1], Some(vec![id(3)]));
-        assert_eq!(sets[2], Some(Vec::new()));
-        assert_eq!(sets[3], None);
+        let sets = static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref());
+        assert_eq!(sets.get(0).unwrap(), [id(2), id(3)]);
+        assert_eq!(sets.get(1).unwrap(), [id(3)]);
+        assert!(sets.get(2).unwrap().is_empty());
+        assert_eq!(sets.get(3), None);
+    }
+
+    #[test]
+    fn direct_claim_edges_store_each_target_once_and_drop_incomplete_rows() {
+        let call = |operation_id, callee| {
+            Operation::unsuspended(
+                id::<OperationId>(operation_id),
+                OperationResult::Unit,
+                OperationKind::Call {
+                    callee: id(callee),
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+            )
+        };
+        let mut operations: Vec<_> = (1..=128).map(|index| call(index, 2)).collect();
+        operations.push(call(129, 3));
+        let mut module = TerminalModule::declarations();
+        module.machines = vec![
+            unit_machine(1, operations),
+            unit_machine(2, Vec::new()),
+            unit_machine(3, Vec::new()),
+            unit_machine(4, vec![call(1, 2), call(2, 99)]),
+            unit_machine(5, vec![call(1, 2)]),
+        ];
+        let ordinals = MachineOrdinals::new(&module).unwrap();
+        let mut visits = Box::default();
+        let direct = direct_claim_edges(&module, &ordinals, &mut visits);
+        assert_eq!(direct.get(0).unwrap(), [1, 2]);
+        assert!(direct.get(1).unwrap().is_empty());
+        assert_eq!(direct.get(3), None);
+        assert_eq!(direct.get(4).unwrap(), [1]);
+        assert_eq!(&*direct.entries, &[1, 2, 1]);
+        let reads = static_claim_read_sets(&module, Some(&ordinals));
+        assert_eq!(reads.get(0).unwrap(), [id(2), id(3)]);
+        assert_eq!(reads.get(3), None);
+    }
+
+    #[test]
+    fn packed_claim_reads_discard_partial_rows_and_exclude_the_root_in_cycles() {
+        let calls = |callee| {
+            Operation::unsuspended(
+                id::<OperationId>(1),
+                OperationResult::Unit,
+                OperationKind::Call {
+                    callee: id(callee),
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+            )
+        };
+        let mut module = TerminalModule::declarations();
+        module.machines = vec![
+            unit_machine(1, vec![calls(4)]),
+            unit_machine(2, vec![calls(3)]),
+            unit_machine(3, vec![calls(9)]),
+            unit_machine(4, vec![calls(1)]),
+            unit_machine(5, Vec::new()),
+        ];
+
+        let sets = static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref());
+        assert_eq!(sets.get(0).unwrap(), [id(4)]);
+        assert_eq!(sets.get(1), None);
+        assert_eq!(sets.get(2), None);
+        assert_eq!(sets.get(3).unwrap(), [id(1)]);
+        assert!(sets.get(4).unwrap().is_empty());
+        assert_eq!(&*sets.entries, &[id(4), id(1)]);
     }
 
     #[test]
@@ -944,36 +1091,129 @@ mod tests {
         assert!(claim_transfers.is_empty());
     }
 
+    fn structural_type(
+        raw_id: u64,
+        multiplicity: StructuralMultiplicity,
+        no_code_affine_cleanup: bool,
+        descriptor_cleanup: bool,
+        owns_linear_claim: bool,
+        shape: StructuralTypeShape,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+            quotient_carrier: None,
+            id: id(raw_id),
+            identity: terminal_psi::TerminalIdentityIndex::default(),
+            owns_linear_claim,
+            multiplicity,
+            no_code_affine_cleanup,
+            descriptor_cleanup,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn cleanup_slots_coalesce_repeated_fields_across_place_roots() {
+        let fields = [2, 2, 2, 7]
+            .into_iter()
+            .enumerate()
+            .map(|(index, child)| StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: id(index as u64 + 1),
+                identity: Default::default(),
+                field_type: StructuralFieldType::Structural(id(child)),
+                relevance: language_core::BindingRelevance::Relevant,
+                storage: None,
+            })
+            .collect();
+        let record = structural_type(
+            1,
+            StructuralMultiplicity::Linear,
+            false,
+            false,
+            false,
+            StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let array = structural_type(
+            2,
+            StructuralMultiplicity::Linear,
+            false,
+            false,
+            false,
+            StructuralTypeShape::FixedArray {
+                element: id(7),
+                length: terminal_psi::ArrayExtent::Literal(4),
+            },
+        );
+        let mut leaf = structural_type(
+            7,
+            StructuralMultiplicity::Linear,
+            false,
+            false,
+            true,
+            StructuralTypeShape::Opaque,
+        );
+        leaf.nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
+            declaration: terminal_psi::NominalDeclarationIdentity::new(leaf.identity),
+            cleanup_machine: id(9),
+        });
+        assert!(
+            cleanup_slots(std::slice::from_ref(&array))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(cleanup_slots(&[leaf.clone(), leaf.clone()]).is_none());
+        let declarations = [leaf, record, array];
+        let mut slots = cleanup_slots(&declarations).unwrap();
+        let ordinals = MachineOrdinals::Sparse(Box::new([(id(9), 0)]));
+        let mut targets = Vec::new();
+        for root in [1, 2, 7] {
+            assert!(collect_type_cleanup_machines(
+                &mut slots,
+                &ordinals,
+                id(root),
+                1,
+                &mut |target| targets.push(target)
+            ));
+        }
+        assert_eq!(targets, [0]);
+        assert!(slots.iter().all(|slot| slot.stamp == 1));
+        assert!(collect_type_cleanup_machines(
+            &mut slots,
+            &ordinals,
+            id(2),
+            2,
+            &mut |target| targets.push(target)
+        ));
+        assert_eq!(targets, [0, 0]);
+        assert!(!collect_type_cleanup_machines(
+            &mut slots,
+            &ordinals,
+            id(3),
+            3,
+            &mut |target| targets.push(target)
+        ));
+        assert!(!collect_type_cleanup_machines(
+            &mut slots,
+            &MachineOrdinals::Dense(0),
+            id(1),
+            4,
+            &mut |target| targets.push(target)
+        ));
+    }
+
     #[test]
     fn machine_needs_claim_walk_distinguishes_claim_free_from_claim_bearing_machines() {
         use semantic_vocabulary::StructuralFieldId;
-        use terminal_psi::{
-            StructuralFieldDeclaration, StructuralMultiplicity, StructuralRecordStorage,
-            StructuralTypeDeclaration,
-        };
-
-        let make_ty =
-            |raw_id: u64,
-             multiplicity: StructuralMultiplicity,
-             no_code_affine_cleanup: bool,
-             descriptor_cleanup: bool,
-             owns_linear_claim: bool,
-             shape: StructuralTypeShape| StructuralTypeDeclaration {
-                declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
-                quotient_carrier: None,
-                id: id(raw_id),
-                identity: terminal_psi::TerminalIdentityIndex::default(),
-                owns_linear_claim,
-                multiplicity,
-                no_code_affine_cleanup,
-                descriptor_cleanup,
-                has_erased_lifetimes: false,
-                nominal_cleanup: None,
-                shape,
-                scalar_restriction: None,
-                requires: Vec::new(),
-            };
-        let plain_ty = make_ty(
+        let plain_ty = structural_type(
             1,
             StructuralMultiplicity::Unrestricted,
             true,
@@ -984,7 +1224,7 @@ mod tests {
                 storage: StructuralRecordStorage::Packed,
             },
         );
-        let claimed_leaf = make_ty(
+        let claimed_leaf = structural_type(
             2,
             StructuralMultiplicity::Linear,
             false,
@@ -992,7 +1232,7 @@ mod tests {
             true,
             StructuralTypeShape::Opaque,
         );
-        let wrapper = make_ty(
+        let wrapper = structural_type(
             3,
             StructuralMultiplicity::Linear,
             false,
@@ -1037,7 +1277,7 @@ mod tests {
             },
         );
         let caller = unit_machine(3, vec![call_claiming]);
-        let ordinals = vec![(id(1), 0), (id(2), 1), (id(3), 2)];
+        let ordinals = MachineOrdinals::Dense(3);
         let callee_has_claims = vec![false, true, false];
 
         assert!(!machine_needs_claim_walk(
@@ -1061,7 +1301,25 @@ mod tests {
     }
 
     #[test]
-    fn static_claim_read_sets_handles_dense_and_sparse_ordinals_and_leaves() {
+    fn dense_claim_ids_need_no_table_and_duplicates_disable_static_reads() {
+        let mut module = TerminalModule::declarations();
+        module.machines = vec![unit_machine(1, Vec::new()), unit_machine(2, Vec::new())];
+        let ordinals = MachineOrdinals::new(&module).unwrap();
+        assert!(matches!(ordinals, MachineOrdinals::Dense(2)));
+        assert_eq!(ordinals.get(id(1)), Some(0));
+        assert_eq!(ordinals.get(id(2)), Some(1));
+        assert_eq!(ordinals.get(id(3)), None);
+        assert_eq!(ordinals.get(id(u64::MAX)), None);
+
+        module.machines.push(unit_machine(1, Vec::new()));
+        let ordinals = MachineOrdinals::new(&module);
+        assert!(ordinals.is_none());
+        let reads = static_claim_read_sets(&module, ordinals.as_ref());
+        assert!((0..module.machines.len()).all(|root| reads.get(root).is_none()));
+    }
+
+    #[test]
+    fn static_claim_read_sets_handles_reordered_sparse_ordinals_and_leaves() {
         let m1 = unit_machine(1, Vec::new());
         let call_m1 = Operation::unsuspended(
             id::<OperationId>(1),
@@ -1091,15 +1349,15 @@ mod tests {
         let m5 = unit_machine(5, vec![call_m2]);
         let mut module = TerminalModule::declarations();
         module.machines = vec![m5, m1, m2];
-        let index = machine_ordinal_index(&module).expect("unique machine IDs");
-        assert_eq!(lookup_ordinal(&index, id(5)), Some(0));
-        assert_eq!(lookup_ordinal(&index, id(1)), Some(1));
-        assert_eq!(lookup_ordinal(&index, id(2)), Some(2));
-        assert_eq!(lookup_ordinal(&index, id(9)), None);
+        let index = MachineOrdinals::new(&module).expect("unique machine IDs");
+        assert_eq!(index.get(id(5)), Some(0));
+        assert_eq!(index.get(id(1)), Some(1));
+        assert_eq!(index.get(id(2)), Some(2));
+        assert_eq!(index.get(id(9)), None);
 
-        let sets = static_claim_read_sets(&module);
-        assert_eq!(sets[0], Some(vec![id(1), id(2)]));
-        assert_eq!(sets[1], Some(Vec::new()));
-        assert_eq!(sets[2], Some(vec![id(1)]));
+        let sets = static_claim_read_sets(&module, Some(&index));
+        assert_eq!(sets.get(0).unwrap(), [id(1), id(2)]);
+        assert!(sets.get(1).unwrap().is_empty());
+        assert_eq!(sets.get(2).unwrap(), [id(1)]);
     }
 }

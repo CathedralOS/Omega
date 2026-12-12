@@ -205,10 +205,11 @@ struct ValueRef<'value> {
 }
 impl<'value> ValueRef<'value> {
     fn observation(&self) -> Result<&'value TerminalStorageContents, String> {
-        self.values
-            .binary_search_by(|value| value.path.as_slice().cmp(self.path.as_slice()))
-            .map(|index| &self.values[index].contents)
-            .map_err(|_| "native locator snapshot omitted an actual semantic cell".to_owned())
+        lookup_sorted_by(self.values, |value| {
+            value.path.as_slice().cmp(self.path.as_slice())
+        })
+        .map(|index| &self.values[index].contents)
+        .ok_or_else(|| "native locator snapshot omitted an actual semantic cell".to_owned())
     }
 
     fn decode_integer_contents(
@@ -302,10 +303,10 @@ impl NativeLocatorValue for ValueRef<'_> {
         let mut probe_path = Vec::with_capacity(prefix_len + 1);
         probe_path.extend_from_slice(&self.path);
         probe_path.push(Path::FixedIndex(0));
-        let first_pos = self
-            .values
-            .binary_search_by(|value| value.path.as_slice().cmp(probe_path.as_slice()))
-            .map_err(|_| "native locator snapshot omitted an actual semantic cell".to_owned())?;
+        let first_pos = lookup_sorted_by(self.values, |value| {
+            value.path.as_slice().cmp(probe_path.as_slice())
+        })
+        .ok_or_else(|| "native locator snapshot omitted an actual semantic cell".to_owned())?;
         for index in 0..width {
             let offset = index as usize;
             let contents = match self.values.get(first_pos + offset) {
@@ -318,12 +319,12 @@ impl NativeLocatorValue for ValueRef<'_> {
                 }
                 _ => {
                     probe_path[prefix_len] = Path::FixedIndex(index);
-                    let pos = self
-                        .values
-                        .binary_search_by(|value| value.path.as_slice().cmp(probe_path.as_slice()))
-                        .map_err(|_| {
-                            "native locator snapshot omitted an actual semantic cell".to_owned()
-                        })?;
+                    let pos = lookup_sorted_by(self.values, |value| {
+                        value.path.as_slice().cmp(probe_path.as_slice())
+                    })
+                    .ok_or_else(|| {
+                        "native locator snapshot omitted an actual semantic cell".to_owned()
+                    })?;
                     &self.values[pos].contents
                 }
             };
@@ -333,6 +334,34 @@ impl NativeLocatorValue for ValueRef<'_> {
             );
         }
         Ok(bytes)
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }
 

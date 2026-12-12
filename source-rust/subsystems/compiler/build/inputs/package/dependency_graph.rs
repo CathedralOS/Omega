@@ -60,7 +60,7 @@ impl PackageDependencyClosure {
         if packages.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err("internal compiler error: package dependency list is not in sorted order");
         }
-        let Ok(root_index) = packages.binary_search(&root) else {
+        let Some(root_index) = super::lookup_sorted(&packages, &root) else {
             return Err("package dependency closure does not contain its root package");
         };
 
@@ -83,9 +83,9 @@ impl PackageDependencyClosure {
             if !is_snake_case(&dependency.alias) {
                 return Err("package dependency closure contains a noncanonical alias");
             }
-            let (Ok(requester_index), Ok(target_index)) = (
-                packages.binary_search(&dependency.requester),
-                packages.binary_search(&dependency.target),
+            let (Some(requester_index), Some(target_index)) = (
+                super::lookup_sorted(&packages, &dependency.requester),
+                super::lookup_sorted(&packages, &dependency.target),
             ) else {
                 return Err("package dependency closure contains an open edge");
             };
@@ -421,8 +421,8 @@ pub(super) fn dependency_cycle(
             .chain(record.build_dependencies.iter())
             .map(|(_, edge)| edge.target)
         {
-            if let Ok(target_index) =
-                packages.binary_search_by_key(&target, |(existing, _)| *existing)
+            if let Some(target_index) =
+                super::lookup_sorted_by(packages, |(existing, _)| existing.cmp(&target))
                 && let Some(cycle) = visit(target_index, packages, states, stack)
             {
                 return Some(cycle);

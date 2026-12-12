@@ -133,6 +133,38 @@ pub fn stage_selected_local_source_replacement_in_lane(
     })
 }
 
+fn lookup_captured_entry_index(
+    entries: &[crate::source_acquisition::tree::capture::CapturedLocalEntry],
+    target_bytes: &[u8],
+) -> Option<usize> {
+    let first = entries.first()?;
+    match first.relative_bytes.as_slice().cmp(target_bytes) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match entries[last_index]
+        .relative_bytes
+        .as_slice()
+        .cmp(target_bytes)
+    {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return None;
+    }
+    entries[1..last_index]
+        .binary_search_by(|entry| entry.relative_bytes.as_slice().cmp(target_bytes))
+        .ok()
+        .map(|offset| offset + 1)
+}
+
 fn replace_file(
     captured: &mut CapturedLocalTree,
     relative_path: &SourceRelativePath,
@@ -141,10 +173,7 @@ fn replace_file(
     limits: LocalSourceLimits,
 ) -> Result<[u8; 32], SourceResolveError> {
     let target_bytes = relative_path.as_str().as_bytes();
-    let entry_index = captured
-        .entries
-        .binary_search_by(|entry| entry.relative_bytes.as_slice().cmp(target_bytes))
-        .ok();
+    let entry_index = lookup_captured_entry_index(&captured.entries, target_bytes);
     let entry = entry_index.map(|index| &mut captured.entries[index]);
     let Some(crate::source_acquisition::tree::capture::CapturedLocalEntry {
         kind: CapturedLocalEntryKind::File { bytes, .. },

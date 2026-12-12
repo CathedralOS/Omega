@@ -139,21 +139,12 @@ pub(super) fn validate(
     };
     let code_offset = host(span.offset)?;
     if proposed.machine != machine
-        || &produced.declaration != result_declaration(located, result.structural_type)?
-        || proposed.text_offset != placed_text_offset(placed.section_offset, code_offset)?
         || record.invocation_site != (*operation).into()
         || record.boundary != *boundary
-        || record.operation_ordinal
-            != attribution::ordinal(
-                source::publication_function(container, machine)?,
-                SemanticCodeSite::Operation(*operation),
-            )?
         || record.execution
             != BoundaryExecutionRecord::CompilerBuiltin(CompilerBuiltinExecution::HostedReadByte)
         || record.realization != BoundaryRealization::HostedReadByte(Default::default())
         || produced.defining_operation != *operation
-        || produced.result != *result
-        || produced.layout != *layout
         || frame.red_zone_resident_bytes != 0
         || u64::from(produced.home_byte_offset) != home.frame_offset_bytes
         || home.size_bytes != layout.shape.byte_size
@@ -164,14 +155,6 @@ pub(super) fn validate(
             .is_none_or(|end| end > frame.frame_size_bytes)
         || record.code_offset != code_offset
         || record.byte_count != span.bytes.len()
-        || decoded_home(container.text_section().target, &span.bytes)
-            != Some(produced.home_byte_offset)
-        || fragment.bytes.get(
-            code_offset
-                ..code_offset
-                    .checked_add(record.byte_count)
-                    .ok_or(Error::Overflow)?,
-        ) != Some(span.bytes.as_slice())
         || !record.scalar_arguments.is_empty()
         || !record.runtime_scalar_arguments.is_empty()
         || !record.arguments.is_empty()
@@ -179,6 +162,23 @@ pub(super) fn validate(
         || !record.completion_claim_sources.is_empty()
         || !record.completion_receipts.is_empty()
         || !record.completion_provider_custody.is_empty()
+        || proposed.text_offset != placed_text_offset(placed.section_offset, code_offset)?
+        || produced.result != *result
+        || produced.layout != *layout
+        || &produced.declaration != result_declaration(located, result.structural_type)?
+        || record.operation_ordinal
+            != attribution::ordinal(
+                source::publication_function(container, machine)?,
+                SemanticCodeSite::Operation(*operation),
+            )?
+        || fragment.bytes.get(
+            code_offset
+                ..code_offset
+                    .checked_add(record.byte_count)
+                    .ok_or(Error::Overflow)?,
+        ) != Some(span.bytes.as_slice())
+        || decoded_home(container.text_section().target, &span.bytes)
+            != Some(produced.home_byte_offset)
     {
         return Err(invalid());
     }

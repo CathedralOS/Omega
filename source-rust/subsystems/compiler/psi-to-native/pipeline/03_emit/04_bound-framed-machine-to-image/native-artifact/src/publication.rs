@@ -44,14 +44,18 @@ pub fn executable_installation_evidence_digest(
 ) -> ExecutableInstallationEvidenceDigest {
     let mut digest =
         DomainDigestEncoder::new(b"omega.installed-executable-publication-evidence.blake3.v1\0");
-    digest.raw(publication_evidence_digest.as_bytes());
-    digest.raw(&callback_placement_identity_report_fingerprint.to_le_bytes());
-    digest.byte(0);
     let path = output_path.as_os_str().as_encoded_bytes();
-    digest.u64(path.len() as u64);
+    let mut prefix = [0u8; 49];
+    prefix[0..32].copy_from_slice(publication_evidence_digest.as_bytes());
+    prefix[32..40].copy_from_slice(&callback_placement_identity_report_fingerprint.to_le_bytes());
+    prefix[40] = 0;
+    prefix[41..49].copy_from_slice(&(path.len() as u64).to_le_bytes());
+    digest.raw(&prefix);
     digest.raw(path);
-    digest.u64(container_byte_count as u64);
-    digest.raw(container_digest.as_bytes());
+    let mut suffix = [0u8; 40];
+    suffix[0..8].copy_from_slice(&(container_byte_count as u64).to_le_bytes());
+    suffix[8..40].copy_from_slice(container_digest.as_bytes());
+    digest.raw(&suffix);
     ExecutableInstallationEvidenceDigest::from_digest(digest.finish())
 }
 
@@ -66,19 +70,23 @@ pub(crate) fn native_publication_inputs_digest(
 ) -> NativePublicationInputsDigest {
     // Replay reports are deliberately excluded from the v2 input commitment.
     let mut digest = DomainDigestEncoder::new(b"omega.native-publication-inputs.blake3.v2\0");
-    digest.raw(native_artifact_identity);
-    digest.u64(semantic_bytes.len() as u64);
+    let mut prefix = [0u8; 40];
+    prefix[0..32].copy_from_slice(native_artifact_identity);
+    prefix[32..40].copy_from_slice(&(semantic_bytes.len() as u64).to_le_bytes());
+    digest.raw(&prefix);
     digest.raw(semantic_bytes);
-    digest.raw(&target.wire_identity_bytes());
-    digest.raw(final_image_symbol_digest.as_bytes());
-    digest.byte(u8::from(boundary_contract_report_fingerprint.is_some()));
-    digest.raw(
+    let mut suffix = [0u8; 99];
+    suffix[0..18].copy_from_slice(&target.wire_identity_bytes());
+    suffix[18..50].copy_from_slice(final_image_symbol_digest.as_bytes());
+    suffix[50] = u8::from(boundary_contract_report_fingerprint.is_some());
+    suffix[51..59].copy_from_slice(
         &boundary_contract_report_fingerprint
             .unwrap_or_default()
             .to_le_bytes(),
     );
-    digest.raw(inventory_digest.as_bytes());
-    digest.raw(&inventory_report_fingerprint.to_le_bytes());
+    suffix[59..91].copy_from_slice(inventory_digest.as_bytes());
+    suffix[91..99].copy_from_slice(&inventory_report_fingerprint.to_le_bytes());
+    digest.raw(&suffix);
     NativePublicationInputsDigest::from_digest(digest.finish())
 }
 
@@ -92,17 +100,15 @@ pub(crate) fn native_publication_evidence_digest(
     container_digest: ExecutableContainerDigest,
 ) -> NativePublicationEvidenceDigest {
     let mut digest = DomainDigestEncoder::new(b"omega.native-publication-evidence.blake3.v2\0");
-    digest.raw(native_artifact_identity);
-    digest.raw(publication_inputs_digest.as_bytes());
-    digest.raw(inventory_digest.as_bytes());
-    for value in [
-        callback_placement_identity_report_fingerprint,
-        inventory_report_fingerprint,
-        container_byte_count as u64,
-    ] {
-        digest.raw(&value.to_le_bytes());
-    }
-    digest.raw(container_digest.as_bytes());
+    let mut payload = [0u8; 152];
+    payload[0..32].copy_from_slice(native_artifact_identity);
+    payload[32..64].copy_from_slice(publication_inputs_digest.as_bytes());
+    payload[64..96].copy_from_slice(inventory_digest.as_bytes());
+    payload[96..104].copy_from_slice(&callback_placement_identity_report_fingerprint.to_le_bytes());
+    payload[104..112].copy_from_slice(&inventory_report_fingerprint.to_le_bytes());
+    payload[112..120].copy_from_slice(&(container_byte_count as u64).to_le_bytes());
+    payload[120..152].copy_from_slice(container_digest.as_bytes());
+    digest.raw(&payload);
     NativePublicationEvidenceDigest::from_digest(digest.finish())
 }
 
@@ -403,12 +409,16 @@ fn wasm_installation_evidence_digest(
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
         b"omega.installed-wasm-publication-evidence.blake3.v1\0",
     );
-    digest.raw(wasm_artifact_identity);
     let path = output_path.as_os_str().as_encoded_bytes();
-    digest.u64(path.len() as u64);
+    let mut prefix = [0u8; 40];
+    prefix[0..32].copy_from_slice(wasm_artifact_identity);
+    prefix[32..40].copy_from_slice(&(path.len() as u64).to_le_bytes());
+    digest.raw(&prefix);
     digest.raw(path);
-    digest.u64(container_byte_count as u64);
-    digest.raw(container_digest.as_bytes());
+    let mut suffix = [0u8; 40];
+    suffix[0..8].copy_from_slice(&(container_byte_count as u64).to_le_bytes());
+    suffix[8..40].copy_from_slice(container_digest.as_bytes());
+    digest.raw(&suffix);
     digest.finish()
 }
 

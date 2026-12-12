@@ -818,6 +818,76 @@ fn rehome_origin_instruction(
     }
 }
 
+/// Compact zero-allocation summary of which virtual registers cite an
+/// instruction as their `VirtualRegisterOrigin`.
+#[derive(Clone, Copy)]
+enum InstOriginVregs {
+    Single(VirtualRegisterId),
+    Multiple,
+}
+
+impl InstOriginVregs {
+    #[inline]
+    fn record(&mut self, vreg: VirtualRegisterId) {
+        if let Self::Single(existing) = *self
+            && existing != vreg
+        {
+            *self = Self::Multiple;
+        }
+    }
+
+    #[inline]
+    fn has_other_than(self, vreg: VirtualRegisterId) -> bool {
+        match self {
+            Self::Single(existing) => existing != vreg,
+            Self::Multiple => true,
+        }
+    }
+}
+
+/// Stack-allocated arm block chain (holds up to `MAX_ARM_CHAIN_LEN` arm blocks
+/// plus one terminal return block for return-diamond lowering).
+#[derive(Clone, Copy)]
+struct ArmChain {
+    blocks: [usize; MAX_ARM_CHAIN_LEN + 1],
+    len: usize,
+}
+
+impl ArmChain {
+    #[inline]
+    const fn new() -> Self {
+        Self {
+            blocks: [0; MAX_ARM_CHAIN_LEN + 1],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, block: usize) {
+        self.blocks[self.len] = block;
+        self.len += 1;
+    }
+}
+
+impl std::ops::Deref for ArmChain {
+    type Target = [usize];
+
+    #[inline]
+    fn deref(&self) -> &[usize] {
+        &self.blocks[..self.len]
+    }
+}
+
+impl<'a> IntoIterator for &'a ArmChain {
+    type Item = &'a usize;
+    type IntoIter = std::slice::Iter<'a, usize>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.blocks[..self.len].iter()
+    }
+}
+
 /// Rewrites an arm's instructions so that any definition of a shared multi-def
 /// destination `d` in `shared_mdefs` writes into a fresh temporary vreg instead
 /// (or elides a pure `CopyI64(src -> d)` directly to `src`), returning the
@@ -827,7 +897,7 @@ fn lower_arm_shared_defs(
     insts: Vec<SelectedInstruction>,
     shared_mdefs: &SmallVregSet,
     vreg_info: &DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
-    origin_vregs_by_inst: &DenseIdMap<SelectedInstructionId, Vec<VirtualRegisterId>>,
+    origin_vregs_by_inst: &DenseIdMap<SelectedInstructionId, InstOriginVregs>,
     gpr64_class: RegisterClassId,
     next_vreg_id: &mut u32,
     new_vregs: &mut Vec<VirtualRegister>,
@@ -862,7 +932,7 @@ fn lower_arm_shared_defs(
                 // depends on this instruction id.
                 let other_origin_depends = origin_vregs_by_inst
                     .get(&inst.id)
-                    .is_some_and(|regs| regs.iter().any(|&r| r != def_vreg));
+                    .is_some_and(|regs| regs.has_other_than(def_vreg));
                 if matches!(inst.kind, SelectedInstructionKind::CopyI64)
                     && inst.operands.len() == 2
                     && inst.operands[0].access == RegisterOperandAccess::Use
@@ -939,8 +1009,12 @@ pub(super) fn merge_provenance_data(
             dst_data.edges.push(edge);
         }
     }
-    dst_data.edges.sort();
-    dst_data.edges.dedup();
+    if dst_data.edges.len() > 1 {
+        if !dst_data.edges.is_sorted() {
+            dst_data.edges.sort();
+        }
+        dst_data.edges.dedup();
+    }
     *dst = SelectedInstructionProvenance::from_data(dst_data);
 }
 
@@ -1305,11 +1379,11 @@ fn follow_arm_chain<'a>(
 ) -> Option<(
     usize,
     &'a selected_instructions::SelectedSuccessor,
-    Vec<usize>,
+    ArmChain,
 )> {
     let mut cur_edge = start_edge;
     let mut cur_idx = *index_by_id.get(&cur_edge.block)?;
-    let mut chain = Vec::new();
+    let mut chain = ArmChain::new();
     for _ in 0..MAX_ARM_CHAIN_LEN {
         if cur_idx == entry_idx
             || cur_idx == header_idx
@@ -1388,7 +1462,12 @@ pub(super) fn if_convert_diamonds(
     let jump_implicit_uses = jump_row.implicit_uses.clone();
     let jump_implicit_defs = jump_row.implicit_defs.clone();
     let jump_clobbers = jump_row.clobbers.clone();
-    if function.blocks.len() < 3 {
+    if function.blocks.len() < 3
+        || !function
+            .blocks
+            .iter()
+            .any(|block| extract_conditional_branch(&block.terminator).is_some())
+    {
         return false;
     }
 
@@ -1415,7 +1494,7 @@ pub(super) fn if_convert_diamonds(
         .collect();
     let mut block_has_params: DenseIdSet<SelectedBlockId> =
         DenseIdSet::with_capacity(function.blocks.len());
-    let mut origin_vregs_by_inst: DenseIdMap<SelectedInstructionId, Vec<VirtualRegisterId>> =
+    let mut origin_vregs_by_inst: DenseIdMap<SelectedInstructionId, InstOriginVregs> =
         DenseIdMap::new();
     for r in &function.virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin {
@@ -1423,8 +1502,8 @@ pub(super) fn if_convert_diamonds(
         }
         if let Some(inst_id) = origin_instruction(r.origin) {
             origin_vregs_by_inst
-                .get_or_insert_with(inst_id, Vec::new)
-                .push(r.id);
+                .get_or_insert_with(inst_id, || InstOriginVregs::Single(r.id))
+                .record(r.id);
         }
     }
     let use_counts = cleanup::collect_vreg_use_counts(function);
@@ -1702,8 +1781,12 @@ pub(super) fn if_convert_diamonds(
                                 data.work.push(*w);
                             }
                         }
-                        data.edges.sort();
-                        data.edges.dedup();
+                        if data.edges.len() > 1 {
+                            if !data.edges.is_sorted() {
+                                data.edges.sort();
+                            }
+                            data.edges.dedup();
+                        }
                         merged_prov = SelectedInstructionProvenance::from_data(data);
                     }
                 }
@@ -1720,8 +1803,12 @@ pub(super) fn if_convert_diamonds(
                         data.work.push(*w);
                     }
                 }
-                data.edges.sort();
-                data.edges.dedup();
+                if data.edges.len() > 1 {
+                    if !data.edges.is_sorted() {
+                        data.edges.sort();
+                    }
+                    data.edges.dedup();
+                }
                 merged_prov = SelectedInstructionProvenance::from_data(data);
             }
             for &idx in &full_else[..full_else.len() - 1] {
@@ -1983,7 +2070,7 @@ pub(super) fn if_convert_diamonds(
                         && use_counts.get(s_e.virtual_register.0).copied().unwrap_or(0) == 0
                         && origin_vregs_by_inst
                             .get(&st_e.id)
-                            .is_none_or(|regs| regs.iter().all(|&r| r == s_e.virtual_register))
+                            .is_none_or(|regs| !regs.has_other_than(s_e.virtual_register))
                 }
                 _ => false,
             };
@@ -2578,9 +2665,9 @@ pub(super) fn if_convert_diamonds(
                                     && inst.implicit_defs.is_empty()
                                     && inst.clobbers.is_empty()
                                     && inst.provenance.obligations.is_empty()
-                                    && !origin_vregs_by_inst.get(&inst.id).is_some_and(|regs| {
-                                        regs.iter().any(|&r| r != remapped_vreg)
-                                    })
+                                    && !origin_vregs_by_inst
+                                        .get(&inst.id)
+                                        .is_some_and(|regs| regs.has_other_than(remapped_vreg))
                             }) {
                                 let dead = arm_insts.remove(pos);
                                 merge_provenance_data(&mut merged_prov, dead.provenance);
@@ -2763,7 +2850,7 @@ pub(super) fn if_convert_diamonds(
                             let dst = inst.operands[0].virtual_register;
                             let other_origin = origin_vregs_by_inst
                                 .get(&inst.id)
-                                .is_some_and(|regs| regs.iter().any(|&r| r != dst));
+                                .is_some_and(|regs| regs.has_other_than(dst));
                             if dst != stored_vreg
                                 && !multi_def_vregs.contains(&dst)
                                 && !other_origin

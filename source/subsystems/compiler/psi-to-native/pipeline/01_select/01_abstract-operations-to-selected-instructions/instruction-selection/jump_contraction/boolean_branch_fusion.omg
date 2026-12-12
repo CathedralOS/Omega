@@ -1,0 +1,504 @@
+/*
+boolean_branch_fusion.omg:
+1:1 Omega port of
+`instruction-selection/src/instruction_selection/selection/transport/jump_contraction/boolean_branch_fusion.rs`:
+- Boolean-branch join block matcher (`match_boolean_join_block`)
+- Constant-argument predecessor matcher (`match_constant_join_predecessor`)
+- Materialized boolean branch fusion planner (`plan_materialized_boolean_branch_fusion`)
+  covering `MaterializeBoolean{Equal,U64LessThan,I64LessThan,U64LessOrEqual,I64LessOrEqual}`,
+  dead `CopyI64` tail detection, `<=` operand-swap and unsigned immediate bump (`k < 4095`),
+  and fallthrough-preserving branch polarity inversion (`invert_branch_for_fallthrough`).
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const INST_OTHER: u8 = 0u8;
+public const INST_COMPARE_I64_ZERO: u8 = 1u8;
+public const INST_COPY_I64: u8 = 2u8;
+public const INST_MATERIALIZE_I64: u8 = 3u8;
+public const INST_MAT_BOOL_EQUAL: u8 = 4u8;
+public const INST_MAT_BOOL_U64_LT: u8 = 5u8;
+public const INST_MAT_BOOL_I64_LT: u8 = 6u8;
+public const INST_MAT_BOOL_U64_LE: u8 = 7u8;
+public const INST_MAT_BOOL_I64_LE: u8 = 8u8;
+public const INST_COMPARE_I64: u8 = 9u8;
+public const INST_COMPARE_I64_IMM_UNSIGNED: u8 = 10u8;
+
+public const BRANCH_NON_ZERO: u8 = 1u8;
+public const BRANCH_ZERO: u8 = 2u8;
+public const BRANCH_U64_LT: u8 = 3u8;
+public const BRANCH_I64_LT: u8 = 4u8;
+public const BRANCH_U64_GE: u8 = 5u8;
+public const BRANCH_I64_GE: u8 = 6u8;
+
+public const REWRITE_NONE: u8 = 0u8;
+public const REWRITE_BRANCH_ONLY: u8 = 1u8;
+public const REWRITE_SWAP_COMPARE_AND_BRANCH: u8 = 2u8;
+public const REWRITE_BUMP_IMM_AND_BRANCH: u8 = 3u8;
+
+public data BooleanChainInst [copy] {
+    instruction_id: u32;
+    kind: u8;
+    source_register: u32;
+    dest_register: u32;
+    immediate_u64: u64;
+    is_nonzero_immediate: bool;
+    plain_operands: bool;
+    has_obligations: bool;
+    has_memory_access: bool;
+}
+
+public data JoinMatchResult [copy] {
+    matched: bool;
+    parameter_register: u32;
+}
+
+public data ConstantPredMatchResult [copy] {
+    matched: bool;
+    materialize_index: u64;
+    is_true: bool;
+}
+
+public data BooleanBranchFusionPlan [copy] {
+    matched: bool;
+    rewrite_kind: u8;
+    fused_branch_kind: u8;
+    bumped_immediate: u64;
+    remove_from_index: u64;
+    dead_copy_count: u64;
+    materialize_is_dead: bool;
+}
+
+data CopyWalkResult [copy] {
+    valid: bool;
+    current_register: u32;
+    stop_index: u64;
+}
+
+data DeadCopyCountResult [copy] {
+    dead_copies: u64;
+    all_copies_dead: bool;
+    first_dead_copy_index: u64;
+}
+
+// 1:1 port of the branch polarity inversion preserving `encoding-and-layout`'s
+// unique-fallthrough invariant when `fallthrough_is_true` (lines 985-1006).
+public machine invert_branch_for_fallthrough(
+    branch_kind: u8,
+    fallthrough_is_true: bool
+) -> u8 {
+    match fallthrough_is_true {
+        false -> branch_kind,
+        true ->
+            match branch_kind == BRANCH_ZERO {
+                true -> BRANCH_NON_ZERO,
+                false ->
+                    match branch_kind == BRANCH_U64_LT {
+                        true -> BRANCH_U64_GE,
+                        false ->
+                            match branch_kind == BRANCH_I64_LT {
+                                true -> BRANCH_I64_GE,
+                                false ->
+                                    match branch_kind == BRANCH_U64_GE {
+                                        true -> BRANCH_U64_LT,
+                                        false ->
+                                            match branch_kind == BRANCH_I64_GE {
+                                                true -> BRANCH_I64_LT,
+                                                false -> branch_kind
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of boolean-join block eligibility in `thread_boolean_joins` (lines 219-320).
+public machine match_boolean_join_block(
+    is_entry_block: bool,
+    is_source_block: bool,
+    block_param_count: u32,
+    pred_count: u32,
+    has_settlement: bool,
+    terminator_is_plain_bool_branch: bool,
+    block_param_register: u32,
+    vreg_uses: @[u32],
+    instructions: @[BooleanChainInst]
+) -> JoinMatchResult {
+    let header_ok: bool = !is_entry_block && is_source_block && block_param_count == 1u32 && pred_count > 0u32 && !has_settlement && terminator_is_plain_bool_branch
+        && instructions.length > 0u64;
+    match header_ok {
+        false -> JoinMatchResult { matched: false, parameter_register: 0u32 },
+        true -> {
+            let cmp_index: u64 = instructions.length - 1u64;
+            let cmp: BooleanChainInst = instructions[cmp_index];
+            let cmp_ok: bool = cmp.kind == INST_COMPARE_I64_ZERO && cmp.plain_operands && !cmp.has_obligations && !cmp.has_memory_access;
+            match cmp_ok {
+                false -> JoinMatchResult { matched: false, parameter_register: 0u32 },
+                true -> {
+                    let walk: CopyWalkResult = walk_copy_chain_to_zero(instructions, vreg_uses, cmp.source_register, cmp_index);
+                    let param_slot: u64 = walk.current_register as u64;
+                    let param_ok: bool = walk.valid && walk.current_register == block_param_register && param_slot < vreg_uses.length && vreg_uses[param_slot] == 1u32;
+                    JoinMatchResult { matched: param_ok, parameter_register: walk.current_register }
+                }
+            }
+        }
+    }
+
+    machine walk_copy_chain_to_zero(
+        instructions: @[BooleanChainInst],
+        vreg_uses: @[u32],
+        current_reg: u32,
+        scan_index: u64
+    ) -> CopyWalkResult
+        requires scan_index <= instructions.length
+        terminates by scan_index
+    {
+        transition (scan_index == 0u64) {
+            true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
+            false -> {
+                let prev_index: u64 = scan_index - 1u64;
+                let prev: BooleanChainInst = instructions[prev_index];
+                let reg_slot: u64 = current_reg as u64;
+                let step_ok: bool = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_obligations && !prev.has_memory_access && prev.dest_register == current_reg
+                    && reg_slot < vreg_uses.length && vreg_uses[reg_slot] == 1u32;
+                match step_ok {
+                    false -> CopyWalkResult {
+                            valid: false,
+                            current_register: current_reg,
+                            stop_index: scan_index
+                        },
+                    true -> walk_copy_chain_to_zero(instructions, vreg_uses, prev.source_register, prev_index)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of constant-argument predecessor matching in `thread_boolean_joins` (lines 414-498).
+public machine match_constant_join_predecessor(
+    argument_register: u32,
+    has_max_settlement: bool,
+    max_settlement_index: u64,
+    vreg_uses: @[u32],
+    vreg_result_or_scratch_inst: @[u32],
+    instructions: @[BooleanChainInst]
+) -> ConstantPredMatchResult {
+    let walk: CopyWalkResult = walk_trailing_copies(instructions, vreg_uses, vreg_result_or_scratch_inst, argument_register, instructions.length);
+    match walk.stop_index == 0u64 {
+        true -> ConstantPredMatchResult { matched: false, materialize_index: 0u64, is_true: false },
+        false -> {
+            let mat_index: u64 = walk.stop_index - 1u64;
+            let settlement_blocks: bool = has_max_settlement && max_settlement_index >= mat_index;
+            match settlement_blocks || mat_index >= instructions.length {
+                true -> ConstantPredMatchResult { matched: false, materialize_index: 0u64, is_true: false },
+                false -> {
+                    let mat: BooleanChainInst = instructions[mat_index];
+                    let reg_slot: u64 = walk.current_register as u64;
+                    let mat_ok: bool = mat.kind == INST_MATERIALIZE_I64 && mat.plain_operands && !mat.has_obligations && !mat.has_memory_access
+                        && mat.dest_register == walk.current_register && reg_slot < vreg_uses.length && vreg_uses[reg_slot] == 1u32 && reg_slot < vreg_result_or_scratch_inst.length
+                        && vreg_result_or_scratch_inst[reg_slot] == mat.instruction_id;
+                    ConstantPredMatchResult {
+                        matched: mat_ok,
+                        materialize_index: mat_index,
+                        is_true: mat.is_nonzero_immediate
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_trailing_copies(
+        instructions: @[BooleanChainInst],
+        vreg_uses: @[u32],
+        vreg_origin_inst: @[u32],
+        current_reg: u32,
+        scan_index: u64
+    ) -> CopyWalkResult
+        requires scan_index <= instructions.length
+        ensures result.stop_index <= instructions.length
+        terminates by scan_index
+    {
+        transition (scan_index == 0u64) {
+            true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
+            false -> {
+                let prev_index: u64 = scan_index - 1u64;
+                let prev: BooleanChainInst = instructions[prev_index];
+                let reg_slot: u64 = current_reg as u64;
+                let step_ok: bool = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_obligations && !prev.has_memory_access && prev.dest_register == current_reg
+                    && reg_slot < vreg_uses.length && vreg_uses[reg_slot] == 1u32 && reg_slot < vreg_origin_inst.length && vreg_origin_inst[reg_slot] == prev.instruction_id;
+                match step_ok {
+                    false -> CopyWalkResult {
+                            valid: true,
+                            current_register: current_reg,
+                            stop_index: scan_index
+                        },
+                    true -> walk_trailing_copies(instructions, vreg_uses, vreg_origin_inst, prev.source_register, prev_index)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `fuse_materialized_boolean_branches` planning (lines 732-1010).
+public machine plan_materialized_boolean_branch_fusion(
+    both_semantic: bool,
+    fallthrough_is_true: bool,
+    has_max_settlement: bool,
+    max_settlement_index: u64,
+    vreg_uses: @[u32],
+    vreg_result_inst: @[u32],
+    instructions: @[BooleanChainInst]
+) -> BooleanBranchFusionPlan {
+    let empty_plan: BooleanBranchFusionPlan = BooleanBranchFusionPlan {
+        matched: false,
+        rewrite_kind: REWRITE_NONE,
+        fused_branch_kind: 0u8,
+        bumped_immediate: 0u64,
+        remove_from_index: 0u64,
+        dead_copy_count: 0u64,
+        materialize_is_dead: false
+    };
+    match !both_semantic || instructions.length == 0u64 {
+        true -> empty_plan,
+        false -> {
+            let cmp_zero_index: u64 = instructions.length - 1u64;
+            let cmp_zero: BooleanChainInst = instructions[cmp_zero_index];
+            let cmp_ok: bool = cmp_zero.kind == INST_COMPARE_I64_ZERO && cmp_zero.plain_operands && !cmp_zero.has_memory_access;
+            match cmp_ok {
+                false -> empty_plan,
+                true -> {
+                    let walk: CopyWalkResult = walk_copies_plain(instructions, cmp_zero.source_register, cmp_zero_index);
+                    match walk.stop_index == 0u64 {
+                        true -> empty_plan,
+                        false -> {
+                            let mat_index: u64 = walk.stop_index - 1u64;
+                            let settlement_blocks: bool = has_max_settlement && max_settlement_index >= mat_index;
+                            match settlement_blocks || mat_index >= instructions.length {
+                                true -> empty_plan,
+                                false -> {
+                                    let mat: BooleanChainInst = instructions[mat_index];
+                                    let is_mat_bool: bool = mat.kind == INST_MAT_BOOL_EQUAL || mat.kind == INST_MAT_BOOL_U64_LT || mat.kind == INST_MAT_BOOL_I64_LT
+                                        || mat.kind == INST_MAT_BOOL_U64_LE || mat.kind == INST_MAT_BOOL_I64_LE;
+                                    let mat_ok: bool = is_mat_bool && mat.plain_operands && !mat.has_memory_access && mat.dest_register == walk.current_register;
+                                    match mat_ok {
+                                        false -> empty_plan,
+                                        true -> {
+                                            let dead_info: DeadCopyCountResult = count_dead_copies(
+                                                instructions,
+                                                vreg_uses,
+                                                vreg_result_inst,
+                                                cmp_zero_index,
+                                                walk.stop_index,
+                                                0u64,
+                                                cmp_zero_index
+                                            );
+                                            let mat_reg_slot: u64 = walk.current_register as u64;
+                                            let mat_is_dead: bool = dead_info.all_copies_dead && mat_reg_slot < vreg_uses.length && vreg_uses[mat_reg_slot] == 1u32
+                                                && mat_reg_slot < vreg_result_inst.length && vreg_result_inst[mat_reg_slot] == mat.instruction_id;
+                                            let remove_from: u64 = match mat_is_dead {
+                                                true -> mat_index,
+                                                false ->
+                                                    match dead_info.dead_copies > 0u64 {
+                                                        true -> dead_info.first_dead_copy_index,
+                                                        false -> cmp_zero_index
+                                                    }
+                                            };
+                                            build_plan(instructions, mat.kind, mat_index, mat_is_dead, dead_info.dead_copies, remove_from, fallthrough_is_true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_copies_plain(
+        instructions: @[BooleanChainInst],
+        current_reg: u32,
+        scan_index: u64
+    ) -> CopyWalkResult
+        requires scan_index <= instructions.length
+        ensures result.stop_index <= scan_index
+        terminates by scan_index
+    {
+        transition (scan_index == 0u64) {
+            true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
+            false -> {
+                let prev_index: u64 = scan_index - 1u64;
+                let prev: BooleanChainInst = instructions[prev_index];
+                let step_ok: bool = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_memory_access && prev.dest_register == current_reg;
+                match step_ok {
+                    false -> CopyWalkResult {
+                            valid: true,
+                            current_register: current_reg,
+                            stop_index: scan_index
+                        },
+                    true -> walk_copies_plain(instructions, prev.source_register, prev_index)
+                }
+            }
+        }
+    }
+
+    machine count_dead_copies(
+        instructions: @[BooleanChainInst],
+        vreg_uses: @[u32],
+        vreg_result_inst: @[u32],
+        cursor: u64,
+        copy_start: u64,
+        dead_so_far: u64,
+        first_dead_index: u64
+    ) -> DeadCopyCountResult
+        requires copy_start <= cursor && cursor <= instructions.length
+        requires dead_so_far <= instructions.length
+        terminates by cursor - copy_start
+    {
+        transition (cursor == copy_start) {
+            true -> DeadCopyCountResult {
+                    dead_copies: dead_so_far,
+                    all_copies_dead: true,
+                    first_dead_copy_index: first_dead_index
+                },
+            false -> {
+                let copy_index: u64 = cursor - 1u64;
+                let row: BooleanChainInst = instructions[copy_index];
+                let dst_slot: u64 = row.dest_register as u64;
+                let is_dead: bool = dst_slot < vreg_uses.length && vreg_uses[dst_slot] == 1u32 && dst_slot < vreg_result_inst.length && vreg_result_inst[dst_slot] == row.instruction_id;
+                match is_dead {
+                    false -> DeadCopyCountResult {
+                            dead_copies: dead_so_far,
+                            all_copies_dead: false,
+                            first_dead_copy_index: first_dead_index
+                        },
+                    true -> {
+                        let next_dead: u64 = match dead_so_far < instructions.length {
+                            true -> dead_so_far + 1u64,
+                            false -> dead_so_far
+                        };
+                        count_dead_copies(instructions, vreg_uses, vreg_result_inst, copy_index, copy_start, next_dead, copy_index)
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_plan(
+        instructions: @[BooleanChainInst],
+        mat_kind: u8,
+        mat_index: u64,
+        mat_is_dead: bool,
+        dead_copies: u64,
+        remove_from: u64,
+        fallthrough_is_true: bool
+    ) -> BooleanBranchFusionPlan
+        requires mat_index < instructions.length
+    {
+        let empty_plan: BooleanBranchFusionPlan = BooleanBranchFusionPlan {
+            matched: false,
+            rewrite_kind: REWRITE_NONE,
+            fused_branch_kind: 0u8,
+            bumped_immediate: 0u64,
+            remove_from_index: 0u64,
+            dead_copy_count: 0u64,
+            materialize_is_dead: false
+        };
+        match mat_kind == INST_MAT_BOOL_EQUAL {
+            true ->
+                BooleanBranchFusionPlan {
+                    matched: true,
+                    rewrite_kind: REWRITE_BRANCH_ONLY,
+                    fused_branch_kind: invert_branch_for_fallthrough(BRANCH_ZERO, fallthrough_is_true),
+                    bumped_immediate: 0u64,
+                    remove_from_index: remove_from,
+                    dead_copy_count: dead_copies,
+                    materialize_is_dead: mat_is_dead
+                },
+            false ->
+                match mat_kind == INST_MAT_BOOL_U64_LT {
+                    true ->
+                        BooleanBranchFusionPlan {
+                            matched: true,
+                            rewrite_kind: REWRITE_BRANCH_ONLY,
+                            fused_branch_kind: invert_branch_for_fallthrough(BRANCH_U64_LT, fallthrough_is_true),
+                            bumped_immediate: 0u64,
+                            remove_from_index: remove_from,
+                            dead_copy_count: dead_copies,
+                            materialize_is_dead: mat_is_dead
+                        },
+                    false ->
+                        match mat_kind == INST_MAT_BOOL_I64_LT {
+                            true ->
+                                BooleanBranchFusionPlan {
+                                    matched: true,
+                                    rewrite_kind: REWRITE_BRANCH_ONLY,
+                                    fused_branch_kind: invert_branch_for_fallthrough(BRANCH_I64_LT, fallthrough_is_true),
+                                    bumped_immediate: 0u64,
+                                    remove_from_index: remove_from,
+                                    dead_copy_count: dead_copies,
+                                    materialize_is_dead: mat_is_dead
+                                },
+                            false ->
+                                match !mat_is_dead || mat_index == 0u64 {
+                                    true -> empty_plan,
+                                    false -> {
+                                        let is_signed: bool = mat_kind == INST_MAT_BOOL_I64_LE;
+                                        let cmp: BooleanChainInst = instructions[mat_index - 1u64];
+                                        match cmp.kind == INST_COMPARE_I64 && cmp.plain_operands {
+                                            true -> {
+                                                let base_branch: u8 = match is_signed {
+                                                    true -> BRANCH_I64_GE,
+                                                    false -> BRANCH_U64_GE
+                                                };
+                                                BooleanBranchFusionPlan {
+                                                    matched: true,
+                                                    rewrite_kind: REWRITE_SWAP_COMPARE_AND_BRANCH,
+                                                    fused_branch_kind: invert_branch_for_fallthrough(base_branch, fallthrough_is_true),
+                                                    bumped_immediate: 0u64,
+                                                    remove_from_index: remove_from,
+                                                    dead_copy_count: dead_copies,
+                                                    materialize_is_dead: mat_is_dead
+                                                }
+                                            },
+                                            false ->
+                                                match cmp.kind == INST_COMPARE_I64_IMM_UNSIGNED && cmp.immediate_u64 < 4095u64 {
+                                                    true -> {
+                                                        let base_branch: u8 = match is_signed {
+                                                            true -> BRANCH_I64_LT,
+                                                            false -> BRANCH_U64_LT
+                                                        };
+                                                        BooleanBranchFusionPlan {
+                                                            matched: true,
+                                                            rewrite_kind: REWRITE_BUMP_IMM_AND_BRANCH,
+                                                            fused_branch_kind: invert_branch_for_fallthrough(base_branch, fallthrough_is_true),
+                                                            bumped_immediate: cmp.immediate_u64 + 1u64,
+                                                            remove_from_index: remove_from,
+                                                            dead_copy_count: dead_copies,
+                                                            materialize_is_dead: mat_is_dead
+                                                        }
+                                                    },
+                                                    false ->
+                                                        match cmp.kind == INST_COMPARE_I64_ZERO && !is_signed {
+                                                            true ->
+                                                                BooleanBranchFusionPlan {
+                                                                    matched: true,
+                                                                    rewrite_kind: REWRITE_BRANCH_ONLY,
+                                                                    fused_branch_kind: invert_branch_for_fallthrough(BRANCH_ZERO, fallthrough_is_true),
+                                                                    bumped_immediate: 0u64,
+                                                                    remove_from_index: remove_from,
+                                                                    dead_copy_count: dead_copies,
+                                                                    materialize_is_dead: mat_is_dead
+                                                                },
+                                                            false -> empty_plan
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}

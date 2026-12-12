@@ -1,0 +1,191 @@
+// Checked array writes carry their byte count above the field offset.
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/check_state.omg as checked_state;
+use {compiler_psi}/psi.omg;
+use driver/driver.omg as native;
+use representations/output_buffer.omg as buffer;
+use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as words;
+
+public trait ArrayFieldWriteTests {
+    machine run(
+        program: @mutable |pops|::ProgramArena,
+        body: @mutable |psi|::TerminalMachine,
+        checked: @mutable |checked_state|::CheckState,
+        output: @mutable |buffer|::OutputBuffer
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match !condition {
+        true -> {
+            crash Trap;
+        },
+        _ -> {
+        }
+    };
+}
+
+machine contains_word(
+    output: @|buffer|::OutputBuffer,
+    offset: u64,
+    expected: u32
+) -> bool
+    requires offset <= 65536
+    terminates by 65536 - offset
+{
+    transition {
+        offset > 65532 || offset + 4 > output.len -> false,
+        |words|::read_u32_le(@output.bytes[..], offset) == expected -> true,
+        _ -> contains_word(output, offset + 4, expected)
+    }
+}
+
+machine fixed_array_stores(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    checked: @mutable |checked_state|::CheckState,
+    output: @mutable |buffer|::OutputBuffer
+)
+    satisfies ArrayFieldWriteTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(program);
+    |psi|::reset_terminal_machine(body);
+    |psi|::set_machine_address_bytes(body, 8);
+    program.types[3].byte_size = 256;
+    program.types[3].align = 8;
+    let layout: u16 = ((|psi|::TY_LAYOUT_BASE as u64) + 3) as u16;
+    program.decls[10].kind = |arena|::DECL_MACHINE;
+    body.decl_id = 10;
+    body.ret_type = |psi|::TY_UNIT;
+    body.ok = true;
+    checked.ok = true;
+    checked.err_kind = |checked_state|::CHK_OK;
+    let borrowed: u64 = |psi|::push_place_sized(
+        body,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 1,
+            copy_kind: 0,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_BORROW_MUT,
+            elem_type: layout,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        8,
+        8,
+        0
+    );
+    let local: u64 = |psi|::push_place_sized(
+        body,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: layout,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 3
+        },
+        256,
+        8,
+        0
+    );
+    let source: u64 = |psi|::push_place_sized(
+        body,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_ARRAY,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 3,
+            field_count: 48
+        },
+        48,
+        1,
+        0
+    );
+    let value: u64 = |psi|::push_val(body, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_ARRAY, def_inst: 1, src_tok: 0 }, 0);
+    let packed: u64 = (48u64 << 32) | 200u64;
+    _ = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_ARRAY, dst: value, arg0: source, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        body,
+        |psi|::Inst {
+            op: |psi|::OP_FIELD_WRITE,
+            type_id: |psi|::TY_ARRAY,
+            dst: local,
+            arg0: value,
+            arg1: 1,
+            imm: packed,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(
+        body,
+        |psi|::Inst {
+            op: |psi|::OP_DEREF_FIELD_WRITE,
+            type_id: |psi|::TY_ARRAY,
+            dst: borrowed,
+            arg0: value,
+            arg1: 1,
+            imm: packed,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(body, |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+
+    require_true(|native|::emit_body(2, program, body, checked, output));
+    require_true(contains_word(output, 0, 0x910023F0u32)); // add x16, sp, #8 for the source address
+    // add x17, x17, #200 and str x16, [x17, #40] for the final eight bytes.
+    require_true(contains_word(output, 0, 0x91032231u32) && contains_word(output, 0, 0xF9001630u32));
+    require_true(|native|::emit_body(3, program, body, checked, output));
+    require_true(|native|::emit_body(5, program, body, checked, output));
+
+    // A shorter array uses the same frame but needs 8, 4, 2 and 1 byte transfers.
+    body.places[3].field_count = 15;
+    body.insts[2].imm = (15u64 << 32) | 201u64;
+    body.insts[3].imm = 201;
+    require_true(|native|::emit_body(2, program, body, checked, output));
+    require_true(contains_word(output, 0, 0x39003A30u32)); // strb w16, [x17, #14]
+    body.insts[2].imm = packed;
+    require_true(!|native|::emit_body(2, program, body, checked, output));
+    body.insts[2].imm = 201;
+    body.insts[3].imm = packed;
+    require_true(!|native|::emit_body(2, program, body, checked, output));
+    body.insts[3].imm = (15u64 << 32) | 250u64;
+    require_true(!|native|::emit_body(2, program, body, checked, output));
+
+    // Storing a whole array copies the referent and requires equal lengths.
+    body.insts[3].imm = 201;
+    body.places[2].type_id = |psi|::TY_ARRAY;
+    body.places[2].elem_type = |psi|::TY_U8;
+    body.places[2].field_count = 15;
+    body.insts[2].op = |psi|::OP_STORE;
+    body.insts[2].imm = 0;
+    body.insts[2].arg1 = 0;
+    require_true(|native|::emit_body(2, program, body, checked, output));
+    body.places[2].field_count = 16;
+    require_true(!|native|::emit_body(2, program, body, checked, output));
+}

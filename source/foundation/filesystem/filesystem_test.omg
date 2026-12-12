@@ -8,6 +8,8 @@ use file_publication.omg as fp;
 use temporary_directory.omg as td;
 use bound_directory.omg as bd;
 use lock_file.omg as lf;
+use capability_and_custody.omg as cap;
+use windows_capability.omg as wcap;
 
 public trait FilesystemTests {
     machine run()
@@ -276,4 +278,238 @@ public machine test_bound_directory_and_lock_file_policies()
 
     let create_err: |lf|::LockOpenDecision = |lf|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_OTHER_ERROR, true);
     require_true(create_err.status == |lf|::LOCK_ERR_CREATE_FAILED && create_err.open_calls == 1u8);
+}
+
+public machine test_capability_path_open_canonicalize_and_acl_custody()
+    satisfies FilesystemTests::run
+    crashes? Trap
+{
+    // 1. Capability relative path planning with zero dup() syscalls.
+    let dot_plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path("./.");
+    require_true(dot_plan.status == |cap|::PATH_VALID_DOT && dot_plan.uses_borrowed_root && dot_plan.dup_syscalls == 0u64);
+
+    let single_plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path("alpha.bin");
+    require_true(single_plan.status == |cap|::PATH_VALID_RELATIVE && single_plan.parent_hops == 0u64 && single_plan.dup_syscalls == 0u64 && single_plan.uses_borrowed_root
+        && single_plan.leaf_start == 0u64 && single_plan.leaf_length == 9u64);
+
+    let nested_plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path("a/./b/leaf.txt");
+    require_true(nested_plan.status == |cap|::PATH_VALID_RELATIVE && nested_plan.parent_hops == 2u64 && nested_plan.dup_syscalls == 0u64 && !nested_plan.uses_borrowed_root
+        && nested_plan.leaf_start == 6u64 && nested_plan.leaf_length == 8u64);
+
+    require_true(|cap|::plan_capability_relative_path("").status == |cap|::PATH_ERR_EMPTY);
+    require_true(|cap|::plan_capability_relative_path("../outside").status == |cap|::PATH_ERR_ESCAPES_ROOT);
+    require_true(|cap|::plan_capability_relative_path("/etc/passwd").status == |cap|::PATH_ERR_ESCAPES_ROOT);
+    let nul_path: [u8; 3] = [97u8, 0u8, 98u8];
+    require_true(|cap|::plan_capability_relative_path(@nul_path[..]).status == |cap|::PATH_ERR_INTERIOR_NUL);
+
+    // 2. OpenOptions admission and POSIX flag assembly.
+    mutable opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    require_true(|cap|::plan_capability_open(false, @opts).status == |cap|::OPEN_ERR_NO_ACCESS_MODE);
+
+    opts.read = true;
+    let dot_open: |cap|::OpenPlanResult = |cap|::plan_capability_open(true, @opts);
+    require_true(dot_open.status == |cap|::OPEN_OK && dot_open.clones_root_directory);
+
+    opts.write = true;
+    require_true(|cap|::plan_capability_open(true, @opts).status == |cap|::OPEN_ERR_DIRECTORY_WRITE);
+
+    opts.create_new = true;
+    opts.follow_symlinks = false;
+    let create_open: |cap|::OpenPlanResult = |cap|::plan_capability_open(false, @opts);
+    let expected_flags: u32 = |cap|::POSIX_O_RDWR | |cap|::POSIX_O_CLOEXEC | |cap|::POSIX_O_CREAT | |cap|::POSIX_O_EXCL | |cap|::POSIX_O_NOFOLLOW;
+    require_true(create_open.status == |cap|::OPEN_OK && !create_open.clones_root_directory && create_open.posix_flags == expected_flags);
+
+    // 3. Canonicalize depth, parent escape rejection, and 40-hop symlink ceiling.
+    mutable canon: |cap|::CanonicalizeStepState = |cap|::canonicalize_init();
+    require_true(!|cap|::canonicalize_step_parent(@mutable canon));
+    require_true(canon.status == |cap|::CANON_ERR_ESCAPES_ROOT);
+
+    canon = |cap|::canonicalize_init();
+    require_true(|cap|::canonicalize_step_normal(@mutable canon, false, false));
+    require_true(|cap|::canonicalize_step_normal(@mutable canon, false, false));
+    require_true(|cap|::canonicalize_step_parent(@mutable canon));
+    require_true(canon.resolved_depth == 1u64);
+    require_true(!|cap|::canonicalize_step_normal(@mutable canon, true, true));
+    require_true(canon.status == |cap|::CANON_ERR_ESCAPES_ROOT);
+
+    canon = |cap|::canonicalize_init();
+    canon.symlinks_followed = |cap|::MAX_SYMLINK_DEPTH;
+    require_true(!|cap|::canonicalize_step_normal(@mutable canon, true, false));
+    require_true(canon.status == |cap|::CANON_ERR_TOO_MANY_SYMLINKS);
+
+    // 4. FileType, Permissions, ObjectIdentity, and macOS Extended ACL custody.
+    require_true(|cap|::classify_posix_mode_type(|cap|::POSIX_S_IFREG | 420u32) == |cap|::FILE_TYPE_REGULAR);
+    require_true(|cap|::classify_posix_mode_type(|cap|::POSIX_S_IFDIR | 493u32) == |cap|::FILE_TYPE_DIRECTORY);
+    require_true(|cap|::classify_dirent_type(|cap|::DIRENT_DT_LNK) == |cap|::FILE_TYPE_SYMLINK);
+    require_true(|cap|::classify_dirent_type(|cap|::DIRENT_DT_UNKNOWN) == |cap|::FILE_TYPE_UNKNOWN);
+
+    require_true(!|cap|::permissions_is_readonly(420u32));
+    let ro_mode: u32 = |cap|::permissions_with_readonly(420u32, true);
+    require_true(|cap|::permissions_is_readonly(ro_mode) && ro_mode == 292u32);
+    require_true(!|cap|::permissions_is_readonly(|cap|::permissions_with_readonly(ro_mode, false)));
+
+    let id_a: |cap|::ObjectIdentity = |cap|::windows_file_identity(7u32, 1u32, 2u32);
+    let id_b: |cap|::ObjectIdentity = |cap|::windows_file_identity(7u32, 1u32, 2u32);
+    let id_none: |cap|::ObjectIdentity = |cap|::ObjectIdentity {
+        has_identity: false,
+        volume_id: 7u64,
+        object_id: 4294967298u64
+    };
+    require_true(|cap|::same_filesystem_object_identity(@id_a, @id_b));
+    require_true(!|cap|::same_filesystem_object_identity(@id_a, @id_none));
+
+    require_true(|cap|::classify_acl_null_error(true, true) == |cap|::ACL_RESULT_NO_ALLOW);
+    require_true(|cap|::classify_acl_null_error(true, false) == |cap|::ACL_RESULT_NOT_FOUND_ERROR);
+    require_true(|cap|::classify_acl_null_error(false, true) == |cap|::ACL_RESULT_IO_ERROR);
+
+    let deny_only: [i32; 2] = [|cap|::ACL_EXTENDED_DENY, |cap|::ACL_EXTENDED_DENY];
+    let has_allow: [i32; 2] = [|cap|::ACL_EXTENDED_DENY, |cap|::ACL_EXTENDED_ALLOW];
+    let unknown_tag: [i32; 1] = [99i32];
+    require_true(|cap|::inspect_extended_acl_entry_tags(@deny_only[..]) == |cap|::ACL_RESULT_NO_ALLOW);
+    require_true(|cap|::inspect_extended_acl_entry_tags(@has_allow[..]) == |cap|::ACL_RESULT_HAS_ALLOW);
+    require_true(|cap|::inspect_extended_acl_entry_tags(@unknown_tag[..]) == |cap|::ACL_RESULT_INVALID_TAG);
+}
+
+public machine test_windows_capability_open_filetime_and_reparse_decoding()
+    satisfies FilesystemTests::run
+    crashes? Trap
+{
+    // 1. UTF-16 component validation rejects empty, NUL, '/', and '\\'.
+    let good_name: [u16; 4] = [97u16, 46u16, 114u16, 115u16];
+    let slash_name: [u16; 3] = [97u16, 47u16, 98u16];
+    let backslash_name: [u16; 3] = [97u16, 92u16, 98u16];
+    let nul_name: [u16; 2] = [97u16, 0u16];
+    require_true(|wcap|::validate_windows_wide_component(@good_name[..]));
+    require_true(!|wcap|::validate_windows_wide_component(@good_name[0u64..0u64]));
+    require_true(!|wcap|::validate_windows_wide_component(@slash_name[..]));
+    require_true(!|wcap|::validate_windows_wide_component(@backslash_name[..]));
+    require_true(!|wcap|::validate_windows_wide_component(@nul_name[..]));
+
+    // 2. Attribute classification & readonly mutation (clearing last bit restores FILE_ATTRIBUTE_NORMAL).
+    require_true(|wcap|::classify_windows_attributes_file_type(|wcap|::FILE_ATTRIBUTE_DIRECTORY | |wcap|::FILE_ATTRIBUTE_REPARSE_POINT) == |cap|::FILE_TYPE_SYMLINK);
+    require_true(|wcap|::classify_windows_attributes_file_type(|wcap|::FILE_ATTRIBUTE_DIRECTORY) == |cap|::FILE_TYPE_DIRECTORY);
+    require_true(|wcap|::classify_windows_attributes_file_type(|wcap|::FILE_ATTRIBUTE_NORMAL) == |cap|::FILE_TYPE_REGULAR);
+    require_true(|wcap|::update_windows_readonly_attribute(|wcap|::FILE_ATTRIBUTE_READONLY, false) == |wcap|::FILE_ATTRIBUTE_NORMAL);
+    require_true(|wcap|::update_windows_readonly_attribute(|wcap|::FILE_ATTRIBUTE_NORMAL, true) == (|wcap|::FILE_ATTRIBUTE_NORMAL | |wcap|::FILE_ATTRIBUTE_READONLY));
+
+    // 3. FILETIME to Unix epoch offset (Unix epoch = 11644473600 * 10^7 = 0x019DB1DE_D53E8000).
+    let unix_epoch_ft: |wcap|::WindowsFileTimeUnixResult = |wcap|::windows_filetime_to_unix_offset(3577643008u32, 27111902u32);
+    require_true(!unix_epoch_ft.is_before_unix_epoch && unix_epoch_ft.seconds == 0u64 && unix_epoch_ft.nanoseconds == 0u32);
+    let pre_epoch_ft: |wcap|::WindowsFileTimeUnixResult = |wcap|::windows_filetime_to_unix_offset(3577643007u32, 27111902u32);
+    require_true(pre_epoch_ft.is_before_unix_epoch && pre_epoch_ft.seconds == 0u64 && pre_epoch_ft.nanoseconds == 100u32);
+
+    // 4. NtCreateFile open plan defers truncate when follow_symlinks == false.
+    mutable opts: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    require_true(|wcap|::plan_windows_capability_open(true, @opts).status == |wcap|::WIN_OPEN_ERR_IS_DIRECTORY);
+    require_true(|wcap|::plan_windows_capability_open(false, @opts).status == |wcap|::WIN_OPEN_ERR_NO_ACCESS_MODE);
+
+    opts.write = true;
+    opts.create = true;
+    opts.truncate = true;
+    opts.follow_symlinks = false;
+    opts.sync_writes = true;
+    let nofollow_trunc: |wcap|::WindowsOpenPlan = |wcap|::plan_windows_capability_open(false, @opts);
+    require_true(nofollow_trunc.status == |wcap|::WIN_OPEN_OK && nofollow_trunc.create_disposition == |wcap|::NT_FILE_OPEN_IF && nofollow_trunc.defer_truncate
+        && nofollow_trunc.reject_reparse_after_open && (nofollow_trunc.create_options & |wcap|::NT_FILE_OPEN_REPARSE_POINT) != 0u32 && (nofollow_trunc.create_options & |wcap|::NT_FILE_WRITE_THROUGH) != 0u32);
+
+    opts.follow_symlinks = true;
+    let follow_trunc: |wcap|::WindowsOpenPlan = |wcap|::plan_windows_capability_open(false, @opts);
+    require_true(follow_trunc.status == |wcap|::WIN_OPEN_OK && follow_trunc.create_disposition == |wcap|::NT_FILE_OVERWRITE_IF && !follow_trunc.defer_truncate
+        && !follow_trunc.reject_reparse_after_open);
+
+    // 5. Reparse point decoding (`IO_REPARSE_TAG_SYMLINK` with `\??\` prefix stripping).
+    mutable reparse_buf: [u8; 32];
+    // Tag = 0xA000_000C (little-endian: 0C 00 00 A0)
+    reparse_buf[0u64] = 12u8;
+    reparse_buf[1u64] = 0u8;
+    reparse_buf[2u64] = 0u8;
+    reparse_buf[3u64] = 160u8;
+    // SubstituteNameOffset = 0, SubstituteNameLength = 12 bytes (`\??\C:` in UTF-16LE)
+    reparse_buf[8u64] = 0u8;
+    reparse_buf[9u64] = 0u8;
+    reparse_buf[10u64] = 12u8;
+    reparse_buf[11u64] = 0u8;
+    // PathBuffer at offset 20: `\`, `?`, `?`, `\`, `C`, `:`
+    reparse_buf[20u64] = 92u8;
+    reparse_buf[22u64] = 63u8;
+    reparse_buf[24u64] = 63u8;
+    reparse_buf[26u64] = 92u8;
+    reparse_buf[28u64] = 67u8;
+    reparse_buf[30u64] = 58u8;
+    let sym_res: |wcap|::ReparseTargetSlice = |wcap|::decode_windows_reparse_target(@reparse_buf[..]);
+    require_true(sym_res.status == |wcap|::REPARSE_OK && sym_res.strips_nt_prefix && sym_res.start_byte_offset == 28u64 && sym_res.byte_length == 4u64);
+
+    // Truncated buffer and odd UTF-16 byte length rejected.
+    require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[0u64..15u64]).status == |wcap|::REPARSE_ERR_TRUNCATED);
+    reparse_buf[10u64] = 11u8;
+    require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[..]).status == |wcap|::REPARSE_ERR_INVALID_BOUNDS);
+}
+
+public machine test_record_file_lock_and_output_publication()
+    satisfies FilesystemTests::run
+    crashes? Trap
+{
+    // 1. Exclusive RecordFileLock pre/post-lock verification and WouldBlock contention.
+    let good_lock: |rf|::RecordLockAttempt = |rf|::RecordLockAttempt {
+        path_exists: true,
+        pre_open_is_symlink: false,
+        pre_open_is_file: true,
+        pre_lock_identity_valid: true,
+        try_lock_outcome: |rf|::LOCK_TRY_OK,
+        post_lock_identity_valid: true
+    };
+    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", good_lock) == |rf|::LOCK_RESULT_ACQUIRED);
+    require_true(|rf|::evaluate_record_file_lock_attempt("sub/state.lock", good_lock) == |rf|::LOCK_RESULT_INVALID_DESTINATION);
+
+    mutable contended_lock: |rf|::RecordLockAttempt = good_lock;
+    contended_lock.try_lock_outcome = |rf|::LOCK_TRY_WOULD_BLOCK;
+    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", contended_lock) == |rf|::LOCK_RESULT_WOULD_BLOCK);
+
+    mutable replaced_during_lock: |rf|::RecordLockAttempt = good_lock;
+    replaced_during_lock.post_lock_identity_valid = false;
+    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", replaced_during_lock) == |rf|::LOCK_RESULT_NOT_REGULAR);
+
+    mutable symlink_lock: |rf|::RecordLockAttempt = good_lock;
+    symlink_lock.pre_open_is_symlink = true;
+    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", symlink_lock) == |rf|::LOCK_RESULT_NOT_REGULAR);
+
+    // 2. Output publication routing (`publish_output` & `digest_file_contents`).
+    require_true(|rf|::verify_digested_byte_count(1024u64, 1024u64) == |rf|::REC_FILE_OK);
+    require_true(|rf|::verify_digested_byte_count(1025u64, 1024u64) == |rf|::REC_FILE_ERR_CONTENTS_CHANGED);
+
+    let new_output: |rf|::OutputPublicationAttempt = |rf|::OutputPublicationAttempt {
+        destination_exists: false,
+        destination_is_symlink: false,
+        destination_is_file: false,
+        pre_stage_digested_bytes: 0u64,
+        pre_stage_expected_bytes: 0u64,
+        post_stage_digested_bytes: 0u64,
+        post_stage_expected_bytes: 0u64,
+        digests_match: true,
+        post_stage_identity_valid: true
+    };
+    require_true(|rf|::evaluate_publish_output_route("program.psi", new_output) == |rf|::PUBLISH_ROUTE_WRITE_NEW);
+
+    let replace_output: |rf|::OutputPublicationAttempt = |rf|::OutputPublicationAttempt {
+        destination_exists: true,
+        destination_is_symlink: false,
+        destination_is_file: true,
+        pre_stage_digested_bytes: 67108865u64,
+        pre_stage_expected_bytes: 67108865u64,
+        post_stage_digested_bytes: 67108865u64,
+        post_stage_expected_bytes: 67108865u64,
+        digests_match: true,
+        post_stage_identity_valid: true
+    };
+    require_true(|rf|::evaluate_publish_output_route("program.psi", replace_output) == |rf|::PUBLISH_ROUTE_REPLACE_STAGED);
+
+    mutable mutated_output: |rf|::OutputPublicationAttempt = replace_output;
+    mutated_output.digests_match = false;
+    require_true(|rf|::evaluate_publish_output_route("program.psi", mutated_output) == |rf|::PUBLISH_ROUTE_ERR_CONTENTS_CHANGED);
+
+    // 3. Post-mutation error wrapping (`PublishedButUnconfirmed`) and hard-link outcome mapping.
+    require_true(|rf|::map_publication_stage_error(|rf|::PUBLICATION_PHASE_PRE_MUTATION, |rf|::REC_FILE_ERR_NOT_REGULAR) == |rf|::REC_FILE_ERR_NOT_REGULAR);
+    require_true(|rf|::map_publication_stage_error(|rf|::PUBLICATION_PHASE_POST_MUTATION, |rf|::REC_FILE_ERR_NOT_REGULAR) == |rf|::REC_FILE_ERR_UNCONFIRMED);
+    require_true(|rf|::classify_hard_link_outcome(false, true) == |rf|::REC_FILE_ERR_DEST_EXISTS);
+    require_true(|rf|::classify_hard_link_outcome(true, false) == |rf|::REC_FILE_OK);
 }

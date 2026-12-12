@@ -1,5 +1,6 @@
 use address_mode_fold.omg as amf;
 use common_base.omg as cb;
+use x86_memory_alu_fold.omg as xma;
 
 public trait AddressModeFoldTests {
     machine run()
@@ -339,4 +340,403 @@ public machine test_aarch64_common_base_preserves_index_add_used_by_return()
     check_memory(out[4u64], 3u32, |cb|::LOAD_IMMEDIATE, 16u32, 12i64);
     require_true(index_uses(@out[0u64..5u64], return_reg, 0u64, 1u64) == 1u64);
     require_true(index_uses(@out[0u64..5u64], 3u32, 0u64, 0u64) == 0u64);
+}
+
+public machine test_x86_memory_alu_compare_and_add_folds()
+    satisfies AddressModeFoldTests::run
+    crashes? Trap
+{
+    let caps: |xma|::X86MemAluCapabilities = |xma|::X86MemAluCapabilities {
+        has_cmp_mem_i64: true,
+        has_cmp_mem_i64_imm: true,
+        has_add_mem_i64: true
+    };
+    let multi_def: [bool; 12] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let use_counts: [u8; 12] = [0u8, 3u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+
+    // Block:
+    //   0: r2 = Load64(r1, +16)
+    //   1: CompareI64(r2, r3)            -> CompareMemI64(r3, r1, +16, mem_on_left=true)
+    //   2: r4 = Load8(r1, +24)
+    //   3: CompareI64Immediate(r4, u8)   -> CompareMemI64Immediate(r1, +24, byte_size=1)
+    //   4: r5 = MatBoolEqOrUnsigned (reads flags, then next inst kills flags)
+    //   5: r6 = Load64(r1, +32)
+    //   6: r7 = AddI64(r3, r6)           -> AddMemI64(r3, r1, r7, +32) (Return terminator -> flags dead!)
+    mutable insts: [|xma|::X86MemAluInst; 7] = [
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_LOAD64,
+            operand_0: 1u32,
+            operand_1: 2u32,
+            operand_2: 0u32,
+            operand_count: 2u8,
+            byte_offset: 16u32,
+            byte_size: 8u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: false,
+            reads_flags: false,
+            writes_or_clobbers_flags: false,
+            defines_operand_0: false,
+            defines_operand_1: true,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_COMPARE_I64,
+            operand_0: 2u32,
+            operand_1: 3u32,
+            operand_2: 0u32,
+            operand_count: 2u8,
+            byte_offset: 0u32,
+            byte_size: 8u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: true,
+            reads_flags: false,
+            writes_or_clobbers_flags: true,
+            defines_operand_0: false,
+            defines_operand_1: false,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_LOAD8,
+            operand_0: 1u32,
+            operand_1: 4u32,
+            operand_2: 0u32,
+            operand_count: 2u8,
+            byte_offset: 24u32,
+            byte_size: 1u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: false,
+            reads_flags: false,
+            writes_or_clobbers_flags: false,
+            defines_operand_0: false,
+            defines_operand_1: true,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_COMPARE_I64_IMM,
+            operand_0: 4u32,
+            operand_1: 0u32,
+            operand_2: 0u32,
+            operand_count: 1u8,
+            byte_offset: 0u32,
+            byte_size: 8u8,
+            mem_on_left: false,
+            immediate_fits_i32: true,
+            immediate_fits_u8: true,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: true,
+            reads_flags: false,
+            writes_or_clobbers_flags: true,
+            defines_operand_0: false,
+            defines_operand_1: false,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_MAT_BOOL_EQ_OR_UNSIGNED,
+            operand_0: 5u32,
+            operand_1: 0u32,
+            operand_2: 0u32,
+            operand_count: 1u8,
+            byte_offset: 0u32,
+            byte_size: 1u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: true,
+            reads_flags: true,
+            writes_or_clobbers_flags: true,
+            defines_operand_0: true,
+            defines_operand_1: false,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_LOAD64,
+            operand_0: 1u32,
+            operand_1: 6u32,
+            operand_2: 0u32,
+            operand_count: 2u8,
+            byte_offset: 32u32,
+            byte_size: 8u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: false,
+            reads_flags: false,
+            writes_or_clobbers_flags: false,
+            defines_operand_0: false,
+            defines_operand_1: true,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_ADD_I64,
+            operand_0: 3u32,
+            operand_1: 6u32,
+            operand_2: 7u32,
+            operand_count: 3u8,
+            byte_offset: 0u32,
+            byte_size: 8u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: true,
+            reads_flags: false,
+            writes_or_clobbers_flags: false,
+            defines_operand_0: false,
+            defines_operand_1: false,
+            defines_operand_2: true
+        }
+    ];
+    mutable removed: [bool; 7] = [false, false, false, false, false, false, false];
+    let summary: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block(
+        @mutable insts[..],
+        @mutable removed[..],
+        @use_counts[..],
+        @multi_def[..],
+        caps,
+        |xma|::TERM_RETURN,
+        false
+    );
+    require_true(summary.folded_count == 3u32 && summary.cmp_mem_folds == 1u32 && summary.cmp_mem_imm_folds == 1u32 && summary.add_mem_folds == 1u32);
+    require_true(removed[0u64] && removed[2u64] && removed[5u64]);
+    require_true(insts[1u64].kind == |xma|::INST_COMPARE_MEM_I64 && insts[1u64].mem_on_left && insts[1u64].operand_0 == 3u32 && insts[1u64].operand_1 == 1u32
+        && insts[1u64].byte_offset == 16u32);
+    require_true(insts[3u64].kind == |xma|::INST_COMPARE_MEM_I64_IMM && insts[3u64].byte_size == 1u8 && insts[3u64].byte_offset == 24u32);
+    require_true(insts[6u64].kind == |xma|::INST_ADD_MEM_I64 && insts[6u64].operand_0 == 3u32 && insts[6u64].operand_1 == 1u32 && insts[6u64].operand_2 == 7u32
+        && insts[6u64].byte_offset == 32u32);
+}
+
+public machine test_x86_memory_alu_hazard_and_flag_guards()
+    satisfies AddressModeFoldTests::run
+    crashes? Trap
+{
+    let caps: |xma|::X86MemAluCapabilities = |xma|::X86MemAluCapabilities {
+        has_cmp_mem_i64: true,
+        has_cmp_mem_i64_imm: true,
+        has_add_mem_i64: true
+    };
+    let multi_def: [bool; 12] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let use_counts: [u8; 12] = [0u8, 3u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+
+    // All three candidates are blocked:
+    //   0..2: Load64(r1) -> trapping/memory op -> CompareI64 (blocked by hazard!)
+    //   3..5: Load8(r1) -> CompareI64Immediate(u8) -> MatBoolSigned (blocked by signed flag reader!)
+    //   6..7: Load64(r1) -> AddI64 followed by flag-reading terminator (blocked by live flags!)
+    mutable insts: [|xma|::X86MemAluInst; 8] = [
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_LOAD64,
+            operand_0: 1u32,
+            operand_1: 2u32,
+            operand_2: 0u32,
+            operand_count: 2u8,
+            byte_offset: 8u32,
+            byte_size: 8u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: false,
+            reads_flags: false,
+            writes_or_clobbers_flags: false,
+            defines_operand_0: false,
+            defines_operand_1: true,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_OTHER,
+            operand_0: 0u32,
+            operand_1: 0u32,
+            operand_2: 0u32,
+            operand_count: 0u8,
+            byte_offset: 0u32,
+            byte_size: 0u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: false,
+            reads_flags: false,
+            writes_or_clobbers_flags: false,
+            defines_operand_0: false,
+            defines_operand_1: false,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_COMPARE_I64,
+            operand_0: 2u32,
+            operand_1: 3u32,
+            operand_2: 0u32,
+            operand_count: 2u8,
+            byte_offset: 0u32,
+            byte_size: 8u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: true,
+            reads_flags: false,
+            writes_or_clobbers_flags: true,
+            defines_operand_0: false,
+            defines_operand_1: false,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_LOAD8,
+            operand_0: 1u32,
+            operand_1: 4u32,
+            operand_2: 0u32,
+            operand_count: 2u8,
+            byte_offset: 16u32,
+            byte_size: 1u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: false,
+            reads_flags: false,
+            writes_or_clobbers_flags: false,
+            defines_operand_0: false,
+            defines_operand_1: true,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_COMPARE_I64_IMM,
+            operand_0: 4u32,
+            operand_1: 0u32,
+            operand_2: 0u32,
+            operand_count: 1u8,
+            byte_offset: 0u32,
+            byte_size: 8u8,
+            mem_on_left: false,
+            immediate_fits_i32: true,
+            immediate_fits_u8: true,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: true,
+            reads_flags: false,
+            writes_or_clobbers_flags: true,
+            defines_operand_0: false,
+            defines_operand_1: false,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_MAT_BOOL_SIGNED,
+            operand_0: 5u32,
+            operand_1: 0u32,
+            operand_2: 0u32,
+            operand_count: 1u8,
+            byte_offset: 0u32,
+            byte_size: 1u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: true,
+            reads_flags: true,
+            writes_or_clobbers_flags: false,
+            defines_operand_0: true,
+            defines_operand_1: false,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_LOAD64,
+            operand_0: 1u32,
+            operand_1: 6u32,
+            operand_2: 0u32,
+            operand_count: 2u8,
+            byte_offset: 24u32,
+            byte_size: 8u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: false,
+            reads_flags: false,
+            writes_or_clobbers_flags: false,
+            defines_operand_0: false,
+            defines_operand_1: true,
+            defines_operand_2: false
+        },
+        |xma|::X86MemAluInst {
+            kind: |xma|::INST_ADD_I64,
+            operand_0: 3u32,
+            operand_1: 6u32,
+            operand_2: 7u32,
+            operand_count: 3u8,
+            byte_offset: 0u32,
+            byte_size: 8u8,
+            mem_on_left: false,
+            immediate_fits_i32: false,
+            immediate_fits_u8: false,
+            has_fixed_or_tied: false,
+            is_protected_foreign: false,
+            is_trap_and_memory_free: true,
+            reads_flags: false,
+            writes_or_clobbers_flags: false,
+            defines_operand_0: false,
+            defines_operand_1: false,
+            defines_operand_2: true
+        }
+    ];
+    mutable removed: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let summary: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block(
+        @mutable insts[..],
+        @mutable removed[..],
+        @use_counts[..],
+        @multi_def[..],
+        caps,
+        |xma|::TERM_BRANCH_SIGNED,
+        true
+    );
+    require_true(summary.folded_count == 0u32);
+    require_true(!removed[0u64] && !removed[3u64] && !removed[6u64]);
 }

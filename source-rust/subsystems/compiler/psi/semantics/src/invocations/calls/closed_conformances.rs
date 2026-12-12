@@ -244,7 +244,7 @@ pub fn hosted_primitive_requirement(
         return Err("hosted primitive has no declared empty result");
     };
     let contracts =
-        crate::inhabitation::TerminalContracts::new(module.types.structural_types.iter());
+        crate::inhabitation::TerminalContracts::from_slice(&module.types.structural_types);
     let inhabitation = crate::inhabitation::Inhabitation::prepare(&contracts)
         .map_err(|_| "hosted primitive has malformed type contracts")?;
     if inhabitation.status(result.structural_type) != crate::inhabitation::Status::ProvedEmpty {

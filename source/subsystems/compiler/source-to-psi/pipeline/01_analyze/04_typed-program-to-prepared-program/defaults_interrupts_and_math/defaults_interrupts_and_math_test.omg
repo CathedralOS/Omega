@@ -206,3 +206,60 @@ public machine test_mathematical_definition_validation_and_cache()
     assert_equal_bool(second_hit.found, true);
     assert_equal_bool(second_hit.took_deferred_formula, false);
 }
+
+// 5. Interrupt registrar preflight validates installer and boundary requirement before cloning arguments.
+public machine test_interrupt_registrar_preflight_fast_paths()
+    satisfies Stage04DefaultsInterruptsAndMathTests::run
+    crashes? Trap
+{
+    assert_equal_u32(
+        |interrupts_and_math_definitions|::classify_interrupt_registrar_preflight(|interrupts_and_math_definitions|::InterruptRegistrarPreflightInput {
+            has_request: false,
+            installer_is_sealed: false,
+            has_requirement_signature: false,
+            requirement_owner_is_boundary: false,
+            trait_argument_count: 2u32
+        }),
+        |interrupts_and_math_definitions|::REGISTRAR_PREFLIGHT_SKIP_NONE
+    );
+    assert_equal_u32(
+        |interrupts_and_math_definitions|::classify_interrupt_registrar_preflight(|interrupts_and_math_definitions|::InterruptRegistrarPreflightInput {
+            has_request: true,
+            installer_is_sealed: false,
+            has_requirement_signature: true,
+            requirement_owner_is_boundary: true,
+            trait_argument_count: 1u32
+        }),
+        |interrupts_and_math_definitions|::REGISTRAR_PREFLIGHT_ERR_INSTALLER
+    );
+    assert_equal_u32(
+        |interrupts_and_math_definitions|::classify_interrupt_registrar_preflight(|interrupts_and_math_definitions|::InterruptRegistrarPreflightInput {
+            has_request: true,
+            installer_is_sealed: true,
+            has_requirement_signature: true,
+            requirement_owner_is_boundary: false,
+            trait_argument_count: 1u32
+        }),
+        |interrupts_and_math_definitions|::REGISTRAR_PREFLIGHT_ERR_REQUIREMENT
+    );
+    assert_equal_u32(
+        |interrupts_and_math_definitions|::classify_interrupt_registrar_preflight(|interrupts_and_math_definitions|::InterruptRegistrarPreflightInput {
+            has_request: true,
+            installer_is_sealed: true,
+            has_requirement_signature: true,
+            requirement_owner_is_boundary: true,
+            trait_argument_count: 0u32
+        }),
+        |interrupts_and_math_definitions|::REGISTRAR_PREFLIGHT_OK_NO_TRAIT_ARGS
+    );
+    assert_equal_u32(
+        |interrupts_and_math_definitions|::classify_interrupt_registrar_preflight(|interrupts_and_math_definitions|::InterruptRegistrarPreflightInput {
+            has_request: true,
+            installer_is_sealed: true,
+            has_requirement_signature: true,
+            requirement_owner_is_boundary: true,
+            trait_argument_count: 2u32
+        }),
+        |interrupts_and_math_definitions|::REGISTRAR_PREFLIGHT_OK_CHECK_TRAIT_ARGS
+    );
+}

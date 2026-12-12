@@ -134,31 +134,59 @@ machine contains_u64_sorted(
     sorted: @[u64],
     needle: u64
 ) -> bool {
-    bsearch(sorted, needle, 0u64, sorted.length, 64u64)
+    match sorted.length == 0u64 {
+        true -> false,
+        false -> {
+            let first: u64 = sorted[0u64];
+            match needle < first {
+                true -> false,
+                false ->
+                    match needle == first {
+                        true -> true,
+                        false -> {
+                            let last_idx: u64 = sorted.length - 1u64;
+                            let last: u64 = sorted[last_idx];
+                            match needle > last {
+                                true -> false,
+                                false ->
+                                    match needle == last {
+                                        true -> true,
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> false,
+                                                false -> bsearch(sorted, needle, 1u64, last_idx)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine bsearch(
         sorted: @[u64],
         needle: u64,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        hi: u64
     ) -> bool
-        terminates by fuel
+        requires lo <= hi
+        terminates by hi - lo
     {
-        match fuel == 0u64 || lo >= hi {
+        match lo >= hi {
             true -> false,
             false -> {
-                let mid: u64 = lo +% ((hi -% lo) / 2u64);
-                match mid >= sorted.length {
-                    true -> false,
-                    false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < sorted.length {
+                    false -> false,
+                    true -> {
                         let cur: u64 = sorted[mid];
                         match cur == needle {
                             true -> true,
                             false ->
                                 match cur < needle {
-                                    true -> bsearch(sorted, needle, mid +% 1u64, hi, fuel - 1u64),
-                                    false -> bsearch(sorted, needle, lo, mid, fuel - 1u64)
+                                    true -> bsearch(sorted, needle, mid + 1u64, hi),
+                                    false -> bsearch(sorted, needle, lo, mid)
                                 }
                         }
                     }

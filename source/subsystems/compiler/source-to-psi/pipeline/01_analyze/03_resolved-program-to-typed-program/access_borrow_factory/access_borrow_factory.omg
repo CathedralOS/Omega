@@ -315,3 +315,45 @@ public machine classify_access_borrow_factory(
             }
     }
 }
+
+public const TARGET_LOOKUP_SKIP: u8 = 0u8;
+public const TARGET_LOOKUP_DIRECT: u8 = 1u8;
+public const TARGET_LOOKUP_SEALED_FALLBACK: u8 = 2u8;
+
+public data TargetLookupGateInput [copy] {
+    symbol_kind: u8;
+    target_is_sealed_resident_view: bool;
+    direct_parent_contains_state: bool;
+    direct_parent_is_sealed_resident_view: bool;
+}
+
+// Mirrors `access_borrow_factory` fast-reject gates:
+// - Machine/Operator targets skip before table lookup unless marked as sealed Resident View.
+// - State targets whose direct parent machine owns the state skip immediately when that
+//   parent is not a sealed Resident View; otherwise only sealed-intrinsic machines are scanned.
+public machine plan_access_borrow_target_lookup(
+    gate_input: TargetLookupGateInput
+) -> u8 {
+    match gate_input.symbol_kind {
+        1u8 ->
+            match gate_input.target_is_sealed_resident_view {
+                true -> TARGET_LOOKUP_DIRECT,
+                false -> TARGET_LOOKUP_SKIP
+            },
+        3u8 ->
+            match gate_input.target_is_sealed_resident_view {
+                true -> TARGET_LOOKUP_DIRECT,
+                false -> TARGET_LOOKUP_SKIP
+            },
+        2u8 ->
+            match gate_input.direct_parent_contains_state {
+                true ->
+                    match gate_input.direct_parent_is_sealed_resident_view {
+                        true -> TARGET_LOOKUP_DIRECT,
+                        false -> TARGET_LOOKUP_SKIP
+                    },
+                false -> TARGET_LOOKUP_SEALED_FALLBACK
+            },
+        _ -> TARGET_LOOKUP_SKIP
+    }
+}

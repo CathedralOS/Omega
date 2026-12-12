@@ -44,6 +44,37 @@ public machine use_dense_type_table(
     max_id <= dense_limit
 }
 
+// Mirrors shifted-base StructuralTypeIndex::new: dense whenever non-empty and
+// `max_id - min_id <= len * 4 + 64`.
+public machine use_shifted_dense_type_table(
+    type_count: u64,
+    min_id: u64,
+    max_id: u64
+) -> bool
+    requires type_count <= 1000000u64
+{
+    let dense_limit: u64 = (type_count * 4u64) + 64u64;
+    type_count > 0u64 && min_id <= max_id && (max_id - min_id) <= dense_limit
+}
+
+// Mirrors shifted-base StructuralTypeIndex::slot O(1) lookup.
+public machine shifted_dense_type_slot(
+    base_id: u64,
+    dense_slots: @[TypeSlot],
+    type_id: u64
+) -> TypeSlot {
+    transition type_id < base_id {
+        true -> type_slot_empty(),
+        false -> {
+            let slot_offset: u64 = type_id - base_id;
+            transition slot_offset < dense_slots.length {
+                true -> dense_slots[slot_offset],
+                false -> type_slot_empty()
+            }
+        }
+    }
+}
+
 // Mirrors SLOT_INVENTORY_KEYS_PER_TYPE = 8.
 public machine slot_inventory_cell_index(
     position: u64,

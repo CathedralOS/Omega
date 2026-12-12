@@ -257,8 +257,9 @@ fn unique_candidate_by_requirement<T: Copy>(
     sorted: &[(&str, T)],
     identity: &str,
 ) -> CandidateLookup<T> {
-    let first_match =
-        sorted.partition_point(|(requirement_identity, _)| *requirement_identity < identity);
+    let first_match = first_sorted_index_by(sorted, |(requirement_identity, _)| {
+        *requirement_identity < identity
+    });
     let Some((matched_identity, candidate)) = sorted.get(first_match) else {
         return CandidateLookup::Missing;
     };
@@ -272,6 +273,26 @@ fn unique_candidate_by_requirement<T: Copy>(
         return CandidateLookup::Ambiguous;
     }
     CandidateLookup::Unique(*candidate)
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
 }
 
 #[cfg(test)]

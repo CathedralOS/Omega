@@ -235,3 +235,30 @@ machine test_nested_type_reference_qualification_filter()
     assert_true(|nested_data_scopes|::count_matching_nested_type_references(candidates, 4u64, nested_names, 2u64) == 1u64);
     assert_true(|nested_data_scopes|::count_matching_nested_type_references(candidates, 4u64, nested_names, 0u64) == 0u64);
 }
+
+machine test_data_family_member_summary_and_item_prefix()
+    satisfies Stage01NestedDataAndBodiesTests::run
+    crashes? Trap
+{
+    // Top-level data without nested data avoids wrapping in a multi-item family.
+    assert_true(|nested_data_scopes|::classify_data_family_shape(0u64) == |nested_data_scopes|::DATA_FAMILY_SINGLE_ITEM);
+    assert_true(|nested_data_scopes|::classify_data_family_shape(2u64) == |nested_data_scopes|::DATA_FAMILY_MULTIPLE_ITEMS);
+
+    // Single-pass member summary skips identity validation for plain records/sums,
+    // rejects mixed field+case shapes, and requests validation when any identity/retired marker is present.
+    assert_true(|nested_data_scopes|::classify_data_member_summary(3u64, 0u64, 0u64, 0u64, 0u64) == |nested_data_scopes|::DATA_MEMBERS_OK_UNNUMBERED);
+    assert_true(|nested_data_scopes|::classify_data_member_summary(0u64, 0u64, 2u64, 0u64, 0u64) == |nested_data_scopes|::DATA_MEMBERS_OK_UNNUMBERED);
+    assert_true(|nested_data_scopes|::classify_data_member_summary(2u64, 2u64, 0u64, 0u64, 0u64) == |nested_data_scopes|::DATA_MEMBERS_NEEDS_IDENTITY_VALIDATION);
+    assert_true(|nested_data_scopes|::classify_data_member_summary(0u64, 0u64, 2u64, 0u64, 1u64) == |nested_data_scopes|::DATA_MEMBERS_NEEDS_IDENTITY_VALIDATION);
+    assert_true(|nested_data_scopes|::classify_data_member_summary(1u64, 0u64, 1u64, 0u64, 0u64) == |nested_data_scopes|::DATA_MEMBERS_ERR_MIXED_FIELDS_AND_CASES);
+
+    // Single `at_identifier()` item prefix dispatch covers target-machine refusal and conformance forms.
+    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(false, |nested_data_scopes|::ITEM_FOLLOWER_MACHINE, false) == |nested_data_scopes|::ITEM_PREFIX_NONE);
+    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_MACHINE, false) == |nested_data_scopes|::ITEM_PREFIX_RETIRED_TARGET_MACHINE);
+    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_BOUNDARY_MACHINE, false) == |nested_data_scopes|::ITEM_PREFIX_RETIRED_TARGET_MACHINE);
+    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_SATISFIES, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_SATISFIES);
+    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_LESS, true) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_SATISFIES);
+    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_LESS, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_COLON_OR_GENERIC);
+    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_COLON, false) == |nested_data_scopes|::ITEM_PREFIX_CONFORMANCE_COLON_OR_GENERIC);
+    assert_true(|nested_data_scopes|::classify_identifier_item_prefix(true, |nested_data_scopes|::ITEM_FOLLOWER_OTHER, false) == |nested_data_scopes|::ITEM_PREFIX_NONE);
+}

@@ -155,10 +155,17 @@ impl Program<'_> {
             if !identity.is_valid() {
                 continue;
             }
-            let Err(insert_at) = visited.binary_search(&identity) else {
-                continue;
-            };
-            visited.insert(insert_at, identity);
+            match visited.last() {
+                None => visited.push(identity),
+                Some(&last) if identity > last => visited.push(identity),
+                Some(&last) if identity == last => continue,
+                Some(_) => {
+                    let Err(insert_at) = visited.binary_search(&identity) else {
+                        continue;
+                    };
+                    visited.insert(insert_at, identity);
+                }
+            }
             let scope = supplied.scope;
             let mut child = |reference| pending.push((reference, scope.clone()));
             match self
@@ -260,8 +267,12 @@ impl Program<'_> {
                 TypeReferenceNode::Callable { .. } => return None,
             }
         }
-        used.sort_unstable_by_key(|input| input.value);
-        used.dedup_by_key(|input| input.value);
+        if used.len() > 1 {
+            if !used.is_sorted_by_key(|input| input.value) {
+                used.sort_unstable_by_key(|input| input.value);
+            }
+            used.dedup_by_key(|input| input.value);
+        }
         Some(used)
     }
 
@@ -602,7 +613,9 @@ impl Program<'_> {
                         .map(|(_, node)| (source_key(call.caller, node), (position, call)))
                 })
                 .collect::<Vec<_>>();
-            sources.sort_unstable_by_key(|(key, _)| *key);
+            if sources.len() > 1 && !sources.is_sorted_by_key(|(key, _)| *key) {
+                sources.sort_unstable_by_key(|(key, _)| *key);
+            }
             use terminal_psi::CallSite;
 
             let mut targets = module
@@ -625,11 +638,17 @@ impl Program<'_> {
                     operations.chain(tails)
                 })
                 .collect::<Vec<_>>();
-            targets.sort_by_key(|(key, _)| *key);
-            // Keep the last target for any duplicate (machine, site).
-            targets.reverse();
-            targets.dedup_by_key(|(key, _)| *key);
-            targets.reverse();
+            if targets.len() > 1 {
+                if !targets.is_sorted_by_key(|(key, _)| *key) {
+                    targets.sort_by_key(|(key, _)| *key);
+                }
+                // Keep the last target for any duplicate (machine, site).
+                if targets.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                    targets.reverse();
+                    targets.dedup_by_key(|(key, _)| *key);
+                    targets.reverse();
+                }
+            }
             let operations = calls.iter().map(|call| {
                 let site = match call.site {
                     semantic_vocabulary::InvocationSite::Operation(id) => {
@@ -742,7 +761,9 @@ impl Program<'_> {
                 )
                 .with_source_span(source.source.span()));
             }
-            result.sort_unstable_by_key(NominalCallType::key);
+            if result.len() > 1 && !result.is_sorted_by_key(NominalCallType::key) {
+                result.sort_unstable_by_key(NominalCallType::key);
+            }
             if let Some(pair) = result
                 .windows(2)
                 .find(|pair| pair[0].key() == pair[1].key())
@@ -898,8 +919,12 @@ impl Program<'_> {
                 }
             }
         }
-        result.sort_unstable();
-        result.dedup();
+        if result.len() > 1 {
+            if !result.is_sorted() {
+                result.sort_unstable();
+            }
+            result.dedup();
+        }
         result
     }
 

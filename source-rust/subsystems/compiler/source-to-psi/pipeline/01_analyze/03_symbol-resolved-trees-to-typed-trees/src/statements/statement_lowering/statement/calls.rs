@@ -56,7 +56,7 @@ fn lower_call(
         &lowerer.source_trees.tables.bodies.expressions,
         call.callee,
     ) {
-        return Ok(StatementNode::Call(Box::new(lower_ordinary_call(
+        return Ok(StatementNode::Call(Box::new(lower_runtime_value_call(
             lowerer, call,
         )?)));
     }
@@ -111,12 +111,10 @@ fn lower_call(
             )
             .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid));
         }
-        let mut lowered = lower_ordinary_call(lowerer, call)?;
+        let mut lowered = lower_direct_call(lowerer, call)?;
         let protocol = lowerer
             .source_trees
-            .traits
-            .iter()
-            .find(|definition| definition.symbol == operation.namespace)
+            .trait_definition(operation.namespace)
             .ok_or_else(|| {
                 Diagnostic::error("Product query lost its toolchain protocol")
                     .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
@@ -165,14 +163,23 @@ fn lower_call(
         call.evidence_arguments.len(),
         call.target.source_span(),
     )? {
-        let mut occurrences = call.authored_call_selection.into_iter().collect::<Vec<_>>();
+        let mut occurrences = Vec::with_capacity(
+            usize::from(call.authored_call_selection.is_some())
+                + call.authored_static_argument_selections.len(),
+        );
+        if let Some(occurrence) = call.authored_call_selection {
+            occurrences.push(occurrence);
+        }
         occurrences.extend(call.authored_static_argument_selections.iter().copied());
-        let arguments = resolved_statements(lowerer.source_trees)
-            .expression_handles(call.arguments)
-            .to_vec()
-            .into_iter()
-            .map(|argument| super::arguments::lower_statement_expression(lowerer, argument))
-            .collect::<Result<Vec<_>, Diagnostic>>()?;
+        let argument_count = call.arguments.len();
+        let mut arguments = Vec::with_capacity(argument_count);
+        for argument_index in 0..argument_count {
+            let argument = resolved_statements(lowerer.source_trees)
+                .expression_handles(call.arguments)[argument_index];
+            arguments.push(super::arguments::lower_statement_expression(
+                lowerer, argument,
+            )?);
+        }
         let expression = crate::expressions::build_selections::lower(
             lowerer.source_trees,
             &mut lowerer.typed_trees,
@@ -197,52 +204,56 @@ fn lower_call(
             .attach_authored_selection_occurrences(expression, occurrences);
         return Ok(StatementNode::Expression(expression));
     }
-    Ok(StatementNode::Call(Box::new(lower_ordinary_call(
+    Ok(StatementNode::Call(Box::new(lower_direct_call(
         lowerer, call,
     )?)))
 }
 
-fn lower_ordinary_call(
+fn lower_runtime_value_call(
     lowerer: &mut Lowerer,
     call: &resolved::statement::TableCall,
 ) -> Result<typed::statement::TableCall, Diagnostic> {
-    if crate::expressions::runtime_callables::callee_is_value(
+    let callee = super::arguments::lower_statement_expression(lowerer, call.callee)?;
+    let arguments = lower_statement_argument_span(lowerer, call.arguments)?;
+    let machine_arguments = crate::signatures::lexical_context::call_arguments(
         Some(lowerer.source_trees),
-        &lowerer.source_trees.tables.bodies.expressions,
-        call.callee,
-    ) {
-        let callee = super::arguments::lower_statement_expression(lowerer, call.callee)?;
-        let arguments = lower_statement_argument_span(lowerer, call.arguments)?;
-        let machine_arguments = crate::signatures::lexical_context::call_arguments(
-            Some(lowerer.source_trees),
-            &mut lowerer.typed_trees,
-            lowerer.source_owner,
-            lowerer.type_reference_exposure,
-            symbols::SymbolHandle::invalid(),
-            &call.machine_arguments,
-            &call.authored_static_argument_selections,
-        )?;
-        return Ok(typed::statement::TableCall {
-            authored_call_selection: call.authored_call_selection,
-            runtime_call: Some(typed::callable_values::RuntimeCallBinding {
-                callee,
-                contract: Default::default(),
-            }),
-            target: crate::lowerer::name::lower_name(&call.target),
-            machine_arguments,
-            arguments,
-            evidence_arguments: call
-                .evidence_arguments
-                .iter()
-                .map(crate::lowerer::name::lower_name)
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-            operational_acknowledgement: call.operational_acknowledgement,
-            discards_result: call.discards_result,
-            source_span: call.target.source_span(),
-            ..Default::default()
-        });
-    }
+        &mut lowerer.typed_trees,
+        lowerer.source_owner,
+        lowerer.type_reference_exposure,
+        symbols::SymbolHandle::invalid(),
+        &call.machine_arguments,
+        &call.authored_static_argument_selections,
+    )?;
+    let evidence_arguments = if call.evidence_arguments.is_empty() {
+        Box::default()
+    } else {
+        call.evidence_arguments
+            .iter()
+            .map(crate::lowerer::name::lower_name)
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    };
+    Ok(typed::statement::TableCall {
+        authored_call_selection: call.authored_call_selection,
+        runtime_call: Some(typed::callable_values::RuntimeCallBinding {
+            callee,
+            contract: Default::default(),
+        }),
+        target: crate::lowerer::name::lower_name(&call.target),
+        machine_arguments,
+        arguments,
+        evidence_arguments,
+        operational_acknowledgement: call.operational_acknowledgement,
+        discards_result: call.discards_result,
+        source_span: call.target.source_span(),
+        ..Default::default()
+    })
+}
+
+fn lower_direct_call(
+    lowerer: &mut Lowerer,
+    call: &resolved::statement::TableCall,
+) -> Result<typed::statement::TableCall, Diagnostic> {
     if is_proposition_call_target(&lowerer.source_trees.symbols, call.target_symbol) {
         return Err(Diagnostic::error(
             "a proposition application is proof-only and cannot appear as an executable call statement",
@@ -286,12 +297,15 @@ fn lower_ordinary_call(
             &call.authored_static_argument_selections,
         )?,
         arguments,
-        evidence_arguments: call
-            .evidence_arguments
-            .iter()
-            .map(crate::lowerer::name::lower_name)
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
+        evidence_arguments: if call.evidence_arguments.is_empty() {
+            Box::default()
+        } else {
+            call.evidence_arguments
+                .iter()
+                .map(crate::lowerer::name::lower_name)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+        },
         operational_acknowledgement: call.operational_acknowledgement,
         discards_result: call.discards_result,
         source_span: call.target.source_span(),

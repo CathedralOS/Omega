@@ -26,6 +26,8 @@ pub fn check_bound_callable_shapes(
     }
     let mut failures = Vec::new();
     let mut types = TypeResolution::new(typed);
+    let mut projected = Vec::new();
+    let mut visible = Vec::new();
     for binding in bindings {
         let defect = |detail: &str| CallableFormationDefect {
             slot: binding.slot.clone(),
@@ -37,14 +39,14 @@ pub fn check_bound_callable_shapes(
             typed.traits().iter().map(|owner| owner.symbol),
         )
         .map_err(defect)?;
-        if !typed
+        let Some(schema_owner) = typed
             .trait_definition_by_symbol(schema)
-            .is_some_and(|schema| schema.is_boundary)
-        {
+            .filter(|schema| schema.is_boundary)
+        else {
             return Err(defect(
                 "bound continuation schema is not a boundary declaration",
             ));
-        }
+        };
         let requirement = crate::source_symbols::rejoin_declaration(
             &binding.requirement,
             &typed.symbols,
@@ -57,11 +59,10 @@ pub fn check_bound_callable_shapes(
         )
         .map_err(defect)?;
         let required = typed
-            .trait_definition_by_symbol(schema)
-            .and_then(|owner| typed.trait_machine_signature_by_symbol(owner, requirement))
+            .trait_machine_signature_by_symbol(schema_owner, requirement)
             .ok_or_else(|| defect("bound continuation requirement has no declared signature"))?;
         let parameters = typed.state_signature_parameters(required);
-        let mut projected = Vec::with_capacity(binding.visible_parameters.len());
+        projected.clear();
         let mut previous = None;
         for occurrence in &binding.visible_parameters {
             let parameter = parameters
@@ -103,28 +104,30 @@ pub fn check_bound_callable_shapes(
         };
         // Access views retain their independent establishment obligations. Their
         // exclusion from the visible arrival parameters creates no backing.
-        let visible: Vec<_> = actual
-            .parameters
-            .iter()
-            .filter(|parameter| {
-                typed
-                    .access_view_plan_for_input_type_reference(parameter.type_reference)
-                    .is_none()
-            })
-            .cloned()
-            .collect();
+        visible.clear();
+        visible.extend(
+            actual
+                .parameters
+                .iter()
+                .filter(|parameter| {
+                    typed
+                        .access_view_plan_for_input_type_reference(parameter.type_reference)
+                        .is_none()
+                })
+                .cloned(),
+        );
         for parameter in projected.iter().chain(&visible) {
             types.resolve(parameter.type_reference).map_err(defect)?;
         }
         let mismatches = compare_callable_signature_shapes(
             CallableSignatureShape {
                 generic_arity: typed.state_signature_type_parameters(required).len(),
-                parameters: (&projected).into(),
+                parameters: projected.as_slice().into(),
                 return_type: required.return_type,
             },
             CallableSignatureShape {
                 generic_arity: declaration.type_parameters.len(),
-                parameters: (&visible).into(),
+                parameters: visible.as_slice().into(),
                 return_type: actual.return_type,
             },
             |actual, required| types.matches(actual, required).map_err(defect),

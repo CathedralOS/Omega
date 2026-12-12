@@ -1,0 +1,1092 @@
+/*
+packed_register_ops.omg:
+1:1 Omega port of x86-64 128-bit XMM packed-integer & packed-float register-form
+encoders from `selected_form_encoding/packed_integer/register_ops.rs`.
+
+Emits exact VEX machine-code bytes via `packed_simd.omg::append_vex_spec`.
+Zero `terminates?`.
+*/
+
+use packed_simd.omg as ps;
+use selected_form_encoding.omg as sfe;
+
+machine append_vex_sequence(
+    output: @mutable [u8],
+    position: u64,
+    specs: @[|ps|::VexSpec],
+    spec_index: u64,
+    spec_count: u64
+) -> |sfe|::AppendResult
+    requires position <= output.length
+    requires spec_index <= spec_count
+    requires spec_count <= specs.length
+    ensures result.next_len <= output.length
+    terminates by spec_count - spec_index
+{
+    transition spec_index < spec_count {
+        false -> |sfe|::AppendResult { ok: true, next_len: position },
+        true -> {
+            let step: |sfe|::AppendResult = |ps|::append_vex_spec(output, position, specs[spec_index]);
+            transition step.ok {
+                false -> step,
+                true -> append_vex_sequence(output, step.next_len, specs, spec_index + 1u64, spec_count)
+            }
+        }
+    }
+}
+
+machine pick_first_free_below_four(
+    first_register: u8,
+    second_register: u8,
+    third_register: u8
+) -> u8 {
+    transition {
+        first_register != 0u8 && second_register != 0u8 && third_register != 0u8 -> 0u8,
+        first_register != 1u8 && second_register != 1u8 && third_register != 1u8 -> 1u8,
+        first_register != 2u8 && second_register != 2u8 && third_register != 2u8 -> 2u8,
+        _ -> 3u8
+    }
+}
+
+machine pick_first_free_below_six(
+    first_register: u8,
+    second_register: u8,
+    third_register: u8,
+    fourth_register: u8,
+    skip_register: u8
+) -> u8 {
+    transition {
+        0u8 != first_register && 0u8 != second_register && 0u8 != third_register && 0u8 != fourth_register && 0u8 != skip_register -> 0u8,
+        1u8 != first_register && 1u8 != second_register && 1u8 != third_register && 1u8 != fourth_register && 1u8 != skip_register -> 1u8,
+        2u8 != first_register && 2u8 != second_register && 2u8 != third_register && 2u8 != fourth_register && 2u8 != skip_register -> 2u8,
+        3u8 != first_register && 3u8 != second_register && 3u8 != third_register && 3u8 != fourth_register && 3u8 != skip_register -> 3u8,
+        4u8 != first_register && 4u8 != second_register && 4u8 != third_register && 4u8 != fourth_register && 4u8 != skip_register -> 4u8,
+        _ -> 5u8
+    }
+}
+
+machine append_pair_to_xmm01(
+    output: @mutable [u8],
+    position: u64,
+    left_xmm: u8,
+    right_xmm: u8
+) -> |sfe|::AppendResult
+    requires position <= output.length && left_xmm < 16u8 && right_xmm < 16u8
+    ensures result.next_len <= output.length
+{
+    transition {
+        left_xmm == 1u8 && right_xmm == 0u8 -> {
+            let swap_specs: [|ps|::VexSpec; 3] = [
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 2u8, 0u8, 0u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 0u8, 0u8, 1u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 1u8, 0u8, 2u8)
+            ];
+            append_vex_sequence(output, position, @swap_specs[..], 0u64, 3u64)
+        },
+        left_xmm == 1u8 -> {
+            let move_left: |sfe|::AppendResult = |ps|::append_vex_spec(
+                output,
+                position,
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 0u8, 0u8, 1u8)
+            );
+            transition move_left.ok && right_xmm != 1u8 {
+                true ->
+                    |ps|::append_vex_spec(
+                        output,
+                        move_left.next_len,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 1u8, 0u8, right_xmm)
+                    ),
+                false -> move_left
+            }
+        },
+        right_xmm == 0u8 -> {
+            let move_right: |sfe|::AppendResult = |ps|::append_vex_spec(
+                output,
+                position,
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 1u8, 0u8, 0u8)
+            );
+            transition move_right.ok && left_xmm != 0u8 {
+                true ->
+                    |ps|::append_vex_spec(
+                        output,
+                        move_right.next_len,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 0u8, 0u8, left_xmm)
+                    ),
+                false -> move_right
+            }
+        },
+        _ -> {
+            let after_left: |sfe|::AppendResult = match left_xmm != 0u8 {
+                true -> |ps|::append_vex_spec(output, position, |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 0u8, 0u8, left_xmm)),
+                false -> |sfe|::AppendResult { ok: true, next_len: position }
+            };
+            transition after_left.ok && right_xmm != 1u8 {
+                true ->
+                    |ps|::append_vex_spec(
+                        output,
+                        after_left.next_len,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 1u8, 0u8, right_xmm)
+                    ),
+                false -> after_left
+            }
+        }
+    }
+}
+
+// Mirrors `PackedClmulXorU64x2Reg` (4 VEX instructions with 2 scratch registers in xmm0..xmm5).
+public machine encode_clmul_xor_u64x2_reg(
+    left_xmm: u8,
+    right_xmm: u8,
+    xor_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    transition left_xmm < 16u8 && right_xmm < 16u8 && xor_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let first_scratch: u8 = pick_first_free_below_six(left_xmm, right_xmm, xor_xmm, destination_xmm, 255u8);
+            let second_scratch: u8 = pick_first_free_below_six(left_xmm, right_xmm, xor_xmm, destination_xmm, first_scratch);
+            let specs: [|ps|::VexSpec; 4] = [
+                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F3A, |ps|::VEX_PP_66, false, 68u8, first_scratch, left_xmm, right_xmm, 0u8),
+                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F3A, |ps|::VEX_PP_66, false, 68u8, second_scratch, left_xmm, right_xmm, 17u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, first_scratch, first_scratch, second_scratch),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, destination_xmm, first_scratch, xor_xmm)
+            ];
+            append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
+        }
+    }
+}
+
+// Mirrors `PackedBitSelectI16x8Reg` (3 VEX instructions using scratch in xmm0..xmm4).
+public machine encode_bit_select_i16x8_reg(
+    mask_xmm: u8,
+    if_true_xmm: u8,
+    if_false_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    transition mask_xmm < 16u8 && if_true_xmm < 16u8 && if_false_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let scratch_xmm: u8 = pick_first_free_below_six(mask_xmm, if_true_xmm, if_false_xmm, destination_xmm, 5u8);
+            let specs: [|ps|::VexSpec; 3] = [
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, scratch_xmm, mask_xmm, if_true_xmm),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, destination_xmm, mask_xmm, if_false_xmm),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_xmm, scratch_xmm, destination_xmm)
+            ];
+            append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
+        }
+    }
+}
+
+// Mirrors `PackedBitSelectF32x4Reg` (1 insn when if_true == if_false, else alias-safe 3 insns via xmm0/xmm1).
+public machine encode_bit_select_f32x4_reg(
+    mask_xmm: u8,
+    if_true_xmm: u8,
+    if_false_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    transition mask_xmm < 16u8 && if_true_xmm < 16u8 && if_false_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            transition {
+                if_true_xmm == if_false_xmm ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, destination_xmm, 0u8, if_false_xmm)
+                    ),
+                mask_xmm != 0u8 && if_false_xmm != 0u8 -> {
+                    let specs: [|ps|::VexSpec; 3] = [
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 0u8, mask_xmm, if_true_xmm),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 1u8, mask_xmm, if_false_xmm),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_xmm, 0u8, 1u8)
+                    ];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
+                },
+                mask_xmm != 1u8 && if_false_xmm != 1u8 -> {
+                    let specs: [|ps|::VexSpec; 3] = [
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 1u8, mask_xmm, if_true_xmm),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 0u8, mask_xmm, if_false_xmm),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_xmm, 1u8, 0u8)
+                    ];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
+                },
+                _ -> {
+                    let specs: [|ps|::VexSpec; 3] = [
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, if_false_xmm, mask_xmm, if_false_xmm),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, mask_xmm, mask_xmm, if_true_xmm),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_xmm, mask_xmm, if_false_xmm)
+                    ];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
+                }
+            }
+        }
+    }
+}
+
+machine append_shuffle_general_i16x8_lanes(
+    output: @mutable [u8],
+    position: u64,
+    first_input_xmm: u8,
+    second_input_xmm: u8,
+    destination_xmm: u8,
+    lanes: @[u8],
+    lane_index: u64
+) -> |sfe|::AppendResult
+    requires position <= output.length && lanes.length == 8u64 && lane_index <= 8u64
+    requires first_input_xmm < 16u8 && second_input_xmm < 16u8 && destination_xmm < 16u8
+    ensures result.next_len <= output.length
+    terminates by 8u64 - lane_index
+{
+    transition lane_index < 8u64 {
+        false -> |sfe|::AppendResult { ok: true, next_len: position },
+        true -> {
+            let source_lane: u8 = lanes[lane_index];
+            transition source_lane < 16u8 {
+                false -> |sfe|::AppendResult { ok: false, next_len: position },
+                true -> {
+                    let source_xmm: u8 = match source_lane >= 8u8 {
+                        true -> second_input_xmm,
+                        false -> first_input_xmm
+                    };
+                    let pair: [|ps|::VexSpec; 2] = [
+                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 197u8, 0u8, 0u8, source_xmm, source_lane & 7u8),
+                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 196u8, destination_xmm, destination_xmm, 0u8, lane_index as u8)
+                    ];
+                    let step: |sfe|::AppendResult = append_vex_sequence(output, position, @pair[..], 0u64, 2u64);
+                    transition step.ok {
+                        false -> step,
+                        true ->
+                            append_shuffle_general_i16x8_lanes(
+                                output,
+                                step.next_len,
+                                first_input_xmm,
+                                second_input_xmm,
+                                destination_xmm,
+                                lanes,
+                                lane_index + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackedShuffleGeneralI16x8Reg { lanes }` (17 VEX instructions; rejects dst aliasing inputs or lane >= 16).
+public machine encode_shuffle_general_i16x8_reg(
+    first_input_xmm: u8,
+    second_input_xmm: u8,
+    destination_xmm: u8,
+    lanes: @[u8],
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    let valid_inputs: bool = first_input_xmm < 16u8 && second_input_xmm < 16u8 && destination_xmm < 16u8 && lanes.length == 8u64 && destination_xmm != first_input_xmm
+        && destination_xmm != second_input_xmm;
+    transition valid_inputs {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let zero_step: |sfe|::AppendResult = |ps|::append_vex_spec(
+                output,
+                0u64,
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, destination_xmm, destination_xmm, destination_xmm)
+            );
+            transition zero_step.ok {
+                false -> zero_step,
+                true -> append_shuffle_general_i16x8_lanes(output, zero_step.next_len, first_input_xmm, second_input_xmm, destination_xmm, lanes, 0u64)
+            }
+        }
+    }
+}
+
+// Mirrors `PackedLoad{128,64ZeroExtend,32ZeroExtend}` and `PackedStore{128,64,32}`.
+public machine encode_packed_vector_memory_128(
+    is_load: bool,
+    byte_count: u8,
+    base_gpr: u8,
+    vector_xmm: u8,
+    displacement: i32,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    let valid_width: bool = byte_count == 4u8 || byte_count == 8u8 || byte_count == 16u8;
+    transition base_gpr < 16u8 && vector_xmm < 16u8 && valid_width {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let spec: |ps|::VexSpec = match is_load {
+                true ->
+                    match byte_count {
+                        16u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 111u8, vector_xmm, base_gpr, displacement),
+                        8u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 126u8, vector_xmm, base_gpr, displacement),
+                        _ -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 110u8, vector_xmm, base_gpr, displacement)
+                    },
+                false ->
+                    match byte_count {
+                        16u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 127u8, vector_xmm, base_gpr, displacement),
+                        8u8 -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 214u8, vector_xmm, base_gpr, displacement),
+                        _ -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 126u8, vector_xmm, base_gpr, displacement)
+                    }
+            };
+            |ps|::append_vex_spec(output, 0u64, spec)
+        }
+    }
+}
+
+// Mirrors `PackedBroadcastGpr { lane_bytes, half_width }` (rejects lane_bytes == 8 with half_width == true).
+public machine encode_packed_broadcast_gpr_128(
+    lane_bytes: u8,
+    half_width: bool,
+    source_gpr: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    let valid_form: bool = source_gpr < 16u8 && destination_xmm < 16u8 && (lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || (lane_bytes == 8u8
+        && !half_width));
+    transition valid_form {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let movq: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, true, 110u8, destination_xmm, 0u8, source_gpr);
+            let unpack_bw: |ps|::VexSpec = |ps|::vex_reg_bin(
+                false,
+                |ps|::VEX_MAP_0F,
+                |ps|::VEX_PP_66,
+                false,
+                96u8,
+                destination_xmm,
+                destination_xmm,
+                destination_xmm
+            );
+            let unpack_wd: |ps|::VexSpec = |ps|::vex_reg_bin(
+                false,
+                |ps|::VEX_MAP_0F,
+                |ps|::VEX_PP_66,
+                false,
+                97u8,
+                destination_xmm,
+                destination_xmm,
+                destination_xmm
+            );
+            let shufd: |ps|::VexSpec = |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 112u8, destination_xmm, 0u8, destination_xmm, 0u8);
+            match lane_bytes {
+                1u8 -> {
+                    let specs: [|ps|::VexSpec; 4] = [movq, unpack_bw, unpack_wd, shufd];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
+                },
+                2u8 -> {
+                    let specs: [|ps|::VexSpec; 3] = [movq, unpack_wd, shufd];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
+                },
+                4u8 -> {
+                    let specs: [|ps|::VexSpec; 2] = [movq, shufd];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
+                },
+                _ -> {
+                    let specs: [|ps|::VexSpec; 2] = [
+                        movq,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 108u8, destination_xmm, destination_xmm, destination_xmm)
+                    ];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackedTblU8x16Reg` (`table_selectors` + `vpshufb`) and `PackedSanitizeTblIndicesU8x16Reg`.
+public machine encode_table_lookup_u8x16_reg(
+    apply_shuffle: bool,
+    table_xmm: u8,
+    indices_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    let distinct: bool = destination_xmm != indices_xmm && (!apply_shuffle || destination_xmm != table_xmm);
+    transition table_xmm < 16u8 && indices_xmm < 16u8 && destination_xmm < 16u8 && distinct {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let pack: |ps|::VexSpec = |ps|::vex_reg_bin(
+                false,
+                |ps|::VEX_MAP_0F,
+                |ps|::VEX_PP_66,
+                false,
+                103u8,
+                destination_xmm,
+                destination_xmm,
+                destination_xmm
+            );
+            let specs: [|ps|::VexSpec; 7] = [
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 116u8, destination_xmm, indices_xmm, indices_xmm),
+                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 2u8, destination_xmm, destination_xmm, 28u8),
+                pack,
+                pack,
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 100u8, destination_xmm, indices_xmm, destination_xmm),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_xmm, indices_xmm, destination_xmm),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 0u8, destination_xmm, table_xmm, destination_xmm)
+            ];
+            let count: u64 = match apply_shuffle {
+                true -> 7u64,
+                false -> 6u64
+            };
+            append_vex_sequence(output, 0u64, @specs[..], 0u64, count)
+        }
+    }
+}
+
+// Mirrors `PackedFmaF32x4Reg` (`is_f64 = false`) and `PackedFmaF64x2Reg` (`is_f64 = true`).
+public machine encode_fma_128_reg(
+    is_f64: bool,
+    a_xmm: u8,
+    b_xmm: u8,
+    c_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    transition a_xmm < 16u8 && b_xmm < 16u8 && c_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            transition {
+                destination_xmm == c_xmm ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, is_f64, 184u8, destination_xmm, a_xmm, b_xmm)
+                    ),
+                destination_xmm == a_xmm ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, is_f64, 152u8, destination_xmm, c_xmm, b_xmm)
+                    ),
+                destination_xmm == b_xmm ->
+                    |ps|::append_vex_spec(
+                        output,
+                        0u64,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, is_f64, 152u8, destination_xmm, c_xmm, a_xmm)
+                    ),
+                _ -> {
+                    let specs: [|ps|::VexSpec; 2] = [
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, destination_xmm, 0u8, c_xmm),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, is_f64, 184u8, destination_xmm, a_xmm, b_xmm)
+                    ];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count }` (`count <= 8`).
+public machine encode_rounding_shift_narrow_u16x8_to_u8x8(
+    source_xmm: u8,
+    destination_xmm: u8,
+    shift_count: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    transition source_xmm < 16u8 && destination_xmm < 16u8 && shift_count <= 8u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let bias_xmm: u8 = pick_first_free_below_four(source_xmm, destination_xmm, 255u8);
+            let temp_xmm: u8 = pick_first_free_below_four(source_xmm, destination_xmm, bias_xmm);
+            let all_ones: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 117u8, bias_xmm, bias_xmm, bias_xmm);
+            let pack_u8: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 103u8, destination_xmm, temp_xmm, temp_xmm);
+            transition {
+                shift_count == 0u8 -> {
+                    let specs: [|ps|::VexSpec; 5] = [
+                        all_ones,
+                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 6u8, bias_xmm, bias_xmm, 8u8),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 221u8, temp_xmm, source_xmm, bias_xmm),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 249u8, temp_xmm, temp_xmm, bias_xmm),
+                        pack_u8
+                    ];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 5u64)
+                },
+                shift_count == 1u8 -> {
+                    let specs: [|ps|::VexSpec; 5] = [
+                        all_ones,
+                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 2u8, bias_xmm, bias_xmm, 15u8),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 221u8, temp_xmm, source_xmm, bias_xmm),
+                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 2u8, temp_xmm, temp_xmm, 1u8),
+                        pack_u8
+                    ];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 5u64)
+                },
+                _ -> {
+                    let specs: [|ps|::VexSpec; 6] = [
+                        all_ones,
+                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 2u8, bias_xmm, bias_xmm, 15u8),
+                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 6u8, bias_xmm, bias_xmm, shift_count - 1u8),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 221u8, temp_xmm, source_xmm, bias_xmm),
+                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 2u8, temp_xmm, temp_xmm, shift_count),
+                        pack_u8
+                    ];
+                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
+                }
+            }
+        }
+    }
+}
+
+public data UnsignedWordCompareOrHalvingKind [copy] {
+    case CmpGeU16x8;
+    case CmpGtU16x8;
+    case SubHalvingU16x8;
+}
+
+// Mirrors `PackedCmpGeU16x8Reg`, `PackedCmpGtU16x8Reg`, and `PackedSubHalvingU16x8Reg`.
+public machine encode_unsigned_word_compare_or_halving(
+    kind: UnsignedWordCompareOrHalvingKind,
+    left_xmm: u8,
+    right_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    transition left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let prefix: |sfe|::AppendResult = append_pair_to_xmm01(output, 0u64, left_xmm, right_xmm);
+            transition prefix.ok {
+                false -> prefix,
+                true ->
+                    match kind {
+                        UnsignedWordCompareOrHalvingKind::CmpGeU16x8 -> {
+                            let body: [|ps|::VexSpec; 3] = [
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 217u8, 2u8, 1u8, 0u8),
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, 3u8, 3u8, 3u8),
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 117u8, destination_xmm, 2u8, 3u8)
+                            ];
+                            append_vex_sequence(output, prefix.next_len, @body[..], 0u64, 3u64)
+                        },
+                        UnsignedWordCompareOrHalvingKind::CmpGtU16x8 -> {
+                            let body: [|ps|::VexSpec; 5] = [
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 217u8, 2u8, 0u8, 1u8),
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, 3u8, 3u8, 3u8),
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 117u8, 2u8, 2u8, 3u8),
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 117u8, 3u8, 3u8, 3u8),
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, destination_xmm, 2u8, 3u8)
+                            ];
+                            append_vex_sequence(output, prefix.next_len, @body[..], 0u64, 5u64)
+                        },
+                        UnsignedWordCompareOrHalvingKind::SubHalvingU16x8 -> {
+                            let body: [|ps|::VexSpec; 7] = [
+                                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 2u8, 2u8, 0u8, 1u8),
+                                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 2u8, 3u8, 1u8, 1u8),
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 249u8, 2u8, 2u8, 3u8),
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 3u8, 0u8, 1u8),
+                                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 6u8, 3u8, 3u8, 15u8),
+                                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 2u8, 3u8, 3u8, 15u8),
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 249u8, destination_xmm, 2u8, 3u8)
+                            ];
+                            append_vex_sequence(output, prefix.next_len, @body[..], 0u64, 7u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public data PackedIntReduceKind [copy] {
+    case AddU8x16;
+    case MinU8x16;
+    case MaxU8x16;
+    case AddI16x8;
+    case MinI16x8;
+    case MaxI16x8;
+    case MinU16x8;
+    case MaxU16x8;
+    case AddI32x4;
+    case MinI32x4;
+    case MaxI32x4;
+    case MinU32x4;
+    case MaxU32x4;
+}
+
+machine append_reduce_u8x16_steps(
+    output: @mutable [u8],
+    position: u64,
+    combine_opcode: u8,
+    step_index: u64
+) -> |sfe|::AppendResult
+    requires position <= output.length && step_index <= 4u64
+    ensures result.next_len <= output.length
+    terminates by 4u64 - step_index
+{
+    transition step_index < 4u64 {
+        false -> |sfe|::AppendResult { ok: true, next_len: position },
+        true -> {
+            let shift: u8 = match step_index {
+                0u64 -> 8u8,
+                1u64 -> 4u8,
+                2u64 -> 2u8,
+                _ -> 1u8
+            };
+            let pair: [|ps|::VexSpec; 2] = [
+                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 115u8, 3u8, 1u8, 0u8, shift),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, combine_opcode, 0u8, 0u8, 1u8)
+            ];
+            let step: |sfe|::AppendResult = append_vex_sequence(output, position, @pair[..], 0u64, 2u64);
+            transition step.ok {
+                false -> step,
+                true -> append_reduce_u8x16_steps(output, step.next_len, combine_opcode, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine append_reduce_i16x8_steps(
+    output: @mutable [u8],
+    position: u64,
+    kind: PackedIntReduceKind,
+    step_index: u64
+) -> |sfe|::AppendResult
+    requires position <= output.length && step_index <= 3u64
+    ensures result.next_len <= output.length
+    terminates by 3u64 - step_index
+{
+    transition step_index < 3u64 {
+        false -> |sfe|::AppendResult { ok: true, next_len: position },
+        true -> {
+            let shift: u8 = match step_index {
+                0u64 -> 8u8,
+                1u64 -> 4u8,
+                _ -> 2u8
+            };
+            let shift_spec: |ps|::VexSpec = |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 115u8, 3u8, 1u8, 0u8, shift);
+            let step: |sfe|::AppendResult = match kind {
+                PackedIntReduceKind::MinU16x8 -> {
+                    let trio: [|ps|::VexSpec; 3] = [
+                        shift_spec,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 217u8, 2u8, 0u8, 1u8),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 249u8, 0u8, 0u8, 2u8)
+                    ];
+                    append_vex_sequence(output, position, @trio[..], 0u64, 3u64)
+                },
+                PackedIntReduceKind::MaxU16x8 -> {
+                    let trio: [|ps|::VexSpec; 3] = [
+                        shift_spec,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 217u8, 2u8, 0u8, 1u8),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 253u8, 0u8, 1u8, 2u8)
+                    ];
+                    append_vex_sequence(output, position, @trio[..], 0u64, 3u64)
+                },
+                _ -> {
+                    let opc: u8 = match kind {
+                        PackedIntReduceKind::AddI16x8 -> 253u8,
+                        PackedIntReduceKind::MinI16x8 -> 234u8,
+                        _ -> 238u8
+                    };
+                    let pair: [|ps|::VexSpec; 2] = [
+                        shift_spec,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, opc, 0u8, 0u8, 1u8)
+                    ];
+                    append_vex_sequence(output, position, @pair[..], 0u64, 2u64)
+                }
+            };
+            transition step.ok {
+                false -> step,
+                true -> append_reduce_i16x8_steps(output, step.next_len, kind, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine append_reduce_i32x4_steps(
+    output: @mutable [u8],
+    position: u64,
+    kind: PackedIntReduceKind,
+    step_index: u64
+) -> |sfe|::AppendResult
+    requires position <= output.length && step_index <= 2u64
+    ensures result.next_len <= output.length
+    terminates by 2u64 - step_index
+{
+    transition step_index < 2u64 {
+        false -> |sfe|::AppendResult { ok: true, next_len: position },
+        true -> {
+            let shift: u8 = match step_index {
+                0u64 -> 8u8,
+                _ -> 4u8
+            };
+            let shift_spec: |ps|::VexSpec = |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 115u8, 3u8, 1u8, 0u8, shift);
+            let step: |sfe|::AppendResult = match kind {
+                PackedIntReduceKind::AddI32x4 -> {
+                    let pair: [|ps|::VexSpec; 2] = [
+                        shift_spec,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 254u8, 0u8, 0u8, 1u8)
+                    ];
+                    append_vex_sequence(output, position, @pair[..], 0u64, 2u64)
+                },
+                _ -> {
+                    let is_min: bool = match kind {
+                        PackedIntReduceKind::MinI32x4 -> true,
+                        PackedIntReduceKind::MinU32x4 -> true,
+                        _ -> false
+                    };
+                    let cmp_left: u8 = match is_min {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    let cmp_right: u8 = match is_min {
+                        true -> 0u8,
+                        false -> 1u8
+                    };
+                    let five: [|ps|::VexSpec; 5] = [
+                        shift_spec,
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 102u8, 2u8, cmp_left, cmp_right),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 0u8, 2u8, 0u8),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 1u8, 2u8, 1u8),
+                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, 0u8, 0u8, 1u8)
+                    ];
+                    append_vex_sequence(output, position, @five[..], 0u64, 5u64)
+                }
+            };
+            transition step.ok {
+                false -> step,
+                true -> append_reduce_i32x4_steps(output, step.next_len, kind, step_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `PackedReduceIntReg { op }` for all 13 u8x16/i16x8/u16x8/i32x4/u32x4 horizontal reductions.
+public machine encode_packed_reduce_int_reg(
+    kind: PackedIntReduceKind,
+    source_xmm: u8,
+    destination_gpr: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    transition source_xmm < 16u8 && destination_gpr < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let prefix: |sfe|::AppendResult = match source_xmm != 0u8 {
+                true -> |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 0u8, 0u8, source_xmm)),
+                false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            };
+            transition prefix.ok {
+                false -> prefix,
+                true -> {
+                    let movq_out: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, true, 126u8, 0u8, 0u8, destination_gpr);
+                    let zero_xmm1: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, 1u8, 1u8, 1u8);
+                    let unpack_bw: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 96u8, 0u8, 0u8, 1u8);
+                    let unpack_wd: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 97u8, 0u8, 0u8, 1u8);
+                    let unpack_dq: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 98u8, 0u8, 0u8, 1u8);
+                    match kind {
+                        PackedIntReduceKind::AddU8x16 -> {
+                            let mid: |sfe|::AppendResult = append_reduce_u8x16_steps(output, prefix.next_len, 252u8, 0u64);
+                            transition mid.ok {
+                                false -> mid,
+                                true -> {
+                                    let tail: [|ps|::VexSpec; 5] = [zero_xmm1, unpack_bw, unpack_wd, unpack_dq, movq_out];
+                                    append_vex_sequence(output, mid.next_len, @tail[..], 0u64, 5u64)
+                                }
+                            }
+                        },
+                        PackedIntReduceKind::MinU8x16 -> {
+                            let mid: |sfe|::AppendResult = append_reduce_u8x16_steps(output, prefix.next_len, 218u8, 0u64);
+                            transition mid.ok {
+                                false -> mid,
+                                true -> {
+                                    let tail: [|ps|::VexSpec; 5] = [zero_xmm1, unpack_bw, unpack_wd, unpack_dq, movq_out];
+                                    append_vex_sequence(output, mid.next_len, @tail[..], 0u64, 5u64)
+                                }
+                            }
+                        },
+                        PackedIntReduceKind::MaxU8x16 -> {
+                            let mid: |sfe|::AppendResult = append_reduce_u8x16_steps(output, prefix.next_len, 222u8, 0u64);
+                            transition mid.ok {
+                                false -> mid,
+                                true -> {
+                                    let tail: [|ps|::VexSpec; 5] = [zero_xmm1, unpack_bw, unpack_wd, unpack_dq, movq_out];
+                                    append_vex_sequence(output, mid.next_len, @tail[..], 0u64, 5u64)
+                                }
+                            }
+                        },
+                        PackedIntReduceKind::AddI16x8 -> {
+                            let mid: |sfe|::AppendResult = append_reduce_i16x8_steps(output, prefix.next_len, kind, 0u64);
+                            transition mid.ok {
+                                false -> mid,
+                                true -> {
+                                    let tail: [|ps|::VexSpec; 4] = [zero_xmm1, unpack_wd, unpack_dq, movq_out];
+                                    append_vex_sequence(output, mid.next_len, @tail[..], 0u64, 4u64)
+                                }
+                            }
+                        },
+                        PackedIntReduceKind::MinI16x8 -> {
+                            let mid: |sfe|::AppendResult = append_reduce_i16x8_steps(output, prefix.next_len, kind, 0u64);
+                            transition mid.ok {
+                                false -> mid,
+                                true -> {
+                                    let tail: [|ps|::VexSpec; 4] = [zero_xmm1, unpack_wd, unpack_dq, movq_out];
+                                    append_vex_sequence(output, mid.next_len, @tail[..], 0u64, 4u64)
+                                }
+                            }
+                        },
+                        PackedIntReduceKind::MaxI16x8 -> {
+                            let mid: |sfe|::AppendResult = append_reduce_i16x8_steps(output, prefix.next_len, kind, 0u64);
+                            transition mid.ok {
+                                false -> mid,
+                                true -> {
+                                    let tail: [|ps|::VexSpec; 4] = [zero_xmm1, unpack_wd, unpack_dq, movq_out];
+                                    append_vex_sequence(output, mid.next_len, @tail[..], 0u64, 4u64)
+                                }
+                            }
+                        },
+                        PackedIntReduceKind::MinU16x8 -> {
+                            let mid: |sfe|::AppendResult = append_reduce_i16x8_steps(output, prefix.next_len, kind, 0u64);
+                            transition mid.ok {
+                                false -> mid,
+                                true -> {
+                                    let tail: [|ps|::VexSpec; 4] = [zero_xmm1, unpack_wd, unpack_dq, movq_out];
+                                    append_vex_sequence(output, mid.next_len, @tail[..], 0u64, 4u64)
+                                }
+                            }
+                        },
+                        PackedIntReduceKind::MaxU16x8 -> {
+                            let mid: |sfe|::AppendResult = append_reduce_i16x8_steps(output, prefix.next_len, kind, 0u64);
+                            transition mid.ok {
+                                false -> mid,
+                                true -> {
+                                    let tail: [|ps|::VexSpec; 4] = [zero_xmm1, unpack_wd, unpack_dq, movq_out];
+                                    append_vex_sequence(output, mid.next_len, @tail[..], 0u64, 4u64)
+                                }
+                            }
+                        },
+                        _ -> {
+                            let unsigned_32: bool = match kind {
+                                PackedIntReduceKind::MinU32x4 -> true,
+                                PackedIntReduceKind::MaxU32x4 -> true,
+                                _ -> false
+                            };
+                            let after_bias: |sfe|::AppendResult = match unsigned_32 {
+                                true -> {
+                                    let bias: [|ps|::VexSpec; 3] = [
+                                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 118u8, 3u8, 3u8, 3u8),
+                                        |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 6u8, 3u8, 3u8, 31u8),
+                                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, 0u8, 0u8, 3u8)
+                                    ];
+                                    append_vex_sequence(output, prefix.next_len, @bias[..], 0u64, 3u64)
+                                },
+                                false -> prefix
+                            };
+                            transition after_bias.ok {
+                                false -> after_bias,
+                                true -> {
+                                    let mid: |sfe|::AppendResult = append_reduce_i32x4_steps(output, after_bias.next_len, kind, 0u64);
+                                    transition mid.ok {
+                                        false -> mid,
+                                        true -> {
+                                            let after_unbias: |sfe|::AppendResult = match unsigned_32 {
+                                                true ->
+                                                    |ps|::append_vex_spec(
+                                                        output,
+                                                        mid.next_len,
+                                                        |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, 0u8, 0u8, 3u8)
+                                                    ),
+                                                false -> mid
+                                            };
+                                            transition after_unbias.ok {
+                                                false -> after_unbias,
+                                                true -> {
+                                                    let tail: [|ps|::VexSpec; 3] = [zero_xmm1, unpack_dq, movq_out];
+                                                    append_vex_sequence(output, after_unbias.next_len, @tail[..], 0u64, 3u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data PackedFloatReduceKind [copy] {
+    case SumF32x4;
+    case MinF32x4;
+    case MaxF32x4;
+    case SumF64x2;
+    case MinF64x2;
+    case MaxF64x2;
+}
+
+machine append_float_minmax_num_at(
+    output: @mutable [u8],
+    position: u64,
+    is_max: bool,
+    is_f64: bool,
+    destination_xmm: u8
+) -> |sfe|::AppendResult
+    requires position <= output.length && destination_xmm < 16u8
+    ensures result.next_len <= output.length
+{
+    let pp: u8 = match is_f64 {
+        true -> |ps|::VEX_PP_66,
+        false -> |ps|::VEX_PP_NONE
+    };
+    let minmax_opcode: u8 = match is_max {
+        true -> 95u8,
+        false -> 93u8
+    };
+    match is_max {
+        false -> {
+            let seq: [|ps|::VexSpec; 10] = [
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, pp, false, minmax_opcode, 2u8, 0u8, 1u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, pp, false, minmax_opcode, 3u8, 1u8, 0u8),
+                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, pp, false, 194u8, 0u8, 2u8, 2u8, 0u8),
+                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, pp, false, 194u8, 1u8, 3u8, 3u8, 0u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 3u8, 3u8, 1u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, 1u8, 1u8, 0u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 1u8, 1u8, 2u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 2u8, 2u8, 0u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, 2u8, 2u8, 3u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_xmm, 2u8, 1u8)
+            ];
+            append_vex_sequence(output, position, @seq[..], 0u64, 10u64)
+        },
+        true -> {
+            let seq: [|ps|::VexSpec; 10] = [
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, pp, false, minmax_opcode, 2u8, 0u8, 1u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, pp, false, minmax_opcode, 3u8, 1u8, 0u8),
+                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, pp, false, 194u8, 0u8, 2u8, 2u8, 0u8),
+                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, pp, false, 194u8, 1u8, 3u8, 3u8, 0u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 0u8, 0u8, 3u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 3u8, 3u8, 2u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, 3u8, 3u8, 0u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 3u8, 3u8, 1u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 2u8, 1u8, 2u8),
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_xmm, 3u8, 2u8)
+            ];
+            append_vex_sequence(output, position, @seq[..], 0u64, 10u64)
+        }
+    }
+}
+
+// Mirrors `PackedReduceFloatReg { op }` for Sum/Min/Max across f32x4 and f64x2.
+public machine encode_packed_reduce_float_reg(
+    kind: PackedFloatReduceKind,
+    source_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    transition source_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let prefix: |sfe|::AppendResult = match source_xmm != 0u8 {
+                true -> |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 0u8, 0u8, source_xmm)),
+                false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            };
+            transition prefix.ok {
+                false -> prefix,
+                true -> {
+                    let shuf_b1: |ps|::VexSpec = |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 112u8, 1u8, 0u8, 0u8, 177u8);
+                    let shuf_4e: |ps|::VexSpec = |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 112u8, 1u8, 0u8, 0u8, 78u8);
+                    match kind {
+                        PackedFloatReduceKind::SumF32x4 -> {
+                            let specs: [|ps|::VexSpec; 4] = [
+                                shuf_b1,
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 88u8, 0u8, 0u8, 1u8),
+                                shuf_4e,
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 88u8, destination_xmm, 0u8, 1u8)
+                            ];
+                            append_vex_sequence(output, prefix.next_len, @specs[..], 0u64, 4u64)
+                        },
+                        PackedFloatReduceKind::SumF64x2 -> {
+                            let specs: [|ps|::VexSpec; 2] = [
+                                shuf_4e,
+                                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 88u8, destination_xmm, 0u8, 1u8)
+                            ];
+                            append_vex_sequence(output, prefix.next_len, @specs[..], 0u64, 2u64)
+                        },
+                        PackedFloatReduceKind::MinF64x2 -> {
+                            let step1: |sfe|::AppendResult = |ps|::append_vex_spec(output, prefix.next_len, shuf_4e);
+                            transition step1.ok {
+                                false -> step1,
+                                true -> append_float_minmax_num_at(output, step1.next_len, false, true, destination_xmm)
+                            }
+                        },
+                        PackedFloatReduceKind::MaxF64x2 -> {
+                            let step1: |sfe|::AppendResult = |ps|::append_vex_spec(output, prefix.next_len, shuf_4e);
+                            transition step1.ok {
+                                false -> step1,
+                                true -> append_float_minmax_num_at(output, step1.next_len, true, true, destination_xmm)
+                            }
+                        },
+                        _ -> {
+                            let is_max: bool = match kind {
+                                PackedFloatReduceKind::MaxF32x4 -> true,
+                                _ -> false
+                            };
+                            let step1: |sfe|::AppendResult = |ps|::append_vex_spec(output, prefix.next_len, shuf_b1);
+                            transition step1.ok {
+                                false -> step1,
+                                true -> {
+                                    let step2: |sfe|::AppendResult = append_float_minmax_num_at(output, step1.next_len, is_max, false, 0u8);
+                                    transition step2.ok {
+                                        false -> step2,
+                                        true -> {
+                                            let step3: |sfe|::AppendResult = |ps|::append_vex_spec(output, step2.next_len, shuf_4e);
+                                            transition step3.ok {
+                                                false -> step3,
+                                                true -> append_float_minmax_num_at(output, step3.next_len, is_max, false, destination_xmm)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackedMinF32x4Reg`/`MaxF32x4Reg`/`MinF64x2Reg`/`MaxF64x2Reg` (alias-safe pair move + 10-insn IEEE minNum/maxNum).
+public machine encode_minmax_128_reg(
+    is_max: bool,
+    is_f64: bool,
+    left_xmm: u8,
+    right_xmm: u8,
+    destination_xmm: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length
+{
+    transition left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> {
+            let prefix: |sfe|::AppendResult = append_pair_to_xmm01(output, 0u64, left_xmm, right_xmm);
+            transition prefix.ok {
+                false -> prefix,
+                true -> append_float_minmax_num_at(output, prefix.next_len, is_max, is_f64, destination_xmm)
+            }
+        }
+    }
+}

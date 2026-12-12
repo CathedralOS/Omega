@@ -1,0 +1,502 @@
+use aarch64_bitops_pack.omg as bitops;
+use packed_inst_promotion.omg as promo;
+
+public trait PackedInstPromotionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine full_packed_keys(
+) -> |promo|::PackedKeyAvailability {
+    |promo|::PackedKeyAvailability {
+        has_address_offset: true,
+        has_store: true,
+        has_concat_u8x8_reg: true,
+        has_abs_diff_i16x8_reg: true,
+        has_shuffle_general_i16x8_reg: true,
+        has_deinterleave3_u8x16_mem_to_regs: true,
+        has_deinterleave4_u8x16_mem_to_regs: true,
+        has_interleave3_u8x16_regs_to_mem: true,
+        has_interleave4_u8x16_regs_to_mem: true,
+        has_interleave4_u8x8_regs_to_mem: true,
+        has_movemask_u8x16_reg: true,
+        has_movemask_u32x4_reg: true,
+        has_movemask_u64x2_reg: true,
+        has_bit_select_i16x8_reg: true,
+        has_clmul_xor_u64x2_reg: true
+    }
+}
+
+machine make_bitops_inst(
+    kind: u8,
+    lhs: u32,
+    rhs: u32,
+    dst: u32,
+    has_edges: bool
+) -> |bitops|::BitopsPackInst {
+    |bitops|::BitopsPackInst {
+        kind: kind,
+        operand_count: 3u8,
+        operand_0_vreg: lhs,
+        operand_1_vreg: rhs,
+        operand_2_vreg: dst,
+        operand_3_vreg: 0u32,
+        constraint_key: 1u32,
+        has_provenance_edges: has_edges
+    }
+}
+
+public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
+    satisfies PackedInstPromotionTests::run
+    crashes? Trap
+{
+    mutable insts: [|bitops|::BitopsPackInst; 6] = [
+        // 0: v4 = xor(v1, v2)   [diff = a ^ b]
+        make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 1u32, 2u32, 4u32, false),
+        // 1: v5 = and(v3, v4)   [masked = mask & diff] (reversed operand order)
+        make_bitops_inst(|bitops|::BITOPS_KIND_AND_U32X4, 3u32, 4u32, 5u32, false),
+        // 2: v6 = xor(v2, v5)   [b ^ masked -> bsl(mask=v3, a=v1, b=v2, dst=v6)]
+        make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U64X2, 2u32, 5u32, 6u32, false),
+        // 3: v7 = cmpeq(v1, v1) [all_ones]
+        make_bitops_inst(|bitops|::BITOPS_KIND_CMPEQ_U32X4, 1u32, 1u32, 7u32, false),
+        // 4: v8 = xor(v3, v7)   [inverted = mask ^ all_ones]
+        make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 3u32, 7u32, 8u32, false),
+        // 5: v9 = and(v0, v8)   [value & inverted -> bic(mask=v3, value=v0, dst=v9)]
+        make_bitops_inst(|bitops|::BITOPS_KIND_AND_I16X8, 0u32, 8u32, 9u32, false)
+    ];
+    let use_counts: [u64; 12] = [
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        0u64,
+        0u64
+    ];
+    let multi_def: [bool; 12] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let blank_prod: |bitops|::BitopsBinaryProducer = |bitops|::blank_binary_producer();
+    mutable xors: [|bitops|::BitopsBinaryProducer; 12] = [
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod
+    ];
+    mutable ands: [|bitops|::BitopsBinaryProducer; 12] = [
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod
+    ];
+    mutable ones: [bool; 12] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let blank_xfer: |bitops|::BitopsTransferRecord = |bitops|::BitopsTransferRecord {
+        source_instruction_index: 0u64,
+        target_instruction_index: 0u64
+    };
+    mutable transfers: [|bitops|::BitopsTransferRecord; 8] = [
+        blank_xfer,
+        blank_xfer,
+        blank_xfer,
+        blank_xfer,
+        blank_xfer,
+        blank_xfer,
+        blank_xfer,
+        blank_xfer
+    ];
+    let keys: |bitops|::BitopsPackKeys = |bitops|::BitopsPackKeys {
+        has_bit_select_i16x8_reg: true,
+        bit_select_i16x8_reg_key: 77u32,
+        has_bit_andnot_i16x8_reg: true,
+        bit_andnot_i16x8_reg_key: 88u32
+    };
+
+    let summary: |bitops|::BitopsPackSummary = |bitops|::fold_aarch64_bitops_block(
+        @mutable insts[..],
+        6u64,
+        keys,
+        @use_counts[..],
+        @multi_def[..],
+        @mutable xors[..],
+        @mutable ands[..],
+        @mutable ones[..],
+        @mutable transfers[..]
+    );
+    require_true(summary.bsl_folds == 1u64 && summary.bic_folds == 1u64 && summary.transfer_count == 3u64);
+
+    // BSL operands: mask=3, a=1, b=2, dst=6, key=77.
+    require_true(insts[2u64].kind == |bitops|::BITOPS_KIND_BIT_SELECT_I16X8);
+    require_true(insts[2u64].operand_count == 4u8);
+    require_true(insts[2u64].operand_0_vreg == 3u32 && insts[2u64].operand_1_vreg == 1u32);
+    require_true(insts[2u64].operand_2_vreg == 2u32 && insts[2u64].operand_3_vreg == 6u32);
+    require_true(insts[2u64].constraint_key == 77u32);
+
+    // BIC operands: mask=3, value=0, dst=9, key=88.
+    require_true(insts[5u64].kind == |bitops|::BITOPS_KIND_BIT_ANDNOT_I16X8);
+    require_true(insts[5u64].operand_count == 3u8);
+    require_true(insts[5u64].operand_0_vreg == 3u32 && insts[5u64].operand_1_vreg == 0u32);
+    require_true(insts[5u64].operand_2_vreg == 9u32 && insts[5u64].constraint_key == 88u32);
+
+    // Transfers: (0 -> 2), (1 -> 2), (4 -> 5).
+    require_true(transfers[0u64].source_instruction_index == 0u64 && transfers[0u64].target_instruction_index == 2u64);
+    require_true(transfers[1u64].source_instruction_index == 1u64 && transfers[1u64].target_instruction_index == 2u64);
+    require_true(transfers[2u64].source_instruction_index == 4u64 && transfers[2u64].target_instruction_index == 5u64);
+}
+
+public machine test_aarch64_bitops_pack_guards()
+    satisfies PackedInstPromotionTests::run
+    crashes? Trap
+{
+    mutable insts: [|bitops|::BitopsPackInst; 6] = [
+        // Multi-use XOR v4 prevents BSL fold.
+        make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 1u32, 2u32, 4u32, false),
+        make_bitops_inst(|bitops|::BITOPS_KIND_AND_U32X4, 4u32, 3u32, 5u32, false),
+        make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 5u32, 2u32, 6u32, false),
+        // Provenance edges on XOR v8 prevent BIC fold.
+        make_bitops_inst(|bitops|::BITOPS_KIND_CMPEQ_U8X16, 1u32, 1u32, 7u32, false),
+        make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 3u32, 7u32, 8u32, true),
+        make_bitops_inst(|bitops|::BITOPS_KIND_AND_U8X16, 8u32, 0u32, 9u32, false)
+    ];
+    let use_counts: [u64; 12] = [
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        0u64,
+        0u64
+    ];
+    let multi_def: [bool; 12] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let blank_prod: |bitops|::BitopsBinaryProducer = |bitops|::blank_binary_producer();
+    mutable xors: [|bitops|::BitopsBinaryProducer; 12] = [
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod
+    ];
+    mutable ands: [|bitops|::BitopsBinaryProducer; 12] = [
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod,
+        blank_prod
+    ];
+    mutable ones: [bool; 12] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let blank_xfer: |bitops|::BitopsTransferRecord = |bitops|::BitopsTransferRecord {
+        source_instruction_index: 0u64,
+        target_instruction_index: 0u64
+    };
+    mutable transfers: [|bitops|::BitopsTransferRecord; 8] = [
+        blank_xfer,
+        blank_xfer,
+        blank_xfer,
+        blank_xfer,
+        blank_xfer,
+        blank_xfer,
+        blank_xfer,
+        blank_xfer
+    ];
+    let keys: |bitops|::BitopsPackKeys = |bitops|::BitopsPackKeys {
+        has_bit_select_i16x8_reg: true,
+        bit_select_i16x8_reg_key: 77u32,
+        has_bit_andnot_i16x8_reg: true,
+        bit_andnot_i16x8_reg_key: 88u32
+    };
+
+    let summary: |bitops|::BitopsPackSummary = |bitops|::fold_aarch64_bitops_block(
+        @mutable insts[..],
+        6u64,
+        keys,
+        @use_counts[..],
+        @multi_def[..],
+        @mutable xors[..],
+        @mutable ands[..],
+        @mutable ones[..],
+        @mutable transfers[..]
+    );
+    require_true(summary.bsl_folds == 0u64 && summary.bic_folds == 0u64 && summary.transfer_count == 0u64);
+
+    // XOR-only block skips via has_xor && has_and guard.
+    mutable xor_only: [|bitops|::BitopsPackInst; 2] = [
+        make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 1u32, 2u32, 4u32, false),
+        make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 4u32, 2u32, 5u32, false)
+    ];
+    let summary_xor_only: |bitops|::BitopsPackSummary = |bitops|::fold_aarch64_bitops_block(
+        @mutable xor_only[..],
+        2u64,
+        keys,
+        @use_counts[..],
+        @multi_def[..],
+        @mutable xors[..],
+        @mutable ands[..],
+        @mutable ones[..],
+        @mutable transfers[..]
+    );
+    require_true(summary_xor_only.bsl_folds == 0u64 && summary_xor_only.bic_folds == 0u64);
+}
+
+public machine test_packed_key_and_op_eligibility()
+    satisfies PackedInstPromotionTests::run
+    crashes? Trap
+{
+    mutable keys: |promo|::PackedKeyAvailability = full_packed_keys();
+    let local_zero: |promo|::PtrOriginSummary = |promo|::PtrOriginSummary { kind: |promo|::PTR_ORIGIN_LOCAL, byte_offset: 0u32 };
+    let ext_nonzero: |promo|::PtrOriginSummary = |promo|::PtrOriginSummary { kind: |promo|::PTR_ORIGIN_EXTERNAL, byte_offset: 16u32 };
+    let unresolved: |promo|::PtrOriginSummary = |promo|::PtrOriginSummary { kind: |promo|::PTR_ORIGIN_UNRESOLVED, byte_offset: 0u32 };
+
+    // Deinterleave3: External src (offset 16, address_offset present) -> Local dst => allowed.
+    require_true(|promo|::can_promote_packed_op(keys, |promo|::PACKED_OP_DEINTERLEAVE3_U8X16, 2u64, ext_nonzero, local_zero));
+    // Deinterleave3 into External dst => rejected.
+    require_true(!|promo|::can_promote_packed_op(keys, |promo|::PACKED_OP_DEINTERLEAVE3_U8X16, 2u64, local_zero, ext_nonzero));
+    // Interleave4: Local src -> External dst => allowed; External src => rejected.
+    require_true(|promo|::can_promote_packed_op(keys, |promo|::PACKED_OP_INTERLEAVE4_U8X8, 2u64, local_zero, ext_nonzero));
+    require_true(!|promo|::can_promote_packed_op(keys, |promo|::PACKED_OP_INTERLEAVE4_U8X8, 2u64, ext_nonzero, local_zero));
+    // Movemask requires store key, >= 2 operands, and valid addresses.
+    require_true(|promo|::can_promote_packed_op(keys, |promo|::PACKED_OP_MOVEMASK_U8X16, 2u64, ext_nonzero, local_zero));
+    require_true(!|promo|::can_promote_packed_op(keys, |promo|::PACKED_OP_MOVEMASK_U8X16, 2u64, unresolved, local_zero));
+
+    // Disabling address_offset rejects non-zero offset external pointers.
+    keys.has_address_offset = false;
+    require_true(!|promo|::can_promote_packed_op(keys, |promo|::PACKED_OP_DEINTERLEAVE3_U8X16, 2u64, ext_nonzero, local_zero));
+
+    // Disabling abs_diff_i16x8_reg rejects widen-add ops via can_promote_packed_keys.
+    keys.has_abs_diff_i16x8_reg = false;
+    require_true(!|promo|::can_promote_packed_keys(keys, |promo|::PACKED_OP_WIDEN_ADD_HIGH_U8X16_TO_I16X8));
+}
+
+public machine test_packed_fusion_and_promotion_plans()
+    satisfies PackedInstPromotionTests::run
+    crashes? Trap
+{
+    let keys: |promo|::PackedKeyAvailability = full_packed_keys();
+    let local_zero: |promo|::PtrOriginSummary = |promo|::PtrOriginSummary { kind: |promo|::PTR_ORIGIN_LOCAL, byte_offset: 0u32 };
+    let blank_pair: |promo|::BitPairOrigin = |promo|::blank_bit_pair_origin();
+    mutable bit_and_origin: [|promo|::BitPairOrigin; 8] = [
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair
+    ];
+    mutable bit_andnot_origin: [|promo|::BitPairOrigin; 8] = [
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair
+    ];
+    mutable clmul_origin: [|promo|::BitPairOrigin; 8] = [
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair,
+        blank_pair
+    ];
+
+    // v4 = and(v1, v3) [mask=v3, if_true=v1]; v5 = andnot(v3, v2) [mask=v3, if_false=v2].
+    bit_and_origin[4u64] = |promo|::BitPairOrigin { is_present: true, left_vreg: 1u32, right_vreg: 3u32 };
+    bit_andnot_origin[5u64] = |promo|::BitPairOrigin { is_present: true, left_vreg: 3u32, right_vreg: 2u32 };
+    // v6 = clmul(v1, v2).
+    clmul_origin[6u64] = |promo|::BitPairOrigin { is_present: true, left_vreg: 1u32, right_vreg: 2u32 };
+
+    // 1. AddI16x8 fuses (v5, v4) -> BSL(mask=3, if_true=1, if_false=2).
+    let add_decision: |promo|::PackedPromotionDecision = |promo|::plan_packed_op_promotion(
+        keys,
+        |promo|::PACKED_OP_ADD_I16X8,
+        5u32,
+        4u32,
+        true,
+        0u64,
+        local_zero,
+        @bit_and_origin[..],
+        @bit_andnot_origin[..],
+        @clmul_origin[..]
+    );
+    require_true(add_decision.action == |promo|::EMIT_ACTION_FUSED_BIT_SELECT_I16X8);
+    require_true(add_decision.fused_op_0 == 3u32 && add_decision.fused_op_1 == 1u32 && add_decision.fused_op_2 == 2u32);
+
+    // 2. Self-OR (v2 | v2) with pure provenance folds to zero-cost reuse; impure emits standard op.
+    let self_or_pure: |promo|::PackedPromotionDecision = |promo|::plan_packed_op_promotion(
+        keys,
+        |promo|::PACKED_OP_BIT_OR_U32X4,
+        2u32,
+        2u32,
+        true,
+        0u64,
+        local_zero,
+        @bit_and_origin[..],
+        @bit_andnot_origin[..],
+        @clmul_origin[..]
+    );
+    require_true(self_or_pure.action == |promo|::EMIT_ACTION_FOLD_SELF_OR_ZERO_COST && self_or_pure.fused_op_0 == 2u32);
+
+    let self_or_impure: |promo|::PackedPromotionDecision = |promo|::plan_packed_op_promotion(
+        keys,
+        |promo|::PACKED_OP_BIT_OR_U32X4,
+        2u32,
+        2u32,
+        false,
+        0u64,
+        local_zero,
+        @bit_and_origin[..],
+        @bit_andnot_origin[..],
+        @clmul_origin[..]
+    );
+    require_true(self_or_impure.action == |promo|::EMIT_ACTION_STANDARD_REG_OP);
+
+    // 3. BitXorU64x2 fuses with clmul_origin(v6) -> ClmulXor(1, 2, 7).
+    let clmul_xor: |promo|::PackedPromotionDecision = |promo|::plan_packed_op_promotion(
+        keys,
+        |promo|::PACKED_OP_BIT_XOR_U64X2,
+        7u32,
+        6u32,
+        true,
+        0u64,
+        local_zero,
+        @bit_and_origin[..],
+        @bit_andnot_origin[..],
+        @clmul_origin[..]
+    );
+    require_true(clmul_xor.action == |promo|::EMIT_ACTION_FUSED_CLMUL_XOR_U64X2);
+    require_true(clmul_xor.fused_op_0 == 1u32 && clmul_xor.fused_op_1 == 2u32 && clmul_xor.fused_op_2 == 7u32);
+
+    // 4. PackedLoadI16x4ZeroExtend with 0 remapped reads and impure provenance forces load.
+    let zext_fallback: |promo|::PackedPromotionDecision = |promo|::plan_packed_op_promotion(
+        keys,
+        |promo|::PACKED_OP_LOAD_I16X4_ZERO_EXTEND,
+        3u32,
+        0u32,
+        false,
+        0u64,
+        local_zero,
+        @bit_and_origin[..],
+        @bit_andnot_origin[..],
+        @clmul_origin[..]
+    );
+    require_true(zext_fallback.action == |promo|::EMIT_ACTION_FORCE_ZERO_EXTEND_LOAD_FOR_PROVENANCE);
+    require_true(zext_fallback.need_zero_extend_inputs && zext_fallback.result_high8_zero);
+
+    // 5. Memory access update classification.
+    require_true(|promo|::classify_memory_access_update(0u64, false) == |promo|::MEM_UPDATE_DELETE_ORIGINAL);
+    require_true(|promo|::classify_memory_access_update(1u64, false) == |promo|::MEM_UPDATE_REMAP_ENTRIES);
+}

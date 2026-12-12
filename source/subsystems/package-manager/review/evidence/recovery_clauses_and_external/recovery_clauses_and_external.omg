@@ -1,0 +1,470 @@
+// Bounded binary policy recovery decoders for external executable supply
+// bindings/locators, callable contracts/propositions/binders, public declaration
+// clauses, and structural expression primitive/integer-binary tags.
+// 1:1 port of review/evidence/src/encoding/recovery/policy/{components/external.rs,clauses/{contracts.rs,declarations.rs,structural_expressions/tags.rs}}.
+
+public const MAX_INPUT: u64 = 64u64;
+
+// Recovery error codes (`PackagePolicyRecoveryError`).
+public const REC_OK: u8 = 0u8;
+public const REC_UNEXPECTED_END: u8 = 1u8;
+public const REC_TRAILING_BYTES: u8 = 2u8;
+public const REC_INVALID_TAG: u8 = 3u8;
+public const REC_INVALID_VALUE: u8 = 4u8;
+public const REC_RETIRED_VOCABULARY: u8 = 5u8;
+
+// External binding kinds (`external::binding`).
+public const BIND_SYSCALL: u8 = 1u8;
+public const BIND_COMPILER_INTRINSIC: u8 = 2u8;
+public const BIND_VTABLE_SLOT: u8 = 3u8;
+public const BIND_VTABLE_FIELD: u8 = 4u8;
+public const BIND_TABLE_FUNCTION: u8 = 5u8;
+public const BIND_NORMALIZED_IMPORT: u8 = 6u8;
+public const BIND_NORMALIZED_SYSCALL: u8 = 7u8;
+
+// Foreign locator kinds (`external::locator`).
+public const LOC_PE_BY_NAME: u8 = 0u8;
+public const LOC_PE_BY_ORDINAL: u8 = 1u8;
+public const LOC_ELF_VERSIONED: u8 = 2u8;
+public const LOC_MACHO_DYLIB_SYMBOL: u8 = 3u8;
+public const LOC_WASM_IMPORT: u8 = 4u8;
+
+// Primitive type tags (`structural_expressions/tags.rs`).
+public const PRIM_BOOL: u8 = 0u8;
+public const PRIM_F32: u8 = 1u8;
+public const PRIM_F64: u8 = 2u8;
+public const PRIM_INTEGER: u8 = 3u8;
+public const PRIM_ADDR: u8 = 11u8;
+public const PRIM_UNBOUNDED_INTEGER: u8 = 13u8;
+
+// Integer binary operator bounds (`0..=30`).
+public const MAX_INT_BIN_TAG: u8 = 30u8;
+
+// Operator spelling bounds (`0..=18`).
+public const MAX_OP_SPELLING_TAG: u8 = 18u8;
+
+// Contract kinds (`contracts::callable_contract`).
+public const CONTRACT_REQUIRES: u8 = 0u8;
+public const CONTRACT_ENSURES: u8 = 1u8;
+public const CONTRACT_ENSURES_CASE: u8 = 2u8;
+
+public data ByteCursor [copy] {
+    bytes: [u8; 64];
+    len: u64;
+    pos: u64;
+}
+
+public data PrimitiveDecodeResult [copy] {
+    status: u8;
+    tag: u8;
+    is_signed: bool;
+    bit_width: u64;
+}
+
+public data TagDecodeResult [copy] {
+    status: u8;
+    tag: u8;
+}
+
+public data ContractHeaderResult [copy] {
+    status: u8;
+    kind: u8;
+    has_result_case: bool;
+    has_binding: bool;
+}
+
+public data BinderArgResult [copy] {
+    status: u8;
+    kind: u8;
+    value_tag: u8;
+}
+
+public machine cursor_new(
+    bytes: [u8; 64],
+    len: u64
+) -> ByteCursor
+    requires len <= MAX_INPUT
+    ensures result.len <= MAX_INPUT
+    ensures result.pos <= result.len
+{
+    ByteCursor { bytes: bytes, len: len, pos: 0u64 }
+}
+
+public machine cursor_finish(
+    c: ByteCursor
+) -> u8 {
+    match c.pos == c.len {
+        true -> REC_OK,
+        false -> REC_TRAILING_BYTES
+    }
+}
+
+machine read_u8(
+    c: @mutable ByteCursor,
+    out: @mutable u8
+) -> u8
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    match c.pos >= c.len {
+        true -> REC_UNEXPECTED_END,
+        false -> {
+            let p: u64 = c.pos;
+            $out = c.bytes[p];
+            c.pos = p + 1u64;
+            REC_OK
+        }
+    }
+}
+
+machine read_bool(
+    c: @mutable ByteCursor,
+    out: @mutable bool
+) -> u8
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    mutable raw: u8 = 0u8;
+    let st: u8 = read_u8(c, @mutable raw);
+    match st != REC_OK {
+        true -> st,
+        false ->
+            match raw {
+                0u8 -> {
+                    $out = false;
+                    REC_OK
+                },
+                1u8 -> {
+                    $out = true;
+                    REC_OK
+                },
+                _ -> REC_INVALID_TAG
+            }
+    }
+}
+
+machine read_u64_le(
+    c: @mutable ByteCursor,
+    out: @mutable u64
+) -> u8
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    match c.len < 8u64 || c.pos > c.len - 8u64 {
+        true -> REC_UNEXPECTED_END,
+        false -> {
+            let p: u64 = c.pos;
+            let lo: u64 = (c.bytes[p] as u64) | ((c.bytes[p + 1u64] as u64) << 8u64) | ((c.bytes[p + 2u64] as u64) << 16u64) | ((c.bytes[p + 3u64] as u64) << 24u64);
+            let hi: u64 = (c.bytes[p + 4u64] as u64) | ((c.bytes[p + 5u64] as u64) << 8u64) | ((c.bytes[p + 6u64] as u64) << 16u64) | ((c.bytes[p + 7u64] as u64) << 24u64);
+            $out = lo | ((hi & 0xffffffffu64) << 32u64);
+            c.pos = p + 8u64;
+            REC_OK
+        }
+    }
+}
+
+// 1:1 port of `structural_expressions/tags.rs::primitive_type`.
+public machine decode_primitive_type(
+    c: @mutable ByteCursor
+) -> PrimitiveDecodeResult
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    let err_zero: PrimitiveDecodeResult = PrimitiveDecodeResult {
+        status: REC_INVALID_TAG,
+        tag: 0u8,
+        is_signed: false,
+        bit_width: 0u64
+    };
+    mutable tag: u8 = 0u8;
+    let st: u8 = read_u8(c, @mutable tag);
+    match st != REC_OK {
+        true -> PrimitiveDecodeResult { status: st, tag: 0u8, is_signed: false, bit_width: 0u64 },
+        false ->
+            match tag {
+                0u8 -> PrimitiveDecodeResult {
+                        status: REC_OK,
+                        tag: PRIM_BOOL,
+                        is_signed: false,
+                        bit_width: 0u64
+                    },
+                1u8 -> PrimitiveDecodeResult {
+                        status: REC_OK,
+                        tag: PRIM_F32,
+                        is_signed: false,
+                        bit_width: 0u64
+                    },
+                2u8 -> PrimitiveDecodeResult {
+                        status: REC_OK,
+                        tag: PRIM_F64,
+                        is_signed: false,
+                        bit_width: 0u64
+                    },
+                11u8 -> PrimitiveDecodeResult {
+                        status: REC_OK,
+                        tag: PRIM_ADDR,
+                        is_signed: false,
+                        bit_width: 0u64
+                    },
+                3u8 -> {
+                    mutable signed: bool = false;
+                    let s1: u8 = read_bool(c, @mutable signed);
+                    match s1 != REC_OK {
+                        true -> PrimitiveDecodeResult { status: s1, tag: 0u8, is_signed: false, bit_width: 0u64 },
+                        false -> {
+                            mutable width: u64 = 0u64;
+                            let s2: u8 = read_u64_le(c, @mutable width);
+                            match s2 != REC_OK {
+                                true -> PrimitiveDecodeResult { status: s2, tag: 0u8, is_signed: false, bit_width: 0u64 },
+                                false ->
+                                    match width == 0u64 {
+                                        true -> PrimitiveDecodeResult {
+                                                status: REC_INVALID_VALUE,
+                                                tag: 0u8,
+                                                is_signed: false,
+                                                bit_width: 0u64
+                                            },
+                                        false -> PrimitiveDecodeResult {
+                                                status: REC_OK,
+                                                tag: PRIM_INTEGER,
+                                                is_signed: signed,
+                                                bit_width: width
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                },
+                13u8 -> {
+                    mutable signed: bool = false;
+                    let s1: u8 = read_bool(c, @mutable signed);
+                    match s1 != REC_OK {
+                        true -> PrimitiveDecodeResult { status: s1, tag: 0u8, is_signed: false, bit_width: 0u64 },
+                        false -> PrimitiveDecodeResult {
+                                status: REC_OK,
+                                tag: PRIM_UNBOUNDED_INTEGER,
+                                is_signed: signed,
+                                bit_width: 0u64
+                            }
+                    }
+                },
+                _ -> err_zero
+            }
+    }
+}
+
+// 1:1 port of `structural_expressions/tags.rs::integer_binary`.
+public machine decode_integer_binary_tag(
+    c: @mutable ByteCursor
+) -> TagDecodeResult
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    mutable tag: u8 = 0u8;
+    let st: u8 = read_u8(c, @mutable tag);
+    match st != REC_OK {
+        true -> TagDecodeResult { status: st, tag: 0u8 },
+        false ->
+            match tag > MAX_INT_BIN_TAG {
+                true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },
+                false -> TagDecodeResult { status: REC_OK, tag: tag }
+            }
+    }
+}
+
+// 1:1 port of `external.rs::binding` tag classification (tag 0 retired).
+public machine decode_external_binding_tag(
+    c: @mutable ByteCursor
+) -> TagDecodeResult
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    mutable tag: u8 = 0u8;
+    let st: u8 = read_u8(c, @mutable tag);
+    match st != REC_OK {
+        true -> TagDecodeResult { status: st, tag: 0u8 },
+        false ->
+            match tag {
+                0u8 -> TagDecodeResult { status: REC_RETIRED_VOCABULARY, tag: 0u8 },
+                1u8 -> TagDecodeResult { status: REC_OK, tag: BIND_SYSCALL },
+                2u8 -> TagDecodeResult { status: REC_OK, tag: BIND_COMPILER_INTRINSIC },
+                3u8 -> TagDecodeResult { status: REC_OK, tag: BIND_VTABLE_SLOT },
+                4u8 -> TagDecodeResult { status: REC_OK, tag: BIND_VTABLE_FIELD },
+                5u8 -> TagDecodeResult { status: REC_OK, tag: BIND_TABLE_FUNCTION },
+                6u8 -> TagDecodeResult { status: REC_OK, tag: BIND_NORMALIZED_IMPORT },
+                7u8 -> TagDecodeResult { status: REC_OK, tag: BIND_NORMALIZED_SYSCALL },
+                _ -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 }
+            }
+    }
+}
+
+// 1:1 port of `external.rs::locator` tag classification (`0..=4`).
+public machine decode_foreign_locator_tag(
+    c: @mutable ByteCursor
+) -> TagDecodeResult
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    mutable tag: u8 = 0u8;
+    let st: u8 = read_u8(c, @mutable tag);
+    match st != REC_OK {
+        true -> TagDecodeResult { status: st, tag: 0u8 },
+        false ->
+            match tag > LOC_WASM_IMPORT {
+                true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },
+                false -> TagDecodeResult { status: REC_OK, tag: tag }
+            }
+    }
+}
+
+// 1:1 port of `contracts.rs::callable_contract` kind/binding/retired-witness-lane checks.
+public machine decode_callable_contract_header(
+    kind_tag: u8,
+    has_binding: bool,
+    has_witness_lane: bool
+) -> ContractHeaderResult {
+    let invalid: ContractHeaderResult = ContractHeaderResult {
+        status: REC_INVALID_TAG,
+        kind: 0u8,
+        has_result_case: false,
+        has_binding: false
+    };
+    match kind_tag > CONTRACT_ENSURES_CASE {
+        true -> invalid,
+        false -> {
+            let is_requires: bool = kind_tag == CONTRACT_REQUIRES;
+            match has_witness_lane || (is_requires && has_binding) {
+                true -> ContractHeaderResult {
+                        status: REC_RETIRED_VOCABULARY,
+                        kind: 0u8,
+                        has_result_case: false,
+                        has_binding: false
+                    },
+                false -> ContractHeaderResult {
+                        status: REC_OK,
+                        kind: kind_tag,
+                        has_result_case: kind_tag == CONTRACT_ENSURES_CASE,
+                        has_binding: has_binding
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `contracts.rs::contract_fact` tag check (tag 4 retired carry permission).
+public machine decode_contract_fact_tag(
+    c: @mutable ByteCursor
+) -> TagDecodeResult
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    mutable tag: u8 = 0u8;
+    let st: u8 = read_u8(c, @mutable tag);
+    match st != REC_OK {
+        true -> TagDecodeResult { status: st, tag: 0u8 },
+        false ->
+            match tag {
+                4u8 -> TagDecodeResult { status: REC_RETIRED_VOCABULARY, tag: 0u8 },
+                _ ->
+                    match tag > 4u8 {
+                        true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },
+                        false -> TagDecodeResult { status: REC_OK, tag: tag }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `contracts.rs::binder_argument` (value tag 3 retired evidence projection).
+public machine decode_binder_argument_tags(
+    c: @mutable ByteCursor
+) -> BinderArgResult
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    mutable kind: u8 = 0u8;
+    let s1: u8 = read_u8(c, @mutable kind);
+    match s1 != REC_OK {
+        true -> BinderArgResult { status: s1, kind: 0u8, value_tag: 0u8 },
+        false ->
+            match kind > 2u8 {
+                true -> BinderArgResult { status: REC_INVALID_TAG, kind: 0u8, value_tag: 0u8 },
+                false -> {
+                    mutable vtag: u8 = 0u8;
+                    let s2: u8 = read_u8(c, @mutable vtag);
+                    match s2 != REC_OK {
+                        true -> BinderArgResult { status: s2, kind: 0u8, value_tag: 0u8 },
+                        false ->
+                            match vtag {
+                                3u8 -> BinderArgResult { status: REC_RETIRED_VOCABULARY, kind: 0u8, value_tag: 0u8 },
+                                _ ->
+                                    match vtag > 4u8 {
+                                        true -> BinderArgResult { status: REC_INVALID_TAG, kind: 0u8, value_tag: 0u8 },
+                                        false -> BinderArgResult { status: REC_OK, kind: kind, value_tag: vtag }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `declarations.rs::{alias_atom,proposition_shape body,operator_spelling}`.
+public machine decode_proposition_body_tag(
+    c: @mutable ByteCursor
+) -> TagDecodeResult
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    mutable tag: u8 = 0u8;
+    let st: u8 = read_u8(c, @mutable tag);
+    match st != REC_OK {
+        true -> TagDecodeResult { status: st, tag: 0u8 },
+        false ->
+            match tag {
+                0u8 -> TagDecodeResult { status: REC_OK, tag: 0u8 },
+                1u8 -> TagDecodeResult { status: REC_RETIRED_VOCABULARY, tag: 0u8 },
+                2u8 -> TagDecodeResult { status: REC_RETIRED_VOCABULARY, tag: 0u8 },
+                _ -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 }
+            }
+    }
+}
+
+public machine decode_operator_spelling_tag(
+    c: @mutable ByteCursor
+) -> TagDecodeResult
+    requires c.len <= MAX_INPUT
+    requires c.pos <= c.len
+    ensures c.len <= MAX_INPUT
+    ensures c.pos <= c.len
+{
+    mutable tag: u8 = 0u8;
+    let st: u8 = read_u8(c, @mutable tag);
+    match st != REC_OK {
+        true -> TagDecodeResult { status: st, tag: 0u8 },
+        false ->
+            match tag > MAX_OP_SPELLING_TAG {
+                true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },
+                false -> TagDecodeResult { status: REC_OK, tag: tag }
+            }
+    }
+}

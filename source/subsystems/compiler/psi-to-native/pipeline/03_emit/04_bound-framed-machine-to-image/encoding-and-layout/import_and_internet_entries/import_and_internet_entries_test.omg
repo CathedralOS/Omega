@@ -1,0 +1,119 @@
+use import_and_internet_entries.omg as ent;
+
+public trait ImportAndInternetEntriesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_import_templates_match_rust_bytes_and_operands()
+    satisfies ImportAndInternetEntriesTests::run
+    crashes? Trap
+{
+    // Empty recipe has no body and no resolver.
+    let empty: |ent|::EncodedImportTemplate = |ent|::encode_import_template(|ent|::RECIPE_EMPTY);
+    assert_true(empty.status == |ent|::STATUS_OK && !empty.has_body && !empty.has_resolver);
+
+    // X86Indirect: ff 25 00 00 00 00 with X86Relative32 @ offset 2.
+    let x86_ind: |ent|::EncodedImportTemplate = |ent|::encode_import_template(|ent|::RECIPE_X86_INDIRECT);
+    assert_true(x86_ind.status == |ent|::STATUS_OK && x86_ind.has_body && !x86_ind.has_resolver);
+    assert_true(x86_ind.body.byte_len == 6u64 && x86_ind.body.operand_count == 1u64);
+    assert_true(x86_ind.body.bytes[0u64] == 0xffu8 && x86_ind.body.bytes[1u64] == 0x25u8);
+    assert_true(x86_ind.body.operands[0u64].offset == 2u64 && x86_ind.body.operands[0u64].target == |ent|::OP_TARGET_BINDING_SLOT);
+
+    // Aarch64Elf: 16-byte entry (3 operands) + 32-byte resolver (3 operands).
+    let a64_elf: |ent|::EncodedImportTemplate = |ent|::encode_import_template(|ent|::RECIPE_AARCH64_ELF);
+    assert_true(a64_elf.status == |ent|::STATUS_OK && a64_elf.has_body && a64_elf.has_resolver);
+    assert_true(a64_elf.body.byte_len == 16u64 && a64_elf.body.operand_count == 3u64);
+    assert_true(a64_elf.resolver.byte_len == 32u64 && a64_elf.resolver.operand_count == 3u64);
+    // First word of AArch64 ELF resolver is stp x16, x30, [sp, #-16]! = 0xa9bf7bf0 LE.
+    assert_true(a64_elf.resolver.bytes[0u64] == 0xf0u8 && a64_elf.resolver.bytes[1u64] == 0x7bu8);
+    assert_true(a64_elf.resolver.bytes[2u64] == 0xbfu8 && a64_elf.resolver.bytes[3u64] == 0xa9u8);
+    // Last word is NOP = 0xd503201f LE.
+    assert_true(a64_elf.resolver.bytes[28u64] == 0x1fu8 && a64_elf.resolver.bytes[31u64] == 0xd5u8);
+
+    // X86Elf: 16-byte entry + 16-byte resolver.
+    let x86_elf: |ent|::EncodedImportTemplate = |ent|::encode_import_template(|ent|::RECIPE_X86_ELF);
+    assert_true(x86_elf.status == |ent|::STATUS_OK && x86_elf.has_resolver);
+    assert_true(x86_elf.body.bytes[6u64] == 0x68u8 && x86_elf.body.bytes[11u64] == 0xe9u8);
+    assert_true(x86_elf.resolver.bytes[0u64] == 0xffu8 && x86_elf.resolver.bytes[1u64] == 0x35u8);
+}
+
+public machine test_windows_internet_rel8_and_hosted_failure_patchers()
+    satisfies ImportAndInternetEntriesTests::run
+    crashes? Trap
+{
+    // Forward JAE (0x73) +3 bytes over a 3-byte instruction, then backward JMP (0xeb) -7 bytes to label 0.
+    let zero_raw: [u8; 8];
+    mutable steps: [|ent|::AuxStep; 16];
+    steps[0u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_LABEL,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 0u64,
+        condition: 0u8
+    };
+    steps[1u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_BRANCH,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 1u64,
+        condition: |ent|::COND_UNSIGNED_GE
+    };
+    steps[2u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_BYTES,
+        raw_bytes: [0x90u8, 0x90u8, 0x90u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        raw_len: 3u64,
+        label_or_target: 0u64,
+        condition: 0u8
+    };
+    steps[3u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_LABEL,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 1u64,
+        condition: 0u8
+    };
+    steps[4u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_BRANCH,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 0u64,
+        condition: |ent|::COND_UNCONDITIONAL
+    };
+
+    let code: |ent|::AuxExportCode = |ent|::encode_windows_internet_steps(steps, 5u64);
+    assert_true(code.status == |ent|::STATUS_OK && code.len == 7u64);
+    assert_true(code.bytes[0u64] == 0x73u8 && code.bytes[1u64] == 3u8);
+    assert_true(code.bytes[5u64] == 0xebu8 && code.bytes[6u64] == 0xf9u8);
+
+    // Duplicate label is rejected.
+    mutable dup_steps: [|ent|::AuxStep; 16];
+    dup_steps[0u64] = steps[0u64];
+    dup_steps[1u64] = steps[0u64];
+    assert_true(|ent|::encode_windows_internet_steps(dup_steps, 2u64).status == |ent|::STATUS_DUPLICATE_LABEL);
+
+    // Hosted failure branch patching: x86_64 forward rel32 (+12) and AArch64 forward imm26 (+16 => +4 words => 0x14000004).
+    mutable x86_buf: [u8; 256];
+    assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_X86_64, @mutable x86_buf, 10u64, 26u64) == |ent|::STATUS_OK);
+    assert_true(x86_buf[10u64] == 12u8 && x86_buf[11u64] == 0u8);
+
+    mutable a64_buf: [u8; 256];
+    assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_AARCH64, @mutable a64_buf, 8u64, 24u64) == |ent|::STATUS_OK);
+    assert_true(a64_buf[8u64] == 0x04u8 && a64_buf[9u64] == 0x00u8 && a64_buf[10u64] == 0x00u8 && a64_buf[11u64] == 0x14u8);
+    // Unaligned AArch64 target fails closed.
+    assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_AARCH64, @mutable a64_buf, 8u64, 25u64) == |ent|::STATUS_UNALIGNED_BRANCH);
+}

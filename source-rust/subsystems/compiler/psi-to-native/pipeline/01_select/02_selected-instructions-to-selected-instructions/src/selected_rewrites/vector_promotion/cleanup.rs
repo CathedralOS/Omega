@@ -95,15 +95,23 @@ pub(super) fn merge_provenance_into(
     if !source.obligations.is_empty() {
         let mut obligations = source.obligations;
         obligations.extend(std::mem::take(&mut target.obligations));
-        obligations.sort();
-        obligations.dedup();
+        if obligations.len() > 1 {
+            if !obligations.is_sorted() {
+                obligations.sort();
+            }
+            obligations.dedup();
+        }
         target.obligations = obligations;
     }
     if !source.edges.is_empty() {
         let mut edges = source.edges;
         edges.extend(std::mem::take(&mut target.edges));
-        edges.sort();
-        edges.dedup();
+        if edges.len() > 1 {
+            if !edges.is_sorted() {
+                edges.sort();
+            }
+            edges.dedup();
+        }
         target.edges = edges;
     }
 }
@@ -723,6 +731,75 @@ fn collect_const_u64_into(
     }
 }
 
+#[inline]
+fn bitset_set_range(words: &mut [u64], start: usize, end: usize) {
+    if start >= end {
+        return;
+    }
+    let first_word = start / 64;
+    let last_word = (end - 1) / 64;
+    let first_mask = !0u64 << (start % 64);
+    let last_bits = end % 64;
+    let last_mask = if last_bits == 0 {
+        !0u64
+    } else {
+        (1u64 << last_bits) - 1
+    };
+    if first_word == last_word {
+        words[first_word] |= first_mask & last_mask;
+    } else {
+        words[first_word] |= first_mask;
+        words[first_word + 1..last_word].fill(!0u64);
+        words[last_word] |= last_mask;
+    }
+}
+
+#[inline]
+fn bitset_clear_range(words: &mut [u64], start: usize, end: usize) {
+    if start >= end {
+        return;
+    }
+    let first_word = start / 64;
+    let last_word = (end - 1) / 64;
+    let first_mask = !0u64 << (start % 64);
+    let last_bits = end % 64;
+    let last_mask = if last_bits == 0 {
+        !0u64
+    } else {
+        (1u64 << last_bits) - 1
+    };
+    if first_word == last_word {
+        words[first_word] &= !(first_mask & last_mask);
+    } else {
+        words[first_word] &= !first_mask;
+        words[first_word + 1..last_word].fill(0u64);
+        words[last_word] &= !last_mask;
+    }
+}
+
+#[inline]
+fn bitset_any_in_range(words: &[u64], start: usize, end: usize) -> bool {
+    if start >= end {
+        return false;
+    }
+    let first_word = start / 64;
+    let last_word = (end - 1) / 64;
+    let first_mask = !0u64 << (start % 64);
+    let last_bits = end % 64;
+    let last_mask = if last_bits == 0 {
+        !0u64
+    } else {
+        (1u64 << last_bits) - 1
+    };
+    if first_word == last_word {
+        (words[first_word] & first_mask & last_mask) != 0
+    } else {
+        (words[first_word] & first_mask) != 0
+            || words[first_word + 1..last_word].iter().any(|&w| w != 0)
+            || (words[last_word] & last_mask) != 0
+    }
+}
+
 pub(super) fn eliminate_dead_local_stores_cfg(
     function: &mut SelectedFunction,
     slot_sizes: &SlotMap<usize>,
@@ -756,24 +833,24 @@ pub(super) fn eliminate_dead_local_stores_cfg(
     }
 
     let n = function.blocks.len();
+    let words = total_bytes.div_ceil(64);
     let mut id_to_idx: StampMap<usize> = StampMap::new();
     for (i, b) in function.blocks.iter().enumerate() {
         id_to_idx.insert(b.id.0, i);
     }
-    let succs: Vec<Vec<usize>> = function
-        .blocks
-        .iter()
-        .map(|b| {
-            terminator_successors(&b.terminator)
-                .into_iter()
-                .filter_map(|e| id_to_idx.get(e.block.0).copied())
-                .collect()
-        })
-        .collect();
+    // Flat CSR successor indices (2 Vecs instead of `n` heap Vecs).
+    let mut succ_offsets = Vec::with_capacity(n + 1);
+    let mut succ_targets = Vec::with_capacity(n * 2);
+    for b in &function.blocks {
+        succ_offsets.push(succ_targets.len());
+        for e in terminator_successors(&b.terminator) {
+            if let Some(&target) = id_to_idx.get(e.block.0) {
+                succ_targets.push(target);
+            }
+        }
+    }
+    succ_offsets.push(succ_targets.len());
 
-    let mut live_in = vec![false; n * total_bytes];
-    let mut live_out = vec![false; n * total_bytes];
-    let mut cur = vec![false; total_bytes];
     let slot_ptr = |v: VirtualRegisterId| frame_slot_ptr.get(v.0).copied();
     let const_len = |v: VirtualRegisterId| const_u64.get(v.0).copied();
     let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains(id.0);
@@ -794,123 +871,152 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                 .then_some((s, start, len))
         };
 
-    let apply_inst_backward = |inst: &SelectedInstruction, live: &mut [bool]| {
-        if let Some((s, off, len)) = zero_bytes_range(inst) {
-            let (base, _) = slot_base[&s];
-            live[base + off..base + off + len].fill(false);
-            return;
-        }
-        if let Some((slot, writes, byte_offset, width)) = direct_frame_access(&inst.kind) {
-            if let FrameStorageSlotId::Local(s) = slot
-                && let Some(&(base, sz)) = slot_base.get(&s)
-            {
-                let off = byte_offset as usize;
-                if off + width <= sz {
-                    if writes {
-                        live[base + off..base + off + width].fill(false);
-                    } else {
-                        live[base + off..base + off + width].fill(true);
-                    }
+    // Applies an instruction's backward byte effect to `gen` and optionally
+    // `not_kill` (`Some` during one-time per-block summarization; `None` during
+    // the final per-block dead-store walk over `cur`).
+    let apply_inst_backward_bits =
+        |inst: &SelectedInstruction, gen_bits: &mut [u64], mut not_kill: Option<&mut [u64]>| {
+            let mut apply_range = |lo: usize, hi: usize, is_live: bool| {
+                if is_live {
+                    bitset_set_range(gen_bits, lo, hi);
                 } else {
-                    live[base..base + sz].fill(true);
+                    bitset_clear_range(gen_bits, lo, hi);
                 }
+                if let Some(nk) = not_kill.as_deref_mut() {
+                    bitset_clear_range(nk, lo, hi);
+                }
+            };
+            if let Some((s, off, len)) = zero_bytes_range(inst) {
+                let (base, _) = slot_base[&s];
+                apply_range(base + off, base + off + len, false);
+                return;
             }
-            return;
-        }
-        if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
-            if let Some((FrameStorageSlotId::Local(s), off)) = inst
-                .operands
-                .first()
-                .and_then(|o| slot_ptr(o.virtual_register))
-                && let Some(&(base, sz)) = slot_base.get(&s)
-            {
-                let total_off = (off as usize) + (byte_offset as usize);
-                if total_off + width <= sz {
-                    if writes {
-                        live[base + total_off..base + total_off + width].fill(false);
+            if let Some((slot, writes, byte_offset, width)) = direct_frame_access(&inst.kind) {
+                if let FrameStorageSlotId::Local(s) = slot
+                    && let Some(&(base, sz)) = slot_base.get(&s)
+                {
+                    let off = byte_offset as usize;
+                    if off + width <= sz {
+                        apply_range(base + off, base + off + width, !writes);
                     } else {
-                        live[base + total_off..base + total_off + width].fill(true);
+                        apply_range(base, base + sz, true);
                     }
-                } else {
-                    live[base..base + sz].fill(true);
                 }
+                return;
             }
-            return;
-        }
-        if let Some(spec) = packed_op_spec(&inst.kind) {
-            if let Some((FrameStorageSlotId::Local(s), off)) = inst
-                .operands
-                .get(spec.in_count)
-                .and_then(|o| slot_ptr(o.virtual_register))
-                && let Some(&(base, sz)) = slot_base.get(&s)
-            {
-                let total_off = off as usize;
-                let w = spec.out_bytes as usize;
-                if total_off + w <= sz {
-                    live[base + total_off..base + total_off + w].fill(false);
-                }
-            }
-            for (i, &width) in spec.in_widths.iter().take(spec.in_count).enumerate() {
+            if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
                 if let Some((FrameStorageSlotId::Local(s), off)) = inst
                     .operands
-                    .get(i)
+                    .first()
+                    .and_then(|o| slot_ptr(o.virtual_register))
+                    && let Some(&(base, sz)) = slot_base.get(&s)
+                {
+                    let total_off = (off as usize) + (byte_offset as usize);
+                    if total_off + width <= sz {
+                        apply_range(base + total_off, base + total_off + width, !writes);
+                    } else {
+                        apply_range(base, base + sz, true);
+                    }
+                }
+                return;
+            }
+            if let Some(spec) = packed_op_spec(&inst.kind) {
+                if let Some((FrameStorageSlotId::Local(s), off)) = inst
+                    .operands
+                    .get(spec.in_count)
                     .and_then(|o| slot_ptr(o.virtual_register))
                     && let Some(&(base, sz)) = slot_base.get(&s)
                 {
                     let total_off = off as usize;
-                    let w = width as usize;
+                    let w = spec.out_bytes as usize;
                     if total_off + w <= sz {
-                        live[base + total_off..base + total_off + w].fill(true);
-                    } else {
-                        live[base..base + sz].fill(true);
+                        apply_range(base + total_off, base + total_off + w, false);
+                    }
+                }
+                for (i, &width) in spec.in_widths.iter().take(spec.in_count).enumerate() {
+                    if let Some((FrameStorageSlotId::Local(s), off)) = inst
+                        .operands
+                        .get(i)
+                        .and_then(|o| slot_ptr(o.virtual_register))
+                        && let Some(&(base, sz)) = slot_base.get(&s)
+                    {
+                        let total_off = off as usize;
+                        let w = width as usize;
+                        if total_off + w <= sz {
+                            apply_range(base + total_off, base + total_off + w, true);
+                        } else {
+                            apply_range(base, base + sz, true);
+                        }
+                    }
+                }
+                return;
+            }
+            if !matches!(
+                inst.kind,
+                SelectedInstructionKind::CopyI64
+                    | SelectedInstructionKind::AddressOffset { .. }
+                    | SelectedInstructionKind::FrameAddress { .. }
+            ) {
+                for op in &inst.operands {
+                    if !matches!(op.access, RegisterOperandAccess::Def)
+                        && let Some((FrameStorageSlotId::Local(s), _)) =
+                            slot_ptr(op.virtual_register)
+                        && let Some(&(base, sz)) = slot_base.get(&s)
+                    {
+                        apply_range(base, base + sz, true);
                     }
                 }
             }
-            return;
-        }
-        if !matches!(
-            inst.kind,
-            SelectedInstructionKind::CopyI64
-                | SelectedInstructionKind::AddressOffset { .. }
-                | SelectedInstructionKind::FrameAddress { .. }
-        ) {
-            for op in &inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Def)
-                    && let Some((FrameStorageSlotId::Local(s), _)) = slot_ptr(op.virtual_register)
-                    && let Some(&(base, sz)) = slot_base.get(&s)
-                {
-                    live[base..base + sz].fill(true);
+        };
+
+    // Summarize each block's gen/not-kill bitsets once before the CFG fixpoint.
+    let mut block_gen = vec![0u64; n * words];
+    let mut block_not_kill = vec![!0u64; n * words];
+    let mut block_edge_reads = vec![0u64; n * words];
+    for b_idx in 0..n {
+        let range = b_idx * words..(b_idx + 1) * words;
+        if let Some(read_slots) = structural_edge_read_slots.get(&b_idx) {
+            let edge_row = &mut block_edge_reads[range.clone()];
+            for s in read_slots {
+                if let Some(&(base, sz)) = slot_base.get(s) {
+                    bitset_set_range(edge_row, base, base + sz);
                 }
             }
         }
-    };
+        let gen_row = &mut block_gen[range.clone()];
+        let nk_row = &mut block_not_kill[range];
+        for inst in function.blocks[b_idx].instructions.iter().rev() {
+            apply_inst_backward_bits(inst, gen_row, Some(nk_row));
+        }
+    }
+
+    let mut live_in = vec![0u64; n * words];
+    let mut live_out = vec![0u64; n * words];
+    let mut cur = vec![0u64; words];
 
     loop {
         let mut changed = false;
         for b_idx in (0..n).rev() {
-            cur.fill(false);
-            for &succ in &succs[b_idx] {
-                let succ_in = &live_in[succ * total_bytes..(succ + 1) * total_bytes];
+            let block_range = b_idx * words..(b_idx + 1) * words;
+            cur.copy_from_slice(&block_edge_reads[block_range.clone()]);
+            let succ_start = succ_offsets[b_idx];
+            let succ_end = succ_offsets[b_idx + 1];
+            for &succ in &succ_targets[succ_start..succ_end] {
+                let succ_in = &live_in[succ * words..(succ + 1) * words];
                 for (dst, &src) in cur.iter_mut().zip(succ_in.iter()) {
                     *dst |= src;
                 }
             }
-            if let Some(read_slots) = structural_edge_read_slots.get(&b_idx) {
-                for s in read_slots {
-                    if let Some(&(base, sz)) = slot_base.get(s) {
-                        cur[base..base + sz].fill(true);
-                    }
-                }
-            }
-            let block_range = b_idx * total_bytes..(b_idx + 1) * total_bytes;
             live_out[block_range.clone()].copy_from_slice(&cur);
-            for inst in function.blocks[b_idx].instructions.iter().rev() {
-                apply_inst_backward(inst, &mut cur);
-            }
+            let gen_row = &block_gen[block_range.clone()];
+            let nk_row = &block_not_kill[block_range.clone()];
             let block_in = &mut live_in[block_range];
-            if cur.as_slice() != block_in {
-                block_in.copy_from_slice(&cur);
-                changed = true;
+            for w in 0..words {
+                let next_word = (cur[w] & nk_row[w]) | gen_row[w];
+                if next_word != block_in[w] {
+                    block_in[w] = next_word;
+                    changed = true;
+                }
             }
         }
         if !changed {
@@ -948,7 +1054,7 @@ pub(super) fn eliminate_dead_local_stores_cfg(
             });
         let can_transfer_work = can_transfer_to_term || has_transfer_host;
         let insts = &mut function.blocks[b_idx].instructions;
-        cur.copy_from_slice(&live_out[b_idx * total_bytes..(b_idx + 1) * total_bytes]);
+        cur.copy_from_slice(&live_out[b_idx * words..(b_idx + 1) * words]);
         removed.clear();
         removed.resize(insts.len(), false);
 
@@ -978,18 +1084,20 @@ pub(super) fn eliminate_dead_local_stores_cfg(
             if let Some((s, off, width)) = write_loc {
                 let (base, sz) = slot_base[&s];
                 if off + width <= sz {
-                    let slice = &mut cur[base + off..base + off + width];
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_work
                             && inst.provenance.obligations.is_empty()
                             && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term));
-                    if !slice.iter().any(|&b| b) && prov_ok && !is_protected(inst.id) {
+                    if !bitset_any_in_range(&cur, base + off, base + off + width)
+                        && prov_ok
+                        && !is_protected(inst.id)
+                    {
                         removed[idx] = true;
                         continue;
                     }
                 }
             }
-            apply_inst_backward(inst, &mut cur);
+            apply_inst_backward_bits(inst, &mut cur, None);
         }
 
         if removed.iter().any(|&r| r) {
@@ -1028,8 +1136,27 @@ pub(super) fn eliminate_dead_local_stores_cfg(
 }
 
 fn intervals_cover_range(intervals: &[(usize, usize)], start: usize, end: usize) -> bool {
-    if start >= end {
+    if start >= end || intervals.is_empty() {
         return false;
+    }
+    // Allocation-free frontier expansion for small interval sets (backported from cleanup.omg).
+    if intervals.len() <= 16 {
+        let mut covered = start;
+        loop {
+            let mut next_covered = covered;
+            for &(lo, hi) in intervals {
+                if lo <= next_covered && hi > next_covered {
+                    next_covered = hi;
+                    if next_covered >= end {
+                        return true;
+                    }
+                }
+            }
+            if next_covered == covered {
+                return false;
+            }
+            covered = next_covered;
+        }
     }
     let mut clipped: Vec<(usize, usize)> = intervals
         .iter()
@@ -1044,7 +1171,9 @@ fn intervals_cover_range(intervals: &[(usize, usize)], start: usize, end: usize)
     if clipped.is_empty() {
         return false;
     }
-    clipped.sort_unstable();
+    if !clipped.is_sorted() {
+        clipped.sort_unstable();
+    }
     let mut covered = start;
     for (lo, hi) in clipped {
         if lo > covered {

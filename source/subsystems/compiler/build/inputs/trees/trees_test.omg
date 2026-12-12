@@ -196,13 +196,23 @@ public machine test_tree_commitment_and_lookup()
     require_true(res.commitment.file_bytes == 12);
     require_true(!digests_equal(@res.commitment.digest, @empty_res.commitment.digest));
 
-    // O(log n) lookup checks
+    // Lookup checks: head, interior, tail, below-head, interior-gap, and above-tail.
+    let q_head: [u8; 9] = "generated";
+    let lk_head: |sot|::LookupResult = |sot|::lookup_entry(@entries[..], @paths[..], @q_head[..]);
+    require_true(lk_head.found && lk_head.index == 0);
     let q_link: [u8; 14] = "generated/link";
     let lk1: |sot|::LookupResult = |sot|::lookup_entry(@entries[..], @paths[..], @q_link[..]);
     require_true(lk1.found && lk1.index == 3);
+    let q_tail: [u8; 4] = "tool";
+    let lk_tail: |sot|::LookupResult = |sot|::lookup_entry(@entries[..], @paths[..], @q_tail[..]);
+    require_true(lk_tail.found && lk_tail.index == 4);
+    let q_below: [u8; 1] = "a";
+    require_true(!|sot|::lookup_entry(@entries[..], @paths[..], @q_below[..]).found);
     let q_missing: [u8; 14] = "generated/none";
     let lk2: |sot|::LookupResult = |sot|::lookup_entry(@entries[..], @paths[..], @q_missing[..]);
     require_true(!lk2.found);
+    let q_above: [u8; 3] = "zzz";
+    require_true(!|sot|::lookup_entry(@entries[..], @paths[..], @q_above[..]).found);
 
     // Reject missing parent directory
     let missing_parent_entries: [|sot|::TreeEntryRef; 1] = [entries[1]];
@@ -493,7 +503,10 @@ public machine test_flat_source_snapshot_rows()
     let c_fast: |ssr|::CanonicalizeRowsResult = |ssr|::canonicalize_capture_rows(@pool[..], @mutable sorted_rows[..], 4u64);
     require_true(c_fast.status == |ssr|::CANON_OK && c_fast.fast_path);
 
-    // O(log N) required-member verification (positive & negative twins).
+    // Required-member verification: head, interior, tail, and missing.
+    require_true(|ssr|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_root));
+    require_true(|ssr|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_a));
+    require_true(|ssr|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_dir));
     require_true(|ssr|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_b));
     require_true(!|ssr|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_z));
 
@@ -610,7 +623,11 @@ public machine test_memfs_create_dir_and_tail_fastpaths()
     let r_dir: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 3u64, p_c_sub);
     require_true(r_dir.status == |nmt|::MEMFS_ERR_IS_A_DIR);
 
-    // 3. Negative twins: create_dir rejects existing file and file ancestor.
+    // 3. Negative twins: create_dir rejects existing file and file ancestor, and missing/interior file reads agree.
+    let r_mid: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 3u64, p_a_one);
+    require_true(r_mid.status == |nmt|::MEMFS_OK && r_mid.content_id == 10u32);
+    let r_miss: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @files[..], 3u64, @dirs[..], 3u64, p_under_file);
+    require_true(r_miss.status == |nmt|::MEMFS_ERR_NOT_FOUND);
     let d_exists: |nmt|::MemFsResult = |nmt|::memfs_create_dir(@pool[..], @files[..], 3u64, @mutable dirs[..], 3u64, p_a_one);
     require_true(d_exists.status == |nmt|::MEMFS_ERR_ALREADY_EXISTS);
     let d_ancestor: |nmt|::MemFsResult = |nmt|::memfs_create_dir(@pool[..], @files[..], 3u64, @mutable dirs[..], 3u64, p_under_file);

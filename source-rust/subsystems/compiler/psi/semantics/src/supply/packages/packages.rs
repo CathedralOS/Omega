@@ -183,28 +183,6 @@ impl CheckedPackageSites {
         public: &crate::structural_qualifications::Memberships,
         actual: &crate::structural_qualifications::Memberships,
     ) -> bool {
-        let type_index = StructuralTypeIndex::new(&module.types.structural_types);
-        self.field_memberships_indexed(
-            module,
-            &type_index,
-            machine,
-            operation,
-            field,
-            public,
-            actual,
-        )
-    }
-
-    fn field_memberships_indexed(
-        &self,
-        module: &TerminalModule,
-        type_index: &StructuralTypeIndex<'_>,
-        machine: MachineId,
-        operation: &Operation,
-        field: StructuralFieldId,
-        public: &crate::structural_qualifications::Memberships,
-        actual: &crate::structural_qualifications::Memberships,
-    ) -> bool {
         if self
             .field_type(machine, operation.id, field)
             .and_then(StructuralFieldType::as_structural)
@@ -212,37 +190,39 @@ impl CheckedPackageSites {
         {
             return false;
         }
+        let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+        Self::field_substitution(module, &type_index, machine, operation, field)
+            .is_some_and(|substitution| substitution.memberships(module, public, actual))
+    }
+
+    fn field_substitution<'a>(
+        module: &'a TerminalModule,
+        type_index: &'a StructuralTypeIndex<'a>,
+        machine: MachineId,
+        operation: &Operation,
+        field: StructuralFieldId,
+    ) -> Option<Substitution<'a>> {
         let sites = &module.execution.packages.sites;
-        let Some(index) = find_package_site_index(sites, (machine, operation.id)) else {
-            return false;
-        };
+        let index = find_package_site_index(sites, (machine, operation.id))?;
         let (record, witnesses) = match &sites[index].event {
-            TerminalPackageEvent::Construct { witnesses } => {
-                let Some(result) = operation.result.structural() else {
-                    return false;
-                };
-                (result.structural_type, witnesses.as_slice())
-            }
+            TerminalPackageEvent::Construct { witnesses } => (
+                operation.result.structural()?.structural_type,
+                witnesses.as_slice(),
+            ),
             TerminalPackageEvent::Project {
                 opening: index,
                 field: selected,
             } if *selected == field => {
-                let Ok(row) = opening(module, machine, *index) else {
-                    return false;
-                };
+                let row = opening(module, machine, *index).ok()?;
                 (row.record, row.witnesses.as_slice())
             }
-            _ => return false,
+            _ => return None,
         };
-        let Ok(schema) = schema(module, record) else {
-            return false;
-        };
-        Substitution {
+        Some(Substitution {
             type_index,
-            public: &schema.witnesses,
+            public: &schema(module, record).ok()?.witnesses,
             actual: witnesses,
-        }
-        .memberships(module, public, actual)
+        })
     }
 
     /// The destination field after substituting this package's live witness.
@@ -305,6 +285,20 @@ impl CheckedPackageSites {
         public_type: StructuralTypeId,
         public: &crate::structural_qualifications::Memberships,
     ) -> bool {
+        self.moved_owner_carries_indexed(module, None, machine, operation, public_type, public)
+    }
+
+    pub(crate) fn moved_owner_carries_indexed(
+        &self,
+        module: &TerminalModule,
+        type_index: Option<&StructuralTypeIndex<'_>>,
+        machine: &TerminalMachine,
+        operation: &Operation,
+        public_type: StructuralTypeId,
+        public: &crate::structural_qualifications::Memberships,
+    ) -> bool {
+        use crate::structural::primitive_place::static_projection_tip;
+
         let OperationKind::MoveStructuralValue { source } = &operation.kind else {
             return false;
         };
@@ -314,30 +308,42 @@ impl CheckedPackageSites {
         let Some(field) = self.projected_field(machine.id, operation.id) else {
             return false;
         };
-        if self.projected_structural_type(machine.id, operation.id) != Some(result.structural_type)
+        if self
+            .field_type(machine.id, operation.id, field)
+            .and_then(StructuralFieldType::as_structural)
+            != Some(result.structural_type)
         {
             return false;
         }
-        let type_index = StructuralTypeIndex::new(&module.types.structural_types);
-        let declared = machine
-            .structural_place_type(source.place)
-            .and_then(|root| {
-                crate::canonical_static_projection(&type_index, root, &source.path)
-                    .map(|(_, selected)| selected.id)
-            });
-        declared == Some(public_type)
-            && self.field_memberships_indexed(
-                module,
-                &type_index,
-                machine.id,
-                operation,
-                field,
-                public,
-                &crate::structural_qualifications::Memberships {
-                    whole: result.qualifications.clone(),
-                    projected: result.projected_qualifications.clone(),
-                },
-            )
+        let Some(root) = machine.structural_place_type(source.place) else {
+            return false;
+        };
+        // Transfer replay already owns this index. Standalone callers only
+        // build one after confirming the operation has a checked projection.
+        let local_index;
+        let types = match type_index {
+            Some(index) => index,
+            None => {
+                local_index = StructuralTypeIndex::new(&module.types.structural_types);
+                &local_index
+            }
+        };
+        if static_projection_tip(types, root, &source.path).map(|selected| selected.id)
+            != Some(public_type)
+        {
+            return false;
+        }
+        Self::field_substitution(module, types, machine.id, operation, field).is_some_and(
+            |substitution| {
+                substitution.membership_slices(
+                    module,
+                    &public.whole,
+                    &public.projected,
+                    &result.qualifications,
+                    &result.projected_qualifications,
+                )
+            },
+        )
     }
 
     /// Contracts a selected descriptor may implement at this opened package call.

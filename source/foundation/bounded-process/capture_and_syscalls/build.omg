@@ -1,0 +1,8 @@
+use capture_and_syscalls_test.omg as castest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_process_capture_and_syscalls" };
+    _ = builder.tests.group::<|castest|::CaptureAndSyscallsTests::run>();
+}

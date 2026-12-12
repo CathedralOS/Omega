@@ -189,7 +189,11 @@ impl FlatRequirementKeySet {
     }
 }
 
-type TraitSubstitution = Vec<(String, TypeReferenceHandle)>;
+type TraitSubstitution = std::rc::Rc<[(String, TypeReferenceHandle)]>;
+
+fn empty_substitution() -> TraitSubstitution {
+    std::rc::Rc::from([])
+}
 
 fn build_substitution(
     parameters: &[String],
@@ -217,7 +221,7 @@ fn build_substitution(
         }
         rows.truncate(write_index);
     }
-    rows
+    std::rc::Rc::from(rows)
 }
 
 #[derive(Clone)]
@@ -228,6 +232,7 @@ struct TraitDefaultsInput {
         same-leaf competitor.
     */
     path: String,
+    has_lifetime_parameters: bool,
     lifetime_parameters: Vec<Identifier>,
     parameter_names: Vec<String>,
     has_own_default_body: bool,
@@ -396,7 +401,12 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                 symbol,
                 TraitDefaultsInput {
                     path: selection.declaration_path(symbol),
-                    lifetime_parameters: trait_definition.lifetime_parameters.clone(),
+                    has_lifetime_parameters: !trait_definition.lifetime_parameters.is_empty(),
+                    lifetime_parameters: if has_refinement_contracts {
+                        trait_definition.lifetime_parameters.clone()
+                    } else {
+                        Vec::new()
+                    },
                     parameter_names,
                     has_own_default_body,
                     signatures,
@@ -410,7 +420,7 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
         inherit_refinement_telescopes(syntax, selection, &|symbol| traits.get(&symbol))?;
     }
 
-    if !has_conformances {
+    if !has_conformances || traits.is_empty() {
         return Ok(());
     }
 
@@ -426,6 +436,8 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
     let mut seen = FlatRequirementKeySet::default();
     let mut requirements = Vec::new();
     let mut existing_defaults = FlatExistingDefaults::default();
+    let mut added_members = Vec::new();
+    let empty_sub = empty_substitution();
     for conformance_handle in conformance_handles {
         let (trait_symbol, trait_arguments, members_span, alias_span) = {
             let Item::Conformance(conformance) = syntax.root_item(conformance_handle) else {
@@ -481,7 +493,7 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
             continue;
         }
         let substitution = if trait_arguments.is_empty() {
-            Vec::new()
+            empty_sub.clone()
         } else {
             build_substitution(
                 &conformed_trait.parameter_names,
@@ -512,13 +524,10 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
             continue;
         }
 
-        let mut closed_members = syntax_items(syntax)
-            .conformance_members(members_span)
-            .to_vec();
-        let mut added = false;
+        added_members.clear();
         if has_default_candidates {
             existing_defaults.clear();
-            for member in &closed_members {
+            for member in syntax_items(syntax).conformance_members(members_span) {
                 if let ConformanceMember::TraitDefault {
                     declaring_trait,
                     requirement_ordinal,
@@ -558,8 +567,7 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                 let exact_requirement_owner = traits
                     .get(&requirement.declaring_trait)
                     .filter(|definition| {
-                        definition.lifetime_parameters.is_empty()
-                            && definition.parameter_names.is_empty()
+                        !definition.has_lifetime_parameters && definition.parameter_names.is_empty()
                     })
                     .map(|definition| definition.path.as_str());
                 let member_name =
@@ -572,13 +580,12 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                     Identifier::generated(declaring_path.as_ref()),
                 );
                 let owned_path = declaring_path.into_owned();
-                closed_members.push(ConformanceMember::TraitDefault {
+                added_members.push(ConformanceMember::TraitDefault {
                     declaring_trait: Identifier::generated(owned_path.as_str()),
                     requirement_ordinal: requirement.requirement_ordinal,
                     machine,
                 });
                 existing_defaults.insert(owned_path, requirement.requirement_ordinal);
-                added = true;
             }
         }
         if has_sealed_equality
@@ -592,13 +599,12 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                 syntax,
                 alias_span,
                 equality,
-                &closed_members,
+                members_span,
                 conformance_handle,
                 sealed == Some(language_core::sealed_intrinsics::SealedIntrinsic::EqualityEvidence),
             )
         {
-            closed_members.push(member);
-            added = true;
+            added_members.push(member);
             if sealed == Some(language_core::sealed_intrinsics::SealedIntrinsic::EqualityEvidence) {
                 for law in requirements
                     .iter()
@@ -609,13 +615,14 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                         .state_signature(law.signature)
                         .name
                         .as_str(syntax);
-                    if closed_members
+                    if syntax_items(syntax)
+                        .conformance_members(members_span)
                         .iter()
                         .any(|member| authors(syntax, member, law_name))
                     {
                         continue;
                     }
-                    closed_members.push(synthesized_evidence_law(
+                    added_members.push(synthesized_evidence_law(
                         syntax,
                         alias_span,
                         law,
@@ -626,7 +633,11 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                 }
             }
         }
-        if added {
+        if !added_members.is_empty() {
+            let existing = syntax_items(syntax).conformance_members(members_span);
+            let mut closed_members = Vec::with_capacity(existing.len() + added_members.len());
+            closed_members.extend_from_slice(existing);
+            closed_members.append(&mut added_members);
             let Item::Conformance(conformance_decl) = syntax.root_item(conformance_handle) else {
                 continue;
             };
@@ -664,16 +675,16 @@ fn inherit_refinement_telescopes<'catalog>(
                         .iter()
                         .any(|clause| !clause.signature.contracts.is_empty())
                 })
-                .map(|base| (*handle, declaration.clone(), base))
+                .map(|base| (*handle, base))
         })
         .collect::<Vec<_>>();
-    for (handle, mut refinement, base) in refinements {
-        let (base_symbol, arguments_span, lifetimes) =
+    for (handle, base) in refinements {
+        let (base_symbol, arguments_span, lifetime_count) =
             match syntax.type_references.type_reference(base) {
                 TypeReferenceNode::Named(name) => (
                     selection.trait_lookup(syntax, name).unique(),
                     HandleSpan::empty(),
-                    Vec::new(),
+                    0usize,
                 ),
                 TypeReferenceNode::Generic {
                     base_name,
@@ -682,7 +693,7 @@ fn inherit_refinement_telescopes<'catalog>(
                 } => (
                     selection.trait_lookup(syntax, base_name).unique(),
                     *arguments,
-                    lifetime_arguments.clone(),
+                    lifetime_arguments.len(),
                 ),
                 _ => {
                     return Err(vec![
@@ -693,7 +704,7 @@ fn inherit_refinement_telescopes<'catalog>(
                     ]);
                 }
             };
-        let base = base_symbol.and_then(selected_trait).ok_or_else(|| {
+        let base_trait = base_symbol.and_then(selected_trait).ok_or_else(|| {
             vec![
                 Diagnostic::error("a refinement postcondition lost its selected base declaration")
                     .with_refusal_kind(
@@ -701,8 +712,8 @@ fn inherit_refinement_telescopes<'catalog>(
                     ),
             ]
         })?;
-        if arguments_span.count() as usize != base.parameter_names.len()
-            || lifetimes.len() != base.lifetime_parameters.len()
+        if arguments_span.count() as usize != base_trait.parameter_names.len()
+            || lifetime_count != base_trait.lifetime_parameters.len()
         {
             return Err(vec![
                 Diagnostic::error(
@@ -714,22 +725,35 @@ fn inherit_refinement_telescopes<'catalog>(
             ]);
         }
         let substitution = if arguments_span.is_empty() {
-            Vec::new()
+            empty_substitution()
         } else {
             build_substitution(
-                &base.parameter_names,
+                &base_trait.parameter_names,
                 syntax_type_references(syntax)
                     .type_reference_handles(arguments_span)
                     .iter()
                     .copied(),
             )
         };
-        let lifetimes = base
-            .lifetime_parameters
-            .iter()
-            .zip(lifetimes)
-            .map(|(formal, actual)| (formal.as_str(syntax).to_owned(), actual))
-            .collect::<Vec<_>>();
+        let lifetimes = if lifetime_count == 0 {
+            Vec::new()
+        } else if let TypeReferenceNode::Generic {
+            lifetime_arguments, ..
+        } = syntax.type_references.type_reference(base)
+        {
+            base_trait
+                .lifetime_parameters
+                .iter()
+                .zip(lifetime_arguments.iter().cloned())
+                .map(|(formal, actual)| (formal.as_str(syntax).to_owned(), actual))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let Item::Trait(refinement) = syntax.root_item(handle) else {
+            continue;
+        };
+        let mut refinement = refinement.clone();
         for clause in &mut refinement.refinement_clauses {
             if clause.signature.contracts.is_empty() {
                 continue;
@@ -745,7 +769,7 @@ fn inherit_refinement_telescopes<'catalog>(
                 ]);
             };
             let requirement_str = requirement.as_str(syntax);
-            let mut matched = base.signatures.iter().filter(|candidate| {
+            let mut matched = base_trait.signatures.iter().filter(|candidate| {
                 syntax
                     .items
                     .state_signature(candidate.handle)
@@ -835,7 +859,7 @@ fn collect_requirement_instances(
             continue;
         }
         let required_substitution = if requirement.arguments.is_empty() {
-            Vec::new()
+            empty_substitution()
         } else if substitution.is_empty() {
             build_substitution(
                 &required_trait.parameter_names,
@@ -910,7 +934,7 @@ fn synthesized_equality_member(
     syntax: &mut SyntaxTrees,
     alias_span: Option<source_text::SourceSpan>,
     equality: &RequirementInstance,
-    members: &[ConformanceMember],
+    members_span: HandleSpan<ConformanceMember>,
     supplying_declaration: ItemHandle,
     evidence: bool,
 ) -> Option<ConformanceMember> {
@@ -919,9 +943,13 @@ fn synthesized_equality_member(
     if equality.substitution.len() != 1
         || requirement.name.as_str(syntax) != EQUALS
         || requirement.default_body.is_some()
-        || members.iter().any(|member| {
-            matches!(member, ConformanceMember::Synthesized(_)) || authors(syntax, member, EQUALS)
-        })
+        || syntax_items(syntax)
+            .conformance_members(members_span)
+            .iter()
+            .any(|member| {
+                matches!(member, ConformanceMember::Synthesized(_))
+                    || authors(syntax, member, EQUALS)
+            })
     {
         return None;
     }
@@ -1021,7 +1049,7 @@ fn synthesized_evidence_law(
         statements: HandleSpan::empty(),
         nested_machines: HandleSpan::empty(),
     });
-    let exact_requirement_owner = (evidence.lifetime_parameters.is_empty()
+    let exact_requirement_owner = (!evidence.has_lifetime_parameters
         && evidence.parameter_names.is_empty())
     .then_some(declaring_path);
     let member_name = implementation_member_name(alias_span, signature.name.as_str(syntax));
@@ -1109,7 +1137,7 @@ fn supplied_arguments(
         return Vec::new();
     }
     let mut arguments = Vec::with_capacity(substitution.len());
-    for (binder, actual) in substitution {
+    for (binder, actual) in substitution.iter() {
         let ty = syntax.copy_type_reference_handle(snapshot, *actual);
         if supplying_declaration.is_valid() {
             let mut app_iter = syntax

@@ -1,0 +1,441 @@
+// Bounded binary/measure/membership review evidence encoder and canonical
+// declaration, authority, representation target, placement, and machine-register
+// wire encoders.
+// 1:1 port of review/evidence/src/encoding/encode/{encoder/{encoder.rs,policy_rows.rs,scalars.rs,membership.rs},declarations/{dependency_trust.rs,data.rs}}.
+
+public const MAX_OUT: u64 = 128u64;
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+// Encoder status codes.
+public const ENC_OK: u8 = 0u8;
+public const ENC_BYTE_CEILING: u8 = 1u8;
+public const ENC_ELEMENT_CEILING: u8 = 2u8;
+public const ENC_DEPTH_CEILING: u8 = 3u8;
+public const ENC_MEMBERSHIP_FAILED: u8 = 4u8;
+
+// Semantic dependency kind tags (`semantic_dependency_kind_tag`).
+public const DEP_NOMINAL_IDENTITY: u8 = 0u8;
+public const DEP_LAYOUT: u8 = 1u8;
+public const DEP_OWNERSHIP_BEHAVIOR: u8 = 2u8;
+public const DEP_AUTOMATIC_CLEANUP: u8 = 3u8;
+public const DEP_AUTOMATIC_CLEANUP_MACHINE: u8 = 4u8;
+
+// Dangerous authority class tags (`encode_authority_class`).
+public const AUTH_FILESYSTEM: u8 = 0u8;
+public const AUTH_MACHINE_CONTROL: u8 = 1u8;
+public const AUTH_PORT_IO: u8 = 2u8;
+public const AUTH_INTERRUPT_CONTROL: u8 = 3u8;
+public const AUTH_INTERRUPT_ENTRY: u8 = 4u8;
+public const AUTH_ROOT_MEMORY: u8 = 5u8;
+public const AUTH_PROCESS: u8 = 6u8;
+public const AUTH_CONSUMER_AUDIT: u8 = 7u8;
+public const AUTH_NETWORK: u8 = 8u8;
+public const AUTH_NATIVE_IMAGE_LOAD: u8 = 9u8;
+public const AUTH_FOREIGN_CODE_EXECUTION: u8 = 10u8;
+
+// Representation target profile, architecture, and object-format tags.
+public const PROF_LINUX_ARM64: u8 = 0u8;
+public const PROF_LINUX_X64: u8 = 1u8;
+public const PROF_MACOS_ARM64: u8 = 2u8;
+public const PROF_WINDOWS_X64: u8 = 3u8;
+public const PROF_UEFI_X64: u8 = 4u8;
+public const PROF_CROSS_PLATFORM_CLI: u8 = 5u8;
+public const PROF_LOCAL_UNCHECKED: u8 = 6u8;
+public const PROF_MACOS_X64: u8 = 7u8;
+public const PROF_WINDOWS_ARM64: u8 = 8u8;
+public const PROF_WASM32_WASI: u8 = 9u8;
+public const PROF_WASM32_FREESTANDING: u8 = 10u8;
+public const PROF_WASM32_WASI_P2: u8 = 11u8;
+public const PROF_WASM64_WASI: u8 = 12u8;
+public const PROF_WASM64_FREESTANDING: u8 = 13u8;
+
+public const REPR_ARCH_AARCH64: u8 = 0u8;
+public const REPR_ARCH_X86_64: u8 = 1u8;
+public const REPR_ARCH_WASM32: u8 = 2u8;
+public const REPR_ARCH_WASM64: u8 = 3u8;
+
+public const OBJ_ELF: u8 = 0u8;
+public const OBJ_MACHO: u8 = 1u8;
+public const OBJ_COFF: u8 = 2u8;
+public const OBJ_WASM_MODULE: u8 = 3u8;
+public const OBJ_WASM_COMPONENT: u8 = 4u8;
+
+// Boundary calling policy tags (`calling_policy_tag`).
+public const CALL_MICROSOFT_X64: u8 = 0u8;
+public const CALL_SYSTEM_V_AMD64: u8 = 1u8;
+public const CALL_AAPCS64: u8 = 2u8;
+public const CALL_LINUX_SYSCALL_X86_64: u8 = 3u8;
+public const CALL_LINUX_SYSCALL_AARCH64: u8 = 4u8;
+public const CALL_DARWIN_AAPCS64: u8 = 5u8;
+public const CALL_WASM32_CORE: u8 = 6u8;
+public const CALL_WASM64_CORE: u8 = 7u8;
+public const CALL_WASM_CANONICAL_ABI: u8 = 8u8;
+
+// Machine register tags (`encode_machine_register`).
+public const REG_X86_RAX: u8 = 0u8;
+public const REG_X86_R15: u8 = 15u8;
+public const REG_X86_XMM: u8 = 16u8;
+public const REG_AARCH64_X: u8 = 17u8;
+public const REG_AARCH64_V: u8 = 18u8;
+
+// Multiplicity and binding relevance tags (`declarations/data.rs`).
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+public const RELEVANCE_RELEVANT: u8 = 0u8;
+public const RELEVANCE_ERASED: u8 = 1u8;
+
+public data ReviewEncoder [copy] {
+    output: [u8; 128];
+    output_len: u64;
+    encoded_bytes: u64;
+    maximum_bytes: u64;
+    exceeded: bool;
+    write_binary: bool;
+    has_element_limit: bool;
+    remaining_elements: u64;
+    policy_depth: u64;
+    maximum_policy_depth: u64;
+    membership_error: u8;
+    encoded_applied_service: bool;
+    encoded_applied_provider: bool;
+}
+
+public machine encoder_init_bounded(
+    maximum_bytes: u64
+) -> ReviewEncoder
+    ensures result.output_len <= MAX_OUT
+{
+    mutable buf: [u8; 128];
+    ReviewEncoder {
+        output: buf,
+        output_len: 0u64,
+        encoded_bytes: 0u64,
+        maximum_bytes: maximum_bytes,
+        exceeded: false,
+        write_binary: true,
+        has_element_limit: false,
+        remaining_elements: 0u64,
+        policy_depth: 0u64,
+        maximum_policy_depth: 0u64,
+        membership_error: 0u8,
+        encoded_applied_service: false,
+        encoded_applied_provider: false
+    }
+}
+
+public machine encoder_init_row_measure(
+    maximum_bytes: u64,
+    elements: u64,
+    depth: u64
+) -> ReviewEncoder
+    ensures result.output_len <= MAX_OUT
+{
+    mutable buf: [u8; 128];
+    ReviewEncoder {
+        output: buf,
+        output_len: 0u64,
+        encoded_bytes: 0u64,
+        maximum_bytes: maximum_bytes,
+        exceeded: false,
+        write_binary: false,
+        has_element_limit: true,
+        remaining_elements: elements,
+        policy_depth: 0u64,
+        maximum_policy_depth: depth,
+        membership_error: 0u8,
+        encoded_applied_service: false,
+        encoded_applied_provider: false
+    }
+}
+
+public machine encoder_init_row_output(
+    bytes: u64,
+    elements: u64,
+    depth: u64
+) -> ReviewEncoder
+    ensures result.output_len <= MAX_OUT
+{
+    mutable buf: [u8; 128];
+    ReviewEncoder {
+        output: buf,
+        output_len: 0u64,
+        encoded_bytes: 0u64,
+        maximum_bytes: bytes,
+        exceeded: false,
+        write_binary: true,
+        has_element_limit: true,
+        remaining_elements: elements,
+        policy_depth: 0u64,
+        maximum_policy_depth: depth,
+        membership_error: 0u8,
+        encoded_applied_service: false,
+        encoded_applied_provider: false
+    }
+}
+
+public machine encoder_check(
+    enc: ReviewEncoder
+) -> u8 {
+    match enc.membership_error != 0u8 {
+        true -> ENC_MEMBERSHIP_FAILED,
+        false ->
+            match enc.exceeded {
+                true -> ENC_BYTE_CEILING,
+                false -> ENC_OK
+            }
+    }
+}
+
+public machine encoder_record_membership_error(
+    enc: @mutable ReviewEncoder,
+    err_code: u8
+) {
+    match enc.membership_error == 0u8 && err_code != 0u8 {
+        true -> {
+            enc.membership_error = err_code;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine encoder_charge_elements(
+    enc: @mutable ReviewEncoder,
+    count: u64
+) -> u8 {
+    match enc.has_element_limit {
+        false -> ENC_OK,
+        true ->
+            match count > enc.remaining_elements {
+                true -> ENC_ELEMENT_CEILING,
+                false -> {
+                    enc.remaining_elements = enc.remaining_elements - count;
+                    ENC_OK
+                }
+            }
+    }
+}
+
+public machine encoder_enter_nested(
+    enc: @mutable ReviewEncoder
+) -> u8 {
+    match enc.has_element_limit {
+        false -> ENC_OK,
+        true -> {
+            let elem_status: u8 = encoder_charge_elements(enc, 1u64);
+            match elem_status != ENC_OK {
+                true -> elem_status,
+                false ->
+                    match enc.policy_depth >= enc.maximum_policy_depth {
+                        true -> ENC_DEPTH_CEILING,
+                        false -> {
+                            enc.policy_depth = enc.policy_depth + 1u64;
+                            ENC_OK
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine encoder_exit_nested(
+    enc: @mutable ReviewEncoder
+) {
+    match enc.has_element_limit && enc.policy_depth > 0u64 {
+        true -> {
+            enc.policy_depth = enc.policy_depth - 1u64;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine encoder_append_byte(
+    enc: @mutable ReviewEncoder,
+    v: u8
+)
+    requires enc.output_len <= MAX_OUT
+    ensures enc.output_len <= MAX_OUT
+{
+    match enc.exceeded {
+        true -> {
+        },
+        false ->
+            match enc.encoded_bytes >= enc.maximum_bytes {
+                true -> {
+                    enc.exceeded = true;
+                },
+                false -> {
+                    enc.encoded_bytes = enc.encoded_bytes + 1u64;
+                    match enc.write_binary {
+                        false -> {
+                        },
+                        true ->
+                            match enc.output_len >= MAX_OUT {
+                                true -> {
+                                    enc.exceeded = true;
+                                },
+                                false -> {
+                                    let pos: u64 = enc.output_len;
+                                    enc.output[pos] = v;
+                                    enc.output_len = pos + 1u64;
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine encoder_u16(
+    enc: @mutable ReviewEncoder,
+    v: u16
+)
+    requires enc.output_len <= MAX_OUT
+    ensures enc.output_len <= MAX_OUT
+{
+    encoder_append_byte(enc, (v & 0xffu16) as u8);
+    encoder_append_byte(enc, ((v >> 8u16) & 0xffu16) as u8);
+}
+
+public machine encoder_u32(
+    enc: @mutable ReviewEncoder,
+    v: u32
+)
+    requires enc.output_len <= MAX_OUT
+    ensures enc.output_len <= MAX_OUT
+{
+    encoder_append_byte(enc, (v & 0xffu32) as u8);
+    encoder_append_byte(enc, ((v >> 8u32) & 0xffu32) as u8);
+    encoder_append_byte(enc, ((v >> 16u32) & 0xffu32) as u8);
+    encoder_append_byte(enc, ((v >> 24u32) & 0xffu32) as u8);
+}
+
+public machine encoder_u64(
+    enc: @mutable ReviewEncoder,
+    v: u64
+)
+    requires enc.output_len <= MAX_OUT
+    ensures enc.output_len <= MAX_OUT
+{
+    encoder_u32(enc, (v & 0xffffffffu64) as u32);
+    encoder_u32(enc, ((v >> 32u64) & 0xffffffffu64) as u32);
+}
+
+public machine encoder_boolean(
+    enc: @mutable ReviewEncoder,
+    v: bool
+)
+    requires enc.output_len <= MAX_OUT
+    ensures enc.output_len <= MAX_OUT
+{
+    let b: u8 = match v {
+        true -> 1u8,
+        false -> 0u8
+    };
+    encoder_append_byte(enc, b);
+}
+
+// 1:1 port of `Encoder::versioned_policy_bytes` header patching when `encoded_applied_service` is set.
+public machine patch_versioned_header(
+    enc: @mutable ReviewEncoder,
+    magic_len: u64,
+    applied_version: u16
+) -> bool
+    requires enc.output_len <= MAX_OUT
+    ensures enc.output_len <= MAX_OUT
+{
+    match !enc.write_binary || enc.exceeded {
+        true -> false,
+        false ->
+            match magic_len > MAX_OUT - 2u64 {
+                true -> false,
+                false ->
+                    match magic_len + 2u64 > enc.output_len {
+                        true -> false,
+                        false -> {
+                            match enc.encoded_applied_service {
+                                true -> {
+                                    enc.output[magic_len] = (applied_version & 0xffu16) as u8;
+                                    enc.output[magic_len + 1u64] = ((applied_version >> 8u16) & 0xffu16) as u8;
+                                },
+                                false -> {
+                                }
+                            };
+                            true
+                        }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `declarations/dependency_trust.rs`: encode representation target.
+public machine encode_representation_target(
+    enc: @mutable ReviewEncoder,
+    profile_tag: u8,
+    arch_tag: u8,
+    object_format_tag: u8,
+    pointer_size: u16,
+    pointer_alignment: u16
+)
+    requires enc.output_len <= MAX_OUT
+    ensures enc.output_len <= MAX_OUT
+{
+    encoder_append_byte(enc, profile_tag);
+    encoder_append_byte(enc, arch_tag);
+    encoder_append_byte(enc, object_format_tag);
+    encoder_u16(enc, pointer_size);
+    encoder_u16(enc, pointer_alignment);
+}
+
+// 1:1 port of `declarations/dependency_trust.rs`: encode machine register.
+public machine encode_machine_register(
+    enc: @mutable ReviewEncoder,
+    reg_tag: u8,
+    indexed_slot: u8
+)
+    requires enc.output_len <= MAX_OUT
+    ensures enc.output_len <= MAX_OUT
+{
+    encoder_append_byte(enc, reg_tag);
+    match reg_tag >= REG_X86_XMM && reg_tag <= REG_AARCH64_V {
+        true -> {
+            encoder_append_byte(enc, indexed_slot);
+        },
+        false -> {
+        }
+    }
+}
+
+// 1:1 port of `declarations/data.rs`: encode data properties (multiplicity + absent carry tag 0).
+public machine encode_data_properties(
+    enc: @mutable ReviewEncoder,
+    multiplicity_tag: u8
+)
+    requires enc.output_len <= MAX_OUT
+    ensures enc.output_len <= MAX_OUT
+{
+    encoder_append_byte(enc, multiplicity_tag);
+    encoder_append_byte(enc, 0u8);
+}
+
+// 1:1 port of `declarations/data.rs`: encode optional u64 (`none = 0`, `some = 1 + u64`).
+public machine encode_optional_u64(
+    enc: @mutable ReviewEncoder,
+    has_value: bool,
+    value: u64
+)
+    requires enc.output_len <= MAX_OUT
+    ensures enc.output_len <= MAX_OUT
+{
+    match has_value {
+        false -> {
+            encoder_append_byte(enc, 0u8);
+        },
+        true -> {
+            encoder_append_byte(enc, 1u8);
+            encoder_u64(enc, value);
+        }
+    }
+}

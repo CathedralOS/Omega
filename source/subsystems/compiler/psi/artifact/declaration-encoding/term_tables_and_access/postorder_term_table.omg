@@ -30,7 +30,7 @@ public machine validate_single_root_term_table(
                         false -> check_leaf_handles(handles, r0.first_handle, r0.handle_count)
                     }
                 },
-                false -> walk_rows(rows, handles, pending_stack, 0u64, rows.length)
+                false -> walk_rows(rows, handles, pending_stack, 0u64, 0u64)
             }
     }
 
@@ -54,20 +54,19 @@ public machine validate_single_root_term_table(
         handles: @[u32],
         pending: @mutable [u32],
         sp: u64,
-        remaining: u64
+        row_idx: u64
     ) -> u8
-        requires remaining <= rows.length
+        requires row_idx <= rows.length
         requires sp <= pending.length
-        terminates by remaining
+        terminates by rows.length - row_idx
     {
-        transition remaining > 0u64 {
+        transition row_idx < rows.length {
             false ->
                 match sp == 1u64 {
                     true -> 0u8,
                     false -> 1u8
                 },
-            true -> {
-                let row_idx: u64 = rows.length - remaining;
+            true ->
                 match row_idx > 4294967295u64 {
                     true -> 4u8,
                     false -> {
@@ -79,7 +78,7 @@ public machine validate_single_root_term_table(
                                     true -> 5u8,
                                     false -> {
                                         pending[sp] = row_u32;
-                                        walk_rows(rows, handles, pending, sp + 1u64, remaining - 1u64)
+                                        walk_rows(rows, handles, pending, sp + 1u64, row_idx + 1u64)
                                     }
                                 },
                             false ->
@@ -99,7 +98,7 @@ public machine validate_single_root_term_table(
                                                             true -> 5u8,
                                                             false -> {
                                                                 pending[base] = row_u32;
-                                                                walk_rows(rows, handles, pending, base + 1u64, remaining - 1u64)
+                                                                walk_rows(rows, handles, pending, base + 1u64, row_idx + 1u64)
                                                             }
                                                         }
                                                     }
@@ -111,7 +110,6 @@ public machine validate_single_root_term_table(
                         }
                     }
                 }
-            }
         }
     }
 
@@ -123,74 +121,51 @@ public machine validate_single_root_term_table(
         pending: @[u32],
         sp: u64
     ) -> u8
+        requires start <= handles.length
+        requires count <= handles.length - start
         requires sp <= pending.length
     {
-        let has_base: bool = sp >= count;
-        let base: u64 = match has_base {
-            true -> sp - count,
-            false -> 0u64
-        };
-        scan(handles, start, cur_row, pending, has_base, base, 0u64, count)
+        match count == 0u64 {
+            true -> 0u8,
+            false ->
+                match sp < count {
+                    true ->
+                        match start < handles.length && handles[start] >= cur_row {
+                            true -> 2u8,
+                            false -> 3u8
+                        },
+                    false -> {
+                        let base: u64 = sp - count;
+                        scan(handles, start, cur_row, pending, base, 0u64, count)
+                    }
+                }
+        }
 
         machine scan(
             handles: @[u32],
-            h_cur: u64,
+            start: u64,
             cur_row: u32,
             pending: @[u32],
-            has_base: bool,
             base: u64,
             pos: u64,
-            remaining: u64
+            count: u64
         ) -> u8
-            terminates by remaining
+            requires start <= handles.length && count <= handles.length - start
+            requires base <= pending.length && count <= pending.length - base
+            requires pos <= count
+            terminates by count - pos
         {
-            transition remaining > 0u64 {
-                false ->
-                    match has_base {
-                        true -> 0u8,
-                        false -> 3u8
-                    },
-                true ->
-                    match h_cur >= handles.length {
-                        true -> 4u8,
-                        false -> {
-                            let h: u32 = handles[h_cur];
-                            match h >= cur_row {
-                                true -> 2u8,
-                                false ->
-                                    match !has_base {
-                                        true -> 3u8,
-                                        false -> {
-                                            let p_idx_ok: bool = check_pending_at(pending, base, pos, h);
-                                            match !p_idx_ok {
-                                                true -> 3u8,
-                                                false ->
-                                                    match pos == 18446744073709551615u64 {
-                                                        true -> 4u8,
-                                                        false -> scan(handles, h_cur + 1u64, cur_row, pending, has_base, base, pos + 1u64, remaining - 1u64)
-                                                    }
-                                            }
-                                        }
-                                    }
+            transition pos < count {
+                false -> 0u8,
+                true -> {
+                    let h: u32 = handles[start + pos];
+                    match h >= cur_row {
+                        true -> 2u8,
+                        false ->
+                            match pending[base + pos] != h {
+                                true -> 3u8,
+                                false -> scan(handles, start, cur_row, pending, base, pos + 1u64, count)
                             }
-                        }
-                    }
-            }
-        }
-
-        machine check_pending_at(
-            pending: @[u32],
-            base: u64,
-            pos: u64,
-            expected_handle: u32
-        ) -> bool {
-            match base > 4294967295u64 || pos > 4294967295u64 {
-                true -> false,
-                false -> {
-                    let idx: u64 = base + pos;
-                    match idx >= pending.length {
-                        true -> false,
-                        false -> pending[idx] == expected_handle
                     }
                 }
             }

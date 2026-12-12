@@ -3570,7 +3570,17 @@ machine link_build(
                 @fix_target[..]
             ),
         eff_target == |cli|::TGT_WINDOWS_ARM64 ->
-            blocks? |lr_pol|::emit_stream_pe64_arm64_leaf(path, image, @link.out_view, code, link.main_code_off, link.dll_imp_mask),
+            blocks? |lr_pol|::emit_stream_pe64_arm64_leaf(
+                path,
+                image,
+                @link.out_view,
+                code,
+                link.main_code_off,
+                link.dll_imp_mask,
+                @fix_kind[..],
+                @fix_pos[..],
+                @fix_target[..]
+            ),
         eff_target == |cli|::TGT_MACOS_X86_64 -> blocks? |lr_pol|::emit_stream_macho64_leaf(path, image, @link.out_view, code, link.main_code_off, true),
         _ -> {
             |lr_hlp|::report_err_simple("build", path, "unsupported streaming target");

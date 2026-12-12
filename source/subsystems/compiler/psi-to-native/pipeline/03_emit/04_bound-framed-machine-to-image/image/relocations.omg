@@ -150,8 +150,8 @@ public machine patch_aarch64_adrp(
     instruction_addr: u64,
     symbol_addr: u64
 ) -> u8 {
-    let inst_page: u64 = instruction_addr / 4096u64;
-    let sym_page: u64 = symbol_addr / 4096u64;
+    let inst_page: u64 = instruction_addr >> 12u64;
+    let sym_page: u64 = symbol_addr >> 12u64;
     let in_range: bool = match sym_page >= inst_page {
         true -> sym_page - inst_page < 1048576u64,
         _ -> inst_page - sym_page <= 1048576u64
@@ -202,22 +202,22 @@ public machine patch_aarch64_branch26(
     symbol_addr: u64
 ) -> u8 {
     let delta_aligned: bool = match symbol_addr >= instruction_addr {
-        true -> (symbol_addr - instruction_addr) % 4u64 == 0u64,
-        _ -> (instruction_addr - symbol_addr) % 4u64 == 0u64
+        true -> ((symbol_addr - instruction_addr) & 3u64) == 0u64,
+        _ -> ((instruction_addr - symbol_addr) & 3u64) == 0u64
     };
     match !delta_aligned {
         true -> REL_ERR_ALIGNMENT,
         _ -> {
             let in_range: bool = match symbol_addr >= instruction_addr {
-                true -> (symbol_addr - instruction_addr) / 4u64 < 33554432u64,
-                _ -> (instruction_addr - symbol_addr) / 4u64 <= 33554432u64
+                true -> ((symbol_addr - instruction_addr) >> 2u64) < 33554432u64,
+                _ -> ((instruction_addr - symbol_addr) >> 2u64) <= 33554432u64
             };
             match !in_range {
                 true -> REL_ERR_RANGE,
                 _ -> {
                     let imm26: u32 = match symbol_addr >= instruction_addr {
-                        true -> ((symbol_addr - instruction_addr) / 4u64) as u32,
-                        _ -> (67108864u64 - ((instruction_addr - symbol_addr) / 4u64)) as u32
+                        true -> ((symbol_addr - instruction_addr) >> 2u64) as u32,
+                        _ -> (67108864u64 - ((instruction_addr - symbol_addr) >> 2u64)) as u32
                     };
                     let cur: |cb|::OptU32 = read_u32_le(text, offset);
                     match !cur.some {
@@ -277,7 +277,7 @@ public machine validate_relative_relocation_target(
                             let imm26: u32 = cur.value & 67108863u32;
                             match imm26 < 33554432u32 {
                                 true -> {
-                                    let disp: u64 = (imm26 as u64) * 4u64;
+                                    let disp: u64 = (imm26 as u64) << 2u64;
                                     match expected_target >= origin {
                                         true ->
                                             match expected_target - origin == disp {
@@ -288,7 +288,7 @@ public machine validate_relative_relocation_target(
                                     }
                                 },
                                 _ -> {
-                                    let mag: u64 = (67108864u64 - (imm26 as u64)) * 4u64;
+                                    let mag: u64 = (67108864u64 - (imm26 as u64)) << 2u64;
                                     match origin >= mag {
                                         true ->
                                             match origin - mag == expected_target {
@@ -353,12 +353,19 @@ machine insert_span_sorted(
 {
     match count < MAX_ENVELOPE_RELOCS {
         false -> MAX_ENVELOPE_RELOCS + 1u64,
-        _ -> {
-            let slot: u64 = find_pos(spans, 0u64, count, entry.offset);
-            shift_right(spans, slot, count);
-            spans[slot] = entry;
-            count + 1u64
-        }
+        _ ->
+            match count == 0u64 || spans[count - 1u64].offset <= entry.offset {
+                true -> {
+                    spans[count] = entry;
+                    count + 1u64
+                },
+                _ -> {
+                    let slot: u64 = find_pos(spans, 0u64, count, entry.offset);
+                    shift_right(spans, slot, count);
+                    spans[slot] = entry;
+                    count + 1u64
+                }
+            }
     }
 
     machine find_pos(
@@ -441,7 +448,7 @@ public machine validate_final_initialized_data_relocation_envelope(
                         match r.kind != REL_KIND_ABSOLUTE64 || r.byte_width != 8u64 {
                             true -> CollectRes { status: REL_ERR_WIDTH, count: count },
                             _ ->
-                                match r.offset % 8u64 != 0u64 {
+                                match (r.offset & 7u64) != 0u64 {
                                     true -> CollectRes { status: REL_ERR_ALIGNMENT, count: count },
                                     _ ->
                                         match r.offset <= sec_len && sec_len - r.offset >= 8u64 {

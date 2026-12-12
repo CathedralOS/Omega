@@ -564,3 +564,129 @@ public machine test_deferred_holder_deduplication()
     assert_equal_bool(s2.unique_count == 2u64, true);
     assert_equal_bool(s2.was_already_sorted, true);
 }
+
+// 10. Span-backed application sites borrow HandleSpan without allocating a Vec.
+public machine test_application_arg_storage_zero_alloc_routing()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    assert_equal_u32(
+        |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_GENERIC_TYPE) as u32,
+        |const_argument_normalization|::ARG_STORAGE_BORROW_HANDLE_SPAN as u32
+    );
+    assert_equal_u32(
+        |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_CONFORMANCE) as u32,
+        |const_argument_normalization|::ARG_STORAGE_BORROW_HANDLE_SPAN as u32
+    );
+    assert_equal_u32(
+        |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_SELECTED_DOMAIN_DIRECT) as u32,
+        |const_argument_normalization|::ARG_STORAGE_BORROW_HANDLE_SPAN as u32
+    );
+    assert_equal_u32(
+        |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_SERVICE_REACH) as u32,
+        |const_argument_normalization|::ARG_STORAGE_OWNED_VEC as u32
+    );
+    assert_equal_u32(
+        |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_CONFORMANCE_BOUND) as u32,
+        |const_argument_normalization|::ARG_STORAGE_OWNED_VEC as u32
+    );
+}
+
+// 11. Hoisted const/value parameter check skips the normalization loop for type-only declarations.
+public machine test_const_param_loop_hoisted_precheck()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    let type_only: [bool; 3] = [false, false, false];
+    assert_equal_bool(|const_argument_normalization|::should_enter_const_arg_normalization_loop(@type_only[..], 3u64), false);
+
+    let with_const: [bool; 3] = [false, true, false];
+    assert_equal_bool(|const_argument_normalization|::should_enter_const_arg_normalization_loop(@with_const[..], 0u64), false);
+    assert_equal_bool(|const_argument_normalization|::should_enter_const_arg_normalization_loop(@with_const[..], 3u64), true);
+}
+
+// 12. Stage 03 type-reference lowering symbol-kind guards, fixed-array extent dispatch, and path bounds scan.
+public machine test_type_reference_lowering_guards_and_path_bounds()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    assert_equal_bool(
+        |arithmetic_and_constraint_subjects|::should_probe_trait_parameters_for_application(
+            true,
+            |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_SYMBOL_KIND_TRAIT,
+            2u64
+        ),
+        true
+    );
+    assert_equal_bool(
+        |arithmetic_and_constraint_subjects|::should_probe_trait_parameters_for_application(
+            true,
+            |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_SYMBOL_KIND_TRAIT,
+            0u64
+        ),
+        false
+    );
+    assert_equal_bool(
+        |arithmetic_and_constraint_subjects|::should_probe_trait_parameters_for_application(
+            true,
+            |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_SYMBOL_KIND_DATA,
+            2u64
+        ),
+        false
+    );
+
+    assert_equal_bool(
+        |arithmetic_and_constraint_subjects|::should_probe_named_type_const_origin(true, |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_SYMBOL_KIND_CONST),
+        true
+    );
+    assert_equal_bool(
+        |arithmetic_and_constraint_subjects|::should_probe_named_type_const_origin(true, |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_SYMBOL_KIND_DATA),
+        false
+    );
+    assert_equal_bool(
+        |arithmetic_and_constraint_subjects|::should_probe_named_type_const_origin(
+            false,
+            |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_SYMBOL_KIND_CONST
+        ),
+        false
+    );
+
+    assert_equal_u32(
+        |arithmetic_and_constraint_subjects|::classify_fixed_array_extent_symbol_lookup(
+            true,
+            |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_SYMBOL_KIND_TYPE_PARAMETER
+        ),
+        |arithmetic_and_constraint_subjects|::EXTENT_LOOKUP_TYPE_PARAMETER
+    );
+    assert_equal_u32(
+        |arithmetic_and_constraint_subjects|::classify_fixed_array_extent_symbol_lookup(
+            true,
+            |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_SYMBOL_KIND_CONST
+        ),
+        |arithmetic_and_constraint_subjects|::EXTENT_LOOKUP_CONST_DECLARATION
+    );
+    assert_equal_u32(
+        |arithmetic_and_constraint_subjects|::classify_fixed_array_extent_symbol_lookup(
+            true,
+            |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_SYMBOL_KIND_DATA
+        ),
+        |arithmetic_and_constraint_subjects|::EXTENT_LOOKUP_SKIP
+    );
+
+    let none_backed: [bool; 3] = [false, false, false];
+    let empty_bounds: |arithmetic_and_constraint_subjects|::SourceBackedPathBounds = |arithmetic_and_constraint_subjects|::find_source_backed_path_bounds(@none_backed[..]);
+    assert_equal_bool(empty_bounds.has_source_backed_member, false);
+    assert_equal_u32(empty_bounds.first_member_index, |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_ABSENT);
+
+    let single_backed: [bool; 3] = [false, true, false];
+    let single_bounds: |arithmetic_and_constraint_subjects|::SourceBackedPathBounds = |arithmetic_and_constraint_subjects|::find_source_backed_path_bounds(@single_backed[..]);
+    assert_equal_bool(single_bounds.has_source_backed_member, true);
+    assert_equal_u32(single_bounds.first_member_index, 1u32);
+    assert_equal_u32(single_bounds.last_member_index, 1u32);
+
+    let multi_backed: [bool; 5] = [false, true, false, true, false];
+    let multi_bounds: |arithmetic_and_constraint_subjects|::SourceBackedPathBounds = |arithmetic_and_constraint_subjects|::find_source_backed_path_bounds(@multi_backed[..]);
+    assert_equal_bool(multi_bounds.has_source_backed_member, true);
+    assert_equal_u32(multi_bounds.first_member_index, 1u32);
+    assert_equal_u32(multi_bounds.last_member_index, 3u32);
+}

@@ -351,3 +351,238 @@ public machine select_unique_closed_overload(
         true -> scan_overload_candidates(candidates, candidate_param_types, @actuals_scratch[..], operands.length, 0u64, false, 0u32)
     }
 }
+
+public data StaticArgReplacementSpec [copy] {
+    symbol: u32;
+    has_authored_application: bool;
+    is_const_expr_type_ref: bool;
+    has_nested_application: bool;
+}
+
+public data ProjectionNodeSpec [copy] {
+    handle: u32;
+    is_projection: bool;
+    folds_on_round: u32;
+}
+
+public data ProjectionFoldSummary [copy] {
+    initial_candidates: u64;
+    folded_total: u64;
+    rounds_run: u64;
+    remaining_candidates: u64;
+}
+
+machine static_args_need_replacement_loop(
+    args: @[StaticArgReplacementSpec],
+    operand_params: @[u32],
+    cursor: u64
+) -> bool
+    requires args.length <= 4096u64
+    requires operand_params.length <= 4096u64
+    requires cursor <= args.length
+    terminates by args.length - cursor
+{
+    transition cursor == args.length {
+        true -> false,
+        false -> {
+            let arg: StaticArgReplacementSpec = args[cursor];
+            let needs: bool = arg.has_authored_application || arg.is_const_expr_type_ref || arg.has_nested_application || contains_u32_linear(
+                operand_params,
+                arg.symbol,
+                0u64
+            );
+            transition needs {
+                true -> true,
+                false -> static_args_need_replacement_loop(args, operand_params, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of Stage 04 `static_arguments_need_replacement` read-only pre-check:
+// returns false when no argument clears an authored application, matches a bound
+// operand parameter, carries a const-expression type ref, or nests an application.
+public machine static_arguments_need_replacement(
+    args: @[StaticArgReplacementSpec],
+    operand_params: @[u32]
+) -> bool
+    requires args.length <= 4096u64
+    requires operand_params.length <= 4096u64
+{
+    transition args.length == 0u64 {
+        true -> false,
+        false -> static_args_need_replacement_loop(args, operand_params, 0u64)
+    }
+}
+
+machine collect_projection_candidates_loop(
+    nodes: @[ProjectionNodeSpec],
+    cursor: u64,
+    worklist: @mutable [u32],
+    count: u64
+) -> u64
+    requires nodes.length <= 4096u64
+    requires worklist.length <= 1048576u64
+    requires nodes.length <= worklist.length
+    requires cursor <= nodes.length
+    requires count <= cursor
+    terminates by nodes.length - cursor
+{
+    transition cursor == nodes.length {
+        true -> count,
+        false -> {
+            let n: ProjectionNodeSpec = nodes[cursor];
+            transition n.is_projection {
+                false -> collect_projection_candidates_loop(nodes, cursor + 1u64, worklist, count),
+                true -> {
+                    transition count < worklist.length {
+                        false -> count,
+                        true -> {
+                            worklist[count] = cursor as u32;
+                            collect_projection_candidates_loop(nodes, cursor + 1u64, worklist, count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_projection_round_loop(
+    nodes: @[ProjectionNodeSpec],
+    round: u32,
+    worklist: @mutable [u32],
+    len: u64,
+    cursor: u64,
+    write_cursor: u64
+) -> u64
+    requires nodes.length <= 4096u64
+    requires worklist.length <= 1048576u64
+    requires len <= worklist.length
+    requires len <= 4096u64
+    requires cursor <= len
+    requires write_cursor <= cursor
+    terminates by len - cursor
+{
+    transition cursor == len {
+        true -> write_cursor,
+        false -> {
+            let idx: u64 = worklist[cursor] as u64;
+            let folds_now: bool = match idx < nodes.length {
+                true -> nodes[idx].folds_on_round == round,
+                false -> false
+            };
+            transition folds_now {
+                true -> run_projection_round_loop(nodes, round, worklist, len, cursor + 1u64, write_cursor),
+                false -> {
+                    transition write_cursor < worklist.length {
+                        false -> write_cursor,
+                        true -> {
+                            worklist[write_cursor] = idx as u32;
+                            run_projection_round_loop(nodes, round, worklist, len, cursor + 1u64, write_cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fold_projections_driver(
+    nodes: @[ProjectionNodeSpec],
+    worklist: @mutable [u32],
+    active_len: u64,
+    round: u64,
+    max_rounds: u64,
+    initial_count: u64,
+    folded_total: u64
+) -> ProjectionFoldSummary
+    requires nodes.length <= 4096u64
+    requires worklist.length <= 1048576u64
+    requires active_len <= worklist.length
+    requires active_len <= 4096u64
+    requires initial_count <= 4096u64
+    requires folded_total <= 4096u64
+    requires max_rounds <= 4096u64
+    requires round <= max_rounds
+    terminates by max_rounds - round
+{
+    transition active_len == 0u64 || round == max_rounds {
+        true -> ProjectionFoldSummary {
+                initial_candidates: initial_count,
+                folded_total: folded_total,
+                rounds_run: round,
+                remaining_candidates: active_len
+            },
+        false -> {
+            let next_len: u64 = run_projection_round_loop(nodes, (round + 1u64) as u32, worklist, active_len, 0u64, 0u64);
+            transition next_len == active_len {
+                true ->
+                    ProjectionFoldSummary {
+                        initial_candidates: initial_count,
+                        folded_total: folded_total,
+                        rounds_run: round + 1u64,
+                        remaining_candidates: active_len
+                    },
+                false -> {
+                    transition next_len < active_len {
+                        false ->
+                            ProjectionFoldSummary {
+                                initial_candidates: initial_count,
+                                folded_total: folded_total,
+                                rounds_run: round + 1u64,
+                                remaining_candidates: active_len
+                            },
+                        true -> {
+                            let folded_here: u64 = active_len - next_len;
+                            let next_folded: u64 = folded_total + folded_here;
+                            transition next_folded <= 4096u64 {
+                                false ->
+                                    ProjectionFoldSummary {
+                                        initial_candidates: initial_count,
+                                        folded_total: folded_total,
+                                        rounds_run: round + 1u64,
+                                        remaining_candidates: next_len
+                                    },
+                                true -> fold_projections_driver(nodes, worklist, next_len, round + 1u64, max_rounds, initial_count, next_folded)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of Stage 04 `substitute_values` tracked projection-worklist folding:
+// collects Member/Indexed handles once and compacts folded entries each round
+// until quiescence without re-scanning non-projection body expressions.
+public machine plan_value_projection_fold_rounds(
+    nodes: @[ProjectionNodeSpec],
+    worklist_scratch: @mutable [u32]
+) -> ProjectionFoldSummary
+    requires nodes.length <= 4096u64
+    requires worklist_scratch.length <= 1048576u64
+    requires nodes.length <= worklist_scratch.length
+{
+    let initial: u64 = collect_projection_candidates_loop(nodes, 0u64, worklist_scratch, 0u64);
+    transition initial == 0u64 {
+        true -> ProjectionFoldSummary {
+                initial_candidates: 0u64,
+                folded_total: 0u64,
+                rounds_run: 0u64,
+                remaining_candidates: 0u64
+            },
+        false -> {
+            transition initial <= 4096u64 && initial <= worklist_scratch.length {
+                false -> ProjectionFoldSummary {
+                        initial_candidates: 0u64,
+                        folded_total: 0u64,
+                        rounds_run: 0u64,
+                        remaining_candidates: 0u64
+                    },
+                true -> fold_projections_driver(nodes, worklist_scratch, initial, 0u64, initial, initial, 0u64)
+            }
+        }
+    }
+}

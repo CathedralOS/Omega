@@ -223,7 +223,7 @@ machine service_reaches_excluded(
                 0u64
             ];
             stack[0] = root_service;
-            dfs(services, parent_edges, exclusions, @mutable visited, 0u64, @mutable stack, 1u64, 64u64)
+            dfs(services, parent_edges, exclusions, @mutable visited, 0u64, @mutable stack, 1u64)
         }
     }
 
@@ -278,47 +278,46 @@ machine service_reaches_excluded(
         visited: @mutable [u64; 32],
         v_count: u64,
         stack: @mutable [u64; 32],
-        top: u64,
-        fuel: u64
+        top: u64
     ) -> bool
         requires v_count <= 32u64
         requires top <= 32u64
-        terminates by fuel
+        terminates by 33u64 * (32u64 - v_count) + top
     {
-        transition top == 0u64 || fuel == 0u64 {
+        transition top == 0u64 {
             true -> false,
             _ -> {
                 let next_top: u64 = top - 1u64;
                 let cur: u64 = stack[next_top];
                 transition in_arr(@visited[..], v_count, cur, 0u64) {
-                    true -> dfs(services, parent_edges, exclusions, visited, v_count, stack, next_top, fuel - 1u64),
+                    true -> dfs(services, parent_edges, exclusions, visited, v_count, stack, next_top),
                     _ -> {
                         transition |ex|::excludes_service(exclusions, cur) {
                             true -> true,
                             _ -> {
-                                let new_v: u64 = match v_count < 32u64 {
+                                transition v_count < 32u64 {
+                                    false -> dfs(services, parent_edges, exclusions, visited, v_count, stack, next_top),
                                     true -> {
                                         visited[v_count] = cur;
-                                        v_count + 1u64
-                                    },
-                                    _ -> v_count
-                                };
-                                let sidx: u64 = find_service_index(services, cur, 0u64);
-                                transition sidx >= services.length {
-                                    true -> dfs(services, parent_edges, exclusions, visited, new_v, stack, next_top, fuel - 1u64),
-                                    _ -> {
-                                        let node: ServiceParentsNode = services[sidx];
-                                        let ps: u64 = node.parents_start;
-                                        let pl: u64 = node.parents_len;
-                                        transition ps <= parent_edges.length && pl <= parent_edges.length - ps {
-                                            true -> {
-                                                let pushed: u64 = push_parents(parent_edges, ps, pl, 0u64, stack, next_top);
-                                                transition pushed <= 32u64 {
-                                                    true -> dfs(services, parent_edges, exclusions, visited, new_v, stack, pushed, fuel - 1u64),
-                                                    _ -> false
+                                        let new_v: u64 = v_count + 1u64;
+                                        let sidx: u64 = find_service_index(services, cur, 0u64);
+                                        transition sidx >= services.length {
+                                            true -> dfs(services, parent_edges, exclusions, visited, new_v, stack, next_top),
+                                            _ -> {
+                                                let node: ServiceParentsNode = services[sidx];
+                                                let ps: u64 = node.parents_start;
+                                                let pl: u64 = node.parents_len;
+                                                transition ps <= parent_edges.length && pl <= parent_edges.length - ps {
+                                                    true -> {
+                                                        let pushed: u64 = push_parents(parent_edges, ps, pl, 0u64, stack, next_top);
+                                                        transition pushed <= 32u64 && (33u64 * (32u64 - new_v) + pushed) < (33u64 * (32u64 - v_count) + top) {
+                                                            true -> dfs(services, parent_edges, exclusions, visited, new_v, stack, pushed),
+                                                            _ -> false
+                                                        }
+                                                    },
+                                                    _ -> dfs(services, parent_edges, exclusions, visited, new_v, stack, next_top)
                                                 }
-                                            },
-                                            _ -> dfs(services, parent_edges, exclusions, visited, new_v, stack, next_top, fuel - 1u64)
+                                            }
                                         }
                                     }
                                 }

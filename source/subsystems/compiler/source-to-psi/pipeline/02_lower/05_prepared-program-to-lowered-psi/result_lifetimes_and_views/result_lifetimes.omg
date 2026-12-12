@@ -987,6 +987,51 @@ machine step_one_frame(
     }
 }
 
+machine frame_weight(
+    is_erased_check: bool,
+    path_len: u64
+) -> u64 {
+    match is_erased_check {
+        true -> 1u64,
+        false ->
+            match path_len {
+                0u64 -> 174762u64,
+                1u64 -> 43690u64,
+                2u64 -> 10922u64,
+                3u64 -> 2730u64,
+                4u64 -> 682u64,
+                5u64 -> 170u64,
+                6u64 -> 42u64,
+                7u64 -> 10u64,
+                _ -> 2u64
+            }
+    }
+}
+
+machine stack_potential(
+    stack: @[WorkFrame; 16],
+    sp: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= 16u64
+    requires acc <= 1000000000u64
+    terminates by 16u64 - idx
+{
+    match idx < sp && idx < 16u64 {
+        false -> acc,
+        true -> {
+            let f: WorkFrame = stack[idx];
+            let w: u64 = frame_weight(f.is_erased_check, f.path.len);
+            let next_acc: u64 = match w <= 1000000000u64 - acc {
+                true -> acc + w,
+                false -> 1000000000u64
+            };
+            stack_potential(stack, sp, idx + 1u64, next_acc)
+        }
+    }
+}
+
 machine walk_frontier_loop(
     types: @[TypeShapeEntry; 16],
     allow_borrowing_opaque: bool,
@@ -996,33 +1041,33 @@ machine walk_frontier_loop(
     members: @mutable [MemberEntry; 8],
     member_count: @mutable u64,
     saw_borrowing_opaque: @mutable bool,
-    fuel: u64
+    potential: u64
 ) -> u64
-    terminates by fuel
+    terminates by potential
 {
     let cur_sp: u64 = $sp;
     match cur_sp == 0u64 {
         true -> rl_ok(),
-        false ->
-            match fuel == 0u64 {
-                true -> 99u64,
+        false -> {
+            let top_idx: u64 = cur_sp - 1u64;
+            $sp = top_idx;
+            let st: u64 = step_one_frame(
+                types,
+                allow_borrowing_opaque,
+                allow_rigid_non_reference,
+                stack,
+                sp,
+                members,
+                member_count,
+                saw_borrowing_opaque,
+                top_idx
+            );
+            match st != rl_ok() {
+                true -> st,
                 false -> {
-                    let top_idx: u64 = cur_sp - 1u64;
-                    $sp = top_idx;
-                    let st: u64 = step_one_frame(
-                        types,
-                        allow_borrowing_opaque,
-                        allow_rigid_non_reference,
-                        stack,
-                        sp,
-                        members,
-                        member_count,
-                        saw_borrowing_opaque,
-                        top_idx
-                    );
-                    match st != rl_ok() {
-                        true -> st,
-                        false ->
+                    let next_pot: u64 = stack_potential(@$stack, $sp, 0u64, 0u64);
+                    match next_pot < potential {
+                        true ->
                             walk_frontier_loop(
                                 types,
                                 allow_borrowing_opaque,
@@ -1032,11 +1077,13 @@ machine walk_frontier_loop(
                                 members,
                                 member_count,
                                 saw_borrowing_opaque,
-                                fuel - 1u64
-                            )
+                                next_pot
+                            ),
+                        false -> 99u64
                     }
                 }
             }
+        }
     }
 }
 
@@ -1062,6 +1109,7 @@ public machine walk_frontier(
     mutable members: [MemberEntry; 8];
     mutable member_count: u64 = 0u64;
     mutable saw_bo: bool = false;
+    let init_pot: u64 = stack_potential(@stack, 1u64, 0u64, 0u64);
     let st: u64 = walk_frontier_loop(
         types,
         allow_borrowing_opaque,
@@ -1071,7 +1119,7 @@ public machine walk_frontier(
         @mutable members,
         @mutable member_count,
         @mutable saw_bo,
-        64u64
+        init_pot
     );
     match st == 100u64 || st == 99u64 {
         true -> FrontierWalkResult {
@@ -1222,6 +1270,104 @@ public machine declared_reference_outputs(
             match st != rl_ok() {
                 true -> RefOutputsResult { status: st, count: 0u64, outputs: entries },
                 false -> RefOutputsResult { status: rl_ok(), count: slot_count, outputs: entries }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `references/results.rs::publish_results`: skip allocating and
+// sorting `selected_calls` when `selections` is empty.
+public machine should_validate_selected_results(
+    selection_count: u64
+) -> bool {
+    selection_count > 0u64
+}
+
+public data IndexedLoanPointRow [copy] {
+    point_key: u64;
+    obligation_id: u64;
+    lender_kind: u8;
+    root_place: u64;
+}
+
+public data LoanPointRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+// Mirrors Rust `MachineLoanIndex::at`: O(log N) lower/upper bound range lookup
+// over point-sorted indexed loan rows carrying `lender_kind` to avoid a second
+// obligation/path pass.
+public machine loan_index_range_at(
+    rows: @[IndexedLoanPointRow],
+    target_point: u64
+) -> LoanPointRange {
+    let start: u64 = lower_bound(rows, 0u64, rows.length, target_point);
+    let end: u64 = upper_bound(rows, start, rows.length, target_point);
+    LoanPointRange { start: start, end: end }
+
+    machine lower_bound(
+        rows: @[IndexedLoanPointRow],
+        low: u64,
+        high: u64,
+        target: u64
+    ) -> u64
+        requires low <= high
+        requires high <= rows.length
+        terminates by high - low
+        ensures result <= high
+    {
+        match low >= high {
+            true -> low,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                match rows[mid].point_key < target {
+                    true -> {
+                        let next_low: u64 = mid + 1u64;
+                        match high - next_low < high - low {
+                            true -> lower_bound(rows, next_low, high, target),
+                            false -> low
+                        }
+                    },
+                    false ->
+                        match mid - low < high - low {
+                            true -> lower_bound(rows, low, mid, target),
+                            false -> low
+                        }
+                }
+            }
+        }
+    }
+
+    machine upper_bound(
+        rows: @[IndexedLoanPointRow],
+        low: u64,
+        high: u64,
+        target: u64
+    ) -> u64
+        requires low <= high
+        requires high <= rows.length
+        terminates by high - low
+        ensures result <= high
+    {
+        match low >= high {
+            true -> low,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                match rows[mid].point_key <= target {
+                    true -> {
+                        let next_low: u64 = mid + 1u64;
+                        match high - next_low < high - low {
+                            true -> upper_bound(rows, next_low, high, target),
+                            false -> low
+                        }
+                    },
+                    false ->
+                        match mid - low < high - low {
+                            true -> upper_bound(rows, low, mid, target),
+                            false -> low
+                        }
+                }
             }
         }
     }

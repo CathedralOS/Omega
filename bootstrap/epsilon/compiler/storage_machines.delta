@@ -2,7 +2,7 @@
 ; method. Only a receiver declaration takes and retains an actual receiver.
 (def epsilon_delta_receiver_text ((context EpsilonDeltaContext) (present Bytes) (absent Bytes)) Bytes
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration writes)
+    ((EpsilonDeltaContextAt source catalog references declaration writes pool)
       (match declaration
         ((EpsilonDataDeclaration start end name members) absent)
         ((EpsilonBoundaryDeclaration start end name members) absent)
@@ -12,41 +12,61 @@
             ((EpsilonPlainMachineInputs low high parameters) absent)
             ((EpsilonReceiverMachineInputs low high parameter parameters) present)))))))
 
-(def epsilon_delta_stored_signature ((source EpsilonSourceView)
+(def epsilon_delta_stored_signature ((pool EpsilonDeltaPool) (source EpsilonSourceView)
   (parameters EpsilonParameterList)) Bytes
   (match parameters
     (NoEpsilonParameters "")
     ((MoreEpsilonParameters parameter rest)
-      (match parameter
-        ((EpsilonParameterSyntax start end name typeValue)
-          (epsilon_emit_spaced (epsilon_emit_call (epsilon_compiled_parameter_name source name) "EpsilonRuntimeValue")
-            (epsilon_delta_stored_signature source rest)))))))
+      (match pool
+        ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+          (match names
+            ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+              (match parameter
+                ((EpsilonParameterSyntax start end name typeValue)
+                  (epsilon_pool_spaced pool (epsilon_pool_call pool (epsilon_pool_param_name pool source name) val_type)
+                    (epsilon_delta_stored_signature pool source rest)))))))))))
 
 ; The argument value is already the binding for a read-only view. Its backing
 ; stays in the caller's store. Assignable parameters get a fresh snapshot.
-(def epsilon_delta_stored_bind_parameters ((source EpsilonSourceView) (writes EpsilonDeltaBindingWrites)
+(def epsilon_delta_stored_bind_parameters ((pool EpsilonDeltaPool) (source EpsilonSourceView) (writes EpsilonDeltaBindingWrites)
   (parameters EpsilonParameterList) (store Bytes) (continuation Bytes)) Bytes
-  (match parameters
-    (NoEpsilonParameters (epsilon_emit_call "let"
-      (epsilon_emit_spaced "ep_store EpsilonRuntimeStore" (epsilon_emit_spaced store continuation))))
-    ((MoreEpsilonParameters parameter rest)
-      (match (epsilon_delta_parameter_capture writes parameter)
-        ((EpsilonDeltaValueCapture name) (epsilon_delta_stored_bind_parameters source writes rest store continuation))
-        ((EpsilonDeltaHomeCapture name)
-          (match parameter
-            ((EpsilonParameterSyntax start end parameterName typeValue)
-              (let nextStore Bytes (epsilon_emit_generated "bound_store" start)
-                (epsilon_emit_match
-                  (epsilon_emit_call "epsilon_runtime_allocate"
-                    (epsilon_emit_spaced (epsilon_compiled_parameter_name source name) store))
-                  (epsilon_emit_case (epsilon_emit_call "EpsilonRuntimeAllocated"
-                    (epsilon_emit_spaced (epsilon_delta_home_name source name) nextStore))
-                    (epsilon_delta_stored_bind_parameters source writes rest nextStore continuation)))))))))))
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (match steps2
+            ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
+              (match mach
+                ((EpsilonPoolMachAt in_store_out recv_floor_sig recv_sig floor_sig recv_floor_arg store_out_sig bind_store_let alloc_call alloc_pat ep_leaf_type)
+                  (match parameters
+                    (NoEpsilonParameters
+                      (bytes_concat bind_store_let (bytes_concat store (bytes_concat sp (bytes_concat continuation rp)))))
+                    ((MoreEpsilonParameters parameter rest)
+                      (match (epsilon_delta_parameter_capture writes parameter)
+                        ((EpsilonDeltaValueCapture name) (epsilon_delta_stored_bind_parameters pool source writes rest store continuation))
+                        ((EpsilonDeltaHomeCapture name)
+                          (match parameter
+                            ((EpsilonParameterSyntax start end parameterName typeValue)
+                              (let nextStore Bytes (epsilon_pool_generated pool "bound_store" start)
+                                (bytes_concat alloc_call
+                                  (bytes_concat (epsilon_pool_param_name pool source name)
+                                    (bytes_concat sp (bytes_concat store
+                                      (bytes_concat alloc_pat
+                                        (bytes_concat (epsilon_pool_home_name pool source name)
+                                          (bytes_concat sp (bytes_concat nextStore
+                                            (bytes_concat rp_sp
+                                              (bytes_concat (epsilon_delta_stored_bind_parameters pool source writes rest nextStore continuation)
+                                                (bytes_concat rp_nl rp)))))))))))))))))))))))))))
 
-(def epsilon_delta_stored_function ((name Bytes) (signature Bytes) (body Bytes)) Bytes
-  (bytes_concat "(def " (bytes_concat name (bytes_concat " ("
-    (bytes_concat signature (bytes_concat ") EpsilonEvaluatorOutcome\n  "
-      (bytes_concat body ")\n")))))))
+(def epsilon_delta_stored_function ((pool EpsilonDeltaPool) (name Bytes) (signature Bytes) (body Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (match bind
+            ((EpsilonPoolBindAt bind_int_open bind_agg bind_sum bind_view stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+              (bytes_concat def_open (bytes_concat name (bytes_concat sp (bytes_concat lp
+                (bytes_concat signature (bytes_concat def_outcome (bytes_concat body rp_nl))))))))))))))
 
 (def epsilon_delta_stored_state ((context EpsilonDeltaContext)
   (machineParameters EpsilonParameterList) (captureSignature Bytes)
@@ -54,61 +74,92 @@
   (match state
     ((EpsilonStateSyntax start end name parameters body)
       (let source EpsilonSourceView (epsilon_delta_context_source context)
-        (match body
-          ((EpsilonStateBodySyntax bodyStart bodyEnd statements terminal)
-            (let captures EpsilonDeltaCaptures (epsilon_delta_parameter_captures (epsilon_delta_context_writes context) machineParameters
-              (epsilon_delta_parameter_captures (epsilon_delta_context_writes context) parameters NoEpsilonDeltaCaptures))
-              (match (epsilon_delta_stored_chunk context captures statements terminal bodyStart
-                "ep_store" "ep_output" (epsilon_delta_stored_block_chunk_size))
-                ((EpsilonDeltaBlockCompiled inlineBody definitions)
-                  (let signature Bytes (epsilon_emit_spaced
-                    (epsilon_delta_receiver_text context "(ep_receiver EpsilonRuntimePlace) (ep_floor Int)" "(ep_floor Int)") (epsilon_emit_spaced
-                      captureSignature (epsilon_emit_spaced (epsilon_delta_stored_signature source parameters)
-                        "(ep_input_store EpsilonRuntimeStore) (ep_output Bytes)")))
-                    (epsilon_delta_append (EpsilonDeltaCompiled (epsilon_delta_stored_function
-                      (epsilon_delta_state_name source state) signature
-                      (epsilon_delta_stored_bind_parameters source (epsilon_delta_context_writes context) parameters "ep_input_store" inlineBody)))
-                      (EpsilonDeltaCompiled definitions))))
-                ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
-                ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
-                ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaInternal offset))))))))))
+        (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+          (match pool
+            ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+              (match names
+                ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+                  (match mach
+                    ((EpsilonPoolMachAt in_store_out recv_floor_sig recv_sig floor_sig recv_floor_arg store_out_sig bind_store_let alloc_call alloc_pat ep_leaf_type)
+                      (match body
+                        ((EpsilonStateBodySyntax bodyStart bodyEnd statements terminal)
+                          (let captures EpsilonDeltaCaptures (epsilon_delta_parameter_captures (epsilon_delta_context_writes context) machineParameters
+                            (epsilon_delta_parameter_captures (epsilon_delta_context_writes context) parameters NoEpsilonDeltaCaptures))
+                            (match (epsilon_delta_stored_chunk context captures statements terminal bodyStart
+                              ep_store ep_output (epsilon_delta_stored_block_chunk_size))
+                              ((EpsilonDeltaBlockCompiled inlineBody definitions)
+                                (let signature Bytes (epsilon_pool_spaced pool
+                                  (epsilon_delta_receiver_text context recv_floor_sig floor_sig) (epsilon_pool_spaced pool
+                                    captureSignature (epsilon_pool_spaced pool (epsilon_delta_stored_signature pool source parameters)
+                                      in_store_out)))
+                                  (epsilon_delta_append (EpsilonDeltaCompiled (epsilon_delta_stored_function pool
+                                    (epsilon_delta_state_name source state) signature
+                                    (epsilon_delta_stored_bind_parameters pool source (epsilon_delta_context_writes context) parameters ep_input_store inlineBody)))
+                                    (EpsilonDeltaCompiled definitions))))
+                              ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
+                              ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
+                              ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaInternal offset)))))))))))))))))
+
+(def epsilon_delta_stored_states_range ((context EpsilonDeltaContext)
+  (machineParameters EpsilonParameterList) (captureSignature Bytes)
+  (states EpsilonStateList) (count Int)) EpsilonDeltaCompilation
+  (if (eq count 0)
+    (EpsilonDeltaCompiled "")
+    (match states
+      (NoEpsilonStates (EpsilonDeltaCompiled ""))
+      ((MoreEpsilonStates state rest)
+        (if (eq count 1)
+          (epsilon_delta_stored_state context machineParameters captureSignature state)
+          (let leftCount Int (/ count 2)
+            (match (epsilon_delta_stored_states_range context machineParameters captureSignature states leftCount)
+              ((EpsilonDeltaCompiled leftText)
+                (epsilon_delta_append (EpsilonDeltaCompiled leftText)
+                  (epsilon_delta_stored_states_range context machineParameters captureSignature
+                    (epsilon_delta_states_drop states leftCount) (- count leftCount))))
+              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))
 
 (def epsilon_delta_stored_states ((context EpsilonDeltaContext)
   (machineParameters EpsilonParameterList) (captureSignature Bytes)
   (states EpsilonStateList)) EpsilonDeltaCompilation
-  (match states
-    (NoEpsilonStates (EpsilonDeltaCompiled ""))
-    ((MoreEpsilonStates state rest)
-      (epsilon_delta_append (epsilon_delta_stored_state context machineParameters captureSignature state)
-        (epsilon_delta_stored_states context machineParameters captureSignature rest)))))
+  (epsilon_delta_stored_states_range context machineParameters captureSignature states
+    (epsilon_delta_state_count states 0)))
 
 (def epsilon_delta_stored_machine ((context EpsilonDeltaContext)
   (name EpsilonQualifiedName) (inputs EpsilonMachineInputs)
   (body EpsilonMachineBody)) EpsilonDeltaCompilation
   (let source EpsilonSourceView (epsilon_delta_context_source context)
-    (let parameters EpsilonParameterList (epsilon_machine_input_parameters inputs)
-      (match body
-        ((EpsilonMachineBodySyntax start end statements terminal states)
-          (let captures EpsilonDeltaCaptures (epsilon_delta_parameter_captures (epsilon_delta_context_writes context) parameters NoEpsilonDeltaCaptures)
-            (match (epsilon_delta_stored_chunk context captures statements terminal start
-              "ep_store" "ep_output" (epsilon_delta_stored_block_chunk_size))
-              ((EpsilonDeltaBlockCompiled inlineBody definitions)
-                (let signature Bytes (epsilon_emit_spaced
-                  (epsilon_delta_receiver_text context "(ep_receiver EpsilonRuntimePlace)" "") (epsilon_emit_spaced
-                    (epsilon_delta_stored_signature source parameters)
-                    "(ep_input_store EpsilonRuntimeStore) (ep_output Bytes)"))
-                  (let definition Bytes (epsilon_delta_stored_function
-                    (epsilon_compiled_function_name source name) signature
-                    (epsilon_delta_stored_bind_parameters source (epsilon_delta_context_writes context) parameters "ep_input_store"
-                      (epsilon_emit_call "let" (epsilon_emit_spaced "ep_floor Int"
-                        (epsilon_emit_spaced "(epsilon_runtime_next_identifier ep_store)"
-                          (epsilon_emit_call "epsilon_compiled_finish_call"
-                            (epsilon_emit_spaced "(epsilon_runtime_next_identifier ep_input_store)"
-                              inlineBody)))))))
-                    (epsilon_delta_append (EpsilonDeltaCompiled definition)
-                      (epsilon_delta_append (EpsilonDeltaCompiled definitions)
-                        (epsilon_delta_stored_states context parameters
-                          (epsilon_delta_stored_capture_signature source captures) states))))))
-              ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
-              ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
-              ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaInternal offset)))))))))
+    (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+      (let parameters EpsilonParameterList (epsilon_machine_input_parameters inputs)
+        (match pool
+          ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+            (match names
+              ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+                (match mach
+                  ((EpsilonPoolMachAt in_store_out recv_floor_sig recv_sig floor_sig recv_floor_arg store_out_sig bind_store_let alloc_call alloc_pat ep_leaf_type)
+                    (match body
+                      ((EpsilonMachineBodySyntax start end statements terminal states)
+                        (let captures EpsilonDeltaCaptures (epsilon_delta_parameter_captures (epsilon_delta_context_writes context) parameters NoEpsilonDeltaCaptures)
+                          (match (epsilon_delta_stored_chunk context captures statements terminal start
+                            ep_store ep_output (epsilon_delta_stored_block_chunk_size))
+                            ((EpsilonDeltaBlockCompiled inlineBody definitions)
+                              (let signature Bytes (epsilon_pool_spaced pool
+                                (epsilon_delta_receiver_text context recv_sig "") (epsilon_pool_spaced pool
+                                  (epsilon_delta_stored_signature pool source parameters)
+                                  in_store_out))
+                                (let definition Bytes (epsilon_delta_stored_function pool
+                                  (epsilon_compiled_function_name source name) signature
+                                  (epsilon_delta_stored_bind_parameters pool source (epsilon_delta_context_writes context) parameters ep_input_store
+                                    (epsilon_pool_call pool "let" (epsilon_pool_spaced pool "ep_floor Int"
+                                      (epsilon_pool_spaced pool "(epsilon_runtime_next_identifier ep_store)"
+                                        (epsilon_pool_call pool "epsilon_compiled_finish_call"
+                                          (epsilon_pool_spaced pool "(epsilon_runtime_next_identifier ep_input_store)"
+                                            inlineBody)))))))
+                                  (epsilon_delta_append (EpsilonDeltaCompiled definition)
+                                    (epsilon_delta_append (EpsilonDeltaCompiled definitions)
+                                      (epsilon_delta_stored_states context parameters
+                                        (epsilon_delta_stored_capture_signature pool source captures) states))))))
+                            ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))
+                            ((EpsilonDeltaBlockUnsupported offset) (EpsilonDeltaUnsupported offset))
+                            ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaInternal offset))))))))))))))))

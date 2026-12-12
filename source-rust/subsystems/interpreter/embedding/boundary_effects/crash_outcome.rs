@@ -25,17 +25,24 @@ fn lookup_crash_route_bucket(
     if cause == first.cause {
         return Some(first);
     }
-    let last = buckets.last()?;
+    let last_index = buckets.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = &buckets[last_index];
     if cause > last.cause {
         return None;
     }
     if cause == last.cause {
         return Some(last);
     }
-    buckets
+    if last_index <= 1 {
+        return None;
+    }
+    buckets[1..last_index]
         .binary_search_by_key(&cause, |bucket| bucket.cause)
         .ok()
-        .map(|index| &buckets[index])
+        .map(|offset| &buckets[offset + 1])
 }
 
 pub fn validate_boundary_crash_outcome(

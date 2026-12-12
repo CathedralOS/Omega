@@ -109,3 +109,40 @@ public machine test_generic_type_operand_and_proof_fact_acceptance()
     assert_true(!|pe|::accepts_proof_fact_logical_probe(true, 4u64, 4u64));
     assert_true(!|pe|::accepts_proof_fact_logical_probe(false, 4u64, 12u64));
 }
+
+public machine test_single_dispatch_primary_and_suffixes()
+    satisfies Stage01PrimaryExpressionsTests::run
+    crashes? Trap
+{
+    // Bare identifier vs path-headed identifier fast path.
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_IDENTIFIER, false, false, false, false) == |pe|::PRIMARY_DISPATCH_BARE_IDENT);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_IDENTIFIER, false, false, false, true) == |pe|::PRIMARY_DISPATCH_PATH_HEAD);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_PIPE, false, false, false, false) == |pe|::PRIMARY_DISPATCH_PATH_HEAD);
+
+    // Literals, keywords, lifetime reference types, groups, brackets, and errors.
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_INTEGER, false, false, false, false) == |pe|::PRIMARY_DISPATCH_INTEGER);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_FLOAT, false, false, false, false) == |pe|::PRIMARY_DISPATCH_FLOAT);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_STRING, false, false, false, false) == |pe|::PRIMARY_DISPATCH_STRING);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_KW_TRUE, false, false, false, false) == |pe|::PRIMARY_DISPATCH_BOOL);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_KW_MATCH, false, false, false, false) == |pe|::PRIMARY_DISPATCH_MATCH);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_KW_OTHER, false, false, true, false) == |pe|::PRIMARY_DISPATCH_PATH_HEAD);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_KW_OTHER, false, false, false, false) == |pe|::PRIMARY_DISPATCH_ERR);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_AT, true, true, false, false) == |pe|::PRIMARY_DISPATCH_LIFETIME_REF_TYPE);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_AT, false, true, false, false) == |pe|::PRIMARY_DISPATCH_ERR);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_LPAREN, false, false, false, false) == |pe|::PRIMARY_DISPATCH_GROUP);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_LBRACKET, false, false, false, false) == |pe|::PRIMARY_DISPATCH_BRACKET);
+    assert_true(|pe|::classify_primary_head(|pe|::PRIMARY_TOKEN_OTHER_PUNCT, false, false, false, false) == |pe|::PRIMARY_DISPATCH_ERR);
+
+    // Single-token postfix suffix dispatch (`as` only active after prefixes).
+    assert_true(|pe|::classify_postfix_suffix(|pe|::SUFFIX_TOKEN_COLON_COLON, true, true) == |pe|::SUFFIX_ACTION_GENERIC_CALL);
+    assert_true(|pe|::classify_postfix_suffix(|pe|::SUFFIX_TOKEN_COLON_COLON, false, true) == |pe|::SUFFIX_ACTION_STOP);
+    assert_true(|pe|::classify_postfix_suffix(|pe|::SUFFIX_TOKEN_LPAREN, false, false) == |pe|::SUFFIX_ACTION_CALL);
+    assert_true(|pe|::classify_postfix_suffix(|pe|::SUFFIX_TOKEN_LBRACKET, false, false) == |pe|::SUFFIX_ACTION_INDEX);
+    assert_true(|pe|::classify_postfix_suffix(|pe|::SUFFIX_TOKEN_DOT, false, false) == |pe|::SUFFIX_ACTION_MEMBER);
+    assert_true(|pe|::classify_postfix_suffix(|pe|::SUFFIX_TOKEN_KW_AS, false, true) == |pe|::SUFFIX_ACTION_CAST);
+    assert_true(|pe|::classify_postfix_suffix(|pe|::SUFFIX_TOKEN_KW_AS, false, false) == |pe|::SUFFIX_ACTION_STOP);
+    assert_true(|pe|::classify_postfix_suffix(|pe|::SUFFIX_TOKEN_OTHER, false, true) == |pe|::SUFFIX_ACTION_STOP);
+
+    assert_true(|pe|::needs_membership_frame(true));
+    assert_true(!|pe|::needs_membership_frame(false));
+}

@@ -33,7 +33,7 @@ impl Record for PackageBuildEntries {
                 if files.last().is_none_or(|(last, _)| *last < name) {
                     files.push((name, entry));
                 } else {
-                    match files.binary_search_by(|(existing, _)| existing.cmp(&name)) {
+                    match super::search_sorted_by(&files, |(existing, _)| existing.cmp(&name)) {
                         Ok(_) => return Err(input.error("duplicate map key")),
                         Err(index) => files.insert(index, (name, entry)),
                     }
@@ -128,14 +128,14 @@ impl PackageBuildEntries {
     pub(super) fn contains(&self, path: &Path) -> bool {
         path.to_str().is_some_and(|name| {
             if std::path::MAIN_SEPARATOR == '/' {
-                self.files
-                    .binary_search_by(|(existing, _)| existing.as_str().cmp(name))
-                    .is_ok()
+                super::lookup_sorted_by(&self.files, |(existing, _)| existing.as_str().cmp(name))
+                    .is_some()
             } else {
                 let normalized = name.replace(std::path::MAIN_SEPARATOR, "/");
-                self.files
-                    .binary_search_by(|(existing, _)| existing.as_str().cmp(normalized.as_str()))
-                    .is_ok()
+                super::lookup_sorted_by(&self.files, |(existing, _)| {
+                    existing.as_str().cmp(normalized.as_str())
+                })
+                .is_some()
             }
         })
     }

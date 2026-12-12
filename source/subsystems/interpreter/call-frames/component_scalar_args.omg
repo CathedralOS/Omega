@@ -88,13 +88,41 @@ public machine loans_may_alias(
 }
 
 // Mirrors `insert_address` over a flat sorted table:
+// checks empty/tail first in O(1), then scans for an existing entry;
 // matching existing entry returns OK without cloning; mismatching returns CONFLICT.
 public machine insert_borrowed_address(
     map: BorrowedAddrMap,
     key_id: u64,
     address: u64
 ) -> AddrInsertOutcome {
-    insert_addr_loop(map, 0u64, key_id, address)
+    match map.len == 0u64 {
+        true -> {
+            let entry: BorrowedAddrEntry = BorrowedAddrEntry { present: true, key_id: key_id, address: address };
+            let next_entries: [BorrowedAddrEntry; 8] = set_entry_8(map.entries, 0u64, entry);
+            AddrInsertOutcome {
+                status: ADDR_OK,
+                map: BorrowedAddrMap { entries: next_entries, len: 1u64 },
+                cloned_address: true
+            }
+        },
+        false -> {
+            let last_index: u64 = map.len - 1u64;
+            match last_index < MAX_ADDR_ENTRIES {
+                true -> {
+                    let tail: BorrowedAddrEntry = map.entries[last_index];
+                    match tail.present && tail.key_id == key_id {
+                        true ->
+                            match tail.address == address {
+                                true -> AddrInsertOutcome { status: ADDR_OK, map: map, cloned_address: false },
+                                false -> AddrInsertOutcome { status: ADDR_CONFLICT, map: map, cloned_address: false }
+                            },
+                        false -> insert_addr_loop(map, 0u64, key_id, address)
+                    }
+                },
+                false -> insert_addr_loop(map, 0u64, key_id, address)
+            }
+        }
+    }
 }
 
 machine insert_addr_loop(
@@ -177,7 +205,7 @@ machine bsearch_sorted_leaf_key(
 }
 
 // Mirrors `LentScalarArgument::establish`: checks the aligned cell index first in O(1),
-// falling back to binary search over the sorted destination-leaf table on reorder.
+// then applies empty, endpoint, small-slice, and narrowed interior binary search on reorder.
 public machine lookup_sorted_destination_leaf(
     sorted_keys: @[u64],
     count: u64,
@@ -188,9 +216,39 @@ public machine lookup_sorted_destination_leaf(
 {
     match hint_index < count && sorted_keys[hint_index] == target_key {
         true -> LeafDestinationLookup { matched: true, slot: hint_index, aligned_fast_hit: true },
-        false -> {
-            let found: u64 = bsearch_sorted_leaf_key(sorted_keys, count, 0u64, count, target_key);
-            LeafDestinationLookup { matched: found < count, slot: found, aligned_fast_hit: false }
-        }
+        false ->
+            match count == 0u64 {
+                true -> LeafDestinationLookup { matched: false, slot: 0u64, aligned_fast_hit: false },
+                false -> {
+                    let first_key: u64 = sorted_keys[0u64];
+                    match target_key == first_key {
+                        true -> LeafDestinationLookup { matched: true, slot: 0u64, aligned_fast_hit: false },
+                        false ->
+                            match target_key < first_key {
+                                true -> LeafDestinationLookup { matched: false, slot: count, aligned_fast_hit: false },
+                                false -> {
+                                    let last_index: u64 = count - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> LeafDestinationLookup { matched: false, slot: count, aligned_fast_hit: false },
+                                        false -> {
+                                            let last_key: u64 = sorted_keys[last_index];
+                                            match target_key == last_key {
+                                                true -> LeafDestinationLookup { matched: true, slot: last_index, aligned_fast_hit: false },
+                                                false ->
+                                                    match target_key > last_key || last_index <= 1u64 {
+                                                        true -> LeafDestinationLookup { matched: false, slot: count, aligned_fast_hit: false },
+                                                        false -> {
+                                                            let found: u64 = bsearch_sorted_leaf_key(sorted_keys, count, 1u64, last_index - 1u64, target_key);
+                                                            LeafDestinationLookup { matched: found < count, slot: found, aligned_fast_hit: false }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
     }
 }

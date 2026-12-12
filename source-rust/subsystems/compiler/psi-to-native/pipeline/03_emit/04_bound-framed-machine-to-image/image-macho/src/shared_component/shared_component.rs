@@ -113,8 +113,9 @@ fn validate_component_exports(
     exports: &[MachoComponentExport],
 ) -> Result<Vec<SharedLibraryExport>, Diagnostic> {
     let mut shared = Vec::with_capacity(exports.len());
-    let mut names: Vec<&[u8]> = Vec::with_capacity(exports.len());
-    let mut commitments: Vec<&[u8; 32]> = Vec::with_capacity(exports.len());
+    let mut names_strictly_increasing = true;
+    let mut commitments_strictly_increasing = true;
+    let mut prev: Option<&MachoComponentExport> = None;
     for export in exports {
         if export.name.is_empty()
             || export.name.contains(&0)
@@ -138,26 +139,48 @@ fn validate_component_exports(
                 "selected export is not a complete emitted text function",
             ));
         }
-        names.push(export.name.as_slice());
-        commitments.push(&export.slot_commitment);
+        if let Some(previous) = prev {
+            if export.name <= previous.name {
+                names_strictly_increasing = false;
+            }
+            if export.slot_commitment <= previous.slot_commitment {
+                commitments_strictly_increasing = false;
+            }
+        }
+        prev = Some(export);
         shared.push(SharedLibraryExport {
             symbol: export.symbol,
             name: export.name.clone(),
             ordinal: None,
         });
     }
-    if !names.is_sorted() {
-        names.sort_unstable();
+    if !names_strictly_increasing {
+        let mut names: Vec<&[u8]> = exports
+            .iter()
+            .map(|export| export.name.as_slice())
+            .collect();
+        if !names.is_sorted() {
+            names.sort_unstable();
+        }
+        if names.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(invalid(
+                "absent, duplicate or invalid selected export custody",
+            ));
+        }
     }
-    if !commitments.is_sorted() {
-        commitments.sort_unstable();
-    }
-    if names.windows(2).any(|pair| pair[0] == pair[1])
-        || commitments.windows(2).any(|pair| pair[0] == pair[1])
-    {
-        return Err(invalid(
-            "absent, duplicate or invalid selected export custody",
-        ));
+    if !commitments_strictly_increasing {
+        let mut commitments: Vec<&[u8; 32]> = exports
+            .iter()
+            .map(|export| &export.slot_commitment)
+            .collect();
+        if !commitments.is_sorted() {
+            commitments.sort_unstable();
+        }
+        if commitments.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(invalid(
+                "absent, duplicate or invalid selected export custody",
+            ));
+        }
     }
     Ok(shared)
 }
@@ -222,32 +245,37 @@ pub fn emit_macho_shared_component(
         if image.target != isa.native_target() {
             return Err(invalid("image target differs from its Mach-O ABI"));
         }
-        let mut ordered: Vec<_> = exports.iter().collect();
-        if !ordered.is_sorted_by(|first, second| first.name <= second.name) {
-            ordered.sort_unstable_by(|first, second| first.name.cmp(&second.name));
-        }
         let mut identity = DomainDigestEncoder::new(b"omega.macho-component-install-name.v1");
         identity.bytes(isa.target_profile().target_name().as_bytes());
-        for export in ordered {
-            identity.bytes(&export.name);
-            identity.raw(&export.slot_commitment);
+        if exports.is_sorted_by(|first, second| first.name <= second.name) {
+            for export in &exports {
+                identity.bytes(&export.name);
+                identity.raw(&export.slot_commitment);
+            }
+        } else {
+            let mut ordered: Vec<_> = exports.iter().collect();
+            ordered.sort_unstable_by(|first, second| first.name.cmp(&second.name));
+            for export in ordered {
+                identity.bytes(&export.name);
+                identity.raw(&export.slot_commitment);
+            }
         }
         let digest = identity.finish();
-        let mut label_bytes = Vec::with_capacity(16 + digest.len() * 2);
-        label_bytes.extend_from_slice(b"omega-component-");
-        for byte in digest {
-            label_bytes.push(HEX[usize::from(byte >> 4)]);
-            label_bytes.push(HEX[usize::from(byte & 0x0f)]);
+        let mut label_bytes = [0u8; 80];
+        label_bytes[..16].copy_from_slice(b"omega-component-");
+        for (index, byte) in digest.into_iter().enumerate() {
+            label_bytes[16 + index * 2] = HEX[usize::from(byte >> 4)];
+            label_bytes[16 + index * 2 + 1] = HEX[usize::from(byte & 0x0f)];
         }
-        let label = String::from_utf8(label_bytes).expect("ASCII hex label");
-        let mut install_bytes = Vec::with_capacity(10 + label.len() + 6);
+        let label = std::str::from_utf8(&label_bytes).expect("ASCII hex label");
+        let mut install_bytes = Vec::with_capacity(10 + label_bytes.len() + 6);
         install_bytes.extend_from_slice(b"@rpath/lib");
-        install_bytes.extend_from_slice(label.as_bytes());
+        install_bytes.extend_from_slice(&label_bytes);
         install_bytes.extend_from_slice(b".dylib");
         let install_name = MachoDylib::from_install_name(install_bytes);
         emit_macho_container_contents(
             image.clone(),
-            &label,
+            label,
             isa,
             Some(&install_name),
             &shared_exports,
@@ -284,7 +312,7 @@ pub fn emit_macho_foreign_shared_library(
         if image.target != isa.native_target() {
             return Err(invalid("image target differs from its Mach-O ABI"));
         }
-        let code_signature_id = String::from_utf8_lossy(&install_name).into_owned();
+        let code_signature_id = String::from_utf8_lossy(&install_name);
         let identity = MachoDylib::from_install_name(install_name.clone());
         emit_macho_container_contents(
             image.clone(),

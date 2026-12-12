@@ -199,9 +199,9 @@ impl PreparedScalarArgument {
                         }
                         previous.clone()
                     }
-                    std::cmp::Ordering::Less => match views
-                        .binary_search_by(|(candidate, _, _)| candidate.cmp(&prepared.source))
-                    {
+                    std::cmp::Ordering::Less => match find_sorted_position(views, |entry| {
+                        entry.0.cmp(&prepared.source)
+                    }) {
                         Ok(position) => {
                             let (_, prior, previous) = &views[position];
                             if !access.may_alias(*prior) {
@@ -267,7 +267,7 @@ impl LentScalarArgument {
             {
                 destinations.push((leaf.path, Some(leaf.kind)));
             } else {
-                match destinations.binary_search_by(|(candidate, _)| {
+                match find_sorted_position(&destinations, |(candidate, _)| {
                     candidate.as_slice().cmp(leaf.path.as_slice())
                 }) {
                     Ok(_) => return Err(malformed()),
@@ -285,11 +285,10 @@ impl LentScalarArgument {
             {
                 Some(cell_index)
             } else {
-                destinations
-                    .binary_search_by(|(candidate, _)| {
-                        candidate.as_slice().cmp(prepared.path.as_slice())
-                    })
-                    .ok()
+                find_sorted_position(&destinations, |(candidate, _)| {
+                    candidate.as_slice().cmp(prepared.path.as_slice())
+                })
+                .ok()
             };
             let Some(StorageLeafKind::Scalar {
                 destination,
@@ -380,16 +379,61 @@ impl LentScalarArgument {
     }
 }
 
+fn find_sorted_position<T>(
+    entries: &[T],
+    mut cmp: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = entries.first() else {
+        return Err(0);
+    };
+    match cmp(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match cmp(&entries[last_index]) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(entries.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match entries[1..last_index].binary_search_by(cmp) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
 fn insert_address(
     addresses: &mut Vec<(ScalarStorageAddressKey, ScalarStorageAddress)>,
     key: ScalarStorageAddressKey,
     original: &ScalarStorageAddress,
 ) -> Result<(), TerminalInterpretError> {
-    if addresses.last().is_none_or(|(last, _)| last < &key) {
-        addresses.push((key, original.clone()));
-        return Ok(());
+    match addresses.last() {
+        None => {
+            addresses.push((key, original.clone()));
+            return Ok(());
+        }
+        Some((last, last_address)) => match last.cmp(&key) {
+            std::cmp::Ordering::Less => {
+                addresses.push((key, original.clone()));
+                return Ok(());
+            }
+            std::cmp::Ordering::Equal => {
+                if last_address != original {
+                    return Err(malformed());
+                }
+                return Ok(());
+            }
+            std::cmp::Ordering::Greater => {}
+        },
     }
-    match addresses.binary_search_by(|(candidate, _)| candidate.cmp(&key)) {
+    match find_sorted_position(addresses, |(candidate, _)| candidate.cmp(&key)) {
         Ok(position) => {
             if &addresses[position].1 != original {
                 return Err(malformed());

@@ -90,6 +90,8 @@ pub struct LinuxFilesystem {
     mapped: Option<mapped::Filesystem>,
     #[cfg(target_os = "linux")]
     descriptors: Vec<DescriptorSlot>,
+    #[cfg(target_os = "linux")]
+    first_free_slot: usize,
 }
 
 impl Default for LinuxFilesystem {
@@ -102,6 +104,8 @@ impl Default for LinuxFilesystem {
             mapped: None,
             #[cfg(target_os = "linux")]
             descriptors: Vec::new(),
+            #[cfg(target_os = "linux")]
+            first_free_slot: 0,
         }
     }
 }
@@ -185,37 +189,42 @@ impl LinuxFilesystem {
         result: KernelResult,
     ) -> io::Result<i64> {
         use std::os::fd::FromRawFd;
-        let mut arguments: Vec<libc::c_long> = Vec::with_capacity(6);
+        let mut arguments: [libc::c_long; 6] = [0; 6];
+        let mut argument_count = 0usize;
+        let mut push_arg = |value: libc::c_long| -> io::Result<()> {
+            if argument_count >= arguments.len() {
+                return Err(io::Error::other(
+                    "Linux system calls take at most six arguments",
+                ));
+            }
+            arguments[argument_count] = value;
+            argument_count += 1;
+            Ok(())
+        };
         for operand in operands.iter_mut() {
             match operand {
                 KernelOperand::Directory(directory) => {
-                    arguments.push(libc::c_long::from(self.directory(*directory)?));
+                    push_arg(libc::c_long::from(self.directory(*directory)?))?;
                 }
                 KernelOperand::Descriptor(descriptor) => {
-                    arguments.push(libc::c_long::from(self.descriptor(*descriptor)?));
+                    push_arg(libc::c_long::from(self.descriptor(*descriptor)?))?;
                 }
-                KernelOperand::Value(value) => arguments.push(*value as libc::c_long),
-                KernelOperand::Path(path) => arguments.push(path.as_ptr() as libc::c_long),
-                KernelOperand::Input(bytes) => arguments.push(bytes.as_ptr() as libc::c_long),
+                KernelOperand::Value(value) => push_arg(*value as libc::c_long)?,
+                KernelOperand::Path(path) => push_arg(path.as_ptr() as libc::c_long)?,
+                KernelOperand::Input(bytes) => push_arg(bytes.as_ptr() as libc::c_long)?,
                 KernelOperand::Output(bytes) => {
-                    arguments.push(bytes.as_mut_ptr() as libc::c_long);
+                    push_arg(bytes.as_mut_ptr() as libc::c_long)?;
                 }
                 KernelOperand::InputView(bytes) => {
-                    arguments.push(bytes.as_ptr() as libc::c_long);
-                    arguments.push(bytes.len() as libc::c_long);
+                    push_arg(bytes.as_ptr() as libc::c_long)?;
+                    push_arg(bytes.len() as libc::c_long)?;
                 }
                 KernelOperand::OutputView(bytes) => {
-                    arguments.push(bytes.as_mut_ptr() as libc::c_long);
-                    arguments.push(bytes.len() as libc::c_long);
+                    push_arg(bytes.as_mut_ptr() as libc::c_long)?;
+                    push_arg(bytes.len() as libc::c_long)?;
                 }
             }
         }
-        if arguments.len() > 6 {
-            return Err(io::Error::other(
-                "Linux system calls take at most six arguments",
-            ));
-        }
-        arguments.resize(6, 0);
         let number = libc::c_long::try_from(number)
             .map_err(|_| io::Error::other("system call number exceeds its carrier"))?;
         let status = kernel_status(unsafe {
@@ -240,7 +249,7 @@ impl LinuxFilesystem {
 
     #[cfg(target_os = "linux")]
     fn issue(&mut self, native: std::os::fd::OwnedFd) -> io::Result<i64> {
-        let mut guest_index = 0usize;
+        let mut guest_index = self.first_free_slot;
         while guest_index <= i32::MAX as usize {
             if !self.models_standard(guest_index as i32)
                 && matches!(
@@ -253,6 +262,7 @@ impl LinuxFilesystem {
                         .resize_with(guest_index + 1, || DescriptorSlot::Free);
                 }
                 self.descriptors[guest_index] = DescriptorSlot::Open(native);
+                self.first_free_slot = guest_index + 1;
                 return Ok(guest_index as i64);
             }
             guest_index += 1;
@@ -298,7 +308,9 @@ impl LinuxFilesystem {
             use std::os::fd::IntoRawFd;
             if self.models_standard(descriptor) {
                 // Closing a modeled stream retires it; the host never owned it.
-                self.modeled_standard[descriptor as usize] = false;
+                let standard_index = descriptor as usize;
+                self.modeled_standard[standard_index] = false;
+                self.first_free_slot = self.first_free_slot.min(standard_index);
                 return Ok(0);
             }
             if let Some(mapped) = &mut self.mapped {
@@ -323,6 +335,8 @@ impl LinuxFilesystem {
             let status = kernel_status(unsafe { libc::syscall(libc::SYS_close, native) });
             if !matches!(&status, Ok(0)) {
                 self.descriptors[index] = DescriptorSlot::Uncertain;
+            } else {
+                self.first_free_slot = self.first_free_slot.min(index);
             }
             status
         }

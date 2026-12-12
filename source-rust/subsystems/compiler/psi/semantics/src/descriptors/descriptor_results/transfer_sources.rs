@@ -24,7 +24,7 @@ pub fn validate_transfer_source_memberships(
     let Some(result) = operation.result.structural() else {
         return Ok(());
     };
-    let (source, path, presented) = match &operation.kind {
+    let (source, path, leaf_copy) = match &operation.kind {
         OperationKind::MoveStructuralValue { source } => {
             (source.place, source.path.as_slice(), false)
         }
@@ -66,18 +66,18 @@ pub fn validate_transfer_source_memberships(
         path,
         &|place| terminal_payload_contract(machine, place),
     )?;
-    if presented {
+    if leaf_copy {
         current = current
             .presented(types, domains, result.structural_type)
             .ok_or("leaf copy memberships do not follow from every current payload source")?;
-    }
-    if current.carrier != result.structural_type {
+    } else if current.carrier != result.structural_type {
         let live = crate::structural_qualifications::Memberships {
             whole: current.qualifications,
             projected: current.projected_qualifications,
         };
-        if analyses.package_sites()?.moved_owner_carries(
+        if analyses.package_sites()?.moved_owner_carries_indexed(
             module,
+            Some(analyses.types()),
             machine,
             operation,
             current.carrier,

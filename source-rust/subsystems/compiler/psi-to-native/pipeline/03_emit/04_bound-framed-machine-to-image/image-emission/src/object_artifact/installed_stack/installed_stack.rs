@@ -81,23 +81,32 @@ pub(crate) fn validate_installed_stack_requirements(
             identity.callback_thunk_placement_index(),
         )
     };
-    let mut objects: Vec<_> = private_objects.iter().collect();
-    if !objects.is_sorted_by_key(|row| key(row.identity)) {
-        objects.sort_unstable_by_key(|row| key(row.identity));
-    }
-    if objects
-        .windows(2)
-        .any(|pair| key(pair[0].identity) == key(pair[1].identity))
-    {
-        return Err(Error::Mismatch("final private identity is duplicated"));
-    }
+    let objects: Vec<&PrivateFunctionObject> = if private_objects.len() <= 1 {
+        Vec::new()
+    } else {
+        let mut ordered: Vec<_> = private_objects.iter().collect();
+        if !ordered.is_sorted_by_key(|row| key(row.identity)) {
+            ordered.sort_unstable_by_key(|row| key(row.identity));
+        }
+        if ordered
+            .windows(2)
+            .any(|pair| key(pair[0].identity) == key(pair[1].identity))
+        {
+            return Err(Error::Mismatch("final private identity is duplicated"));
+        }
+        ordered
+    };
     let mut actual_requirements = Vec::new();
     let mut entries = Vec::new();
     for body in std::iter::once(root).chain(private_objects.iter().map(|row| row.body.as_ref())) {
         let authority = body.emission_input.installation_authority();
+        let expected_requirements = authority.installed_stack_requirements();
+        if expected_requirements.is_empty() {
+            continue;
+        }
         actual_requirements.clear();
-        actual_requirements.reserve(authority.installed_stack_requirements().len());
-        for expected in authority.installed_stack_requirements() {
+        actual_requirements.reserve(expected_requirements.len());
+        for expected in expected_requirements {
             let identity = function_identity::MachineFunctionIdentity::callback_thunk(
                 expected.psi,
                 expected.placement_index,
@@ -105,14 +114,20 @@ pub(crate) fn validate_installed_stack_requirements(
             .ok_or(Error::Mismatch(
                 "installed stack requirement has invalid private identity",
             ))?;
-            let private = objects
-                .binary_search_by_key(&key(identity), |row| key(row.identity))
-                .ok()
-                .and_then(|position| objects.get(position))
-                .copied()
-                .ok_or(Error::Mismatch(
-                    "installed stack guard has no final private body",
-                ))?;
+            let private = if objects.is_empty() {
+                private_objects
+                    .first()
+                    .filter(|row| key(row.identity) == key(identity))
+            } else {
+                objects
+                    .binary_search_by_key(&key(identity), |row| key(row.identity))
+                    .ok()
+                    .and_then(|position| objects.get(position))
+                    .copied()
+            }
+            .ok_or(Error::Mismatch(
+                "installed stack guard has no final private body",
+            ))?;
             actual_requirements.push(installed_interrupt_stack_requirement(
                 private,
                 expected.installation_machine,
@@ -123,9 +138,11 @@ pub(crate) fn validate_installed_stack_requirements(
             let first = actual_requirements.partition_point(|row| {
                 (row.installation_machine, row.operation) < (scope.machine(), scope.operation())
             });
-            let last = actual_requirements.partition_point(|row| {
-                (row.installation_machine, row.operation) <= (scope.machine(), scope.operation())
-            });
+            let last = first
+                + actual_requirements[first..].partition_point(|row| {
+                    (row.installation_machine, row.operation)
+                        <= (scope.machine(), scope.operation())
+                });
             if first == last {
                 continue;
             }
@@ -139,7 +156,7 @@ pub(crate) fn validate_installed_stack_requirements(
                         entry.machine == scope.machine() && entry.operation == scope.operation()
                     }),
             );
-            let proposed_root = authority.installed_stack_requirements()[first]
+            let proposed_root = expected_requirements[first]
                 .arrival
                 .as_ref()
                 .map(|arrival| arrival.physical_entry);
@@ -157,7 +174,7 @@ pub(crate) fn validate_installed_stack_requirements(
                 proposed_root,
             )?;
         }
-        if actual_requirements != authority.installed_stack_requirements() {
+        if actual_requirements != expected_requirements {
             return Err(Error::Mismatch(
                 "installed stack guard differs from final body and complete arrival demand",
             ));

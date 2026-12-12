@@ -543,22 +543,23 @@ machine schedule_dfs_loop(
     sp: u64,
     out_sched: @mutable [u32],
     out_len: u64,
-    fuel: u64
+    step: u64,
+    max_steps: u64
 ) -> u64
-    requires sp <= stack.length
-    terminates by fuel
+    requires sp <= stack.length && step <= max_steps
+    terminates by max_steps - step
 {
-    transition sp == 0u64 || fuel == 0u64 {
+    transition sp == 0u64 || step >= max_steps {
         true -> out_len,
         _ -> {
             let next_sp: u64 = sp - 1u64;
             let frame: StackFrame = stack[next_sp];
             let cid: u64 = frame.class_id as u64;
             transition cid >= emitted.length || cid >= costs.length {
-                true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len, fuel - 1u64),
+                true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len, step + 1u64, max_steps),
                 _ -> {
                     transition emitted[cid] {
-                        true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len, fuel - 1u64),
+                        true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len, step + 1u64, max_steps),
                         _ -> {
                             transition frame.expanded {
                                 true -> {
@@ -566,7 +567,7 @@ machine schedule_dfs_loop(
                                     transition out_len < out_sched.length {
                                         true -> {
                                             out_sched[out_len] = frame.class_id;
-                                            schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len + 1u64, fuel - 1u64)
+                                            schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len + 1u64, step + 1u64, max_steps)
                                         },
                                         _ -> out_len
                                     }
@@ -575,13 +576,13 @@ machine schedule_dfs_loop(
                                     let cc: ClassCost = costs[cid];
                                     let nid: u64 = cc.best_node as u64;
                                     transition !cc.ready || nid >= nodes.length {
-                                        true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len, fuel - 1u64),
+                                        true -> schedule_dfs_loop(nodes, costs, emitted, stack, next_sp, out_sched, out_len, step + 1u64, max_steps),
                                         _ -> {
                                             let sp1: u64 = push_frame(stack, next_sp, frame.class_id, true);
                                             let sp2: u64 = push_ordered_children(nodes[nid], costs, stack, sp1);
                                             transition sp2 > stack.length {
                                                 true -> out_len,
-                                                _ -> schedule_dfs_loop(nodes, costs, emitted, stack, sp2, out_sched, out_len, fuel - 1u64)
+                                                _ -> schedule_dfs_loop(nodes, costs, emitted, stack, sp2, out_sched, out_len, step + 1u64, max_steps)
                                             }
                                         }
                                     }
@@ -607,9 +608,9 @@ public machine schedule_root(
         true -> 0u64,
         _ -> {
             let n2: u64 = sat_add_u64(emitted.length, emitted.length);
-            let fuel: u64 = sat_add_u64(1u64, sat_add_u64(n2, n2));
+            let max_steps: u64 = sat_add_u64(1u64, sat_add_u64(n2, n2));
             stack[0u64] = StackFrame { class_id: root_class, expanded: false };
-            schedule_dfs_loop(nodes, costs, emitted, stack, 1u64, out_sched, 0u64, fuel)
+            schedule_dfs_loop(nodes, costs, emitted, stack, 1u64, out_sched, 0u64, 0u64, max_steps)
         }
     }
 }

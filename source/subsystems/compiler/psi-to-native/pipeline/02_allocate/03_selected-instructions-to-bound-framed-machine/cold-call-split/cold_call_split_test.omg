@@ -113,3 +113,49 @@ public machine test_candidate_eligibility_rejects_hot_call_and_accepts_cold_only
         gpr_class
     ));
 }
+
+public machine test_spill_width_live_across_gates_and_emission()
+    satisfies ColdCallSplitTests::run
+    crashes? Trap
+{
+    // 1. Spill width mapping.
+    require_ok(|ccs|::spill_width_for_register(|ccs|::SCALAR_KIND_INTEGER, 64u32) == |ccs|::SPILL_WIDTH_WORD);
+    require_ok(|ccs|::spill_width_for_register(|ccs|::SCALAR_KIND_INTEGER, 128u32) == |ccs|::SPILL_WIDTH_PACKED128);
+    require_ok(|ccs|::spill_width_for_register(|ccs|::SCALAR_KIND_INTEGER, 256u32) == |ccs|::SPILL_WIDTH_PACKED256);
+    require_ok(|ccs|::spill_width_for_register(|ccs|::SCALAR_KIND_INTEGER, 512u32) == |ccs|::SPILL_WIDTH_PACKED512);
+    require_ok(|ccs|::spill_width_for_register(|ccs|::SCALAR_KIND_INTEGER, 24u32) == |ccs|::SPILL_WIDTH_UNSUPPORTED);
+    require_ok(|ccs|::spill_width_for_register(|ccs|::SCALAR_KIND_IEEE_FLOAT, 64u32) == |ccs|::SPILL_WIDTH_WORD);
+    require_ok(|ccs|::spill_width_for_register(|ccs|::SCALAR_KIND_BOOLEAN, 1u32) == |ccs|::SPILL_WIDTH_WORD);
+
+    // 2. Live-across-call fragment containment and def guard.
+    let frags: [|ccs|::LiveRangeFragmentRow; 2] = [
+        |ccs|::LiveRangeFragmentRow { block_id: 2u32, start_point: 10u32, end_point: 20u32 },
+        |ccs|::LiveRangeFragmentRow { block_id: 3u32, start_point: 30u32, end_point: 40u32 }
+    ];
+    require_ok(|ccs|::is_live_across_call(false, @frags[..], 2u32, 15u32));
+    // Half-open end_point is excluded; defining calls are excluded.
+    require_ok(!|ccs|::is_live_across_call(false, @frags[..], 2u32, 20u32));
+    require_ok(!|ccs|::is_live_across_call(true, @frags[..], 2u32, 15u32));
+
+    // 3. Candidate split gates.
+    mutable gate: |ccs|::CandidateGateInput;
+    gate.has_class_units = true;
+    gate.scalar_kind = |ccs|::SCALAR_KIND_INTEGER;
+    gate.scalar_bits = 64u32;
+    gate.constraints_valid = true;
+    require_ok(|ccs|::check_candidate_split_gates(@gate));
+    gate.uses_bits_conversion = true;
+    require_ok(!|ccs|::check_candidate_split_gates(@gate));
+    gate.uses_bits_conversion = false;
+    gate.duplicate_spill_slot = true;
+    require_ok(!|ccs|::check_candidate_split_gates(@gate));
+
+    // 4. Cold store/reload emission plans.
+    let gpr_ind: |ccs|::ColdEmissionPlan = |ccs|::plan_cold_store_and_reload_emission(|ccs|::TRANSFER_GPR_WORD_INDIRECT_LOAD, true, false);
+    require_ok(gpr_ind.supported && gpr_ind.store_inst_count == 1u64 && gpr_ind.store_scratch_vregs == 1u64 && gpr_ind.reload_inst_count == 2u64
+        && gpr_ind.reload_scratch_vregs == 1u64 && gpr_ind.slot_byte_size == 8u32);
+    let vec256: |ccs|::ColdEmissionPlan = |ccs|::plan_cold_store_and_reload_emission(|ccs|::TRANSFER_PACKED256_INDIRECT, false, false);
+    require_ok(vec256.supported && vec256.store_inst_count == 2u64 && vec256.reload_inst_count == 2u64 && vec256.slot_byte_size == 32u32 && vec256.slot_alignment == 32u32);
+    let carrier_refused: |ccs|::ColdEmissionPlan = |ccs|::plan_cold_store_and_reload_emission(|ccs|::TRANSFER_FLOAT_CARRIER_DIRECT_FRAME, false, false);
+    require_ok(!carrier_refused.supported);
+}

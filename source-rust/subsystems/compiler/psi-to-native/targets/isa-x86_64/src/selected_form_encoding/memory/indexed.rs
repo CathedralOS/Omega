@@ -69,9 +69,16 @@ fn request(
     if disp != expected_disp || alternative != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::EncodedFormMismatch);
     }
-    let regs: [u8; 3] = resolve_registers(physical, operands)?
-        .try_into()
-        .map_err(|_| Error::EncodedFormMismatch)?;
+    let mut regs = [0u8; 3];
+    for (slot_index, &operand_id) in operands.iter().enumerate() {
+        let code = resolve_gpr64_code(physical, operand_id)?;
+        if slot_index < regs.len() {
+            regs[slot_index] = code;
+        }
+    }
+    if operands.len() != regs.len() {
+        return Err(Error::EncodedFormMismatch);
+    }
     if regs[1] == 4 {
         return Err(Error::EncodedFormMismatch);
     }

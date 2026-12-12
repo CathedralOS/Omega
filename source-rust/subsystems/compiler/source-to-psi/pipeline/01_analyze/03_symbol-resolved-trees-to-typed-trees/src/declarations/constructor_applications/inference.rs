@@ -16,7 +16,13 @@ pub(super) fn builtin(
     atom: BuiltinTypeAtom,
 ) -> Option<TypeReferenceHandle> {
     let symbol = program.symbols.builtin_atom_symbol(atom)?;
-    let name = Identifier::generated(program.symbols.name(symbol).to_owned());
+    if let Some(existing) = program
+        .type_reference_table
+        .find_named_type_reference(symbol)
+    {
+        return Some(existing);
+    }
+    let name = Identifier::generated(program.symbols.name(symbol));
     Some(
         program
             .type_reference_table
@@ -153,21 +159,32 @@ pub(super) fn infer(
         } => {
             if application_type.is_valid() {
                 Some(application_type)
-            } else if let Some((data_symbol, data_name, has_lifetimes, is_generic)) = program
-                .unique_data_definition_by_symbol(type_symbol)
-                .map(|data| {
-                    (
-                        data.symbol,
-                        data.name.clone(),
-                        !data.lifetime_parameters.is_empty(),
-                        !program.data_type_parameters(data).is_empty(),
-                    )
-                })
+            } else if type_symbol.is_valid()
+                && program.symbols.symbols().nodes().is_valid(type_symbol)
+                && program.symbols.get(type_symbol).kind == symbols::SymbolKind::Data
+                && let Some((data_symbol, data_name, has_lifetimes, parameters)) = program
+                    .unique_data_definition_by_symbol(type_symbol)
+                    .map(|data| {
+                        let has_lifetimes = !data.lifetime_parameters.is_empty();
+                        let type_parameters = program.data_type_parameters(data);
+                        let parameters = if !has_lifetimes && !type_parameters.is_empty() {
+                            Some(type_parameters.to_vec())
+                        } else {
+                            None
+                        };
+                        (
+                            data.symbol,
+                            data.name.clone(),
+                            has_lifetimes,
+                            (type_parameters.is_empty(), parameters),
+                        )
+                    })
             {
+                let (is_non_generic, parameters) = parameters;
                 // Lifetime-bearing data names its declaration here but not
                 // its regions; `infer_operand_bindings_recording` keeps such
                 // a bare name from becoming a generic argument.
-                if !is_generic {
+                if is_non_generic {
                     Some(
                         program
                             .type_reference_table
@@ -176,11 +193,7 @@ pub(super) fn infer(
                                 name: data_name,
                             }),
                     )
-                } else if !has_lifetimes {
-                    let parameters = program
-                        .unique_data_definition_by_symbol(type_symbol)
-                        .map(|data| program.data_type_parameters(data).to_vec())
-                        .unwrap_or_default();
+                } else if !has_lifetimes && let Some(parameters) = parameters {
                     let mut inferred = vec![None; parameters.len()];
                     let field_count = program.expression_table.struct_fields(literal_fields).len();
                     for index in 0..field_count {
@@ -345,11 +358,16 @@ pub(super) fn infer(
                             },
                         );
                     }
-                    let state = program.state_by_symbol(owner).or_else(|| {
-                        program
+                    if !owner.is_valid() || !program.symbols.symbols().nodes().is_valid(owner) {
+                        return None;
+                    }
+                    let state = match program.symbols.get(owner).kind {
+                        symbols::SymbolKind::State => program.state_by_symbol(owner),
+                        symbols::SymbolKind::Machine => program
                             .machine_by_symbol(owner)
-                            .and_then(|machine| program.machine_states(machine).first())
-                    })?;
+                            .and_then(|machine| program.machine_states(machine).first()),
+                        _ => None,
+                    }?;
                     crate::types::typing_queries::declared_place_type(program, state, value).ok()
                 })
             }
@@ -567,9 +585,12 @@ fn names_bare_lifetime_bearing_data(program: &TypedTrees, reference: TypeReferen
     else {
         return false;
     };
-    program
-        .unique_data_definition_by_symbol(*symbol)
-        .is_some_and(|data| !data.lifetime_parameters.is_empty())
+    symbol.is_valid()
+        && program.symbols.symbols().nodes().is_valid(*symbol)
+        && program.symbols.get(*symbol).kind == symbols::SymbolKind::Data
+        && program
+            .unique_data_definition_by_symbol(*symbol)
+            .is_some_and(|data| !data.lifetime_parameters.is_empty())
 }
 
 /// A call's result carries the same application as its declaration. Reading
@@ -580,77 +601,65 @@ pub(super) fn call_result(
     target_symbol: symbols::SymbolHandle,
     authored_machine_application: crate::source_state::static_applications::StaticMachineApplicationHandle,
 ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
-    let (result, params_len, is_trait_signature) =
-        if let Some((_, signature)) = program.trait_machine_signature(target_symbol) {
-            if !signature.return_type.is_valid() {
-                return Ok(None);
-            }
-            let params = program.state_signature_type_parameters(signature);
-            if params.is_empty() {
-                return Ok(Some(signature.return_type));
-            }
-            (signature.return_type, params.len(), true)
-        } else {
-            let machine = program.machine_by_symbol(target_symbol).or_else(|| {
-                program.state_by_symbol(target_symbol).and_then(|state| {
-                    program.machine_by_symbol(program.symbols.get(state.symbol).parent)
-                })
-            });
-            let Some(machine) = machine else {
-                return Ok(None);
-            };
-            let Some(state) = program.machine_states(machine).first() else {
-                return Ok(None);
-            };
-            if !state.return_type.is_valid() {
-                return Ok(None);
-            }
-            let params = program.machine_type_parameters(machine);
-            if params.is_empty() {
-                return Ok(Some(state.return_type));
-            }
-            (state.return_type, params.len(), false)
-        };
-    let arguments_len = if authored_machine_application.is_valid() {
-        program
-            .expression_table
-            .static_machine_application_arguments(authored_machine_application)
-            .len()
-    } else {
-        let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
-            return Ok(None);
-        };
-        call.machine_arguments.len()
-    };
-    if arguments_len != params_len {
+    if !target_symbol.is_valid() {
         return Ok(None);
     }
-    let mut substitutions = Vec::with_capacity(params_len);
-    for index in 0..params_len {
-        let (parameter_symbol, is_const_or_value) = if is_trait_signature {
-            let Some((_, signature)) = program.trait_machine_signature(target_symbol) else {
-                return Ok(None);
+    let (result, params_meta) = {
+        let (result, params) =
+            if let Some((_, signature)) = program.trait_machine_signature(target_symbol) {
+                if !signature.return_type.is_valid() {
+                    return Ok(None);
+                }
+                let params = program.state_signature_type_parameters(signature);
+                if params.is_empty() {
+                    return Ok(Some(signature.return_type));
+                }
+                (signature.return_type, params)
+            } else {
+                let machine = if program.symbols.symbols().nodes().is_valid(target_symbol) {
+                    match program.symbols.get(target_symbol).kind {
+                        symbols::SymbolKind::Machine => program.machine_by_symbol(target_symbol),
+                        symbols::SymbolKind::State => {
+                            program.state_by_symbol(target_symbol).and_then(|state| {
+                                program.machine_by_symbol(program.symbols.get(state.symbol).parent)
+                            })
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let Some(machine) = machine else {
+                    return Ok(None);
+                };
+                let Some(state) = program.machine_states(machine).first() else {
+                    return Ok(None);
+                };
+                if !state.return_type.is_valid() {
+                    return Ok(None);
+                }
+                let params = program.machine_type_parameters(machine);
+                if params.is_empty() {
+                    return Ok(Some(state.return_type));
+                }
+                (state.return_type, params)
             };
-            let parameter = &program.state_signature_type_parameters(signature)[index];
-            if !matches!(
-                parameter.kind,
-                TypeParameterKind::Type
-                    | TypeParameterKind::Const { .. }
-                    | TypeParameterKind::Value { .. }
-            ) {
-                return Ok(None);
-            }
-            (parameter.symbol, parameter.kind.is_const_or_value())
+        let arguments_len = if authored_machine_application.is_valid() {
+            program
+                .expression_table
+                .static_machine_application_arguments(authored_machine_application)
+                .len()
         } else {
-            let machine = program.machine_by_symbol(target_symbol).or_else(|| {
-                program.state_by_symbol(target_symbol).and_then(|state| {
-                    program.machine_by_symbol(program.symbols.get(state.symbol).parent)
-                })
-            });
-            let Some(machine) = machine else {
+            let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
                 return Ok(None);
             };
-            let parameter = &program.machine_type_parameters(machine)[index];
+            call.machine_arguments.len()
+        };
+        if arguments_len != params.len() {
+            return Ok(None);
+        }
+        let mut params_meta = Vec::with_capacity(params.len());
+        for parameter in params.iter() {
             if !matches!(
                 parameter.kind,
                 TypeParameterKind::Type
@@ -659,8 +668,12 @@ pub(super) fn call_result(
             ) {
                 return Ok(None);
             }
-            (parameter.symbol, parameter.kind.is_const_or_value())
-        };
+            params_meta.push((parameter.symbol, parameter.kind.is_const_or_value()));
+        }
+        (result, params_meta)
+    };
+    let mut substitutions = Vec::with_capacity(params_meta.len());
+    for (index, (parameter_symbol, is_const_or_value)) in params_meta.into_iter().enumerate() {
         let argument = if authored_machine_application.is_valid() {
             program
                 .expression_table

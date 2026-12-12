@@ -609,12 +609,17 @@ impl Capture<'_> {
         if inputs.inputs.is_empty() {
             return Ok(Vec::new());
         }
-        let attached = self
-            .typed
-            .expression_table
-            .authored_selection_occurrences(expression)
-            .collect::<Membership<_>>();
-        let mut designated = Vec::with_capacity(inputs.inputs.len());
+        let use_sets = inputs.inputs.len() > 8;
+        let attached_set = use_sets.then(|| {
+            self.typed
+                .expression_table
+                .authored_selection_occurrences(expression)
+                .collect::<Membership<_>>()
+        });
+        let mut designated: Vec<(
+            AuthoredDeclarationSelectionOccurrenceId,
+            RawDesignationInput,
+        )> = Vec::with_capacity(inputs.inputs.len());
         let mut seen = Membership::default();
         for input in &inputs.inputs {
             let row = self
@@ -626,7 +631,15 @@ impl Capture<'_> {
                         "Build input commitment lost its exact authored occurrence".into(),
                     )
                 })?;
-            if row.target() != input.target || !attached.contains(&input.occurrence) {
+            let is_attached = match &attached_set {
+                Some(set) => set.contains(&input.occurrence),
+                None => self
+                    .typed
+                    .expression_table
+                    .authored_selection_occurrences(expression)
+                    .any(|occurrence| occurrence == input.occurrence),
+            };
+            if row.target() != input.target || !is_attached {
                 return Err(SelectionCaptureError::new("Build input commitment differs from its retained occurrence target or attachment".into()));
             }
             if let Some(resolved) = input.resolved_target {
@@ -661,7 +674,14 @@ impl Capture<'_> {
                     "Build input commitment changed the original static argument ordinal".into(),
                 ));
             }
-            if !seen.insert(input.occurrence) {
+            let duplicate = if use_sets {
+                !seen.insert(input.occurrence)
+            } else {
+                designated
+                    .iter()
+                    .any(|(occurrence, _)| *occurrence == input.occurrence)
+            };
+            if duplicate {
                 return Err(SelectionCaptureError::new(
                     "Build input commitment repeats an authored occurrence".into(),
                 ));

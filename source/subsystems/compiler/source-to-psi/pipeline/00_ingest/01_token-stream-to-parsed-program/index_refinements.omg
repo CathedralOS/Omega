@@ -10,9 +10,7 @@ public machine check_operational_clauses(
     prog: @mutable |pops|::ProgramArena,
     refinement: |ptab|::Decl,
     base: |ptab|::Decl
-) -> bool
-    terminates?
-{
+) -> bool {
     clauses(src, prog, refinement.first_member, refinement.member_count, base)
 
     machine clauses(
@@ -22,7 +20,7 @@ public machine check_operational_clauses(
         remaining: u64,
         base: |ptab|::Decl
     ) -> bool
-        terminates?
+        terminates by remaining
     {
         transition {
             remaining == 0 -> true,
@@ -64,7 +62,7 @@ public machine check_operational_clauses(
         slot: u64,
         remaining: u64
     ) -> bool
-        terminates?
+        terminates by remaining
     {
         transition {
             remaining == 0 -> true,

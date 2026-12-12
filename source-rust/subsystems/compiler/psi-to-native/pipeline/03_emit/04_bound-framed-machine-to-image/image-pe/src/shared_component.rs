@@ -392,12 +392,16 @@ pub(crate) fn export_directory_bytes(
     if !commitments.is_sorted() {
         commitments.sort_unstable();
     }
+    let has_duplicate_commitment = commitments.windows(2).any(|pair| pair[0] == pair[1]);
     for (position, &index) in order.iter().enumerate() {
         let export = &exports[index];
-        let commitment_pos = commitments.partition_point(|&entry| entry < &export.slot_commitment);
-        let duplicate_commitment = commitments
-            .get(commitment_pos + 1)
-            .is_some_and(|&next| next == &export.slot_commitment);
+        let duplicate_commitment = has_duplicate_commitment && {
+            let commitment_pos =
+                commitments.partition_point(|&entry| entry < &export.slot_commitment);
+            commitments
+                .get(commitment_pos + 1)
+                .is_some_and(|&next| next == &export.slot_commitment)
+        };
         if export.name.is_empty()
             || export.name.contains(&0)
             || export.slot_commitment == [0; 32]
@@ -438,11 +442,29 @@ pub(crate) fn export_directory_bytes(
     let mut bytes =
         Vec::with_capacity(strings_at + total_name_bytes + COMPONENT_DIRECTORY_NAME.len());
     bytes.resize(strings_at, 0);
-    let mut name_offsets = Vec::with_capacity(exports.len());
-    for &index in &order {
-        name_offsets.push(bytes.len());
+
+    for (sorted, &index) in order.iter().enumerate() {
+        let name_offset = bytes.len();
         bytes.extend_from_slice(&exports[index].name);
         bytes.push(0);
+        let symbol = image.symbol_table.symbols.get(exports[index].symbol);
+        let function_rva = TEXT_RVA
+            .checked_add(u32::try_from(symbol.offset).map_err(|_| {
+                Diagnostic::error("component export offset exceeds a PE RVA")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+            })?)
+            .ok_or_else(|| {
+                Diagnostic::error("component export RVA overflows")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+            })?;
+        write_u32_at(&mut bytes, functions_at + sorted * 4, function_rva);
+        let name_rva = directory_rva_of(directory_rva, name_offset)?;
+        write_u32_at(&mut bytes, names_at + sorted * 4, name_rva);
+        write_u16_at(
+            &mut bytes,
+            ordinals_at + sorted * 2,
+            u16::try_from(sorted).expect("export count fits"),
+        );
     }
     let dll_name_at = bytes.len();
     bytes.extend_from_slice(COMPONENT_DIRECTORY_NAME);
@@ -463,27 +485,6 @@ pub(crate) fn export_directory_bytes(
     write_u32_at(&mut bytes, 28, functions_rva);
     write_u32_at(&mut bytes, 32, names_rva);
     write_u32_at(&mut bytes, 36, ordinals_rva);
-
-    for (sorted, &index) in order.iter().enumerate() {
-        let symbol = image.symbol_table.symbols.get(exports[index].symbol);
-        let function_rva = TEXT_RVA
-            .checked_add(u32::try_from(symbol.offset).map_err(|_| {
-                Diagnostic::error("component export offset exceeds a PE RVA")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-            })?)
-            .ok_or_else(|| {
-                Diagnostic::error("component export RVA overflows")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-            })?;
-        write_u32_at(&mut bytes, functions_at + sorted * 4, function_rva);
-        let name_rva = directory_rva_of(directory_rva, name_offsets[sorted])?;
-        write_u32_at(&mut bytes, names_at + sorted * 4, name_rva);
-        write_u16_at(
-            &mut bytes,
-            ordinals_at + sorted * 2,
-            u16::try_from(sorted).expect("export count fits"),
-        );
-    }
     directory_rva_of(directory_rva, bytes.len())?;
     Ok(bytes)
 }

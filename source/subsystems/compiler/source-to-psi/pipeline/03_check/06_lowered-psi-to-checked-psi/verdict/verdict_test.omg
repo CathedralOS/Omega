@@ -142,6 +142,26 @@ public machine test_restated_clauses_and_verdict_precedence()
     // Zero failures -> VERDICT_ACCEPTED!
     let v_ok: |vd|::VerdictSummary = |vd|::conclude_verdict(false, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, @unproved[..], 0u64, @mutable filtered[..]);
     assert_true(v_ok.outcome == |vd|::VERDICT_ACCEPTED);
+
+    // Linear fast path: PublishedGuarantee entries without any NormalGuarantee are all preserved.
+    let published_only: [|vd|::UnprovedObligation; 2] = [
+        |vd|::UnprovedObligation {
+            machine: 1u64,
+            kind: |vd|::OBL_PUBLISHED_GUARANTEE,
+            source_obligation: 100u64,
+            published_target: 0u64,
+            is_incomplete: false
+        },
+        |vd|::UnprovedObligation {
+            machine: 1u64,
+            kind: |vd|::OBL_OTHER,
+            source_obligation: 200u64,
+            published_target: 0u64,
+            is_incomplete: true
+        }
+    ];
+    let kept_published: u64 = |vd|::without_restated_clauses(@published_only[..], 2u64, @mutable filtered[..]);
+    assert_true(kept_published == 2u64 && filtered[0u64].source_obligation == 100u64 && filtered[1u64].source_obligation == 200u64);
 }
 
 // 3. Unsupported tracker keeps first refusal per machine and upgrades Program site to Machine site.

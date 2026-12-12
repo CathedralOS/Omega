@@ -221,8 +221,16 @@ fn sorted_locs<'a>(
     locs: impl Iterator<Item = &'a DescriptorLocation>,
 ) -> Box<[&'a DescriptorLocation]> {
     let mut rows: Vec<&'a DescriptorLocation> = locs.collect();
-    rows.sort_unstable_by(|a, b| loc_key(a).cmp(&loc_key(b)));
-    rows.dedup();
+    if rows.len() > 1
+        && !rows
+            .windows(2)
+            .all(|pair| loc_key(pair[0]) < loc_key(pair[1]))
+    {
+        if !rows.is_sorted_by(|a, b| loc_key(a) <= loc_key(b)) {
+            rows.sort_unstable_by(|a, b| loc_key(a).cmp(&loc_key(b)));
+        }
+        rows.dedup();
+    }
     rows.into_boxed_slice()
 }
 
@@ -231,7 +239,9 @@ fn sorted_pairs_by_src<'a>(
 ) -> Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]> {
     let mut rows: Vec<(&'a DescriptorLocation, &'a DescriptorLocation)> =
         pairs.iter().map(|(s, d)| (s, d)).collect();
-    rows.sort_unstable_by(|(a, _), (b, _)| loc_key(a).cmp(&loc_key(b)));
+    if rows.len() > 1 && !rows.is_sorted_by(|(a, _), (b, _)| loc_key(a) <= loc_key(b)) {
+        rows.sort_unstable_by(|(a, _), (b, _)| loc_key(a).cmp(&loc_key(b)));
+    }
     rows.into_boxed_slice()
 }
 
@@ -240,7 +250,9 @@ fn sorted_pairs_by_dst<'a>(
 ) -> Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]> {
     let mut rows: Vec<(&'a DescriptorLocation, &'a DescriptorLocation)> =
         pairs.iter().map(|(s, d)| (s, d)).collect();
-    rows.sort_unstable_by(|(_, a), (_, b)| loc_key(a).cmp(&loc_key(b)));
+    if rows.len() > 1 && !rows.is_sorted_by(|(_, a), (_, b)| loc_key(a) <= loc_key(b)) {
+        rows.sort_unstable_by(|(_, a), (_, b)| loc_key(a).cmp(&loc_key(b)));
+    }
     rows.into_boxed_slice()
 }
 
@@ -312,13 +324,59 @@ impl<'a> StepIndex<'a> {
     }
 }
 
+fn build_pred_edges_csr<'a>(
+    steps: &[&'a DescriptorFlowStep],
+    edge_target_offsets: &[u32],
+    edge_targets: &[u32],
+) -> (Vec<u32>, Vec<(u32, &'a DescriptorFlowEdge)>) {
+    let node_count = steps.len();
+    let mut pred_edge_offsets = vec![0u32; node_count + 1];
+    for &target_idx in edge_targets {
+        if target_idx != u32::MAX {
+            pred_edge_offsets[target_idx as usize + 1] += 1;
+        }
+    }
+    for node_index in 0..node_count {
+        pred_edge_offsets[node_index + 1] += pred_edge_offsets[node_index];
+    }
+    let total_preds = pred_edge_offsets[node_count] as usize;
+    if total_preds == 0 {
+        return (pred_edge_offsets, Vec::new());
+    }
+    let placeholder_edge = steps
+        .iter()
+        .flat_map(|step| step.successors.iter())
+        .next()
+        .expect("non-zero predecessor edge count has at least one successor edge");
+    let mut pred_edges = vec![(0u32, placeholder_edge); total_preds];
+    let mut write_cursors = pred_edge_offsets[..node_count].to_vec();
+    for (src_idx, step) in steps.iter().enumerate() {
+        let edge_start = edge_target_offsets[src_idx] as usize;
+        let edge_end = edge_target_offsets[src_idx + 1] as usize;
+        for (edge, &target_idx) in step
+            .successors
+            .iter()
+            .zip(&edge_targets[edge_start..edge_end])
+        {
+            if target_idx != u32::MAX {
+                let slot = write_cursors[target_idx as usize] as usize;
+                pred_edges[slot] = (src_idx as u32, edge);
+                write_cursors[target_idx as usize] += 1;
+            }
+        }
+    }
+    (pred_edge_offsets, pred_edges)
+}
+
 pub struct FlowPredecessors<'a> {
     pub(super) positions: Vec<DescriptorPosition>,
     pub(super) steps: Vec<&'a DescriptorFlowStep>,
     pub(super) root_masks: Vec<StepRootMasks>,
     pub(super) step_indices: Vec<Option<Box<StepIndex<'a>>>>,
-    pub(super) edge_targets: Vec<Vec<u32>>,
-    pub(super) pred_edges: Vec<Vec<(u32, &'a DescriptorFlowEdge)>>,
+    edge_target_offsets: Vec<u32>,
+    edge_targets: Vec<u32>,
+    pred_edge_offsets: Vec<u32>,
+    pred_edges: Vec<(u32, &'a DescriptorFlowEdge)>,
 }
 
 impl<'a> FlowPredecessors<'a> {
@@ -328,35 +386,52 @@ impl<'a> FlowPredecessors<'a> {
         let mut steps = Vec::with_capacity(count);
         let mut root_masks = Vec::with_capacity(count);
         let mut step_indices = Vec::with_capacity(count);
+        let mut total_edges = 0usize;
         for (&position, step) in steps_map {
             positions.push(position);
             steps.push(step);
             root_masks.push(StepRootMasks::for_step(step));
             step_indices.push(StepIndex::build(step));
+            total_edges += step.successors.len();
         }
-        let mut pred_edges: Vec<Vec<(u32, &'a DescriptorFlowEdge)>> = vec![Vec::new(); count];
-        let mut edge_targets = Vec::with_capacity(count);
-        for (src_idx, step) in steps.iter().enumerate() {
-            let mut targets = Vec::with_capacity(step.successors.len());
+        let mut edge_target_offsets = Vec::with_capacity(count + 1);
+        edge_target_offsets.push(0u32);
+        let mut edge_targets = Vec::with_capacity(total_edges);
+        for step in &steps {
             for edge in &step.successors {
                 let target_idx = positions
                     .binary_search(&edge.target)
                     .map_or(u32::MAX, |idx| idx as u32);
-                if target_idx != u32::MAX {
-                    pred_edges[target_idx as usize].push((src_idx as u32, edge));
-                }
-                targets.push(target_idx);
+                edge_targets.push(target_idx);
             }
-            edge_targets.push(targets);
+            edge_target_offsets.push(edge_targets.len() as u32);
         }
+        let (pred_edge_offsets, pred_edges) =
+            build_pred_edges_csr(&steps, &edge_target_offsets, &edge_targets);
         Self {
             positions,
             steps,
             root_masks,
             step_indices,
+            edge_target_offsets,
             edge_targets,
+            pred_edge_offsets,
             pred_edges,
         }
+    }
+
+    #[inline]
+    pub(super) fn edge_targets_for(&self, position_index: usize) -> &[u32] {
+        let start = self.edge_target_offsets[position_index] as usize;
+        let end = self.edge_target_offsets[position_index + 1] as usize;
+        &self.edge_targets[start..end]
+    }
+
+    #[inline]
+    pub(super) fn pred_edges_for(&self, position_index: usize) -> &[(u32, &'a DescriptorFlowEdge)] {
+        let start = self.pred_edge_offsets[position_index] as usize;
+        let end = self.pred_edge_offsets[position_index + 1] as usize;
+        &self.pred_edges[start..end]
     }
 
     #[inline]
@@ -491,7 +566,7 @@ impl<'a> FlowPredecessors<'a> {
 
     pub(crate) fn count(&self, position: DescriptorPosition) -> usize {
         self.position_index(position)
-            .map_or(0, |idx| self.pred_edges[idx as usize].len())
+            .map_or(0, |idx| self.pred_edges_for(idx as usize).len())
     }
 }
 
@@ -911,7 +986,7 @@ fn returns_with_previous_authority(
             }
             seen[pos_idx] = true;
             reachable.push(pos_idx);
-            for &target_idx in &index.edge_targets[pos_idx] {
+            for &target_idx in index.edge_targets_for(pos_idx) {
                 if target_idx == u32::MAX {
                     return None;
                 }
@@ -921,7 +996,7 @@ fn returns_with_previous_authority(
                 }
             }
         }
-        if reachable.len() > 1 {
+        if reachable.len() > 1 && !reachable.is_sorted() {
             reachable.sort_unstable();
         }
         let mut remap = vec![u32::MAX; total];
@@ -931,34 +1006,31 @@ fn returns_with_previous_authority(
         let mut positions = Vec::with_capacity(reachable.len());
         let mut step_refs = Vec::with_capacity(reachable.len());
         let mut root_masks = Vec::with_capacity(reachable.len());
-        let mut pred_edges: Vec<Vec<(u32, &DescriptorFlowEdge)>> =
-            vec![Vec::new(); reachable.len()];
-        let mut edge_targets = Vec::with_capacity(reachable.len());
+        let mut edge_target_offsets = Vec::with_capacity(reachable.len() + 1);
+        edge_target_offsets.push(0u32);
+        let mut edge_targets = Vec::new();
         let mut step_indices = Vec::with_capacity(reachable.len());
-        for (src_local, &global_idx) in reachable.iter().enumerate() {
+        for &global_idx in &reachable {
             positions.push(index.positions[global_idx]);
             let step = index.steps[global_idx];
             step_refs.push(step);
             root_masks.push(index.root_masks[global_idx]);
             step_indices.push(StepIndex::build(step));
-            let mut targets = Vec::with_capacity(step.successors.len());
-            for (edge, &target_global) in
-                step.successors.iter().zip(&index.edge_targets[global_idx])
-            {
-                let target_local = remap[target_global as usize];
-                if target_local != u32::MAX {
-                    pred_edges[target_local as usize].push((src_local as u32, edge));
-                }
-                targets.push(target_local);
+            for &target_global in index.edge_targets_for(global_idx) {
+                edge_targets.push(remap[target_global as usize]);
             }
-            edge_targets.push(targets);
+            edge_target_offsets.push(edge_targets.len() as u32);
         }
+        let (pred_edge_offsets, pred_edges) =
+            build_pred_edges_csr(&step_refs, &edge_target_offsets, &edge_targets);
         FlowPredecessors {
             positions,
             steps: step_refs,
             root_masks,
             step_indices,
+            edge_target_offsets,
             edge_targets,
+            pred_edge_offsets,
             pred_edges,
         }
     } else {
@@ -987,33 +1059,33 @@ fn returns_with_previous_authority(
             .iter()
             .map(|step| StepIndex::build(step))
             .collect();
-        let mut pred_edges: Vec<Vec<(u32, &DescriptorFlowEdge)>> =
-            vec![Vec::new(); positions.len()];
-        let mut edge_targets = Vec::with_capacity(positions.len());
-        for (src_idx, step) in step_refs.iter().enumerate() {
-            let mut targets = Vec::with_capacity(step.successors.len());
+        let mut edge_target_offsets = Vec::with_capacity(positions.len() + 1);
+        edge_target_offsets.push(0u32);
+        let mut edge_targets = Vec::new();
+        for step in &step_refs {
             for edge in &step.successors {
                 let target_idx = positions
                     .binary_search(&edge.target)
                     .map_or(u32::MAX, |idx| idx as u32);
-                if target_idx != u32::MAX {
-                    pred_edges[target_idx as usize].push((src_idx as u32, edge));
-                }
-                targets.push(target_idx);
+                edge_targets.push(target_idx);
             }
-            edge_targets.push(targets);
+            edge_target_offsets.push(edge_targets.len() as u32);
         }
+        let (pred_edge_offsets, pred_edges) =
+            build_pred_edges_csr(&step_refs, &edge_target_offsets, &edge_targets);
         FlowPredecessors {
             positions,
             steps: step_refs,
             root_masks,
             step_indices,
+            edge_target_offsets,
             edge_targets,
+            pred_edge_offsets,
             pred_edges,
         }
     };
     let birth_idx = returns.position_index(birth)? as usize;
-    let arrivals = &returns.pred_edges[birth_idx];
+    let arrivals = returns.pred_edges_for(birth_idx);
     if arrivals.is_empty() {
         return None;
     }

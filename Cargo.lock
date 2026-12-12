@@ -1424,7 +1424,12 @@ dependencies = [
 name = "omega-source"
 version = "0.1.0"
 dependencies = [
+ "application-identity",
+ "semantic-vocabulary",
  "source-syntax",
+ "terminal-psi",
+ "terminal-semantics",
+ "terminal-work",
 ]
 
 [[package]]

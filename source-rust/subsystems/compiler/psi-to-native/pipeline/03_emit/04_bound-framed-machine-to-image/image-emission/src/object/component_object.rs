@@ -138,10 +138,12 @@ pub fn prepare_component_function_image(
 }
 
 pub fn component_export_symbol(commitment: &[u8; 32]) -> String {
-    use std::fmt::Write;
-    let mut symbol = String::from("__omega_slot_");
-    for byte in commitment {
-        write!(&mut symbol, "{byte:02x}").expect("writing a component symbol to a String");
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut symbol = String::with_capacity("__omega_slot_".len() + commitment.len() * 2);
+    symbol.push_str("__omega_slot_");
+    for &byte in commitment {
+        symbol.push(HEX[(byte >> 4) as usize] as char);
+        symbol.push(HEX[(byte & 0x0f) as usize] as char);
     }
     symbol
 }

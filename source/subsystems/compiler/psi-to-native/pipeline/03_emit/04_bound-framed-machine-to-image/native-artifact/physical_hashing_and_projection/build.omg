@@ -1,0 +1,8 @@
+use physical_hashing_and_projection_test.omg as phptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_artifact_physical_hashing_and_projection" };
+    _ = builder.tests.group::<|phptest|::PhysicalHashingAndProjectionTests::run>();
+}

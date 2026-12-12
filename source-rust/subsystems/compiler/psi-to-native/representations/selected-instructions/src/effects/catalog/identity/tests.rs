@@ -155,6 +155,7 @@ fn keys() -> SelectedConstraintKeys {
             store64_pair: Some(instruction(1262)),
             packed_load128_pair: Some(instruction(1263)),
             packed_store128_pair: Some(instruction(1264)),
+            multiply_i64_immediate: Some(instruction(848)),
             multiply_add_i64: Some(instruction(1229)),
             packed_from_gpr64_pair: Some(instruction(938)),
             packed_add_i16x8_reg: Some(instruction(939)),
@@ -832,6 +833,8 @@ fn widened_arithmetic_semantics_bind_distinct_tags_and_keys() {
     eq!(keys.for_semantic(MachineSemanticKind::ExactRemainderU64) => Some(keys.remainder_u64));
     eq!(keys.for_semantic(MachineSemanticKind::WrappingDivideI64) => Some(keys.divide_i64));
     eq!(keys.for_semantic(MachineSemanticKind::WrappingSubtractI64) => Some(keys.subtract_i64));
+    eq!(keys.for_semantic(MachineSemanticKind::ExactMultiplyI64Immediate) => keys.multiply_i64_immediate);
+    eq!(keys.for_semantic(MachineSemanticKind::WrappingMultiplyI64Immediate) => keys.multiply_i64_immediate);
     eq!(keys.for_semantic(MachineSemanticKind::WrappingMultiplyI64) => Some(keys.multiply_i64));
     eq!(keys.for_semantic(MachineSemanticKind::BitwiseOrI64) => Some(keys.subtract_i64));
     eq!(keys.for_semantic(MachineSemanticKind::BitwiseNotI64) => Some(keys.copy_i64));
@@ -1136,7 +1139,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 633] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 635] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1757,6 +1760,8 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 633] = [
     (MachineAlternativeFamily::ExactDivideU64, 56),
     (MachineAlternativeFamily::MultiplyHighU64, 684),
     (MachineAlternativeFamily::MultiplyHighI64, 685),
+    (MachineAlternativeFamily::ExactMultiplyI64Immediate, 1951),
+    (MachineAlternativeFamily::WrappingMultiplyI64Immediate, 1952),
     (MachineAlternativeFamily::ExactSubtractI64Immediate, 8),
     (MachineAlternativeFamily::WrappingSubtractI64Immediate, 607),
     (MachineAlternativeFamily::ConditionalBranchNonZero, 6),

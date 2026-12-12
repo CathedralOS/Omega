@@ -1,0 +1,594 @@
+// Cooperative fixed-activation transfer entry encoders for x86-64 (SysV and
+// Win64) and AArch64, split-switch stub framing, and activation phase/lease
+// state transitions.
+// 1:1 port of encoding-and-layout/src/encoding/entries/fixed_activation/{fixed_activation.rs,aarch64.rs}.
+
+public const ARCH_X86_64_SYSV: u64 = 0u64;
+public const ARCH_X86_64_WIN64: u64 = 1u64;
+public const ARCH_AARCH64: u64 = 2u64;
+
+public const PHASE_READY: u8 = 0u8;
+public const PHASE_RUNNING: u8 = 1u8;
+public const PHASE_PARKED: u8 = 2u8;
+public const PHASE_LEASED: u8 = 3u8;
+public const PHASE_FINISHED: u8 = 4u8;
+
+public const STEP_RETURNED: u64 = 0u64;
+public const STEP_PARKED: u64 = 1u64;
+public const STEP_REJECTED: u64 = 2u64;
+
+public const AARCH64_COND_EQ: u32 = 0u32;
+public const AARCH64_COND_NE: u32 = 1u32;
+public const AARCH64_COND_CS: u32 = 2u32;
+public const AARCH64_COND_CC: u32 = 3u32;
+
+public const MAX_BUF: u64 = 128u64;
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public data CodeBuf [copy] {
+    bytes: [u8; 128];
+    len: u64;
+    ok: bool;
+}
+
+public data SplitSwitchPlan [copy] {
+    ok: bool;
+    frame_bytes: u64;
+    saved_sp_offset: u64;
+    saved_lr_offset: u64;
+    word_copies: u64;
+    byte_copies: u64;
+}
+
+public data PrepareCheckResult [copy] {
+    accepted: bool;
+    aligned_owner: u64;
+    remaining_bytes: u64;
+}
+
+public data ActivationHeader [copy] {
+    phase: u8;
+    pending_publication: u64;
+    reply_destination: u64;
+    reply_type: u64;
+    reply_size: u64;
+    lease_payload: u64;
+    lease_tag: u64;
+    execution_stack_top: u64;
+}
+
+public machine empty_code_buf(
+) -> CodeBuf
+    ensures result.len <= MAX_BUF
+{
+    mutable b: [u8; 128];
+    CodeBuf { bytes: b, len: 0u64, ok: true }
+}
+
+public machine push_byte(
+    buf: @mutable CodeBuf,
+    v: u8
+)
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    match buf.ok && buf.len < MAX_BUF {
+        true -> {
+            let pos: u64 = buf.len;
+            buf.bytes[pos] = v;
+            buf.len = pos + 1u64;
+        },
+        false -> {
+            buf.ok = false;
+        }
+    }
+}
+
+public machine push_u32_le(
+    buf: @mutable CodeBuf,
+    v: u32
+)
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    push_byte(buf, (v & 0xffu32) as u8);
+    push_byte(buf, ((v >> 8u32) & 0xffu32) as u8);
+    push_byte(buf, ((v >> 16u32) & 0xffu32) as u8);
+    push_byte(buf, ((v >> 24u32) & 0xffu32) as u8);
+}
+
+public machine read_u32_le(
+    buf: CodeBuf,
+    offset: u64
+) -> u32 {
+    match offset > MAX_BUF - 4u64 {
+        true -> 0u32,
+        false -> {
+            let b0: u32 = buf.bytes[offset] as u32;
+            let b1: u32 = (buf.bytes[offset + 1u64] as u32) << 8u32;
+            let b2: u32 = (buf.bytes[offset + 2u64] as u32) << 16u32;
+            let b3: u32 = (buf.bytes[offset + 3u64] as u32) << 24u32;
+            b0 | b1 | b2 | b3
+        }
+    }
+}
+
+public machine write_u32_le(
+    buf: @mutable CodeBuf,
+    offset: u64,
+    v: u32
+)
+    requires offset <= MAX_BUF - 4u64
+{
+    buf.bytes[offset] = (v & 0xffu32) as u8;
+    buf.bytes[offset + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
+    buf.bytes[offset + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
+    buf.bytes[offset + 3u64] = ((v >> 24u32) & 0xffu32) as u8;
+}
+
+// 1:1 port of `lease_tag = (u64::from(mode) << 32) | u64::from(payload_type.0)`.
+public machine pack_lease_tag(
+    mode: u32,
+    payload_type: u32
+) -> u64 {
+    ((mode as u64) << 32u64) | (payload_type as u64)
+}
+
+// 1:1 port of x86-64 `patch_forward`.
+public machine patch_x86_forward(
+    buf: @mutable CodeBuf,
+    offset: u64,
+    destination: u64
+) -> bool
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    match offset > MAX_BUF - 4u64 {
+        true -> false,
+        false ->
+            match offset + 4u64 > buf.len {
+                true -> false,
+                false ->
+                    match destination < offset + 4u64 {
+                        true -> false,
+                        false -> {
+                            let disp: u64 = destination - (offset + 4u64);
+                            match disp > 0x7fffffffu64 {
+                                true -> false,
+                                false -> {
+                                    write_u32_le(buf, offset, disp as u32);
+                                    true
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// 1:1 port of SysV `expect_phase` / `set_phase` (`rdi`) and Win64 (`rcx`).
+public machine emit_x86_expect_phase(
+    buf: @mutable CodeBuf,
+    win64: bool,
+    phase_offset: u32,
+    phase: u8
+)
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    let modrm: u8 = match win64 {
+        true -> 0xb9u8,
+        false -> 0xbfu8
+    };
+    push_byte(buf, 0x80u8);
+    push_byte(buf, modrm);
+    push_u32_le(buf, phase_offset);
+    push_byte(buf, phase);
+    push_byte(buf, 0x74u8);
+    push_byte(buf, 2u8);
+    push_byte(buf, 0x0fu8);
+    push_byte(buf, 0x0bu8);
+}
+
+public machine emit_x86_set_phase(
+    buf: @mutable CodeBuf,
+    win64: bool,
+    phase_offset: u32,
+    phase: u8
+)
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    let modrm: u8 = match win64 {
+        true -> 0x81u8,
+        false -> 0x87u8
+    };
+    push_byte(buf, 0xc6u8);
+    push_byte(buf, modrm);
+    push_u32_le(buf, phase_offset);
+    push_byte(buf, phase);
+}
+
+// 1:1 port of `win64_copy_bytes_r11_r8_r9` (22 bytes, skips loop if r9 == 0).
+public machine emit_win64_copy_bytes(
+    buf: @mutable CodeBuf
+)
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    push_byte(buf, 0x4du8);
+    push_byte(buf, 0x85u8);
+    push_byte(buf, 0xc9u8);
+    push_byte(buf, 0x74u8);
+    push_byte(buf, 17u8);
+    push_byte(buf, 0x41u8);
+    push_byte(buf, 0x8au8);
+    push_byte(buf, 0x00u8);
+    push_byte(buf, 0x41u8);
+    push_byte(buf, 0x88u8);
+    push_byte(buf, 0x03u8);
+    push_byte(buf, 0x49u8);
+    push_byte(buf, 0xffu8);
+    push_byte(buf, 0xc0u8);
+    push_byte(buf, 0x49u8);
+    push_byte(buf, 0xffu8);
+    push_byte(buf, 0xc3u8);
+    push_byte(buf, 0x49u8);
+    push_byte(buf, 0xffu8);
+    push_byte(buf, 0xc9u8);
+    push_byte(buf, 0x75u8);
+    push_byte(buf, 0xefu8);
+}
+
+// 1:1 port of AArch64 `mov_imm64` (chunked `movz` + `movk`).
+machine emit_aarch64_mov_hw(
+    buf: @mutable CodeBuf,
+    rd: u32,
+    imm: u64,
+    hw: u32,
+    emitted: bool
+) -> bool
+    requires buf.len <= MAX_BUF
+    requires rd < 32u32
+    requires hw < 4u32
+    ensures buf.len <= MAX_BUF
+{
+    let shift: u64 = (hw as u64) * 16u64;
+    let chunk: u32 = ((imm >> shift) & 0xffffu64) as u32;
+    let should_emit: bool = chunk != 0u32 || (hw == 3u32 && !emitted);
+    match should_emit {
+        true -> {
+            let op: u32 = match emitted {
+                false -> 0xd2800000u32,
+                true -> 0xf2800000u32
+            };
+            let insn: u32 = op | (hw << 21u32) | (chunk << 5u32) | rd;
+            push_u32_le(buf, insn);
+            true
+        },
+        false -> emitted
+    }
+}
+
+public machine emit_aarch64_mov_imm64(
+    buf: @mutable CodeBuf,
+    rd: u32,
+    imm: u64
+)
+    requires buf.len <= MAX_BUF
+    requires rd < 32u32
+    ensures buf.len <= MAX_BUF
+{
+    let e0: bool = emit_aarch64_mov_hw(buf, rd, imm, 0u32, false);
+    let e1: bool = emit_aarch64_mov_hw(buf, rd, imm, 1u32, e0);
+    let e2: bool = emit_aarch64_mov_hw(buf, rd, imm, 2u32, e1);
+    let _e3: bool = emit_aarch64_mov_hw(buf, rd, imm, 3u32, e2);
+}
+
+// 1:1 port of AArch64 `ldr_u64` / `str_u64` / `ldrb_u8` / `strb_u8` / `ldr_d` / `str_d`.
+public machine emit_aarch64_mem_u64(
+    buf: @mutable CodeBuf,
+    rt: u32,
+    rn: u32,
+    offset: u32,
+    is_load: bool,
+    is_fp_d: bool
+) -> bool
+    requires buf.len <= MAX_BUF
+    requires rt < 32u32
+    requires rn < 32u32
+    ensures buf.len <= MAX_BUF
+{
+    match (offset & 7u32) != 0u32 {
+        true -> false,
+        false -> {
+            let scaled: u32 = offset / 8u32;
+            match scaled < 4096u32 {
+                false -> false,
+                true -> {
+                    let imm_bits: u32 = ((scaled & 0xfffu32) << 10u32) | ((rn & 0x1fu32) << 5u32) | rt;
+                    let base_op: u32 = match is_fp_d {
+                        true ->
+                            match is_load {
+                                true -> 0xfd400000u32,
+                                false -> 0xfd000000u32
+                            },
+                        false ->
+                            match is_load {
+                                true -> 0xf9400000u32,
+                                false -> 0xf9000000u32
+                            }
+                    };
+                    push_u32_le(buf, base_op | imm_bits);
+                    buf.ok
+                }
+            }
+        }
+    }
+}
+
+public machine emit_aarch64_expect_phase(
+    buf: @mutable CodeBuf,
+    owner_reg: u32,
+    phase_offset: u32,
+    phase: u8
+) -> bool
+    requires buf.len <= MAX_BUF
+    requires owner_reg < 32u32
+    ensures buf.len <= MAX_BUF
+{
+    match phase_offset >= 4096u32 {
+        true -> false,
+        false -> {
+            push_u32_le(buf, 0x39400000u32 | (phase_offset << 10u32) | (owner_reg << 5u32) | 9u32);
+            push_u32_le(buf, 0xf100001fu32 | (((phase as u32) & 0xfffu32) << 10u32) | (9u32 << 5u32));
+            push_u32_le(buf, 0x54000040u32 | AARCH64_COND_EQ);
+            push_u32_le(buf, 0xd4200000u32);
+            buf.ok
+        }
+    }
+}
+
+// 1:1 port of AArch64 `patch_branch19` and `patch_branch26` (forward & backward).
+public machine patch_aarch64_branch19(
+    buf: @mutable CodeBuf,
+    offset: u64,
+    destination: u64
+) -> bool
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    match offset > MAX_BUF - 4u64 || (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 {
+        true -> false,
+        false ->
+            match offset + 4u64 > buf.len {
+                true -> false,
+                false -> {
+                    let base: u32 = (buf.bytes[offset] as u32) | ((buf.bytes[offset + 1u64] as u32) << 8u32) | ((buf.bytes[offset + 2u64] as u32) << 16u32) | ((buf.bytes[offset + 3u64] as u32) << 24u32);
+                    let imm19: u32 = match destination >= offset {
+                        true -> {
+                            let words: u64 = (destination - offset) >> 2u64;
+                            match words >= 262144u64 {
+                                true -> 0xffffffffu32,
+                                false -> (words as u32) & 0x7ffffu32
+                            }
+                        },
+                        false -> {
+                            let back_words: u64 = (offset - destination) >> 2u64;
+                            match back_words > 262144u64 {
+                                true -> 0xffffffffu32,
+                                false -> ((524288u64 - back_words) as u32) & 0x7ffffu32
+                            }
+                        }
+                    };
+                    match imm19 == 0xffffffffu32 {
+                        true -> false,
+                        false -> {
+                            let patched: u32 = (base & 0xff00001fu32) | (imm19 << 5u32);
+                            write_u32_le(buf, offset, patched);
+                            true
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine patch_aarch64_branch26(
+    buf: @mutable CodeBuf,
+    offset: u64,
+    destination: u64
+) -> bool
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    match offset > MAX_BUF - 4u64 || (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 {
+        true -> false,
+        false ->
+            match offset + 4u64 > buf.len {
+                true -> false,
+                false -> {
+                    let base: u32 = (buf.bytes[offset] as u32) | ((buf.bytes[offset + 1u64] as u32) << 8u32) | ((buf.bytes[offset + 2u64] as u32) << 16u32) | ((buf.bytes[offset + 3u64] as u32) << 24u32);
+                    let imm26: u32 = match destination >= offset {
+                        true -> {
+                            let words: u64 = (destination - offset) >> 2u64;
+                            match words >= 33554432u64 {
+                                true -> 0xffffffffu32,
+                                false -> (words as u32) & 0x03ffffffu32
+                            }
+                        },
+                        false -> {
+                            let back_words: u64 = (offset - destination) >> 2u64;
+                            match back_words > 33554432u64 {
+                                true -> 0xffffffffu32,
+                                false -> ((67108864u64 - back_words) as u32) & 0x03ffffffu32
+                            }
+                        }
+                    };
+                    match imm26 == 0xffffffffu32 {
+                        true -> false,
+                        false -> {
+                            let patched: u32 = (base & 0xfc000000u32) | imm26;
+                            write_u32_le(buf, offset, patched);
+                            true
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of split-switch stub frame geometry for x86-64 SysV, Win64, and AArch64.
+public machine plan_split_switch_frame(
+    arch: u64,
+    outgoing_copy_bytes: u64
+) -> SplitSwitchPlan {
+    let invalid: SplitSwitchPlan = SplitSwitchPlan {
+        ok: false,
+        frame_bytes: 0u64,
+        saved_sp_offset: 0u64,
+        saved_lr_offset: 0u64,
+        word_copies: 0u64,
+        byte_copies: 0u64
+    };
+    match outgoing_copy_bytes > 0x00ffffffu64 {
+        true -> invalid,
+        false -> {
+            let word_copies: u64 = outgoing_copy_bytes >> 3u64;
+            let byte_copies: u64 = outgoing_copy_bytes & 7u64;
+            match arch {
+                2u64 -> {
+                    let raw: u64 = outgoing_copy_bytes + 16u64;
+                    let frame: u64 = ((raw + 15u64) / 16u64) * 16u64;
+                    SplitSwitchPlan {
+                        ok: true,
+                        frame_bytes: frame,
+                        saved_sp_offset: frame - 16u64,
+                        saved_lr_offset: frame - 8u64,
+                        word_copies: word_copies,
+                        byte_copies: byte_copies
+                    }
+                },
+                _ -> {
+                    let shadow: u64 = match arch {
+                        1u64 -> 32u64,
+                        _ -> 0u64
+                    };
+                    let raw: u64 = shadow + outgoing_copy_bytes + 8u64;
+                    let frame: u64 = ((raw + 15u64) / 16u64) * 16u64;
+                    match frame < 8u64 {
+                        true -> invalid,
+                        false ->
+                            SplitSwitchPlan {
+                                ok: true,
+                                frame_bytes: frame,
+                                saved_sp_offset: frame - 8u64,
+                                saved_lr_offset: 0u64,
+                                word_copies: word_copies,
+                                byte_copies: byte_copies
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of prepare / split-step backing-buffer alignment and capacity checks.
+public machine check_prepare_backing(
+    base: u64,
+    length: u64,
+    alignment: u64,
+    required_bytes: u64
+) -> PrepareCheckResult {
+    let rejected: PrepareCheckResult = PrepareCheckResult { accepted: false, aligned_owner: 0u64, remaining_bytes: 0u64 };
+    match base == 0u64 || alignment == 0u64 || (alignment & (alignment - 1u64)) != 0u64 {
+        true -> rejected,
+        false ->
+            match base > MAX_U64 - length {
+                true -> rejected,
+                false -> {
+                    let end: u64 = base + length;
+                    let align_minus_1: u64 = alignment - 1u64;
+                    match base > MAX_U64 - align_minus_1 {
+                        true -> rejected,
+                        false -> {
+                            let aligned: u64 = (base + align_minus_1) & (MAX_U64 - align_minus_1);
+                            match aligned > end {
+                                true -> rejected,
+                                false -> {
+                                    let remaining: u64 = end - aligned;
+                                    match remaining < required_bytes {
+                                        true -> rejected,
+                                        false -> PrepareCheckResult {
+                                                accepted: true,
+                                                aligned_owner: aligned,
+                                                remaining_bytes: remaining
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Reference phase/lease transition model matching the generated x86-64 and AArch64 stubs.
+public machine apply_resume(
+    hdr: @mutable ActivationHeader,
+    permit_anchor: u64,
+    reply_type: u64,
+    reply_size: u64
+) -> bool {
+    let ok: bool = permit_anchor != 0u64 && hdr.phase == PHASE_PARKED && hdr.pending_publication == permit_anchor && hdr.reply_type == reply_type
+        && hdr.reply_size == reply_size && hdr.lease_tag == 0u64;
+    match ok {
+        false -> false,
+        true -> {
+            hdr.phase = PHASE_READY;
+            hdr.pending_publication = 0u64;
+            hdr.reply_destination = 0u64;
+            true
+        }
+    }
+}
+
+public machine apply_open_lease(
+    hdr: @mutable ActivationHeader,
+    permit_anchor: u64,
+    reply_type: u64,
+    lease_tag: u64
+) -> bool {
+    let ok: bool = permit_anchor != 0u64 && hdr.phase == PHASE_PARKED && hdr.pending_publication == permit_anchor && hdr.reply_type == reply_type
+        && hdr.lease_tag == lease_tag;
+    match ok {
+        false -> false,
+        true -> {
+            hdr.phase = PHASE_LEASED;
+            true
+        }
+    }
+}
+
+public machine apply_resume_lease(
+    hdr: @mutable ActivationHeader,
+    reply_type: u64,
+    reply_size: u64,
+    lease_tag: u64
+) -> bool {
+    let ok: bool = hdr.phase == PHASE_LEASED && hdr.reply_type == reply_type && hdr.reply_size == reply_size && hdr.lease_tag == lease_tag;
+    match ok {
+        false -> false,
+        true -> {
+            hdr.phase = PHASE_READY;
+            hdr.pending_publication = 0u64;
+            hdr.reply_destination = 0u64;
+            hdr.lease_payload = 0u64;
+            hdr.lease_tag = 0u64;
+            hdr.execution_stack_top = 0u64;
+            true
+        }
+    }
+}

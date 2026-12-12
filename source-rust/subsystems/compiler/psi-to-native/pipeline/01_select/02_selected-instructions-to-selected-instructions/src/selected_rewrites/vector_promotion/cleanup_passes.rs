@@ -433,7 +433,17 @@ pub(super) fn fuse_compare_zero_branches(
         return false;
     };
     let has_candidate = function.blocks.iter().any(|block| {
-        block.instructions.last().is_some_and(|last| {
+        (matches!(
+            &block.terminator,
+            SelectedTerminator::ConditionalBranch { instruction, .. }
+                if instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero
+                    && instruction.operands.is_empty()
+        ) || matches!(
+            &block.terminator,
+            SelectedTerminator::ConditionalBranchZero { instruction, .. }
+                if instruction.kind == SelectedInstructionKind::ConditionalBranchZero
+                    && instruction.operands.is_empty()
+        )) && block.instructions.last().is_some_and(|last| {
             matches!(
                 last.kind,
                 SelectedInstructionKind::CompareI64Zero
@@ -446,16 +456,14 @@ pub(super) fn fuse_compare_zero_branches(
     if !has_candidate {
         return false;
     }
-    let mut mem_inst_ids = StampSet::new();
-    for access in &function.memory_accesses {
-        mem_inst_ids.insert(access.instruction.0);
-    }
     let has_mem_accesses = !function.memory_accesses.is_empty();
-    let is_expected_class: Vec<bool> = function
-        .virtual_registers
-        .iter()
-        .map(|reg| reg.class == expected_class)
-        .collect();
+    let mem_inst_ids = (function.memory_accesses.len() > 8).then(|| {
+        let mut set = StampSet::new();
+        for access in &function.memory_accesses {
+            set.insert(access.instruction.0);
+        }
+        set
+    });
     let mut any_fused = false;
     let block_count = function.blocks.len();
     for block_idx in 0..block_count {
@@ -466,6 +474,15 @@ pub(super) fn fuse_compare_zero_branches(
         let Some(last) = block.instructions.last() else {
             continue;
         };
+        let is_mem_inst = has_mem_accesses
+            && if let Some(ref set) = mem_inst_ids {
+                set.contains(last.id.0)
+            } else {
+                function
+                    .memory_accesses
+                    .iter()
+                    .any(|access| access.instruction == last.id)
+            };
         if !matches!(
             last.kind,
             SelectedInstructionKind::CompareI64Zero
@@ -477,7 +494,7 @@ pub(super) fn fuse_compare_zero_branches(
             || !last.provenance.obligations.is_empty()
             || !last.provenance.edges.is_empty()
             || (has_op_continuation && !last.provenance.work.is_empty())
-            || (has_mem_accesses && mem_inst_ids.contains(last.id.0))
+            || is_mem_inst
         {
             continue;
         }
@@ -491,10 +508,10 @@ pub(super) fn fuse_compare_zero_branches(
             continue;
         }
         let src_reg = last.operands[0].virtual_register;
-        if !is_expected_class
+        if !function
+            .virtual_registers
             .get(src_reg.0 as usize)
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|reg| reg.class == expected_class)
         {
             continue;
         }
@@ -658,6 +675,7 @@ pub(super) fn split_x86_tbl_u8x16(
             | VirtualRegisterOrigin::InstructionResult { .. } => {}
         }
     }
+    let mut any_seeded = false;
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_pos, inst) in block.instructions.iter().enumerate() {
             for op in &inst.operands {
@@ -680,6 +698,7 @@ pub(super) fn split_x86_tbl_u8x16(
                     if !is_multi_def(dst) {
                         already_sanitized.insert(dst.0);
                         low_nibbles.insert(dst.0);
+                        any_seeded = true;
                     }
                 }
                 SelectedInstructionKind::PackedFromGpr64ZeroExtend if inst.operands.len() == 2 => {
@@ -693,6 +712,7 @@ pub(super) fn split_x86_tbl_u8x16(
                         if c_lo & high_bits == 0 {
                             low_nibbles.insert(dst.0);
                         }
+                        any_seeded = true;
                     }
                 }
                 SelectedInstructionKind::PackedFromGpr64Pair if inst.operands.len() == 3 => {
@@ -709,49 +729,51 @@ pub(super) fn split_x86_tbl_u8x16(
                         if (c_lo | c_hi) & high_bits == 0 {
                             low_nibbles.insert(dst.0);
                         }
+                        any_seeded = true;
                     }
                 }
                 _ => {}
             }
         }
     }
-    loop {
-        let mut propagated = false;
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                if inst.kind == SelectedInstructionKind::PackedCopy128Reg
-                    && inst.operands.len() == 2
-                {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !is_multi_def(dst) {
-                        if low_nibbles.contains(src.0) {
-                            propagated |= low_nibbles.insert(dst.0);
+    if any_seeded {
+        loop {
+            let mut propagated = false;
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    if inst.kind == SelectedInstructionKind::PackedCopy128Reg
+                        && inst.operands.len() == 2
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !is_multi_def(dst) {
+                            if low_nibbles.contains(src.0) {
+                                propagated |= low_nibbles.insert(dst.0);
+                            }
+                            if already_sanitized.contains(src.0) {
+                                propagated |= already_sanitized.insert(dst.0);
+                            }
                         }
-                        if already_sanitized.contains(src.0) {
-                            propagated |= already_sanitized.insert(dst.0);
-                        }
+                    } else if inst.kind == SelectedInstructionKind::PackedBitAndU8x16Reg
+                        && let [left, right, dst] = inst.operands.as_slice()
+                        && !is_multi_def(dst.virtual_register)
+                        && (low_nibbles.contains(left.virtual_register.0)
+                            || low_nibbles.contains(right.virtual_register.0))
+                    {
+                        propagated |= low_nibbles.insert(dst.virtual_register.0);
+                        propagated |= already_sanitized.insert(dst.virtual_register.0);
                     }
-                } else if inst.kind == SelectedInstructionKind::PackedBitAndU8x16Reg
-                    && let [left, right, dst] = inst.operands.as_slice()
-                    && !is_multi_def(dst.virtual_register)
-                    && (low_nibbles.contains(left.virtual_register.0)
-                        || low_nibbles.contains(right.virtual_register.0))
-                {
-                    propagated |= low_nibbles.insert(dst.virtual_register.0);
-                    propagated |= already_sanitized.insert(dst.virtual_register.0);
                 }
             }
-        }
-        if !propagated {
-            break;
+            if !propagated {
+                break;
+            }
         }
     }
 
     let mut sanitized_map: StampMap<VirtualRegisterId> = StampMap::new();
     let mut has_sanitized = false;
-    let mut insertions: Vec<Vec<(usize, SelectedInstruction)>> =
-        vec![Vec::new(); function.blocks.len()];
+    let mut insertions: Vec<(usize, usize, SelectedInstruction)> = Vec::new();
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
 
     for idx in tbl_indices {
@@ -798,7 +820,7 @@ pub(super) fn split_x86_tbl_u8x16(
             } => (block_idx, inst_pos + 1),
             DefSite::BlockStart { block_idx } => (block_idx, 0),
         };
-        insertions[b_idx].push((pos, san_inst));
+        insertions.push((b_idx, pos, san_inst));
         sanitized_map.insert(idx.0, san_vreg);
         has_sanitized = true;
     }
@@ -826,35 +848,46 @@ pub(super) fn split_x86_tbl_u8x16(
             }
         }
     }
-    for (block_index, mut ins_list) in insertions.into_iter().enumerate() {
-        if ins_list.is_empty() {
-            continue;
+    if !insertions.is_empty() {
+        insertions.reverse();
+        if insertions.len() > 1 && !insertions.is_sorted_by_key(|&(b_idx, pos, _)| (b_idx, pos)) {
+            insertions.sort_by_key(|&(b_idx, pos, _)| (b_idx, pos));
         }
-        let existing = &mut function.blocks[block_index].instructions;
-        if ins_list.len() == 1 {
-            let (pos, san_inst) = ins_list.pop().unwrap();
-            existing.insert(pos, san_inst);
-            continue;
-        }
-        ins_list.reverse();
-        if !ins_list.is_sorted_by_key(|&(pos, _)| pos) {
-            ins_list.sort_by_key(|&(pos, _)| pos);
-        }
-        let old_insts = std::mem::take(existing);
-        let mut merged = Vec::with_capacity(old_insts.len() + ins_list.len());
-        let mut ins_iter = ins_list.into_iter().peekable();
-        for (inst_pos, old_inst) in old_insts.into_iter().enumerate() {
-            while ins_iter.peek().is_some_and(|&(pos, _)| pos == inst_pos) {
-                if let Some((_, san_inst)) = ins_iter.next() {
-                    merged.push(san_inst);
-                }
+        let mut cursor = insertions.into_iter().peekable();
+        while let Some(&(block_index, _, _)) = cursor.peek() {
+            let existing = &mut function.blocks[block_index].instructions;
+            let first = cursor.next().expect("peeked above");
+            if cursor
+                .peek()
+                .is_none_or(|&(next_block, _, _)| next_block != block_index)
+            {
+                existing.insert(first.1, first.2);
+                continue;
             }
-            merged.push(old_inst);
+            let mut block_ins = vec![(first.1, first.2)];
+            while let Some(&(_, pos, _)) = cursor
+                .peek()
+                .filter(|&&(next_block, _, _)| next_block == block_index)
+            {
+                let (_, _, san_inst) = cursor.next().expect("peeked above");
+                block_ins.push((pos, san_inst));
+            }
+            let old_insts = std::mem::take(existing);
+            let mut merged = Vec::with_capacity(old_insts.len() + block_ins.len());
+            let mut ins_iter = block_ins.into_iter().peekable();
+            for (inst_pos, old_inst) in old_insts.into_iter().enumerate() {
+                while ins_iter.peek().is_some_and(|&(pos, _)| pos == inst_pos) {
+                    if let Some((_, san_inst)) = ins_iter.next() {
+                        merged.push(san_inst);
+                    }
+                }
+                merged.push(old_inst);
+            }
+            for (_, san_inst) in ins_iter {
+                merged.push(san_inst);
+            }
+            *existing = merged;
         }
-        for (_, san_inst) in ins_iter {
-            merged.push(san_inst);
-        }
-        *existing = merged;
     }
     function.virtual_registers.extend(added_vregs);
     changed
@@ -1378,6 +1411,9 @@ fn all_protected_reachable_after_fold(
     live_target: SelectedBlockId,
     protected_blocks: &[usize],
 ) -> bool {
+    if protected_blocks.is_empty() {
+        return true;
+    }
     let blocks_sorted = blocks.iter().is_sorted_by_key(|block| block.id);
     let mut by_id: StampMap<usize> = StampMap::new();
     if !blocks_sorted {
@@ -1465,6 +1501,7 @@ pub(crate) fn fold_constant_branches(
         |v: VirtualRegisterId| is_multi_def(v) || non_global_const.contains(v.0);
 
     let mut global_consts: StampMap<u64> = StampMap::new();
+    let mut has_global_const = false;
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
@@ -1473,27 +1510,30 @@ pub(crate) fn fold_constant_branches(
                 && let Some(c) = integer_value_to_u64(value)
             {
                 global_consts.insert(inst.operands[0].virtual_register.0, c);
+                has_global_const = true;
             }
         }
     }
     // One propagation pass over single-def CopyI64 chains.
-    for _ in 0..2 {
-        let mut added = false;
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                if matches!(inst.kind, SelectedInstructionKind::CopyI64)
-                    && inst.operands.len() == 2
-                    && !is_non_global_const(inst.operands[1].virtual_register)
-                    && !global_consts.contains_key(inst.operands[1].virtual_register.0)
-                    && let Some(&c) = global_consts.get(inst.operands[0].virtual_register.0)
-                {
-                    global_consts.insert(inst.operands[1].virtual_register.0, c);
-                    added = true;
+    if has_global_const {
+        for _ in 0..2 {
+            let mut added = false;
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    if matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                        && inst.operands.len() == 2
+                        && !is_non_global_const(inst.operands[1].virtual_register)
+                        && !global_consts.contains_key(inst.operands[1].virtual_register.0)
+                        && let Some(&c) = global_consts.get(inst.operands[0].virtual_register.0)
+                    {
+                        global_consts.insert(inst.operands[1].virtual_register.0, c);
+                        added = true;
+                    }
                 }
             }
-        }
-        if !added {
-            break;
+            if !added {
+                break;
+            }
         }
     }
 

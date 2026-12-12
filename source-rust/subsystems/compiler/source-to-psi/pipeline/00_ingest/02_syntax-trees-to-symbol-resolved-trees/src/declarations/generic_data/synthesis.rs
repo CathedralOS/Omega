@@ -83,20 +83,15 @@ pub(super) fn desugar_generic_data_instances_in(
         }
         let definition_parameters =
             syntax_items(syntax).type_parameters(definition.type_parameters);
-        // A package's field witnesses stay on its declaration. They are never
-        // arguments with which to synthesize an externally visible type.
-        if definition_parameters
-            .iter()
-            .any(|parameter| matches!(parameter.kind, TypeParameterKind::SomeType))
-        {
-            continue;
-        }
-        // A value binder is an index like a `const` one (`Index<Limit: u32>`
-        // applied as `Index<5>`); only a machine binder has no instance here.
-        if definition_parameters
-            .iter()
-            .any(|parameter| matches!(parameter.kind, TypeParameterKind::Machine { .. }))
-        {
+        // A package's field witnesses stay on its declaration, and a machine
+        // binder has no concrete data instance here; value binders behave like
+        // const indices (`Index<Limit: u32>` applied as `Index<5>`).
+        if definition_parameters.iter().any(|parameter| {
+            matches!(
+                parameter.kind,
+                TypeParameterKind::SomeType | TypeParameterKind::Machine { .. }
+            )
+        }) {
             continue;
         }
         let parameter_names = definition_parameters
@@ -111,6 +106,15 @@ pub(super) fn desugar_generic_data_instances_in(
                 _ => None,
             })
             .collect();
+        let type_equations = if definition.requires_facts.is_empty() {
+            Vec::new()
+        } else {
+            super::equations::classify_type_equations(
+                syntax,
+                definition_parameters,
+                syntax.tables.items.proof_facts(definition.requires_facts),
+            )
+        };
         generic_data.insert(
             declaration,
             GenericData {
@@ -123,11 +127,7 @@ pub(super) fn desugar_generic_data_instances_in(
                 const_parameter_types,
                 cleanup_selection: definition.cleanup_selection.clone(),
                 requires_facts: definition.requires_facts,
-                type_equations: super::equations::classify_type_equations(
-                    syntax,
-                    definition_parameters,
-                    syntax.tables.items.proof_facts(definition.requires_facts),
-                ),
+                type_equations,
                 members: definition.members,
                 properties: definition.properties,
                 supply_mode: definition.supply_mode,
@@ -185,6 +185,8 @@ pub(super) fn desugar_generic_data_instances_in(
         });
     }
     let mut round = 0usize;
+    let mut rewrites: Vec<PendingRewrite> = Vec::new();
+    let mut instantiations: Vec<Instantiation> = Vec::new();
     loop {
         if round > 0 {
             let domain_positions = work.type_positions(syntax, TypePositionPurpose::Identity, true);
@@ -200,8 +202,8 @@ pub(super) fn desugar_generic_data_instances_in(
         let mut storage_positions: Option<
             crate::tables::HandleSet<syntax_trees::types::TypeReferenceNode>,
         > = None;
-        let mut rewrites: Vec<PendingRewrite> = Vec::new();
-        let mut instantiations: Vec<Instantiation> = Vec::new();
+        rewrites.clear();
+        instantiations.clear();
         for position in identity_positions {
             let Some(application) =
                 prepare_closed_application(syntax, &generic_data, selection, position, warnings)
@@ -290,7 +292,7 @@ pub(super) fn desugar_generic_data_instances_in(
         if !instantiations.is_empty() {
             syntax.share_pages();
             let snapshot = syntax.clone();
-            for instance in instantiations {
+            for instance in instantiations.drain(..) {
                 synthesize_instance(
                     syntax,
                     &snapshot,
@@ -303,14 +305,16 @@ pub(super) fn desugar_generic_data_instances_in(
             }
         }
 
-        for rewrite in rewrites {
+        for rewrite in rewrites.drain(..) {
+            let base_span =
+                match syntax_type_references(syntax).type_reference(rewrite.type_reference) {
+                    TypeReferenceNode::Generic { base_name, .. } => base_name.source_span(),
+                    _ => continue,
+                };
             let original = syntax_type_references(syntax)
                 .type_reference(rewrite.type_reference)
                 .clone();
-            let TypeReferenceNode::Generic { base_name, .. } = &original else {
-                continue;
-            };
-            let instance_name = Identifier::new(rewrite.synthetic_name, base_name.source_span());
+            let instance_name = Identifier::new(rewrite.synthetic_name, base_span);
             let application = syntax.tables.type_references.insert(original);
             syntax
                 .tables
@@ -337,15 +341,27 @@ pub(super) fn desugar_generic_data_instances_in(
     } else {
         work.declarations(syntax)
     };
-    relabel_closed_data_uses_in_constants(syntax, &synthesized, selection, &declarations);
-    relabel_closed_data_uses_in_exact_assignments(syntax, &synthesized, selection, &declarations);
-    relabel_closed_data_uses_in_exact_calls_and_returns(
-        syntax,
-        &synthesized,
-        selection,
-        &declarations,
-    );
-    relabel_closed_sum_memberships_from_local_types(syntax, &synthesized, selection, &declarations);
+    if !synthesized.is_empty() {
+        relabel_closed_data_uses_in_constants(syntax, &synthesized, selection, &declarations);
+        relabel_closed_data_uses_in_exact_assignments(
+            syntax,
+            &synthesized,
+            selection,
+            &declarations,
+        );
+        relabel_closed_data_uses_in_exact_calls_and_returns(
+            syntax,
+            &synthesized,
+            selection,
+            &declarations,
+        );
+        relabel_closed_sum_memberships_from_local_types(
+            syntax,
+            &synthesized,
+            selection,
+            &declarations,
+        );
+    }
 
     normalize_generic_template_const_expressions(syntax, selection, warnings, &declarations)
         .map_err(|diagnostic| vec![diagnostic])?;
@@ -454,6 +470,7 @@ fn synthesize_instance(
     }
 
     let type_watermark = syntax.type_references.node_count();
+    let type_count_before = syntax.type_references.type_reference_count();
     let fact_expression_watermark = syntax.expressions.frontier();
     let mut impossible_variants: SortedSet<String> = SortedSet::new();
     let mut first_fact = Handle::invalid();
@@ -588,19 +605,6 @@ fn synthesize_instance(
     }
     let requires_facts = HandleSpan::from_parts(first_fact, fact_count);
 
-    let origin_arguments = syntax
-        .tables
-        .type_references
-        .insert_type_reference_handles(instance.argument_handles.iter().copied());
-    let generic_instance = syntax
-        .tables
-        .type_references
-        .insert(TypeReferenceNode::Generic {
-            base_name: base_info.origin_name.clone(),
-            lifetime_arguments: Vec::new(),
-            arguments: origin_arguments,
-        });
-
     let properties = base_info.properties;
     let mut first: Handle<DataMember> = Handle::invalid();
     let mut count = 0u32;
@@ -621,8 +625,23 @@ fn synthesize_instance(
         }
         count += 1;
     }
-    let copied_types = syntax_type_references(syntax).named_nodes_from(type_watermark, syntax);
-    substitute_copied_type_names(syntax, copied_types, &substitution);
+    if syntax.type_references.type_reference_count() > type_count_before && !substitution.is_empty()
+    {
+        let copied_types = syntax_type_references(syntax).named_nodes_from(type_watermark, syntax);
+        substitute_copied_type_names(syntax, copied_types, &substitution);
+    }
+    let origin_arguments = syntax
+        .tables
+        .type_references
+        .insert_type_reference_handles(instance.argument_handles.iter().copied());
+    let generic_instance = syntax
+        .tables
+        .type_references
+        .insert(TypeReferenceNode::Generic {
+            base_name: base_info.origin_name.clone(),
+            lifetime_arguments: Vec::new(),
+            arguments: origin_arguments,
+        });
     if !const_expressions.is_empty() {
         replace_const_expression_names_from(syntax, fact_expression_watermark, &const_expressions);
     }

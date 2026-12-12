@@ -285,7 +285,16 @@ public machine line_col_from_starts(
     transition count == 0u64 {
         true -> LineColumn { line: 1u64, column: 1u64 },
         _ -> {
-            let line_number: u64 = find_upper_bound(@table.starts[0u64..count], clamped_offset, 0u64, count);
+            let line_number: u64 = match table.starts[0u64] > clamped_offset {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = count - 1u64;
+                    match last_index == 0u64 || table.starts[last_index] <= clamped_offset {
+                        true -> count,
+                        false -> find_upper_bound(@table.starts[0u64..count], clamped_offset, 1u64, last_index - 1u64)
+                    }
+                }
+            };
             transition line_number == 0u64 {
                 true -> LineColumn { line: 1u64, column: 1u64 },
                 _ -> {
@@ -338,29 +347,58 @@ public machine line_col_from_starts(
 /// O(log T) lower-bound binary search for the first token with `token.start >= target_start`.
 machine find_token_lower_bound(
     tokens: @[|lex|::CodeToken],
-    target_start: u64,
-    low_index: u64,
-    remaining_span: u64
+    target_start: u64
 ) -> u64
-    requires low_index <= tokens.length && remaining_span <= tokens.length - low_index
     ensures result <= tokens.length
     reaches none
-    terminates by remaining_span
 {
-    match remaining_span == 0u64 {
-        true -> low_index,
-        false -> {
-            let remaining_minus_one: u64 = remaining_span - 1u64;
-            let half_span: u64 = remaining_span / 2u64;
-            match half_span <= remaining_minus_one && half_span < tokens.length - low_index {
-                true -> {
-                    let middle_index: u64 = low_index + half_span;
-                    transition tokens[middle_index].start < target_start {
-                        true -> find_token_lower_bound(tokens, target_start, middle_index + 1u64, remaining_minus_one - half_span),
-                        _ -> find_token_lower_bound(tokens, target_start, low_index, half_span)
+    transition tokens.length == 0u64 {
+        true -> 0u64,
+        _ -> {
+            transition tokens[0u64].start >= target_start {
+                true -> 0u64,
+                _ -> {
+                    let last_index: u64 = tokens.length - 1u64;
+                    transition last_index == 0u64 || tokens[last_index].start < target_start {
+                        true -> tokens.length,
+                        _ -> {
+                            transition last_index == 1u64 {
+                                true -> 1u64,
+                                _ -> search(tokens, target_start, 1u64, last_index - 1u64)
+                            }
+                        }
                     }
-                },
-                false -> low_index
+                }
+            }
+        }
+    }
+
+    machine search(
+        tokens: @[|lex|::CodeToken],
+        target_start: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires low_index <= tokens.length && remaining_span <= tokens.length - low_index
+        ensures result <= tokens.length
+        reaches none
+        terminates by remaining_span
+    {
+        match remaining_span == 0u64 {
+            true -> low_index,
+            false -> {
+                let remaining_minus_one: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span <= remaining_minus_one && half_span < tokens.length - low_index {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        transition tokens[middle_index].start < target_start {
+                            true -> search(tokens, target_start, middle_index + 1u64, remaining_minus_one - half_span),
+                            _ -> search(tokens, target_start, low_index, half_span)
+                        }
+                    },
+                    false -> low_index
+                }
             }
         }
     }
@@ -535,7 +573,7 @@ machine find_machine_header_start(
     ensures result <= tokens.length
     reaches none
 {
-    let anchor_index: u64 = find_token_lower_bound(tokens, machine_span.start, 0u64, tokens.length);
+    let anchor_index: u64 = find_token_lower_bound(tokens, machine_span.start);
     transition anchor_index < tokens.length && tokens[anchor_index].kind == |lex|::TOK_MACHINE {
         true -> anchor_index,
         _ -> {
@@ -815,7 +853,7 @@ public machine resolve_keyword_question(
 ) -> SpanResolveResult
     reaches none
 {
-    let keyword_index: u64 = find_token_lower_bound(tokens, keyword_span.start, 0u64, tokens.length);
+    let keyword_index: u64 = find_token_lower_bound(tokens, keyword_span.start);
     transition keyword_index < tokens.length && tokens[keyword_index].start == keyword_span.start && tokens[keyword_index].kind == expected_kind {
         false -> SpanResolveResult {
                 status: PLAN_ERR_KEYWORD_NOT_FOUND,
@@ -849,7 +887,7 @@ public machine resolve_crashes_opt_out(
 ) -> SpanResolveResult
     reaches none
 {
-    let crashes_index: u64 = find_token_lower_bound(tokens, keyword_span.start, 0u64, tokens.length);
+    let crashes_index: u64 = find_token_lower_bound(tokens, keyword_span.start);
     transition crashes_index < tokens.length && tokens[crashes_index].start == keyword_span.start && tokens[crashes_index].kind == |lex|::TOK_CRASHES {
         false -> SpanResolveResult {
                 status: PLAN_ERR_KEYWORD_NOT_FOUND,
@@ -893,7 +931,7 @@ public machine resolve_invokes_clause(
 ) -> SpanResolveResult
     reaches none
 {
-    let anchor_index: u64 = find_token_lower_bound(tokens, clause_span.start, 0u64, tokens.length);
+    let anchor_index: u64 = find_token_lower_bound(tokens, clause_span.start);
     let invokes_index: u64 = match anchor_index < tokens.length && tokens[anchor_index].kind == |lex|::TOK_INVOKES {
         true -> anchor_index,
         false ->
@@ -1019,7 +1057,7 @@ machine resolve_and_insert_call_markers(
 ) -> u8
     reaches none
 {
-    let call_start_index: u64 = find_token_lower_bound(tokens, candidate.anchor.start, 0u64, tokens.length);
+    let call_start_index: u64 = find_token_lower_bound(tokens, candidate.anchor.start);
     let forward_status: u8 = scan_forward_markers(source, tokens, line_starts, candidate, output_table, call_start_index, 0u64);
     // Return codes: 0 = inserted >= 1, 254 = found 0 forward markers, else PLAN_ERR_*
     transition forward_status == 254u8 {

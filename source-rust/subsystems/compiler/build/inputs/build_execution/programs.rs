@@ -217,9 +217,7 @@ impl ProgramLaunchTable {
     }
 
     pub fn get(&self, logical_path: &str) -> Option<&ProgramGrant> {
-        self.grants
-            .binary_search_by(|grant| grant.logical_path().cmp(logical_path))
-            .ok()
+        lookup_sorted_by(&self.grants, |grant| grant.logical_path().cmp(logical_path))
             .map(|index| &self.grants[index])
     }
 
@@ -247,10 +245,10 @@ impl ProgramLaunchTable {
             self.grants.push(grant);
             return Ok(());
         }
-        match self
-            .grants
-            .binary_search_by(|existing| existing.logical_path().cmp(grant.logical_path()))
-        {
+        let last_index = self.grants.len() - 1;
+        match search_sorted_by(&self.grants[..last_index], |existing| {
+            existing.logical_path().cmp(grant.logical_path())
+        }) {
             Ok(_) => Err(format!(
                 "duplicate program grant for `{}`",
                 grant.logical_path()
@@ -293,6 +291,65 @@ impl ProgramLaunchTable {
                 .is_some_and(|available| needed.same_grant(available));
             (!ok).then_some(path)
         })
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn search_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search_by(compare) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
+        }
     }
 }
 

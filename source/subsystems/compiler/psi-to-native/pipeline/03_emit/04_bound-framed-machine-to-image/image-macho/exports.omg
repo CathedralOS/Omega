@@ -29,6 +29,7 @@ public data TrieNode [copy] {
     address: u64;
     first_edge: u64;
     edge_count: u64;
+    fixed_len: u8;
 }
 
 public data TrieEdge [copy] {
@@ -165,7 +166,8 @@ public machine encode_export_trie(
         has_address: false,
         address: 0u64,
         first_edge: EDGE_NONE,
-        edge_count: 0u64
+        edge_count: 0u64,
+        fixed_len: 2u8
     };
     let built: BuildState = insert_all(name_pool, exports, scratch, 0u64, 1u64, 0u64);
     match built.status != EXPORT_OK {
@@ -196,17 +198,18 @@ public machine encode_export_trie(
         edges: @[TrieEdge],
         edge_idx: u64,
         target_byte: u8,
-        fuel: u64
+        visited: u64
     ) -> u64
+        requires visited <= edges.length
         reaches none
-        terminates by fuel
+        terminates by edges.length - visited
     {
-        transition fuel > 0u64 && edge_idx < edges.length {
+        transition visited < edges.length && edge_idx < edges.length {
             false -> EDGE_NONE,
             true ->
                 match edges[edge_idx].byte == target_byte {
                     true -> edges[edge_idx].child,
-                    false -> find_child_edge(edges, edges[edge_idx].next_edge, target_byte, fuel - 1u64)
+                    false -> find_child_edge(edges, edges[edge_idx].next_edge, target_byte, visited + 1u64)
                 }
         }
     }
@@ -242,7 +245,7 @@ public machine encode_export_trie(
                             edge_count: edge_count
                         },
                     false -> {
-                        let existing: u64 = find_child_edge(@scratch.edges[..], scratch.nodes[cur_node].first_edge, b, 128u64);
+                        let existing: u64 = find_child_edge(@scratch.edges[..], scratch.nodes[cur_node].first_edge, b, 0u64);
                         match existing < node_count {
                             true -> insert_bytes(pool, pos + 1u64, rem - 1u64, existing, scratch, node_count, edge_count),
                             false -> {
@@ -261,7 +264,8 @@ public machine encode_export_trie(
                                             has_address: false,
                                             address: 0u64,
                                             first_edge: EDGE_NONE,
-                                            edge_count: 0u64
+                                            edge_count: 0u64,
+                                            fixed_len: 2u8
                                         };
                                         let prev_head: u64 = scratch.nodes[cur_node].first_edge;
                                         scratch.edges[new_edge] = TrieEdge { byte: b, child: new_node, next_edge: prev_head };
@@ -305,8 +309,11 @@ public machine encode_export_trie(
                                 match scratch.nodes[r.node].has_address {
                                     true -> BuildState { status: EXPORT_ERR_DUPLICATE_NAME, node_count: r.node_count },
                                     false -> {
+                                        let term_len: u64 = 1u64 + uleb128_encoded_len(e.address);
+                                        let hdr_len: u64 = uleb128_encoded_len(term_len) + term_len + 1u64;
                                         scratch.nodes[r.node].has_address = true;
                                         scratch.nodes[r.node].address = e.address;
+                                        scratch.nodes[r.node].fixed_len = hdr_len as u8;
                                         insert_all(pool, exports, scratch, idx + 1u64, r.node_count, r.edge_count)
                                     }
                                 }
@@ -345,25 +352,21 @@ public machine encode_export_trie(
         reaches none
     {
         let node: TrieNode = scratch.nodes[node_idx];
-        let term_len: u64 = match node.has_address {
-            true -> 1u64 + uleb128_encoded_len(node.address),
-            false -> 0u64
-        };
-        let header: u64 = uleb128_encoded_len(term_len) + term_len + 1u64;
-        edge_bytes(scratch, node.first_edge, 128u64, header)
+        let header: u64 = node.fixed_len as u64;
+        edge_bytes(scratch, node.first_edge, 0u64, header)
 
         machine edge_bytes(
             scratch: @ExportTrieScratch,
             edge_idx: u64,
-            fuel: u64,
+            visited: u64,
             acc: u64
         ) -> u64
-            requires acc <= 2048u64
+            requires visited <= 128u64 && acc <= 2048u64
             ensures result <= 2048u64
             reaches none
-            terminates by fuel
+            terminates by 128u64 - visited
         {
-            transition fuel > 0u64 && edge_idx < 128u64 {
+            transition visited < 128u64 && edge_idx < 128u64 {
                 false -> acc,
                 true -> {
                     let edge: TrieEdge = scratch.edges[edge_idx];
@@ -376,7 +379,7 @@ public machine encode_export_trie(
                         true -> acc + add,
                         false -> 2048u64
                     };
-                    edge_bytes(scratch, edge.next_edge, fuel - 1u64, next_acc)
+                    edge_bytes(scratch, edge.next_edge, visited + 1u64, next_acc)
                 }
             }
         }
@@ -452,20 +455,19 @@ public machine encode_export_trie(
     machine collect_edges_sorted(
         scratch: @mutable ExportTrieScratch,
         edge_idx: u64,
-        count: u64,
-        fuel: u64
+        count: u64
     ) -> u64
         requires count <= 128u64
         ensures result <= 128u64
         reaches none
-        terminates by fuel
+        terminates by 128u64 - count
     {
-        transition fuel > 0u64 && edge_idx < 128u64 && count < 128u64 {
+        transition edge_idx < 128u64 && count < 128u64 {
             false -> count,
             true -> {
                 let e: TrieEdge = scratch.edges[edge_idx];
                 insert_sorted(@mutable scratch.sorted_edges[..], count, e);
-                collect_edges_sorted(scratch, e.next_edge, count + 1u64, fuel - 1u64)
+                collect_edges_sorted(scratch, e.next_edge, count + 1u64)
             }
         }
 
@@ -564,7 +566,7 @@ public machine encode_export_trie(
                         |mreb|::write_uleb128(out, p1, node.address)
                     }
                 };
-                let sorted_count: u64 = collect_edges_sorted(scratch, node.first_edge, 0u64, 128u64);
+                let sorted_count: u64 = collect_edges_sorted(scratch, node.first_edge, 0u64);
                 match after_term < out.length {
                     false -> out.length,
                     true -> {
@@ -629,7 +631,7 @@ public machine validate_export_trie_structure(
                     clear_bools(@mutable scratch.visited[..], bytes.length, 0u64);
                     scratch.stack_off[0] = 0u64;
                     scratch.stack_prefix_len[0] = 0u64;
-                    let w: WalkResult = walk(bytes, scratch, 1u64, 0u64, 0u64, 512u64);
+                    let w: WalkResult = walk(bytes, scratch, 1u64, 0u64, 0u64);
                     match w.status != EXPORT_OK {
                         true -> ExportValidateResult { status: w.status, terminal_count: 0u64 },
                         false -> {
@@ -751,27 +753,18 @@ public machine validate_export_trie_structure(
         scratch: @mutable ExportValidateScratch,
         sp: u64,
         ext_count: u64,
-        terminals: u64,
-        fuel: u64
+        terminals: u64
     ) -> WalkResult
         requires bytes.length <= 512u64 && sp <= 128u64 && ext_count <= 128u64
         ensures result.extent_count <= 128u64
         reaches none
-        terminates by fuel
+        terminates by 128u64 - ext_count
     {
-        transition fuel > 0u64 && sp > 0u64 {
-            false ->
-                match sp == 0u64 {
-                    true -> WalkResult {
-                            status: EXPORT_OK,
-                            extent_count: ext_count,
-                            terminals: terminals
-                        },
-                    false -> WalkResult {
-                            status: EXPORT_ERR_CAPACITY,
-                            extent_count: ext_count,
-                            terminals: terminals
-                        }
+        transition sp > 0u64 {
+            false -> WalkResult {
+                    status: EXPORT_OK,
+                    extent_count: ext_count,
+                    terminals: terminals
                 },
             true -> {
                 let top: u64 = sp - 1u64;
@@ -873,7 +866,7 @@ public machine validate_export_trie_structure(
                                                                                     true -> terminals + 1u64,
                                                                                     false -> terminals
                                                                                 };
-                                                                                walk(bytes, scratch, er.next_sp, ext_count + 1u64, next_terms, fuel - 1u64)
+                                                                                walk(bytes, scratch, er.next_sp, ext_count + 1u64, next_terms)
                                                                             }
                                                                         }
                                                                 }

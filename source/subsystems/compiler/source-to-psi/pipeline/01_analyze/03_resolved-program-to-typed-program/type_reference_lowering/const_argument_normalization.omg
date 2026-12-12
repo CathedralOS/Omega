@@ -274,3 +274,54 @@ public machine dedup_deferred_holders(
         was_already_sorted: already_sorted
     }
 }
+
+public const APP_SOURCE_GENERIC_TYPE: u8 = 0u8;
+public const APP_SOURCE_CONFORMANCE: u8 = 1u8;
+public const APP_SOURCE_MACHINE_EDGE: u8 = 2u8;
+public const APP_SOURCE_TRAIT_PARENT: u8 = 3u8;
+public const APP_SOURCE_TRAIT_REFINES: u8 = 4u8;
+public const APP_SOURCE_SELECTED_DOMAIN_DIRECT: u8 = 5u8;
+public const APP_SOURCE_SERVICE_REACH: u8 = 6u8;
+public const APP_SOURCE_CONSTRAINED_DOMAIN: u8 = 7u8;
+public const APP_SOURCE_CONFORMANCE_BOUND: u8 = 8u8;
+
+public const ARG_STORAGE_BORROW_HANDLE_SPAN: u8 = 0u8;
+public const ARG_STORAGE_OWNED_VEC: u8 = 1u8;
+
+// Mirrors `ApplicationArguments` in `const_arguments.rs`: span-backed sites
+// borrow their existing `HandleSpan<TypeReferenceHandle>` without copying into
+// a heap `Vec`.
+public machine classify_application_arg_storage(
+    source_kind: u8
+) -> u8 {
+    match source_kind <= APP_SOURCE_SELECTED_DOMAIN_DIRECT {
+        true -> ARG_STORAGE_BORROW_HANDLE_SPAN,
+        false -> ARG_STORAGE_OWNED_VEC
+    }
+}
+
+machine any_const_or_value_param_step(
+    param_is_const_or_value: @[bool],
+    idx: u64
+) -> bool
+    requires idx <= param_is_const_or_value.length
+    terminates by param_is_const_or_value.length - idx
+{
+    match idx >= param_is_const_or_value.length {
+        true -> false,
+        false ->
+            match param_is_const_or_value[idx] {
+                true -> true,
+                false -> any_const_or_value_param_step(param_is_const_or_value, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors hoisting the `Const | Value` parameter check once before the
+// per-argument normalization loop in `replacements_in_cohort`.
+public machine should_enter_const_arg_normalization_loop(
+    param_is_const_or_value: @[bool],
+    arg_count: u64
+) -> bool {
+    arg_count > 0u64 && any_const_or_value_param_step(param_is_const_or_value, 0u64)
+}

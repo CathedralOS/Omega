@@ -12,13 +12,35 @@ fn operand(offset: usize, kind: Kind, target: Target) -> ImportOperand {
     }
 }
 
-fn words(words: &[u32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(words.len() * 4);
-    for &word in words {
-        out.extend_from_slice(&word.to_le_bytes());
+const fn words_bytes<const W: usize, const B: usize>(words: [u32; W]) -> [u8; B] {
+    assert!(W * 4 == B);
+    let mut out = [0u8; B];
+    let mut index = 0;
+    while index < W {
+        let bytes = words[index].to_le_bytes();
+        let base = index * 4;
+        out[base] = bytes[0];
+        out[base + 1] = bytes[1];
+        out[base + 2] = bytes[2];
+        out[base + 3] = bytes[3];
+        index += 1;
     }
     out
 }
+
+const AARCH64_INDIRECT_BYTES: [u8; 12] = words_bytes([0x9000_0010, 0xf940_0210, 0xd61f_0200]);
+const AARCH64_ELF_ENTRY_BYTES: [u8; 16] =
+    words_bytes([0x9000_0010, 0xf940_0211, 0x9100_0210, 0xd61f_0220]);
+const AARCH64_ELF_RESOLVER_BYTES: [u8; 32] = words_bytes([
+    0xa9bf_7bf0,
+    0x9000_0010,
+    0xf940_0211,
+    0x9100_0210,
+    0xd61f_0220,
+    0xd503_201f,
+    0xd503_201f,
+    0xd503_201f,
+]);
 
 pub fn encode_import_program<Origin>(plan: PhysicalImportProgram<Origin>) -> EncodedImportProgram {
     let target = plan.target();
@@ -34,7 +56,7 @@ pub fn encode_import_program<Origin>(plan: PhysicalImportProgram<Origin>) -> Enc
         ImportRecipe::Aarch64Indirect => (
             EncodedImportBody {
                 resources: plan.entry_resources().clone(),
-                bytes: words(&[0x9000_0010, 0xf940_0210, 0xd61f_0200]),
+                bytes: AARCH64_INDIRECT_BYTES.to_vec(),
                 operands: vec![
                     operand(0, Kind::Aarch64Page21, Target::BindingSlot),
                     operand(
@@ -73,7 +95,7 @@ pub fn encode_import_program<Origin>(plan: PhysicalImportProgram<Origin>) -> Enc
         ImportRecipe::Aarch64Elf => (
             EncodedImportBody {
                 resources: plan.entry_resources().clone(),
-                bytes: words(&[0x9000_0010, 0xf940_0211, 0x9100_0210, 0xd61f_0220]),
+                bytes: AARCH64_ELF_ENTRY_BYTES.to_vec(),
                 operands: vec![
                     operand(0, Kind::Aarch64Page21, Target::BindingSlot),
                     operand(
@@ -93,16 +115,7 @@ pub fn encode_import_program<Origin>(plan: PhysicalImportProgram<Origin>) -> Enc
                     .resolver_resources()
                     .cloned()
                     .expect("ELF physical resolver"),
-                bytes: words(&[
-                    0xa9bf_7bf0,
-                    0x9000_0010,
-                    0xf940_0211,
-                    0x9100_0210,
-                    0xd61f_0220,
-                    0xd503_201f,
-                    0xd503_201f,
-                    0xd503_201f,
-                ]),
+                bytes: AARCH64_ELF_RESOLVER_BYTES.to_vec(),
                 operands: vec![
                     operand(4, Kind::Aarch64Page21, Target::LoaderResolver),
                     operand(
@@ -120,16 +133,24 @@ pub fn encode_import_program<Origin>(plan: PhysicalImportProgram<Origin>) -> Enc
         ),
         ImportRecipe::Empty => return EncodedImportProgram::empty(target),
     };
+    let raw_imports = plan.into_imports();
+    let count = raw_imports.len();
+    let mut body = Some(body);
+    let mut imports = Vec::with_capacity(count);
+    for (index, identity) in raw_imports.into_iter().enumerate() {
+        let entry_body = if index + 1 == count {
+            body.take().expect("template body moved once")
+        } else {
+            body.as_ref().expect("template body present").clone()
+        };
+        imports.push(EncodedImport {
+            identity,
+            body: entry_body,
+        });
+    }
     EncodedImportProgram {
         target,
         resolver,
-        imports: plan
-            .into_imports()
-            .into_iter()
-            .map(|identity| EncodedImport {
-                identity,
-                body: body.clone(),
-            })
-            .collect(),
+        imports,
     }
 }

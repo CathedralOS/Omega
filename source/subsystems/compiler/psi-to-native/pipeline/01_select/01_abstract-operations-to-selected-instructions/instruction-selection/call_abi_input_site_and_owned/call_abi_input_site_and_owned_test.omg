@@ -1,4 +1,5 @@
 use call_abi_input_site_and_owned.omg as ci;
+use call_abi.omg as cabi;
 
 public trait CallAbiInputSiteAndOwnedTests {
     machine run()
@@ -165,4 +166,66 @@ public machine test_owned_argument_header_and_sources()
     assert_true(|ci|::validate_owned_block_parameter_source(true, 2u64, 2u64, 0u64, 40u64, 40u64, |ci|::ACCESS_OWNED, 8u64, 8u64, true, true, true));
     assert_true(!|ci|::validate_owned_block_parameter_source(true, 0u64, 0u64, 0u64, 40u64, 40u64, |ci|::ACCESS_OWNED, 8u64, 8u64, true, false, true));
     assert_true(!|ci|::validate_owned_block_parameter_source(true, 2u64, 2u64, 0u64, 40u64, 40u64, |ci|::ACCESS_OWNED, 8u64, 8u64, false, true, true));
+}
+
+public machine test_call_abi_ordering_banks_and_transfers()
+    satisfies CallAbiInputSiteAndOwnedTests::run
+    crashes? Trap
+{
+    // Scalar stack slot validation.
+    let s_ok: |cabi|::ScalarStackSlotResult = |cabi|::scalar_stack_placement(1u64, true, 0u64, 16u64, 4u64, 4u64, |cabi|::CLASS_FLOAT, 4u64, 4u64);
+    let s_bad_float1: |cabi|::ScalarStackSlotResult = |cabi|::scalar_stack_placement(1u64, true, 0u64, 16u64, 1u64, 1u64, |cabi|::CLASS_FLOAT, 1u64, 1u64);
+    let s_int1: |cabi|::ScalarStackSlotResult = |cabi|::scalar_stack_placement(1u64, true, 0u64, 16u64, 1u64, 1u64, |cabi|::CLASS_INTEGER, 1u64, 1u64);
+    assert_true(s_ok.matched && s_ok.stack_byte_offset == 16u64 && s_ok.byte_size == 4u64);
+    assert_true(!s_bad_float1.matched && s_int1.matched);
+
+    // Argument ordering: non-FP/Vec first (indices 1, 3), then Float/Vector128 (indices 0, 2);
+    // stack-only arg 4 omitted and marked ARG_OPERAND_ABSENT.
+    let args: [|cabi|::CallArgumentAbiDesc; 5] = [
+        |cabi|::CallArgumentAbiDesc {
+            value_class: |cabi|::CLASS_FLOAT,
+            register_location_count: 1u64
+        },
+        |cabi|::CallArgumentAbiDesc {
+            value_class: |cabi|::CLASS_INTEGER,
+            register_location_count: 2u64
+        },
+        |cabi|::CallArgumentAbiDesc {
+            value_class: |cabi|::CLASS_VECTOR128,
+            register_location_count: 1u64
+        },
+        |cabi|::CallArgumentAbiDesc {
+            value_class: |cabi|::CLASS_BORROWED_REF,
+            register_location_count: 1u64
+        },
+        |cabi|::CallArgumentAbiDesc {
+            value_class: |cabi|::CLASS_INTEGER,
+            register_location_count: 0u64
+        }
+    ];
+    assert_true(|cabi|::register_argument_count(@args[..]) == 5u64);
+    assert_true(|cabi|::call_uses_vector128_arg_bank(@args[..]));
+    assert_true(|cabi|::argument_uses_vector128_bank(|cabi|::CLASS_FLOAT, true));
+    assert_true(!|cabi|::argument_uses_vector128_bank(|cabi|::CLASS_FLOAT, false));
+    assert_true(|cabi|::result_uses_vector128_bank(|cabi|::CLASS_VECTOR128));
+
+    mutable order: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable starts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let ordered_count: u64 = |cabi|::plan_register_argument_order_and_starts(@args[..], @mutable order[..], @mutable starts[..], 5u64);
+    assert_true(ordered_count == 4u64);
+    assert_true(order[0u64] == 1u64 && order[1u64] == 3u64 && order[2u64] == 0u64 && order[3u64] == 2u64);
+    // Operand starts: arg 1 -> 0 (2 regs), arg 3 -> 2 (1 reg), arg 0 -> 3 (1 reg), arg 2 -> 4 (1 reg), arg 4 -> ABSENT.
+    assert_true(starts[1u64] == 0u64 && starts[3u64] == 2u64 && starts[0u64] == 3u64 && starts[2u64] == 4u64);
+    assert_true(starts[4u64] == |cabi|::ARG_OPERAND_ABSENT);
+
+    // Key family selection & carrier/float/load classifications.
+    assert_true(|cabi|::select_invocation_key_family(true, true, false) == |cabi|::KEY_FAMILY_AGGREGATE);
+    assert_true(|cabi|::select_invocation_key_family(true, true, true) == |cabi|::KEY_FAMILY_UNIT);
+    assert_true(|cabi|::select_invocation_key_family(false, true, false) == |cabi|::KEY_FAMILY_SCALAR);
+    assert_true(|cabi|::integer_carrier_normalization(true, false, false, 1u64) == |cabi|::NORM_ZEXT_U8);
+    assert_true(|cabi|::integer_carrier_normalization(false, true, true, 16u64) == |cabi|::NORM_SEXT_I16);
+    assert_true(|cabi|::integer_carrier_normalization(false, true, false, 24u64) == |cabi|::NORM_EXTEND_INTEGER_WORD);
+    assert_true(|cabi|::classify_float_transfer(false, true, true, true) == |cabi|::FLOAT_TRANSFER_F64);
+    assert_true(|cabi|::classify_load_transfer(4u64) == |cabi|::LOAD_32);
+    assert_true(|cabi|::classify_load_transfer(3u64) == |cabi|::LOAD_NONE);
 }

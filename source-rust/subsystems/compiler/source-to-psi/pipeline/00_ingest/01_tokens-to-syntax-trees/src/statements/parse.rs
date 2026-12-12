@@ -92,13 +92,13 @@ fn parse_statement_handle<'tokens, 'source>(
             let source_span = input.first_source_span().unwrap_or_default();
             let input = input.take_contextual("crash")?;
             let (cause, input) = input.take_identifier()?;
-            let cause = match cause.as_str(syntax_trees) {
+            let cause_name = cause.as_str(syntax_trees);
+            let cause = match cause_name {
                 "Trap" => syntax_trees::item::CrashCause::Trap,
                 "Abort" => syntax_trees::item::CrashCause::Abort,
                 _ => {
                     return Err(input.error_here(format!(
-                        "unknown crash cause `{}`; expected `Trap` or `Abort`",
-                        cause.as_str(syntax_trees)
+                        "unknown crash cause `{cause_name}`; expected `Trap` or `Abort`",
                     )));
                 }
             };
@@ -204,29 +204,10 @@ fn parse_statement_handle<'tokens, 'source>(
                 input,
             );
         }
-        Some(PunctuationKind::RightBrace) => {
-            let target = syntax_trees
-                .statements
-                .insert_transition_target(TransitionTargetNode::Value(expression));
-            let source_span = syntax_trees.expressions.source_span(expression);
-            return Ok((
-                syntax_trees
-                    .statements
-                    .insert(StatementNode::Transition(TableTransition {
-                        patterns: HandleSpan::empty(),
-                        target,
-                        continuation: TransitionTargetHandle::invalid(),
-                        guard: TransitionGuardNode::Always,
-                        proof_selectors: HandleSpan::empty(),
-                        exit: TransitionExit::Ordinary,
-                        subject_count: 0,
-                        ends_dispatch: true,
-                        source_span,
-                    })),
-                input,
-            ));
-        }
-        _ if starts_machine_declaration(input) => {
+        punctuation
+            if punctuation == Some(PunctuationKind::RightBrace)
+                || starts_machine_declaration(input) =>
+        {
             let target = syntax_trees
                 .statements
                 .insert_transition_target(TransitionTargetNode::Value(expression));

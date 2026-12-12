@@ -73,10 +73,42 @@ public machine derive_block_order(
         requires count <= MAX_ORDER_BLOCKS && count <=
         blocks.length
     {
-        copy_sort(blocks, positions, 0u64, count);
-        match count <= 1u64 {
+        match count == 0u64 {
             true -> true,
-            _ -> check_unique(positions, 1u64, count)
+            _ -> {
+                let first_id: u64 = blocks[0u64].block_id;
+                positions[0u64] = |jt|::BlockIndexEntry { block_id: first_id, index: 0u64 };
+                copy_strictly_increasing(blocks, positions, 1u64, count, first_id)
+            }
+        }
+    }
+
+    machine copy_strictly_increasing(
+        blocks: @[OrderBlock],
+        positions: @mutable [|jt|::BlockIndexEntry; 32],
+        i: u64,
+        n: u64,
+        prev_id: u64
+    ) -> bool
+        requires n <= MAX_ORDER_BLOCKS && n <=
+        blocks.length && i >= 1u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let cur_id: u64 = blocks[i].block_id;
+                match cur_id > prev_id {
+                    true -> {
+                        positions[i] = |jt|::BlockIndexEntry { block_id: cur_id, index: i };
+                        copy_strictly_increasing(blocks, positions, i + 1u64, n, cur_id)
+                    },
+                    _ -> {
+                        copy_sort(blocks, positions, i, n);
+                        check_unique(positions, 1u64, n)
+                    }
+                }
+            },
+            _ -> true
         }
     }
 

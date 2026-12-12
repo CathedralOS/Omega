@@ -298,3 +298,167 @@ public machine authored_ceiling_owner(
     };
     walk_ceiling_owner(nodes, @mutable seen[..], 0u64, start, limit)
 }
+
+public const ROSTER_OK: u8 = 0u8;
+public const ROSTER_ERR_LEN_MISMATCH: u8 = 1u8;
+public const ROSTER_ERR_DUPLICATE_OR_MISMATCH: u8 = 2u8;
+
+// Mirrors Rust `publication/calling.rs::validate_and_index_storage_signatures`:
+// verifies two sorted signature rosters have equal length, strictly ascending
+// unique IDs, and exact element-for-element equality in O(S).
+public machine validate_sorted_signature_rosters(
+    sorted_source: @[u64],
+    sorted_storage: @[u64]
+) -> u8 {
+    match sorted_source.length != sorted_storage.length {
+        true -> ROSTER_ERR_LEN_MISMATCH,
+        false -> check_step(sorted_source, sorted_storage, 0u64)
+    }
+
+    machine check_step(
+        sorted_source: @[u64],
+        sorted_storage: @[u64],
+        idx: u64
+    ) -> u8
+        requires sorted_source.length == sorted_storage.length
+        requires idx <= sorted_source.length
+        terminates by sorted_source.length - idx
+    {
+        match idx >= sorted_source.length {
+            true -> ROSTER_OK,
+            false -> {
+                let s: u64 = sorted_source[idx];
+                let t: u64 = sorted_storage[idx];
+                match s != t {
+                    true -> ROSTER_ERR_DUPLICATE_OR_MISMATCH,
+                    false ->
+                        match (idx > 0u64) && (sorted_source[idx - 1u64] >= s) {
+                            true -> ROSTER_ERR_DUPLICATE_OR_MISMATCH,
+                            false -> check_step(sorted_source, sorted_storage, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public const VISITED_NEW_TAIL: u8 = 0u8;
+public const VISITED_NEW_BINARY: u8 = 1u8;
+public const VISITED_ALREADY_SEEN: u8 = 2u8;
+public const VISITED_FULL: u8 = 3u8;
+
+public data VisitedInsertResult [copy] {
+    status: u8;
+    new_count: u64;
+}
+
+// Mirrors Rust `SelectionReferences::type_reference`: O(1) empty and
+// monotonic-tail check before binary search + shift into `visited`.
+public machine insert_visited_type_ref(
+    visited: @mutable [u64],
+    count: u64,
+    key: u64
+) -> VisitedInsertResult
+    requires count <= visited.length
+    ensures result.new_count <= visited.length
+{
+    match count == 0u64 {
+        true ->
+            match visited.length == 0u64 {
+                true -> VisitedInsertResult { status: VISITED_FULL, new_count: 0u64 },
+                false -> {
+                    visited[0u64] = key;
+                    VisitedInsertResult { status: VISITED_NEW_TAIL, new_count: 1u64 }
+                }
+            },
+        false -> {
+            let last: u64 = visited[count - 1u64];
+            match key > last {
+                true ->
+                    match count >= visited.length {
+                        true -> VisitedInsertResult { status: VISITED_FULL, new_count: count },
+                        false -> {
+                            visited[count] = key;
+                            VisitedInsertResult { status: VISITED_NEW_TAIL, new_count: count + 1u64 }
+                        }
+                    },
+                false ->
+                    match key == last {
+                        true -> VisitedInsertResult { status: VISITED_ALREADY_SEEN, new_count: count },
+                        false -> {
+                            let pos: u64 = lower_bound(@visited[..], 0u64, count, key);
+                            match pos < count {
+                                true ->
+                                    match visited[pos] == key {
+                                        true -> VisitedInsertResult { status: VISITED_ALREADY_SEEN, new_count: count },
+                                        false ->
+                                            match count >= visited.length {
+                                                true -> VisitedInsertResult { status: VISITED_FULL, new_count: count },
+                                                false -> {
+                                                    shift_right(visited, count, pos);
+                                                    visited[pos] = key;
+                                                    VisitedInsertResult { status: VISITED_NEW_BINARY, new_count: count + 1u64 }
+                                                }
+                                            }
+                                    },
+                                false -> VisitedInsertResult { status: VISITED_FULL, new_count: count }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine lower_bound(
+        visited: @[u64],
+        low: u64,
+        high: u64,
+        key: u64
+    ) -> u64
+        requires low <= high
+        requires high <= visited.length
+        terminates by high - low
+        ensures result <= high
+    {
+        match low >= high {
+            true -> low,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                match visited[mid] < key {
+                    true -> {
+                        let next_low: u64 = mid + 1u64;
+                        match high - next_low < high - low {
+                            true -> lower_bound(visited, next_low, high, key),
+                            false -> low
+                        }
+                    },
+                    false ->
+                        match mid - low < high - low {
+                            true -> lower_bound(visited, low, mid, key),
+                            false -> low
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        visited: @mutable [u64],
+        write_idx: u64,
+        stop_idx: u64
+    )
+        requires stop_idx <= write_idx
+        requires write_idx < visited.length
+        terminates by write_idx - stop_idx
+    {
+        match write_idx <= stop_idx {
+            true -> {
+            },
+            false -> {
+                let prev: u64 = write_idx - 1u64;
+                visited[write_idx] = visited[prev];
+                shift_right(visited, prev, stop_idx)
+            }
+        }
+    }
+}

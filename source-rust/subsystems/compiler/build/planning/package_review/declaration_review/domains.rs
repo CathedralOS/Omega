@@ -105,8 +105,7 @@ impl PolicySource<'_> {
 
         let field_identity =
             |handle: SchemaNodeHandle| -> Result<(Option<String>, String), Vec<Diagnostic>> {
-                let index = fields
-                    .binary_search_by_key(&handle, |(candidate, _)| *candidate)
+                let index = lookup_sorted_by_key(&fields, &handle, |(candidate, _)| *candidate)
                     .map_err(|_| unavailable("an access rule's governed field"))?;
                 let field = fields[index].1;
                 let case_name = if field.owner_case.is_valid() {
@@ -189,9 +188,9 @@ impl PolicySource<'_> {
             for (region, callers) in rows {
                 let mut reviewed_callers = Vec::with_capacity(callers.len());
                 for caller in callers {
-                    let index = resolved_callers
-                        .binary_search_by(|(candidate, _)| candidate.cmp(caller))
-                        .map_err(|_| unavailable("an access caller rule's resolved target"))?;
+                    let index =
+                        lookup_sorted_by(&resolved_callers, |(candidate, _)| candidate.cmp(caller))
+                            .map_err(|_| unavailable("an access caller rule's resolved target"))?;
                     reviewed_callers.push(resolved_callers[index].1.clone());
                 }
                 reviewed_callers.sort();
@@ -382,7 +381,7 @@ impl PolicySource<'_> {
                 continue;
             }
             let identity = self.nominal(definition.symbol)?;
-            if let Ok(index) = domains.binary_search_by(|row| row.identity.cmp(&identity)) {
+            if let Ok(index) = lookup_sorted_by(domains, |row| row.identity.cmp(&identity)) {
                 domain_index.push((definition.symbol, index));
             }
         }
@@ -399,16 +398,18 @@ impl PolicySource<'_> {
         alias_expansions.sort_unstable_by_key(|&(symbol, _)| symbol_key(symbol));
 
         let lookup_domain = |symbol: SymbolHandle| -> Option<usize> {
-            domain_index
-                .binary_search_by_key(&symbol_key(symbol), |&(entry, _)| symbol_key(entry))
-                .ok()
-                .map(|position| domain_index[position].1)
+            lookup_sorted_by_key(&domain_index, &symbol_key(symbol), |&(entry, _)| {
+                symbol_key(entry)
+            })
+            .ok()
+            .map(|position| domain_index[position].1)
         };
         let lookup_alias = |symbol: SymbolHandle| -> Option<TypeReferenceHandle> {
-            alias_expansions
-                .binary_search_by_key(&symbol_key(symbol), |&(entry, _)| symbol_key(entry))
-                .ok()
-                .map(|position| alias_expansions[position].1)
+            lookup_sorted_by_key(&alias_expansions, &symbol_key(symbol), |&(entry, _)| {
+                symbol_key(entry)
+            })
+            .ok()
+            .map(|position| alias_expansions[position].1)
         };
 
         let mut boundary_or_service_callables: Vec<&PackageReviewNominalIdentity> = callables
@@ -507,7 +508,7 @@ impl PolicySource<'_> {
             let at_boundary_or_service = machine.supply_mode
                 == source_declarations::MachineSupplyMode::TopLevelRequirement
                 || has_service_reach(machine.service_reach_row)
-                || boundary_or_service_callables.binary_search(&&owner).is_ok()
+                || contains_sorted(&boundary_or_service_callables, &&owner)
                 || typed
                     .trait_machine_signature(machine.symbol)
                     .is_some_and(|(trait_def, _)| trait_def.is_boundary);
@@ -561,7 +562,7 @@ impl PolicySource<'_> {
                 let at_boundary_or_service = trait_def.is_boundary
                     || signature.service_reach_is_installation_bound
                     || has_service_reach(signature.service_reach_row)
-                    || boundary_or_service_callables.binary_search(&&owner).is_ok();
+                    || contains_sorted(&boundary_or_service_callables, &&owner);
                 for parameter in typed.state_signature_parameters(signature) {
                     found.clear();
                     collect_type_domains(parameter.type_reference, &mut found);
@@ -679,13 +680,10 @@ impl PolicySource<'_> {
         let mut included: Vec<(u32, u32, semantic_vocabulary::SemanticDomainId)> = Vec::new();
         while let Some((symbol, identity)) = pending.pop() {
             let key = (symbol.arena_index(), symbol.generation(), identity);
-            if included.last().is_some_and(|last| *last < key) {
-                included.push(key);
-            } else {
-                match included.binary_search(&key) {
-                    Ok(_) => continue,
-                    Err(slot) => included.insert(slot, key),
-                }
+            match lookup_sorted_tail_first(&included, &key) {
+                Ok(_) => continue,
+                Err(slot) if slot == included.len() => included.push(key),
+                Err(slot) => included.insert(slot, key),
             }
             let declaration = typed
                 .domain_definition(symbol)
@@ -752,4 +750,77 @@ fn reviewed_byte_predicate(predicate: ByteSequencePredicate) -> PackageReviewCon
         evidence_arguments: Vec::new(),
         arguments: vec![PackageReviewContractExpression::DomainSubject],
     })
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by(compare) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    lookup_sorted_by(slice, |entry| key(entry).cmp(target))
+}
+
+fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
+    lookup_sorted_by(slice, |entry| entry.cmp(target)).is_ok()
+}
+
+fn lookup_sorted_tail_first<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
+    let Some(last) = slice.last() else {
+        return Err(0);
+    };
+    let last_index = slice.len() - 1;
+    match last.cmp(target) {
+        std::cmp::Ordering::Less => return Err(slice.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match slice[0].cmp(target) {
+        std::cmp::Ordering::Greater => Err(0),
+        std::cmp::Ordering::Equal => Ok(0),
+        std::cmp::Ordering::Less => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search(target) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
 }

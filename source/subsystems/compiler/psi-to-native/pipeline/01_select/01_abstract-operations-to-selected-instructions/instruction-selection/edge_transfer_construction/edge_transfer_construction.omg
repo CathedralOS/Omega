@@ -284,22 +284,28 @@ public machine compute_block_heat(
             reverse_rpo(rpo_order, 0u64, rpo_len);
             assign_rpo_nums(@rpo_order[..], rpo_num, 0u64, rpo_len);
 
-            compute_idom_fixpoint(blocks, pred_pool, entry_block_index, entry_pos, @rpo_order[..], @rpo_num[..], rpo_len, idom_out);
+            match cfg_has_retreating_edge(blocks, succ_pool, @rpo_order[..], @rpo_num[..], 0u64, rpo_len) {
+                true -> {
+                    compute_idom_fixpoint(blocks, pred_pool, entry_block_index, entry_pos, @rpo_order[..], @rpo_num[..], rpo_len, idom_out);
 
-            accumulate_natural_loops(
-                blocks,
-                succ_pool,
-                pred_pool,
-                @rpo_order[..],
-                @rpo_num[..],
-                @idom_out[..],
-                rpo_len,
-                loop_depth,
-                seen_stamp,
-                loop_worklist,
-                0u64,
-                0u32
-            );
+                    accumulate_natural_loops(
+                        blocks,
+                        succ_pool,
+                        pred_pool,
+                        @rpo_order[..],
+                        @rpo_num[..],
+                        @idom_out[..],
+                        rpo_len,
+                        loop_depth,
+                        seen_stamp,
+                        loop_worklist,
+                        0u64,
+                        0u32
+                    );
+                },
+                false -> {
+                }
+            };
 
             finalize_heat(@exits[..], @loop_depth[..], heat_out, 0u64);
             rpo_len
@@ -1444,6 +1450,77 @@ public machine compute_block_heat(
                                     header_index + 1u64,
                                     next_stamp
                                 )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine block_has_retreating_edge(
+        succ_pool: @[u32],
+        rpo_num: @[u32],
+        pool_index: u64,
+        pool_end: u64,
+        source_rpo: u32
+    ) -> bool
+        requires pool_index <= pool_end && pool_end <= succ_pool.length
+        terminates by pool_end - pool_index
+    {
+        transition pool_index < pool_end {
+            false -> false,
+            true -> {
+                let target_pos: u64 = succ_pool[pool_index] as u64;
+                transition target_pos < rpo_num.length {
+                    false -> block_has_retreating_edge(succ_pool, rpo_num, pool_index + 1u64, pool_end, source_rpo),
+                    true -> {
+                        let target_rpo: u32 = rpo_num[target_pos];
+                        match target_rpo != NONE_BLOCK && target_rpo <= source_rpo {
+                            true -> true,
+                            false -> block_has_retreating_edge(succ_pool, rpo_num, pool_index + 1u64, pool_end, source_rpo)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine cfg_has_retreating_edge(
+        blocks: @[CfgBlockInfo],
+        succ_pool: @[u32],
+        rpo_order: @[u32],
+        rpo_num: @[u32],
+        rpo_index: u64,
+        rpo_len: u64
+    ) -> bool
+        requires rpo_num.length ==
+        blocks.length
+        requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
+        terminates by rpo_len - rpo_index
+    {
+        transition rpo_index < rpo_len {
+            false -> false,
+            true -> {
+                let source_pos: u64 = rpo_order[rpo_index] as u64;
+                transition source_pos < blocks.length {
+                    false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
+                    true -> {
+                        let info: CfgBlockInfo = blocks[source_pos];
+                        let start_pos: u64 = info.successor_start as u64;
+                        let count_len: u64 = info.successor_count as u64;
+                        let source_rpo: u32 = rpo_num[source_pos];
+                        transition start_pos <= succ_pool.length {
+                            false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
+                            true -> {
+                                transition count_len <= succ_pool.length - start_pos {
+                                    false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
+                                    true ->
+                                        match block_has_retreating_edge(succ_pool, rpo_num, start_pos, start_pos + count_len, source_rpo) {
+                                            true -> true,
+                                            false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len)
+                                        }
+                                }
+                            }
                         }
                     }
                 }

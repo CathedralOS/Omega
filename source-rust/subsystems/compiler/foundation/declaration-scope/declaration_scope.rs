@@ -33,21 +33,25 @@ impl PackageDeclarationScope {
         edges: impl IntoIterator<Item = (PackageKeyIdentity, PackageKeyIdentity)>,
     ) -> Self {
         let mut requesters = packages.into_iter().copied().collect::<Vec<_>>();
-        requesters.sort_unstable();
-        requesters.dedup();
+        if !requesters.windows(2).all(|pair| pair[0] < pair[1]) {
+            requesters.sort_unstable();
+            requesters.dedup();
+        }
         let mut pairs = Vec::with_capacity(requesters.len());
         for (index, &package) in requesters.iter().enumerate() {
             pairs.push((index as u32, package));
         }
         for (requester, owner) in edges {
-            if requesters.binary_search(&owner).is_ok()
-                && let Ok(requester_index) = requesters.binary_search(&requester)
+            if find_sorted_package(&requesters, owner).is_some()
+                && let Some(requester_index) = find_sorted_package(&requesters, requester)
             {
                 pairs.push((requester_index as u32, owner));
             }
         }
-        pairs.sort_unstable();
-        pairs.dedup();
+        if !pairs.windows(2).all(|pair| pair[0] < pair[1]) {
+            pairs.sort_unstable();
+            pairs.dedup();
+        }
         let mut owner_offsets = Vec::with_capacity(requesters.len() + 1);
         let mut owner_pool = Vec::with_capacity(pairs.len());
         let mut cursor = 0usize;
@@ -92,7 +96,7 @@ impl PackageDeclarationScope {
     }
 
     fn owners_of(&self, requester: PackageKeyIdentity) -> Option<&[PackageKeyIdentity]> {
-        let index = self.requesters.binary_search(&requester).ok()?;
+        let index = find_sorted_package(&self.requesters, requester)?;
         let start = self.owner_offsets[index] as usize;
         let end = self.owner_offsets[index + 1] as usize;
         Some(&self.owner_pool[start..end])
@@ -124,7 +128,7 @@ impl PackageDeclarationScope {
                 .owners_of(requester)
                 .ok_or("current declaration scope does not cover a requesting package")?;
             let grants_preserved = match previous {
-                None => current_owners.binary_search(&requester).is_ok(),
+                None => find_sorted_package(current_owners, requester).is_some(),
                 Some(previous) => {
                     let previous_owners = previous
                         .owners_of(requester)
@@ -145,7 +149,7 @@ impl PackageDeclarationScope {
         owner: PackageKeyIdentity,
     ) -> bool {
         self.owners_of(requester)
-            .is_some_and(|owners| owners.binary_search(&owner).is_ok())
+            .is_some_and(|owners| find_sorted_package(owners, owner).is_some())
     }
 }
 
@@ -167,8 +171,8 @@ impl DeclarationSelectionAuthority for PackageDeclarationScope {
         let digest =
             std::str::from_utf8(&hex_bytes).expect("hex nibbles are always valid ASCII UTF-8");
         match &self.names {
-            Some(names) => match names.binary_search_by_key(&identity, |(id, _)| *id) {
-                Ok(index) => {
+            Some(names) => match find_sorted_name(names, identity) {
+                Some(index) => {
                     let name = &names[index].1;
                     let mut out = String::with_capacity(name.len() + 64 + 5);
                     out.push('`');
@@ -178,7 +182,7 @@ impl DeclarationSelectionAuthority for PackageDeclarationScope {
                     out.push(')');
                     out
                 }
-                Err(_) => digest.to_owned(),
+                None => digest.to_owned(),
             },
             None => {
                 let mut out = String::with_capacity(8 + 64);
@@ -188,6 +192,68 @@ impl DeclarationSelectionAuthority for PackageDeclarationScope {
             }
         }
     }
+}
+
+fn find_sorted_package(
+    entries: &[PackageKeyIdentity],
+    target: PackageKeyIdentity,
+) -> Option<usize> {
+    let first = *entries.first()?;
+    if target < first {
+        return None;
+    }
+    if target == first {
+        return Some(0);
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = entries[last_index];
+    if target > last {
+        return None;
+    }
+    if target == last {
+        return Some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    entries[1..last_index]
+        .binary_search(&target)
+        .ok()
+        .map(|offset| offset + 1)
+}
+
+fn find_sorted_name(
+    entries: &[(PackageKeyIdentity, String)],
+    target: PackageKeyIdentity,
+) -> Option<usize> {
+    let first = entries.first()?.0;
+    if target < first {
+        return None;
+    }
+    if target == first {
+        return Some(0);
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = entries[last_index].0;
+    if target > last {
+        return None;
+    }
+    if target == last {
+        return Some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    entries[1..last_index]
+        .binary_search_by_key(&target, |(id, _)| *id)
+        .ok()
+        .map(|offset| offset + 1)
 }
 
 fn is_sorted_subset(subset: &[PackageKeyIdentity], superset: &[PackageKeyIdentity]) -> bool {

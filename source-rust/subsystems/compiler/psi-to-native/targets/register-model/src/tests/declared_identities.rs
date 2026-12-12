@@ -402,6 +402,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         store64_pair: None,
         packed_load128_pair: None,
         packed_store128_pair: None,
+        multiply_i64_immediate: None,
         multiply_add_i64: None,
         vzeroupper: None,
         packed_load_512: None,

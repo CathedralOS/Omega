@@ -136,3 +136,117 @@ public machine accepts_proof_fact_logical_probe(
 ) -> bool {
     is_binary_and_or && span_start < span_end
 }
+
+// Single-dispatch primary head classification matching `expressions/parse.rs::primary`.
+public const PRIMARY_TOKEN_EOF: u32 = 0u32;
+public const PRIMARY_TOKEN_IDENTIFIER: u32 = 1u32;
+public const PRIMARY_TOKEN_INTEGER: u32 = 2u32;
+public const PRIMARY_TOKEN_FLOAT: u32 = 3u32;
+public const PRIMARY_TOKEN_STRING: u32 = 4u32;
+public const PRIMARY_TOKEN_KW_TRUE: u32 = 5u32;
+public const PRIMARY_TOKEN_KW_FALSE: u32 = 6u32;
+public const PRIMARY_TOKEN_KW_SELF: u32 = 7u32;
+public const PRIMARY_TOKEN_KW_MATCH: u32 = 8u32;
+public const PRIMARY_TOKEN_KW_OTHER: u32 = 9u32;
+public const PRIMARY_TOKEN_AT: u32 = 10u32;
+public const PRIMARY_TOKEN_LPAREN: u32 = 11u32;
+public const PRIMARY_TOKEN_LBRACKET: u32 = 12u32;
+public const PRIMARY_TOKEN_PIPE: u32 = 13u32;
+public const PRIMARY_TOKEN_OTHER_PUNCT: u32 = 14u32;
+
+public const PRIMARY_DISPATCH_ERR: u32 = 0u32;
+public const PRIMARY_DISPATCH_BARE_IDENT: u32 = 1u32;
+public const PRIMARY_DISPATCH_PATH_HEAD: u32 = 2u32;
+public const PRIMARY_DISPATCH_INTEGER: u32 = 3u32;
+public const PRIMARY_DISPATCH_FLOAT: u32 = 4u32;
+public const PRIMARY_DISPATCH_STRING: u32 = 5u32;
+public const PRIMARY_DISPATCH_BOOL: u32 = 6u32;
+public const PRIMARY_DISPATCH_SELF: u32 = 7u32;
+public const PRIMARY_DISPATCH_MATCH: u32 = 8u32;
+public const PRIMARY_DISPATCH_LIFETIME_REF_TYPE: u32 = 9u32;
+public const PRIMARY_DISPATCH_GROUP: u32 = 10u32;
+public const PRIMARY_DISPATCH_BRACKET: u32 = 11u32;
+
+// Single-dispatch postfix suffix classification matching `expressions/parse.rs::suffixes`.
+public const SUFFIX_TOKEN_COLON_COLON: u32 = 1u32;
+public const SUFFIX_TOKEN_LPAREN: u32 = 2u32;
+public const SUFFIX_TOKEN_LBRACKET: u32 = 3u32;
+public const SUFFIX_TOKEN_DOT: u32 = 4u32;
+public const SUFFIX_TOKEN_KW_AS: u32 = 5u32;
+public const SUFFIX_TOKEN_OTHER: u32 = 6u32;
+
+public const SUFFIX_ACTION_STOP: u32 = 0u32;
+public const SUFFIX_ACTION_GENERIC_CALL: u32 = 1u32;
+public const SUFFIX_ACTION_CALL: u32 = 2u32;
+public const SUFFIX_ACTION_INDEX: u32 = 3u32;
+public const SUFFIX_ACTION_MEMBER: u32 = 4u32;
+public const SUFFIX_ACTION_CAST: u32 = 5u32;
+
+// Mirrors `expressions/parse.rs::primary` single-token dispatch and bare-identifier fast path.
+public machine classify_primary_head(
+    token_kind: u32,
+    allows_type_expression: bool,
+    starts_lifetime_ref: bool,
+    keyword_is_name_like: bool,
+    ident_has_path_or_args: bool
+) -> u32 {
+    match token_kind {
+        1u32 ->
+            match ident_has_path_or_args {
+                true -> PRIMARY_DISPATCH_PATH_HEAD,
+                false -> PRIMARY_DISPATCH_BARE_IDENT
+            },
+        2u32 -> PRIMARY_DISPATCH_INTEGER,
+        3u32 -> PRIMARY_DISPATCH_FLOAT,
+        4u32 -> PRIMARY_DISPATCH_STRING,
+        5u32 -> PRIMARY_DISPATCH_BOOL,
+        6u32 -> PRIMARY_DISPATCH_BOOL,
+        7u32 -> PRIMARY_DISPATCH_SELF,
+        8u32 -> PRIMARY_DISPATCH_MATCH,
+        9u32 ->
+            match keyword_is_name_like {
+                true -> PRIMARY_DISPATCH_PATH_HEAD,
+                false -> PRIMARY_DISPATCH_ERR
+            },
+        10u32 ->
+            match allows_type_expression && starts_lifetime_ref {
+                true -> PRIMARY_DISPATCH_LIFETIME_REF_TYPE,
+                false -> PRIMARY_DISPATCH_ERR
+            },
+        11u32 -> PRIMARY_DISPATCH_GROUP,
+        12u32 -> PRIMARY_DISPATCH_BRACKET,
+        13u32 -> PRIMARY_DISPATCH_PATH_HEAD,
+        _ -> PRIMARY_DISPATCH_ERR
+    }
+}
+
+// Mirrors `expressions/parse.rs::suffixes` single-token postfix dispatch.
+public machine classify_postfix_suffix(
+    token_kind: u32,
+    at_expression_arguments: bool,
+    after_prefixes: bool
+) -> u32 {
+    match token_kind {
+        1u32 ->
+            match at_expression_arguments {
+                true -> SUFFIX_ACTION_GENERIC_CALL,
+                false -> SUFFIX_ACTION_STOP
+            },
+        2u32 -> SUFFIX_ACTION_CALL,
+        3u32 -> SUFFIX_ACTION_INDEX,
+        4u32 -> SUFFIX_ACTION_MEMBER,
+        5u32 ->
+            match after_prefixes {
+                true -> SUFFIX_ACTION_CAST,
+                false -> SUFFIX_ACTION_STOP
+            },
+        _ -> SUFFIX_ACTION_STOP
+    }
+}
+
+// Mirrors `expressions/parse.rs::descend` skipping `Frame::Membership` when membership is disabled.
+public machine needs_membership_frame(
+    allows_membership: bool
+) -> bool {
+    allows_membership
+}

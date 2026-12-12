@@ -117,9 +117,7 @@ fn derive_checked_call_span(
         .checked_add(byte_count)
         .ok_or("D29 checked call object end overflow")?;
     let target_function = object
-        .functions()
-        .iter()
-        .find(|candidate| candidate.machine == expected_callee)
+        .function_on_machine(expected_callee)
         .ok_or("D29 checked call names an absent object callee")?;
     let mut overlapping = object
         .relocations()

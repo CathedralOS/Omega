@@ -98,13 +98,14 @@ public machine compute_backward_cone(
     cone: @mutable [bool],
     stack: @mutable [u64]
 ) -> bool {
-    transition block_count == 0u64 || target >= block_count || block_count > cone.length || block_count > stack.length || pred_offsets.length <= block_count {
+    transition block_count == 0u64 || block_count > 1048576u64 || target >= block_count || block_count > cone.length || block_count > stack.length
+            || pred_offsets.length <= block_count {
         true -> false,
         _ -> {
             clear_cone(cone, block_count, 0u64);
             cone[target] = true;
             stack[0u64] = target;
-            dfs(block_count, pred_offsets, pred_sources, cone, stack, 1u64, block_count)
+            dfs(block_count, pred_offsets, pred_sources, cone, stack, 1u64, block_count - 1u64)
         }
     }
 
@@ -133,28 +134,29 @@ public machine compute_backward_cone(
         cone: @mutable [bool],
         stack: @mutable [u64],
         sp: u64,
-        fuel: u64
+        rem_unvisited: u64
     ) -> bool
-        requires n <= cone.length && n <= stack.length && pred_offsets.length > n && sp <= n
-        terminates by fuel
+        requires n <= 1048576u64 && n <= cone.length && n <= stack.length && pred_offsets.length > n && sp <= n && rem_unvisited <= n
+        terminates by 2u64 * rem_unvisited + sp
     {
         transition sp == 0u64 {
             true -> true,
             _ -> {
-                transition fuel == 0u64 {
-                    true -> false,
-                    _ -> {
-                        let next_sp: u64 = sp - 1u64;
-                        let cur: u64 = stack[next_sp];
-                        transition cur < n {
+                let next_sp: u64 = sp - 1u64;
+                let cur: u64 = stack[next_sp];
+                transition cur < n {
+                    true -> {
+                        let p_start: u64 = pred_offsets[cur];
+                        let p_end: u64 = pred_offsets[cur + 1u64];
+                        transition p_start <= p_end && p_end <= pred_sources.length {
                             true -> {
-                                let p_start: u64 = pred_offsets[cur];
-                                let p_end: u64 = pred_offsets[cur + 1u64];
-                                transition p_start <= p_end && p_end <= pred_sources.length {
+                                let pushed_sp: u64 = push_preds(n, pred_sources, p_start, p_end, cone, stack, next_sp);
+                                let added: u64 = pushed_sp - next_sp;
+                                transition added <= rem_unvisited {
                                     true -> {
-                                        let pushed_sp: u64 = push_preds(n, pred_sources, p_start, p_end, cone, stack, next_sp);
-                                        transition pushed_sp <= n {
-                                            true -> dfs(n, pred_offsets, pred_sources, cone, stack, pushed_sp, fuel - 1u64),
+                                        let next_rem: u64 = rem_unvisited - added;
+                                        transition 2u64 * next_rem + pushed_sp < 2u64 * rem_unvisited + sp {
+                                            true -> dfs(n, pred_offsets, pred_sources, cone, stack, pushed_sp, next_rem),
                                             _ -> false
                                         }
                                     },
@@ -163,7 +165,8 @@ public machine compute_backward_cone(
                             },
                             _ -> false
                         }
-                    }
+                    },
+                    _ -> false
                 }
             }
         }
@@ -179,6 +182,7 @@ public machine compute_backward_cone(
         sp: u64
     ) -> u64
         requires n <= cone.length && n <= stack.length && pi <= p_end && p_end <= pred_sources.length && sp <= n
+        ensures result >= sp && result <= n
         terminates by p_end - pi
     {
         transition pi < p_end {
@@ -221,7 +225,7 @@ public machine solve_reaching_event(
         _ -> {
             init_events(entry_events, block_count, entry, 0u64);
             let max_rounds: u64 = block_count + block_count + 1u64;
-            iterate(block_count, succ_offsets, succ_targets, cone, last_writes, entry_events, max_rounds);
+            iterate(block_count, succ_offsets, succ_targets, cone, last_writes, entry_events, 0u64, max_rounds);
             let res: LatticeEvent = entry_events[target];
             transition res.kind == LATTICE_AT {
                 true -> ReachingEventResult { ok: true, block_idx: res.block_idx, inst_pos: res.inst_pos },
@@ -263,18 +267,19 @@ public machine solve_reaching_event(
         cone: @[bool],
         last_writes: @[BlockLastWrite],
         events: @mutable [LatticeEvent],
-        fuel: u64
+        round: u64,
+        max_rounds: u64
     )
-        requires n <= cone.length && n <= last_writes.length && n <= events.length && succ_offsets.length > n
-        terminates by fuel
+        requires n <= cone.length && n <= last_writes.length && n <= events.length && succ_offsets.length > n && round <= max_rounds
+        terminates by max_rounds - round
     {
-        transition fuel == 0u64 {
+        transition round >= max_rounds {
             true -> {
             },
             _ -> {
                 let changed: bool = relax_blocks(n, succ_offsets, succ_targets, cone, last_writes, events, 0u64, false);
                 transition changed {
-                    true -> iterate(n, succ_offsets, succ_targets, cone, last_writes, events, fuel - 1u64),
+                    true -> iterate(n, succ_offsets, succ_targets, cone, last_writes, events, round + 1u64, max_rounds),
                     _ -> {
                     }
                 }

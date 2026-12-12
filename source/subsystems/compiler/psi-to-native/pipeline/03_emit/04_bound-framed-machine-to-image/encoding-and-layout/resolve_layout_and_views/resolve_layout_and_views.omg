@@ -1,0 +1,689 @@
+// Stage 11/12 resolve-layout root orchestration, sealed BoundForm/EncodedForm
+// routing, and Linux kernel stack-to-slice argument view entry stubs.
+// 1:1 port of encoding-and-layout/src/{resolve_layout.rs,encoding/encode.rs,encoding/entries/linux_argument_views.rs}.
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+
+// Sealed BoundForm / EncodedForm kinds (stage 11 -> stage 12).
+public const FORM_FUNCTION_BODY: u64 = 0u64;
+public const FORM_FOREIGN_ADAPTER: u64 = 1u64;
+public const FORM_CALLABLE_ENTRY: u64 = 2u64;
+public const FORM_HOSTED_ENTRY: u64 = 3u64;
+public const FORM_PHYSICAL_ENTRY: u64 = 4u64;
+public const FORM_IMPORT_CALL: u64 = 5u64;
+public const FORM_FIXED_ACTIVATION: u64 = 6u64;
+
+// Encoded output kinds issued by stage 11 (`encoding::encode`).
+public const ENCODED_NONE: u64 = 0u64;
+public const ENCODED_BODY: u64 = 10u64;
+public const ENCODED_ENTRY: u64 = 11u64;
+
+// Published output kinds issued by stage 12 (`publish` / `publish_function_body`).
+public const PUBLISHED_NONE: u64 = 0u64;
+public const PUBLISHED_FUNCTION_OBJECT: u64 = 20u64;
+public const PUBLISHED_ENTRY_OBJECT: u64 = 21u64;
+
+// LayoutError kinds.
+public const LAYOUT_ERR_NONE: u64 = 0u64;
+public const LAYOUT_ERR_BASELINE_ROOT_MISMATCH: u64 = 1u64;
+public const LAYOUT_ERR_BASELINE_DUPLICATE_INSTRUCTION: u64 = 2u64;
+public const LAYOUT_ERR_BASELINE_AUDIT_FAILED: u64 = 3u64;
+public const LAYOUT_ERR_RELAXATION_OTHER: u64 = 4u64;
+public const LAYOUT_ERR_RELAXATION_UNSUPPORTED_TARGET: u64 = 5u64;
+
+// FunctionTextLayoutError stages.
+public const BODY_STAGE_OK: u64 = 0u64;
+public const BODY_STAGE_LAYOUT: u64 = 1u64;
+public const BODY_STAGE_REALIZATION: u64 = 2u64;
+public const BODY_STAGE_FRAGMENT: u64 = 3u64;
+public const BODY_STAGE_FRAME: u64 = 4u64;
+public const BODY_STAGE_PLACEMENT: u64 = 5u64;
+public const BODY_STAGE_OBJECT: u64 = 6u64;
+
+// Linux argument view stub constants (`linux_argument_views.rs`).
+public const LINUX_ARG_VIEWS_X86_64_BYTES: u64 = 128u64;
+public const LINUX_ARG_VIEWS_AARCH64_WORDS: u64 = 32u64;
+public const LINUX_ARG_VIEWS_AARCH64_BYTES: u64 = 128u64;
+public const LINUX_DESCRIPTOR_STRIDE: u64 = 16u64;
+public const LINUX_STACK_ALIGNMENT: u64 = 16u64;
+public const LINUX_MMAP_ERR_THRESHOLD: u64 = 0xfffffffffffff001u64;
+public const LINUX_ARGC_OVERFLOW_SHIFT: u64 = 60u64;
+public const MAX_SIM_ARGS: u64 = 8u64;
+public const MAX_SIM_STRING_BYTES: u64 = 64u64;
+
+public const ARG_VIEW_OK: u64 = 0u64;
+public const ARG_VIEW_BAD_ARGC_OVERFLOW: u64 = 1u64;
+public const ARG_VIEW_BAD_MMAP_FAILURE: u64 = 2u64;
+public const ARG_VIEW_BAD_UNTERMINATED: u64 = 3u64;
+
+public data SealedRouteResult [copy] {
+    accepted: bool;
+    output_kind: u64;
+}
+
+public data LayoutErrorRecord [copy] {
+    kind: u64;
+    optimization_id: u64;
+}
+
+public data BaselineHeaderInput [copy] {
+    pre_layout_machine: u64;
+    input_machine: u64;
+    target_arch: u64;
+    physical_arch: u64;
+    function_count: u64;
+    alternative_count: u64;
+    total_pre_rows: u64;
+    duplicate_instruction: bool;
+}
+
+public data BodyPublishRequest [copy] {
+    baseline_ok: bool;
+    audit_requested: bool;
+    audit_valid: bool;
+    relaxation_ok: bool;
+    relaxation_unsupported_opt: u64;
+    placement_contract_matches: bool;
+    exits_ok: bool;
+    emit_ok: bool;
+    retain_original: bool;
+    place_ok: bool;
+    publish_object_ok: bool;
+}
+
+public data BodyPublishOutcome [copy] {
+    stage: u64;
+    layout_err: LayoutErrorRecord;
+    has_baseline_for_audit: bool;
+    has_retained_frame_application: bool;
+    fragments_entered_delta: u64;
+}
+
+public data ArgDescriptor [copy] {
+    ptr: u64;
+    len: u64;
+}
+
+public data ArgViewPlan [copy] {
+    status: u64;
+    allocated_bytes: u64;
+    used_mmap: bool;
+    descriptor_count: u64;
+    stack_delta: u64;
+    descriptors: [ArgDescriptor; 8];
+}
+
+// Stage 11 (`encoding::encode`) only admits sealed bound forms issued by stage 09.
+public machine route_bound_form(
+    form_kind: u64,
+    sealed_by_binder: bool
+) -> SealedRouteResult {
+    match sealed_by_binder {
+        false -> SealedRouteResult { accepted: false, output_kind: ENCODED_NONE },
+        true ->
+            match form_kind {
+                0u64 -> SealedRouteResult { accepted: true, output_kind: ENCODED_BODY },
+                1u64 -> SealedRouteResult { accepted: true, output_kind: ENCODED_ENTRY },
+                2u64 -> SealedRouteResult { accepted: true, output_kind: ENCODED_ENTRY },
+                3u64 -> SealedRouteResult { accepted: true, output_kind: ENCODED_ENTRY },
+                4u64 -> SealedRouteResult { accepted: true, output_kind: ENCODED_ENTRY },
+                5u64 -> SealedRouteResult { accepted: true, output_kind: ENCODED_ENTRY },
+                6u64 -> SealedRouteResult { accepted: true, output_kind: ENCODED_ENTRY },
+                _ -> SealedRouteResult { accepted: false, output_kind: ENCODED_NONE }
+            }
+    }
+}
+
+// Stage 12 (`publish` / `publish_function_body`) only admits stage-11 sealed encoded records.
+public machine route_encoded_form(
+    encoded_kind: u64,
+    sealed_by_encoder: bool
+) -> SealedRouteResult {
+    match sealed_by_encoder {
+        false -> SealedRouteResult { accepted: false, output_kind: PUBLISHED_NONE },
+        true ->
+            match encoded_kind {
+                10u64 -> SealedRouteResult { accepted: true, output_kind: PUBLISHED_FUNCTION_OBJECT },
+                11u64 -> SealedRouteResult { accepted: true, output_kind: PUBLISHED_ENTRY_OBJECT },
+                _ -> SealedRouteResult { accepted: false, output_kind: PUBLISHED_NONE }
+            }
+    }
+}
+
+// 1:1 port of `LayoutError::unimplemented_optimization`.
+// Returns 0 when no unsupported target optimization caused the error.
+public machine unimplemented_optimization(
+    error: LayoutErrorRecord
+) -> u64 {
+    match error.kind {
+        5u64 -> error.optimization_id,
+        _ -> 0u64
+    }
+}
+
+machine sum_row_counts_loop(
+    per_function_rows: [u64; 8],
+    index: u64,
+    remaining: u64,
+    acc: u64
+) -> u64
+    requires index <= 8u64
+    requires remaining <= 8u64
+    requires index + remaining <= 8u64
+    terminates by remaining
+{
+    match remaining {
+        0u64 -> acc,
+        _ -> {
+            let count: u64 = per_function_rows[index];
+            match acc > 0xffffffffffffffffu64 - count {
+                true -> 0xffffffffffffffffu64,
+                false -> sum_row_counts_loop(per_function_rows, index + 1u64, remaining - 1u64, acc + count)
+            }
+        }
+    }
+}
+
+// 1:1 port of `resolve_layout::compute` header + pre-row exhaustion validation.
+public machine validate_compute_header(
+    header: BaselineHeaderInput,
+    per_function_rows: [u64; 8]
+) -> u64
+    requires header.function_count <= 8u64
+{
+    match header.pre_layout_machine != header.input_machine {
+        true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
+        false ->
+            match header.target_arch != header.physical_arch {
+                true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
+                false ->
+                    match header.function_count != header.alternative_count {
+                        true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
+                        false ->
+                            match header.duplicate_instruction {
+                                true -> LAYOUT_ERR_BASELINE_DUPLICATE_INSTRUCTION,
+                                false -> {
+                                    let consumed: u64 = sum_row_counts_loop(per_function_rows, 0u64, header.function_count, 0u64);
+                                    match consumed != header.total_pre_rows {
+                                        true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
+                                        false -> LAYOUT_ERR_NONE
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `resolve_layout::publish_function_body` control flow and counter update.
+public machine evaluate_publish_function_body(
+    req: BodyPublishRequest
+) -> BodyPublishOutcome {
+    let no_layout_err: LayoutErrorRecord = LayoutErrorRecord { kind: LAYOUT_ERR_NONE, optimization_id: 0u64 };
+    match req.baseline_ok {
+        false ->
+            BodyPublishOutcome {
+                stage: BODY_STAGE_LAYOUT,
+                layout_err: LayoutErrorRecord {
+                    kind: LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
+                    optimization_id: 0u64
+                },
+                has_baseline_for_audit: false,
+                has_retained_frame_application: false,
+                fragments_entered_delta: 0u64
+            },
+        true ->
+            match req.audit_requested && !req.audit_valid {
+                true ->
+                    BodyPublishOutcome {
+                        stage: BODY_STAGE_LAYOUT,
+                        layout_err: LayoutErrorRecord {
+                            kind: LAYOUT_ERR_BASELINE_AUDIT_FAILED,
+                            optimization_id: 0u64
+                        },
+                        has_baseline_for_audit: false,
+                        has_retained_frame_application: false,
+                        fragments_entered_delta: 0u64
+                    },
+                false ->
+                    match req.relaxation_ok {
+                        false -> {
+                            let kind: u64 = match req.relaxation_unsupported_opt != 0u64 {
+                                true -> LAYOUT_ERR_RELAXATION_UNSUPPORTED_TARGET,
+                                false -> LAYOUT_ERR_RELAXATION_OTHER
+                            };
+                            BodyPublishOutcome {
+                                stage: BODY_STAGE_LAYOUT,
+                                layout_err: LayoutErrorRecord { kind: kind, optimization_id: req.relaxation_unsupported_opt },
+                                has_baseline_for_audit: false,
+                                has_retained_frame_application: false,
+                                fragments_entered_delta: 0u64
+                            }
+                        },
+                        true ->
+                            match req.placement_contract_matches {
+                                false ->
+                                    BodyPublishOutcome {
+                                        stage: BODY_STAGE_PLACEMENT,
+                                        layout_err: no_layout_err,
+                                        has_baseline_for_audit: false,
+                                        has_retained_frame_application: false,
+                                        fragments_entered_delta: 0u64
+                                    },
+                                true ->
+                                    match req.exits_ok {
+                                        false ->
+                                            BodyPublishOutcome {
+                                                stage: BODY_STAGE_REALIZATION,
+                                                layout_err: no_layout_err,
+                                                has_baseline_for_audit: false,
+                                                has_retained_frame_application: false,
+                                                fragments_entered_delta: 0u64
+                                            },
+                                        true ->
+                                            match req.emit_ok {
+                                                false ->
+                                                    BodyPublishOutcome {
+                                                        stage: BODY_STAGE_FRAGMENT,
+                                                        layout_err: no_layout_err,
+                                                        has_baseline_for_audit: false,
+                                                        has_retained_frame_application: false,
+                                                        fragments_entered_delta: 1u64
+                                                    },
+                                                true ->
+                                                    match req.place_ok {
+                                                        false ->
+                                                            BodyPublishOutcome {
+                                                                stage: BODY_STAGE_PLACEMENT,
+                                                                layout_err: no_layout_err,
+                                                                has_baseline_for_audit: false,
+                                                                has_retained_frame_application: false,
+                                                                fragments_entered_delta: 1u64
+                                                            },
+                                                        true ->
+                                                            match req.publish_object_ok {
+                                                                false ->
+                                                                    BodyPublishOutcome {
+                                                                        stage: BODY_STAGE_OBJECT,
+                                                                        layout_err: no_layout_err,
+                                                                        has_baseline_for_audit: false,
+                                                                        has_retained_frame_application: false,
+                                                                        fragments_entered_delta: 1u64
+                                                                    },
+                                                                true ->
+                                                                    BodyPublishOutcome {
+                                                                        stage: BODY_STAGE_OK,
+                                                                        layout_err: no_layout_err,
+                                                                        has_baseline_for_audit: req.audit_requested,
+                                                                        has_retained_frame_application: req.retain_original,
+                                                                        fragments_entered_delta: 1u64
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Exact x86_64 Linux argument view stub bytes (`linux_argument_views::X86_64`, 128 bytes).
+public machine linux_arg_views_x86_64_stub(
+) -> [u8; 128] {
+    [
+        0x48u8,
+        0x8bu8,
+        0x34u8,
+        0x24u8,
+        0x48u8,
+        0x8du8,
+        0x7cu8,
+        0x24u8,
+        0x08u8,
+        0x48u8,
+        0x85u8,
+        0xf6u8,
+        0x74u8,
+        0x6du8,
+        0x48u8,
+        0x89u8,
+        0xf0u8,
+        0x48u8,
+        0xc1u8,
+        0xe8u8,
+        0x3cu8,
+        0x75u8,
+        0x62u8,
+        0x48u8,
+        0xc1u8,
+        0xe6u8,
+        0x04u8,
+        0x31u8,
+        0xffu8,
+        0xbau8,
+        0x03u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x41u8,
+        0xbau8,
+        0x22u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x49u8,
+        0xc7u8,
+        0xc0u8,
+        0xffu8,
+        0xffu8,
+        0xffu8,
+        0xffu8,
+        0x45u8,
+        0x31u8,
+        0xc9u8,
+        0xb8u8,
+        0x09u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x0fu8,
+        0x05u8,
+        0x48u8,
+        0x3du8,
+        0x01u8,
+        0xf0u8,
+        0xffu8,
+        0xffu8,
+        0x73u8,
+        0x38u8,
+        0x48u8,
+        0x89u8,
+        0xc7u8,
+        0x48u8,
+        0x8bu8,
+        0x34u8,
+        0x24u8,
+        0x4cu8,
+        0x8du8,
+        0x44u8,
+        0x24u8,
+        0x08u8,
+        0x49u8,
+        0x89u8,
+        0xf9u8,
+        0x48u8,
+        0x89u8,
+        0xf1u8,
+        0x49u8,
+        0x8bu8,
+        0x10u8,
+        0x49u8,
+        0x89u8,
+        0x11u8,
+        0x31u8,
+        0xc0u8,
+        0x80u8,
+        0x3cu8,
+        0x02u8,
+        0x00u8,
+        0x74u8,
+        0x05u8,
+        0x48u8,
+        0xffu8,
+        0xc0u8,
+        0xebu8,
+        0xf5u8,
+        0x49u8,
+        0x89u8,
+        0x41u8,
+        0x08u8,
+        0x49u8,
+        0x83u8,
+        0xc0u8,
+        0x08u8,
+        0x49u8,
+        0x83u8,
+        0xc1u8,
+        0x10u8,
+        0x48u8,
+        0xffu8,
+        0xc9u8,
+        0x75u8,
+        0xdcu8,
+        0xebu8,
+        0x02u8,
+        0x0fu8,
+        0x0bu8,
+        0x56u8,
+        0x57u8,
+        0x48u8,
+        0x89u8,
+        0xe7u8
+    ]
+}
+
+// Exact AArch64 Linux argument view stub words (`linux_argument_views::AARCH64`, 32 words).
+public machine linux_arg_views_aarch64_stub(
+) -> [u32; 32] {
+    [
+        0xf94003e1u32,
+        0x910023e0u32,
+        0xb4000381u32,
+        0xd37cfc22u32,
+        0xb5000322u32,
+        0xd37cec21u32,
+        0xd2800000u32,
+        0xd2800062u32,
+        0xd2800443u32,
+        0x92800004u32,
+        0xd2800005u32,
+        0xd2801bc8u32,
+        0xd4000001u32,
+        0xb13ffc1fu32,
+        0x540001e2u32,
+        0xf94003e1u32,
+        0x910023e2u32,
+        0xaa0003e3u32,
+        0xaa0103e4u32,
+        0xf8408445u32,
+        0xd2800006u32,
+        0x386668a7u32,
+        0x34000067u32,
+        0x910004c6u32,
+        0x17fffffdu32,
+        0xa8811865u32,
+        0xf1000484u32,
+        0x54ffff01u32,
+        0x14000002u32,
+        0xd4200000u32,
+        0xa9bf07e0u32,
+        0x910003e0u32
+    ]
+}
+
+// Verify x86_64 relative branch displacements land on exact label offsets:
+// Lword=83, Lbyte=91, Llength=102, Lbad=121, Lready=123.
+public machine verify_x86_64_branch_targets(
+    stub: [u8; 128]
+) -> bool {
+    let jz_ready: bool = 14u64 + (stub[13u64] as u64) == 123u64;
+    let jnz_bad: bool = 23u64 + (stub[22u64] as u64) == 121u64;
+    let jae_bad: bool = 65u64 + (stub[64u64] as u64) == 121u64;
+    let je_length: bool = 97u64 + (stub[96u64] as u64) == 102u64;
+    let jmp_byte: bool = stub[101u64] == 0xf5u8;
+    let jnz_word: bool = stub[118u64] == 0xdcu8;
+    let jmp_ready: bool = 121u64 + (stub[120u64] as u64) == 123u64;
+    let ud2_at_bad: bool = stub[121u64] == 0x0fu8 && stub[122u64] == 0x0bu8;
+    jz_ready && jnz_bad && jae_bad && je_length && jmp_byte && jnz_word && jmp_ready && ud2_at_bad
+}
+
+// Verify AArch64 relative branch offsets land on exact label indices:
+// Lword=19, Lbyte=21, Llength=25, Lbad=29, Lready=30.
+public machine verify_aarch64_branch_targets(
+    stub: [u32; 32]
+) -> bool {
+    let cbz_ready: bool = 2u64 + (((stub[2u64] >> 5u32) & 0x7ffffu32) as u64) == 30u64;
+    let cbnz_bad: bool = 4u64 + (((stub[4u64] >> 5u32) & 0x7ffffu32) as u64) == 29u64;
+    let bcs_bad: bool = 14u64 + (((stub[14u64] >> 5u32) & 0x7ffffu32) as u64) == 29u64;
+    let cbz_length: bool = 22u64 + (((stub[22u64] >> 5u32) & 0x7ffffu32) as u64) == 25u64;
+    let b_byte: bool = stub[24u64] == 0x17fffffdu32;
+    let bne_word: bool = stub[27u64] == 0x54ffff01u32;
+    let b_ready: bool = 28u64 + ((stub[28u64] & 0x03ffffffu32) as u64) == 30u64;
+    let brk_at_bad: bool = stub[29u64] == 0xd4200000u32;
+    cbz_ready && cbnz_bad && bcs_bad && cbz_length && b_byte && bne_word && b_ready && brk_at_bad
+}
+
+machine scan_cstr_len_loop(
+    buf: [u8; 64],
+    pos: u64,
+    remaining: u64,
+    len: u64
+) -> u64
+    requires pos <= 64u64
+    requires remaining <= 64u64
+    requires len <= 64u64
+    requires pos + remaining <= 64u64
+    requires len + remaining <= 64u64
+    terminates by remaining
+{
+    match remaining {
+        0u64 -> 0xffffffffffffffffu64,
+        _ ->
+            match buf[pos] {
+                0u8 -> len,
+                _ -> scan_cstr_len_loop(buf, pos + 1u64, remaining - 1u64, len + 1u64)
+            }
+    }
+}
+
+machine populate_descriptors_loop(
+    buf: [u8; 64],
+    buf_len: u64,
+    ptrs: [u64; 8],
+    index: u64,
+    remaining: u64,
+    descriptors: @mutable [ArgDescriptor; 8]
+) -> bool
+    requires buf_len <= 64u64
+    requires index <= 8u64
+    requires remaining <= 8u64
+    requires index + remaining <= 8u64
+    terminates by remaining
+{
+    match remaining {
+        0u64 -> true,
+        _ -> {
+            let start: u64 = ptrs[index];
+            match start >= buf_len {
+                true -> false,
+                false -> {
+                    let scanned: u64 = scan_cstr_len_loop(buf, start, buf_len - start, 0u64);
+                    match scanned == 0xffffffffffffffffu64 {
+                        true -> false,
+                        false -> {
+                            descriptors[index] = ArgDescriptor { ptr: start, len: scanned };
+                            populate_descriptors_loop(buf, buf_len, ptrs, index + 1u64, remaining - 1u64, descriptors)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Reference model of the Linux argument view entry stub behavior for both x86_64 and AArch64.
+public machine simulate_linux_argument_views(
+    argc: u64,
+    mmap_return: u64,
+    string_mem: [u8; 64],
+    string_mem_len: u64,
+    argv_ptrs: [u64; 8]
+) -> ArgViewPlan
+    requires string_mem_len <= 64u64
+{
+    let empty_desc: ArgDescriptor = ArgDescriptor { ptr: 0u64, len: 0u64 };
+    mutable descriptors: [ArgDescriptor; 8] = [
+        empty_desc,
+        empty_desc,
+        empty_desc,
+        empty_desc,
+        empty_desc,
+        empty_desc,
+        empty_desc,
+        empty_desc
+    ];
+    match argc {
+        0u64 ->
+            ArgViewPlan {
+                status: ARG_VIEW_OK,
+                allocated_bytes: 0u64,
+                used_mmap: false,
+                descriptor_count: 0u64,
+                stack_delta: LINUX_STACK_ALIGNMENT,
+                descriptors: descriptors
+            },
+        _ ->
+            match argc >= 0x1000000000000000u64 {
+                true ->
+                    ArgViewPlan {
+                        status: ARG_VIEW_BAD_ARGC_OVERFLOW,
+                        allocated_bytes: 0u64,
+                        used_mmap: false,
+                        descriptor_count: 0u64,
+                        stack_delta: 0u64,
+                        descriptors: descriptors
+                    },
+                false -> {
+                    let bytes: u64 = argc * LINUX_DESCRIPTOR_STRIDE;
+                    match mmap_return >= LINUX_MMAP_ERR_THRESHOLD {
+                        true ->
+                            ArgViewPlan {
+                                status: ARG_VIEW_BAD_MMAP_FAILURE,
+                                allocated_bytes: bytes,
+                                used_mmap: true,
+                                descriptor_count: 0u64,
+                                stack_delta: 0u64,
+                                descriptors: descriptors
+                            },
+                        false ->
+                            match argc > MAX_SIM_ARGS {
+                                true ->
+                                    ArgViewPlan {
+                                        status: ARG_VIEW_OK,
+                                        allocated_bytes: bytes,
+                                        used_mmap: true,
+                                        descriptor_count: argc,
+                                        stack_delta: LINUX_STACK_ALIGNMENT,
+                                        descriptors: descriptors
+                                    },
+                                false -> {
+                                    let ok: bool = populate_descriptors_loop(string_mem, string_mem_len, argv_ptrs, 0u64, argc, @mutable descriptors);
+                                    match ok {
+                                        false ->
+                                            ArgViewPlan {
+                                                status: ARG_VIEW_BAD_UNTERMINATED,
+                                                allocated_bytes: bytes,
+                                                used_mmap: true,
+                                                descriptor_count: 0u64,
+                                                stack_delta: 0u64,
+                                                descriptors: descriptors
+                                            },
+                                        true ->
+                                            ArgViewPlan {
+                                                status: ARG_VIEW_OK,
+                                                allocated_bytes: bytes,
+                                                used_mmap: true,
+                                                descriptor_count: argc,
+                                                stack_delta: LINUX_STACK_ALIGNMENT,
+                                                descriptors: descriptors
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

@@ -75,9 +75,10 @@ impl PreparedProviders<'_> {
             let mut rows = Vec::with_capacity(plan.rows.len());
             for row in &plan.rows {
                 let canonical = plan.identity_text(row.declared_requirement_identity);
-                let row_index = captured_rows
-                    .binary_search_by(|prepared_row| prepared_row.canonical.as_str().cmp(canonical))
-                    .map_err(|_| unavailable("one selected row for the exact service method"))?;
+                let row_index = lookup_sorted_by(&captured_rows, |prepared_row| {
+                    prepared_row.canonical.as_str().cmp(canonical)
+                })
+                .map_err(|_| unavailable("one selected row for the exact service method"))?;
                 rows.push(captured_rows[row_index].finish(
                     plan,
                     plan_fingerprint,
@@ -213,7 +214,7 @@ impl PreparedRow {
         let project = |names: &[String]| -> Result<_, Vec<Diagnostic>> {
             let mut ids = Vec::with_capacity(names.len());
             for name in names {
-                let first = service_ids.partition_point(|(canonical, _)| canonical < name);
+                let first = first_sorted_index_by(service_ids, |(canonical, _)| canonical < name);
                 let Some((_, id)) = service_ids
                     .get(first)
                     .filter(|(canonical, _)| canonical == name)
@@ -273,7 +274,7 @@ fn resolve_indexed_installation_reach(
     reach_index: &[(u64, &str, usize)],
 ) -> Result<Option<usize>, Vec<Diagnostic>> {
     let key = (plan_fingerprint, requirement_identity);
-    let first_match = reach_index.partition_point(|entry| (entry.0, entry.1) < key);
+    let first_match = first_sorted_index_by(reach_index, |entry| (entry.0, entry.1) < key);
     let Some(&(_, _, resolution_index)) = reach_index
         .get(first_match)
         .filter(|entry| (entry.0, entry.1) == key)
@@ -343,7 +344,7 @@ impl PolicySource<'_> {
                 ));
             }
             let key = selected.key();
-            let first = authored.partition_point(|choice| choice.key() < key);
+            let first = first_sorted_index_by(&authored, |choice| choice.key() < key);
             let Some(choice) = authored.get(first).filter(|choice| choice.key() == key) else {
                 return Err(unavailable(
                     "the plan's exact provider and service selection",
@@ -389,10 +390,10 @@ impl PolicySource<'_> {
         let source = self.typed();
         let has_calling_applications = !checked.realization().calling_applications().is_empty();
         if supplied_slots.iter().any(|slot| {
-            if review
-                .slots
-                .binary_search_by_key(&symbol_key(*slot), |symbol| symbol_key(*symbol))
-                .is_ok()
+            if lookup_sorted_by_key(&review.slots, &symbol_key(*slot), |symbol| {
+                symbol_key(*symbol)
+            })
+            .is_ok()
             {
                 return false;
             }
@@ -422,11 +423,14 @@ impl PolicySource<'_> {
                         return false;
                     }
                     let pair_key = (symbol_key(ancestor.declaration.symbol), provider_key);
-                    if installed_pairs
-                        .binary_search_by_key(&pair_key, |&(installed_slot, installed_provider)| {
+                    if lookup_sorted_by_key(
+                        &installed_pairs,
+                        &pair_key,
+                        |&(installed_slot, installed_provider)| {
                             (symbol_key(installed_slot), symbol_key(installed_provider))
-                        })
-                        .is_ok()
+                        },
+                    )
+                    .is_ok()
                     {
                         return true;
                     }
@@ -564,7 +568,7 @@ impl PolicySource<'_> {
         let mut reviewed = Vec::new();
         let mut primitives = Vec::new();
         for &boundary in &declarations.boundaries {
-            if review.boundaries.binary_search(&boundary.id).is_ok() {
+            if contains_sorted(&review.boundaries, &boundary.id) {
                 continue;
             }
             // A compiler-generated field accessor belongs to an already-validated
@@ -588,7 +592,7 @@ impl PolicySource<'_> {
                             | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
                             | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
                     )
-                }) || access_view_boundaries.binary_search(&boundary.id).is_ok())
+                }) || contains_sorted(&access_view_boundaries, &boundary.id))
             {
                 reviewed.push(boundary.id);
                 continue;
@@ -638,8 +642,7 @@ impl PolicySource<'_> {
                 .filter(|(slot, _)| slot.symbol == owner)
                 .ok_or_else(|| unavailable("the original signature of an active boundary"))?;
             let identity = self.nominal(template)?;
-            if native_bindings
-                .binary_search_by(|method| method.requirement.cmp(&identity))
+            if lookup_sorted_by(native_bindings, |method| method.requirement.cmp(&identity))
                 .is_err()
             {
                 self.checked_requirement(
@@ -663,7 +666,7 @@ impl PolicySource<'_> {
         }
         if primitives
             .iter()
-            .any(|(_, requirement)| review.boundaries.binary_search(requirement).is_err())
+            .any(|(_, requirement)| !contains_sorted(&review.boundaries, requirement))
         {
             return Err(unavailable(
                 "the public requirement implemented by a checked hosted primitive",
@@ -795,6 +798,70 @@ impl PolicySource<'_> {
             published_crash: crashes,
         }))
     }
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by(compare) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    lookup_sorted_by(slice, |entry| key(entry).cmp(target))
+}
+
+fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
+    lookup_sorted_by(slice, |entry| entry.cmp(target)).is_ok()
 }
 
 #[cfg(test)]

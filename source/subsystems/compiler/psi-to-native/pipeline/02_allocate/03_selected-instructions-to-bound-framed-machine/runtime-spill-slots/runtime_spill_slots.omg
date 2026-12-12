@@ -85,22 +85,23 @@ machine reaching_worklist_loop(
     queue: @mutable [u64],
     q_head: u64,
     q_tail: u64,
-    budget: u64
+    limit: u64
 )
     requires last_def.length == entry_masks.length
         && queued.length == entry_masks.length
         && succ_offsets.length > entry_masks.length
         && q_head <= q_tail
         && q_tail <= queue.length
-    terminates by budget
+        && limit <= queue.length
+    terminates by queue.length - q_head
 {
-    match q_head < q_tail && budget > 0u64 {
+    match q_head < q_tail && q_head < limit {
         false -> {
         },
         true -> {
             let blk: u64 = queue[q_head];
             match blk < entry_masks.length {
-                false -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, q_head + 1u64, q_tail, budget - 1u64),
+                false -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, q_head + 1u64, q_tail, limit),
                 true -> {
                     queued[blk] = false;
                     let def_id: u32 = last_def[blk];
@@ -110,13 +111,13 @@ machine reaching_worklist_loop(
                     };
                     let start: u64 = succ_offsets[blk];
                     let end: u64 = succ_offsets[blk + 1u64];
-                    let next_tail: u64 = match start <= end && end <= succ_targets.length {
+                    let next_tail: u64 = match start < end && end <= succ_targets.length {
                         true -> propagate_succs_loop(succ_targets, start, end, out_mask, last_def, entry_masks, queued, queue, q_tail),
                         false -> q_tail
                     };
                     let next_head: u64 = q_head + 1u64;
                     match next_head <= next_tail {
-                        true -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, next_head, next_tail, budget - 1u64),
+                        true -> reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, next_head, next_tail, limit),
                         false -> {
                         }
                     }
@@ -169,8 +170,19 @@ public machine compute_reaching_entries(
 )
     requires last_def.length == entry_masks.length && queued.length == entry_masks.length && succ_offsets.length > entry_masks.length
 {
+    let q_len: u64 = queue.length;
+    let limit: u64 = match budget < q_len {
+        true -> budget,
+        false -> q_len
+    };
     let q_tail: u64 = seed_reaching_queue_loop(last_def, entry_masks, queued, queue, 0u64, 0u64);
-    reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, 0u64, q_tail, budget);
+    match q_tail > 0u64 {
+        true -> {
+            reaching_worklist_loop(last_def, succ_offsets, succ_targets, entry_masks, queued, queue, 0u64, q_tail, limit);
+        },
+        false -> {
+        }
+    };
 }
 
 // Union-find root lookup with explicit step budget (`slot/slot.rs::find`).
@@ -208,7 +220,7 @@ public machine uf_find(
 // Unions all definition bits set in `mask` into a single equivalence class.
 machine merge_mask_loop(
     parent: @mutable [u64],
-    mask: u64,
+    rem_mask: u64,
     bit: u64,
     has_rep: bool,
     rep: u64
@@ -217,29 +229,31 @@ machine merge_mask_loop(
     ensures result <= parent.length
     terminates by 64u64 - bit
 {
-    match bit < 64u64 {
-        false -> {
+    match rem_mask == 0u64 || bit >= 64u64 || bit >= parent.length {
+        true ->
             match has_rep {
                 true -> rep,
                 false -> parent.length
-            }
-        },
-        true -> {
-            let is_set: bool = ((mask >> bit) & 1u64) != 0u64;
-            match is_set && bit < parent.length {
-                false -> merge_mask_loop(parent, mask, bit + 1u64, has_rep, rep),
-                true -> {
+            },
+        false -> {
+            let next_mask: u64 = rem_mask >> 1u64;
+            match (rem_mask & 1u64) == 0u64 {
+                true -> merge_mask_loop(parent, next_mask, bit + 1u64, has_rep, rep),
+                false -> {
                     let r: u64 = uf_find(parent, bit);
                     match has_rep && rep < parent.length {
-                        false -> merge_mask_loop(parent, mask, bit + 1u64, true, r),
+                        false -> merge_mask_loop(parent, next_mask, bit + 1u64, true, r),
                         true -> {
-                            let rep_root: u64 = uf_find(parent, rep);
+                            let rep_root: u64 = match parent[rep] == rep {
+                                true -> rep,
+                                false -> uf_find(parent, rep)
+                            };
                             match r != rep_root {
                                 true -> {
                                     parent[r] = rep_root;
-                                    merge_mask_loop(parent, mask, bit + 1u64, true, rep_root)
+                                    merge_mask_loop(parent, next_mask, bit + 1u64, true, rep_root)
                                 },
-                                false -> merge_mask_loop(parent, mask, bit + 1u64, true, rep_root)
+                                false -> merge_mask_loop(parent, next_mask, bit + 1u64, true, rep_root)
                             }
                         }
                     }
@@ -256,37 +270,40 @@ public machine merge_reaching_mask(
     ensures result <= parent.length
 {
     let n: u64 = parent.length;
-    merge_mask_loop(parent, mask, 0u64, false, n)
+    match mask == 0u64 {
+        true -> n,
+        false -> merge_mask_loop(parent, mask, 0u64, false, n)
+    }
 }
 
 // Flat sorted binary search matching `Assignment::load_slot` over `BlockLoads.instructions`.
-machine lookup_slot_loop(
+machine lookup_slot_span(
     entries: @[InstSlotEntry],
     target_inst: u64,
     fallback_slot: u32,
     lo: u64,
-    hi: u64,
-    budget: u64
+    span: u64
 ) -> u32
-    requires lo <= hi && hi <= entries.length
-    terminates by budget
+    requires lo <= entries.length && span <= entries.length - lo
+    terminates by span
 {
-    match lo < hi && budget > 0u64 {
-        false -> fallback_slot,
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi {
+    match span == 0u64 {
+        true -> fallback_slot,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
                 false -> fallback_slot,
                 true -> {
+                    let mid: u64 = lo + half;
                     let e: InstSlotEntry = entries[mid];
                     match e.inst_idx == target_inst {
                         true -> e.slot_id,
-                        false -> {
+                        false ->
                             match e.inst_idx < target_inst {
-                                true -> lookup_slot_loop(entries, target_inst, fallback_slot, mid + 1u64, hi, budget - 1u64),
-                                false -> lookup_slot_loop(entries, target_inst, fallback_slot, lo, mid, budget - 1u64)
+                                true -> lookup_slot_span(entries, target_inst, fallback_slot, mid + 1u64, span_m1 - half),
+                                false -> lookup_slot_span(entries, target_inst, fallback_slot, lo, half)
                             }
-                        }
                     }
                 }
             }
@@ -299,7 +316,7 @@ public machine lookup_sorted_load_slot(
     target_inst: u64,
     fallback_slot: u32
 ) -> u32 {
-    lookup_slot_loop(entries, target_inst, fallback_slot, 0u64, entries.length, entries.length)
+    lookup_slot_span(entries, target_inst, fallback_slot, 0u64, entries.length)
 }
 
 // Simulates intra-block EXISTING vs NEW slot occupancy to verify safe slot sharing.

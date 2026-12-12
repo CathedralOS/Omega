@@ -12,15 +12,19 @@ fn contains_sorted_qualification(
         std::cmp::Ordering::Equal => return true,
         std::cmp::Ordering::Greater => {}
     }
-    let Some(last) = projected.last() else {
+    let last_index = projected.len() - 1;
+    if last_index == 0 {
         return false;
-    };
-    match target.cmp(last) {
+    }
+    match target.cmp(&projected[last_index]) {
         std::cmp::Ordering::Greater => return false,
         std::cmp::Ordering::Equal => return true,
         std::cmp::Ordering::Less => {}
     }
-    projected.binary_search(target).is_ok()
+    if last_index <= 1 {
+        return false;
+    }
+    projected[1..last_index].binary_search(target).is_ok()
 }
 
 fn lookup_structural_domain(
@@ -34,12 +38,19 @@ fn lookup_structural_domain(
     if identity == first.id {
         return Some(first);
     }
-    let last = domains.last()?;
+    let last_index = domains.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = &domains[last_index];
     if identity > last.id {
         return None;
     }
     if identity == last.id {
         return Some(last);
+    }
+    if last_index <= 1 {
+        return None;
     }
     if let Ok(dense_index) = usize::try_from(identity.get() - 1)
         && let Some(candidate) = domains.get(dense_index)
@@ -47,10 +58,10 @@ fn lookup_structural_domain(
     {
         return Some(candidate);
     }
-    domains
+    domains[1..last_index]
         .binary_search_by_key(&identity, |domain| domain.id)
         .ok()
-        .map(|position| &domains[position])
+        .map(|offset| &domains[offset + 1])
 }
 
 impl TerminalExecution<'_> {

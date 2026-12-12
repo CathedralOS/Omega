@@ -131,12 +131,12 @@ machine drain_read_queue_step(
     out_read_indices: @mutable [u64],
     scan_cursor: u64,
     read_count: u64,
-    visited_mask: u64,
-    fuel: u64
+    visited_mask: u64
 ) -> ReadVisitOut
-    terminates by fuel
+    requires scan_cursor <= out_read_indices.length
+    terminates by out_read_indices.length - scan_cursor
 {
-    match fuel == 0u64 || scan_cursor >= read_count || scan_cursor >= out_read_indices.length {
+    match scan_cursor >= read_count || scan_cursor >= out_read_indices.length {
         true -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask },
         false -> {
             let m_idx: u64 = out_read_indices[scan_cursor];
@@ -147,7 +147,7 @@ machine drain_read_queue_step(
                 },
                 false -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask }
             };
-            drain_read_queue_step(machines, deps, out_read_indices, scan_cursor + 1u64, res.read_count, res.visited_mask, fuel - 1u64)
+            drain_read_queue_step(machines, deps, out_read_indices, scan_cursor + 1u64, res.read_count, res.visited_mask)
         }
     }
 }
@@ -158,11 +158,13 @@ machine read_machine_transitive_step(
     machine_idx: u64,
     out_read_indices: @mutable [u64],
     read_count: u64,
-    visited_mask: u64,
-    fuel: u64
+    visited_mask: u64
 ) -> ReadVisitOut {
     let enq: ReadVisitOut = enqueue_machine(machines, machine_idx, out_read_indices, read_count, visited_mask);
-    drain_read_queue_step(machines, deps, out_read_indices, read_count, enq.read_count, enq.visited_mask, fuel)
+    match read_count <= out_read_indices.length {
+        true -> drain_read_queue_step(machines, deps, out_read_indices, read_count, enq.read_count, enq.visited_mask),
+        false -> enq
+    }
 }
 
 machine seed_roots_step(
@@ -182,7 +184,7 @@ machine seed_roots_step(
         false -> {
             let sym: u64 = root_symbols[idx];
             let m_idx: u64 = find_machine_by_symbol_step(machines, sym, 0u64);
-            let res: ReadVisitOut = read_machine_transitive_step(machines, deps, m_idx, out_read_indices, read_count, visited_mask, 64u64);
+            let res: ReadVisitOut = read_machine_transitive_step(machines, deps, m_idx, out_read_indices, read_count, visited_mask);
             seed_roots_step(machines, deps, root_symbols, idx + 1u64, out_read_indices, res.read_count, res.visited_mask)
         }
     }
@@ -301,7 +303,7 @@ machine read_missing_indices_step(
         true -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask },
         false -> {
             let res: ReadVisitOut = match idx < missing.length {
-                true -> read_machine_transitive_step(machines, deps, missing[idx], out_read_indices, read_count, visited_mask, 64u64),
+                true -> read_machine_transitive_step(machines, deps, missing[idx], out_read_indices, read_count, visited_mask),
                 false -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask }
             };
             read_missing_indices_step(machines, deps, missing, missing_count, idx + 1u64, out_read_indices, res.read_count, res.visited_mask)
@@ -325,12 +327,12 @@ machine conformance_closure_step(
     visited_mask: u64,
     confs: @mutable [ConformanceKey],
     conf_count: u64,
-    rounds: u64,
-    fuel: u64
+    rounds: u64
 ) -> ClosureLoopOut
-    terminates by fuel
+    requires rounds <= 64u64
+    terminates by 64u64 - rounds
 {
-    match fuel == 0u64 || frontier_start > read_count || rounds >= 64u64 {
+    match frontier_start > read_count || rounds >= 64u64 {
         true -> ClosureLoopOut {
                 read_count: read_count,
                 visited_mask: visited_mask,
@@ -386,8 +388,7 @@ machine conformance_closure_step(
                                 added.visited_mask,
                                 confs,
                                 next_conf_count,
-                                rounds + 1u64,
-                                fuel - 1u64
+                                rounds + 1u64
                             )
                         }
                     }
@@ -492,8 +493,7 @@ public machine collect_demanded_mathematics(
                 seeded_all.visited_mask,
                 out_conformances,
                 0u64,
-                0u64,
-                64u64
+                0u64
             );
             let used_sources: u64 = collect_used_sources_mask_step(machines, out_read_indices, closed.read_count, 0u64, 0u64);
             let lemma_count: u64 = find_natural_fuel_lemmas_step(machines, used_sources, closed.visited_mask, 0u64, out_lemma_indices, 0u64);

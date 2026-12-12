@@ -78,16 +78,9 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
                         && transition.patterns.is_empty()
                         && transition.guard == TransitionGuardNode::Always
                         && transition.exit == TransitionExit::Ordinary
-                        && matches!(
-                            syntax_trees.statements.transition_target(transition.target),
-                            TransitionTargetNode::Value(_)
-                        ) =>
+                        && let TransitionTargetNode::Value(value) =
+                            syntax_trees.statements.transition_target(transition.target) =>
                 {
-                    let TransitionTargetNode::Value(value) =
-                        syntax_trees.statements.transition_target(transition.target)
-                    else {
-                        unreachable!("the guard matched a value target");
-                    };
                     tail_expression = *value;
                     tail_statement = Some(statement);
                 }
@@ -124,7 +117,11 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
             statements.retain(|statement| *statement != tail);
         }
     }
-    let statements = syntax_trees.statements.insert_block_statements(statements);
+    let statements = if statements.is_empty() {
+        HandleSpan::empty()
+    } else {
+        syntax_trees.statements.insert_block_statements(statements)
+    };
     let block = syntax_trees
         .expressions
         .insert(ExpressionNode::Block(TableBlockExpression {

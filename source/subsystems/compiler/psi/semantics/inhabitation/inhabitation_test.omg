@@ -106,136 +106,7 @@ public machine test_record_sum_and_case_exclusions()
             child_id: 1u64
         }
     ];
-    mutable case_empty: [bool; 128] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
+    mutable case_empty: [bool; 128];
     let res: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 6u64, @edges[..], 4u64, @mutable case_empty[..]);
     require_true(res.status == |inh|::INHAB_OK);
     // Empty types: {0, 2, 4}. Live/unknown: {1, 3, 5}.
@@ -253,136 +124,7 @@ public machine test_cycles_and_validation_errors()
     satisfies InhabitationTests::run
     crashes? Trap
 {
-    mutable case_empty: [bool; 128] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
+    mutable case_empty: [bool; 128];
 
     // Pure cycle without false seed (sparse IDs 10 <-> 20): stays Unknown!
     let cyc_unknown: [|inh|::TypeContractDesc; 2] = [
@@ -465,4 +207,297 @@ public machine test_cycles_and_validation_errors()
     let bad_case_edge: [|inh|::OwnedFieldEdge; 1] = [|inh|::OwnedFieldEdge { owner_idx: 0u64, is_case: true, case_idx: 0u64, child_id: 20u64 }];
     let r_case: |inh|::SolveResult = |inh|::solve_inhabitation(@cyc_unknown[..], 2u64, @bad_case_edge[..], 1u64, @mutable case_empty[..]);
     require_true(r_case.status == |inh|::INHAB_ERR_INVALID_CASE && r_case.offending_id == 10u64);
+}
+
+public machine test_repeated_fields_exclude_a_case_once()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 4];
+    types[0].id = 1u64;
+    types[0].is_sum = true;
+    types[0].case_count = 2u64;
+    types[1].id = 2u64;
+    types[1].is_sum = true;
+    types[1].case_count = 1u64;
+    types[2].id = 3u64;
+    types[3].id = 4u64;
+    types[3].requires_false = true;
+
+    // Both sums wait for type 3. Only the second sum loses its last case.
+    mutable edges: [|inh|::OwnedFieldEdge; 4];
+    edges[0].is_case = true;
+    edges[0].child_id = 3u64;
+    edges[1] = edges[0];
+    edges[2] = edges[0];
+    edges[2].owner_idx = 1u64;
+    edges[3].owner_idx = 2u64;
+    edges[3].child_id = 4u64;
+    mutable case_empty: [bool; 128];
+    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 4u64, @edges[..], 4u64, @mutable case_empty[..]);
+    require_true(result.status == |inh|::INHAB_OK && result.empty_type_mask == 14u64);
+    require_true(case_empty[0] && !case_empty[1] && case_empty[2]);
+}
+
+public machine test_seeded_sum_keeps_its_case_owner()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 3];
+    types[0].id = 1u64;
+    types[0].is_sum = true;
+    types[0].case_count = 1u64;
+    types[1].id = 2u64;
+    types[1].is_sum = true;
+    types[1].case_count = 2u64;
+    types[1].requires_false = true;
+    types[2].id = 3u64;
+    types[2].requires_false = true;
+    mutable edges: [|inh|::OwnedFieldEdge; 1];
+    edges[0].owner_idx = 1u64;
+    edges[0].is_case = true;
+    edges[0].child_id = 3u64;
+    mutable case_empty: [bool; 128];
+    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 1u64, @mutable case_empty[..]);
+    require_true(result.status == |inh|::INHAB_OK && result.empty_type_mask == 6u64);
+    require_true(!case_empty[0] && case_empty[1] && case_empty[2]);
+
+    // An excluded owner still has to name a declared child.
+    edges[0].child_id = 4u64;
+    let invalid: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 1u64, @mutable case_empty[..]);
+    require_true(invalid.status == |inh|::INHAB_ERR_MISSING_TYPE && invalid.offending_id == 4u64);
+    require_true(!case_empty[0] && case_empty[1] && case_empty[2]);
+
+    // Reusing the same output must clear proofs for cases that are now live.
+    types[1].requires_false = false;
+    edges[0].child_id = 3u64;
+    let updated: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 1u64, @mutable case_empty[..]);
+    require_true(updated.empty_type_mask == 4u64 && updated.status == |inh|::INHAB_OK);
+    require_true(!case_empty[0] && case_empty[1] && !case_empty[2]);
+}
+
+public machine test_excluded_cases_still_validate_later_fields()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 3];
+    types[0].id = 1u64;
+    types[0].is_sum = true;
+    types[0].case_count = 3u64;
+    types[0].excluded_case_mask = 1u64;
+    types[1].id = 2u64;
+    types[1].requires_false = true;
+    types[2].id = 3u64;
+    mutable edges: [|inh|::OwnedFieldEdge; 3];
+    edges[0].is_case = true;
+    edges[0].child_id = 3u64;
+    edges[1].is_case = true;
+    edges[1].case_idx = 1u64;
+    edges[1].child_id = 2u64;
+    edges[2] = edges[1];
+    edges[2].child_id = 3u64;
+    mutable case_empty: [bool; 128];
+    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 3u64, @mutable case_empty[..]);
+    require_true(result.status == |inh|::INHAB_OK && result.empty_type_mask == 2u64);
+    require_true(case_empty[0] && case_empty[1] && !case_empty[2]);
+    edges[0].child_id = 4u64;
+    let invalid: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 3u64, @mutable case_empty[..]);
+    require_true(invalid.status == |inh|::INHAB_ERR_MISSING_TYPE && invalid.offending_id == 4u64);
+    require_true(case_empty[0] && case_empty[1] && !case_empty[2]);
+}
+
+public machine test_cases_do_not_overlap_when_the_table_is_full()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 3];
+    types[0].id = 1u64;
+    types[0].is_sum = true;
+    types[0].case_count = 129u64;
+    types[1].id = 2u64;
+    types[1].is_sum = true;
+    types[1].case_count = 1u64;
+    types[2].id = 3u64;
+    types[2].requires_false = true;
+    mutable edges: [|inh|::OwnedFieldEdge; 1];
+    edges[0].is_case = true;
+    edges[0].child_id = 3u64;
+    mutable case_empty: [bool; 128];
+    case_empty[127] = true;
+    let oversized: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 1u64, @mutable case_empty[..]);
+    require_true(oversized.status == |inh|::INHAB_ERR_CAPACITY && oversized.offending_id == 1u64);
+    require_true(!case_empty[0] && oversized.empty_type_mask == 0u64);
+    types[0].case_count = 128u64;
+    let overflow: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 1u64, @mutable case_empty[..]);
+    require_true(overflow.status == |inh|::INHAB_ERR_CAPACITY && overflow.offending_id == 2u64);
+    require_true(!case_empty[0] && case_empty[127]);
+    types[0].case_count = 127u64;
+    let exact: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 1u64, @mutable case_empty[..]);
+    require_true(exact.status == |inh|::INHAB_OK && exact.empty_type_mask == 4u64);
+    require_true(case_empty[0] && !case_empty[127]);
+    types[0].id = 0u64;
+    let invalid: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 1u64, @edges[..], 0u64, @mutable case_empty[..]);
+    require_true(invalid.status == |inh|::INHAB_ERR_UNORDERED && invalid.offending_id == 0u64);
+    require_true(case_empty[0]);
+}
+
+public machine test_sparse_type_lookup_preserves_original_positions()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 5];
+    types[0].id = 1u64;
+    types[1].id = 3u64;
+    types[2].id = 5u64;
+    types[3].id = 9u64;
+    types[4].id = 18446744073709551615u64;
+    require_true(|inh|::find_type_index(@types[..], 0u64, 1u64) == |inh|::MAX_TYPES);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 0u64) == |inh|::MAX_TYPES);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 1u64) == 0u64);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 2u64) == |inh|::MAX_TYPES);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 3u64) == 1u64);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 5u64) == 2u64);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 7u64) == |inh|::MAX_TYPES);
+    require_true(|inh|::find_type_index(@types[..], 3u64, 9u64) == |inh|::MAX_TYPES);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 18446744073709551615u64) == 4u64);
+}
+
+public machine test_first_and_last_link_propagate()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 5];
+    types[0].id = 1u64;
+    types[1].id = 2u64;
+    types[1].is_sum = true;
+    types[1].case_count = 1u64;
+    types[2].id = 3u64;
+    types[3].id = 4u64;
+    types[4].id = 5u64;
+    types[4].requires_false = true;
+
+    // Link 1 is at the end of a chain of 254 edges. The next edge
+    // immediately excludes type 4. Link 256 waits for type 3.
+    mutable edges: [|inh|::OwnedFieldEdge; 256];
+    fill_fields(@mutable edges[..], 0u64);
+    edges[0].owner_idx = 2u64;
+    edges[254].owner_idx = 3u64;
+    edges[254].child_id = 5u64;
+    edges[255].owner_idx = 1u64;
+    edges[255].child_id = 3u64;
+    edges[255].is_case = true;
+    mutable case_empty: [bool; 128];
+    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 5u64, @edges[..], 256u64, @mutable case_empty[..]);
+    require_true(result.status == |inh|::INHAB_OK && result.empty_type_mask == 31u64);
+    require_true(case_empty[0]);
+
+    machine fill_fields(
+        edges: @mutable [|inh|::OwnedFieldEdge],
+        index: u64
+    )
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        transition index < edges.length {
+            true -> {
+                edges[index].child_id = 4u64;
+                fill_fields(edges, index + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+public machine test_seed_mask_ends_at_the_sixty_fourth_case()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 3];
+    types[0].id = 1u64;
+    types[0].is_sum = true;
+    types[0].case_count = 65u64;
+    types[0].excluded_case_mask = 18446744073709551615u64;
+    types[1].id = 2u64;
+    types[1].is_sum = true;
+    types[1].case_count = 1u64;
+    types[1].excluded_case_mask = 1u64;
+    types[2].id = 3u64;
+    types[2].is_sum = true;
+    types[2].excluded_case_mask = 1u64;
+    mutable edges: [|inh|::OwnedFieldEdge; 1];
+    mutable case_empty: [bool; 128];
+    case_empty[64] = true;
+    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 0u64, @mutable case_empty[..]);
+    require_true(result.status == |inh|::INHAB_OK && result.empty_type_mask == 2u64);
+    require_true(case_empty[0] && case_empty[63] && !case_empty[64] && case_empty[65]);
+}
+
+public machine test_full_case_count_and_exclusion_queue()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    // Type 64 has 128 cases, all requiring type 1. Types 2 through 63
+    // depend on type 64 and themselves. The seed needs no queue slot,
+    // so all 63 remaining types can have waiting dependents.
+    mutable types: [|inh|::TypeContractDesc; 64];
+    mutable edges: [|inh|::OwnedFieldEdge; 252];
+    fill_types(@mutable types[..], 0u64);
+    types[0].requires_false = true;
+    types[63].is_sum = true;
+    types[63].case_count = 128u64;
+    fill_dependencies(@mutable edges[..], 0u64);
+    mutable case_empty: [bool; 128];
+    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 64u64, @edges[..], 252u64, @mutable case_empty[..]);
+    require_true(result.status == |inh|::INHAB_OK && result.empty_type_mask == 18446744073709551615u64);
+    require_true(case_empty[0] && case_empty[127]);
+
+    machine fill_types(
+        types: @mutable [|inh|::TypeContractDesc],
+        index: u64
+    )
+        requires index <= types.length
+        terminates by types.length - index
+    {
+        transition index < types.length {
+            true -> {
+                types[index].id = index + 1u64;
+                fill_types(types, index + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine fill_dependencies(
+        edges: @mutable [|inh|::OwnedFieldEdge],
+        index: u64
+    )
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        transition index < edges.length {
+            true -> {
+                match {
+                    index < 62u64 -> {
+                        edges[index].owner_idx = index + 1u64;
+                        edges[index].child_id = 64u64;
+                    },
+                    index < 124u64 -> {
+                        edges[index].owner_idx = index - 61u64;
+                        edges[index].child_id = index - 60u64;
+                    },
+                    _ -> {
+                        edges[index].is_case = true;
+                        edges[index].case_idx = index - 124u64;
+                        edges[index].owner_idx = 63u64;
+                        edges[index].child_id = 1u64;
+                    }
+                };
+                fill_dependencies(edges, index + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
 }

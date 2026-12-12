@@ -1,4 +1,5 @@
 use vector_promotion.omg as vp;
+use vzeroupper_and_movemask.omg as vz;
 
 public trait VectorPromotionTests {
     machine run()
@@ -97,4 +98,140 @@ public machine test_edge_copy_and_movemask_fusion()
     require_true(!|vp|::can_fuse_movemask_pair(1u64, 2u64, true, true, true, true));
     require_true(!|vp|::can_fuse_movemask_pair(1u64, 2u64, true, false, false, true));
     require_true(!|vp|::can_fuse_movemask_pair(1u64, 2u64, true, true, false, false));
+}
+
+public machine test_vzeroupper_module_propagation_and_contracts()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // Classification helpers.
+    require_true(!|vz|::needs_vzeroupper_before_inst(|vz|::INST_CALL_UNIT, |vz|::CALL_TARGET_DIRECT_MACHINE));
+    require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_CALL_SCALAR, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
+    require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_NORMALIZED_FOREIGN_CALL, |vz|::CALL_TARGET_NONE));
+    require_true(|vz|::needs_vzeroupper_before_inst(|vz|::INST_HOSTED_READ_BYTE, |vz|::CALL_TARGET_NONE));
+    require_true(|vz|::is_indirect_callable_call(|vz|::INST_TAIL_CALL, |vz|::CALL_TARGET_INDIRECT_CALLABLE));
+    let target_hit: |vz|::DirectCallTargetResult = |vz|::direct_call_target(|vz|::INST_CALL_AGGREGATE, |vz|::CALL_TARGET_DIRECT_MACHINE, 42u32);
+    let target_miss: |vz|::DirectCallTargetResult = |vz|::direct_call_target(|vz|::INST_CALL_AGGREGATE, |vz|::CALL_TARGET_INDIRECT_CALLABLE, 42u32);
+    require_true(target_hit.found && target_hit.machine_id == 42u32 && !target_miss.found);
+
+    // Module with no dirty YMM functions returns early with all false.
+    mutable clean_fns: [|vz|::ModuleFunctionVzeroupperInfo; 16];
+    clean_fns[0u64].is_entry_machine = true;
+    clean_fns[1u64].has_indirect_callable_call = true;
+    mutable no_edges: [|vz|::CallGraphEdge; 32];
+    let clean_res: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@clean_fns, 2u64, @no_edges, 0u64, true);
+    require_true(!clean_res.any_dirty_ymm && !clean_res.may_dirty_ymm[0u64] && !clean_res.may_dirty_ymm[1u64]);
+
+    // Module with 4 functions:
+    // fn0 (entry) --direct--> fn1 --direct--> fn2 (directly dirties YMM),
+    // fn0 --tail--> fn3 (called internally only via tail call from entry, has indirect call).
+    // Expected may_dirty_ymm: fn2 (direct), fn1 (calls fn2), fn0 (calls fn1), fn3 (indirect call) -> all true.
+    // Expected returns_to_foreign (with contracts): fn0 (entry), fn3 (tail-called from fn0); fn1 & fn2 stay internal (false)!
+    mutable fns: [|vz|::ModuleFunctionVzeroupperInfo; 16];
+    fns[0u64].is_entry_machine = true;
+    fns[2u64].directly_dirties_ymm = true;
+    fns[3u64].has_indirect_callable_call = true;
+    mutable edges: [|vz|::CallGraphEdge; 32];
+    edges[0u64] = |vz|::CallGraphEdge { caller_index: 0u64, callee_index: 1u64, is_tail_call: false };
+    edges[1u64] = |vz|::CallGraphEdge { caller_index: 1u64, callee_index: 2u64, is_tail_call: false };
+    edges[2u64] = |vz|::CallGraphEdge { caller_index: 0u64, callee_index: 3u64, is_tail_call: true };
+    let res_contracts: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@fns, 4u64, @edges, 3u64, true);
+    require_true(res_contracts.any_dirty_ymm && res_contracts.may_dirty_ymm[0u64] && res_contracts.may_dirty_ymm[1u64] && res_contracts.may_dirty_ymm[2u64]
+        && res_contracts.may_dirty_ymm[3u64] && res_contracts.returns_to_foreign[0u64] && !res_contracts.returns_to_foreign[1u64] && !res_contracts.returns_to_foreign[2u64]
+        && res_contracts.returns_to_foreign[3u64]);
+
+    // Without execution contracts, every function is conservatively treated as returning to foreign.
+    let res_no_contracts: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@fns, 4u64, @edges, 3u64, false);
+    require_true(res_no_contracts.returns_to_foreign[0u64] && res_no_contracts.returns_to_foreign[1u64] && res_no_contracts.returns_to_foreign[2u64]
+        && res_no_contracts.returns_to_foreign[3u64]);
+}
+
+public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // Block: [0] SaveFloatingControl(op=9), [1] Other(id=2), [2] NormalizedForeignCall(op=9), [3] DirectCall(id=4)
+    // Ending in Return with emit_before_return=true.
+    // Expected: VZeroUpper inserted BEFORE SaveFloatingControl (slot 0), NOT before DirectCall, AND VZeroUpper appended before Return.
+    mutable items: [|vz|::BlockInstructionItem; 16];
+    items[0u64].instruction_id = 1u32;
+    items[0u64].kind_tag = |vz|::INST_SAVE_FLOATING_CONTROL;
+    items[0u64].has_boundary_operation = true;
+    items[0u64].boundary_operation_id = 9u32;
+    items[1u64].instruction_id = 2u32;
+    items[1u64].kind_tag = |vz|::INST_OTHER;
+    items[2u64].instruction_id = 3u32;
+    items[2u64].kind_tag = |vz|::INST_NORMALIZED_FOREIGN_CALL;
+    items[2u64].has_boundary_operation = true;
+    items[2u64].boundary_operation_id = 9u32;
+    items[3u64].instruction_id = 4u32;
+    items[3u64].kind_tag = |vz|::INST_CALL_SCALAR;
+    items[3u64].call_target_kind = |vz|::CALL_TARGET_DIRECT_MACHINE;
+    let res: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@items, 4u64, true, true, 100u32);
+    require_true(res.inserted && res.instruction_count == 6u64 && res.instructions[0u64].kind_tag == |vz|::INST_VZEROUPPER && res.instructions[0u64].instruction_id == 100u32
+        && res.instructions[1u64].kind_tag == |vz|::INST_SAVE_FLOATING_CONTROL && res.instructions[2u64].kind_tag == |vz|::INST_OTHER && res.instructions[3u64].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL
+        && res.instructions[4u64].kind_tag == |vz|::INST_CALL_SCALAR && res.instructions[5u64].kind_tag == |vz|::INST_VZEROUPPER && res.instructions[5u64].instruction_id == 101u32
+        && res.next_instruction_id == 102u32);
+
+    // Re-running on already-zeroed block inserts nothing (idempotent!).
+    let res_idem: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@res.instructions, res.instruction_count, true, true, 200u32);
+    require_true(!res_idem.inserted && res_idem.instruction_count == 6u64 && res_idem.next_instruction_id == 200u32);
+}
+
+public machine test_movemask_bitwise_fusion_block_rewrite()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // [0] movemask(v0 -> v2, prov=1)
+    // [1] zext32(v2 -> v3, prov=2)
+    // [2] movemask(v1 -> v4, prov=4)
+    // [3] copy(v4 -> v5, prov=8)
+    // [4] bitwise_or(v3, v5 -> v6, prov=16, id=50)
+    // All intermediate vregs (v2, v3, v4, v5) have use_count == 1.
+    // Expected: 2 instructions:
+    // [0] PackedBitOrU8x16(v0, v1 -> v10, id=90)
+    // [1] PackedMovemaskU8x16(v10 -> v6, id=50, prov=1|2|4|8|16 = 31)
+    mutable items: [|vz|::BlockInstructionItem; 16];
+    items[0u64].instruction_id = 10u32;
+    items[0u64].kind_tag = |vz|::INST_PACKED_MOVEMASK_U8X16;
+    items[0u64].operand_0 = 0u32;
+    items[0u64].operand_1 = 2u32;
+    items[0u64].provenance_mask = 1u64;
+    items[1u64].instruction_id = 11u32;
+    items[1u64].kind_tag = |vz|::INST_ZERO_EXTEND_U32;
+    items[1u64].operand_0 = 2u32;
+    items[1u64].operand_1 = 3u32;
+    items[1u64].provenance_mask = 2u64;
+    items[2u64].instruction_id = 12u32;
+    items[2u64].kind_tag = |vz|::INST_PACKED_MOVEMASK_U8X16;
+    items[2u64].operand_0 = 1u32;
+    items[2u64].operand_1 = 4u32;
+    items[2u64].provenance_mask = 4u64;
+    items[3u64].instruction_id = 13u32;
+    items[3u64].kind_tag = |vz|::INST_COPY_I64;
+    items[3u64].operand_0 = 4u32;
+    items[3u64].operand_1 = 5u32;
+    items[3u64].provenance_mask = 8u64;
+    items[4u64].instruction_id = 50u32;
+    items[4u64].kind_tag = |vz|::INST_BITWISE_OR_I64;
+    items[4u64].operand_0 = 3u32;
+    items[4u64].operand_1 = 5u32;
+    items[4u64].operand_2 = 6u32;
+    items[4u64].provenance_mask = 16u64;
+    mutable uses: [u32; 32];
+    uses[2u64] = 1u32;
+    uses[3u64] = 1u32;
+    uses[4u64] = 1u32;
+    uses[5u64] = 1u32;
+    let fused: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@items, 5u64, true, true, @uses, 0u64, 90u32, 10u32);
+    require_true(fused.changed && fused.instruction_count == 2u64 && fused.instructions[0u64].kind_tag == |vz|::INST_PACKED_BIT_OR_U8X16 && fused.instructions[0u64].instruction_id == 90u32
+        && fused.instructions[0u64].operand_0 == 0u32 && fused.instructions[0u64].operand_1 == 1u32 && fused.instructions[0u64].operand_2 == 10u32
+        && fused.instructions[1u64].kind_tag == |vz|::INST_PACKED_MOVEMASK_U8X16 && fused.instructions[1u64].instruction_id == 50u32 && fused.instructions[1u64].operand_0 == 10u32
+        && fused.instructions[1u64].operand_1 == 6u32 && fused.instructions[1u64].provenance_mask == 31u64 && fused.next_instruction_id == 91u32
+        && fused.next_vreg_id == 11u32);
+
+    // Multi-use intermediate vreg (v2 used twice) blocks fusion.
+    uses[2u64] = 2u32;
+    let blocked: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@items, 5u64, true, true, @uses, 0u64, 90u32, 10u32);
+    require_true(!blocked.changed && blocked.instruction_count == 5u64);
 }

@@ -56,6 +56,33 @@ machine claim_path_overlap_and_unique_ids_test()
     assert_true(!|sclaims|::validate_strictly_increasing_ids(@dup[..]));
 }
 
+machine ordered_and_permuted_claim_paths_test()
+    satisfies PsiSemanticsStructuralSubstitutionTests::run
+    crashes? Trap
+{
+    let segments: [|sclaims|::ClaimPathSeg; 4] = [
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_CASE, id: 8u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 1u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIXED_INDEX, id: 0u32 },
+        |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 2u32 }
+    ];
+    let payload: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 0u64, len: 2u64 };
+    let selected: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 0u64, len: 1u64 };
+    let field: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 1u64, len: 1u64 };
+    let element: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 2u64, len: 1u64 };
+    let sibling: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 3u64, len: 1u64 };
+    let paths: [|sclaims|::PathSlice; 6] = [payload, field, sibling, element, selected, field];
+    assert_true(!|sclaims|::catalogue_has_overlap(@paths[..4u64], @segments[..]));
+    assert_true(!|sclaims|::catalogue_has_overlap(@paths[1u64..5u64], @segments[..]));
+    assert_true(|sclaims|::catalogue_has_overlap(@paths[..5u64], @segments[..]));
+    assert_true(|sclaims|::catalogue_has_overlap(@paths[1u64..], @segments[..]));
+
+    let truncated: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 3u64, len: 2u64 };
+    let absent: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 5u64, len: 0u64 };
+    assert_true(!|sclaims|::path_starts_with(@segments[..], truncated, sibling));
+    assert_true(!|sclaims|::path_equals(@segments[..], absent, absent));
+}
+
 machine matches_claim_paths_and_returns_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
     crashes? Trap
@@ -99,6 +126,77 @@ machine matches_claim_paths_and_returns_test()
     ];
     let returns_pair: [|sclaims|::ReturnSlice; 1] = [|sclaims|::ReturnSlice { start: 0u64, len: 2u64 }];
     assert_true(!|sclaims|::matches_claim_paths(@cat[..], @segs[..], @returns_pair[..], @bindings_bad_order[..]));
+}
+
+machine claim_spans_and_empty_returns_test()
+    satisfies PsiSemanticsStructuralSubstitutionTests::run
+    crashes? Trap
+{
+    let segments: [|sclaims|::ClaimPathSeg; 1] = [|sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_CASE, id: 1u32 }];
+    let root: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 1u64, len: 0u64 };
+    let paths: [|sclaims|::PathSlice; 4] = [
+        root,
+        root,
+        |sclaims|::PathSlice { start: 0u64, len: 1u64 },
+        |sclaims|::PathSlice { start: 1u64, len: 1u64 }
+    ];
+    let bindings: [|sclaims|::ReturnClaimBinding; 1] = [|sclaims|::ReturnClaimBinding { claim_id: 1u32, path_start: 2u64, path_len: 0u64 }];
+    let returns: [|sclaims|::ReturnSlice; 3] = [
+        |sclaims|::ReturnSlice { start: 1u64, len: 0u64 },
+        |sclaims|::ReturnSlice { start: 2u64, len: 0u64 },
+        |sclaims|::ReturnSlice { start: 0u64, len: 1u64 }
+    ];
+    assert_true(|sclaims|::matches_claim_paths(@paths[..0u64], @segments[..], @returns[..1u64], @bindings[..]));
+    assert_true(|sclaims|::matches_claim_paths(@paths[2u64..3u64], @segments[..], @returns[..1u64], @bindings[..]));
+    assert_true(!|sclaims|::matches_claim_paths(@paths[..0u64], @segments[..], @returns[1u64..2u64], @bindings[..]));
+    assert_true(!|sclaims|::matches_claim_paths(@paths[..1u64], @segments[..], @returns[2u64..], @bindings[..]));
+    assert_true(!|sclaims|::matches_claim_paths(@paths[..2u64], @segments[..], @returns[..0u64], @bindings[..]));
+    assert_true(!|sclaims|::matches_claim_paths(@paths[3u64..], @segments[..], @returns[..0u64], @bindings[..]));
+}
+
+machine fill_claim_catalogue(
+    segments: @mutable [|sclaims|::ClaimPathSeg],
+    paths: @mutable [|sclaims|::PathSlice],
+    index: u64
+) -> u64
+    requires segments.length == 64u64 && paths.length == 64u64 && index <= 64u64
+    terminates by 64u64 - index
+{
+    transition index < 64u64 {
+        true -> {
+            let kind: u8 = match index == 63u64 {
+                true -> |sclaims|::SEG_FIELD,
+                false -> |sclaims|::SEG_CASE
+            };
+            segments[index] = |sclaims|::ClaimPathSeg { kind: kind, id: (index + 1u64) as u32 };
+            paths[index] = |sclaims|::PathSlice { start: index, len: 1u64 };
+            fill_claim_catalogue(segments, paths, index + 1u64)
+        },
+        _ -> index
+    }
+}
+
+machine full_claim_mask_test()
+    satisfies PsiSemanticsStructuralSubstitutionTests::run
+    crashes? Trap
+{
+    mutable segments: [|sclaims|::ClaimPathSeg; 64];
+    mutable paths: [|sclaims|::PathSlice; 64];
+    assert_true(fill_claim_catalogue(@mutable segments[..], @mutable paths[..], 0u64) == 64u64);
+    let bindings: [|sclaims|::ReturnClaimBinding; 3] = [
+        |sclaims|::ReturnClaimBinding { claim_id: 1u32, path_start: 0u64, path_len: 1u64 },
+        |sclaims|::ReturnClaimBinding { claim_id: 2u32, path_start: 63u64, path_len: 1u64 },
+        |sclaims|::ReturnClaimBinding { claim_id: 3u32, path_start: 63u64, path_len: 1u64 }
+    ];
+    let returns: [|sclaims|::ReturnSlice; 4] = [
+        |sclaims|::ReturnSlice { start: 0u64, len: 2u64 },
+        |sclaims|::ReturnSlice { start: 2u64, len: 1u64 },
+        |sclaims|::ReturnSlice { start: 0u64, len: 1u64 },
+        |sclaims|::ReturnSlice { start: 1u64, len: 2u64 }
+    ];
+    assert_true(|sclaims|::matches_claim_paths(@paths[..], @segments[..], @returns[..2u64], @bindings[..]));
+    assert_true(!|sclaims|::matches_claim_paths(@paths[..], @segments[..], @returns[2u64..3u64], @bindings[..]));
+    assert_true(!|sclaims|::matches_claim_paths(@paths[..], @segments[..], @returns[3u64..], @bindings[..]));
 }
 
 machine bound_scalar_limits_and_path_rebase_test()

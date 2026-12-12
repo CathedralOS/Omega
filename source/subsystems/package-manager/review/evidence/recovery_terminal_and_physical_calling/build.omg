@@ -1,0 +1,10 @@
+use recovery_terminal_and_physical_calling_test.omg as recovery_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package {
+        name: "review_evidence_recovery_terminal_and_physical_calling"
+    };
+    _ = builder.tests.group::<|recovery_test|::RecoveryTerminalAndPhysicalCallingTests::run>();
+}

@@ -123,7 +123,7 @@ machine dag_visit_root(
     mutable st_l: [u8; 256]; // 0 = enter, 1 = leave
     st_h[0] = root;
     st_l[0] = 0;
-    walk(ks, @mutable st_h, @mutable st_l, 1, post_len, 1048576)
+    walk(ks, @mutable st_h, @mutable st_l, 1, post_len, 16384)
 
     machine walk(
         ks: @mutable MathKernelState,
@@ -131,157 +131,63 @@ machine dag_visit_root(
         st_l: @mutable [u8; 256],
         sp: u32,
         plen: u32,
-        fuel: u32
+        rem_unvisited: u32
     ) -> |sub|::TermRes
-        terminates by fuel
+        requires sp <= 256, rem_unvisited <= 16384
+        terminates by 257 * rem_unvisited + sp
     {
-        transition sp > 0 && sp <= 256 {
+        transition sp > 0 {
+            false -> |sub|::TermRes { handle: plen, err: |lvl|::ERR_OK },
             true -> {
-                transition fuel > 0 {
-                    true -> pop(ks, st_h, st_l, sp - 1, plen, fuel - 1),
-                    _ -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_STEP_CEILING }
+                let nsp: u32 = sp - 1;
+                let h: u32 = st_h[nsp];
+                let leaving: u8 = st_l[nsp];
+                transition h > 0 && h < ks.ta.count && h < 16384 {
+                    false -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_DUMMY_TERM },
+                    true -> {
+                        transition leaving != 0 {
+                            true -> {
+                                ks.dag_color[h] = 2;
+                                transition plen < 16384 {
+                                    false -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_ARENA_OVERFLOW },
+                                    true -> {
+                                        ks.dag_post[plen] = h;
+                                        walk(ks, st_h, st_l, nsp, plen + 1, rem_unvisited)
+                                    }
+                                }
+                            },
+                            false -> {
+                                let c: u8 = ks.dag_color[h];
+                                transition {
+                                    c == 2 -> walk(ks, st_h, st_l, nsp, plen, rem_unvisited),
+                                    c == 1 -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_DUMMY_TERM },
+                                    _ -> {
+                                        ks.dag_color[h] = 1;
+                                        let dl: u32 = ks.dag_dirty_len;
+                                        transition dl < 16384 && rem_unvisited > 0 {
+                                            false -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_ARENA_OVERFLOW },
+                                            true -> {
+                                                ks.dag_dirty[dl] = h as u16;
+                                                ks.dag_dirty_len = dl + 1;
+                                                st_h[nsp] = h;
+                                                st_l[nsp] = 1;
+                                                let t: u8 = ks.ta.tag[h];
+                                                let nsp2: u32 = push_ch(ks, st_h, st_l, nsp + 1, h, 0, |tm|::term_subterm_count(t));
+                                                let next_rem: u32 = rem_unvisited - 1;
+                                                transition 257 * next_rem + nsp2 < 257 * rem_unvisited + sp {
+                                                    true -> walk(ks, st_h, st_l, nsp2, plen, next_rem),
+                                                    false -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_ARENA_OVERFLOW }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            },
-            _ -> |sub|::TermRes { handle: plen, err: |lvl|::ERR_OK }
+            }
         }
-    }
-    machine pop(
-        ks: @mutable MathKernelState,
-        st_h: @mutable [u32; 256],
-        st_l: @mutable [u8; 256],
-        nsp: u32,
-        plen: u32,
-        fuel: u32
-    ) -> |sub|::TermRes
-        requires nsp < 256
-    {
-        let h: u32 = st_h[nsp];
-        let leaving: u8 = st_l[nsp];
-        transition h > 0 && h < ks.ta.count && h < 16384 {
-            true -> step(ks, st_h, st_l, nsp, plen, h, leaving, fuel),
-            _ -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_DUMMY_TERM }
-        }
-    }
-    machine step(
-        ks: @mutable MathKernelState,
-        st_h: @mutable [u32; 256],
-        st_l: @mutable [u8; 256],
-        nsp: u32,
-        plen: u32,
-        h: u32,
-        leaving: u8,
-        fuel: u32
-    ) -> |sub|::TermRes
-        requires nsp < 256, h < 16384
-    {
-        transition leaving != 0 {
-            true -> do_leave(ks, st_h, st_l, nsp, plen, h, fuel),
-            _ -> do_enter(ks, st_h, st_l, nsp, plen, h, fuel)
-        }
-    }
-    machine do_leave(
-        ks: @mutable MathKernelState,
-        st_h: @mutable [u32; 256],
-        st_l: @mutable [u8; 256],
-        nsp: u32,
-        plen: u32,
-        h: u32,
-        fuel: u32
-    ) -> |sub|::TermRes
-        requires h < 16384
-    {
-        ks.dag_color[h] = 2;
-        transition plen < 16384 {
-            true -> rec_post(ks, st_h, st_l, nsp, plen, h, fuel),
-            _ -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_ARENA_OVERFLOW }
-        }
-        machine rec_post(
-            ks: @mutable MathKernelState,
-            st_h: @mutable [u32; 256],
-            st_l: @mutable [u8; 256],
-            nsp: u32,
-            plen: u32,
-            h: u32,
-            fuel: u32
-        ) -> |sub|::TermRes
-            requires plen < 16384
-        {
-            ks.dag_post[plen] = h;
-            walk(ks, st_h, st_l, nsp, plen + 1, fuel)
-        }
-    }
-    machine do_enter(
-        ks: @mutable MathKernelState,
-        st_h: @mutable [u32; 256],
-        st_l: @mutable [u8; 256],
-        nsp: u32,
-        plen: u32,
-        h: u32,
-        fuel: u32
-    ) -> |sub|::TermRes
-        requires nsp < 256, h < 16384
-    {
-        let c: u8 = ks.dag_color[h];
-        transition c == 2 {
-            true -> walk(ks, st_h, st_l, nsp, plen, fuel),
-            _ -> chk_cycle(ks, st_h, st_l, nsp, plen, h, c, fuel)
-        }
-    }
-    machine chk_cycle(
-        ks: @mutable MathKernelState,
-        st_h: @mutable [u32; 256],
-        st_l: @mutable [u8; 256],
-        nsp: u32,
-        plen: u32,
-        h: u32,
-        c: u8,
-        fuel: u32
-    ) -> |sub|::TermRes
-        requires nsp < 256, h < 16384
-    {
-        // Color 1 = currently on DFS stack -> CYCLE! Reject with ERR_DUMMY_TERM.
-        transition c == 1 {
-            true -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_DUMMY_TERM },
-            _ -> mark_and_push(ks, st_h, st_l, nsp, plen, h, fuel)
-        }
-    }
-    machine mark_and_push(
-        ks: @mutable MathKernelState,
-        st_h: @mutable [u32; 256],
-        st_l: @mutable [u8; 256],
-        nsp: u32,
-        plen: u32,
-        h: u32,
-        fuel: u32
-    ) -> |sub|::TermRes
-        requires nsp < 256, h < 16384
-    {
-        ks.dag_color[h] = 1;
-        let dl: u32 = ks.dag_dirty_len;
-        transition dl < 16384 {
-            true -> rec_d(ks, st_h, st_l, nsp, plen, h, dl, fuel),
-            _ -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_ARENA_OVERFLOW }
-        }
-    }
-    machine rec_d(
-        ks: @mutable MathKernelState,
-        st_h: @mutable [u32; 256],
-        st_l: @mutable [u8; 256],
-        nsp: u32,
-        plen: u32,
-        h: u32,
-        dl: u32,
-        fuel: u32
-    ) -> |sub|::TermRes
-        requires nsp < 256, h < 16384, dl < 16384
-    {
-        ks.dag_dirty[dl] = h as u16;
-        ks.dag_dirty_len = dl + 1;
-        st_h[nsp] = h;
-        st_l[nsp] = 1;
-        let t: u8 = ks.ta.tag[h];
-        let nsp2: u32 = push_ch(ks, st_h, st_l, nsp + 1, h, 0, |tm|::term_subterm_count(t));
-        walk(ks, st_h, st_l, nsp2, plen, fuel)
     }
     machine push_ch(
         ks: @MathKernelState,
@@ -292,7 +198,8 @@ machine dag_visit_root(
         i: u32,
         n: u32
     ) -> u32
-        requires i <= 4
+        requires sp <= 256, i <= 4
+        ensures result <= 256
         terminates by 4 - i
     {
         transition i < n && i < 4 && sp < 256 {
@@ -310,6 +217,7 @@ machine dag_visit_root(
         n: u32
     ) -> u32
         requires sp < 256, i < 4
+        ensures result <= 256
     {
         st_h[sp] = |tm|::term_get_child(@ks.ta, h, i);
         st_l[sp] = 0;

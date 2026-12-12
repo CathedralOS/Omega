@@ -1,0 +1,422 @@
+// Host clock, Linux process-identity syscall status, Windows GUI (user32/gdi32),
+// and Windows Winsock2 (ws2_32) validation & aligned buffer packing policies.
+// Mirrors `source-rust/subsystems/interpreter/host/native-worker/src/`:
+// - `host_clock.rs`
+// - `host_process.rs`
+// - `host_windows_gui.rs`
+// - `host_windows_network.rs`
+
+use {wire}/codec_bytes.omg as cb;
+
+public const NANOSECONDS_PER_SECOND: u64 = 1000000000u64;
+public const MAX_U64_SECONDS_FOR_NANOS: u64 = 18446744073u64;
+public const WINDOWS_CLOCK_REALTIME: u32 = 0u32;
+public const WINDOWS_CLOCK_MONOTONIC: u32 = 1u32;
+
+public const LINUX_MAX_ERRNO: i32 = 4095i32;
+public const I32_MIN_AS_I64: i64 = -2147483648i64;
+public const I32_MAX_AS_I64: i64 = 2147483647i64;
+
+public const WIN64_MESSAGE_BYTES: u64 = 48u64;
+public const WIN64_MESSAGE_WORDS: u64 = 6u64;
+public const WIN32_RECT_BYTES: u64 = 16u64;
+public const WIN32_RECT_WORDS: u64 = 4u64;
+public const BITMAP_INFO_HEADER_MIN_BYTES: u64 = 40u64;
+public const BITMAP_REQUIRED_BPP: u16 = 32u16;
+
+public const WINSOCK_WSA_DATA_BYTES: u64 = 512u64;
+public const WINSOCK_ADDR_BUFFER_BYTES: u64 = 28u64;
+public const WINSOCK_OPTVAL_BUFFER_BYTES: u64 = 4u64;
+
+// --- Host Clock (`host_clock.rs`) ---
+
+public const CLOCK_OK: u8 = 0u8;
+public const CLOCK_ERR_NEGATIVE_SECONDS: u8 = 1u8;
+public const CLOCK_ERR_NEGATIVE_NANOSECONDS: u8 = 2u8;
+public const CLOCK_ERR_INVALID_TIMESPEC: u8 = 3u8;
+public const CLOCK_ERR_OVERFLOW: u8 = 4u8;
+public const CLOCK_ERR_UNSUPPORTED_SELECTOR: u8 = 5u8;
+
+public data ClockReadingResult [copy] {
+    status: u8;
+    nanoseconds: u64;
+}
+
+public machine validate_windows_clock_selector(
+    selector: u32
+) -> u8 {
+    match selector == WINDOWS_CLOCK_REALTIME || selector == WINDOWS_CLOCK_MONOTONIC {
+        true -> CLOCK_OK,
+        false -> CLOCK_ERR_UNSUPPORTED_SELECTOR
+    }
+}
+
+data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_mul_u64(
+    lhs: u64,
+    rhs: u64
+) -> CheckedU64 {
+    step(lhs, rhs, 0u64)
+
+    machine step(
+        addend: u64,
+        multiplier: u64,
+        accumulator: u64
+    ) -> CheckedU64
+        terminates by multiplier
+    {
+        transition {
+            multiplier == 0u64 -> CheckedU64 { ok: true, value: accumulator },
+            _ -> {
+                let odd_bit: bool = (multiplier & 1u64) == 1u64;
+                match odd_bit && addend > 18446744073709551615u64 - accumulator {
+                    true -> CheckedU64 { ok: false, value: 0u64 },
+                    false -> {
+                        let next_accumulator: u64 = match odd_bit {
+                            true -> accumulator + addend,
+                            false -> accumulator
+                        };
+                        let next_multiplier: u64 = multiplier / 2u64;
+                        match next_multiplier == 0u64 {
+                            true -> CheckedU64 { ok: true, value: next_accumulator },
+                            false ->
+                                match addend > 9223372036854775807u64 {
+                                    true -> CheckedU64 { ok: false, value: 0u64 },
+                                    false -> step(addend << 1u64, next_multiplier, next_accumulator)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine timespec_to_nanoseconds(
+    seconds: i64,
+    nanoseconds: i64
+) -> ClockReadingResult {
+    match seconds < 0i64 {
+        true -> ClockReadingResult { status: CLOCK_ERR_NEGATIVE_SECONDS, nanoseconds: 0u64 },
+        false ->
+            match nanoseconds < 0i64 {
+                true -> ClockReadingResult { status: CLOCK_ERR_NEGATIVE_NANOSECONDS, nanoseconds: 0u64 },
+                false -> {
+                    let unsigned_seconds: u64 = seconds as u64;
+                    let unsigned_nanos: u64 = nanoseconds as u64;
+                    match unsigned_nanos >= NANOSECONDS_PER_SECOND {
+                        true -> ClockReadingResult { status: CLOCK_ERR_INVALID_TIMESPEC, nanoseconds: 0u64 },
+                        false -> {
+                            let scaled_seconds: CheckedU64 = checked_mul_u64(unsigned_seconds, NANOSECONDS_PER_SECOND);
+                            match !scaled_seconds.ok {
+                                true -> ClockReadingResult { status: CLOCK_ERR_OVERFLOW, nanoseconds: 0u64 },
+                                false ->
+                                    match unsigned_nanos > 18446744073709551615u64 - scaled_seconds.value {
+                                        true -> ClockReadingResult { status: CLOCK_ERR_OVERFLOW, nanoseconds: 0u64 },
+                                        false -> ClockReadingResult {
+                                                status: CLOCK_OK,
+                                                nanoseconds: scaled_seconds.value + unsigned_nanos
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// --- Host Process Identity (`host_process.rs`) ---
+
+public const PROCESS_OK: u8 = 0u8;
+public const PROCESS_ERR_UNSUPPORTED_HOST: u8 = 1u8;
+public const PROCESS_ERR_MISSING_ERRNO: u8 = 2u8;
+public const PROCESS_ERR_STATUS_OVERFLOW: u8 = 3u8;
+
+public data ProcessIdentityResult [copy] {
+    status: u8;
+    process_value: i32;
+}
+
+public machine translate_linux_process_status(
+    is_linux_host: bool,
+    raw_status: i64,
+    has_errno: bool,
+    raw_errno: i32
+) -> ProcessIdentityResult {
+    match !is_linux_host {
+        true -> ProcessIdentityResult { status: PROCESS_ERR_UNSUPPORTED_HOST, process_value: 0i32 },
+        false ->
+            match raw_status == -1i64 {
+                true ->
+                    match has_errno && raw_errno >= 1i32 && raw_errno <= LINUX_MAX_ERRNO {
+                        true -> ProcessIdentityResult { status: PROCESS_OK, process_value: -raw_errno },
+                        false -> ProcessIdentityResult { status: PROCESS_ERR_MISSING_ERRNO, process_value: 0i32 }
+                    },
+                false ->
+                    match raw_status >= I32_MIN_AS_I64 && raw_status <= I32_MAX_AS_I64 {
+                        true -> ProcessIdentityResult { status: PROCESS_OK, process_value: raw_status as i32 },
+                        false -> ProcessIdentityResult { status: PROCESS_ERR_STATUS_OVERFLOW, process_value: 0i32 }
+                    }
+            }
+    }
+}
+
+// --- Windows GUI Adapters (`host_windows_gui.rs`) ---
+
+public const GUI_OK: u8 = 0u8;
+public const GUI_ERR_MISSING_NUL_TERMINATOR: u8 = 1u8;
+public const GUI_ERR_NON_NULL_CREATION_DATA: u8 = 2u8;
+public const GUI_ERR_INFO_TOO_SMALL: u8 = 3u8;
+public const GUI_ERR_INVALID_SOURCE_RECT: u8 = 4u8;
+public const GUI_ERR_HEADER_SIZE_INVALID: u8 = 5u8;
+public const GUI_ERR_UNSUPPORTED_BITMAP_FORMAT: u8 = 6u8;
+public const GUI_ERR_BITMAP_EXTENT_OVERFLOW: u8 = 7u8;
+public const GUI_ERR_PIXEL_BUFFER_TOO_SMALL: u8 = 8u8;
+
+public data StretchDibitsValidationResult [copy] {
+    status: u8;
+    required_pixel_bytes: u64;
+}
+
+machine contains_nul_byte_loop(
+    bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= bytes.length
+    terminates by bytes.length - byte_index
+{
+    transition {
+        byte_index >= bytes.length -> false,
+        _ ->
+            match bytes[byte_index] == 0u8 {
+                true -> true,
+                false -> contains_nul_byte_loop(bytes, byte_index + 1u64)
+            }
+    }
+}
+
+public machine validate_create_window_ex_a_inputs(
+    class_name: @[u8],
+    title: @[u8],
+    creation_data: u64
+) -> u8 {
+    match !contains_nul_byte_loop(class_name, 0u64) || !contains_nul_byte_loop(title, 0u64) {
+        true -> GUI_ERR_MISSING_NUL_TERMINATOR,
+        false ->
+            match creation_data != 0u64 {
+                true -> GUI_ERR_NON_NULL_CREATION_DATA,
+                false -> GUI_OK
+            }
+    }
+}
+
+machine pack_win64_message_loop(
+    message_bytes: @[u8; 48],
+    aligned_words: @mutable [u64; 6],
+    word_index: u64
+)
+    requires word_index <= WIN64_MESSAGE_WORDS
+    terminates by WIN64_MESSAGE_WORDS - word_index
+{
+    transition {
+        word_index >= WIN64_MESSAGE_WORDS -> {
+        },
+        _ -> {
+            let byte_offset: u64 = word_index * 8u64;
+            let read_word: |cb|::OptU64 = |cb|::u64_at(@message_bytes[..], byte_offset);
+            aligned_words[word_index] = read_word.value;
+            pack_win64_message_loop(message_bytes, aligned_words, word_index + 1u64)
+        }
+    }
+}
+
+public machine pack_win64_message(
+    message_bytes: @[u8; 48],
+    aligned_words: @mutable [u64; 6]
+) {
+    pack_win64_message_loop(message_bytes, aligned_words, 0u64);
+}
+
+machine unpack_win64_message_loop(
+    aligned_words: @[u64; 6],
+    message_bytes: @mutable [u8; 48],
+    word_index: u64
+)
+    requires word_index <= WIN64_MESSAGE_WORDS
+    terminates by WIN64_MESSAGE_WORDS - word_index
+{
+    transition {
+        word_index >= WIN64_MESSAGE_WORDS -> {
+        },
+        _ -> {
+            let byte_offset: u64 = word_index * 8u64;
+            _ = |cb|::write_u64(@mutable message_bytes[..], byte_offset, aligned_words[word_index]);
+            unpack_win64_message_loop(aligned_words, message_bytes, word_index + 1u64)
+        }
+    }
+}
+
+public machine unpack_win64_message(
+    aligned_words: @[u64; 6],
+    message_bytes: @mutable [u8; 48]
+) {
+    unpack_win64_message_loop(aligned_words, message_bytes, 0u64);
+}
+
+machine pack_win32_rect_loop(
+    rect_bytes: @[u8; 16],
+    aligned_words: @mutable [i32; 4],
+    word_index: u64
+)
+    requires word_index <= WIN32_RECT_WORDS
+    terminates by WIN32_RECT_WORDS - word_index
+{
+    transition {
+        word_index >= WIN32_RECT_WORDS -> {
+        },
+        _ -> {
+            let byte_offset: u64 = word_index * 4u64;
+            let read_word: |cb|::OptU32 = |cb|::u32_at(@rect_bytes[..], byte_offset);
+            aligned_words[word_index] = |cb|::i32_from_u32_bits(read_word.value);
+            pack_win32_rect_loop(rect_bytes, aligned_words, word_index + 1u64)
+        }
+    }
+}
+
+public machine pack_win32_rect(
+    rect_bytes: @[u8; 16],
+    aligned_words: @mutable [i32; 4]
+) {
+    pack_win32_rect_loop(rect_bytes, aligned_words, 0u64);
+}
+
+machine unpack_win32_rect_loop(
+    aligned_words: @[i32; 4],
+    rect_bytes: @mutable [u8; 16],
+    word_index: u64
+)
+    requires word_index <= WIN32_RECT_WORDS
+    terminates by WIN32_RECT_WORDS - word_index
+{
+    transition {
+        word_index >= WIN32_RECT_WORDS -> {
+        },
+        _ -> {
+            let byte_offset: u64 = word_index * 4u64;
+            let encoded: [u8; 4] = |cb|::i32_to_le_bytes(aligned_words[word_index]);
+            _ = |cb|::write_bytes(@mutable rect_bytes[..], byte_offset, @encoded[..]);
+            unpack_win32_rect_loop(aligned_words, rect_bytes, word_index + 1u64)
+        }
+    }
+}
+
+public machine unpack_win32_rect(
+    aligned_words: @[i32; 4],
+    rect_bytes: @mutable [u8; 16]
+) {
+    unpack_win32_rect_loop(aligned_words, rect_bytes, 0u64);
+}
+
+machine unsigned_abs_i32_to_u64(
+    signed_value: i32
+) -> u64
+    ensures result <= 2147483648u64
+{
+    match signed_value >= 0i32 {
+        true -> (signed_value as i64) as u64,
+        false -> (-(signed_value as i64)) as u64
+    }
+}
+
+public machine validate_stretch_dibits_inputs(
+    source_x: i32,
+    source_y: i32,
+    source_width: i32,
+    source_height: i32,
+    pixel_buffer_length: u64,
+    info_bytes: @[u8]
+) -> StretchDibitsValidationResult {
+    match info_bytes.length < BITMAP_INFO_HEADER_MIN_BYTES {
+        true -> StretchDibitsValidationResult { status: GUI_ERR_INFO_TOO_SMALL, required_pixel_bytes: 0u64 },
+        false ->
+            match source_x < 0i32 || source_y < 0i32 || source_width <= 0i32 || source_height <= 0i32 {
+                true -> StretchDibitsValidationResult {
+                        status: GUI_ERR_INVALID_SOURCE_RECT,
+                        required_pixel_bytes: 0u64
+                    },
+                false -> {
+                    let header_size: u32 = |cb|::u32_at(info_bytes, 0u64).value;
+                    let width_signed: i32 = |cb|::i32_from_u32_bits(|cb|::u32_at(info_bytes, 4u64).value);
+                    let height_signed: i32 = |cb|::i32_from_u32_bits(|cb|::u32_at(info_bytes, 8u64).value);
+                    let bit_count: u16 = |cb|::u16_at(info_bytes, 14u64).value;
+                    let header_size_u64: u64 = header_size as u64;
+                    match header_size_u64 < BITMAP_INFO_HEADER_MIN_BYTES || header_size_u64 > info_bytes.length {
+                        true -> StretchDibitsValidationResult {
+                                status: GUI_ERR_HEADER_SIZE_INVALID,
+                                required_pixel_bytes: 0u64
+                            },
+                        false -> {
+                            let abs_height: u64 = unsigned_abs_i32_to_u64(height_signed);
+                            match width_signed <= 0i32 || abs_height == 0u64 || bit_count != BITMAP_REQUIRED_BPP {
+                                true -> StretchDibitsValidationResult {
+                                        status: GUI_ERR_UNSUPPORTED_BITMAP_FORMAT,
+                                        required_pixel_bytes: 0u64
+                                    },
+                                false -> {
+                                    // Both width_u64 <= 2^31 - 1 and abs_height <= 2^31, so
+                                    // width_u64 * abs_height * 4 provably fits in u64.
+                                    let width_u64: u64 = width_signed as u64;
+                                    let pixel_count: u64 = width_u64 * abs_height;
+                                    let required_bytes: u64 = pixel_count * 4u64;
+                                    match pixel_buffer_length < required_bytes {
+                                        true -> StretchDibitsValidationResult {
+                                                status: GUI_ERR_PIXEL_BUFFER_TOO_SMALL,
+                                                required_pixel_bytes: required_bytes
+                                            },
+                                        false -> StretchDibitsValidationResult { status: GUI_OK, required_pixel_bytes: required_bytes }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// --- Windows Winsock2 Adapters (`host_windows_network.rs`) ---
+
+public const WINSOCK_OK: u8 = 0u8;
+public const WINSOCK_ERR_NEGATIVE_LENGTH: u8 = 1u8;
+public const WINSOCK_ERR_EXCEEDS_CAPACITY: u8 = 2u8;
+
+public machine validate_winsock_length(
+    requested_length: i32,
+    buffer_capacity: u64
+) -> u8 {
+    match requested_length < 0i32 {
+        true -> WINSOCK_ERR_NEGATIVE_LENGTH,
+        false ->
+            match (requested_length as u64) > buffer_capacity {
+                true -> WINSOCK_ERR_EXCEEDS_CAPACITY,
+                false -> WINSOCK_OK
+            }
+    }
+}
+
+public machine validate_winsock_address_length(
+    address_length: i32
+) -> u8 {
+    validate_winsock_length(address_length, WINSOCK_ADDR_BUFFER_BYTES)
+}
+
+public machine validate_winsock_optval_length(
+    optval_length: i32
+) -> u8 {
+    validate_winsock_length(optval_length, WINSOCK_OPTVAL_BUFFER_BYTES)
+}

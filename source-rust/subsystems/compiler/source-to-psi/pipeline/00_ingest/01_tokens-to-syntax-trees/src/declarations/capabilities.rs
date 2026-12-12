@@ -19,40 +19,39 @@ pub(crate) fn parse_capability_definition<'tokens, 'source>(
     let mut members = arena::HandleSpan::empty();
 
     while !input.at_punctuation(PunctuationKind::RightBrace) {
-        if input.at_contextual("entry") {
-            let (_, after_entry) = input.take_identifier()?;
-            if !after_entry.at_punctuation(PunctuationKind::Colon) {
-                return Err(input.error_here(
-                    "`capability { entry ... }` was removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`",
-                ));
+        match input.current_word_spelling() {
+            Some("entry") => {
+                let (_, after_entry) = input.take_identifier()?;
+                if !after_entry.at_punctuation(PunctuationKind::Colon) {
+                    return Err(input.error_here(
+                        "`capability { entry ... }` was removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`",
+                    ));
+                }
             }
+            Some("state") if input.at_keyword(KeywordKind::State) => {
+                input = input.take_keyword(KeywordKind::State, "state")?;
+                let (state, rest) = parse_capability_state(syntax_trees, input)?;
+                let handle = syntax_trees
+                    .items
+                    .append_capability_member(CapabilityMember::State(state));
+                members.push_contiguous(handle);
+                input = rest;
+                continue;
+            }
+            _ => {}
         }
 
-        if input.at_keyword(KeywordKind::State) {
-            input = input.take_keyword(KeywordKind::State, "state")?;
-            let (state, rest) = parse_capability_state(syntax_trees, input)?;
-            let handle = syntax_trees
-                .items
-                .append_capability_member(CapabilityMember::State(state));
-            members.push_contiguous(handle);
-            input = rest;
-        } else {
-            let (field_name, rest) = input.take_identifier()?;
-            let rest = rest.take_punctuation(PunctuationKind::Colon, ":")?;
-            let (type_reference, rest) = parse_type_reference_handle(syntax_trees, rest)?;
-            input = if rest.at_punctuation(PunctuationKind::Semicolon) {
-                rest.take_punctuation(PunctuationKind::Semicolon, ";")?
-            } else {
-                rest
-            };
-            let handle = syntax_trees
-                .items
-                .append_capability_member(CapabilityMember::Field(CapabilityField {
-                    name: field_name,
-                    type_reference,
-                }));
-            members.push_contiguous(handle);
-        }
+        let (field_name, rest) = input.take_identifier()?;
+        let rest = rest.take_punctuation(PunctuationKind::Colon, ":")?;
+        let (type_reference, rest) = parse_type_reference_handle(syntax_trees, rest)?;
+        input = take_optional_semicolon(rest)?;
+        let handle = syntax_trees
+            .items
+            .append_capability_member(CapabilityMember::Field(CapabilityField {
+                name: field_name,
+                type_reference,
+            }));
+        members.push_contiguous(handle);
     }
 
     input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
@@ -76,11 +75,7 @@ fn parse_capability_state<'tokens, 'source>(
         }
         input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
     } else {
-        while !(input.at_keyword(KeywordKind::State)
-            || input.at_contextual("entry")
-            || input.at_punctuation(PunctuationKind::RightBrace)
-            || input.is_empty())
-        {
+        while !stops_unbraced_capability_state(input) {
             let (contract, rest) = parse_capability_contract(syntax_trees, input)?;
             let handle = syntax_trees.items.append_capability_contract(contract);
             contracts.push_contiguous(handle);
@@ -97,48 +92,48 @@ fn parse_capability_state<'tokens, 'source>(
     ))
 }
 
+fn stops_unbraced_capability_state(input: Input<'_, '_>) -> bool {
+    let Some(token) = input.first_token() else {
+        return true;
+    };
+    match token.kind {
+        tokens::TokenKind::Punctuation(PunctuationKind::RightBrace)
+        | tokens::TokenKind::Keyword(KeywordKind::State) => true,
+        tokens::TokenKind::Identifier | tokens::TokenKind::Keyword(_) => {
+            input.spelling(token) == "entry"
+        }
+        _ => false,
+    }
+}
+
 fn parse_capability_contract<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, CapabilityContract> {
-    match input.current_word_spelling() {
-        Some("requires") => {
-            let keyword_source_span = Some(input.current_source_span());
-            let input = input.take_contextual("requires")?;
-            let (facts, input) =
-                parse_proof_facts_until(syntax_trees, input, capability_contract_terminator)?;
-            let input = take_optional_semicolon(input)?;
-            Ok((
-                CapabilityContract {
-                    kind: CapabilityContractKind::Requires,
-                    keyword_source_span,
-                    binding: None,
-                    facts,
-                },
-                input,
-            ))
+    let (kind, keyword) = match input.current_word_spelling() {
+        Some("requires") => (CapabilityContractKind::Requires, "requires"),
+        Some("ensures") => (CapabilityContractKind::Ensures, "ensures"),
+        Some("boundary") => {
+            return Err(input.error_here(
+                "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`",
+            ));
         }
-        Some("ensures") => {
-            let keyword_source_span = Some(input.current_source_span());
-            let input = input.take_contextual("ensures")?;
-            let (facts, input) =
-                parse_proof_facts_until(syntax_trees, input, capability_contract_terminator)?;
-            let input = take_optional_semicolon(input)?;
-            Ok((
-                CapabilityContract {
-                    kind: CapabilityContractKind::Ensures,
-                    keyword_source_span,
-                    binding: None,
-                    facts,
-                },
-                input,
-            ))
-        }
-        Some("boundary") => Err(input.error_here(
-            "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`",
-        )),
-        _ => Err(input.error_here("expected capability contract")),
-    }
+        _ => return Err(input.error_here("expected capability contract")),
+    };
+    let keyword_source_span = Some(input.current_source_span());
+    let input = input.take_contextual(keyword)?;
+    let (facts, input) =
+        parse_proof_facts_until(syntax_trees, input, capability_contract_terminator)?;
+    let input = take_optional_semicolon(input)?;
+    Ok((
+        CapabilityContract {
+            kind,
+            keyword_source_span,
+            binding: None,
+            facts,
+        },
+        input,
+    ))
 }
 
 fn capability_contract_terminator(input: Input<'_, '_>) -> bool {

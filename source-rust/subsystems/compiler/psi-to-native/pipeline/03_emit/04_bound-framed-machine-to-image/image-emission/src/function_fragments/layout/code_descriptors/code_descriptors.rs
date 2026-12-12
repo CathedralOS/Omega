@@ -111,9 +111,12 @@ pub(crate) fn validate_image_data_relocations(
             .chain(local.functions.iter().map(|function| function.symbol));
         for symbol in data_symbols {
             let symbol = namespace.symbol(symbol)?;
-            if !object.layout.symbols.is_valid(symbol)
-                || object.layout.symbols.get(symbol) != artifact.object.layout.symbols.get(symbol)
-            {
+            let Some(actual_symbol) = object.layout.symbols.try_get(symbol) else {
+                return Err(Error::Mismatch(
+                    "image changed code descriptor symbol custody",
+                ));
+            };
+            if artifact.object.layout.symbols.try_get(symbol) != Some(actual_symbol) {
                 return Err(Error::Mismatch(
                     "image changed code descriptor symbol custody",
                 ));
@@ -138,7 +141,6 @@ pub(crate) fn validate_image_data_relocations(
                     continue;
                 };
                 if actual.origin != origin
-                    || actual.section != SectionKind::Data
                     || actual.offset != offset
                     || actual.byte_width != record.byte_width
                     || actual.symbol_handle != symbol_handle

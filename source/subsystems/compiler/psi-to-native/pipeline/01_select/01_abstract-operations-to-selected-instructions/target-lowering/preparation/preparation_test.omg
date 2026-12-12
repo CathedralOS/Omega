@@ -3098,3 +3098,114 @@ public machine test_source_publication_escape_and_constant_pooling(
         2u64
     ) == |source_publication|::PUBLICATION_ERR_DUPLICATE_CALL_KEY);
 }
+
+public machine test_invariant_block_params_early_exit_without_non_entry_params(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    let edges: [|invariant_parameters|::CfgEdge; 1] = [|invariant_parameters|::CfgEdge { edge_identifier: 1u32, from_block: 0u64, to_block: 1u64, is_case_edge: false }];
+    let entry_only_params: [|invariant_parameters|::BlockParameterDeclaration; 2] = [
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 10u32,
+            block_index: 0u64,
+            position: 0u32,
+            contract_hash: 1u64,
+            type_hash: 1u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        },
+        |invariant_parameters|::BlockParameterDeclaration {
+            parameter_identifier: 11u32,
+            block_index: 0u64,
+            position: 1u32,
+            contract_hash: 2u64,
+            type_hash: 2u64,
+            is_immutable_candidate: true,
+            is_case_payload: false
+        }
+    ];
+    let empty_bindings: [|invariant_parameters|::EdgeBindingRow; 1] = [|invariant_parameters|::EdgeBindingRow { edge_identifier: 0u32, predecessor_block: 0u64, target_block: 0u64, parameter_identifier: 0u32, argument_identifier: 0u32, path_empty: true, indices_empty: true, access_matches: true }];
+    let empty_copies: [|invariant_parameters|::SameBlockCopyRow; 1] = [|invariant_parameters|::SameBlockCopyRow { block_index: 0u64, destination_place: 0u32, source_place: 0u32, type_hash: 0u64, is_transparent_shared_view: false }];
+    let empty_defs: [|invariant_parameters|::DefinitionSiteRow; 1] = [|invariant_parameters|::DefinitionSiteRow { identifier: 0u32, block_index: 0u64, contract_hash: 0u64, root_compatible: false }];
+    let empty_uses: [|invariant_parameters|::ParameterUseRow; 1] = [|invariant_parameters|::ParameterUseRow { identifier: 0u32, use_block: 0u64, is_supported_use: true }];
+
+    // Zero parameters: returns (0, 0) immediately without computing CFG dominance.
+    test_buffers.dominator_masks[0u64] = 999u64;
+    let zero_summary: |invariant_parameters|::EliminationSummary = |invariant_parameters|::solve_invariant_block_parameters(
+        2u64,
+        0u64,
+        @edges[..],
+        1u64,
+        @entry_only_params[..],
+        0u64,
+        @empty_bindings[..],
+        0u64,
+        @empty_copies[..],
+        0u64,
+        @empty_defs[..],
+        0u64,
+        @empty_uses[..],
+        0u64,
+        false,
+        @mutable test_buffers.dominator_masks[..],
+        @mutable test_buffers.eligible_flags[..],
+        @mutable test_buffers.incoming_valid_flags[..],
+        @mutable test_buffers.pass1_states[..],
+        @mutable test_buffers.pass2_states[..],
+        @mutable test_buffers.resolved_flags[..],
+        @mutable test_buffers.resolved_roots[..],
+        @mutable test_buffers.resolved_root_blocks[..],
+        @mutable test_buffers.output_positions[..]
+    );
+    require_true(zero_summary.eliminated_count == 0u64 && zero_summary.surviving_count == 0u64);
+    require_true(test_buffers.dominator_masks[0u64] == 999u64);
+
+    // Entry-only parameters: skips CFG dominance and preserves positions 0, 1.
+    let entry_summary: |invariant_parameters|::EliminationSummary = |invariant_parameters|::solve_invariant_block_parameters(
+        2u64,
+        0u64,
+        @edges[..],
+        1u64,
+        @entry_only_params[..],
+        2u64,
+        @empty_bindings[..],
+        0u64,
+        @empty_copies[..],
+        0u64,
+        @empty_defs[..],
+        0u64,
+        @empty_uses[..],
+        0u64,
+        true,
+        @mutable test_buffers.dominator_masks[..],
+        @mutable test_buffers.eligible_flags[..],
+        @mutable test_buffers.incoming_valid_flags[..],
+        @mutable test_buffers.pass1_states[..],
+        @mutable test_buffers.pass2_states[..],
+        @mutable test_buffers.resolved_flags[..],
+        @mutable test_buffers.resolved_roots[..],
+        @mutable test_buffers.resolved_root_blocks[..],
+        @mutable test_buffers.output_positions[..]
+    );
+    require_true(entry_summary.eliminated_count == 0u64 && entry_summary.surviving_count == 2u64);
+    require_true(test_buffers.output_positions[0u64] == 0u32 && test_buffers.output_positions[1u64] == 1u32);
+    require_true(test_buffers.dominator_masks[0u64] == 999u64);
+
+    // Zero-direct-escape fast path returns (0, 0) cleanly even with call edges present.
+    let call_edges: [|source_publication|::MachineCallEdge; 2] = [
+        |source_publication|::MachineCallEdge {
+            caller_index: 0u64,
+            callee_index: 1u64,
+            is_invoke_no_normal: false
+        },
+        |source_publication|::MachineCallEdge {
+            caller_index: 1u64,
+            callee_index: 2u64,
+            is_invoke_no_normal: true
+        }
+    ];
+    let zero_escape: |source_publication|::EscapeAnalysisResult = |source_publication|::analyze_shared_borrow_escapes(3u64, 0u64, @call_edges[..], 2u64);
+    require_true(zero_escape.escaping_mask == 0u64 && zero_escape.returned_borrow_mask == 0u64);
+}

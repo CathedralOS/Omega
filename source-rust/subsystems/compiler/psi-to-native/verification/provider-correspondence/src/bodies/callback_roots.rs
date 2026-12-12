@@ -238,6 +238,15 @@ pub fn select_callback_declarations(
             .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid),
         ]);
     }
+    let sorted_calling =
+        (declarations.uses.len() > 1 && calling_requirements.len() > 8).then(|| {
+            let mut sorted = calling_requirements
+                .iter()
+                .map(|requirement| (requirement.arena_index(), requirement.generation()))
+                .collect::<Vec<_>>();
+            sorted.sort_unstable();
+            sorted
+        });
     let mut roots = Vec::new();
     let mut diagnostics = Vec::new();
     for (usage_id, usage) in declarations.uses.iter() {
@@ -258,10 +267,19 @@ pub fn select_callback_declarations(
                 continue;
             }
         };
-        let calling_plan_matches = calling_requirements
-            .iter()
-            .filter(|requirement| **requirement == usage.requirement)
-            .count();
+        let calling_plan_matches = if let Some(sorted) = &sorted_calling {
+            let key = (
+                usage.requirement.arena_index(),
+                usage.requirement.generation(),
+            );
+            let start = sorted.partition_point(|requirement| *requirement < key);
+            sorted[start..].partition_point(|requirement| *requirement == key)
+        } else {
+            calling_requirements
+                .iter()
+                .filter(|requirement| **requirement == usage.requirement)
+                .count()
+        };
         if !declaration.has_checked_entry {
             if foreign_registration && declaration.satisfaction_is_boundary {
                 diagnostics.push(Diagnostic::error(

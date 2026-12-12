@@ -35,21 +35,7 @@ pub fn resolve_function_field(
     {
         return Err("function field owner differs from the borrowed table".into());
     }
-    let mut fields = fields.iter().filter(|field| {
-        module
-            .identities
-            .text(field.declaration_identity)
-            .is_some_and(|identity| identity.as_bytes() == selector.field.member_identity)
-    });
-    let field = fields
-        .next()
-        .ok_or("function field has no declared member in the borrowed table")?;
-    if fields.next().is_some()
-        || !matches!(field.field_type, StructuralFieldType::Scalar(ScalarType::Integer(integer)) if integer.is_address())
-        || field.relevance.is_erased()
-    {
-        return Err("function field must be one live non-atomic address".into());
-    }
+    let field = resolve_unique_live_address_field(module, fields, &selector.field.member_identity)?;
     let target = evaluated.target();
     let mut geometry = terminal_semantics::ReferenceStorageGeometry::new(
         module.types.structural_types.iter(),
@@ -86,6 +72,40 @@ pub fn resolve_function_field(
         formal,
         byte_offset,
     })
+}
+
+fn resolve_unique_live_address_field<'module>(
+    module: &TerminalModule,
+    fields: &'module [terminal_psi::StructuralFieldDeclaration],
+    member_identity: &[u8],
+) -> Result<&'module terminal_psi::StructuralFieldDeclaration, String> {
+    let mut matching_fields = fields.iter().filter(|field| {
+        module
+            .identities
+            .text(field.declaration_identity)
+            .is_some_and(|identity| identity.as_bytes() == member_identity)
+    });
+    let field = matching_fields
+        .next()
+        .ok_or("function field has no declared member in the borrowed table")?;
+    if matching_fields.next().is_some()
+        || !matches!(field.field_type, StructuralFieldType::Scalar(ScalarType::Integer(integer)) if integer.is_address())
+        || field.relevance.is_erased()
+    {
+        return Err("function field must be one live non-atomic address".into());
+    }
+    Ok(field)
+}
+
+fn parameter_has_root_qualification(
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+    domain: semantic_vocabulary::StructuralDomainId,
+) -> bool {
+    parameter.qualifications.contains(&domain)
+        || parameter
+            .additional_input_qualifications
+            .iter()
+            .any(|qualification| qualification.path.is_empty() && qualification.domain == domain)
 }
 
 /// Resolve a function-pointer field through a placed `AccessView` carrier
@@ -127,21 +147,7 @@ fn resolve_access_view_function_field(
     let StructuralTypeShape::Record { fields, .. } = &schema.shape else {
         return Err("function table formal does not borrow a record".into());
     };
-    let mut fields = fields.iter().filter(|field| {
-        module
-            .identities
-            .text(field.declaration_identity)
-            .is_some_and(|identity| identity.as_bytes() == selector.field.member_identity)
-    });
-    let field = fields
-        .next()
-        .ok_or("function field has no declared member in the borrowed table")?;
-    if fields.next().is_some()
-        || !matches!(field.field_type, StructuralFieldType::Scalar(ScalarType::Integer(integer)) if integer.is_address())
-        || field.relevance.is_erased()
-    {
-        return Err("function field must be one live non-atomic address".into());
-    }
+    let field = resolve_unique_live_address_field(module, fields, &selector.field.member_identity)?;
     let mut matching_view_fields = view_plan
         .fields
         .iter()
@@ -242,6 +248,362 @@ fn selected_table<'module>(
     Ok((formal, table))
 }
 
+struct DenseMachineSet {
+    words: Vec<u64>,
+    overflow: Vec<semantic_vocabulary::MachineId>,
+}
+
+impl DenseMachineSet {
+    const MAX_BITSET_ID: u64 = 1 << 20;
+
+    fn new() -> Self {
+        Self {
+            words: Vec::new(),
+            overflow: Vec::new(),
+        }
+    }
+
+    fn contains(&self, id: semantic_vocabulary::MachineId) -> bool {
+        let raw = id.get();
+        if raw < Self::MAX_BITSET_ID {
+            let bit = raw as usize;
+            let word = bit >> 6;
+            self.words
+                .get(word)
+                .is_some_and(|bits| (bits & (1u64 << (bit & 63))) != 0)
+        } else {
+            self.overflow.binary_search(&id).is_ok()
+        }
+    }
+
+    fn insert(&mut self, id: semantic_vocabulary::MachineId) -> bool {
+        let raw = id.get();
+        if raw < Self::MAX_BITSET_ID {
+            let bit = raw as usize;
+            let word = bit >> 6;
+            if word >= self.words.len() {
+                self.words.resize(word + 1, 0);
+            }
+            let mask = 1u64 << (bit & 63);
+            let prev = self.words[word];
+            self.words[word] = prev | mask;
+            (prev & mask) == 0
+        } else {
+            match self.overflow.binary_search(&id) {
+                Ok(_) => false,
+                Err(pos) => {
+                    self.overflow.insert(pos, id);
+                    true
+                }
+            }
+        }
+    }
+}
+
+/// Lazily populated sorted-slice lookups scoped to a single `check_table_issuers`
+/// verification pass, avoiding repeated full-module scans across recursive domain
+/// and route checks.
+#[derive(Default)]
+struct TableProvenanceIndex {
+    local_established_referents: Option<Vec<semantic_vocabulary::StructuralTypeId>>,
+    access_views_by_carrier: Option<Vec<(semantic_vocabulary::StructuralTypeId, usize)>>,
+    boundaries_by_identity: Option<Vec<(terminal_psi::TerminalIdentityIndex, usize)>>,
+    boundaries_by_decl_id: Option<Vec<(terminal_psi::TerminalIdentityIndex, usize)>>,
+    machines_by_decl_id: Option<Vec<(terminal_psi::TerminalIdentityIndex, usize)>>,
+    provider_candidates_by_identity: Option<Vec<(terminal_psi::TerminalIdentityIndex, usize)>>,
+    conformance_rows_by_requirement:
+        Option<Vec<(terminal_psi::TerminalIdentityIndex, usize, usize)>>,
+    provider_candidate_pairs: Option<
+        Vec<(
+            semantic_vocabulary::BoundaryMachineId,
+            semantic_vocabulary::MachineId,
+        )>,
+    >,
+    native_rows_by_identity: Option<Vec<(terminal_psi::TerminalIdentityIndex, usize)>>,
+}
+
+impl TableProvenanceIndex {
+    fn has_local_access_view_establishment(
+        &mut self,
+        module: &TerminalModule,
+        carrier: semantic_vocabulary::StructuralTypeId,
+    ) -> bool {
+        let referents = self.local_established_referents.get_or_insert_with(|| {
+            let mut found = Vec::new();
+            for machine in &module.machines {
+                for block in &machine.blocks {
+                    for op in &block.operations {
+                        if !matches!(
+                            op.kind,
+                            terminal_psi::OperationKind::EstablishAccessReference { .. }
+                        ) {
+                            continue;
+                        }
+                        if let Some(result) = op.result.structural()
+                            && let Some(ty) = module.structural_type(result.structural_type)
+                            && let StructuralTypeShape::Reference { referent, .. } = ty.shape
+                        {
+                            found.push(referent);
+                        }
+                    }
+                }
+            }
+            if !found.is_sorted() {
+                found.sort_unstable();
+            }
+            found.dedup();
+            found
+        });
+        referents.binary_search(&carrier).is_ok()
+    }
+
+    fn access_view_indices(
+        &mut self,
+        module: &TerminalModule,
+        carrier: semantic_vocabulary::StructuralTypeId,
+    ) -> &[(semantic_vocabulary::StructuralTypeId, usize)] {
+        let entries = self.access_views_by_carrier.get_or_insert_with(|| {
+            let mut rows = module
+                .access
+                .access_view_plans
+                .iter()
+                .enumerate()
+                .map(|(index, plan)| (plan.carrier, index))
+                .collect::<Vec<_>>();
+            if !rows.is_sorted_by_key(|(key, _)| *key) {
+                rows.sort_unstable_by_key(|(key, _)| *key);
+            }
+            rows
+        });
+        let start = entries.partition_point(|(key, _)| *key < carrier);
+        let end = entries[start..].partition_point(|(key, _)| *key == carrier) + start;
+        &entries[start..end]
+    }
+
+    fn boundary_indices_by_identity(
+        &mut self,
+        module: &TerminalModule,
+        identity: terminal_psi::TerminalIdentityIndex,
+    ) -> &[(terminal_psi::TerminalIdentityIndex, usize)] {
+        let entries = self.boundaries_by_identity.get_or_insert_with(|| {
+            let mut rows = module
+                .interfaces
+                .boundary_machines
+                .iter()
+                .enumerate()
+                .map(|(index, boundary)| (boundary.identity, index))
+                .collect::<Vec<_>>();
+            if !rows.is_sorted_by_key(|(key, _)| *key) {
+                rows.sort_unstable_by_key(|(key, _)| *key);
+            }
+            rows
+        });
+        let start = entries.partition_point(|(key, _)| *key < identity);
+        let end = entries[start..].partition_point(|(key, _)| *key == identity) + start;
+        &entries[start..end]
+    }
+
+    fn boundary_indices_by_decl_id(
+        &mut self,
+        module: &TerminalModule,
+        decl_id: terminal_psi::TerminalIdentityIndex,
+    ) -> &[(terminal_psi::TerminalIdentityIndex, usize)] {
+        let entries = self.boundaries_by_decl_id.get_or_insert_with(|| {
+            let mut rows = Vec::with_capacity(module.interfaces.boundary_machines.len());
+            for (index, boundary) in module.interfaces.boundary_machines.iter().enumerate() {
+                let Some(contract) = boundary.declaration.as_ref() else {
+                    continue;
+                };
+                let state_id = contract.source.state.identity();
+                rows.push((state_id, index));
+                if let Some(spec) = contract.source.specialization.as_ref()
+                    && spec.template_semantic_declaration != state_id
+                {
+                    rows.push((spec.template_semantic_declaration, index));
+                }
+            }
+            if !rows.is_sorted() {
+                rows.sort_unstable();
+            }
+            rows.dedup();
+            rows
+        });
+        let start = entries.partition_point(|(key, _)| *key < decl_id);
+        let end = entries[start..].partition_point(|(key, _)| *key == decl_id) + start;
+        &entries[start..end]
+    }
+
+    fn machine_indices_by_decl_id(
+        &mut self,
+        module: &TerminalModule,
+        decl_id: terminal_psi::TerminalIdentityIndex,
+    ) -> &[(terminal_psi::TerminalIdentityIndex, usize)] {
+        let entries = self.machines_by_decl_id.get_or_insert_with(|| {
+            let mut rows = Vec::with_capacity(module.machines.len());
+            for (index, machine) in module.machines.iter().enumerate() {
+                let Some(contract) = machine.declaration.as_ref() else {
+                    continue;
+                };
+                rows.push((contract.semantic_declaration, index));
+                if let Some(spec) = contract.specialization.as_ref()
+                    && spec.template_semantic_declaration != contract.semantic_declaration
+                {
+                    rows.push((spec.template_semantic_declaration, index));
+                }
+            }
+            if !rows.is_sorted() {
+                rows.sort_unstable();
+            }
+            rows.dedup();
+            rows
+        });
+        let start = entries.partition_point(|(key, _)| *key < decl_id);
+        let end = entries[start..].partition_point(|(key, _)| *key == decl_id) + start;
+        &entries[start..end]
+    }
+
+    fn route_authorizes_any_checked_body(
+        &mut self,
+        module: &TerminalModule,
+        declaration: &terminal_psi::NominalDeclarationIdentity,
+        requirement_identity: terminal_psi::TerminalIdentityIndex,
+    ) -> bool {
+        let candidate_entries = self.provider_candidates_by_identity.get_or_insert_with(|| {
+            let mut rows = Vec::with_capacity(module.interfaces.provider_candidates.len());
+            for (index, candidate) in module.interfaces.provider_candidates.iter().enumerate() {
+                rows.push((candidate.source_requirement_identity, index));
+                if let Some(boundary_decl) = module
+                    .boundary_machine(candidate.boundary)
+                    .and_then(|boundary| boundary.declaration.as_ref())
+                {
+                    if boundary_decl.source.callable != candidate.source_requirement_identity {
+                        rows.push((boundary_decl.source.callable, index));
+                    }
+                    if let Some(spec) = boundary_decl.source.specialization.as_ref()
+                        && spec.template_callable != candidate.source_requirement_identity
+                        && spec.template_callable != boundary_decl.source.callable
+                    {
+                        rows.push((spec.template_callable, index));
+                    }
+                }
+            }
+            if !rows.is_sorted() {
+                rows.sort_unstable();
+            }
+            rows.dedup();
+            rows
+        });
+        let c_start = candidate_entries.partition_point(|(key, _)| *key < requirement_identity);
+        for &(key, candidate_index) in &candidate_entries[c_start..] {
+            if key != requirement_identity {
+                break;
+            }
+            let candidate = &module.interfaces.provider_candidates[candidate_index];
+            let matched = candidate.source_requirement_identity == requirement_identity
+                || module
+                    .boundary_machine(candidate.boundary)
+                    .and_then(|boundary| boundary.declaration.as_ref())
+                    .is_some_and(|boundary_decl| {
+                        let same_direct = boundary_decl.source.state == *declaration
+                            && (candidate.source_requirement_identity == requirement_identity
+                                || boundary_decl.source.callable == requirement_identity);
+                        let same_specialized = boundary_decl
+                            .source
+                            .specialization
+                            .as_ref()
+                            .is_some_and(|spec| spec.template_callable == requirement_identity);
+                        same_direct || same_specialized
+                    });
+            if matched {
+                return true;
+            }
+        }
+        let conformance_entries = self.conformance_rows_by_requirement.get_or_insert_with(|| {
+            let mut rows = Vec::new();
+            for (app_index, application) in module
+                .proofs
+                .closed_conformance_applications
+                .iter()
+                .enumerate()
+            {
+                for (row_index, row) in application.rows.iter().enumerate() {
+                    if row.realization_callable_identity.is_some() {
+                        rows.push((row.public_requirement_identity, app_index, row_index));
+                    }
+                }
+            }
+            if !rows.is_sorted_by_key(|(key, _, _)| *key) {
+                rows.sort_unstable_by_key(|(key, _, _)| *key);
+            }
+            rows
+        });
+        let r_start =
+            conformance_entries.partition_point(|(key, _, _)| *key < requirement_identity);
+        for &(key, app_index, row_index) in &conformance_entries[r_start..] {
+            if key != requirement_identity {
+                break;
+            }
+            let row = &module.proofs.closed_conformance_applications[app_index].rows[row_index];
+            if row.requirement_declaration == *declaration {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn has_provider_candidate_pair(
+        &mut self,
+        module: &TerminalModule,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        machine: semantic_vocabulary::MachineId,
+    ) -> bool {
+        let pairs = self.provider_candidate_pairs.get_or_insert_with(|| {
+            let mut rows = module
+                .interfaces
+                .provider_candidates
+                .iter()
+                .map(|candidate| (candidate.boundary, candidate.candidate))
+                .collect::<Vec<_>>();
+            if !rows.is_sorted() {
+                rows.sort_unstable();
+            }
+            rows.dedup();
+            rows
+        });
+        pairs.binary_search(&(boundary, machine)).is_ok()
+    }
+
+    fn native_row_indices_by_identity(
+        &mut self,
+        module: &TerminalModule,
+        retained: &super::RetainedNativeBindings,
+        requirement_identity: terminal_psi::TerminalIdentityIndex,
+    ) -> &[(terminal_psi::TerminalIdentityIndex, usize)] {
+        let entries = self.native_rows_by_identity.get_or_insert_with(|| {
+            let mut rows = Vec::new();
+            for (index, row) in retained.rows.iter().enumerate() {
+                if !matches!(
+                    row.binding,
+                    build_providers::plans::EvaluatedNativeBinding::Import(_)
+                        | build_providers::plans::EvaluatedNativeBinding::Syscall(_)
+                ) {
+                    continue;
+                }
+                if let Some(issuer) = module.boundary_machine(row.boundary) {
+                    rows.push((issuer.identity, index));
+                }
+            }
+            if !rows.is_sorted_by_key(|(key, _)| *key) {
+                rows.sort_unstable_by_key(|(key, _)| *key);
+            }
+            rows
+        });
+        let start = entries.partition_point(|(key, _)| *key < requirement_identity);
+        let end = entries[start..].partition_point(|(key, _)| *key == requirement_identity) + start;
+        &entries[start..end]
+    }
+}
+
 /// Trace the table's protection to an external supplier in this Product. An
 /// arbitrary source record can contain exactly the same `address` bits.
 /// A checked helper may preserve an issued domain while forwarding its table,
@@ -262,6 +624,7 @@ pub(super) fn check_table_issuers(
         .filter(|q| q.path.is_empty())
         .map(|q| q.domain);
     let mut visited = Vec::new();
+    let mut index = TableProvenanceIndex::default();
     for id in table.qualifications.iter().copied().chain(required) {
         visited.clear();
         if admits_table_domain(
@@ -271,11 +634,12 @@ pub(super) fn check_table_issuers(
             table.structural_type,
             id,
             &mut visited,
+            &mut index,
         ) {
             return Ok(());
         }
     }
-    if admits_access_view_table(module, retained, profile, table.structural_type) {
+    if admits_access_view_table(module, retained, profile, table.structural_type, &mut index) {
         return Ok(());
     }
     Err("native function table needs provenance from an admitted foreign issuer; a readable record alone cannot establish its function address".into())
@@ -285,16 +649,17 @@ pub(super) fn check_table_issuers(
 /// recorded directly in `establishment_routes` or in a checked `access_policy`
 /// (`Issuance::Only { routes }`), without allocating a temporary `Vec`.
 /// Returns `false` when issuance is unrestricted or unevaluated.
-fn check_domain_routes(
+fn check_domain_routes<S>(
     domain: &terminal_psi::StructuralDomainDeclaration,
-    mut on_empty: impl FnMut() -> bool,
-    mut on_route: impl FnMut(&terminal_psi::StructuralEstablishmentRoute) -> bool,
+    state: &mut S,
+    on_empty: impl FnOnce(&mut S) -> bool,
+    mut on_route: impl FnMut(&mut S, &terminal_psi::StructuralEstablishmentRoute) -> bool,
 ) -> bool {
     let Some(direct) = domain.establishment_routes.as_ref() else {
         return false;
     };
     if !direct.is_empty() {
-        return direct.iter().all(&mut on_route);
+        return direct.iter().all(|route| on_route(state, route));
     }
     let Some(plan_routes) = domain
         .access_policy
@@ -304,9 +669,9 @@ fn check_domain_routes(
         return false;
     };
     if plan_routes.is_empty() {
-        on_empty()
+        on_empty(state)
     } else {
-        plan_routes.iter().all(|(_, route)| on_route(route))
+        plan_routes.iter().all(|(_, route)| on_route(state, route))
     }
 }
 
@@ -317,6 +682,7 @@ fn admits_table_domain(
     carrier: semantic_vocabulary::StructuralTypeId,
     id: semantic_vocabulary::StructuralDomainId,
     visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
     if visited.contains(&id) {
         return false;
@@ -330,8 +696,13 @@ fn admits_table_domain(
     visited.push(id);
     let admitted = check_domain_routes(
         domain,
-        || admits_external_entry_table_supplier(module, retained, profile, id),
-        |route| admits_table_issuer(module, retained, profile, carrier, id, route, visited),
+        index,
+        |index| admits_external_entry_table_supplier(module, retained, profile, id, index),
+        |index, route| {
+            admits_table_issuer(
+                module, retained, profile, carrier, id, route, visited, index,
+            )
+        },
     );
     visited.pop();
     admitted
@@ -345,6 +716,7 @@ fn admits_table_issuer(
     domain: semantic_vocabulary::StructuralDomainId,
     route: &terminal_psi::StructuralEstablishmentRoute,
     visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
     match route {
         terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
@@ -358,6 +730,7 @@ fn admits_table_issuer(
                 domain,
                 declaration,
                 *requirement_identity,
+                index,
             ) {
                 return true;
             }
@@ -368,6 +741,7 @@ fn admits_table_issuer(
                 domain,
                 declaration,
                 *requirement_identity,
+                index,
             ) {
                 return true;
             }
@@ -379,6 +753,7 @@ fn admits_table_issuer(
                 declaration,
                 *requirement_identity,
                 visited,
+                index,
             )
         }
         terminal_psi::StructuralEstablishmentRoute::ExactMachine {
@@ -392,6 +767,7 @@ fn admits_table_issuer(
             declaration,
             *machine_identity,
             visited,
+            index,
         ),
         terminal_psi::StructuralEstablishmentRoute::CheckedRequirement { .. } => false,
     }
@@ -403,30 +779,32 @@ fn machine_matches_route(
     declaration: &terminal_psi::NominalDeclarationIdentity,
     machine_identity: terminal_psi::TerminalIdentityIndex,
 ) -> bool {
-    let direct = module
-        .identities
-        .text(machine_identity)
-        .zip(module.identities.text(contract.callable))
-        .is_some_and(|(issued, callable)| {
-            issued
-                == terminal_psi::CheckedMachineDeclaration::callable_evidence_identity(
-                    callable,
-                    contract
-                        .specialization
-                        .as_ref()
-                        .map(|application| &application.commitment),
-                )
-        })
-        && contract.semantic_declaration == declaration.identity();
-    let specialized = contract.specialization.as_ref().is_some_and(|spec| {
+    let direct = contract.semantic_declaration == declaration.identity()
+        && module
+            .identities
+            .text(machine_identity)
+            .zip(module.identities.text(contract.callable))
+            .is_some_and(|(issued, callable)| {
+                issued
+                    == terminal_psi::CheckedMachineDeclaration::callable_evidence_identity(
+                        callable,
+                        contract
+                            .specialization
+                            .as_ref()
+                            .map(|application| &application.commitment),
+                    )
+            });
+    if direct {
+        return true;
+    }
+    contract.specialization.as_ref().is_some_and(|spec| {
         spec.template_semantic_declaration == declaration.identity()
             && spec.template_callable == machine_identity
             && module
                 .identities
                 .text(spec.template_callable)
                 .is_some_and(|identity| !identity.is_empty())
-    });
-    direct || specialized
+    })
 }
 
 fn boundary_matches_route(
@@ -436,30 +814,32 @@ fn boundary_matches_route(
     requirement_identity: terminal_psi::TerminalIdentityIndex,
 ) -> bool {
     boundary.declaration.as_ref().is_some_and(|contract| {
-        let direct_id = boundary.identity == requirement_identity
-            || contract.source.callable == requirement_identity
-            || module
-                .identities
-                .text(requirement_identity)
-                .zip(module.identities.text(contract.source.callable))
-                .is_some_and(|(issued, callable)| {
-                    issued
-                        == terminal_psi::CheckedMachineDeclaration::callable_evidence_identity(
-                            callable,
-                            contract
-                                .source
-                                .specialization
-                                .as_ref()
-                                .map(|application| &application.commitment),
-                        )
-                });
-        let direct = direct_id && contract.source.state == *declaration;
-        let specialized = contract.source.specialization.as_ref().is_some_and(|spec| {
+        let direct = contract.source.state == *declaration
+            && (boundary.identity == requirement_identity
+                || contract.source.callable == requirement_identity
+                || module
+                    .identities
+                    .text(requirement_identity)
+                    .zip(module.identities.text(contract.source.callable))
+                    .is_some_and(|(issued, callable)| {
+                        issued
+                            == terminal_psi::CheckedMachineDeclaration::callable_evidence_identity(
+                                callable,
+                                contract
+                                    .source
+                                    .specialization
+                                    .as_ref()
+                                    .map(|application| &application.commitment),
+                            )
+                    }));
+        if direct {
+            return true;
+        }
+        contract.source.specialization.as_ref().is_some_and(|spec| {
             spec.template_callable == requirement_identity
                 && (contract.source.state == *declaration
                     || spec.template_semantic_declaration == declaration.identity())
-        });
-        direct || specialized
+        })
     })
 }
 
@@ -537,32 +917,6 @@ fn is_access_view_carrier(
     })
 }
 
-fn has_local_access_view_establishment(
-    module: &TerminalModule,
-    carrier: semantic_vocabulary::StructuralTypeId,
-) -> bool {
-    module.machines.iter().any(|machine| {
-        machine.blocks.iter().any(|block| {
-            block.operations.iter().any(|op| {
-                matches!(
-                    op.kind,
-                    terminal_psi::OperationKind::EstablishAccessReference { .. }
-                ) && op.result.structural().is_some_and(|result| {
-                    module
-                        .structural_type(result.structural_type)
-                        .is_some_and(|ty| {
-                            matches!(
-                                ty.shape,
-                                StructuralTypeShape::Reference { referent, .. }
-                                    if referent == carrier
-                            )
-                        })
-                })
-            })
-        })
-    })
-}
-
 /// Admit an `ExactMachine` issuer for a sealed domain on an `AccessView` table
 /// carrier when:
 /// 1. `carrier` is an `AccessView` with no local `EstablishAccessReference` in
@@ -585,35 +939,28 @@ fn admits_view_extent_wrapper_machine(
     declaration: &terminal_psi::NominalDeclarationIdentity,
     machine_identity: terminal_psi::TerminalIdentityIndex,
     visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
     if !is_access_view_carrier(module, carrier)
-        || has_local_access_view_establishment(module, carrier)
+        || index.has_local_access_view_establishment(module, carrier)
     {
         return false;
     }
-    let view_schema = module
-        .access
-        .access_view_plans
-        .iter()
-        .find(|plan| plan.carrier == carrier)
-        .map(|plan| plan.schema);
-    let matching_plans: Vec<_> = module
-        .access
-        .access_lifecycle_plans
-        .iter()
-        .filter(|plan| {
-            plan.target
-                .as_ref()
-                .is_none_or(|target| target.target == profile.target_name())
-                && view_lifecycle_produces_carrier(module, plan, carrier)
-        })
-        .collect();
-    if matching_plans.is_empty() {
-        return false;
-    }
+    let view_schema = index
+        .access_view_indices(module, carrier)
+        .first()
+        .map(|&(_, plan_index)| module.access.access_view_plans[plan_index].schema);
     let mut extent_carrier_and_granted = None;
-    let mut allowed_view_boundaries = Vec::with_capacity(matching_plans.len());
-    for plan in &matching_plans {
+    let mut allowed_view_boundaries = Vec::new();
+    for plan in &module.access.access_lifecycle_plans {
+        if !plan
+            .target
+            .as_ref()
+            .is_none_or(|target| target.target == profile.target_name())
+            || !view_lifecycle_produces_carrier(module, plan, carrier, index)
+        {
+            continue;
+        }
         if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::View
             || !matches!(
                 plan.execution,
@@ -636,32 +983,40 @@ fn admits_view_extent_wrapper_machine(
     let Some((extent_carrier, granted)) = extent_carrier_and_granted else {
         return false;
     };
-
-    let issuers: Vec<_> = module
-        .machines
-        .iter()
-        .filter(|machine| {
-            machine.declaration.as_ref().is_some_and(|contract| {
-                machine_matches_route(module, contract, declaration, machine_identity)
-            })
-        })
-        .collect();
-    if issuers.is_empty() {
-        return false;
+    if allowed_view_boundaries.len() > 8 && !allowed_view_boundaries.is_sorted() {
+        allowed_view_boundaries.sort_unstable();
     }
-    issuers.into_iter().all(|issuer| {
-        let mut seen = Vec::new();
+
+    let matching_issuers = index
+        .machine_indices_by_decl_id(module, declaration.identity())
+        .iter()
+        .filter_map(|&(_, machine_index)| {
+            let machine = &module.machines[machine_index];
+            machine
+                .declaration
+                .as_ref()
+                .is_some_and(|contract| {
+                    machine_matches_route(module, contract, declaration, machine_identity)
+                })
+                .then_some(machine_index)
+        })
+        .collect::<Vec<_>>();
+    let mut saw_issuer = false;
+    let mut seen = Vec::new();
+    for machine_index in matching_issuers {
+        let issuer = &module.machines[machine_index];
+        saw_issuer = true;
         // Prevent laundering an existing unsealed AccessView or schema record.
         for parameter in &issuer.structural_parameters {
             seen.clear();
             if structural_type_contains(module, parameter.structural_type, carrier, &mut seen) {
                 return false;
             }
-            seen.clear();
-            if let Some(schema) = view_schema
-                && structural_type_contains(module, parameter.structural_type, schema, &mut seen)
-            {
-                return false;
+            if let Some(schema) = view_schema {
+                seen.clear();
+                if structural_type_contains(module, parameter.structural_type, schema, &mut seen) {
+                    return false;
+                }
             }
         }
         // Every Extent-bearing parameter must carry Granted + an admitted Extent domain,
@@ -686,12 +1041,7 @@ fn admits_view_extent_wrapper_machine(
             {
                 return false;
             }
-            let has_granted = parameter.qualifications.contains(&granted)
-                || parameter
-                    .additional_input_qualifications
-                    .iter()
-                    .any(|q| q.path.is_empty() && q.domain == granted);
-            if !has_granted {
+            if !parameter_has_root_qualification(parameter, granted) {
                 return false;
             }
             let has_admitted_extent = parameter
@@ -713,6 +1063,7 @@ fn admits_view_extent_wrapper_machine(
                         extent_carrier,
                         extent_domain,
                         visited,
+                        index,
                     )
                 });
             if !has_admitted_extent {
@@ -720,17 +1071,30 @@ fn admits_view_extent_wrapper_machine(
             }
             saw_admitted_extent = true;
         }
-        if !saw_admitted_extent {
+        if !saw_admitted_extent
+            || !wrapper_closure_only_views_input_extent(
+                module,
+                issuer.id,
+                carrier,
+                extent_carrier,
+                &allowed_view_boundaries,
+            )
+        {
             return false;
         }
-        wrapper_closure_only_views_input_extent(
-            module,
-            issuer.id,
-            carrier,
-            extent_carrier,
-            &allowed_view_boundaries,
-        )
-    })
+    }
+    saw_issuer
+}
+
+fn contains_allowed_boundary(
+    allowed_view_boundaries: &[semantic_vocabulary::BoundaryMachineId],
+    boundary: &semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    if allowed_view_boundaries.len() <= 8 {
+        allowed_view_boundaries.contains(boundary)
+    } else {
+        allowed_view_boundaries.binary_search(boundary).is_ok()
+    }
 }
 
 fn wrapper_closure_only_views_input_extent(
@@ -741,15 +1105,14 @@ fn wrapper_closure_only_views_input_extent(
     allowed_view_boundaries: &[semantic_vocabulary::BoundaryMachineId],
 ) -> bool {
     let mut stack = vec![root_machine];
-    let mut visited = Vec::new();
+    let mut visited = DenseMachineSet::new();
     let mut seen = Vec::new();
     let mut invoked_view_boundary = false;
 
     while let Some(machine_id) = stack.pop() {
-        if visited.contains(&machine_id) {
+        if !visited.insert(machine_id) {
             continue;
         }
-        visited.push(machine_id);
         let Some(machine) = module.machine(machine_id) else {
             return false;
         };
@@ -768,7 +1131,9 @@ fn wrapper_closure_only_views_input_extent(
                         callee,
                         ..
                     } => {
-                        stack.push(*callee);
+                        if !visited.contains(*callee) {
+                            stack.push(*callee);
+                        }
                     }
                     terminal_psi::OperationKind::BoundaryCall { boundary, .. } => {
                         let Some(decl) = module.boundary_machine(*boundary) else {
@@ -793,13 +1158,13 @@ fn wrapper_closure_only_views_input_extent(
                                 carrier,
                                 &mut seen,
                             ) {
-                                if allowed_view_boundaries.contains(boundary) {
+                                if contains_allowed_boundary(allowed_view_boundaries, boundary) {
                                     invoked_view_boundary = true;
                                 } else {
                                     return false;
                                 }
                             }
-                        } else if allowed_view_boundaries.contains(boundary) {
+                        } else if contains_allowed_boundary(allowed_view_boundaries, boundary) {
                             invoked_view_boundary = true;
                         }
                     }
@@ -824,7 +1189,9 @@ fn wrapper_closure_only_views_input_extent(
                     _ => {}
                 }
             }
-            if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
+            if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator
+                && !visited.contains(*callee)
+            {
                 stack.push(*callee);
             }
         }
@@ -839,35 +1206,32 @@ fn admits_native_binding_route(
     domain: semantic_vocabulary::StructuralDomainId,
     declaration: &terminal_psi::NominalDeclarationIdentity,
     requirement_identity: terminal_psi::TerminalIdentityIndex,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
-    retained.rows.iter().any(|row| {
-        if !matches!(
-            row.binding,
-            build_providers::plans::EvaluatedNativeBinding::Import(_)
-                | build_providers::plans::EvaluatedNativeBinding::Syscall(_)
-        ) {
-            return false;
-        }
-        let Some(issuer) = module.boundary_machine(row.boundary) else {
-            return false;
-        };
-        if issuer.identity != requirement_identity
-            || issuer
+    index
+        .native_row_indices_by_identity(module, retained, requirement_identity)
+        .iter()
+        .any(|&(_, row_index)| {
+            let row = &retained.rows[row_index];
+            let Some(issuer) = module.boundary_machine(row.boundary) else {
+                return false;
+            };
+            if issuer
                 .declaration
                 .as_ref()
                 .is_none_or(|contract| contract.source.state != *declaration)
-        {
-            return false;
-        }
-        boundary_returns_or_qualifies_domain(issuer, domain)
-            && super::CheckedNativeBinding::admit_requirement(
-                row,
-                &retained.identities,
-                module,
-                profile,
-            )
-            .is_ok()
-    })
+            {
+                return false;
+            }
+            boundary_returns_or_qualifies_domain(issuer, domain)
+                && super::CheckedNativeBinding::admit_requirement(
+                    row,
+                    &retained.identities,
+                    module,
+                    profile,
+                )
+                .is_ok()
+        })
 }
 
 fn boundary_returns_or_qualifies_domain(
@@ -910,45 +1274,52 @@ fn admits_access_view_table(
     retained: &super::RetainedNativeBindings,
     profile: target::TargetProfile,
     carrier: semantic_vocabulary::StructuralTypeId,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
     if !is_access_view_carrier(module, carrier)
-        || has_local_access_view_establishment(module, carrier)
+        || index.has_local_access_view_establishment(module, carrier)
     {
         return false;
     }
-    let mut matching_plans = module
-        .access
-        .access_lifecycle_plans
-        .iter()
-        .filter(|plan| {
-            plan.target
-                .as_ref()
-                .is_none_or(|target| target.target == profile.target_name())
-                && view_lifecycle_produces_carrier(module, plan, carrier)
-        })
-        .peekable();
-    if matching_plans.peek().is_none() {
-        return false;
-    }
     let mut visited = Vec::new();
-    matching_plans.all(|plan| {
+    let mut saw_matching_plan = false;
+    for plan in &module.access.access_lifecycle_plans {
+        if !plan
+            .target
+            .as_ref()
+            .is_none_or(|target| target.target == profile.target_name())
+            || !view_lifecycle_produces_carrier(module, plan, carrier, index)
+        {
+            continue;
+        }
+        saw_matching_plan = true;
         let Some(issuer) = module.boundary_machine(plan.boundary) else {
             return false;
         };
         visited.clear();
-        admits_view_extent_plan(module, retained, profile, issuer, plan, &mut visited)
-    })
+        if !admits_view_extent_plan(module, retained, profile, issuer, plan, &mut visited, index) {
+            return false;
+        }
+    }
+    saw_matching_plan
 }
 
 fn view_lifecycle_produces_carrier(
     module: &TerminalModule,
     plan: &terminal_psi::TerminalAccessLifecyclePlan,
     carrier: semantic_vocabulary::StructuralTypeId,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
     plan.schema == carrier
-        || module.access.access_view_plans.iter().any(|view| {
-            view.carrier == carrier && terminal_semantics::access_view_matches_lifecycle(view, plan)
-        })
+        || index
+            .access_view_indices(module, carrier)
+            .iter()
+            .any(|&(_, view_index)| {
+                terminal_semantics::access_view_matches_lifecycle(
+                    &module.access.access_view_plans[view_index],
+                    plan,
+                )
+            })
 }
 
 /// Admit a `BoundaryRequirement` route when it names a compiler-primitive
@@ -962,17 +1333,22 @@ fn admits_view_extent_route(
     declaration: &terminal_psi::NominalDeclarationIdentity,
     requirement_identity: terminal_psi::TerminalIdentityIndex,
     visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
-    if route_authorizes_any_checked_body(module, declaration, requirement_identity) {
+    if index.route_authorizes_any_checked_body(module, declaration, requirement_identity) {
         return false;
     }
-    let Some(issuer) = module.interfaces.boundary_machines.iter().find(|boundary| {
-        boundary.identity == requirement_identity
-            && boundary
+    let Some(issuer) = index
+        .boundary_indices_by_identity(module, requirement_identity)
+        .iter()
+        .map(|&(_, boundary_index)| &module.interfaces.boundary_machines[boundary_index])
+        .find(|boundary| {
+            boundary
                 .declaration
                 .as_ref()
                 .is_some_and(|contract| contract.source.state == *declaration)
-    }) else {
+        })
+    else {
         return false;
     };
     module.access.access_lifecycle_plans.iter().any(|plan| {
@@ -981,8 +1357,8 @@ fn admits_view_extent_route(
                 .target
                 .as_ref()
                 .is_none_or(|target| target.target == profile.target_name())
-            && view_lifecycle_produces_carrier(module, plan, carrier)
-            && admits_view_extent_plan(module, retained, profile, issuer, plan, visited)
+            && view_lifecycle_produces_carrier(module, plan, carrier, index)
+            && admits_view_extent_plan(module, retained, profile, issuer, plan, visited, index)
     })
 }
 
@@ -993,6 +1369,7 @@ fn admits_view_extent_plan(
     issuer: &BoundaryMachineDeclaration,
     plan: &terminal_psi::TerminalAccessLifecyclePlan,
     visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
     if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::View
         || !matches!(
@@ -1011,12 +1388,7 @@ fn admits_view_extent_plan(
     {
         return false;
     }
-    let has_granted = storage.qualifications.contains(&plan.storage.granted)
-        || storage
-            .additional_input_qualifications
-            .iter()
-            .any(|q| q.path.is_empty() && q.domain == plan.storage.granted);
-    if !has_granted {
+    if !parameter_has_root_qualification(storage, plan.storage.granted) {
         return false;
     }
     storage
@@ -1038,6 +1410,7 @@ fn admits_view_extent_plan(
                 plan.storage.carrier,
                 extent_domain,
                 visited,
+                index,
             )
         })
 }
@@ -1052,6 +1425,7 @@ fn admits_extent_domain(
     extent_carrier: semantic_vocabulary::StructuralTypeId,
     id: semantic_vocabulary::StructuralDomainId,
     visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
     if visited.contains(&id) {
         return false;
@@ -1065,8 +1439,9 @@ fn admits_extent_domain(
     visited.push(id);
     let admitted = check_domain_routes(
         domain,
-        || admits_external_entry_table_supplier(module, retained, profile, id),
-        |route| admits_extent_issuer(module, retained, profile, id, route, visited),
+        index,
+        |index| admits_external_entry_table_supplier(module, retained, profile, id, index),
+        |index, route| admits_extent_issuer(module, retained, profile, id, route, visited, index),
     );
     visited.pop();
     admitted
@@ -1079,6 +1454,7 @@ fn admits_extent_issuer(
     domain: semantic_vocabulary::StructuralDomainId,
     route: &terminal_psi::StructuralEstablishmentRoute,
     visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
     match route {
         terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
@@ -1092,6 +1468,7 @@ fn admits_extent_issuer(
                 domain,
                 declaration,
                 *requirement_identity,
+                index,
             ) || admits_handoff_entry_route(
                 module,
                 retained,
@@ -1099,37 +1476,64 @@ fn admits_extent_issuer(
                 domain,
                 declaration,
                 *requirement_identity,
+                index,
             ) {
                 return true;
             }
             // A boundary requirement that projects an extent from an already
             // admitted firmware table (such as a table-owned pointer field).
-            module.interfaces.boundary_machines.iter().any(|issuer| {
-                boundary_matches_route(module, issuer, declaration, *requirement_identity)
-                    && boundary_returns_or_qualifies_domain(issuer, domain)
-                    && parameters_require_admitted_table(
-                        module,
-                        retained,
-                        profile,
-                        &issuer.structural_parameters,
-                        visited,
-                    )
+            let matching_boundaries = index
+                .boundary_indices_by_decl_id(module, declaration.identity())
+                .iter()
+                .filter_map(|&(_, boundary_index)| {
+                    let issuer = &module.interfaces.boundary_machines[boundary_index];
+                    (boundary_matches_route(module, issuer, declaration, *requirement_identity)
+                        && boundary_returns_or_qualifies_domain(issuer, domain))
+                    .then_some(boundary_index)
+                })
+                .collect::<Vec<_>>();
+            matching_boundaries.into_iter().any(|boundary_index| {
+                let issuer = &module.interfaces.boundary_machines[boundary_index];
+                parameters_require_admitted_table(
+                    module,
+                    retained,
+                    profile,
+                    &issuer.structural_parameters,
+                    visited,
+                    index,
+                )
             })
         }
         terminal_psi::StructuralEstablishmentRoute::ExactMachine {
             declaration,
             machine_identity,
-        } => module.machines.iter().any(|issuer| {
-            issuer.declaration.as_ref().is_some_and(|contract| {
-                machine_matches_route(module, contract, declaration, *machine_identity)
-            }) && parameters_require_admitted_table(
-                module,
-                retained,
-                profile,
-                &issuer.structural_parameters,
-                visited,
-            )
-        }),
+        } => {
+            let matching_machines = index
+                .machine_indices_by_decl_id(module, declaration.identity())
+                .iter()
+                .filter_map(|&(_, machine_index)| {
+                    let issuer = &module.machines[machine_index];
+                    issuer
+                        .declaration
+                        .as_ref()
+                        .is_some_and(|contract| {
+                            machine_matches_route(module, contract, declaration, *machine_identity)
+                        })
+                        .then_some(machine_index)
+                })
+                .collect::<Vec<_>>();
+            matching_machines.into_iter().any(|machine_index| {
+                let issuer = &module.machines[machine_index];
+                parameters_require_admitted_table(
+                    module,
+                    retained,
+                    profile,
+                    &issuer.structural_parameters,
+                    visited,
+                    index,
+                )
+            })
+        }
         terminal_psi::StructuralEstablishmentRoute::CheckedRequirement { .. } => false,
     }
 }
@@ -1140,6 +1544,7 @@ fn parameters_require_admitted_table(
     profile: target::TargetProfile,
     parameters: &[terminal_psi::StructuralParameterDeclaration],
     visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
     parameters.iter().any(|parameter| {
         let readable = matches!(
@@ -1167,6 +1572,7 @@ fn parameters_require_admitted_table(
                     parameter.structural_type,
                     parent_domain,
                     visited,
+                    index,
                 )
             })
     })
@@ -1183,69 +1589,27 @@ fn admits_handoff_entry_route(
     domain: semantic_vocabulary::StructuralDomainId,
     declaration: &terminal_psi::NominalDeclarationIdentity,
     requirement_identity: terminal_psi::TerminalIdentityIndex,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
-    if route_authorizes_any_checked_body(module, declaration, requirement_identity) {
+    if index.route_authorizes_any_checked_body(module, declaration, requirement_identity) {
         return false;
     }
-    let handoff_boundary_supplies_domain =
-        module.interfaces.boundary_machines.iter().any(|boundary| {
-            boundary.identity == requirement_identity
-                && boundary
-                    .declaration
-                    .as_ref()
-                    .is_some_and(|contract| contract.source.state == *declaration)
+    let handoff_boundary_supplies_domain = index
+        .boundary_indices_by_identity(module, requirement_identity)
+        .iter()
+        .any(|&(_, boundary_index)| {
+            let boundary = &module.interfaces.boundary_machines[boundary_index];
+            boundary
+                .declaration
+                .as_ref()
+                .is_some_and(|contract| contract.source.state == *declaration)
                 && boundary
                     .structural_parameters
                     .iter()
                     .any(|parameter| parameter_supplies_domain(parameter, domain))
         });
     handoff_boundary_supplies_domain
-        && admits_external_entry_table_supplier(module, retained, profile, domain)
-}
-
-/// Mirror `domain_issuance::issuer_route_authorizes` for `BoundaryRequirement`:
-/// if any checked Omega body implements this requirement, that body could mint
-/// a lookalike table with `as +Domain` or mutate its fields.
-fn route_authorizes_any_checked_body(
-    module: &TerminalModule,
-    declaration: &terminal_psi::NominalDeclarationIdentity,
-    requirement_identity: terminal_psi::TerminalIdentityIndex,
-) -> bool {
-    let in_candidates = module
-        .interfaces
-        .provider_candidates
-        .iter()
-        .any(|candidate| {
-            candidate.source_requirement_identity == requirement_identity
-                || module
-                    .boundary_machine(candidate.boundary)
-                    .and_then(|boundary| boundary.declaration.as_ref())
-                    .is_some_and(|boundary_decl| {
-                        let same_direct = boundary_decl.source.state == *declaration
-                            && (candidate.source_requirement_identity == requirement_identity
-                                || boundary_decl.source.callable == requirement_identity);
-                        let same_specialized = boundary_decl
-                            .source
-                            .specialization
-                            .as_ref()
-                            .is_some_and(|spec| spec.template_callable == requirement_identity);
-                        same_direct || same_specialized
-                    })
-        });
-    if in_candidates {
-        return true;
-    }
-    module
-        .proofs
-        .closed_conformance_applications
-        .iter()
-        .any(|application| {
-            application.rows.iter().any(|row| {
-                row.public_requirement_identity == requirement_identity
-                    && row.requirement_declaration == *declaration
-                    && row.realization_callable_identity.is_some()
-            })
-        })
+        && admits_external_entry_table_supplier(module, retained, profile, domain, index)
 }
 
 fn parameter_supplies_domain(
@@ -1297,10 +1661,12 @@ fn admits_external_entry_table_supplier(
     retained: &super::RetainedNativeBindings,
     profile: target::TargetProfile,
     domain: semantic_vocabulary::StructuralDomainId,
+    index: &mut TableProvenanceIndex,
 ) -> bool {
+    let entry_contract = module.program_entry_contract(profile.target_name()).ok();
     // 1. Target physical entry contract recorded directly in `TerminalModule`
     // (survives saved Psi with no extra metadata).
-    if let Ok(contract) = module.program_entry_contract(profile.target_name())
+    if let Some(contract) = entry_contract
         && module
             .machine(contract.entry)
             .is_some_and(|machine| machine_supplies_domain(machine, domain))
@@ -1308,17 +1674,17 @@ fn admits_external_entry_table_supplier(
         return true;
     }
     // 2. Independently compiled component provider exports recorded directly in
-    // `TerminalModule` (survives saved Psi).
+    // `TerminalModule` (survives saved Psi). Check member domain supply before
+    // running full export member validation.
     let supplied_by_provider_export = module.interfaces.provider_exports.iter().any(|export| {
-        export.check_members(module).is_ok()
-            && export.members.iter().any(|member| {
-                module
-                    .boundary_machine(member.boundary)
-                    .is_some_and(|boundary| boundary_supplies_domain(boundary, domain))
-                    && module
-                        .machine(member.machine)
-                        .is_some_and(|machine| machine_supplies_domain(machine, domain))
-            })
+        export.members.iter().any(|member| {
+            module
+                .boundary_machine(member.boundary)
+                .is_some_and(|boundary| boundary_supplies_domain(boundary, domain))
+                && module
+                    .machine(member.machine)
+                    .is_some_and(|machine| machine_supplies_domain(machine, domain))
+        }) && export.check_members(module).is_ok()
     });
     if supplied_by_provider_export {
         return true;
@@ -1339,22 +1705,13 @@ fn admits_external_entry_table_supplier(
                 }
                 match boundary {
                     Some(boundary_id) => {
-                        module.program_entry_contract(profile.target_name()).is_ok()
+                        entry_contract.is_some()
                             && module
                                 .boundary_machine(boundary_id)
                                 .is_some_and(|decl| boundary_supplies_domain(decl, domain))
-                            && module
-                                .interfaces
-                                .provider_candidates
-                                .iter()
-                                .any(|candidate| {
-                                    candidate.boundary == boundary_id
-                                        && candidate.candidate == machine
-                                })
+                            && index.has_provider_candidate_pair(module, boundary_id, machine)
                     }
-                    None => module
-                        .program_entry_contract(profile.target_name())
-                        .is_ok_and(|contract| contract.entry == machine),
+                    None => entry_contract.is_some_and(|contract| contract.entry == machine),
                 }
             }
             super::EntryTableSupplier::ForeignExport { machine } => module

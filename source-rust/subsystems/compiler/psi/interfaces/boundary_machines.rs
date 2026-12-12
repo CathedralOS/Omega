@@ -648,14 +648,18 @@ impl BoundaryMachineDeclaration {
             if required == first {
                 return true;
             }
-            let last = consumed[consumed.len() - 1];
+            let last_index = consumed.len() - 1;
+            let last = consumed[last_index];
             if required > last {
                 return false;
             }
             if required == last {
                 return true;
             }
-            consumed.binary_search(&required).is_ok()
+            if last_index <= 1 {
+                return false;
+            }
+            consumed[1..last_index].binary_search(&required).is_ok()
         };
         result_domains.into_iter().any(|domain| {
             domains
@@ -806,12 +810,16 @@ impl ContentConservationGuarantee {
                 if id == first.id {
                     return Some(first.kind);
                 }
-                let last = &structural_places[structural_places.len() - 1];
+                let last_index = structural_places.len() - 1;
+                let last = &structural_places[last_index];
                 if id > last.id {
                     return None;
                 }
                 if id == last.id {
                     return Some(last.kind);
+                }
+                if last_index <= 1 {
+                    return None;
                 }
                 if let Some(slot) = id
                     .get()
@@ -822,10 +830,10 @@ impl ContentConservationGuarantee {
                 {
                     return Some(row.kind);
                 }
-                let position = structural_places
+                let offset = structural_places[1..last_index]
                     .binary_search_by_key(&id, |row| row.id)
                     .ok()?;
-                Some(structural_places[position].kind)
+                Some(structural_places[1 + offset].kind)
             })
             .ok_or("boundary content guarantee lost its complete structural-place declaration")?;
         Ok(Self {

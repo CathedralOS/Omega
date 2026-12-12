@@ -97,7 +97,11 @@ public machine align_up(
     ensures result >= value && result <= value + alignment
     reaches none
 {
-    let rem: u64 = value % alignment;
+    let mask: u64 = alignment - 1u64;
+    let rem: u64 = match (alignment & mask) == 0u64 {
+        true -> value & mask,
+        false -> value % alignment
+    };
     match rem == 0u64 {
         true -> value,
         false -> value + (alignment - rem)
@@ -116,12 +120,16 @@ public machine code_signature_layout(
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
     let page_count: u64 = match code_limit == 0u64 {
         true -> 0u64,
-        false -> (code_limit - 1u64) / page_size + 1u64
+        false ->
+            match page_size == 0x4000u64 {
+                true -> ((code_limit - 1u64) >> 14u64) + 1u64,
+                false -> ((code_limit - 1u64) >> 12u64) + 1u64
+            }
     };
     let special_hash_offset: u64 = align_up(CODE_DIRECTORY_HEADER_SIZE + identifier_len + 1u64, 4u64);
-    let hash_offset: u64 = special_hash_offset + SPECIAL_SLOT_COUNT * 32u64;
+    let hash_offset: u64 = special_hash_offset + (SPECIAL_SLOT_COUNT << 5u64);
     let code_directory_offset: u64 = SUPER_BLOB_HEADER_SIZE;
-    let code_directory_length: u64 = hash_offset + page_count * 32u64;
+    let code_directory_length: u64 = hash_offset + (page_count << 5u64);
     let requirements_offset: u64 = code_directory_offset + code_directory_length;
     let entitlements_offset: u64 = requirements_offset + REQUIREMENTS_BLOB_LEN;
     let super_blob_length: u64 = entitlements_offset + EMPTY_ENTITLEMENTS_BLOB_LEN;

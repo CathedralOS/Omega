@@ -98,7 +98,43 @@ public machine lookup_toolchain_source(
     sources: @[ToolchainSourceRow],
     source_id: u32
 ) -> ToolchainLookupResult {
-    search(sources, source_id, 0u64, sources.length)
+    match sources.length == 0u64 {
+        true -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 0u64 },
+        false -> {
+            let first_id: u32 = sources[0u64].source_id;
+            match first_id == source_id {
+                true -> ToolchainLookupResult { status: DC_OK, slot: 0u64 },
+                false ->
+                    match source_id < first_id {
+                        true -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 0u64 },
+                        false -> {
+                            let last_index: u64 = sources.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 1u64 },
+                                false -> {
+                                    let last_id: u32 = sources[last_index].source_id;
+                                    match last_id == source_id {
+                                        true -> ToolchainLookupResult { status: DC_OK, slot: last_index },
+                                        false ->
+                                            match last_id < source_id {
+                                                true -> ToolchainLookupResult {
+                                                        status: DC_ERR_MISSING_TOOLCHAIN_SOURCE,
+                                                        slot: sources.length
+                                                    },
+                                                false ->
+                                                    match last_index > 1u64 {
+                                                        true -> search(sources, source_id, 1u64, last_index - 1u64),
+                                                        false -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 1u64 }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine search(
         rows: @[ToolchainSourceRow],
@@ -779,7 +815,25 @@ machine lookup_u32_with_tail_fast_path(
                 false ->
                     match last_value == target {
                         true -> U32SlotLookup { found: true, slot: last_index },
-                        false -> search_u32_sorted(values[0u64..count], target, 0u64, count)
+                        false ->
+                            match last_index == 0u64 {
+                                true -> U32SlotLookup { found: false, slot: 0u64 },
+                                false -> {
+                                    let first_value: u32 = values[0u64];
+                                    match target < first_value {
+                                        true -> U32SlotLookup { found: false, slot: 0u64 },
+                                        false ->
+                                            match first_value == target {
+                                                true -> U32SlotLookup { found: true, slot: 0u64 },
+                                                false ->
+                                                    match last_index == 1u64 {
+                                                        true -> U32SlotLookup { found: false, slot: 1u64 },
+                                                        false -> search_u32_sorted(values[0u64..count], target, 1u64, last_index)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
                     }
             }
         }

@@ -442,7 +442,8 @@ fn terminate_before(
         match child.terminate() {
             Ok(()) => break,
             Err(error) if BoundedProcessChild::group_signal_refused(&error) => {
-                if Instant::now() >= cleanup_deadline {
+                let now = Instant::now();
+                if now >= cleanup_deadline {
                     return Err(BoundedProcessRunError::Cleanup(format!(
                         "could not terminate the process container: {error}"
                     )));
@@ -450,7 +451,7 @@ fn terminate_before(
                 std::thread::sleep(
                     limits
                         .poll_interval
-                        .min(cleanup_deadline.saturating_duration_since(Instant::now())),
+                        .min(cleanup_deadline.saturating_duration_since(now)),
                 );
             }
             Err(error) => {
@@ -470,7 +471,8 @@ fn terminate_before(
                 )));
             }
         }
-        if Instant::now() >= cleanup_deadline {
+        let now = Instant::now();
+        if now >= cleanup_deadline {
             return Err(BoundedProcessRunError::Cleanup(format!(
                 "could not reap the terminated process container within {} milliseconds",
                 cleanup_budget.as_millis()
@@ -479,7 +481,7 @@ fn terminate_before(
         std::thread::sleep(
             limits
                 .poll_interval
-                .min(cleanup_deadline.saturating_duration_since(Instant::now())),
+                .min(cleanup_deadline.saturating_duration_since(now)),
         );
     }
 }

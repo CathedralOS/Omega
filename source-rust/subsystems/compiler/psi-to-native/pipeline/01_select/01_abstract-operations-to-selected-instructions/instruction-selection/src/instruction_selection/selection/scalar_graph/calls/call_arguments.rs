@@ -168,6 +168,13 @@ pub(crate) fn marshal(
 ) -> Result<Vec<VirtualRegisterId>, SelectedInstructionError> {
     call.validate_source(operation.invocation_ownership())
         .map_err(|_| invalid())?;
+    if call.arguments.is_empty() {
+        return Ok(Vec::new());
+    }
+    let use_vector128_bank =
+        crate::instruction_selection::selection::scalar_call_abi::call_uses_vector128_arg_bank(
+            call,
+        );
     let mut operands = Vec::with_capacity(call.arguments.len());
     for (argument_index, argument) in call.arguments.iter().enumerate() {
         let (value, placement) = match argument {
@@ -215,9 +222,7 @@ pub(crate) fn marshal(
             argument_index,
             value,
             placement,
-            crate::instruction_selection::selection::scalar_call_abi::call_uses_vector128_arg_bank(
-                call,
-            ),
+            use_vector128_bank,
             builder,
         )? {
             operands.push((argument_index, output));
@@ -231,8 +236,23 @@ pub(crate) fn register_ordered_operands(
     operands: &[(usize, VirtualRegisterId)],
     invalid: impl Fn() -> SelectedInstructionError,
 ) -> Result<Vec<VirtualRegisterId>, SelectedInstructionError> {
+    if operands.is_empty() {
+        return Ok(Vec::new());
+    }
     let order =
         crate::instruction_selection::selection::scalar_call_abi::register_argument_order(call);
+    let identity_order = order
+        .iter()
+        .enumerate()
+        .all(|(position, &argument_index)| argument_index == position);
+    if identity_order
+        && operands.windows(2).all(|pair| pair[0].0 <= pair[1].0)
+        && operands
+            .last()
+            .is_none_or(|&(argument_index, _)| argument_index < order.len())
+    {
+        return Ok(operands.iter().map(|&(_, register)| register).collect());
+    }
     if operands
         .iter()
         .any(|(argument, _)| !order.contains(argument))
@@ -620,17 +640,6 @@ fn referent_pointer(
         )?;
     }
     let pointer_place = semantic.place;
-    let byte_field = if referent {
-        None
-    } else {
-        crate::instruction_selection::selection::byte_owner_input::view_argument_at(
-            source,
-            operation.invocation_site(),
-            semantic,
-            target,
-            indices,
-        )
-    };
     let pointer = if let Some(address) = &reference {
         structural::reference::borrowed_argument(builder, operation, semantic.place, address)?
     } else if (!semantic.path.is_empty() || target.fixed_array_length.is_some())
@@ -742,7 +751,16 @@ fn referent_pointer(
             length,
             target.shape.byte_size,
         )?)
-    } else if let Some((field_offset, _)) = byte_field {
+    } else if !referent
+        && let Some((field_offset, _)) =
+            crate::instruction_selection::selection::byte_owner_input::view_argument_at(
+                source,
+                operation.invocation_site(),
+                semantic,
+                target,
+                indices,
+            )
+    {
         if field_offset != target.source_byte_offset {
             return Err(SelectedInstructionError::custody());
         }

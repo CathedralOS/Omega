@@ -190,6 +190,16 @@ machine test_flat_declaration_uniqueness_and_membership(
     require_true(!was_sorted);
     require_true(sorted_decl[0u64] == 10u64 && sorted_decl[1u64] == 20u64 && sorted_decl[2u64] == 30u64 && sorted_decl[3u64] == 40u64);
 
+    // Boundary & interior membership checks for `contains_requirement_id`.
+    require_true(!|du|::contains_requirement_id(@sorted_decl[..], 0u64, 10u64));
+    require_true(!|du|::contains_requirement_id(@sorted_decl[..], 4u64, 5u64));
+    require_true(|du|::contains_requirement_id(@sorted_decl[..], 4u64, 10u64));
+    require_true(|du|::contains_requirement_id(@sorted_decl[..], 4u64, 20u64));
+    require_true(|du|::contains_requirement_id(@sorted_decl[..], 4u64, 30u64));
+    require_true(|du|::contains_requirement_id(@sorted_decl[..], 4u64, 40u64));
+    require_true(!|du|::contains_requirement_id(@sorted_decl[..], 4u64, 25u64));
+    require_true(!|du|::contains_requirement_id(@sorted_decl[..], 4u64, 99u64));
+
     // Positive 3: all evidence requirements present in declaring trait -> DECL_OK.
     let ev_ok: [u64; 3] = [30u64, 10u64, 40u64];
     require_true(|du|::verify_evidence_requirements_present(@ev_ok[..], @sorted_decl[..], 4u64) == |du|::DECL_OK);

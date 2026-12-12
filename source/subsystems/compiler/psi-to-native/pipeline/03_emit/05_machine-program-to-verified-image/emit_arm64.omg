@@ -42,6 +42,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as enc;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64_simd.omg as a64s;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64_ops.omg as a64o;
 use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_sched.omg as pas;
+use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as pairs;
 
 // --- ABI & Fixup Constants ---
 
@@ -53,6 +54,7 @@ public const ABI_MACOS_ARM64: u8 = 5;
 public const FIXUP_A64_B26: u8 = 4; // Intra-machine `b` to BlockId (simm26 bits 0..26)
 public const FIXUP_A64_BL26: u8 = 5; // Inter-machine `bl` to DeclId (simm26 bits 0..26)
 public const FIXUP_A64_B19: u8 = 6; // Intra-machine `b.cond`/`cbz`/`cbnz` to BlockId (simm19 bits 5..24)
+public const FIXUP_A64_DLL_IMPORT: u8 = 9; // BL to the PE thunk for a runtime symbol.
 public const COND_EQ: u32 = 0;
 public const COND_NE: u32 = 1;
 public const COND_HS: u32 = 2; // Unsigned >=
@@ -2221,6 +2223,146 @@ machine emit_tail_call_a64(
     }
 }
 
+machine emit_windows_import(
+    symbol: u64,
+    output: @mutable |obuf|::OutputBuffer
+) -> bool
+    requires symbol < |obuf|::WIN32_IMP_COUNT
+{
+    let position: u64 = output.len;
+    output.has_dll_import = 1;
+    output.dll_imp_mask = output.dll_imp_mask | (1u64 << (symbol as u8));
+    push_a64_fixup(output, FIXUP_A64_DLL_IMPORT, position, symbol) && emit_word(output, enc_bl(0))
+}
+
+// The allocator treats OP_IO_CALL as a call. Load its argument before
+// borrowing the call-clobbered registers or moving the stack pointer.
+machine emit_stream_write(
+    body: @|psi|::TerminalMachine,
+    plan: @|ra|::RegAllocPlan,
+    place_slots: u64,
+    abi: u8,
+    instruction: |psi|::Inst,
+    output: @mutable |obuf|::OutputBuffer
+) -> bool {
+    let source: u64 = instruction.arg0;
+    let kind: u64 = instruction.imm;
+    let descriptor: u32 = match kind == |psi|::IO_ERROR_WRITE || kind == |psi|::IO_ERROR_WRITE_LINE {
+        true -> 2,
+        _ -> 1
+    };
+    let line: bool = kind == |psi|::IO_CONSOLE_WRITE_LINE || kind == |psi|::IO_ERROR_WRITE_LINE;
+    transition |psi|::is_stream_write(kind) && (abi == ABI_AAPCS64 || abi == ABI_MACOS_ARM64 || abi == ABI_WIN_ARM64) && source > 0 && source <= body.val_count
+            && source < |psi|::MAX_VALS {
+        true -> {
+            let carrier: u16 = body.vals[source].type_id;
+            transition {
+                carrier == |psi|::TY_SLICE ->
+                    (|enc|::a64_load_val_gpr(body, plan, place_slots, source, REG_X16, output) && emit_word(output, enc_ldr_uimm(REG_X9, REG_X16, 0))
+                        && emit_word(output, enc_ldr_uimm(REG_X10, REG_X16, 8)) && write_bytes(abi, descriptor, output) && (!line || (emit_word(
+                        output,
+                        enc_movz(REG_X9, 10, 0)
+                    ) && write_byte(abi, descriptor, output)))),
+                kind == |psi|::IO_CONSOLE_WRITE && (carrier == |psi|::TY_I32 || carrier == |psi|::TY_U8) ->
+                    (|enc|::a64_load_val_gpr(body, plan, place_slots, source, REG_X9, output) && write_byte(abi, descriptor, output)),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    // Put the low byte in a temporary aligned slot for write(fd, &byte, 1).
+    machine write_byte(
+        abi: u8,
+        descriptor: u32,
+        output: @mutable |obuf|::OutputBuffer
+    ) -> bool {
+        emit_word(output, enc_sub_imm(REG_SP, REG_SP, 16)) && emit_word(output, enc_str_uimm(REG_X9, REG_SP, 0)) && emit_word(
+            output,
+            enc_add_imm(REG_X9, REG_SP, 0)
+        ) && emit_word(output, enc_movz(REG_X10, 1, 0)) && write_bytes(abi, descriptor, output) && emit_word(output, enc_add_imm(REG_SP, REG_SP, 16))
+    }
+
+    // x9 points at the first unwritten byte and x10 holds the remaining length.
+    machine write_bytes(
+        abi: u8,
+        descriptor: u32,
+        output: @mutable |obuf|::OutputBuffer
+    ) -> bool {
+        transition abi == ABI_WIN_ARM64 {
+            true -> write_windows_bytes(descriptor, output),
+            _ -> write_posix_bytes(abi, descriptor, output)
+        }
+    }
+
+    // Preserve cursor, length and handle across calls. The last stack slot
+    // belongs to WriteFile's DWORD byte count. Bound each request and resume
+    // on a successful short write. Leave the platform register x18 untouched.
+    machine write_windows_bytes(
+        descriptor: u32,
+        output: @mutable |obuf|::OutputBuffer
+    ) -> bool {
+        let handle: u32 = match descriptor == 2 {
+            true -> 11,
+            _ -> 10
+        };
+        let saved: bool = emit_word(output, enc_sub_imm(REG_SP, REG_SP, 32)) && emit_word(output, enc_stp_uimm(REG_X9, REG_X10, REG_SP, 0)) && emit_word(
+            output,
+            enc_movn(REG_X0, handle, 0)
+        ) && emit_windows_import(|obuf|::WIN32_IMP_GET_STD_HANDLE as u64, output) && emit_word(output, enc_str_uimm(REG_X0, REG_SP, 16));
+        let invoked: bool = saved && emit_word(output, enc_ldp_uimm(REG_X1, 2, REG_SP, 0)) && emit_word(output, enc_ldr_uimm(REG_X0, REG_SP, 16))
+            && emit_word(output, enc_movz(REG_X16, 65535, 0)) && emit_word(output, enc_cmp(2, REG_X16)) && emit_word(output, enc_csel(2, 2, REG_X16, COND_LS))
+            && emit_word(output, enc_add_imm(3, REG_SP, 24)) && emit_word(output, enc_movz(4, 0, 0)) && emit_windows_import(
+            |obuf|::WIN32_IMP_WRITE_FILE as u64,
+            output
+        );
+        invoked && emit_word(output, enc_cbz(REG_X0, 8)) && emit_word(output, |enc|::enc_ldr_uimm_typed(REG_X16, REG_SP, 24, |psi|::TY_U32)) && emit_word(
+            output,
+            enc_cbz(REG_X16, 6)
+        ) && emit_word(output, enc_ldp_uimm(REG_X9, REG_X10, REG_SP, 0)) && emit_word(output, enc_add_reg(REG_X9, REG_X9, REG_X16)) && emit_word(
+            output,
+            enc_sub_reg(REG_X10, REG_X10, REG_X16)
+        ) && emit_word(output, enc_stp_uimm(REG_X9, REG_X10, REG_SP, 0)) && emit_word(output, enc_cbnz(REG_X10, 524288 - 15)) && emit_word(
+            output,
+            enc_add_imm(REG_SP, REG_SP, 32)
+        )
+    }
+
+    // Darwin reports errno in x0 with carry set, Linux returns -errno.
+    // Retry EINTR, consume short writes and stop on no progress.
+    machine write_posix_bytes(
+        abi: u8,
+        descriptor: u32,
+        output: @mutable |obuf|::OutputBuffer
+    ) -> bool {
+        let darwin: bool = abi == ABI_MACOS_ARM64;
+        let arguments: bool = emit_word(output, enc_movz(REG_X0, descriptor, 0)) && emit_word(output, enc_mov_reg(REG_X1, REG_X9)) && emit_word(
+            output,
+            enc_mov_reg(2, REG_X10)
+        );
+        let invoked: bool = arguments && match darwin {
+            true ->
+                emit_word(output, enc_movz(REG_X16, 4, 0)) && emit_word(output, enc_svc(128)) && emit_word(output, enc_b_cond(COND_LO, 4)) && emit_word(
+                    output,
+                    enc_cmp_imm(REG_X0, 4)
+                ) && emit_word(output, enc_b_cond(COND_EQ, 524288 - 7)) && emit_word(output, enc_b(6)),
+            _ ->
+                emit_word(output, enc_movz(REG_X8, 64, 0)) && emit_word(output, enc_svc(0)) && emit_word(output, enc_movn(REG_X16, 3, 0)) && emit_word(
+                    output,
+                    enc_cmp(REG_X0, REG_X16)
+                ) && emit_word(output, enc_b_cond(COND_EQ, 524288 - 7))
+        };
+        let back: u32 = match darwin {
+            true -> 524288 - 13,
+            _ -> 524288 - 12
+        };
+        invoked && emit_word(output, enc_cmp_imm(REG_X0, 0)) && emit_word(output, enc_b_cond(COND_LE, 4)) && emit_word(
+            output,
+            enc_add_reg(REG_X9, REG_X9, REG_X0)
+        ) && emit_word(output, enc_sub_reg(REG_X10, REG_X10, REG_X0)) && emit_word(output, enc_cbnz(REG_X10, back))
+    }
+}
+
 // --- Per-instruction AArch64 lowering (register-aware + peephole!) ---
 
 machine emit_a64_inst(
@@ -2238,7 +2380,13 @@ machine emit_a64_inst(
         0 -> true, // OP_NOP (psi_opt eliminated)
         1 -> emit_const(plan, pc, inst, out), // OP_CONST_INT
         2 -> emit_read(ir, plan, pc, inst, out), // OP_READ
-        3 -> emit_store(ir, plan, pc, inst, out), // OP_STORE
+        3 ->
+            // Array values hold an address. The scalar zero initializer
+            // has no source address and clears the destination's full span.
+            match inst.type_id == |psi|::TY_ARRAY && inst.arg0 > 0 && inst.arg0 < |psi|::MAX_VALS && ir.vals[inst.arg0].type_id == |psi|::TY_ARRAY {
+                true -> |a64o|::emit_array_write(prog, ir, plan, pc, inst, out),
+                _ -> emit_store(ir, plan, pc, inst, out)
+            }, // OP_STORE
         4 ->
             match inst.imm == 0 {
                 true -> emit_bin(ir, plan, pc, inst, 1, out),
@@ -2311,11 +2459,12 @@ machine emit_a64_inst(
         57 -> emit_word(out, enc_brk(1)), // OP_CRASH
         18 -> emit_borrow_address(ir, plan, pc, inst, out),
         31 -> emit_deref_field_read_a64(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out), // OP_DEREF_FIELD_READ
-        32 -> emit_deref_field_write_a64(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out), // OP_DEREF_FIELD_WRITE
+        32 -> emit_field_write_a64(prog, ir, plan, pc, inst, out), // OP_DEREF_FIELD_WRITE
         35 -> emit_slice_len_a64(ir, plan, pc, inst, out), // OP_SLICE_LEN
-        36 -> emit_slice_read_a64(ir, plan, pc, inst, out), // OP_SLICE_READ
+        36 -> emit_slice_read_a64(prog, ir, plan, pc, inst, out), // OP_SLICE_READ
         37 -> |a64o|::emit_make_slice_a64(prog, ir, plan, pc, inst, out), // OP_MAKE_SLICE
-        42 -> emit_slice_write_a64(ir, plan, pc, inst, out), // OP_SLICE_WRITE
+        38 -> emit_stream_write(ir, plan, pc, abi, inst, out), // OP_IO_CALL
+        42 -> emit_slice_write_a64(prog, ir, plan, pc, inst, out), // OP_SLICE_WRITE
         43 -> |a64o|::emit_make_subslice_a64(prog, ir, plan, pc, inst, out), // OP_MAKE_SUBSLICE
         44 -> |a64o|::emit_make_case_a64(prog, ir, plan, pc, inst, out), // OP_MAKE_CASE
         45 -> |a64o|::emit_get_tag_a64(ir, plan, pc, inst, out), // OP_GET_TAG
@@ -2549,9 +2698,11 @@ machine emit_a64_inst(
         inst: |psi|::Inst,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
-        transition inst.dst > 0 && inst.dst <= ir.place_count && inst.dst < 128 && inst.arg0 > 0 && inst.arg0 <= ir.val_count && inst.arg0 < 1024
-                && inst.imm <= 33554432 {
-            true -> do_fw(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out),
+        transition {
+            |psi|::strip_domains(prog, inst.type_id) == |psi|::TY_ARRAY -> |a64o|::emit_array_write(prog, ir, plan, pc, inst, out),
+            inst.op == |psi|::OP_DEREF_FIELD_WRITE -> emit_deref_field_write_a64(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out),
+            inst.dst > 0 && inst.dst <= ir.place_count && inst.dst < 128 && inst.arg0 > 0 && inst.arg0 <= ir.val_count && inst.arg0 < 1024 && inst.imm <= 33554432 ->
+                do_fw(prog, ir, plan, pc, inst.dst, inst.arg0, inst.imm, inst.type_id, out),
             _ -> false
         }
         machine do_fw(
@@ -2623,19 +2774,22 @@ machine emit_a64_inst(
         }
     }
     machine emit_slice_read_a64(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pc: u64,
         inst: |psi|::Inst,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
-        transition inst.imm == 0 && !|psi|::is_data_type(inst.type_id) && !|psi|::is_layout_storage_type(inst.type_id) && inst.arg0 > 0 && inst.arg0 <= ir.place_count
+        let carrier: u16 = |psi|::strip_domains(prog, inst.type_id);
+        transition inst.imm == 0 && !|psi|::is_data_type(carrier) && !|psi|::is_layout_storage_type(carrier) && inst.arg0 > 0 && inst.arg0 <= ir.place_count
                 && inst.arg0 < 128 && inst.arg1 > 0 && inst.arg1 <= ir.val_count && inst.arg1 < 1024 && inst.dst > 0 && inst.dst <= ir.val_count
                 && inst.dst < 1024 {
-            true -> do_sr(ir, plan, pc, inst.arg0, inst.arg1, inst.dst, inst.type_id, out),
+            true -> do_sr(prog, ir, plan, pc, inst.arg0, inst.arg1, inst.dst, carrier, out),
             _ -> false
         }
         machine do_sr(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             plan: @|ra|::RegAllocPlan,
             pc: u64,
@@ -2647,7 +2801,7 @@ machine emit_a64_inst(
         ) -> bool
             requires pid > 0, pid < 128
         {
-            let elem_ty: u16 = ir.places[pid].elem_type;
+            let elem_ty: u16 = |psi|::strip_domains(prog, ir.places[pid].elem_type);
             let stride: u64 = match elem_ty != |psi|::TY_NONE && !|psi|::is_data_type(elem_ty) && !|psi|::is_layout_storage_type(elem_ty) {
                 true -> |psi|::scalar_byte_size(elem_ty),
                 _ -> |psi|::scalar_byte_size(ety)
@@ -2672,19 +2826,22 @@ machine emit_a64_inst(
         }
     }
     machine emit_slice_write_a64(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pc: u64,
         inst: |psi|::Inst,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
-        transition inst.imm == 0 && !|psi|::is_data_type(inst.type_id) && !|psi|::is_layout_storage_type(inst.type_id) && inst.dst > 0 && inst.dst <= ir.place_count
+        let carrier: u16 = |psi|::strip_domains(prog, inst.type_id);
+        transition inst.imm == 0 && !|psi|::is_data_type(carrier) && !|psi|::is_layout_storage_type(carrier) && inst.dst > 0 && inst.dst <= ir.place_count
                 && inst.dst < 128 && inst.arg0 > 0 && inst.arg0 <= ir.val_count && inst.arg0 < 1024 && inst.arg1 > 0 && inst.arg1 <= ir.val_count
                 && inst.arg1 < 1024 {
-            true -> do_sw(ir, plan, pc, inst.dst, inst.arg0, inst.arg1, inst.type_id, out),
+            true -> do_sw(prog, ir, plan, pc, inst.dst, inst.arg0, inst.arg1, carrier, out),
             _ -> false
         }
         machine do_sw(
+            prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             plan: @|ra|::RegAllocPlan,
             pc: u64,
@@ -2696,7 +2853,7 @@ machine emit_a64_inst(
         ) -> bool
             requires pid > 0, pid < 128
         {
-            let elem_ty: u16 = ir.places[pid].elem_type;
+            let elem_ty: u16 = |psi|::strip_domains(prog, ir.places[pid].elem_type);
             let stride: u64 = match elem_ty != |psi|::TY_NONE && !|psi|::is_data_type(elem_ty) && !|psi|::is_layout_storage_type(elem_ty) {
                 true -> |psi|::scalar_byte_size(elem_ty),
                 _ -> |psi|::scalar_byte_size(ety)
@@ -3168,6 +3325,8 @@ machine emit_a64_inst(
             _ -> |psi|::TY_U64
         };
         transition {
+            inst.type_id == |psi|::TY_ARRAY ->
+                (pr == |ra|::REG_NONE && |enc|::a64_add_reg_off(REG_X16, REG_SP, poff as u64, out) && |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out)),
             is_vec && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> |enc|::a64_mov_v16b(dr as u32, pr as u32, out),
             is_vec && dr != |ra|::REG_NONE -> |enc|::a64_ldr_q_sp(dr as u32, poff, out),
             is_vec && pr != |ra|::REG_NONE -> |enc|::a64_str_q_sp(pr as u32, |enc|::val_off(plan, pc, inst.dst), out),
@@ -3183,6 +3342,78 @@ machine emit_a64_inst(
                     out,
                     enc_str_uimm(REG_X16, REG_SP, |enc|::val_off(plan, pc, inst.dst))
                 ))
+        }
+    }
+    // Lowering represents a default aggregate as OP_STORE of an integer
+    // zero. Read that definition directly. An array value, a borrowed
+    // address or an unknown register must never stand in for the sentinel.
+    machine aggregate_zero(
+        body: @|psi|::TerminalMachine,
+        instruction: |psi|::Inst
+    ) -> bool {
+        let place: u64 = instruction.dst;
+        let source: u64 = instruction.arg0;
+        let carrier: u16 = instruction.type_id;
+        let whole: bool = carrier == |psi|::TY_ARRAY || |psi|::is_data_type(carrier) || |psi|::is_layout_storage_type(carrier);
+        transition whole && instruction.imm == 0 && place > 0 && place <= body.place_count && place < |psi|::MAX_PLACES && source > 0 && source <= body.val_count
+                && source < |psi|::MAX_VALS {
+            true -> {
+                let value: |psi|::Val = body.vals[source];
+                let definition: u64 = value.def_inst;
+                transition body.places[place].type_id == carrier && value.kind == |psi|::VAL_CONST_INT && definition > 0 && definition <= body.inst_count
+                        && definition < 1024 {
+                    true -> {
+                        let constant: |psi|::Inst = body.insts[definition];
+                        constant.op == |psi|::OP_CONST_INT && constant.dst == source && constant.imm == 0
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    // Place allocation owns the writable extent including alignment
+    // padding before the previous place. Do not round a packed tail up.
+    machine clear_aggregate(
+        offset: u64,
+        span: u64,
+        output: @mutable |obuf|::OutputBuffer
+    ) -> bool {
+        let ready: bool = span > 0 && span <= 24560 && |enc|::a64_add_reg_off(REG_X16, REG_SP, offset, output);
+        let pair_count: u64 = span >> 4;
+        // The counted loop takes four words including its materialization.
+        let covered: bool = ready && match pair_count > 4 {
+            true -> {
+                let store: |pairs|::OptWord = |pairs|::encode_post_index_pair(false, |pairs|::PCLS_X, 31, 31, REG_X16, 16i64);
+                store.some && |enc|::emit_mov_imm64(output, REG_X17, pair_count) && emit_word(output, store.word) && emit_word(
+                    output,
+                    enc_sub_imm(REG_X17, REG_X17, 1)
+                ) && emit_word(output, enc_cbnz(REG_X17, 524288 - 2))
+            },
+            _ -> clear_pairs(pair_count, 0, output)
+        };
+        let tail: u32 = match pair_count <= 4 {
+            true -> (span & 0x70u64) as u32, // Round the small span down to a whole number of pairs.
+            _ -> 0
+        };
+        covered && ((span & 8) == 0 || emit_word(output, enc_str_uimm(31, REG_X16, tail))) && ((span & 4) == 0 || emit_word(
+            output,
+            |enc|::enc_str_uimm_typed(31, REG_X16, tail | ((span & 8) as u32), |psi|::TY_U32)
+        )) && ((span & 2) == 0 || emit_word(output, |enc|::enc_str_uimm_typed(31, REG_X16, tail | ((span & 12) as u32), |psi|::TY_U16))) && ((span & 1) == 0
+            || emit_word(output, |enc|::enc_str_uimm_typed(31, REG_X16, tail | ((span & 14) as u32), |psi|::TY_U8)))
+    }
+    machine clear_pairs(
+        remaining: u64,
+        offset: u32,
+        output: @mutable |obuf|::OutputBuffer
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            offset <= 64 && emit_word(output, enc_stp_uimm(31, 31, REG_X16, offset)) -> clear_pairs(remaining - 1, offset + 16, output),
+            _ -> false
         }
     }
     machine emit_store(
@@ -3204,6 +3435,7 @@ machine emit_a64_inst(
             _ -> |psi|::TY_U64
         };
         transition {
+            pr == |ra|::REG_NONE && aggregate_zero(ir, inst) -> clear_aggregate(poff as u64, |enc|::a64_place_span(ir, inst.dst), out),
             is_vec && pr != |ra|::REG_NONE && sr != |ra|::REG_NONE -> |enc|::a64_mov_v16b(pr as u32, sr as u32, out),
             is_vec && pr != |ra|::REG_NONE -> |enc|::a64_load_packed_val(plan, pc, inst.arg0, pr as u32, out),
             is_vec && sr != |ra|::REG_NONE -> |enc|::a64_str_q_sp(sr as u32, poff, out),
@@ -3249,9 +3481,11 @@ machine emit_a64_inst(
             true ->
                 emit_word(
                     out,
-                    match kind == 1 {
-                        true -> enc_add_imm(rd, rn, (sh_bits & 4095) as u32),
-                        _ -> enc_sub_imm(rd, rn, (sh_bits & 4095) as u32)
+                    match {
+                        kind == 1 && sh_bits <= 4095 -> enc_add_imm(rd, rn, sh_bits as u32),
+                        sh_bits <= 4095 -> enc_sub_imm(rd, rn, sh_bits as u32),
+                        kind == 1 -> |enc|::enc_add_imm_lsl12(rd, rn, ((sh_bits >> 12u64) & 4095) as u32),
+                        _ -> |enc|::enc_sub_imm_lsl12(rd, rn, ((sh_bits >> 12u64) & 4095) as u32)
                     }
                 ),
             _ ->
@@ -3721,7 +3955,7 @@ machine emit_a64_inst(
             _ ->
                 match abi == ABI_AAPCS64 {
                     true -> (emit_word(out, enc_movz(REG_X8, 94, 0)) && emit_word(out, enc_svc(0)) && emit_word(out, enc_brk(0))),
-                    _ -> emit_word(out, enc_brk(0))
+                    _ -> abi == ABI_WIN_ARM64 && emit_windows_import(|obuf|::WIN32_IMP_EXIT_PROCESS as u64, out) && emit_word(out, enc_brk(0))
                 }
         }
     }
@@ -3900,7 +4134,14 @@ machine emit_a64_inst(
             _ -> |enc|::a64_load_val_gpr(ir, plan, pc, a0, REG_X16, out)
         };
         ok0 && match |ra|::is_const_imm(plan, a1) {
-            true -> emit_word(out, enc_cmp_imm(rn, (|ra|::val_const_bits(ir, plan, a1) & 4095) as u32)),
+            true -> {
+                let immediate: u64 = |ra|::val_const_bits(ir, plan, a1);
+                let word: u32 = match immediate <= 4095 {
+                    true -> enc_cmp_imm(rn, immediate as u32),
+                    _ -> enc_cmp_imm(rn, ((immediate >> 12u64) & 4095) as u32) | 0x00400000u32
+                };
+                emit_word(out, word)
+            },
             _ ->
                 match r1 != |ra|::REG_NONE {
                     true -> emit_word(out, enc_cmp(rn, r1 as u32)),

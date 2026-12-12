@@ -173,7 +173,7 @@ machine validate_designated_loop(
     }
 }
 
-// Validate Build selection designation inputs with an O(1) empty-inputs fast path.
+// Validate Build selection designation inputs with O(1) empty and single-input fast paths.
 public machine validate_designated_inputs(
     request_matches: bool,
     owner_matches: bool,
@@ -203,8 +203,118 @@ public machine validate_designated_inputs(
                         false ->
                             match input_count == 0u64 {
                                 true -> DESIG_OK,
-                                false -> validate_designated_loop(inputs, input_count, attached, attached_count, 0u64, seen, 0u64)
+                                false ->
+                                    match input_count == 1u64 {
+                                        true -> {
+                                            let row: DesignatedInputRow = inputs[0u64];
+                                            let attached_ok: bool = contains_u64_loop(attached, attached_count, row.occurrence, 0u64);
+                                            match row.target_id != row.ledger_target_id || !attached_ok {
+                                                true -> DESIG_UNATTACHED_OR_MISMATCH,
+                                                false ->
+                                                    match row.has_static_pos && row.static_pos != row.argument_ordinal {
+                                                        true -> DESIG_BAD_ORDINAL,
+                                                        false -> DESIG_OK
+                                                    }
+                                            }
+                                        },
+                                        false -> validate_designated_loop(inputs, input_count, attached, attached_count, 0u64, seen, 0u64)
+                                    }
                             }
+                    }
+            }
+    }
+}
+
+public data AppliedDomainRow [copy] {
+    declaration_id: u64;
+    theory_ok: bool;
+}
+
+machine bsearch_sorted_u64_loop(
+    items: @[u64],
+    target: u64,
+    low: u64,
+    high: u64
+) -> bool
+    requires low <= high
+    requires high <= items.length
+    terminates by high - low
+{
+    match low >= high {
+        true -> false,
+        false -> {
+            let mid: u64 = low + (high - low) / 2u64;
+            let value: u64 = items[mid];
+            match value == target {
+                true -> true,
+                false ->
+                    match value < target {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            match high - next_low < high - low {
+                                true -> bsearch_sorted_u64_loop(items, target, next_low, high),
+                                false -> false
+                            }
+                        },
+                        false ->
+                            match mid - low < high - low {
+                                true -> bsearch_sorted_u64_loop(items, target, low, mid),
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine applied_domain_has_ok_theory_loop(
+    applied: @[AppliedDomainRow],
+    count: u64,
+    owner_id: u64,
+    pos: u64
+) -> bool
+    requires count <= applied.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> false,
+        false -> {
+            let row: AppliedDomainRow = applied[pos];
+            match row.declaration_id == owner_id && row.theory_ok {
+                true -> true,
+                false -> applied_domain_has_ok_theory_loop(applied, count, owner_id, pos + 1u64)
+            }
+        }
+    }
+}
+
+// Short-circuits on local domain-fact membership before binary-searching sorted
+// template_requirements or scanning applied_domain_applications (mirrors Capture::proof_fact).
+public machine proof_fact_owned_by_template_domain(
+    owner_id: u64,
+    fact_id: u64,
+    domain_facts: @[u64],
+    domain_fact_count: u64,
+    template_requirements: @[u64],
+    template_count: u64,
+    has_type_parameters: bool,
+    applied_domains: @[AppliedDomainRow],
+    applied_count: u64
+) -> bool
+    requires domain_fact_count <= domain_facts.length
+    requires template_count <= template_requirements.length
+    requires applied_count <= applied_domains.length
+{
+    match contains_u64_loop(domain_facts, domain_fact_count, fact_id, 0u64) {
+        false -> false,
+        true ->
+            match bsearch_sorted_u64_loop(template_requirements, owner_id, 0u64, template_count) {
+                true -> true,
+                false ->
+                    match has_type_parameters {
+                        false -> false,
+                        true -> applied_domain_has_ok_theory_loop(applied_domains, applied_count, owner_id, 0u64)
                     }
             }
     }

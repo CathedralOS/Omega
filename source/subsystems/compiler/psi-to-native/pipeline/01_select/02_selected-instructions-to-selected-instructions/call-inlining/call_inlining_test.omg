@@ -1,4 +1,7 @@
 use inlining_policy.omg as ip;
+use baseline_simd_and_provenance.omg as bsp;
+use cfg_cleanup.omg as cfg;
+use call_inlining_eligibility.omg as elig;
 
 public trait CallInliningTests {
     machine run()
@@ -74,4 +77,482 @@ public machine test_callee_cycles_and_parallel_copy_hazards()
     ];
     let haz: |ip|::CopyHazardSummary = |ip|::analyze_parallel_copy_hazards(@pairs[..], 4u64);
     require_true(haz.temp_count == 2u64 && haz.total_copies == 6u64);
+}
+
+public machine test_machine_index_and_bottom_up_tarjan_order()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // Call graph (unsorted machine IDs):
+    //   fn 0 (machine 30) -> calls machine 10 (fn 2) and machine 20 (fn 1)
+    //   fn 1 (machine 20) -> calls machine 10 (fn 2) and machine 40 (fn 3)
+    //   fn 2 (machine 10) -> leaf
+    //   fn 3 (machine 40) -> calls machine 50 (fn 4) [2-node cycle with fn 4]
+    //   fn 4 (machine 50) -> tail-calls machine 40 (fn 3)
+    //   fn 5 (machine 60) -> self-recursive (calls machine 60)
+    mutable funcs: [|bsp|::FunctionCallGraphRow; 16];
+    funcs[0].machine_id = 30;
+    funcs[0].body_call_count = 2;
+    funcs[0].body_call_targets[0] = 10;
+    funcs[0].body_call_targets[1] = 20;
+
+    funcs[1].machine_id = 20;
+    funcs[1].body_call_count = 2;
+    funcs[1].body_call_targets[0] = 10;
+    funcs[1].body_call_targets[1] = 40;
+
+    funcs[2].machine_id = 10;
+
+    funcs[3].machine_id = 40;
+    funcs[3].body_call_count = 1;
+    funcs[3].body_call_targets[0] = 50;
+
+    funcs[4].machine_id = 50;
+    funcs[4].has_tail_call_target = true;
+    funcs[4].tail_call_target = 40;
+
+    funcs[5].machine_id = 60;
+    funcs[5].body_call_count = 1;
+    funcs[5].body_call_targets[0] = 60;
+
+    let idx: |bsp|::MachineIndex = |bsp|::build_machine_index(@funcs, 6);
+    require_true(|bsp|::lookup_machine_function(@idx, 10) == 2);
+    require_true(|bsp|::lookup_machine_function(@idx, 20) == 1);
+    require_true(|bsp|::lookup_machine_function(@idx, 30) == 0);
+    require_true(|bsp|::lookup_machine_function(@idx, 99) == 6);
+
+    let res: |bsp|::BottomUpOrderResult = |bsp|::compute_bottom_up_order(@funcs, 6);
+    require_true(res.function_count == 6);
+    // Direct call counts: fn 2 (machine 10) called twice, fn 1 once, fn 3 twice, fn 4 once, fn 5 once.
+    require_true(res.call_counts[0] == 0 && res.call_counts[1] == 1 && res.call_counts[2] == 2);
+    require_true(res.call_counts[3] == 2 && res.call_counts[4] == 1 && res.call_counts[5] == 1);
+    // Cycle flags: fn 0, 1, 2 acyclic; fn 3, 4 mutually cyclic; fn 5 self-loop cyclic.
+    require_true(!res.in_cycle[0] && !res.in_cycle[1] && !res.in_cycle[2]);
+    require_true(res.in_cycle[3] && res.in_cycle[4] && res.in_cycle[5]);
+    // Bottom-up order: leaf fn 2 emitted first; caller fn 0 emitted after fn 1 and fn 2.
+    require_true(res.order[0] == 2);
+    require_true(res.order[4] == 0);
+    require_true(res.order[5] == 5);
+}
+
+public machine test_baseline_simd_candidate_and_gate()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    mutable caller: |bsp|::BaselineSimdFunctionProfile;
+    caller.has_packed_op = true;
+
+    mutable packed_leaf: |bsp|::BaselineSimdFunctionProfile;
+    packed_leaf.total_instructions = 64;
+    packed_leaf.block_count = 4;
+    packed_leaf.has_packed_op = true;
+    require_true(|bsp|::is_baseline_simd_candidate(@caller, @packed_leaf));
+
+    // Non-leaf callee rejected even with packed ops.
+    mutable non_leaf: |bsp|::BaselineSimdFunctionProfile = packed_leaf;
+    non_leaf.call_count = 1;
+    require_true(!|bsp|::is_baseline_simd_candidate(@caller, @non_leaf));
+
+    // Vector carrier (16-byte local slot) leaf admitted.
+    mutable carrier_leaf: |bsp|::BaselineSimdFunctionProfile;
+    carrier_leaf.total_instructions = 80;
+    carrier_leaf.block_count = 3;
+    carrier_leaf.local_slot_count = 1;
+    carrier_leaf.local_slot_byte_sizes[0] = 16;
+    require_true(|bsp|::is_baseline_simd_candidate(@caller, @carrier_leaf));
+
+    // Tiny helper (<= 24 insts, <= 2 blocks) admitted when caller has packed ops,
+    // rejected when > 24 insts or when caller has no packed/vector carriers.
+    mutable tiny_helper: |bsp|::BaselineSimdFunctionProfile;
+    tiny_helper.total_instructions = 24;
+    tiny_helper.block_count = 2;
+    require_true(|bsp|::is_baseline_simd_candidate(@caller, @tiny_helper));
+
+    mutable plain_caller: |bsp|::BaselineSimdFunctionProfile;
+    require_true(!|bsp|::is_baseline_simd_candidate(@plain_caller, @tiny_helper));
+
+    tiny_helper.total_instructions = 25;
+    require_true(!|bsp|::is_baseline_simd_candidate(@caller, @tiny_helper));
+
+    // Baseline normalization gate skips when both passes are already selected.
+    require_true(|bsp|::should_run_baseline_simd_normalization(true, true, true, false, false));
+    require_true(|bsp|::should_run_baseline_simd_normalization(true, true, true, true, false));
+    require_true(!|bsp|::should_run_baseline_simd_normalization(true, true, true, true, true));
+    require_true(!|bsp|::should_run_baseline_simd_normalization(false, true, true, false, false));
+}
+
+public machine test_split_call_site_provenance()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // TailCall with return edge 99 + entry edge 42, work on both return edge and op 7.
+    mutable tail_in: |bsp|::CallSiteProvenanceInput;
+    tail_in.call_operation_id = 7;
+    tail_in.has_tail_return_edge = true;
+    tail_in.tail_return_edge_id = 99;
+    tail_in.edge_count = 2;
+    tail_in.edges[0] = 42;
+    tail_in.edges[1] = 99;
+    tail_in.obligation_count = 1;
+    tail_in.work_count = 2;
+    tail_in.work[0] = |bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 99, work_units: 5 };
+    tail_in.work[1] = |bsp|::WorkSettlementRow {
+        site_kind: |bsp|::WORK_SITE_OPERATION,
+        site_id: 7,
+        work_units: 3
+    };
+
+    let tail_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@tail_in);
+    require_true(tail_res.valid && tail_res.has_entry && tail_res.entry_operation_id == 7);
+    require_true(tail_res.entry_edge_count == 1 && tail_res.entry_edges[0] == 42);
+    require_true(tail_res.entry_work_count == 1 && tail_res.entry_work[0].work_units == 3);
+    require_true(tail_res.tail_exit_work_count == 1 && tail_res.tail_exit_work[0].work_units == 5);
+
+    // Unclaimed work site on TailCall is rejected.
+    mutable bad_tail: |bsp|::CallSiteProvenanceInput = tail_in;
+    bad_tail.work[1] = |bsp|::WorkSettlementRow {
+        site_kind: |bsp|::WORK_SITE_EDGE,
+        site_id: 777,
+        work_units: 1
+    };
+    require_true(!|bsp|::split_call_site_provenance(@bad_tail).valid);
+
+    // Non-tail call with operation work and zero edges succeeds.
+    mutable call_in: |bsp|::CallSiteProvenanceInput;
+    call_in.call_operation_id = 12;
+    call_in.has_tail_return_edge = false;
+    call_in.work_count = 1;
+    call_in.work[0] = |bsp|::WorkSettlementRow {
+        site_kind: |bsp|::WORK_SITE_OPERATION,
+        site_id: 12,
+        work_units: 4
+    };
+    let call_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@call_in);
+    require_true(call_res.valid && call_res.has_entry && call_res.entry_work_count == 1);
+    require_true(call_res.tail_exit_work_count == 0);
+
+    // Non-tail call carrying edge provenance with work is rejected.
+    mutable bad_call: |bsp|::CallSiteProvenanceInput = call_in;
+    bad_call.edge_count = 1;
+    bad_call.edges[0] = 55;
+    require_true(!|bsp|::split_call_site_provenance(@bad_call).valid);
+}
+
+public machine test_cfg_cleanup_edge_transfer_and_threading()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Edge-transfer bypass vs fold-into-A classification.
+    mutable cand: |cfg|::EdgeTransferCandidate;
+    cand.a_index = 0;
+    cand.e_index = 1;
+    cand.b_index = 2;
+    cand.entry_block_index = 0;
+    cand.a_origin = |cfg|::ORIGIN_SOURCE;
+    cand.a_source_block = 10;
+    cand.a_is_jump = true;
+    cand.e_origin = |cfg|::ORIGIN_EDGE_TRANSFER;
+    cand.e_pred_count = 1;
+    cand.e_is_jump = true;
+    cand.e_all_bindings_reg_or_unused = true;
+    cand.e_has_register_binding = true;
+    cand.e_all_reg_classes_copyable = true;
+    cand.b_origin = |cfg|::ORIGIN_SOURCE;
+    cand.b_source_block = 10;
+    cand.b_pred_count = 2;
+    cand.b_terminator_kind = |cfg|::TERM_RETURN;
+    cand.b_all_params_bound = true;
+
+    // Empty edge transfer with multi-pred Source B -> Bypass.
+    require_true(|cfg|::classify_edge_transfer_action(@cand) == |cfg|::EDGE_ACTION_BYPASS);
+
+    // Non-empty E with single-pred B -> FoldIntoA.
+    mutable fold_cand: |cfg|::EdgeTransferCandidate = cand;
+    fold_cand.e_inst_count = 1;
+    fold_cand.b_pred_count = 1;
+    require_true(|cfg|::classify_edge_transfer_action(@fold_cand) == |cfg|::EDGE_ACTION_FOLD_INTO_A);
+
+    // Cross-source OperationContinuation in B refuses FoldIntoA.
+    mutable cross_cont: |cfg|::EdgeTransferCandidate = fold_cand;
+    cross_cont.b_source_block = 20;
+    cross_cont.b_has_operation_continuation = true;
+    require_true(|cfg|::classify_edge_transfer_action(@cross_cont) == |cfg|::EDGE_ACTION_NONE);
+
+    // 2. Trivial jump chain resolution + fallthrough cycle guard.
+    mutable blocks: [|cfg|::TrivialJumpBlockRow; 16];
+    blocks[0].block_id = 10;
+    blocks[0].origin = |cfg|::ORIGIN_SOURCE;
+    blocks[0].inst_count = 1;
+
+    blocks[1].block_id = 11;
+    blocks[1].origin = |cfg|::ORIGIN_EDGE_TRANSFER;
+    blocks[1].is_jump = true;
+    blocks[1].jump_target_block_id = 12;
+
+    blocks[2].block_id = 12;
+    blocks[2].origin = |cfg|::ORIGIN_OPERATION;
+    blocks[2].is_jump = true;
+    blocks[2].jump_target_block_id = 13;
+
+    blocks[3].block_id = 13;
+    blocks[3].origin = |cfg|::ORIGIN_SOURCE;
+    blocks[3].inst_count = 2;
+
+    let chain: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain(@blocks, 4, 10, 1);
+    require_true(chain.resolved && chain.target_block_index == 3 && chain.hops == 2);
+
+    // Fallthrough chain 3 -> 0 would form a cycle when threading 0 -> 3.
+    mutable ft_next: [u64; 16];
+    mutable has_ft: [bool; 16];
+    ft_next[3] = 0;
+    has_ft[3] = true;
+    require_true(!|cfg|::can_thread_fallthrough_edge(0, 3, 0, 0, @ft_next, @has_ft, 4, 1));
+    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 1, @ft_next, @has_ft, 4, 1));
+    has_ft[3] = false;
+    require_true(|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next, @has_ft, 4, 0));
+}
+
+public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Single-predecessor block merge admission & fallthrough cycle refusal.
+    mutable merge: |cfg|::SinglePredMergeCandidate;
+    merge.same_source_only = false;
+    merge.b1_index = 0;
+    merge.b2_index = 1;
+    merge.entry_block_index = 0;
+    merge.b1_origin = |cfg|::ORIGIN_SOURCE;
+    merge.b1_source_block = 10;
+    merge.b1_is_jump = true;
+    merge.b1_jump_has_any_payload = true;
+    merge.b2_origin = |cfg|::ORIGIN_SOURCE;
+    merge.b2_source_block = 20;
+    merge.b2_pred_count = 1;
+    merge.b2_terminator_kind = |cfg|::TERM_COND_BRANCH;
+    merge.b2_has_fallthrough = true;
+    merge.b2_fallthrough_index = 2;
+
+    mutable ft_next: [u64; 16];
+    mutable has_ft: [bool; 16];
+    require_true(|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next, @has_ft, 3, 0));
+
+    // Adding fallthrough 2 -> 0 creates cycle 0 -> 2 -> 0 -> refused.
+    ft_next[2] = 0;
+    has_ft[2] = true;
+    require_true(!|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next, @has_ft, 3, 1));
+
+    // 2. IEEE-754 float minmax diamond classification.
+    mutable diamond: |cfg|::FloatMinMaxDiamondInput;
+    diamond.is_x86_64 = true;
+    diamond.has_float_and_jump_rows = true;
+    diamond.c_is_source_cond_branch = true;
+    diamond.branch_targets_distinct = true;
+    diamond.branch_edges_clean = true;
+    diamond.branch_work_units_equal = true;
+    diamond.cmp_tail_kind = |cfg|::CMP_TAIL_MATERIALIZE_ONE_COMPARE;
+    diamond.materialize_one_single_use_clean = true;
+    diamond.cmp_op = |cfg|::FLOAT_CMP_LESS;
+    diamond.cmp_lhs_vreg = 5;
+    diamond.cmp_rhs_vreg = 6;
+    diamond.cmp_bool_single_use_clean = true;
+    diamond.true_edge_has_psi_edge = true;
+    diamond.arms_same_join_and_work = true;
+    diamond.binding_count = 2;
+    diamond.true_arm_args[0] = 9;
+    diamond.false_arm_args[0] = 9;
+    diamond.true_arm_args[1] = 6;
+    diamond.false_arm_args[1] = 5;
+
+    // (lhs < rhs) ? rhs : lhs  ==>  Maximum(rhs, lhs) with pop_count 3.
+    let mm: |cfg|::FloatMinMaxMatchResult = |cfg|::classify_float_minmax_diamond(@diamond);
+    require_true(mm.matched && mm.float_op == |cfg|::FLOAT_OP_MAXIMUM);
+    require_true(mm.op0_vreg == 6 && mm.op1_vreg == 5 && mm.diff_binding_index == 1 && mm.pop_count == 3);
+
+    // 3. Float-bit roundtrip cancellation across CopyI64.
+    mutable insts: [|cfg|::RoundtripInstRow; 16];
+    // v1 = Float32ToBits(v0); v2 = CopyI64(v1); v3 = BitsToFloat32(v2) -> aliases v3 -> v0
+    insts[0] = |cfg|::RoundtripInstRow {
+        kind: |cfg|::INST_FLOAT32_TO_BITS,
+        src_vreg: 0,
+        dst_vreg: 1,
+        has_fixed_or_early_clobber: false,
+        has_distinct_other_scratch: false,
+        dst_used_after_rewrite: false
+    };
+    insts[1] = |cfg|::RoundtripInstRow {
+        kind: |cfg|::INST_COPY_I64,
+        src_vreg: 1,
+        dst_vreg: 2,
+        has_fixed_or_early_clobber: false,
+        has_distinct_other_scratch: false,
+        dst_used_after_rewrite: false
+    };
+    insts[2] = |cfg|::RoundtripInstRow {
+        kind: |cfg|::INST_BITS_TO_FLOAT32,
+        src_vreg: 2,
+        dst_vreg: 3,
+        has_fixed_or_early_clobber: false,
+        has_distinct_other_scratch: false,
+        dst_used_after_rewrite: false
+    };
+
+    mutable defs: [u64; 32];
+    defs[0] = 1;
+    defs[1] = 1;
+    defs[2] = 1;
+    defs[3] = 1;
+    mutable classes: [u64; 32];
+    classes[0] = 2;
+    classes[1] = 1;
+    classes[2] = 1;
+    classes[3] = 2;
+
+    let rt: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts, 3, @defs, @classes, false);
+    require_true(rt.alias_count == 1 && rt.aliased_dst_vregs[0] == 3 && rt.aliased_target_vregs[0] == 0);
+    require_true(rt.deleted_count == 2);
+
+    // Settlement block preserves dead transfer instructions.
+    let rt_settled: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts, 3, @defs, @classes, true);
+    require_true(rt_settled.alias_count == 1 && rt_settled.deleted_count == 0);
+}
+
+public machine test_eligibility_incoming_slots_and_byte_literal_budget()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Incoming stack-argument slot matching.
+    mutable slots: [|elig|::OutgoingArgumentSlotRow; 16];
+    slots[0] = |elig|::OutgoingArgumentSlotRow {
+        invocation_site_id: 5,
+        argument_index: 0,
+        role: |elig|::OUTGOING_ROLE_ARGUMENT,
+        abi_stack_byte_offset: 16,
+        byte_size: 16
+    };
+    slots[1] = |elig|::OutgoingArgumentSlotRow {
+        invocation_site_id: 5,
+        argument_index: 1,
+        role: |elig|::OUTGOING_ROLE_RETURN,
+        abi_stack_byte_offset: 16,
+        byte_size: 16
+    };
+    // Exact match inside slot 0: abi_offset=20, byte_offset=4 -> rel=4, resolved=8.
+    let m_ok: |elig|::IncomingSlotMatchResult = |elig|::match_incoming_slot(@slots, 2, 20, 4);
+    require_true(m_ok.matched && m_ok.slot_index == 0 && m_ok.resolved_offset == 8);
+    // Out-of-bounds offset refused.
+    require_true(!|elig|::match_incoming_slot(@slots, 2, 20, 16).matched);
+    // Overlapping Argument slot -> ambiguous -> refused.
+    mutable dup_slots: [|elig|::OutgoingArgumentSlotRow; 16] = slots;
+    dup_slots[1].role = |elig|::OUTGOING_ROLE_ARGUMENT;
+    require_true(!|elig|::match_incoming_slot(@dup_slots, 2, 20, 4).matched);
+
+    // 2. Byte-literal growth budgets (SIMD vs scalar).
+    require_true(|elig|::evaluate_byte_literal_growth_budget(0, 128, 8, 16, true));
+    require_true(!|elig|::evaluate_byte_literal_growth_budget(0, 128, 8, 17, true));
+    require_true(|elig|::evaluate_byte_literal_growth_budget(0, 48, 4, 21, false));
+    require_true(!|elig|::evaluate_byte_literal_growth_budget(0, 48, 4, 22, false));
+    require_true(!|elig|::evaluate_byte_literal_growth_budget(1, 16, 1, 1, true));
+
+    // 3. Caller site & outgoing aliasing checks.
+    mutable site: |elig|::CallerSiteEligibilityInput;
+    site.is_body_call = true;
+    site.call_is_authored = true;
+    site.owner_is_operation = true;
+    site.callee_outgoing_count = 2;
+    site.callee_outgoing_slots[0] = |elig|::OutgoingArgumentSlotRow {
+        invocation_site_id: 9,
+        argument_index: 0,
+        role: |elig|::OUTGOING_ROLE_ARGUMENT,
+        abi_stack_byte_offset: 0,
+        byte_size: 8
+    };
+    site.callee_outgoing_slots[1] = |elig|::OutgoingArgumentSlotRow {
+        invocation_site_id: 9,
+        argument_index: 1,
+        role: |elig|::OUTGOING_ROLE_ARGUMENT,
+        abi_stack_byte_offset: 8,
+        byte_size: 8
+    };
+    require_true(|elig|::check_caller_site_and_outgoing_aliasing(@site));
+
+    // Shared call_op with callee outgoing slots is refused.
+    mutable shared_bad: |elig|::CallerSiteEligibilityInput = site;
+    shared_bad.shared_call_op = true;
+    require_true(!|elig|::check_caller_site_and_outgoing_aliasing(@shared_bad));
+
+    // Two distinct outgoing invocation sites in callee are refused.
+    mutable two_sites: |elig|::CallerSiteEligibilityInput = site;
+    two_sites.callee_outgoing_slots[1].invocation_site_id = 10;
+    require_true(!|elig|::check_caller_site_and_outgoing_aliasing(@two_sites));
+}
+
+public machine test_eligibility_joins_demotion_and_safety()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Multi-predecessor join strategies.
+    mutable join_in: |elig|::MultiPredJoinInput;
+    join_in.pred_count = 2;
+    join_in.callee_inst_count = 64;
+    join_in.callee_block_count = 6;
+    join_in.has_frame_load_store_rows = true;
+    join_in.copy_class_id = 1;
+    join_in.param_count = 2;
+    join_in.param_classes[0] = 1;
+    join_in.param_classes[1] = 1;
+    join_in.param_can_copy[0] = true;
+    join_in.param_can_copy[1] = true;
+    join_in.remaining_slot_budget = 64;
+
+    // Register-only multi-pred join uses shared register (zero extra slot bytes).
+    let reg_join: |elig|::MultiPredJoinDecision = |elig|::check_multi_pred_join_strategy(@join_in);
+    require_true(reg_join.strategy == |elig|::JOIN_STRATEGY_SHARED_REGISTER && reg_join.extra_slot_bytes == 0);
+
+    // Structural-case payload join allocates 8B/param frame slots when acyclic.
+    mutable case_join_in: |elig|::MultiPredJoinInput = join_in;
+    case_join_in.has_case_payload = true;
+    let slot_join: |elig|::MultiPredJoinDecision = |elig|::check_multi_pred_join_strategy(@case_join_in);
+    require_true(slot_join.strategy == |elig|::JOIN_STRATEGY_FRAME_SLOT && slot_join.extra_slot_bytes == 16 && slot_join.remaining_slot_budget == 48);
+
+    // Structural-case payload join inside a cycle is refused (never spill loop-header param).
+    case_join_in.block_in_cycle = true;
+    require_true(|elig|::check_multi_pred_join_strategy(@case_join_in).strategy == |elig|::JOIN_STRATEGY_REFUSED);
+
+    // 2. Demoted tail-call unique constraint matching.
+    mutable demote: |elig|::DemotedTailCallInput;
+    demote.tail_target_is_machine = true;
+    demote.tail_target_machine_id = 40;
+    demote.callee_machine_id = 20;
+    demote.all_tail_operands_use_fixed_view = true;
+    demote.caller_call_kind = |elig|::CALL_KIND_SCALAR;
+    demote.call_def_count = 1;
+    demote.call_def_is_fixed_def = true;
+    demote.candidate_constraint_count = 2;
+    demote.candidate_constraint_matches[0] = false;
+    demote.candidate_constraint_matches[1] = true;
+    demote.candidate_constraint_keys[1] = 77;
+    let dm_ok: |elig|::DemotedTailCallResult = |elig|::check_demoted_tail_call_match(@demote);
+    require_true(dm_ok.admitted && dm_ok.matched_constraint_key == 77);
+    // Ambiguous second match -> refused.
+    demote.candidate_constraint_matches[0] = true;
+    require_true(!|elig|::check_demoted_tail_call_match(@demote).admitted);
+
+    // 3. Instruction inline safety & value copy capability.
+    mutable empty_out: [|elig|::OutgoingArgumentSlotRow; 16];
+    mutable inst_in: |elig|::InlineSafetyInstructionInput;
+    inst_in.image_ref_kind = |elig|::IMAGE_REF_BYTE_LITERAL;
+    require_true(|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    inst_in.image_ref_kind = |elig|::IMAGE_REF_FUNCTION_SCOPED;
+    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+
+    mutable caps: |elig|::CopyEnvCaps;
+    caps.gp_copy_class = 1;
+    caps.has_f64_bits_pair = true;
+    caps.f64_class = 3;
+    caps.has_copy_256 = true;
+    caps.copy_256_class = 5;
+    require_true(|elig|::can_copy_value(@caps, |elig|::SCALAR_FLOAT64, 3));
+    require_true(|elig|::can_copy_value(@caps, |elig|::SCALAR_INTEGER, 5));
+    require_true(!|elig|::can_copy_value(@caps, |elig|::SCALAR_FLOAT32, 3));
 }

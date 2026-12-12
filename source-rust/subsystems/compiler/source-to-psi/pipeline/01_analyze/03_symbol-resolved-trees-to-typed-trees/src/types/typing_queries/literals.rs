@@ -246,6 +246,7 @@ pub(crate) fn scoped_expression_type_reference(
             ExpressionNode::Match(dispatch) => {
                 let arms = program.expression_table.match_arms(dispatch.arms);
                 let mut joined = None;
+                let mut joined_identity = None;
                 for arm in arms {
                     let Some(candidate) =
                         visit(program, parameters, result, arm.value, state_scope, active)?
@@ -253,15 +254,18 @@ pub(crate) fn scoped_expression_type_reference(
                         active.pop();
                         return Ok(None);
                     };
-                    if joined.is_some_and(|previous| {
-                        program.normalized_type_identity(previous)
-                            != program.normalized_type_identity(candidate)
-                    }) {
-                        return Err(crate::unavailable_judgment(
-                            "incompatible value type at match join",
-                        ));
+                    if let Some(previous) = joined
+                        && previous != candidate
+                    {
+                        let expected = *joined_identity
+                            .get_or_insert_with(|| program.normalized_type_identity(previous));
+                        if expected != program.normalized_type_identity(candidate) {
+                            return Err(crate::unavailable_judgment(
+                                "incompatible value type at match join",
+                            ));
+                        }
                     }
-                    joined = Some(candidate);
+                    joined.get_or_insert(candidate);
                 }
                 joined
             }
@@ -274,21 +278,51 @@ pub(crate) fn scoped_expression_type_reference(
                         .find_named_type_reference(symbol)
                 }),
             ExpressionNode::Call(call) => {
-                if let Some(state) = program.state_by_symbol(call.target_symbol) {
-                    Some(state.return_type)
-                } else if let Some(machine) = program.machine_by_symbol(call.target_symbol) {
-                    program
-                        .machine_states(machine)
-                        .first()
-                        .map(|state| state.return_type)
-                } else if let Some(operator) =
-                    program.operator_definition_by_symbol(call.target_symbol)
+                if !call.target_symbol.is_valid()
+                    || !program
+                        .symbols
+                        .symbols()
+                        .nodes()
+                        .is_valid(call.target_symbol)
                 {
-                    Some(operator.return_type)
+                    None
                 } else {
-                    program
-                        .trait_machine_signature(call.target_symbol)
-                        .map(|(_, signature)| signature.return_type)
+                    match program.symbols.get(call.target_symbol).kind {
+                        SymbolKind::State => program
+                            .state_by_symbol(call.target_symbol)
+                            .map(|state| state.return_type)
+                            .or_else(|| {
+                                program
+                                    .trait_machine_signature(call.target_symbol)
+                                    .map(|(_, signature)| signature.return_type)
+                            }),
+                        SymbolKind::Machine => program
+                            .machine_by_symbol(call.target_symbol)
+                            .and_then(|machine| {
+                                program
+                                    .machine_states(machine)
+                                    .first()
+                                    .map(|state| state.return_type)
+                            })
+                            .or_else(|| {
+                                program
+                                    .operator_definition_by_symbol(call.target_symbol)
+                                    .map(|operator| operator.return_type)
+                            })
+                            .or_else(|| {
+                                program
+                                    .trait_machine_signature(call.target_symbol)
+                                    .map(|(_, signature)| signature.return_type)
+                            }),
+                        _ => program
+                            .operator_definition_by_symbol(call.target_symbol)
+                            .map(|operator| operator.return_type)
+                            .or_else(|| {
+                                program
+                                    .trait_machine_signature(call.target_symbol)
+                                    .map(|(_, signature)| signature.return_type)
+                            }),
+                    }
                 }
             }
             _ => None,

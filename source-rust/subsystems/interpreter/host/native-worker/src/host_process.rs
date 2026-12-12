@@ -13,8 +13,11 @@ use std::io;
 pub fn linux_getpid() -> io::Result<i32> {
     #[cfg(target_os = "linux")]
     {
-        let status = kernel_status(unsafe { libc::syscall(libc::SYS_getpid) })?;
-        i32::try_from(status).map_err(|_| io::Error::other("Linux getpid status exceeds i32"))
+        let status = unsafe { libc::syscall(libc::SYS_getpid) };
+        let raw_errno = (status == -1)
+            .then(|| io::Error::last_os_error().raw_os_error())
+            .flatten();
+        translate_linux_process_status(status, raw_errno, "Linux getpid status exceeds i32")
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -25,9 +28,11 @@ pub fn linux_getpid() -> io::Result<i32> {
 pub fn linux_getpgid(pid: i32) -> io::Result<i32> {
     #[cfg(target_os = "linux")]
     {
-        let status =
-            kernel_status(unsafe { libc::syscall(libc::SYS_getpgid, libc::c_long::from(pid)) })?;
-        i32::try_from(status).map_err(|_| io::Error::other("Linux getpgid status exceeds i32"))
+        let status = unsafe { libc::syscall(libc::SYS_getpgid, libc::c_long::from(pid)) };
+        let raw_errno = (status == -1)
+            .then(|| io::Error::last_os_error().raw_os_error())
+            .flatten();
+        translate_linux_process_status(status, raw_errno, "Linux getpgid status exceeds i32")
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -36,17 +41,29 @@ pub fn linux_getpgid(pid: i32) -> io::Result<i32> {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn kernel_status(status: libc::c_long) -> io::Result<i64> {
-    if status != -1 {
-        return Ok(status);
-    }
-    match io::Error::last_os_error().raw_os_error() {
-        Some(errno @ 1..=4095) => Ok(-i64::from(errno)),
-        _ => Err(io::Error::other(
-            "Linux process identity syscall returned no errno",
-        )),
-    }
+#[cfg(any(target_os = "linux", test))]
+fn translate_linux_process_status<S>(
+    status: S,
+    raw_errno: Option<i32>,
+    overflow_message: &'static str,
+) -> io::Result<i32>
+where
+    i64: TryFrom<S>,
+{
+    let status = i64::try_from(status).map_err(|_| io::Error::other(overflow_message))?;
+    let linux_status = if status != -1 {
+        status
+    } else {
+        match raw_errno {
+            Some(errno @ 1..=4095) => -i64::from(errno),
+            _ => {
+                return Err(io::Error::other(
+                    "Linux process identity syscall returned no errno",
+                ));
+            }
+        }
+    };
+    i32::try_from(linux_status).map_err(|_| io::Error::other(overflow_message))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -55,4 +72,25 @@ fn unsupported() -> io::Error {
         io::ErrorKind::Unsupported,
         "Linux process identity syscall requires a Linux host",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_status_translation_handles_errno_and_i32_bounds() {
+        assert_eq!(
+            translate_linux_process_status(1234, None, "overflow").unwrap(),
+            1234
+        );
+        assert_eq!(
+            translate_linux_process_status(-1, Some(3), "overflow").unwrap(),
+            -3
+        );
+        assert!(translate_linux_process_status(-1, None, "overflow").is_err());
+        assert!(translate_linux_process_status(-1, Some(0), "overflow").is_err());
+        assert!(translate_linux_process_status(-1, Some(4096), "overflow").is_err());
+        assert!(translate_linux_process_status(i64::from(i32::MAX) + 1, None, "overflow").is_err());
+    }
 }

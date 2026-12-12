@@ -198,14 +198,12 @@ fn routes_within(supplied: CrashNamespace<'_>, required: CrashNamespace<'_>) -> 
         context.validate(guard).ok()?;
         terminal_semantics::substitution::substitute_proposition_structural_places_with(
             &terminal_semantics::substitution::substitute_proposition_values_with(guard, &|id| {
-                values
-                    .binary_search_by_key(&id, |(source, _)| *source)
+                lookup_sorted_by_key(&values, &id, |(source, _)| *source)
                     .ok()
                     .map(|position| &values[position].1)
             }),
             &|place| {
-                places
-                    .binary_search_by_key(&place, |(source, _)| *source)
+                lookup_sorted_by_key(&places, &place, |(source, _)| *source)
                     .ok()
                     .map(|position| &places[position].1)
             },
@@ -461,6 +459,39 @@ pub(in crate::planning::package_review) fn service_method_policy(
         termination_premises: method.termination_premises.clone(),
         identities: schema.declaration.identities.clone(),
         calling: Vec::new(),
+    }
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match key(first).cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match key(&slice[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by_key(target, key) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
     }
 }
 

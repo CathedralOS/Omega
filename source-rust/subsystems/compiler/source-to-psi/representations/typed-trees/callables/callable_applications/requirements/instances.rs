@@ -113,6 +113,10 @@ pub struct ClosedRequirementApplication<'program> {
 }
 
 impl TypedTrees {
+    pub fn applied_callable_signatures_revision(&self) -> u64 {
+        self.applied_callable_signatures.revision()
+    }
+
     pub fn closed_requirement_applications(
         &self,
     ) -> impl Iterator<Item = ClosedRequirementApplication<'_>> {

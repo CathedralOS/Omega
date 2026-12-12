@@ -578,3 +578,58 @@ public machine infer_declared_type_arguments_iterative(
         }
     }
 }
+
+public const RC_SYM_OTHER: u32 = 0u32;
+public const RC_SYM_TRAIT: u32 = 1u32;
+public const RC_SYM_CONST: u32 = 2u32;
+public const RC_SYM_STATE: u32 = 3u32;
+public const RC_SYM_CONFORMANCE_PARAM: u32 = 4u32;
+
+public const SLOT_PROBE_NONE: u32 = 0u32;
+public const SLOT_PROBE_TRAIT: u32 = 1u32;
+public const SLOT_PROBE_CONST: u32 = 2u32;
+
+// Mirrors `runtime_callables::reject_runtime_boundary_slot_view` SymbolKind
+// dispatch before probing trait definitions or const declarations.
+public machine classify_boundary_slot_symbol_probe(
+    symbol_is_valid: bool,
+    symbol_kind: u32
+) -> u32 {
+    transition !symbol_is_valid {
+        true -> SLOT_PROBE_NONE,
+        false ->
+            match symbol_kind == RC_SYM_TRAIT {
+                true -> SLOT_PROBE_TRAIT,
+                false ->
+                    match symbol_kind == RC_SYM_CONST {
+                        true -> SLOT_PROBE_CONST,
+                        false -> SLOT_PROBE_NONE
+                    }
+            }
+    }
+}
+
+// Mirrors `result_types::static_conformance_requirement_return` early exits:
+// only a valid ConformanceParameter receiver inside a valid State owner can
+// match a conformance bound, and a leaf trait scans inline without a worklist.
+public const CONF_REQ_SKIP: u32 = 0u32;
+public const CONF_REQ_LEAF_SCAN: u32 = 1u32;
+public const CONF_REQ_GRAPH_SCAN: u32 = 2u32;
+
+public machine plan_static_conformance_requirement_lookup(
+    receiver_is_valid: bool,
+    receiver_kind: u32,
+    owner_is_valid: bool,
+    owner_kind: u32,
+    trait_has_supertraits: bool
+) -> u32 {
+    let eligible: bool = receiver_is_valid && receiver_kind == RC_SYM_CONFORMANCE_PARAM && owner_is_valid && owner_kind == RC_SYM_STATE;
+    transition !eligible {
+        true -> CONF_REQ_SKIP,
+        false ->
+            match trait_has_supertraits {
+                true -> CONF_REQ_GRAPH_SCAN,
+                false -> CONF_REQ_LEAF_SCAN
+            }
+    }
+}

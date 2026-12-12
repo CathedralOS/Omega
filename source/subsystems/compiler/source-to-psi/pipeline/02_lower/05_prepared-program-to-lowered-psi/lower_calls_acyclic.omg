@@ -1526,16 +1526,8 @@ public machine lower_acyclic_pratt_from(
                     _ -> |llfp|::current_expected_ty(prog, stk, outer_exp)
                 }
         };
-        let raw_int_exp: u16 = match k0 == |lex|::TOK_INT && a_exp > |psi|::TY_QUAL_BASE {
-            true -> |psi|::strip_domains(prog, a_exp),
-            _ -> a_exp
-        };
-        let peek_pid: u64 = match k0 == |lex|::TOK_INT && raw_int_exp == |psi|::TY_NONE && i < 4093 && |lcor|::infix_bp(k1) >= 3 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT {
-            true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, i + 2, base), |lcor|::tok_len(ts, i + 2)),
-            _ -> 0
-        };
-        let eff_a_exp: u16 = match peek_pid > 0 && peek_pid < 128 && |lcor|::is_int_type(|psi|::strip_domains(prog, ir.places[peek_pid].type_id)) {
-            true -> |psi|::strip_domains(prog, ir.places[peek_pid].type_id),
+        let eff_a_exp: u16 = match k0 == |lex|::TOK_INT {
+            true -> |llfp|::integer_literal_carrier(src, prog, ts, i, base, a_exp, ir),
             _ -> a_exp
         };
         let is_bool_match: bool = k0 == |lex|::TOK_MATCH && i < 4088 && k1 == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_LBRACE

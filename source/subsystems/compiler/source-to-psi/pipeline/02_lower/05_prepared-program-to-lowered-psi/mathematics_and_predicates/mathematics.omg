@@ -88,106 +88,142 @@ machine eval_level_stack(
     work_phase: @mutable [u64],
     sp: u64,
     vals: @mutable [LevelValue],
-    fuel: u64
+    state: @mutable [u64; 128],
+    rem_unvisited: u64
 ) -> bool
     requires work_idx.length <= 64u64
     requires work_idx.length == work_phase.length
     requires sp <= work_idx.length
     requires vals.length == exprs.length
-    terminates by fuel
+    requires rem_unvisited <= 128u64
+    terminates by 65u64 * rem_unvisited + sp
 {
     match sp == 0u64 {
         true -> true,
-        false ->
-            match fuel == 0u64 {
-                true -> false,
-                false -> {
-                    let top: u64 = sp - 1u64;
-                    let idx: u64 = work_idx[top];
-                    let phase: u64 = work_phase[top];
-                    match idx < exprs.length {
-                        false -> false,
-                        true -> {
-                            let node: LevelExpr = exprs[idx];
-                            match node.kind {
-                                0u64 -> {
-                                    vals[idx] = LevelValue { kind: LEVEL_CONSTANT, value: node.arg0 };
-                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, fuel - 1u64)
-                                },
-                                1u64 -> {
-                                    vals[idx] = find_binder_index(binders, node.arg0, 0u64);
-                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, fuel - 1u64)
-                                },
-                                2u64 ->
-                                    match phase == 0u64 {
-                                        true ->
-                                            match top + 3u64 <= work_idx.length {
-                                                false -> false,
-                                                true -> {
-                                                    work_idx[top] = idx;
-                                                    work_phase[top] = 1u64;
-                                                    work_idx[top + 1u64] = node.arg1;
-                                                    work_phase[top + 1u64] = 0u64;
-                                                    work_idx[top + 2u64] = node.arg0;
-                                                    work_phase[top + 2u64] = 0u64;
-                                                    eval_level_stack(exprs, binders, work_idx, work_phase, top + 3u64, vals, fuel - 1u64)
-                                                }
-                                            },
+        false -> {
+            let top: u64 = sp - 1u64;
+            let idx: u64 = work_idx[top];
+            let phase: u64 = work_phase[top];
+            match idx < exprs.length && idx < 128u64 {
+                false -> false,
+                true -> {
+                    let node: LevelExpr = exprs[idx];
+                    match phase == 0u64 {
+                        true ->
+                            match state [idx] == 2u64 {
+                                true -> eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited),
+                                false ->
+                                    match state [idx] == 1u64 || rem_unvisited == 0u64 {
+                                        true -> false,
                                         false ->
-                                            match node.arg0 < vals.length && node.arg1 < vals.length {
-                                                false -> false,
-                                                true -> {
-                                                    let a: LevelValue = vals[node.arg0];
-                                                    let b: LevelValue = vals[node.arg1];
-                                                    let out_v: LevelValue = match a.kind == LEVEL_CONSTANT && b.kind == LEVEL_CONSTANT {
-                                                        true ->
-                                                            match a.value >= b.value {
-                                                                true -> a,
-                                                                false -> b
-                                                            },
-                                                        false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
-                                                    };
-                                                    vals[idx] = out_v;
-                                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, fuel - 1u64)
+                                            match node.kind {
+                                                0u64 -> {
+                                                    vals[idx] = LevelValue { kind: LEVEL_CONSTANT, value: node.arg0 };
+                                                    state [idx] = 2u64;
+                                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited - 1u64)
+                                                },
+                                                1u64 -> {
+                                                    vals[idx] = find_binder_index(binders, node.arg0, 0u64);
+                                                    state [idx] = 2u64;
+                                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited - 1u64)
+                                                },
+                                                2u64 ->
+                                                    match top + 3u64 <= work_idx.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            state [idx] = 1u64;
+                                                            work_idx[top] = idx;
+                                                            work_phase[top] = 1u64;
+                                                            work_idx[top + 1u64] = node.arg1;
+                                                            work_phase[top + 1u64] = 0u64;
+                                                            work_idx[top + 2u64] = node.arg0;
+                                                            work_phase[top + 2u64] = 0u64;
+                                                            eval_level_stack(
+                                                                exprs,
+                                                                binders,
+                                                                work_idx,
+                                                                work_phase,
+                                                                top + 3u64,
+                                                                vals,
+                                                                state,
+                                                                rem_unvisited - 1u64
+                                                            )
+                                                        }
+                                                    },
+                                                3u64 ->
+                                                    match top + 2u64 <= work_idx.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            state [idx] = 1u64;
+                                                            work_idx[top] = idx;
+                                                            work_phase[top] = 1u64;
+                                                            work_idx[top + 1u64] = node.arg0;
+                                                            work_phase[top + 1u64] = 0u64;
+                                                            eval_level_stack(
+                                                                exprs,
+                                                                binders,
+                                                                work_idx,
+                                                                work_phase,
+                                                                top + 2u64,
+                                                                vals,
+                                                                state,
+                                                                rem_unvisited - 1u64
+                                                            )
+                                                        }
+                                                    },
+                                                _ -> {
+                                                    vals[idx] = LevelValue { kind: LEVEL_INVALID, value: 0u64 };
+                                                    state [idx] = 2u64;
+                                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited - 1u64)
                                                 }
                                             }
+                                    }
+                            },
+                        false ->
+                            match node.kind {
+                                2u64 ->
+                                    match node.arg0 < vals.length && node.arg1 < vals.length {
+                                        false -> false,
+                                        true -> {
+                                            let a: LevelValue = vals[node.arg0];
+                                            let b: LevelValue = vals[node.arg1];
+                                            let out_v: LevelValue = match a.kind == LEVEL_CONSTANT && b.kind == LEVEL_CONSTANT {
+                                                true ->
+                                                    match a.value >= b.value {
+                                                        true -> a,
+                                                        false -> b
+                                                    },
+                                                false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
+                                            };
+                                            vals[idx] = out_v;
+                                            state [idx] = 2u64;
+                                            eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited)
+                                        }
                                     },
                                 3u64 ->
-                                    match phase == 0u64 {
-                                        true ->
-                                            match top + 2u64 <= work_idx.length {
-                                                false -> false,
-                                                true -> {
-                                                    work_idx[top] = idx;
-                                                    work_phase[top] = 1u64;
-                                                    work_idx[top + 1u64] = node.arg0;
-                                                    work_phase[top + 1u64] = 0u64;
-                                                    eval_level_stack(exprs, binders, work_idx, work_phase, top + 2u64, vals, fuel - 1u64)
-                                                }
-                                            },
-                                        false ->
-                                            match node.arg0 < vals.length {
-                                                false -> false,
-                                                true -> {
-                                                    let a: LevelValue = vals[node.arg0];
-                                                    let out_v: LevelValue = match a.kind == LEVEL_CONSTANT && a.value < 1000000u64 {
-                                                        true -> LevelValue { kind: LEVEL_CONSTANT, value: a.value + 1u64 },
-                                                        false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
-                                                    };
-                                                    vals[idx] = out_v;
-                                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, fuel - 1u64)
-                                                }
-                                            }
+                                    match node.arg0 < vals.length {
+                                        false -> false,
+                                        true -> {
+                                            let a: LevelValue = vals[node.arg0];
+                                            let out_v: LevelValue = match a.kind == LEVEL_CONSTANT && a.value < 1000000u64 {
+                                                true -> LevelValue { kind: LEVEL_CONSTANT, value: a.value + 1u64 },
+                                                false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
+                                            };
+                                            vals[idx] = out_v;
+                                            state [idx] = 2u64;
+                                            eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited)
+                                        }
                                     },
                                 _ -> {
                                     vals[idx] = LevelValue { kind: LEVEL_INVALID, value: 0u64 };
-                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, fuel - 1u64)
+                                    state [idx] = 2u64;
+                                    eval_level_stack(exprs, binders, work_idx, work_phase, top, vals, state, rem_unvisited)
                                 }
                             }
-                        }
                     }
                 }
             }
+        }
     }
 }
 
@@ -211,9 +247,14 @@ public machine sort_level(
             match arg_symbol_or_expr < exprs.length && work_idx.length > 0u64 {
                 false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 },
                 true -> {
+                    mutable state: [u64; 128];
+                    let init_rem: u64 = match exprs.length <= 128u64 {
+                        true -> exprs.length,
+                        false -> 128u64
+                    };
                     work_idx[0u64] = arg_symbol_or_expr;
                     work_phase[0u64] = 0u64;
-                    let ok: bool = eval_level_stack(exprs, binders, work_idx, work_phase, 1u64, vals, 65536u64);
+                    let ok: bool = eval_level_stack(exprs, binders, work_idx, work_phase, 1u64, vals, @mutable state, init_rem);
                     match ok {
                         true -> vals[arg_symbol_or_expr],
                         false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
@@ -265,63 +306,74 @@ machine is_math_term_loop(
     nodes: @[MathTermNode],
     stack: @mutable [u64],
     sp: u64,
-    fuel: u64
+    visited: @mutable [bool; 128],
+    rem_unvisited: u64
 ) -> bool
     requires stack.length <= 64u64
     requires sp <= stack.length
-    terminates by fuel
+    requires rem_unvisited <= 128u64
+    terminates by 65u64 * rem_unvisited + sp
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 {
         true -> false,
         false -> {
             let next_sp: u64 = sp - 1u64;
             let idx: u64 = stack[next_sp];
-            match idx < nodes.length {
-                false -> is_math_term_loop(nodes, stack, next_sp, fuel - 1u64),
-                true -> {
-                    let node: MathTermNode = nodes[idx];
-                    // Single table lookup: fold AddressBound directly into Name & Member arms.
-                    match node.kind {
-                        0u64 ->
-                            match node.is_address_bound || node.is_math_call_or_def {
-                                true -> true,
-                                false -> is_math_term_loop(nodes, stack, next_sp, fuel - 1u64)
-                            },
-                        1u64 ->
-                            match node.is_address_bound {
-                                true -> true,
-                                false -> is_math_term_loop(nodes, stack, next_sp, fuel - 1u64)
-                            },
-                        2u64 ->
-                            match node.is_math_call_or_def {
-                                true -> true,
-                                false -> is_math_term_loop(nodes, stack, next_sp, fuel - 1u64)
-                            },
-                        3u64 -> {
-                            stack[next_sp] = node.child0;
-                            is_math_term_loop(nodes, stack, sp, fuel - 1u64)
-                        },
-                        4u64 ->
-                            match next_sp + 2u64 <= stack.length {
-                                false -> false,
-                                true -> {
-                                    stack[next_sp] = node.child1;
-                                    stack[next_sp + 1u64] = node.child0;
-                                    is_math_term_loop(nodes, stack, next_sp + 2u64, fuel - 1u64)
+            match idx < nodes.length && idx < 128u64 {
+                false -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited),
+                true ->
+                    match visited[idx] {
+                        true -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> false,
+                                false -> {
+                                    visited[idx] = true;
+                                    let node: MathTermNode = nodes[idx];
+                                    // Single table lookup: fold AddressBound directly into Name & Member arms.
+                                    match node.kind {
+                                        0u64 ->
+                                            match node.is_address_bound || node.is_math_call_or_def {
+                                                true -> true,
+                                                false -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited - 1u64)
+                                            },
+                                        1u64 ->
+                                            match node.is_address_bound {
+                                                true -> true,
+                                                false -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited - 1u64)
+                                            },
+                                        2u64 ->
+                                            match node.is_math_call_or_def {
+                                                true -> true,
+                                                false -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited - 1u64)
+                                            },
+                                        3u64 -> {
+                                            stack[next_sp] = node.child0;
+                                            is_math_term_loop(nodes, stack, sp, visited, rem_unvisited - 1u64)
+                                        },
+                                        4u64 ->
+                                            match next_sp + 2u64 <= stack.length {
+                                                false -> false,
+                                                true -> {
+                                                    stack[next_sp] = node.child1;
+                                                    stack[next_sp + 1u64] = node.child0;
+                                                    is_math_term_loop(nodes, stack, next_sp + 2u64, visited, rem_unvisited - 1u64)
+                                                }
+                                            },
+                                        5u64 ->
+                                            match next_sp + 2u64 <= stack.length {
+                                                false -> false,
+                                                true -> {
+                                                    stack[next_sp] = node.child1;
+                                                    stack[next_sp + 1u64] = node.child0;
+                                                    is_math_term_loop(nodes, stack, next_sp + 2u64, visited, rem_unvisited - 1u64)
+                                                }
+                                            },
+                                        _ -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited - 1u64)
+                                    }
                                 }
-                            },
-                        5u64 ->
-                            match next_sp + 2u64 <= stack.length {
-                                false -> false,
-                                true -> {
-                                    stack[next_sp] = node.child1;
-                                    stack[next_sp + 1u64] = node.child0;
-                                    is_math_term_loop(nodes, stack, next_sp + 2u64, fuel - 1u64)
-                                }
-                            },
-                        _ -> is_math_term_loop(nodes, stack, next_sp, fuel - 1u64)
+                            }
                     }
-                }
             }
         }
     }
@@ -338,8 +390,13 @@ public machine is_mathematical_term(
     match root < nodes.length && stack.length > 0u64 {
         false -> false,
         true -> {
+            mutable visited: [bool; 128];
+            let init_rem: u64 = match nodes.length <= 128u64 {
+                true -> nodes.length,
+                false -> 128u64
+            };
             stack[0u64] = root;
-            is_math_term_loop(nodes, stack, 1u64, 65536u64)
+            is_math_term_loop(nodes, stack, 1u64, @mutable visited, init_rem)
         }
     }
 }

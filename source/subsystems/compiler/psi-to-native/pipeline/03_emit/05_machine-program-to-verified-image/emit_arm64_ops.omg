@@ -534,48 +534,130 @@ public machine emit_make_case_a64(
         ) -> bool
             requires poff <= 24576, pspan <= 24576, f_off <= pspan, agg_sz <= 4096
         {
-            |enc|::a64_load_val_gpr(ir, plan, pc, vid, |enc|::REG_X9, out) && copy_bytes(0, agg_sz, poff + f_off, out)
+            |enc|::a64_load_val_gpr(ir, plan, pc, vid, |enc|::REG_X9, out) && copy_aggregate_bytes(0, agg_sz, |enc|::REG_SP, poff + f_off, out)
         }
-        machine copy_bytes(
-            byte_offset: u64,
-            total: u64,
-            dst_sp: u64,
-            out: @mutable |obuf|::OutputBuffer
-        ) -> bool
-            requires total <= 4096, byte_offset <= total, dst_sp <= 67108864
-            terminates by total - byte_offset
-        {
-            transition byte_offset < total && byte_offset < 4096 && dst_sp + byte_offset <= 67108864 {
+    }
+}
+
+// Array writes use the low word for the field displacement and the high
+// word for the declared byte count. Older writes have only a displacement.
+// A whole-array read supplies an address, just like an array field read.
+public machine emit_array_write(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    plan: @|ra|::RegAllocPlan,
+    place_slots: u64,
+    instruction: |psi|::Inst,
+    output: @mutable |obuf|::OutputBuffer
+) -> bool {
+    let destination: u64 = instruction.dst;
+    let source: u64 = instruction.arg0;
+    let offset: u64 = instruction.imm & 4294967295u64;
+    let declared: u64 = instruction.imm >> 32;
+    transition destination > 0 && destination <= body.place_count && destination < |psi|::MAX_PLACES && source > 0 && source <= body.val_count
+            && source < |psi|::MAX_VALS {
+        true -> {
+            let count: u64 = array_source_bytes(program, body, source, declared);
+            let size: u64 = a64_place_byte_size(program, body, destination);
+            let carrier: u16 = |psi|::strip_domains(program, body.places[destination].type_id);
+            let borrowed: bool = instruction.op != |psi|::OP_STORE && (carrier == |psi|::TY_BORROW_MUT || carrier == |psi|::TY_BORROW_WRITE);
+            let span: u64 = |enc|::a64_place_span(body, destination);
+            let fits: bool = count > 0 && (declared == 0 || count == declared) && offset <= 16777215 && offset <= size && count <= size - offset;
+            let whole: bool = instruction.op == |psi|::OP_STORE && instruction.imm == 0 && carrier == |psi|::TY_ARRAY && size == count;
+            let local: bool = (whole || instruction.op == |psi|::OP_FIELD_WRITE) && !|psi|::is_borrow_type(carrier) && plan.place_reg[destination] == |ra|::REG_NONE
+                && offset <= span && count <= span - offset;
+            transition count <= 4096 && fits && (borrowed || local) {
                 true -> {
-                    let rem: u64 = total - byte_offset;
-                    let cty: u16 = match {
-                        rem >= 8 -> |psi|::TY_U64,
-                        rem >= 4 -> |psi|::TY_U32,
-                        rem >= 2 -> |psi|::TY_U16,
-                        _ -> |psi|::TY_U8
+                    let loaded: bool = |enc|::a64_load_val_gpr(body, plan, place_slots, source, |enc|::REG_X9, output);
+                    let address: bool = loaded && match borrowed {
+                        true ->
+                            a64_load_place_ptr(body, plan, destination, |enc|::REG_X17, output) && |enc|::a64_add_reg_off(
+                                |enc|::REG_X17,
+                                |enc|::REG_X17,
+                                offset,
+                                output
+                            ),
+                        _ -> |enc|::a64_add_reg_off(|enc|::REG_X17, |enc|::REG_SP, (|enc|::a64_place_off(body, destination) as u64) + offset, output)
                     };
-                    let step_sz: u64 = match {
-                        rem >= 8 -> 8,
-                        rem >= 4 -> 4,
-                        rem >= 2 -> 2,
-                        _ -> 1
-                    };
-                    let ok: bool = |enc|::a64_ldr_uimm_typed(|enc|::REG_X16, |enc|::REG_X9, byte_offset, cty, out) && |enc|::a64_str_uimm_typed(
-                        |enc|::REG_X16,
-                        |enc|::REG_SP,
-                        dst_sp + byte_offset,
-                        cty,
-                        out
-                    );
-                    let next_offset: u64 = byte_offset + step_sz;
-                    transition ok && next_offset <= total && total - next_offset < total - byte_offset {
-                        true -> copy_bytes(next_offset, total, dst_sp, out),
-                        _ -> false
+                    address && copy_aggregate_bytes(0, count, |enc|::REG_X17, 0, output)
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine array_source_bytes(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    source: u64,
+    declared: u64
+) -> u64
+    requires source < |psi|::MAX_VALS
+{
+    let definition: u64 = body.vals[source].def_inst;
+    transition definition > 0 && definition <= body.inst_count && definition < |psi|::MAX_INSTS {
+        true -> {
+            let read: |psi|::Inst = body.insts[definition];
+            let place: u64 = read.arg0;
+            let whole: bool = read.op == |psi|::OP_READ || (read.op == |psi|::OP_MOVE && read.arg1 == |psi|::FIELD_WHOLE);
+            let field: bool = read.op == |psi|::OP_FIELD_READ || read.op == |psi|::OP_DEREF_FIELD_READ || (read.op == |psi|::OP_MOVE && !whole);
+            transition read.dst == source && read.type_id == |psi|::TY_ARRAY && place > 0 && place <= body.place_count && place < |psi|::MAX_PLACES {
+                true -> {
+                    let size: u64 = a64_place_byte_size(program, body, place);
+                    transition {
+                        whole && body.places[place].type_id == |psi|::TY_ARRAY && size <= |enc|::a64_place_span(body, place) -> size,
+                        field && read.imm <= size && declared <= size - read.imm -> declared,
+                        _ -> 0
                     }
                 },
-                _ -> (byte_offset >= total)
+                _ -> 0
             }
-        }
+        },
+        _ -> 0
+    }
+}
+
+machine copy_aggregate_bytes(
+    byte_offset: u64,
+    total: u64,
+    destination: u32,
+    destination_offset: u64,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    requires total <= 4096, byte_offset <= total, destination_offset <= 67108864
+    terminates by total - byte_offset
+{
+    transition byte_offset < total && byte_offset < 4096 && destination_offset + byte_offset <= 67108864 {
+        true -> {
+            let rem: u64 = total - byte_offset;
+            let cty: u16 = match {
+                rem >= 8 -> |psi|::TY_U64,
+                rem >= 4 -> |psi|::TY_U32,
+                rem >= 2 -> |psi|::TY_U16,
+                _ -> |psi|::TY_U8
+            };
+            let step_sz: u64 = match {
+                rem >= 8 -> 8,
+                rem >= 4 -> 4,
+                rem >= 2 -> 2,
+                _ -> 1
+            };
+            let ok: bool = |enc|::a64_ldr_uimm_typed(|enc|::REG_X16, |enc|::REG_X9, byte_offset, cty, out) && |enc|::a64_str_uimm_typed(
+                |enc|::REG_X16,
+                destination,
+                destination_offset + byte_offset,
+                cty,
+                out
+            );
+            let next_offset: u64 = byte_offset + step_sz;
+            transition ok && next_offset <= total && total - next_offset < total - byte_offset {
+                true -> copy_aggregate_bytes(next_offset, total, destination, destination_offset, out),
+                _ -> false
+            }
+        },
+        _ -> (byte_offset >= total)
     }
 }
 
@@ -731,7 +813,7 @@ machine emit_place_align_a64(
     };
     let bty: u16 = |psi|::strip_domains(prog, raw_ty);
     transition {
-        bty == |psi|::TY_ARRAY -> |psi|::scalar_align(p.elem_type),
+        bty == |psi|::TY_ARRAY -> |psi|::scalar_align(|psi|::strip_domains(prog, p.elem_type)),
         |psi|::is_layout_storage_type(bty) -> ls_al(prog, |psi|::layout_storage_tid(bty)),
         |psi|::is_data_type(bty) -> data_al(prog, |psi|::data_decl_id(bty)),
         _ -> |psi|::scalar_align(bty)
@@ -1157,7 +1239,7 @@ machine a64_place_byte_size(
     };
     let bty: u16 = |psi|::strip_domains(prog, raw_ty);
     transition {
-        bty == |psi|::TY_ARRAY -> arr_sz(prog, p.elem_type, p.field_count),
+        bty == |psi|::TY_ARRAY -> arr_sz(prog, |psi|::strip_domains(prog, p.elem_type), p.field_count),
         |psi|::is_layout_storage_type(bty) -> ls_sz(prog, |psi|::layout_storage_tid(bty)),
         |psi|::is_data_type(bty) -> a64_data_byte_size(prog, |psi|::data_decl_id(bty)),
         _ -> |psi|::scalar_byte_size(bty)
@@ -1379,7 +1461,7 @@ public machine emit_make_subslice_a64(
     {
         let h_off: u64 = |enc|::a64_place_off(ir, hdr_p) as u64;
         let h_span: u64 = |enc|::a64_place_span(ir, hdr_p);
-        let elem_ty: u16 = ir.places[arr_p].elem_type;
+        let elem_ty: u16 = |psi|::strip_domains(prog, ir.places[arr_p].elem_type);
         let stride: u64 = match {
             |psi|::is_data_type(elem_ty) -> a64_data_byte_size(prog, |psi|::data_decl_id(elem_ty)),
             |psi|::is_layout_storage_type(elem_ty) -> a64_layout_byte_size(prog, |psi|::layout_storage_tid(elem_ty)),
@@ -1456,7 +1538,7 @@ public machine emit_byte_view_est_a64(
         let h_off: u64 = |enc|::a64_place_off(ir, hdr_p) as u64;
         let h_span: u64 = |enc|::a64_place_span(ir, hdr_p);
         let sp: |psi|::Place = ir.places[src_p];
-        let ety: u16 = ir.places[hdr_p].elem_type;
+        let ety: u16 = |psi|::strip_domains(prog, ir.places[hdr_p].elem_type);
         let esz: u64 = |psi|::scalar_byte_size(ety);
         let tot_b: u64 = a64_place_byte_size(prog, ir, src_p);
         let vlen: u64 = match esz > 0 {

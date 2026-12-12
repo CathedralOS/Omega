@@ -105,3 +105,74 @@ public machine test_byte_slice_aliases_and_run_partitions()
     assert_true(|rr|::compute_init_byte_run_count(4096u64, 16u64, true, 32u64, 16u64) == 0u64);
     assert_true(|rr|::compute_init_byte_run_count(4101u64, 64u64, false, 0u64, 1u64) == 64u64);
 }
+
+public machine test_wrapper_forwarding_and_outgoing_stack_span()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    assert_true(|rr|::can_forward_wrapper_record_fragments(true, false, true, false));
+    assert_true(!|rr|::can_forward_wrapper_record_fragments(false, false, true, false));
+    assert_true(!|rr|::can_forward_wrapper_record_fragments(true, true, true, false));
+    assert_true(!|rr|::can_forward_wrapper_record_fragments(true, false, true, true));
+
+    let single_full: [|rr|::ByteRange; 1] = [|rr|::ByteRange { start: 0u64, end: 32u64 }];
+    let single_partial: [|rr|::ByteRange; 1] = [|rr|::ByteRange { start: 0u64, end: 16u64 }];
+    assert_true(|rr|::is_single_range_fully_covering(@single_full[..], 32u64));
+    assert_true(!|rr|::is_single_range_fully_covering(@single_partial[..], 32u64));
+
+    let stack_locations: [|rr|::StackLocationSpec; 3] = [
+        |rr|::StackLocationSpec {
+            is_stack: false,
+            stack_byte_offset: 0u64,
+            byte_size: 8u64,
+            alignment: 8u64
+        },
+        |rr|::StackLocationSpec {
+            is_stack: true,
+            stack_byte_offset: 16u64,
+            byte_size: 8u64,
+            alignment: 8u64
+        },
+        |rr|::StackLocationSpec {
+            is_stack: true,
+            stack_byte_offset: 8u64,
+            byte_size: 8u64,
+            alignment: 4u64
+        }
+    ];
+    let direct_span: |rr|::OutgoingStackSpan = |rr|::compute_outgoing_stack_span(@stack_locations[..], false, 0u64, 24u64, 4u64, false);
+    assert_true(direct_span.valid && direct_span.has_stack_locations && direct_span.stack_base == 8u64 && direct_span.byte_size == 16u64 && direct_span.alignment == 8u64);
+
+    // Microsoft x64 indirect argument raises alignment floor to 16.
+    let win64_indirect: |rr|::OutgoingStackSpan = |rr|::compute_outgoing_stack_span(@stack_locations[..], true, 32u64, 48u64, 8u64, true);
+    assert_true(win64_indirect.valid && win64_indirect.stack_base == 32u64 && win64_indirect.byte_size == 48u64 && win64_indirect.alignment == 16u64);
+
+    match |rr|::select_outgoing_stack_chunk_kind(128u64, 64u64, 16u64, true, true, true) {
+        |rr|::StackChunkCopyKind::BulkCopyBytes -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rr|::select_outgoing_stack_chunk_kind(64u64, 64u64, 16u64, true, true, true) {
+        |rr|::StackChunkCopyKind::Vector256Chunks -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rr|::select_outgoing_stack_chunk_kind(24u64, 64u64, 16u64, true, true, true) {
+        |rr|::StackChunkCopyKind::Vector128Chunks -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rr|::select_outgoing_stack_chunk_kind(8u64, 64u64, 16u64, true, true, true) {
+        |rr|::StackChunkCopyKind::ScalarWordChunks -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

@@ -1558,6 +1558,26 @@ impl DescriptorSlotKind {
             })
     }
 
+    /// Test one path without materializing a location for every owned slot.
+    /// As with owned_slots_indexed, unknown contents prevent an exact answer.
+    pub(crate) fn contains_owned_slot_indexed(
+        self,
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        structural_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<bool> {
+        let template = self.owned_inventory_template_indexed(types, structural_type)?;
+        if !template.unknown_contents.is_empty() {
+            return None;
+        }
+        Some(
+            template
+                .sorted_slot_indices
+                .binary_search_by(|&index| template.slots[index as usize].as_slice().cmp(path))
+                .is_ok(),
+        )
+    }
+
     pub fn owned_slots_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
@@ -1710,8 +1730,32 @@ impl DescriptorSlotKind {
         structural_type: StructuralTypeId,
         access: StructuralAccess,
     ) -> Option<DescriptorSlotInventory> {
+        let mut inventory = DescriptorSlotInventory::default();
+        self.visit_writable_paths_indexed(types, structural_type, access, |path, unknown| {
+            let location = DescriptorLocation {
+                root,
+                path: path.to_vec(),
+            };
+            match unknown {
+                Some(kind) => inventory
+                    .unknown_contents
+                    .push(UnknownDescriptorContents { location, kind }),
+                None => inventory.slots.push(location),
+            }
+            Some(())
+        })?;
+        Some(inventory)
+    }
+
+    pub(crate) fn visit_writable_paths_indexed<'t>(
+        self,
+        types: &'t crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        structural_type: StructuralTypeId,
+        access: StructuralAccess,
+        mut visit: impl FnMut(&'t [DescriptorPathSegment], Option<UnknownContentsKind>) -> Option<()>,
+    ) -> Option<()> {
         if access == StructuralAccess::SharedBorrow {
-            return Some(DescriptorSlotInventory::default());
+            return Some(());
         }
         if self.tracks_views()
             && matches!(
@@ -1722,7 +1766,7 @@ impl DescriptorSlotKind {
                 ) | StructuralTypeShape::ElementView { access: None, .. }
             )
         {
-            return Some(DescriptorSlotInventory::default());
+            return Some(());
         }
         let template = self.inventory_template_indexed(types, structural_type)?;
         let writable = |path: &[DescriptorPathSegment]| -> Option<bool> {
@@ -1747,26 +1791,16 @@ impl DescriptorSlotKind {
             }
             Some(external && matches!(permission, terminal_psi::exclusive_borrow_pair_pattern!()))
         };
-        let mut result = DescriptorSlotInventory::default();
         for (path, kind) in &template.unknown_contents {
             if writable(path)? {
-                result.unknown_contents.push(UnknownDescriptorContents {
-                    location: DescriptorLocation {
-                        root,
-                        path: path.clone(),
-                    },
-                    kind: *kind,
-                });
+                visit(path, Some(*kind))?;
             }
         }
         for path in &template.slots {
             if writable(path)? {
-                result.slots.push(DescriptorLocation {
-                    root,
-                    path: path.clone(),
-                });
+                visit(path, None)?;
             }
         }
-        Some(result)
+        Some(())
     }
 }

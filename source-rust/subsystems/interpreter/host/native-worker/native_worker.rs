@@ -32,6 +32,61 @@ pub const PARENT_ENV: &str = "OMEGA_INTERNAL_NATIVE_PROVIDER_PARENT";
 pub const ROOT_ENV: &str = "OMEGA_INTERNAL_NATIVE_PROVIDER_ROOT";
 pub const TIMEOUT_ENV: &str = "OMEGA_INTERNAL_NATIVE_PROVIDER_TIMEOUT_MS";
 
+const MAX_SPONSOR_TIMEOUT_MS: u64 = 3_600_000;
+const PARAMETER_GEOMETRY_MIN_BYTES: usize = 17;
+const INLINE_ARGUMENT_POINTER_SLOTS: usize = 8;
+
+fn validate_sponsor_timeout_ms(timeout_ms: u64) -> io::Result<Duration> {
+    if timeout_ms == 0 || timeout_ms > MAX_SPONSOR_TIMEOUT_MS {
+        return Err(invalid("native worker sponsor deadline is out of range"));
+    }
+    Ok(Duration::from_millis(timeout_ms))
+}
+
+fn dynamic_library_extension(format: target::ObjectFormat) -> &'static str {
+    match format {
+        target::ObjectFormat::Elf => "so",
+        target::ObjectFormat::MachO => "dylib",
+        target::ObjectFormat::Coff => "dll",
+        target::ObjectFormat::WasmModule | target::ObjectFormat::WasmComponent => "wasm",
+    }
+}
+
+fn validate_provider_reference_address(
+    address: usize,
+    extent: usize,
+    alignment: usize,
+) -> io::Result<()> {
+    if address == 0
+        || alignment == 0
+        || !address.is_multiple_of(alignment)
+        || address.checked_add(extent).is_none()
+    {
+        return Err(invalid(
+            "provider reference result is null, misaligned or overflowing",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_provider_reference_read(
+    offset: usize,
+    length: usize,
+    referent_extent: usize,
+) -> io::Result<()> {
+    if length == 0
+        || length > wire::MAXIMUM_PACKET_BYTES
+        || offset
+            .checked_add(length)
+            .is_none_or(|end| end > referent_extent)
+    {
+        return Err(invalid(
+            "provider reference read exceeds its admitted referent",
+        ));
+    }
+    Ok(())
+}
+
 struct Adapter {
     entry: LoadedFrame,
     parameters: Vec<Geometry>,
@@ -111,10 +166,7 @@ pub fn run_worker_if_requested() {
             .ok_or_else(|| invalid("native worker has no sponsor deadline"))?
             .parse()
             .map_err(|_| invalid("native worker sponsor deadline is malformed"))?;
-        if timeout == 0 || timeout > 3_600_000 {
-            return Err(invalid("native worker sponsor deadline is out of range"));
-        }
-        let timeout = Duration::from_millis(timeout);
+        let timeout = validate_sponsor_timeout_ms(timeout)?;
         let directory = sponsorship
             .root
             .ok_or_else(|| invalid("native worker has no private root"))?;
@@ -214,7 +266,7 @@ impl Worker {
             ));
         }
         let count = cursor.usize()?;
-        if count > cursor.remaining() / 17 {
+        if count > cursor.remaining() / PARAMETER_GEOMETRY_MIN_BYTES {
             return Err(invalid("native adapter parameter telescope is truncated"));
         }
         let mut parameters = Vec::with_capacity(count);
@@ -237,12 +289,7 @@ impl Worker {
             ));
         }
         cursor.finish()?;
-        let extension = match target::NativeTarget::host().object_format {
-            target::ObjectFormat::Elf => "so",
-            target::ObjectFormat::MachO => "dylib",
-            target::ObjectFormat::Coff => "dll",
-            target::ObjectFormat::WasmModule | target::ObjectFormat::WasmComponent => "wasm",
-        };
+        let extension = dynamic_library_extension(target::NativeTarget::host().object_format);
         let path = self
             .directory
             .join(format!("adapter-{ordinal}.{extension}"));
@@ -326,16 +373,30 @@ impl Worker {
         let output = result_geometry
             .map(|geometry| NativeValue::zeroed(geometry.extent, geometry.alignment))
             .transpose()?;
-        let pointers = inputs
-            .iter()
-            .map(|value| value.pointer().cast_const())
-            .collect::<Vec<_>>();
         let result_pointer = output
             .as_ref()
             .map_or(std::ptr::null_mut(), NativeValue::pointer);
-        let error_slot = self.restore_guest_error();
-        unsafe { adapter.entry.call(&pointers, result_pointer) };
-        self.capture_guest_error(error_slot);
+        if inputs.len() <= INLINE_ARGUMENT_POINTER_SLOTS {
+            let mut inline_pointers = [std::ptr::null::<u8>(); INLINE_ARGUMENT_POINTER_SLOTS];
+            for (slot, value) in inline_pointers.iter_mut().zip(inputs.iter()) {
+                *slot = value.pointer().cast_const();
+            }
+            let error_slot = self.restore_guest_error();
+            unsafe {
+                adapter
+                    .entry
+                    .call(&inline_pointers[..inputs.len()], result_pointer)
+            };
+            self.capture_guest_error(error_slot);
+        } else {
+            let pointers = inputs
+                .iter()
+                .map(|value| value.pointer().cast_const())
+                .collect::<Vec<_>>();
+            let error_slot = self.restore_guest_error();
+            unsafe { adapter.entry.call(&pointers, result_pointer) };
+            self.capture_guest_error(error_slot);
+        }
         let returned = output.as_ref().map_or_else(Vec::new, NativeValue::bytes);
         match result_geometry.and_then(|geometry| geometry.referent) {
             Some(BorrowGeometry::Fixed { extent, alignment }) => {
@@ -392,14 +453,7 @@ impl Worker {
             .map_err(|_| invalid("provider reference result is not one pointer word"))?;
         let address = usize::try_from(u64::from_le_bytes(bytes))
             .map_err(|_| invalid("provider reference address exceeds the worker address model"))?;
-        if address == 0
-            || !address.is_multiple_of(alignment)
-            || address.checked_add(extent).is_none()
-        {
-            return Err(invalid(
-                "provider reference result is null, misaligned or overflowing",
-            ));
-        }
+        validate_provider_reference_address(address, extent, alignment)?;
         let occurrence = self
             .provider_references
             .len()
@@ -429,16 +483,7 @@ impl Worker {
             .and_then(Option::as_ref)
             .filter(|reference| reference.adapter == adapter)
             .ok_or_else(|| invalid("provider read names no exact live result occurrence"))?;
-        if length == 0
-            || length > wire::MAXIMUM_PACKET_BYTES
-            || offset
-                .checked_add(length)
-                .is_none_or(|end| end > reference.extent)
-        {
-            return Err(invalid(
-                "provider reference read exceeds its admitted referent",
-            ));
-        }
+        validate_provider_reference_read(offset, length, reference.extent)?;
         let pointer = std::ptr::with_exposed_provenance::<u8>(reference.address + offset);
         let mut output = vec![0; length];
         self.restore_guest_error();
@@ -454,12 +499,17 @@ impl Worker {
         let adapter = cursor.number()?;
         let occurrence = cursor.number()?;
         cursor.finish()?;
-        self.provider_references
-            .get(occurrence_index(occurrence)?)
-            .and_then(Option::as_ref)
-            .filter(|reference| reference.adapter == adapter)
+        let slot_index = occurrence_index(occurrence)?;
+        let slot = self
+            .provider_references
+            .get_mut(slot_index)
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .is_some_and(|reference| reference.adapter == adapter)
+            })
             .ok_or_else(|| invalid("provider release names no exact live result occurrence"))?;
-        self.provider_references[occurrence_index(occurrence)?] = None;
+        *slot = None;
         Ok(Vec::new())
     }
 }
@@ -487,4 +537,47 @@ fn configure_failure_reporting() -> io::Result<()> {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_timeout_extensions_and_provider_reference_checks() {
+        assert!(validate_sponsor_timeout_ms(0).is_err());
+        assert_eq!(
+            validate_sponsor_timeout_ms(1).unwrap(),
+            Duration::from_millis(1)
+        );
+        assert_eq!(
+            validate_sponsor_timeout_ms(MAX_SPONSOR_TIMEOUT_MS).unwrap(),
+            Duration::from_millis(MAX_SPONSOR_TIMEOUT_MS)
+        );
+        assert!(validate_sponsor_timeout_ms(MAX_SPONSOR_TIMEOUT_MS + 1).is_err());
+
+        assert_eq!(dynamic_library_extension(target::ObjectFormat::Elf), "so");
+        assert_eq!(
+            dynamic_library_extension(target::ObjectFormat::MachO),
+            "dylib"
+        );
+        assert_eq!(dynamic_library_extension(target::ObjectFormat::Coff), "dll");
+        assert_eq!(
+            dynamic_library_extension(target::ObjectFormat::WasmModule),
+            "wasm"
+        );
+
+        assert!(validate_provider_reference_address(0, 8, 8).is_err());
+        assert!(validate_provider_reference_address(12, 8, 8).is_err());
+        assert!(validate_provider_reference_address(usize::MAX - 3, 8, 1).is_err());
+        assert!(validate_provider_reference_address(64, 16, 8).is_ok());
+
+        assert!(validate_provider_reference_read(0, 0, 16).is_err());
+        assert!(validate_provider_reference_read(12, 5, 16).is_err());
+        assert!(
+            validate_provider_reference_read(0, wire::MAXIMUM_PACKET_BYTES + 1, usize::MAX)
+                .is_err()
+        );
+        assert!(validate_provider_reference_read(4, 12, 16).is_ok());
+    }
 }

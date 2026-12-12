@@ -428,7 +428,7 @@ pub(in crate::names) fn assign_domain_fact_symbols(
         }
     }
 
-    update_data_zero_gates(program);
+    update_data_zero_gates(program, symbols);
 }
 
 /*
@@ -436,8 +436,7 @@ pub(in crate::names) fn assign_domain_fact_symbols(
     are bound. Only stored fields are born zero; static binders remain unknown
     until typed application preparation retains their actual arguments.
 */
-fn update_data_zero_gates(program: &mut SymbolResolvedTrees) {
-    let symbols = &program.symbols;
+fn update_data_zero_gates(program: &mut SymbolResolvedTrees, symbols: &SymbolTable) {
     let domain_definitions = &program.roots.domain_definitions;
     let proof_facts = &program.tables.declarations.proof_facts;
     let data_members = &program.tables.declarations.data_members;

@@ -57,10 +57,31 @@ impl ValueTypes for SortedValueTypes {
                 .and_then(|index| self.rows.get(index))
                 .map(|(_, scalar_type)| *scalar_type);
         }
-        self.rows
+        let &(first_id, first_type) = self.rows.first()?;
+        if value <= first_id {
+            return (value == first_id).then_some(first_type);
+        }
+        let last_index = self.rows.len() - 1;
+        let (last_id, last_type) = self.rows[last_index];
+        if value >= last_id {
+            return (value == last_id).then_some(last_type);
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        if let Some(offset) = value
+            .get()
+            .checked_sub(first_id.get())
+            .and_then(|slot| usize::try_from(slot).ok())
+            && let Some(&(candidate_id, candidate_type)) = self.rows.get(offset)
+            && candidate_id == value
+        {
+            return Some(candidate_type);
+        }
+        self.rows[1..last_index]
             .binary_search_by_key(&value, |(row, _)| *row)
             .ok()
-            .map(|position| self.rows[position].1)
+            .map(|position| self.rows[1 + position].1)
     }
 }
 

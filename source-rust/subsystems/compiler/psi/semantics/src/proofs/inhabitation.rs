@@ -297,64 +297,132 @@ enum Dependent {
     Case(usize),
 }
 
-#[derive(Debug)]
-struct Link {
-    dependent: Dependent,
-    next: Option<usize>,
+/// One-based position in the append-only reverse edge table. Zero ends a chain.
+#[derive(Clone, Copy, Debug, Default)]
+struct LinkId(usize);
+
+impl LinkId {
+    fn index(self) -> Option<usize> {
+        self.0.checked_sub(1)
+    }
 }
 
 #[derive(Debug)]
-struct Case {
-    owner: usize,
-    empty: bool,
+struct Link {
+    target: usize,
+    next: LinkId,
+}
+
+impl Link {
+    // Both tables have nonzero-sized rows. Their Vec allocations are bounded
+    // by isize::MAX bytes, so the high bit of every row index is free.
+    const CASE_BIT: usize = 1 << (usize::BITS - 1);
+
+    fn new(dependent: Dependent, next: LinkId) -> Self {
+        let (index, tag) = match dependent {
+            Dependent::Type(index) => (index, 0),
+            Dependent::Case(index) => (index, Self::CASE_BIT),
+        };
+        debug_assert!(index < Self::CASE_BIT);
+        Self {
+            target: index | tag,
+            next,
+        }
+    }
+
+    fn dependent(&self) -> Dependent {
+        if self.target & Self::CASE_BIT == 0 {
+            Dependent::Type(self.target)
+        } else {
+            Dependent::Case(self.target & !Self::CASE_BIT)
+        }
+    }
+}
+
+/// One-based position of the type whose remaining case count includes this case.
+/// The first exclusion consumes the handle. Further proofs have no effect.
+#[derive(Clone, Copy, Debug, Default)]
+struct PendingCaseOwner(usize);
+
+impl PendingCaseOwner {
+    fn new(owner: usize) -> Self {
+        Self(owner + 1)
+    }
+
+    fn is_excluded(self) -> bool {
+        self.0 == 0
+    }
+
+    fn take(&mut self) -> Option<usize> {
+        std::mem::take(self).0.checked_sub(1)
+    }
 }
 
 #[derive(Debug)]
 struct Type {
     empty: bool,
-    cases_left: Option<usize>,
+    cases_left: usize,
     first_case: usize,
-    first_link: Option<usize>,
+}
+
+// Reverse links and the work queue belong only to the current extension.
+// Every earlier child has a final status and cannot trigger another visit.
+#[derive(Debug, Default)]
+struct Propagation {
+    heads: Vec<LinkId>,
+    links: Vec<Link>,
+    queue: Vec<LinkId>,
+}
+
+impl Propagation {
+    fn attach(&mut self, child: usize, type_count: usize, dependent: Dependent) {
+        if self.heads.is_empty() {
+            self.heads.resize(type_count, LinkId::default());
+        }
+        let head = &mut self.heads[child];
+        self.links.push(Link::new(dependent, *head));
+        *head = LinkId(self.links.len());
+    }
+
+    fn clear(&mut self) {
+        self.heads.clear();
+        self.links.clear();
+        self.queue.clear();
+    }
 }
 
 /// Prepared stage-local scratch, not a proof receipt or an inter-stage product.
 /// Only positive exclusions are cached; an unknown cyclic node can become empty
 /// when another node supplies a false requirement. Queries do no catalog scans.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Inhabitation {
-    ids: Vec<StructuralTypeId>,
-    dense: bool,
+    // Strictly increasing IDs cannot return to the dense sequence after a gap.
+    // The first types.len() - sparse_ids.len() rows have implicit IDs 1..=N.
+    sparse_ids: Vec<StructuralTypeId>,
     types: Vec<Type>,
-    cases: Vec<Case>,
-    links: Vec<Link>,
-}
-
-impl Default for Inhabitation {
-    fn default() -> Self {
-        Self {
-            ids: Vec::new(),
-            dense: true,
-            types: Vec::new(),
-            cases: Vec::new(),
-            links: Vec::new(),
-        }
-    }
+    cases: Vec<PendingCaseOwner>,
+    propagation: Propagation,
 }
 
 impl Inhabitation {
     pub fn prepare(contracts: &impl TypeContracts) -> Result<Self, Error> {
         let mut result = Self::default();
         result.extend(contracts)?;
+        // A one-shot query only retains the settled rows.
+        result.propagation = Propagation::default();
         Ok(result)
     }
 
     #[inline]
     fn find_index(&self, id: StructuralTypeId) -> Option<usize> {
-        if self.dense {
-            let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
-            return (slot < self.ids.len()).then_some(slot);
+        let dense_count = self.types.len() - self.sparse_ids.len();
+        if id.get() <= dense_count as u64 {
+            return (id.get() as usize).checked_sub(1);
         }
-        self.ids.binary_search(&id).ok()
+        self.sparse_ids
+            .binary_search(&id)
+            .ok()
+            .map(|index| dense_count + index)
     }
 
     /// Append completed contracts. The stage owner guarantees the old prefix is
@@ -362,111 +430,127 @@ impl Inhabitation {
     /// source family incrementally does not repeatedly traverse the whole arena.
     /// A failed extension leaves this cache unchanged.
     pub fn extend(&mut self, contracts: &impl TypeContracts) -> Result<(), Error> {
-        let start = self.ids.len();
-        if contracts.len() < start {
+        let start = self.types.len();
+        let total = contracts.len();
+        if total < start {
             return Err(Error::ChangedFamily);
         }
-        let mut new_ids = Vec::with_capacity(contracts.len() - start);
-        let mut previous = self.ids.last().copied();
-        let mut new_dense = self.dense;
-        for index in start..contracts.len() {
+        if total == start {
+            return Ok(());
+        }
+        let previous_sparse_count = self.sparse_ids.len();
+        let first_case = self.cases.len();
+        let result = self.append(contracts, start, total);
+        self.propagation.clear();
+        if result.is_err() {
+            // A completed prefix cannot depend on a later declaration. All
+            // writes, including any immediate exclusions, are in the suffix.
+            self.sparse_ids.truncate(previous_sparse_count);
+            self.types.truncate(start);
+            self.cases.truncate(first_case);
+        }
+        result
+    }
+
+    fn append(
+        &mut self,
+        contracts: &impl TypeContracts,
+        start: usize,
+        total: usize,
+    ) -> Result<(), Error> {
+        let mut previous_id = self.sparse_ids.last().map_or(start as u64, |id| id.get());
+        for index in start..total {
             let id = contracts.type_id(index);
-            if previous.is_some_and(|previous| previous >= id) {
+            if id.get() <= previous_id {
                 return Err(Error::UnorderedIdentity(id));
             }
-            if new_dense && id.get() != (index as u64) + 1 {
-                new_dense = false;
+            if id.get() != index as u64 + 1 {
+                if index == start || self.sparse_ids.is_empty() {
+                    self.sparse_ids.reserve(total - index);
+                }
+                self.sparse_ids.push(id);
             }
-            previous = Some(id);
-            new_ids.push(id);
+            previous_id = id.get();
         }
-        let total_len = contracts.len();
-        let index_of = |id: StructuralTypeId| {
-            if new_dense {
-                let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
-                return (slot < total_len).then_some(slot);
+
+        self.types.reserve(total - start);
+        for index in start..total {
+            let count = contracts.cases(index).unwrap_or_default();
+            let first_case = self.cases.len();
+            let owner = PendingCaseOwner::new(index);
+            let requires = contracts.requires(index);
+            let excluded = !requires.is_empty() && predicates_are_false(requires);
+            let mut cases_left = count;
+            // No reverse links exist yet. Record the initial proof as we
+            // append each case and leave the work queue for later fields.
+            if requires.is_empty() || excluded || count == 0 {
+                self.cases.extend(std::iter::repeat_n(owner, count));
+            } else {
+                let subject_root = crate::theorems::data_subjects::invariant_self();
+                self.cases.extend((0..count).map(|case| {
+                    if let Some(case_id) = contracts.case_id(index, case)
+                        && predicates_exclude_case(requires, subject_root, case_id)
+                    {
+                        cases_left -= 1;
+                        PendingCaseOwner::default()
+                    } else {
+                        owner
+                    }
+                }));
             }
-            self.find_index(id)
-                .or_else(|| new_ids.binary_search(&id).ok().map(|index| start + index))
-        };
-        // Validate links before changing scratch, including identities that do
-        // not belong to this family. Never size storage from a serialized ID.
-        let mut fields = Vec::new();
-        for index in start..contracts.len() {
-            let owner = contracts.type_id(index);
-            let cases = contracts.cases(index);
+            self.types.push(Type {
+                empty: excluded || (count != 0 && cases_left == 0),
+                cases_left,
+                first_case,
+            });
+        }
+
+        for index in start..total {
+            let cases = self.case_range(index);
             let mut error = None;
             contracts.visit_owned_fields(index, |case, child| {
-                if let Some(case) = case
-                    && !cases.is_some_and(|count| case < count)
+                let dependent = match case {
+                    None => Dependent::Type(index),
+                    Some(case) if case < cases.len() => Dependent::Case(cases.start + case),
+                    Some(case) => {
+                        error = Some(Error::InvalidCase {
+                            owner: contracts.type_id(index),
+                            case,
+                        });
+                        return;
+                    }
+                };
+                let Some(child) = self.find_index(child) else {
+                    error = Some(Error::MissingType(child));
+                    return;
+                };
+                // Validate every child first. A later field cannot change
+                // an exclusion already proved for the owner or this case.
+                if self.types[index].empty
+                    || matches!(dependent, Dependent::Case(slot) if self.cases[slot].is_excluded())
                 {
-                    error = Some(Error::InvalidCase { owner, case });
                     return;
                 }
-                match index_of(child) {
-                    Some(child) => fields.push((index, case, child)),
-                    None => error = Some(Error::MissingType(child)),
+                if self.types[child].empty {
+                    self.notify(dependent, start);
+                } else if child >= start {
+                    self.propagation
+                        .attach(child - start, total - start, dependent);
                 }
             });
             if let Some(error) = error {
                 return Err(error);
             }
         }
-        self.ids.extend(new_ids);
-        self.dense = new_dense;
-        let mut queue = Vec::new();
-        for index in start..contracts.len() {
-            let count = contracts.cases(index);
-            let first_case = self.cases.len();
-            if let Some(count) = count {
-                self.cases.extend((0..count).map(|_| Case {
-                    owner: index,
-                    empty: false,
-                }));
-            }
-            self.types.push(Type {
-                empty: false,
-                cases_left: count,
-                first_case,
-                first_link: None,
-            });
-            let requires = contracts.requires(index);
-            if !requires.is_empty() {
-                if predicates_are_false(requires) {
-                    self.exclude(index, &mut queue);
-                } else if let Some(count) = count {
-                    let subject_root = crate::theorems::data_subjects::invariant_self();
-                    for case in 0..count {
-                        if let Some(case_id) = contracts.case_id(index, case)
-                            && predicates_exclude_case(requires, subject_root, case_id)
-                        {
-                            self.notify(Dependent::Case(first_case + case), &mut queue);
-                        }
-                    }
-                }
-            }
-        }
-        for (owner, case, child) in fields {
-            let dependent = match case {
-                Some(case) => Dependent::Case(self.types[owner].first_case + case),
-                None => Dependent::Type(owner),
-            };
-            if self.types[child].empty {
-                self.notify(dependent, &mut queue);
-            } else {
-                let next = self.types[child].first_link;
-                self.types[child].first_link = Some(self.links.len());
-                self.links.push(Link { dependent, next });
-            }
-        }
+
         let mut cursor = 0;
-        while cursor < queue.len() {
-            let mut link = self.types[queue[cursor]].first_link;
+        while cursor < self.propagation.queue.len() {
+            let mut link = self.propagation.queue[cursor];
             cursor += 1;
-            while let Some(index) = link {
-                let dependent = self.links[index].dependent;
-                link = self.links[index].next;
-                self.notify(dependent, &mut queue);
+            while let Some(index) = link.index() {
+                let edge = &self.propagation.links[index];
+                link = edge.next;
+                self.notify(edge.dependent(), start);
             }
         }
         Ok(())
@@ -484,21 +568,26 @@ impl Inhabitation {
         }
     }
 
-    /// A case position belongs to one prepared type, not to a global case
-    /// namespace. Validate it before using even an empty owner's contract.
+    // The adjacent offsets delimit the declared roster even when the last
+    // case has been excluded. Records and zero-case sums both own empty ranges.
+    fn case_range(&self, owner: usize) -> std::ops::Range<usize> {
+        let end = self
+            .types
+            .get(owner + 1)
+            .map_or(self.cases.len(), |next| next.first_case);
+        self.types[owner].first_case..end
+    }
+
+    /// Validate the owner's declared range before using its emptiness proof.
     pub fn case_status(&self, owner: StructuralTypeId, case: usize) -> Status {
         let Some(index) = self.find_index(owner) else {
             return Status::Unknown;
         };
-        let row = &self.types[index];
-        let end = self
-            .types
-            .get(index + 1)
-            .map_or(self.cases.len(), |next| next.first_case);
-        if row.cases_left.is_none() || case >= end - row.first_case {
+        let cases = self.case_range(index);
+        if case >= cases.len() {
             return Status::Unknown;
         }
-        if row.empty || self.cases[row.first_case + case].empty {
+        if self.types[index].empty || self.cases[cases.start + case].is_excluded() {
             Status::ProvedEmpty
         } else {
             Status::Unknown
@@ -612,27 +701,30 @@ impl Inhabitation {
         }
     }
 
-    fn exclude(&mut self, index: usize, queue: &mut Vec<usize>) {
+    fn exclude(&mut self, index: usize, start: usize) {
         if !self.types[index].empty {
             self.types[index].empty = true;
-            queue.push(index);
+            // Later fields see the proof directly, so this chain is complete.
+            if let Some(&head) = self.propagation.heads.get(index - start)
+                && head.index().is_some()
+            {
+                self.propagation.queue.push(head);
+            }
         }
     }
 
-    fn notify(&mut self, dependent: Dependent, queue: &mut Vec<usize>) {
+    fn notify(&mut self, dependent: Dependent, start: usize) {
         match dependent {
-            Dependent::Type(owner) => self.exclude(owner, queue),
-            Dependent::Case(index) if !self.cases[index].empty => {
-                self.cases[index].empty = true;
-                let owner = self.cases[index].owner;
-                if let Some(left) = &mut self.types[owner].cases_left {
-                    *left -= 1;
-                    if *left == 0 {
-                        self.exclude(owner, queue);
-                    }
+            Dependent::Type(owner) => self.exclude(owner, start),
+            Dependent::Case(index) => {
+                let Some(owner) = self.cases[index].take() else {
+                    return;
+                };
+                self.types[owner].cases_left -= 1;
+                if self.types[owner].cases_left == 0 {
+                    self.exclude(owner, start);
                 }
             }
-            Dependent::Case(_) => {}
         }
     }
 }
@@ -652,7 +744,7 @@ pub fn external_result_is_erased(
         return Ok(false);
     }
     let result = result.ok_or("external completion lost its logical result type")?;
-    let query = Inhabitation::prepare(&TerminalContracts::new(declarations.iter()))
+    let query = Inhabitation::prepare(&TerminalContracts::from_slice(declarations))
         .map_err(|error| format!("external result type contracts: {error:?}"))?;
     if query.status(result) != Status::ProvedEmpty {
         return Err("external completion result is not proved uninhabited".into());
@@ -660,62 +752,96 @@ pub fn external_result_is_erased(
     Ok(true)
 }
 
-/// A sorted borrowed catalog; declaration order and shapes stay untouched.
+/// A catalog in type ID order. An ordered module lends its rows directly.
+/// The fallback sorts references and leaves the declarations untouched.
 pub struct TerminalContracts<'a> {
-    declarations: Vec<&'a StructuralTypeDeclaration>,
-    dense: bool,
+    rows: DeclarationRows<'a>,
+}
+
+enum DeclarationRows<'a> {
+    Ordered(&'a [StructuralTypeDeclaration]),
+    Indexed(Box<[&'a StructuralTypeDeclaration]>),
 }
 
 impl<'a> TerminalContracts<'a> {
-    pub fn new(declarations: impl IntoIterator<Item = &'a StructuralTypeDeclaration>) -> Self {
-        let mut declarations: Vec<_> = declarations.into_iter().collect();
-        if !declarations.windows(2).all(|pair| pair[0].id <= pair[1].id) {
-            declarations.sort_unstable_by_key(|declaration| declaration.id);
+    pub fn from_slice(declarations: &'a [StructuralTypeDeclaration]) -> Self {
+        if declarations.windows(2).all(|pair| pair[0].id < pair[1].id) {
+            Self {
+                rows: DeclarationRows::Ordered(declarations),
+            }
+        } else {
+            Self::new(declarations)
         }
-        let dense = declarations
-            .iter()
-            .enumerate()
-            .all(|(idx, row)| row.id.get() == (idx as u64) + 1);
+    }
+
+    /// Use for noncontiguous inputs. Prefer `from_slice` for module tables.
+    pub fn new(declarations: impl IntoIterator<Item = &'a StructuralTypeDeclaration>) -> Self {
+        let mut rows: Box<[_]> = declarations.into_iter().collect();
+        if !rows.is_sorted_by_key(|row| row.id) {
+            rows.sort_unstable_by_key(|row| row.id);
+        }
         Self {
-            declarations,
-            dense,
+            rows: DeclarationRows::Indexed(rows),
+        }
+    }
+
+    fn row(&self, index: usize) -> &'a StructuralTypeDeclaration {
+        match &self.rows {
+            DeclarationRows::Ordered(rows) => &rows[index],
+            DeclarationRows::Indexed(rows) => rows[index],
         }
     }
 
     fn declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
-        if self.dense {
-            let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
-            return self.declarations.get(slot).copied();
+        let slot = usize::try_from(id.get())
+            .ok()
+            .and_then(|raw| raw.checked_sub(1));
+        match &self.rows {
+            DeclarationRows::Ordered(rows) => {
+                // In a strictly increasing sequence of positive IDs, gaps
+                // can move a declaration only to an earlier position.
+                let earlier = match slot.filter(|&index| index < rows.len()) {
+                    Some(index) if rows[index].id == id => return Some(&rows[index]),
+                    Some(index) => &rows[..index],
+                    None => *rows,
+                };
+                if id > earlier.last()?.id {
+                    return None;
+                }
+                let index = earlier.binary_search_by_key(&id, |row| row.id).ok()?;
+                Some(&earlier[index])
+            }
+            DeclarationRows::Indexed(rows) => {
+                let index = slot
+                    .filter(|&index| rows.get(index).is_some_and(|row| row.id == id))
+                    .or_else(|| rows.binary_search_by_key(&id, |row| row.id).ok())?;
+                // Duplicate IDs cannot choose one contract as authority.
+                if index > 0 && rows[index - 1].id == id
+                    || rows.get(index + 1).is_some_and(|next| next.id == id)
+                {
+                    return None;
+                }
+                Some(rows[index])
+            }
         }
-        let index = self
-            .declarations
-            .binary_search_by_key(&id, |row| row.id)
-            .ok()?;
-        // A malformed duplicate catalog cannot choose one contract as authority.
-        if index > 0 && self.declarations[index - 1].id == id
-            || self
-                .declarations
-                .get(index + 1)
-                .is_some_and(|next| next.id == id)
-        {
-            return None;
-        }
-        Some(self.declarations[index])
     }
 }
 
 impl TypeContracts for TerminalContracts<'_> {
     fn len(&self) -> usize {
-        self.declarations.len()
+        match &self.rows {
+            DeclarationRows::Ordered(rows) => rows.len(),
+            DeclarationRows::Indexed(rows) => rows.len(),
+        }
     }
     fn type_id(&self, index: usize) -> StructuralTypeId {
-        self.declarations[index].id
+        self.row(index).id
     }
     fn requires(&self, index: usize) -> &[Proposition] {
-        &self.declarations[index].requires
+        &self.row(index).requires
     }
     fn cases(&self, index: usize) -> Option<usize> {
-        match &self.declarations[index].shape {
+        match &self.row(index).shape {
             StructuralTypeShape::Sum { cases }
             | StructuralTypeShape::Mixed { cases, .. }
             | StructuralTypeShape::TargetSum { cases, .. } => Some(cases.len()),
@@ -723,7 +849,7 @@ impl TypeContracts for TerminalContracts<'_> {
         }
     }
     fn case_id(&self, index: usize, case: usize) -> Option<StructuralCaseId> {
-        let cases = match &self.declarations[index].shape {
+        let cases = match &self.row(index).shape {
             StructuralTypeShape::Sum { cases }
             | StructuralTypeShape::Mixed { cases, .. }
             | StructuralTypeShape::TargetSum { cases, .. } => cases.as_slice(),
@@ -744,7 +870,7 @@ impl TypeContracts for TerminalContracts<'_> {
                 }
             }
         };
-        match &self.declarations[index].shape {
+        match &self.row(index).shape {
             StructuralTypeShape::Record { fields: common, .. } => fields(None, common),
             StructuralTypeShape::Sum { cases } => {
                 for (index, case) in cases.iter().enumerate() {
@@ -857,7 +983,7 @@ mod tests {
     }
 
     fn prepare(declarations: &[StructuralTypeDeclaration]) -> Inhabitation {
-        Inhabitation::prepare(&TerminalContracts::new(declarations)).unwrap()
+        Inhabitation::prepare(&TerminalContracts::from_slice(declarations)).unwrap()
     }
 
     #[test]
@@ -891,11 +1017,123 @@ mod tests {
     }
 
     #[test]
+    fn repeated_fields_exclude_a_case_once() {
+        assert_eq!(size_of::<PendingCaseOwner>(), size_of::<usize>());
+        let declarations = [
+            declaration(1, sum(&[&[3, 3], &[]])),
+            declaration(2, sum(&[&[3]])),
+            declaration(3, record(&[4])),
+            empty(4),
+        ];
+        let query = prepare(&declarations);
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        assert_eq!(query.case_status(id(1), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 1), Status::Unknown);
+        assert_eq!(query.status(id(2)), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
+        assert_eq!(query.status(id(3)), Status::ProvedEmpty);
+    }
+
+    #[test]
+    fn excluded_cases_skip_links_and_validate_children() {
+        let subject = crate::theorems::data_subjects::invariant_self();
+        let in_case = |raw| Proposition::StructuralCaseMembership {
+            subject: semantic_vocabulary::StructuralCaseSubject::new(subject, Vec::new()),
+            case: StructuralCaseId::new(raw).unwrap(),
+        };
+        // The requirement excludes case 0. The first field of case 1
+        // excludes it immediately. Case 2 is still live.
+        let mut owner = declaration(1, sum(&[&[3], &[2, 3], &[]]));
+        owner
+            .requires
+            .push(Proposition::Disjunction(vec![in_case(2), in_case(3)]));
+        let mut declarations = [owner, empty(2), declaration(3, record(&[]))];
+        let mut query = Inhabitation::default();
+        query
+            .extend(&TerminalContracts::from_slice(&declarations))
+            .unwrap();
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        assert_eq!(query.case_status(id(1), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 1), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 2), Status::Unknown);
+        assert_eq!(query.propagation.links.capacity(), 0);
+        assert_eq!(query.propagation.heads.capacity(), 0);
+
+        declarations[0].shape = sum(&[&[4], &[2, 3], &[]]);
+        assert!(matches!(
+            Inhabitation::prepare(&TerminalContracts::from_slice(&declarations)),
+            Err(Error::MissingType(missing)) if missing == id(4)
+        ));
+    }
+
+    #[test]
+    fn excluded_owner_validates_children_without_storing_reverse_links() {
+        let mut excluded = declaration(2, sum(&[&[3], &[1]]));
+        excluded.requires.push(Proposition::Falsehood);
+        let mut declarations = [declaration(1, sum(&[&[]])), excluded, empty(3)];
+        let mut query = Inhabitation::default();
+        query
+            .extend(&TerminalContracts::new(&declarations))
+            .unwrap();
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        assert_eq!(query.case_status(id(1), 0), Status::Unknown);
+        assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(2), 1), Status::ProvedEmpty);
+        assert_eq!(query.propagation.links.capacity(), 0);
+
+        declarations[1].shape = sum(&[&[4]]);
+        assert!(matches!(
+            Inhabitation::prepare(&TerminalContracts::new(&declarations)),
+            Err(Error::MissingType(missing)) if missing == id(4)
+        ));
+    }
+
+    #[test]
+    fn large_case_ranges_do_not_alias_the_next_owner() {
+        let mut cases: [&[u64]; 129] = [&[]; 129];
+        cases[0] = &[3];
+        let declarations = [
+            declaration(1, sum(&cases)),
+            declaration(2, sum(&[&[]])),
+            empty(3),
+        ];
+        let query = prepare(&declarations);
+        assert_eq!(query.case_status(id(1), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 128), Status::Unknown);
+        assert_eq!(query.case_status(id(2), 0), Status::Unknown);
+        assert_eq!(query.status(id(2)), Status::Unknown);
+    }
+
+    #[test]
+    fn exhausted_cases_stay_distinct_from_adjacent_empty_ranges() {
+        let declarations = [
+            empty(1),
+            declaration(2, sum(&[&[1]])),
+            declaration(3, sum(&[])),
+            declaration(4, sum(&[&[1], &[]])),
+        ];
+        let mut query = Inhabitation::default();
+        query
+            .extend(&TerminalContracts::new(&declarations[..2]))
+            .unwrap();
+        assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
+        query
+            .extend(&TerminalContracts::new(&declarations))
+            .unwrap();
+        assert_eq!(query.case_status(id(1), 0), Status::Unknown);
+        assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(2), usize::MAX), Status::Unknown);
+        assert_eq!(query.case_status(id(3), 0), Status::Unknown);
+        assert_eq!(query.case_status(id(4), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(4), 1), Status::Unknown);
+    }
+
+    #[test]
     fn case_emptiness_is_local_to_the_exact_declared_roster() {
         let mut sum_type = declaration(2, sum(&[&[], &[1]]));
         let declarations = [empty(1), sum_type.clone()];
         let query = prepare(&declarations);
-        let contracts = TerminalContracts::new(&declarations);
+        let contracts = TerminalContracts::from_slice(&declarations);
         assert_eq!(query.case_status(id(2), 0), Status::Unknown);
         assert_eq!(query.case_status(id(2), 1), Status::ProvedEmpty);
         assert_eq!(query.status(id(2)), Status::Unknown);
@@ -947,7 +1185,7 @@ mod tests {
             ),
         ];
         let query = prepare(&declarations);
-        let contracts = TerminalContracts::new(&declarations);
+        let contracts = TerminalContracts::from_slice(&declarations);
         assert_eq!(
             query.declared_path_status(&contracts, id(2), &[]),
             Status::Unknown
@@ -979,7 +1217,7 @@ mod tests {
             ),
         ];
         let query = prepare(&declarations);
-        let contracts = TerminalContracts::new(&declarations);
+        let contracts = TerminalContracts::from_slice(&declarations);
         assert_eq!(
             query.declared_path_status(
                 &contracts,
@@ -1038,6 +1276,78 @@ mod tests {
         for raw in [2, 5, 6] {
             assert_eq!(query.status(id(raw)), Status::Unknown);
         }
+    }
+
+    #[test]
+    fn only_waiting_dependents_need_a_queue_entry() {
+        let declarations = [
+            empty(1),
+            declaration(2, record(&[1])),
+            declaration(3, sum(&[&[2]])),
+            declaration(4, record(&[4])),
+            declaration(5, record(&[3])),
+            declaration(6, record(&[7])),
+            declaration(7, record(&[5])),
+        ];
+        let mut query = Inhabitation::default();
+        query
+            .extend(&TerminalContracts::from_slice(&declarations[..5]))
+            .unwrap();
+        assert_eq!(query.status(id(4)), Status::Unknown);
+        assert_eq!(query.status(id(5)), Status::ProvedEmpty);
+        assert_eq!(query.propagation.queue.capacity(), 0);
+
+        // Type 6 already waits on type 7 when the latter becomes empty.
+        query
+            .extend(&TerminalContracts::from_slice(&declarations))
+            .unwrap();
+        assert_eq!(query.status(id(6)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(7)), Status::ProvedEmpty);
+    }
+
+    #[test]
+    fn packed_links_propagate_from_both_ends_of_a_long_chain() {
+        assert_eq!(size_of::<Link>(), 2 * size_of::<usize>());
+        // Type 1 is the first link. Its exclusion releases case 0 on
+        // the last link after the repeated fields of type 2 are visited.
+        let declarations = [
+            declaration(1, record(&[4])),
+            declaration(2, record(&[4; 254])),
+            declaration(3, sum(&[&[1]])),
+            declaration(4, record(&[5])),
+            empty(5),
+        ];
+        let query = prepare(&declarations);
+        for identity in 1..=5 {
+            assert_eq!(query.status(id(identity)), Status::ProvedEmpty);
+        }
+        assert_eq!(query.case_status(id(3), 0), Status::ProvedEmpty);
+    }
+
+    #[test]
+    fn the_first_reverse_link_and_its_siblings_propagate_exclusions() {
+        assert_eq!(size_of::<LinkId>(), size_of::<usize>());
+        assert_eq!(LinkId::default().index(), None);
+        let declarations = [
+            declaration(1, record(&[4])),
+            declaration(2, sum(&[&[4]])),
+            declaration(
+                3,
+                StructuralTypeShape::FixedArray {
+                    element: id(4),
+                    length: ArrayExtent::Literal(1),
+                },
+            ),
+            declaration(4, record(&[5])),
+            empty(5),
+            declaration(6, record(&[6])),
+        ];
+        let query = prepare(&declarations);
+        for raw in 1..=5 {
+            assert_eq!(query.status(id(raw)), Status::ProvedEmpty);
+        }
+        assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
+        assert_eq!(query.status(id(6)), Status::Unknown);
     }
 
     #[test]
@@ -1130,10 +1440,128 @@ mod tests {
     }
 
     #[test]
+    fn ordered_contracts_borrow_rows_and_preserve_sparse_lookup() {
+        let declarations = [
+            empty(1),
+            declaration(3, record(&[1])),
+            declaration(5, record(&[3])),
+            declaration(u64::MAX, record(&[5])),
+        ];
+        let contracts = TerminalContracts::from_slice(&declarations);
+        assert!(matches!(contracts.rows, DeclarationRows::Ordered(_)));
+        for declaration in &declarations {
+            assert!(std::ptr::eq(
+                contracts.declaration(declaration.id).unwrap(),
+                declaration
+            ));
+        }
+        assert!(contracts.declaration(id(2)).is_none());
+        let query = Inhabitation::prepare(&contracts).unwrap();
+        assert_eq!(
+            query.declared_path_status(&contracts, id(3), &[]),
+            Status::ProvedEmpty
+        );
+        assert!(contracts.declaration(id(6)).is_none());
+        assert_eq!(query.status(id(u64::MAX)), Status::ProvedEmpty);
+
+        let unordered = [declaration(3, record(&[1])), empty(1)];
+        let contracts = TerminalContracts::from_slice(&unordered);
+        assert_eq!(contracts.type_id(0), id(1));
+        assert_eq!(unordered[0].id, id(3));
+        assert_eq!(
+            Inhabitation::prepare(&contracts).unwrap().status(id(3)),
+            Status::ProvedEmpty
+        );
+
+        let repeated = [empty(1), empty(1), empty(3)];
+        let contracts = TerminalContracts::from_slice(&repeated);
+        assert!(contracts.declaration(id(1)).is_none());
+        assert!(matches!(
+            Inhabitation::prepare(&contracts),
+            Err(Error::UnorderedIdentity(_))
+        ));
+    }
+
+    #[test]
+    fn only_identities_after_the_first_gap_need_storage() {
+        let declarations = [
+            empty(1),
+            declaration(2, record(&[1])),
+            declaration(10, record(&[2])),
+            declaration(u64::MAX, record(&[10])),
+        ];
+        let mut query = Inhabitation::default();
+        query
+            .extend(&TerminalContracts::new(&declarations[..2]))
+            .unwrap();
+        assert_eq!(query.sparse_ids.capacity(), 0);
+        query
+            .extend(&TerminalContracts::new(&declarations[..3]))
+            .unwrap();
+        let duplicate = TerminalContracts::new(declarations[..3].iter().chain([&declarations[2]]));
+        assert_eq!(
+            query.extend(&duplicate),
+            Err(Error::UnorderedIdentity(id(10)))
+        );
+        assert_eq!(query.status(id(10)), Status::ProvedEmpty);
+        query
+            .extend(&TerminalContracts::new(&declarations))
+            .unwrap();
+        assert_eq!(query.sparse_ids, [id(10), id(u64::MAX)]);
+        assert_eq!(query.status(id(2)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(3)), Status::Unknown);
+        assert_eq!(query.status(id(10)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(11)), Status::Unknown);
+        assert_eq!(query.status(id(u64::MAX)), Status::ProvedEmpty);
+    }
+
+    #[test]
+    fn completed_batches_release_dependencies_and_reject_partial_extensions() {
+        let prefix = [
+            declaration(1, record(&[2])),
+            declaration(2, record(&[1])),
+            empty(3),
+        ];
+        let mut query = Inhabitation::default();
+        query.extend(&TerminalContracts::new(&prefix)).unwrap();
+        assert!(query.propagation.links.is_empty());
+        let link_capacity = query.propagation.links.capacity();
+        let broken = [
+            declaration(8, sum(&[&[3], &[9]])),
+            declaration(9, record(&[88])),
+            empty(10),
+        ];
+        let invalid = TerminalContracts::new(prefix.iter().chain(&broken));
+        assert_eq!(query.extend(&invalid), Err(Error::MissingType(id(88))));
+        assert_eq!(query.status(id(8)), Status::Unknown);
+        assert_eq!(query.status(id(3)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        assert!(query.sparse_ids.is_empty());
+        assert!(query.cases.is_empty());
+        assert!(query.propagation.queue.is_empty());
+        assert!(query.propagation.links.is_empty());
+
+        let suffix = [
+            declaration(4, record(&[1])),
+            declaration(5, record(&[6])),
+            declaration(6, record(&[3])),
+        ];
+        query
+            .extend(&TerminalContracts::new(prefix.iter().chain(&suffix)))
+            .unwrap();
+        assert_eq!(query.status(id(4)), Status::Unknown);
+        assert_eq!(query.status(id(5)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(6)), Status::ProvedEmpty);
+        assert!(query.propagation.links.is_empty());
+        assert_eq!(query.propagation.links.capacity(), link_capacity);
+    }
+
+    #[test]
     fn appending_completed_contracts_only_visits_the_new_family_rows() {
         struct Counted<'a> {
             inner: TerminalContracts<'a>,
-            visits: std::cell::Cell<usize>,
+            case_reads: std::cell::Cell<usize>,
+            field_visits: std::cell::Cell<usize>,
         }
         impl TypeContracts for Counted<'_> {
             fn len(&self) -> usize {
@@ -1146,6 +1574,7 @@ mod tests {
                 self.inner.requires(index)
             }
             fn cases(&self, index: usize) -> Option<usize> {
+                self.case_reads.set(self.case_reads.get() + 1);
                 self.inner.cases(index)
             }
             fn visit_owned_fields(
@@ -1153,7 +1582,7 @@ mod tests {
                 index: usize,
                 visit: impl FnMut(Option<usize>, StructuralTypeId),
             ) {
-                self.visits.set(self.visits.get() + 1);
+                self.field_visits.set(self.field_visits.get() + 1);
                 self.inner.visit_owned_fields(index, visit);
             }
         }
@@ -1166,11 +1595,13 @@ mod tests {
         let mut query = Inhabitation::prepare(&first).unwrap();
         let rest = Counted {
             inner: TerminalContracts::new(&declarations),
-            visits: Default::default(),
+            case_reads: Default::default(),
+            field_visits: Default::default(),
         };
         query.extend(&rest).unwrap();
         query.extend(&rest).unwrap();
-        assert_eq!(rest.visits.get(), 2);
+        assert_eq!(rest.case_reads.get(), 2);
+        assert_eq!(rest.field_visits.get(), 2);
         assert_eq!(query.status(id(3)), Status::ProvedEmpty);
         assert_eq!(query.extend(&first), Err(Error::ChangedFamily));
         assert_eq!(query.status(id(3)), Status::ProvedEmpty);
@@ -1541,6 +1972,26 @@ mod tests {
         );
         condition.validate().unwrap();
         assert!(!predicates_are_false(&[condition]));
+    }
+
+    #[test]
+    fn initial_exclusions_leave_the_sixty_fifth_case_live() {
+        let subject = crate::theorems::data_subjects::invariant_self();
+        let cases: [&[u64]; 65] = [&[]; 65];
+        let mut wide = declaration(1, sum(&cases));
+        wide.requires.push(Proposition::StructuralCaseMembership {
+            subject: semantic_vocabulary::StructuralCaseSubject::new(subject, Vec::new()),
+            case: StructuralCaseId::new(65).unwrap(),
+        });
+        let mut adjacent = declaration(2, sum(&[&[]]));
+        adjacent.requires.push(Proposition::Falsehood);
+        let query = prepare(&[wide, adjacent, declaration(3, sum(&[]))]);
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        assert_eq!(query.case_status(id(1), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 63), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 64), Status::Unknown);
+        assert_eq!(query.status(id(2)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(3)), Status::Unknown);
     }
 
     #[test]

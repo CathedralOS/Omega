@@ -1,0 +1,520 @@
+/*
+1:1 structurally total Omega port of:
+- `source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/call_inlining.rs`
+
+Covers:
+- `match_incoming_slot`: unique incoming stack-argument slot matching against
+  caller `OutgoingArgumentSlotRole::Argument` slots with checked relative offset
+  and overlap/ambiguity refusal
+- `evaluate_byte_literal_growth_budget`: multi-callsite byte-literal growth
+  budget for SIMD vs scalar leaf callees
+- `check_caller_site_and_outgoing_aliasing`: caller block origin/terminator/
+  settlement/authored/suspension checks, shared `call_op` outgoing-slot aliasing
+  refusal, and single-site callee outgoing-slot remapping
+- `check_multi_pred_join_strategy`: shared-destination register joins vs
+  structural-case payload 8-byte frame-slot joins (refusing loop-header spills)
+- `check_demoted_tail_call_match`: small-leaf body-site tail-call demotion
+  uniquely matching `CallUnit` or `CallScalar` constraint rows
+- `check_instruction_inline_safety` and `can_copy_value`: slot mapping safety,
+  `DedicatedLocal` refusal, and metadata/image-address filtering
+
+All loops are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_OUTGOING_SLOTS: u64 = 16;
+public const MAX_CONSTRAINT_ROWS: u64 = 16;
+public const MAX_JOIN_PARAMS: u64 = 8;
+
+public const SMALL_LEAF_CALLEE_INSTRUCTIONS: u64 = 256;
+public const SMALL_LEAF_CALLEE_BLOCKS: u64 = 24;
+public const MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS: u64 = 128;
+public const MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS: u64 = 8;
+public const MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH: u64 = 2048;
+public const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS: u64 = 48;
+public const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS: u64 = 4;
+public const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH: u64 = 1024;
+
+// Outgoing argument slot roles.
+public const OUTGOING_ROLE_ARGUMENT: u64 = 1;
+public const OUTGOING_ROLE_RETURN: u64 = 2;
+
+// Multi-predecessor join strategies.
+public const JOIN_STRATEGY_REFUSED: u64 = 0;
+public const JOIN_STRATEGY_SHARED_REGISTER: u64 = 1;
+public const JOIN_STRATEGY_FRAME_SLOT: u64 = 2;
+
+// Caller call kinds for tail-call demotion.
+public const CALL_KIND_UNIT: u64 = 1;
+public const CALL_KIND_SCALAR: u64 = 2;
+public const CALL_KIND_AGGREGATE: u64 = 3;
+
+// Frame storage slot kinds for instruction inline safety.
+public const FRAME_SLOT_NONE: u64 = 0;
+public const FRAME_SLOT_LOCAL: u64 = 1;
+public const FRAME_SLOT_ACTIVATION_BASE: u64 = 2;
+public const FRAME_SLOT_INCOMING: u64 = 3;
+public const FRAME_SLOT_OUTGOING: u64 = 4;
+
+// Image address reference kinds.
+public const IMAGE_REF_NONE: u64 = 0;
+public const IMAGE_REF_BYTE_LITERAL: u64 = 1;
+public const IMAGE_REF_INLINED_BYTE_LITERAL: u64 = 2;
+public const IMAGE_REF_FUNCTION_SCOPED: u64 = 3;
+
+// Scalar type tags for `can_copy_value`.
+public const SCALAR_INTEGER: u64 = 1;
+public const SCALAR_FLOAT32: u64 = 2;
+public const SCALAR_FLOAT64: u64 = 3;
+public const SCALAR_OTHER: u64 = 4;
+
+public data OutgoingArgumentSlotRow [copy] {
+    invocation_site_id: u64;
+    argument_index: u64;
+    role: u64;
+    abi_stack_byte_offset: u64;
+    byte_size: u64;
+}
+
+public data IncomingSlotMatchResult [copy] {
+    matched: bool;
+    slot_index: u64;
+    resolved_offset: u64;
+}
+
+public data CallerSiteEligibilityInput [copy] {
+    caller_block_is_edge_or_case: bool;
+    is_body_call: bool;
+    caller_term_is_op_trap_or_no_normal: bool;
+    has_boundary_settlement_at_site: bool;
+    call_is_authored: bool;
+    has_suspension_crossing: bool;
+    owner_is_operation: bool;
+    shared_call_op: bool;
+    caller_has_site_outgoing: bool;
+    callee_outgoing_count: u64;
+    callee_outgoing_slots: [OutgoingArgumentSlotRow; 16];
+    foreign_call_uses_result_home: bool;
+}
+
+public data MultiPredJoinInput [copy] {
+    is_entry_block: bool;
+    pred_count: u64;
+    block_in_cycle: bool;
+    callee_inst_count: u64;
+    callee_block_count: u64;
+    has_case_payload: bool;
+    has_frame_load_store_rows: bool;
+    copy_class_id: u64;
+    param_count: u64;
+    param_classes: [u64; 8];
+    param_can_copy: [bool; 8];
+    remaining_slot_budget: u64;
+}
+
+public data MultiPredJoinDecision [copy] {
+    strategy: u64;
+    extra_slot_bytes: u64;
+    remaining_slot_budget: u64;
+}
+
+public data DemotedTailCallInput [copy] {
+    tail_target_is_machine: bool;
+    tail_target_machine_id: u64;
+    callee_machine_id: u64;
+    all_tail_operands_use_fixed_view: bool;
+    caller_call_kind: u64;
+    call_def_count: u64;
+    call_def_is_fixed_def: bool;
+    candidate_constraint_count: u64;
+    candidate_constraint_matches: [bool; 16];
+    candidate_constraint_keys: [u64; 16];
+}
+
+public data DemotedTailCallResult [copy] {
+    admitted: bool;
+    matched_constraint_key: u64;
+}
+
+public data InlineSafetyInstructionInput [copy] {
+    frame_slot_kind: u64;
+    slot_present_in_map: bool;
+    allows_incoming: bool;
+    incoming_abi_stack_byte_offset: u64;
+    incoming_byte_offset: u64;
+    is_dedicated_local: bool;
+    is_normalized_foreign_call: bool;
+    image_ref_kind: u64;
+}
+
+public data CopyEnvCaps [copy] {
+    gp_copy_class: u64;
+    has_f32_bits_pair: bool;
+    f32_class: u64;
+    has_f64_bits_pair: bool;
+    f64_class: u64;
+    has_copy_128: bool;
+    copy_128_class: u64;
+    has_copy_256: bool;
+    copy_256_class: u64;
+    has_copy_512: bool;
+    copy_512_class: u64;
+}
+
+// =========================================================================
+// 1. Incoming stack-argument slot matching (`match_incoming_slot`)
+// =========================================================================
+
+machine match_incoming_slot_loop(
+    outgoing_slots: @[OutgoingArgumentSlotRow; 16],
+    slot_count: u64,
+    abi_stack_byte_offset: u64,
+    byte_offset: u64,
+    slot_index: u64,
+    match_count: u64,
+    matched_slot_index: u64,
+    matched_offset: u64
+) -> IncomingSlotMatchResult
+    requires slot_index <= slot_count && slot_count <= MAX_OUTGOING_SLOTS
+    requires match_count <= slot_index
+    requires matched_slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index < slot_count {
+        true -> {
+            let slot: OutgoingArgumentSlotRow = outgoing_slots[slot_index];
+            let fits: bool = match slot.role == OUTGOING_ROLE_ARGUMENT && abi_stack_byte_offset >= slot.abi_stack_byte_offset {
+                false -> false,
+                true -> {
+                    let rel: u64 = abi_stack_byte_offset - slot.abi_stack_byte_offset;
+                    rel < slot.byte_size && byte_offset <= slot.byte_size && rel <= slot.byte_size - byte_offset
+                }
+            };
+            match fits {
+                true ->
+                    match match_count > 0 {
+                        true -> IncomingSlotMatchResult { matched: false, slot_index: slot_count, resolved_offset: 0 },
+                        _ -> {
+                            let rel: u64 = abi_stack_byte_offset - slot.abi_stack_byte_offset;
+                            let resolved_off: u64 = match byte_offset <= 18446744073709551615 - rel {
+                                true -> rel + byte_offset,
+                                _ -> 0
+                            };
+                            match_incoming_slot_loop(
+                                outgoing_slots,
+                                slot_count,
+                                abi_stack_byte_offset,
+                                byte_offset,
+                                slot_index + 1,
+                                match_count + 1,
+                                slot_index,
+                                resolved_off
+                            )
+                        }
+                    },
+                _ ->
+                    match_incoming_slot_loop(
+                        outgoing_slots,
+                        slot_count,
+                        abi_stack_byte_offset,
+                        byte_offset,
+                        slot_index + 1,
+                        match_count,
+                        matched_slot_index,
+                        matched_offset
+                    )
+            }
+        },
+        _ ->
+            IncomingSlotMatchResult {
+                matched: match_count == 1 && matched_slot_index < slot_count,
+                slot_index: matched_slot_index,
+                resolved_offset: matched_offset
+            }
+    }
+}
+
+public machine match_incoming_slot(
+    outgoing_slots: @[OutgoingArgumentSlotRow; 16],
+    slot_count: u64,
+    abi_stack_byte_offset: u64,
+    byte_offset: u64
+) -> IncomingSlotMatchResult
+    requires slot_count <= MAX_OUTGOING_SLOTS
+{
+    match_incoming_slot_loop(outgoing_slots, slot_count, abi_stack_byte_offset, byte_offset, 0, 0, slot_count, 0)
+}
+
+// =========================================================================
+// 2. Multi-callsite byte-literal growth budget
+// =========================================================================
+
+public machine evaluate_byte_literal_growth_budget(
+    callee_call_count_in_body: u64,
+    callee_inst_count: u64,
+    callee_block_count: u64,
+    callee_site_count: u64,
+    callee_has_packed_op: bool
+) -> bool {
+    match callee_call_count_in_body > 0 {
+        true -> false,
+        _ -> {
+            let effective_sites: u64 = match callee_site_count == 0 {
+                true -> 1,
+                _ -> callee_site_count
+            };
+            match callee_has_packed_op {
+                true ->
+                    callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS && callee_block_count <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS
+                        && effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH && callee_inst_count * effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH,
+                _ ->
+                    callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS && callee_block_count <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS
+                        && effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH && callee_inst_count * effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 3. Caller site & outgoing-slot aliasing checks
+// =========================================================================
+
+machine duplicate_callee_outgoing_key_loop(
+    slots: @[OutgoingArgumentSlotRow; 16],
+    slot_count: u64,
+    target_arg_index: u64,
+    target_role: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= slot_count && slot_count <= MAX_OUTGOING_SLOTS
+    terminates by slot_count - scan_index
+{
+    transition scan_index < slot_count {
+        true ->
+            match slots[scan_index].argument_index == target_arg_index && slots[scan_index].role == target_role {
+                true -> true,
+                _ -> duplicate_callee_outgoing_key_loop(slots, slot_count, target_arg_index, target_role, scan_index + 1)
+            },
+        _ -> false
+    }
+}
+
+machine check_callee_outgoing_single_site_loop(
+    slots: @[OutgoingArgumentSlotRow; 16],
+    slot_count: u64,
+    first_site: u64,
+    slot_index: u64
+) -> bool
+    requires slot_index <= slot_count && slot_count <= MAX_OUTGOING_SLOTS
+    terminates by slot_count - slot_index
+{
+    transition slot_index < slot_count {
+        true -> {
+            let slot: OutgoingArgumentSlotRow = slots[slot_index];
+            match slot.invocation_site_id != first_site || duplicate_callee_outgoing_key_loop(slots, slot_index, slot.argument_index, slot.role, 0) {
+                true -> false,
+                _ -> check_callee_outgoing_single_site_loop(slots, slot_count, first_site, slot_index + 1)
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine check_caller_site_and_outgoing_aliasing(
+    input: @CallerSiteEligibilityInput
+) -> bool
+    requires input.callee_outgoing_count <= MAX_OUTGOING_SLOTS
+{
+    match input.caller_block_is_edge_or_case || (input.is_body_call && input.caller_term_is_op_trap_or_no_normal) || input.has_boundary_settlement_at_site
+            || !input.call_is_authored || input.has_suspension_crossing || !input.owner_is_operation || input.foreign_call_uses_result_home || (input.shared_call_op
+            && (input.caller_has_site_outgoing || input.callee_outgoing_count > 0)) {
+        true -> false,
+        _ ->
+            match input.callee_outgoing_count == 0 {
+                true -> true,
+                _ ->
+                    check_callee_outgoing_single_site_loop(
+                        @input.callee_outgoing_slots,
+                        input.callee_outgoing_count,
+                        input.callee_outgoing_slots[0].invocation_site_id,
+                        0
+                    )
+            }
+    }
+}
+
+// =========================================================================
+// 4. Multi-predecessor join strategy (shared register vs 8-byte frame slot)
+// =========================================================================
+
+machine all_params_copyable_loop(
+    param_can_copy: @[bool; 8],
+    param_count: u64,
+    param_index: u64
+) -> bool
+    requires param_index <= param_count && param_count <= MAX_JOIN_PARAMS
+    terminates by param_count - param_index
+{
+    transition param_index < param_count {
+        true ->
+            match param_can_copy[param_index] {
+                true -> all_params_copyable_loop(param_can_copy, param_count, param_index + 1),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine all_params_in_class_loop(
+    param_classes: @[u64; 8],
+    param_count: u64,
+    expected_class: u64,
+    param_index: u64
+) -> bool
+    requires param_index <= param_count && param_count <= MAX_JOIN_PARAMS
+    terminates by param_count - param_index
+{
+    transition param_index < param_count {
+        true ->
+            match param_classes[param_index] == expected_class {
+                true -> all_params_in_class_loop(param_classes, param_count, expected_class, param_index + 1),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+public machine check_multi_pred_join_strategy(
+    input: @MultiPredJoinInput
+) -> MultiPredJoinDecision
+    requires input.param_count <= MAX_JOIN_PARAMS
+{
+    let refused: MultiPredJoinDecision = MultiPredJoinDecision {
+        strategy: JOIN_STRATEGY_REFUSED,
+        extra_slot_bytes: 0,
+        remaining_slot_budget: input.remaining_slot_budget
+    };
+    match input.is_entry_block || input.pred_count == 0 || (input.block_in_cycle && (input.callee_inst_count > SMALL_LEAF_CALLEE_INSTRUCTIONS
+            || input.callee_block_count > SMALL_LEAF_CALLEE_BLOCKS)) {
+        true -> refused,
+        _ ->
+            match input.pred_count == 1 || !input.has_case_payload {
+                true ->
+                    match all_params_copyable_loop(@input.param_can_copy, input.param_count, 0) {
+                        true ->
+                            MultiPredJoinDecision {
+                                strategy: JOIN_STRATEGY_SHARED_REGISTER,
+                                extra_slot_bytes: 0,
+                                remaining_slot_budget: input.remaining_slot_budget
+                            },
+                        _ -> refused
+                    },
+                _ ->
+                    // Structural-case payload join: never spill loop-header BlockParameter.
+                    match input.block_in_cycle || !input.has_frame_load_store_rows || !all_params_in_class_loop(
+                            @input.param_classes,
+                            input.param_count,
+                            input.copy_class_id,
+                            0
+                        ) {
+                        true -> refused,
+                        _ -> {
+                            let needed_bytes: u64 = input.param_count * 8;
+                            match needed_bytes > input.remaining_slot_budget {
+                                true -> refused,
+                                _ ->
+                                    MultiPredJoinDecision {
+                                        strategy: JOIN_STRATEGY_FRAME_SLOT,
+                                        extra_slot_bytes: needed_bytes,
+                                        remaining_slot_budget: input.remaining_slot_budget - needed_bytes
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// 5. Demoted tail-call constraint matching & instruction inline safety
+// =========================================================================
+
+machine find_unique_constraint_match_loop(
+    matches: @[bool; 16],
+    keys: @[u64; 16],
+    candidate_count: u64,
+    scan_index: u64,
+    match_count: u64,
+    matched_key: u64
+) -> DemotedTailCallResult
+    requires scan_index <= candidate_count && candidate_count <= MAX_CONSTRAINT_ROWS
+    requires match_count <= scan_index
+    terminates by candidate_count - scan_index
+{
+    transition scan_index < candidate_count {
+        true ->
+            match matches[scan_index] {
+                true ->
+                    match match_count > 0 {
+                        true -> DemotedTailCallResult { admitted: false, matched_constraint_key: 0 },
+                        _ -> find_unique_constraint_match_loop(matches, keys, candidate_count, scan_index + 1, match_count + 1, keys[scan_index])
+                    },
+                _ -> find_unique_constraint_match_loop(matches, keys, candidate_count, scan_index + 1, match_count, matched_key)
+            },
+        _ -> DemotedTailCallResult {
+                admitted: match_count == 1,
+                matched_constraint_key: matched_key
+            }
+    }
+}
+
+public machine check_demoted_tail_call_match(
+    input: @DemotedTailCallInput
+) -> DemotedTailCallResult
+    requires input.candidate_constraint_count <= MAX_CONSTRAINT_ROWS
+{
+    let rejected: DemotedTailCallResult = DemotedTailCallResult { admitted: false, matched_constraint_key: 0 };
+    let caller_arity_ok: bool = (input.caller_call_kind == CALL_KIND_UNIT && input.call_def_count == 0) || (input.caller_call_kind == CALL_KIND_SCALAR
+        && input.call_def_count == 1 && input.call_def_is_fixed_def);
+    match !input.tail_target_is_machine || input.tail_target_machine_id == input.callee_machine_id || !input.all_tail_operands_use_fixed_view
+            || !caller_arity_ok {
+        true -> rejected,
+        _ -> find_unique_constraint_match_loop(@input.candidate_constraint_matches, @input.candidate_constraint_keys, input.candidate_constraint_count, 0, 0, 0)
+    }
+}
+
+public machine check_instruction_inline_safety(
+    inst: @InlineSafetyInstructionInput,
+    outgoing_slots: @[OutgoingArgumentSlotRow; 16],
+    outgoing_slot_count: u64
+) -> bool
+    requires outgoing_slot_count <= MAX_OUTGOING_SLOTS
+{
+    match inst.frame_slot_kind == FRAME_SLOT_LOCAL || inst.frame_slot_kind == FRAME_SLOT_OUTGOING {
+        true -> inst.slot_present_in_map,
+        _ ->
+            match inst.frame_slot_kind == FRAME_SLOT_ACTIVATION_BASE {
+                true -> true,
+                _ ->
+                    match inst.frame_slot_kind == FRAME_SLOT_INCOMING {
+                        true ->
+                            inst.allows_incoming && match_incoming_slot(
+                                outgoing_slots,
+                                outgoing_slot_count,
+                                inst.incoming_abi_stack_byte_offset,
+                                inst.incoming_byte_offset
+                            ).matched,
+                        _ -> !inst.is_dedicated_local && !inst.is_normalized_foreign_call && inst.image_ref_kind != IMAGE_REF_FUNCTION_SCOPED
+                    }
+            }
+    }
+}
+
+public machine can_copy_value(
+    caps: @CopyEnvCaps,
+    scalar_kind: u64,
+    class_id: u64
+) -> bool {
+    class_id == caps.gp_copy_class || (scalar_kind == SCALAR_FLOAT32 && caps.has_f32_bits_pair && class_id == caps.f32_class) || (scalar_kind == SCALAR_FLOAT64
+        && caps.has_f64_bits_pair && class_id == caps.f64_class) || (caps.has_copy_128 && class_id == caps.copy_128_class) || (caps.has_copy_256
+        && class_id == caps.copy_256_class) || (caps.has_copy_512 && class_id == caps.copy_512_class)
+}

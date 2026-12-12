@@ -161,6 +161,47 @@ machine binary_search_placement_loop(
     }
 }
 
+machine lookup_placement(
+    sorted_placements: @[FieldPlacementEntry],
+    count: u64,
+    target_path_key: u64
+) -> PlacementLookup
+    requires count <= sorted_placements.length
+    ensures !result.found || result.placement_index < count
+{
+    let missing: PlacementLookup = PlacementLookup { found: false, placement_index: 0u64 };
+    match count == 0u64 {
+        true -> missing,
+        false -> {
+            let first_key: u64 = sorted_placements[0u64].canonical_path_key;
+            match first_key == target_path_key {
+                true -> PlacementLookup { found: true, placement_index: 0u64 },
+                false ->
+                    match first_key > target_path_key {
+                        true -> missing,
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            match last_index == 0u64 {
+                                true -> missing,
+                                false -> {
+                                    let last_key: u64 = sorted_placements[last_index].canonical_path_key;
+                                    match last_key == target_path_key {
+                                        true -> PlacementLookup { found: true, placement_index: last_index },
+                                        false ->
+                                            match last_key < target_path_key || last_index <= 1u64 {
+                                                true -> missing,
+                                                false -> binary_search_placement_loop(sorted_placements, last_index, target_path_key, 1u64, last_index - 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine match_semantic_requests_loop(
     requests: @[SemanticFieldRequest],
     request_count: u64,
@@ -177,7 +218,7 @@ machine match_semantic_requests_loop(
         false -> PLACEMENT_MATCH_OK,
         true -> {
             let request: SemanticFieldRequest = requests[request_index];
-            let lookup: PlacementLookup = binary_search_placement_loop(sorted_placements, placement_count, request.canonical_path_key, 0u64, placement_count);
+            let lookup: PlacementLookup = lookup_placement(sorted_placements, placement_count, request.canonical_path_key);
             match lookup.found {
                 false -> PLACEMENT_MATCH_MISSING_PATH,
                 true ->

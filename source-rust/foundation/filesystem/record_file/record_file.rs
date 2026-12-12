@@ -238,25 +238,11 @@ impl RecordFileRoot {
     }
 }
 
-#[cfg(unix)]
 fn synchronize_directory(
     directory: &CapabilityDirectory,
     display_path: &Path,
 ) -> Result<(), RecordFileError> {
-    io_at(
-        io_at(directory.open("."), display_path)?
-            .into_std()
-            .sync_all(),
-        display_path,
-    )
-}
-
-#[cfg(not(unix))]
-fn synchronize_directory(
-    _directory: &CapabilityDirectory,
-    _display_path: &Path,
-) -> Result<(), RecordFileError> {
-    Ok(())
+    io_at(directory.sync_all(), display_path)
 }
 
 pub struct RootRecordRead<'root> {

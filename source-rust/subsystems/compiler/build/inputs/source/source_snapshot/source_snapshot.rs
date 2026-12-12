@@ -88,10 +88,10 @@ pub(crate) fn retained_scoped_source_input(
             FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT,
         ),
         |path| {
-            Ok(available
-                .binary_search_by_key(&path, |(entry_path, _)| *entry_path)
-                .ok()
-                .map(|index| available[index].1))
+            Ok(
+                lookup_sorted_by(&available, |(entry_path, _)| (*entry_path).cmp(path))
+                    .map(|index| available[index].1),
+            )
         },
         |entry| matches!(entry, CapturedSourceEntry::Directory),
         |path| {
@@ -99,7 +99,7 @@ pub(crate) fn retained_scoped_source_input(
             if !prefix.is_empty() {
                 prefix.push(b'/');
             }
-            let start = available.partition_point(|(child, _)| *child < prefix.as_slice());
+            let start = first_sorted_index_by(&available, |(child, _)| *child < prefix.as_slice());
             Ok(available[start..]
                 .iter()
                 .take_while(|(child, _)| child.starts_with(&prefix))
@@ -228,9 +228,10 @@ fn require_source_members<Member>(
 ) -> Result<(), String> {
     for member in required_members {
         let relative = capture_relative_path_bytes(&member)?;
-        if selected
-            .binary_search_by(|(entry, _)| entry.as_slice().cmp(relative.as_slice()))
-            .is_err()
+        if lookup_sorted_by(selected, |(entry, _)| {
+            entry.as_slice().cmp(relative.as_slice())
+        })
+        .is_none()
         {
             return Err(format!(
                 "scoped source inventory omits required source member {}",
@@ -272,9 +273,10 @@ pub(crate) fn capture_scoped_source_input(
         };
         let Some(relative) = relative else { continue };
         let relative_bytes = capture_relative_path_bytes(&relative)?;
-        if retained
-            .binary_search_by(|(entry, _)| entry.as_slice().cmp(relative_bytes.as_slice()))
-            .is_err()
+        if lookup_sorted_by(&retained, |(entry, _)| {
+            entry.as_slice().cmp(relative_bytes.as_slice())
+        })
+        .is_none()
         {
             return Err(format!(
                 "scoped source inventory omits required source member {}",
@@ -283,6 +285,54 @@ pub(crate) fn capture_scoped_source_input(
         }
     }
     source_input_from_rows(index, retained)
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
 }
 
 fn source_input_from_rows(

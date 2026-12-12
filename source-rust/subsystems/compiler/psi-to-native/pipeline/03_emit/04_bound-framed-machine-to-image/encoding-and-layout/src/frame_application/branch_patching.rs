@@ -40,18 +40,24 @@ pub(super) fn x86_64_loop_header_blocks(
     if architecture != Architecture::X86_64 || n <= 1 {
         return headers;
     }
-    let mut id_to_idx: Vec<(SelectedBlockId, usize)> = function
+    let identity_indexed = function
         .blocks
         .iter()
         .enumerate()
-        .map(|(idx, block)| (block.block, idx))
-        .collect();
-    id_to_idx.sort_unstable_by_key(|&(id, _)| id);
-    let index_of = |id: SelectedBlockId| -> Option<usize> {
-        id_to_idx
-            .binary_search_by_key(&id, |&(bid, _)| bid)
-            .ok()
-            .map(|pos| id_to_idx[pos].1)
+        .all(|(idx, block)| block.block.0 as usize == idx);
+    let id_to_idx = if identity_indexed {
+        Vec::new()
+    } else {
+        let mut table: Vec<(SelectedBlockId, usize)> = function
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(idx, block)| (block.block, idx))
+            .collect();
+        if !table.is_sorted_by_key(|&(id, _)| id) {
+            table.sort_unstable_by_key(|&(id, _)| id);
+        }
+        table
     };
     for (src, block) in function.blocks.iter().enumerate() {
         for row in &block.instructions {
@@ -62,7 +68,16 @@ pub(super) fn x86_64_loop_header_blocks(
                 FunctionFragmentBranchEvidence::Jump(jump) => jump.target_block,
                 FunctionFragmentBranchEvidence::Conditional(cond) => cond.when_taken_block,
             };
-            if let Some(dst) = index_of(target)
+            let dst = if identity_indexed {
+                let candidate = target.0 as usize;
+                (candidate < n).then_some(candidate)
+            } else {
+                id_to_idx
+                    .binary_search_by_key(&target, |&(bid, _)| bid)
+                    .ok()
+                    .map(|pos| id_to_idx[pos].1)
+            };
+            if let Some(dst) = dst
                 && dst > 0
                 && dst <= src
             {

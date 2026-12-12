@@ -41,23 +41,6 @@ use semantic_vocabulary::{
 };
 use terminal_psi::StructuralAccess;
 
-/// Dense bitset indexed by `SelectedBlockId`.
-struct BlockSet(Vec<bool>);
-
-impl BlockSet {
-    fn new(len: usize) -> Self {
-        Self(vec![false; len])
-    }
-    fn insert(&mut self, id: SelectedBlockId) {
-        if let Some(slot) = self.0.get_mut(id.0 as usize) {
-            *slot = true;
-        }
-    }
-    fn contains(&self, id: &SelectedBlockId) -> bool {
-        self.0.get(id.0 as usize).copied().unwrap_or(false)
-    }
-}
-
 /// Dense bitset indexed by `VirtualRegisterId`.
 struct VregSet(Vec<bool>);
 
@@ -309,30 +292,108 @@ enum BlockPredecessor {
     Multiple,
 }
 
-fn build_unique_predecessors(function: &SelectedFunction) -> Vec<BlockPredecessor> {
-    let table_len = function
-        .blocks
-        .iter()
-        .map(|block| block.id.0 as usize + 1)
-        .max()
-        .unwrap_or(0);
-    let mut predecessors = vec![BlockPredecessor::None; table_len];
-    for block in &function.blocks {
-        for successor in terminator_successors(&block.terminator) {
-            if let Some(slot) = predecessors.get_mut(successor.block.0 as usize) {
-                *slot = match *slot {
-                    BlockPredecessor::None => BlockPredecessor::Single(block.id),
-                    BlockPredecessor::Single(existing) if existing == block.id => {
-                        BlockPredecessor::Single(existing)
-                    }
-                    BlockPredecessor::Single(_) | BlockPredecessor::Multiple => {
-                        BlockPredecessor::Multiple
-                    }
-                };
+struct LoopCfgIndex {
+    predecessors: Vec<BlockPredecessor>,
+    block_index_by_id: Vec<usize>,
+}
+
+impl LoopCfgIndex {
+    fn build(function: &SelectedFunction) -> Self {
+        let table_len = function
+            .blocks
+            .iter()
+            .map(|block| block.id.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut predecessors = vec![BlockPredecessor::None; table_len];
+        let mut block_index_by_id = vec![usize::MAX; table_len];
+        for (block_idx, block) in function.blocks.iter().enumerate() {
+            block_index_by_id[block.id.0 as usize] = block_idx;
+            for successor in terminator_successors(&block.terminator) {
+                if let Some(slot) = predecessors.get_mut(successor.block.0 as usize) {
+                    *slot = match *slot {
+                        BlockPredecessor::None => BlockPredecessor::Single(block.id),
+                        BlockPredecessor::Single(existing) if existing == block.id => {
+                            BlockPredecessor::Single(existing)
+                        }
+                        BlockPredecessor::Single(_) | BlockPredecessor::Multiple => {
+                            BlockPredecessor::Multiple
+                        }
+                    };
+                }
             }
         }
+        Self {
+            predecessors,
+            block_index_by_id,
+        }
     }
-    predecessors
+
+    fn block<'a>(
+        &self,
+        function: &'a SelectedFunction,
+        id: SelectedBlockId,
+    ) -> Option<&'a SelectedBlock> {
+        let idx = self
+            .block_index_by_id
+            .get(id.0 as usize)
+            .copied()
+            .unwrap_or(usize::MAX);
+        function.blocks.get(idx)
+    }
+}
+
+struct MemoryPlaceIndex {
+    place_by_inst: Vec<Option<PlaceId>>,
+    copy_or_load0_def_by_vreg: Vec<Option<(SelectedInstructionId, VirtualRegisterId)>>,
+}
+
+impl MemoryPlaceIndex {
+    fn build(function: &SelectedFunction) -> Self {
+        let max_inst_id = function
+            .memory_accesses
+            .iter()
+            .map(|a| a.instruction.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut place_by_inst = vec![None; max_inst_id];
+        for access in &function.memory_accesses {
+            let slot = &mut place_by_inst[access.instruction.0 as usize];
+            if slot.is_none() {
+                *slot = Some(access.place);
+            }
+        }
+        let vreg_len = function.virtual_registers.len();
+        let mut copy_or_load0_def_by_vreg = vec![None; vreg_len];
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                if inst.operands.len() == 2
+                    && matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::Load64 { byte_offset: 0 }
+                    )
+                {
+                    let dst_idx = inst.operands[1].virtual_register.0 as usize;
+                    if dst_idx < vreg_len && copy_or_load0_def_by_vreg[dst_idx].is_none() {
+                        copy_or_load0_def_by_vreg[dst_idx] =
+                            Some((inst.id, inst.operands[0].virtual_register));
+                    }
+                }
+            }
+        }
+        Self {
+            place_by_inst,
+            copy_or_load0_def_by_vreg,
+        }
+    }
+
+    fn place_of_inst(&self, inst_id: SelectedInstructionId) -> Option<PlaceId> {
+        self.place_by_inst
+            .get(inst_id.0 as usize)
+            .copied()
+            .flatten()
+    }
 }
 
 fn vectorize_scalar_loops_with_policy(
@@ -342,7 +403,7 @@ fn vectorize_scalar_loops_with_policy(
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
-    if !allow_opportunistic_vector_registers || structural.is_none() {
+    if !allow_opportunistic_vector_registers || structural.is_none() || function.blocks.len() < 2 {
         return Ok(());
     }
     let Some(load128_key) = constraints.keys.packed_load_128 else {
@@ -360,7 +421,8 @@ fn vectorize_scalar_loops_with_policy(
     let vec128_class = load128_row.operands[1].class;
 
     let initial_block_count = function.blocks.len();
-    let mut unique_predecessors: Option<Vec<BlockPredecessor>> = None;
+    let mut cfg_index: Option<LoopCfgIndex> = None;
+    let mut place_index: Option<MemoryPlaceIndex> = None;
     let mut candidates = Vec::new();
     for block_idx in 0..initial_block_count {
         if let Ok(candidate) = analyze_loop_at_header(
@@ -368,7 +430,8 @@ fn vectorize_scalar_loops_with_policy(
             structural,
             block_idx,
             constraints,
-            &mut unique_predecessors,
+            &mut cfg_index,
+            &mut place_index,
         ) {
             candidates.push(candidate);
         }
@@ -518,14 +581,15 @@ pub(super) fn proves_stage03_disjointness(
 }
 
 /// Resolve the `PlaceId` associated with a memory instruction or its descriptor vreg
-/// (following `CopyI64` forwarding chains across blocks).
+/// (following `CopyI64` / `Load64 { byte_offset: 0 }` forwarding chains in O(1) per hop).
 fn resolve_memory_place(
     function: &SelectedFunction,
+    place_index: &MemoryPlaceIndex,
     inst_id: SelectedInstructionId,
     base: BasePointerSource,
 ) -> Option<PlaceId> {
-    if let Some(access) = function.memory_access(inst_id) {
-        return Some(access.place);
+    if let Some(place) = place_index.place_of_inst(inst_id) {
+        return Some(place);
     }
     let mut cur = base.root_vreg();
     for _ in 0..8 {
@@ -537,33 +601,19 @@ fn resolve_memory_place(
                 _ => {}
             }
         }
-        // Check if `cur` was defined by a unique `CopyI64` or `Load64 { byte_offset: 0 }`.
-        let mut next = None;
-        for block in function.blocks.iter() {
-            for inst in &block.instructions {
-                if inst.operands.len() == 2
-                    && inst.operands[1].virtual_register == cur
-                    && matches!(
-                        inst.kind,
-                        SelectedInstructionKind::CopyI64
-                            | SelectedInstructionKind::Load64 { byte_offset: 0 }
-                    )
-                {
-                    if let Some(access) = function.memory_access(inst.id) {
-                        return Some(access.place);
-                    }
-                    next = Some(inst.operands[0].virtual_register);
-                    break;
-                }
-            }
-            if next.is_some() {
-                break;
-            }
+        let Some((def_inst_id, next)) = place_index
+            .copy_or_load0_def_by_vreg
+            .get(cur.0 as usize)
+            .copied()
+            .flatten()
+        else {
+            break;
+        };
+        if let Some(place) = place_index.place_of_inst(def_inst_id) {
+            return Some(place);
         }
-        if let Some(n) = next
-            && n != cur
-        {
-            cur = n;
+        if next != cur {
+            cur = next;
         } else {
             break;
         }
@@ -576,7 +626,8 @@ fn analyze_loop_at_header(
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     header_idx: usize,
     constraints: &SelectedSelectionConstraints,
-    unique_predecessors: &mut Option<Vec<BlockPredecessor>>,
+    cfg_index_opt: &mut Option<LoopCfgIndex>,
+    place_index_opt: &mut Option<MemoryPlaceIndex>,
 ) -> Result<VectorizableLoop, &'static str> {
     let header = &function.blocks[header_idx];
     let SelectedBlockOrigin::Source(header_src_block) = header.origin else {
@@ -595,8 +646,7 @@ fn analyze_loop_at_header(
         }
     }
 
-    let predecessors =
-        unique_predecessors.get_or_insert_with(|| build_unique_predecessors(function));
+    let cfg_index = cfg_index_opt.get_or_insert_with(|| LoopCfgIndex::build(function));
 
     // Walk a linear, branch-free chain of loop body blocks from `body_edge.block`
     // back to `header.id` (handles both single-block loops and element-view
@@ -615,10 +665,12 @@ fn analyze_loop_at_header(
             return Err("chain_too_long_or_cycle");
         }
         // Verify `cur_id` has a single predecessor (`prev_id`) in O(1).
-        if predecessors.get(cur_id.0 as usize).copied() != Some(BlockPredecessor::Single(prev_id)) {
+        if cfg_index.predecessors.get(cur_id.0 as usize).copied()
+            != Some(BlockPredecessor::Single(prev_id))
+        {
             return Err("chain_multi_pred");
         }
-        let blk = function.block(cur_id).ok_or("missing_block")?;
+        let blk = cfg_index.block(function, cur_id).ok_or("missing_block")?;
         let next_id = match &blk.terminator {
             SelectedTerminator::Jump { successor, .. } => successor.block,
             _ => return Err("chain_non_jump"),
@@ -638,39 +690,46 @@ fn analyze_loop_at_header(
     let total_body_insts: usize = loop_blocks
         .iter()
         .filter_map(|&block_id| {
-            function
-                .block(block_id)
+            cfg_index
+                .block(function, block_id)
                 .map(|block| block.instructions.len())
         })
         .sum();
     let mut body_insts: Vec<&SelectedInstruction> = Vec::with_capacity(total_body_insts);
     let mut has_unit_stride_store = false;
+    let mut has_local_slot_op = false;
     for &bid in loop_blocks {
-        let block = function.block(bid).ok_or("missing_body_blk")?;
+        let block = cfg_index.block(function, bid).ok_or("missing_body_blk")?;
         for inst in &block.instructions {
-            if matches!(
-                inst.kind,
+            match inst.kind {
                 SelectedInstructionKind::Store {
                     byte_offset: 0,
                     byte_size: 1 | 2 | 4,
-                } | SelectedInstructionKind::StoreIndexed {
+                }
+                | SelectedInstructionKind::StoreIndexed {
                     byte_offset: 0,
                     byte_size: 1 | 2 | 4,
                     ..
+                } => has_unit_stride_store = true,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(_),
+                    ..
                 }
-            ) {
-                has_unit_stride_store = true;
+                | SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(_),
+                    ..
+                }
+                | SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Local(_),
+                    ..
+                } => has_local_slot_op = true,
+                _ => {}
             }
             body_insts.push(inst);
         }
     }
     if !has_unit_stride_store {
         return Err("no_store");
-    }
-
-    let mut loop_block_set = BlockSet::new(function.blocks.len());
-    for &bid in loop_blocks {
-        loop_block_set.insert(bid);
     }
 
     // Collect all virtual registers defined in loop blocks (excluding `iv` itself),
@@ -680,7 +739,7 @@ fn analyze_loop_at_header(
     let vreg_len = function.virtual_registers.len();
     let mut loop_defs = VregSet::new(vreg_len);
     for &bid in loop_blocks {
-        let blk = function.block(bid).ok_or("missing_loop_block")?;
+        let blk = cfg_index.block(function, bid).ok_or("missing_loop_block")?;
         for inst in &blk.instructions {
             for def in inst.vreg_defs() {
                 if def == limit {
@@ -696,10 +755,10 @@ fn analyze_loop_at_header(
     }
 
     // Single pass over non-loop blocks: verify no loop-defined register escapes
-    // and record local stack slots referenced outside the loop.
+    // and record local stack slots referenced outside the loop (when needed).
     let mut slots_used_outside_loop: Vec<LocalStorageSlotId> = Vec::new();
     for block in function.blocks.iter() {
-        if loop_block_set.contains(&block.id) {
+        if loop_blocks.contains(&block.id) {
             continue;
         }
         for inst in &block.instructions {
@@ -708,7 +767,7 @@ fn analyze_loop_at_header(
                     return Err("loop_def_live_out");
                 }
             }
-            if let Some(slot_ref) = inst.kind.slot_ref() {
+            if has_local_slot_op && let Some(slot_ref) = inst.kind.slot_ref() {
                 match slot_ref {
                     selected_instructions::InstructionSlotRef::Frame(access) => {
                         if let FrameStorageSlotId::Local(local) = access.slot
@@ -733,14 +792,16 @@ fn analyze_loop_at_header(
         }
     }
 
-    let backedge_bindings = match &function
-        .block(*loop_blocks.last().ok_or("empty_chain")?)
+    let backedge_bindings = match &cfg_index
+        .block(function, *loop_blocks.last().ok_or("empty_chain")?)
         .ok_or("missing_backedge_blk")?
         .terminator
     {
         SelectedTerminator::Jump { successor, .. } => &successor.bindings,
         _ => return Err("backedge_not_jump"),
     };
+
+    let place_index = place_index_opt.get_or_insert_with(|| MemoryPlaceIndex::build(function));
 
     // Symbolic tracking across the linear loop body chain:
     let mut iv_aliases = VregSet::new(vreg_len);
@@ -868,7 +929,7 @@ fn analyze_loop_at_header(
                         return None;
                     }
                     let base = BasePointerSource::Descriptor { desc_vreg: src };
-                    let place = resolve_memory_place(function, inst.id, base);
+                    let place = resolve_memory_place(function, place_index, inst.id, base);
                     desc_loads.insert(dst, (base, place));
                 }
 
@@ -1047,8 +1108,8 @@ fn analyze_loop_at_header(
                         return None;
                     }
                     let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
-                    let place =
-                        desc_place.or_else(|| resolve_memory_place(function, inst.id, base))?;
+                    let place = desc_place
+                        .or_else(|| resolve_memory_place(function, place_index, inst.id, base))?;
                     let node_idx = dag.len();
                     dag.push(VecDagNode::Load { base, place });
                     dag_of.insert(dst, node_idx);
@@ -1072,8 +1133,8 @@ fn analyze_loop_at_header(
                         return None;
                     }
                     let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
-                    let place =
-                        desc_place.or_else(|| resolve_memory_place(function, inst.id, base))?;
+                    let place = desc_place
+                        .or_else(|| resolve_memory_place(function, place_index, inst.id, base))?;
                     let node_idx = dag.len();
                     dag.push(VecDagNode::Load { base, place });
                     dag_of.insert(dst, node_idx);
@@ -1099,8 +1160,8 @@ fn analyze_loop_at_header(
                     if Some(shift) != shift_for_size(elem_size) {
                         return None;
                     }
-                    let place =
-                        addr_place.or_else(|| resolve_memory_place(function, inst.id, base))?;
+                    let place = addr_place
+                        .or_else(|| resolve_memory_place(function, place_index, inst.id, base))?;
                     let node_idx = dag.len();
                     dag.push(VecDagNode::Load { base, place });
                     dag_of.insert(dst, node_idx);
@@ -1368,8 +1429,8 @@ fn analyze_loop_at_header(
                         return None;
                     }
                     let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
-                    let place =
-                        desc_place.or_else(|| resolve_memory_place(function, inst.id, base))?;
+                    let place = desc_place
+                        .or_else(|| resolve_memory_place(function, place_index, inst.id, base))?;
                     let val_node = *dag_of.get(&val_reg)?;
                     store_info = Some((base, place, val_node, byte_size, inst.id));
                 }
@@ -1389,8 +1450,8 @@ fn analyze_loop_at_header(
                     if Some(shift) != shift_for_size(byte_size) {
                         return None;
                     }
-                    let place =
-                        addr_place.or_else(|| resolve_memory_place(function, inst.id, base))?;
+                    let place = addr_place
+                        .or_else(|| resolve_memory_place(function, place_index, inst.id, base))?;
                     let val_node = *dag_of.get(&val_reg)?;
                     store_info = Some((base, place, val_node, byte_size, inst.id));
                 }

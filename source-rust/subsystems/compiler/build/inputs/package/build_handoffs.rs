@@ -266,7 +266,7 @@ impl PackageCompilationInputs {
             if instances.last().is_some_and(|last| *last < key) || instances.is_empty() {
                 instances.push(key);
             } else {
-                match instances.binary_search(&key) {
+                match super::search_sorted(&instances, &key) {
                     Ok(_) => continue,
                     Err(index) => instances.insert(index, key),
                 }
@@ -280,7 +280,8 @@ impl PackageCompilationInputs {
                 );
             }
         }
-        if let Ok(index) = instances.binary_search(&(self.source.root, DependencyPurpose::Product))
+        if let Some(index) =
+            super::lookup_sorted(&instances, &(self.source.root, DependencyPurpose::Product))
         {
             instances.remove(index);
         }
@@ -324,8 +325,10 @@ impl PackageCompilationInputs {
                     {
                         continue;
                     }
-                    let Ok(entry_index) = deferred_by_requester
-                        .binary_search_by_key(&requester, |(package, _)| *package)
+                    let Some(entry_index) =
+                        super::lookup_sorted_by(&deferred_by_requester, |(package, _)| {
+                            package.cmp(&requester)
+                        })
                     else {
                         continue;
                     };
@@ -361,7 +364,7 @@ impl PackageCompilationInputs {
             if enabled_unsafe.last().is_none_or(|(last, _)| *last < key) {
                 enabled_unsafe.push((key, atoms));
             } else {
-                match enabled_unsafe.binary_search_by_key(&key, |(existing, _)| *existing) {
+                match super::search_sorted_by(&enabled_unsafe, |(existing, _)| existing.cmp(&key)) {
                     Ok(index) => enabled_unsafe[index].1 = atoms,
                     Err(index) => enabled_unsafe.insert(index, (key, atoms)),
                 }
@@ -417,7 +420,7 @@ impl PackageCompilationInputs {
                 continue;
             }
             let key = (package, purpose);
-            if required.binary_search(&key).is_err() {
+            if super::lookup_sorted(&required, &key).is_none() {
                 errors.push(PackageCompilationInputError::BuildHandoffPurposeMismatch {
                     package,
                     purpose,
@@ -430,7 +433,7 @@ impl PackageCompilationInputs {
             if generated.last().is_some_and(|(last, _)| *last < key) || generated.is_empty() {
                 generated.push((key, bundle));
             } else {
-                match generated.binary_search_by_key(&key, |(existing, _)| *existing) {
+                match super::search_sorted_by(&generated, |(existing, _)| existing.cmp(&key)) {
                     Ok(index) => {
                         generated[index].1 = bundle;
                         errors
@@ -441,10 +444,7 @@ impl PackageCompilationInputs {
             }
         }
         for key in required {
-            if generated
-                .binary_search_by_key(&key, |(existing, _)| *existing)
-                .is_err()
-            {
+            if super::lookup_sorted_by(&generated, |(existing, _)| existing.cmp(&key)).is_none() {
                 errors.push(PackageCompilationInputError::MissingBuildHandoff { package: key.0 });
             }
         }
@@ -471,11 +471,10 @@ impl PackageCompilationInputs {
             .into_iter()
             .filter_map(|(package, scope)| {
                 let key = (package, self.instance_purpose(scope));
-                self.target
-                    .dependency_build_handoffs
-                    .binary_search_by_key(&key, |(existing, _)| *existing)
-                    .ok()
-                    .map(|index| (scope, &self.target.dependency_build_handoffs[index].1))
+                super::lookup_sorted_by(&self.target.dependency_build_handoffs, |(existing, _)| {
+                    existing.cmp(&key)
+                })
+                .map(|index| (scope, &self.target.dependency_build_handoffs[index].1))
             })
     }
 

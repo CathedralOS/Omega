@@ -375,6 +375,23 @@ machine any_decl_in_remap_step(
     }
 }
 
+machine zero_prop_visited(
+    visited: @mutable [u64; 16],
+    idx: u64
+)
+    requires idx <= 16u64
+    terminates by 16u64 - idx
+{
+    match idx < 16u64 {
+        false -> {
+        },
+        true -> {
+            visited[idx] = 0u64;
+            zero_prop_visited(visited, idx + 1u64)
+        }
+    }
+}
+
 machine prop_mentions_remap_loop(
     nodes: @[PropNode],
     children: @[u64],
@@ -383,60 +400,121 @@ machine prop_mentions_remap_loop(
     remap_count: u64,
     stack: @mutable [u64],
     sp: u64,
-    fuel: u64
+    visited: @mutable [u64; 16],
+    rem_unvisited: u64
 ) -> bool
-    terminates by fuel
+    requires stack.length <= 64u64
+    requires sp <= stack.length
+    requires sp <= 64u64
+    requires rem_unvisited <= 1024u64
+    terminates by 65u64 * rem_unvisited + sp
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 {
         true -> false,
         false -> {
             let top: u64 = sp - 1u64;
-            match top < stack.length {
-                false -> false,
-                true -> {
-                    let n_idx: u64 = stack[top];
-                    match n_idx >= nodes.length {
-                        true -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, fuel - 1u64),
-                        false -> {
-                            let node: PropNode = nodes[n_idx];
-                            match node.kind == PROP_DECL_IDENTITY {
-                                true ->
-                                    match any_decl_in_remap_step(app_decls, node.start, node.count, 0u64, remap, remap_count) {
-                                        true -> true,
-                                        false -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, fuel - 1u64)
-                                    },
-                                false ->
-                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION {
-                                        true -> {
-                                            let next_sp: u64 = push_children_step(children, node.start, node.count, 0u64, stack, top);
-                                            prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, next_sp, fuel - 1u64)
-                                        },
+            let n_idx: u64 = stack[top];
+            match n_idx >= nodes.length || n_idx >= 1024u64 {
+                true -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, visited, rem_unvisited),
+                false -> {
+                    let raw_word: u64 = n_idx >> 6u64;
+                    let word_idx: u64 = match raw_word < 16u64 {
+                        true -> raw_word,
+                        false -> 0u64
+                    };
+                    let bit_mask: u64 = 1u64 << (n_idx & 63u64);
+                    match (visited[word_idx] & bit_mask) != 0u64 {
+                        true -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, visited, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> false,
+                                false -> {
+                                    visited[word_idx] = visited[word_idx] | bit_mask;
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    let node: PropNode = nodes[n_idx];
+                                    match node.kind == PROP_DECL_IDENTITY {
+                                        true ->
+                                            match any_decl_in_remap_step(app_decls, node.start, node.count, 0u64, remap, remap_count) {
+                                                true -> true,
+                                                false -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, visited, next_rem)
+                                            },
                                         false ->
-                                            match node.kind == PROP_IMPLICATION {
+                                            match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION {
                                                 true -> {
-                                                    stack[top] = node.left;
-                                                    let sp2: u64 = match sp < stack.length {
-                                                        true -> {
-                                                            stack[sp] = node.right;
-                                                            sp + 1u64
-                                                        },
-                                                        false -> sp
-                                                    };
-                                                    prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, sp2, fuel - 1u64)
+                                                    let next_sp: u64 = push_children_step(children, node.start, node.count, 0u64, stack, top);
+                                                    match next_sp <= stack.length && next_sp <= 64u64 && 65u64 * next_rem + next_sp < 65u64 * rem_unvisited + sp {
+                                                        true ->
+                                                            prop_mentions_remap_loop(
+                                                                nodes,
+                                                                children,
+                                                                app_decls,
+                                                                remap,
+                                                                remap_count,
+                                                                stack,
+                                                                next_sp,
+                                                                visited,
+                                                                next_rem
+                                                            ),
+                                                        false -> false
+                                                    }
                                                 },
                                                 false ->
-                                                    match node.kind == PROP_UNARY_WRAPPER {
+                                                    match node.kind == PROP_IMPLICATION {
                                                         true -> {
                                                             stack[top] = node.left;
-                                                            prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, sp, fuel - 1u64)
+                                                            let sp2: u64 = match sp < stack.length {
+                                                                true -> {
+                                                                    stack[sp] = node.right;
+                                                                    sp + 1u64
+                                                                },
+                                                                false -> sp
+                                                            };
+                                                            prop_mentions_remap_loop(
+                                                                nodes,
+                                                                children,
+                                                                app_decls,
+                                                                remap,
+                                                                remap_count,
+                                                                stack,
+                                                                sp2,
+                                                                visited,
+                                                                next_rem
+                                                            )
                                                         },
                                                         false ->
-                                                            prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, fuel - 1u64)
+                                                            match node.kind == PROP_UNARY_WRAPPER {
+                                                                true -> {
+                                                                    stack[top] = node.left;
+                                                                    prop_mentions_remap_loop(
+                                                                        nodes,
+                                                                        children,
+                                                                        app_decls,
+                                                                        remap,
+                                                                        remap_count,
+                                                                        stack,
+                                                                        sp,
+                                                                        visited,
+                                                                        next_rem
+                                                                    )
+                                                                },
+                                                                false ->
+                                                                    prop_mentions_remap_loop(
+                                                                        nodes,
+                                                                        children,
+                                                                        app_decls,
+                                                                        remap,
+                                                                        remap_count,
+                                                                        stack,
+                                                                        top,
+                                                                        visited,
+                                                                        next_rem
+                                                                    )
+                                                            }
                                                     }
                                             }
                                     }
+                                }
                             }
-                        }
                     }
                 }
             }
@@ -453,8 +531,10 @@ public machine proposition_mentions_remap(
     remap_count: u64
 ) -> bool {
     mutable stack: [u64; 64];
+    mutable visited: [u64; 16];
+    zero_prop_visited(@mutable visited, 0u64);
     stack[0u64] = root_idx;
-    prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, 128u64)
+    prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, @mutable visited, 1024u64)
 }
 
 machine remap_decls_slice_step(
@@ -504,59 +584,124 @@ machine remap_prop_loop(
     stack: @mutable [u64],
     sp: u64,
     replaced: u64,
-    fuel: u64
+    visited: @mutable [u64; 16],
+    rem_unvisited: u64
 ) -> u64
-    terminates by fuel
+    requires stack.length <= 64u64
+    requires sp <= stack.length
+    requires sp <= 64u64
+    requires rem_unvisited <= 1024u64
+    terminates by 65u64 * rem_unvisited + sp
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 {
         true -> replaced,
         false -> {
             let top: u64 = sp - 1u64;
-            match top < stack.length {
-                false -> replaced,
-                true -> {
-                    let n_idx: u64 = stack[top];
-                    match n_idx >= nodes.length {
-                        true -> remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, replaced, fuel - 1u64),
-                        false -> {
-                            let node: PropNode = nodes[n_idx];
-                            match node.kind == PROP_DECL_IDENTITY {
-                                true -> {
-                                    let next_rep: u64 = remap_decls_slice_step(app_decls, node.start, node.count, 0u64, remap, remap_count, replaced);
-                                    remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, next_rep, fuel - 1u64)
-                                },
-                                false ->
-                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION {
+            let n_idx: u64 = stack[top];
+            match n_idx >= nodes.length || n_idx >= 1024u64 {
+                true -> remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, replaced, visited, rem_unvisited),
+                false -> {
+                    let raw_word: u64 = n_idx >> 6u64;
+                    let word_idx: u64 = match raw_word < 16u64 {
+                        true -> raw_word,
+                        false -> 0u64
+                    };
+                    let bit_mask: u64 = 1u64 << (n_idx & 63u64);
+                    match (visited[word_idx] & bit_mask) != 0u64 {
+                        true -> remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, replaced, visited, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> replaced,
+                                false -> {
+                                    visited[word_idx] = visited[word_idx] | bit_mask;
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    let node: PropNode = nodes[n_idx];
+                                    match node.kind == PROP_DECL_IDENTITY {
                                         true -> {
-                                            let next_sp: u64 = push_children_step(children, node.start, node.count, 0u64, stack, top);
-                                            remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, next_sp, replaced, fuel - 1u64)
+                                            let next_rep: u64 = remap_decls_slice_step(app_decls, node.start, node.count, 0u64, remap, remap_count, replaced);
+                                            remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, next_rep, visited, next_rem)
                                         },
                                         false ->
-                                            match node.kind == PROP_IMPLICATION {
+                                            match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION {
                                                 true -> {
-                                                    stack[top] = node.left;
-                                                    let sp2: u64 = match sp < stack.length {
-                                                        true -> {
-                                                            stack[sp] = node.right;
-                                                            sp + 1u64
-                                                        },
-                                                        false -> sp
-                                                    };
-                                                    remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, sp2, replaced, fuel - 1u64)
+                                                    let next_sp: u64 = push_children_step(children, node.start, node.count, 0u64, stack, top);
+                                                    match next_sp <= stack.length && next_sp <= 64u64 && 65u64 * next_rem + next_sp < 65u64 * rem_unvisited + sp {
+                                                        true ->
+                                                            remap_prop_loop(
+                                                                nodes,
+                                                                children,
+                                                                app_decls,
+                                                                remap,
+                                                                remap_count,
+                                                                stack,
+                                                                next_sp,
+                                                                replaced,
+                                                                visited,
+                                                                next_rem
+                                                            ),
+                                                        false -> replaced
+                                                    }
                                                 },
                                                 false ->
-                                                    match node.kind == PROP_UNARY_WRAPPER {
+                                                    match node.kind == PROP_IMPLICATION {
                                                         true -> {
                                                             stack[top] = node.left;
-                                                            remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, sp, replaced, fuel - 1u64)
+                                                            let sp2: u64 = match sp < stack.length {
+                                                                true -> {
+                                                                    stack[sp] = node.right;
+                                                                    sp + 1u64
+                                                                },
+                                                                false -> sp
+                                                            };
+                                                            remap_prop_loop(
+                                                                nodes,
+                                                                children,
+                                                                app_decls,
+                                                                remap,
+                                                                remap_count,
+                                                                stack,
+                                                                sp2,
+                                                                replaced,
+                                                                visited,
+                                                                next_rem
+                                                            )
                                                         },
                                                         false ->
-                                                            remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, replaced, fuel - 1u64)
+                                                            match node.kind == PROP_UNARY_WRAPPER {
+                                                                true -> {
+                                                                    stack[top] = node.left;
+                                                                    remap_prop_loop(
+                                                                        nodes,
+                                                                        children,
+                                                                        app_decls,
+                                                                        remap,
+                                                                        remap_count,
+                                                                        stack,
+                                                                        sp,
+                                                                        replaced,
+                                                                        visited,
+                                                                        next_rem
+                                                                    )
+                                                                },
+                                                                false ->
+                                                                    remap_prop_loop(
+                                                                        nodes,
+                                                                        children,
+                                                                        app_decls,
+                                                                        remap,
+                                                                        remap_count,
+                                                                        stack,
+                                                                        top,
+                                                                        replaced,
+                                                                        visited,
+                                                                        next_rem
+                                                                    )
+                                                            }
                                                     }
                                             }
                                     }
+                                }
                             }
-                        }
                     }
                 }
             }
@@ -573,8 +718,10 @@ machine remap_proposition_decls(
     remap_count: u64
 ) -> u64 {
     mutable stack: [u64; 64];
+    mutable visited: [u64; 16];
+    zero_prop_visited(@mutable visited, 0u64);
     stack[0u64] = root_idx;
-    remap_prop_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, 0u64, 128u64)
+    remap_prop_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, 0u64, @mutable visited, 1024u64)
 }
 
 machine process_app_ensures_step(
@@ -741,5 +888,289 @@ public machine publish_forwarded_callback_relations(
     match relations.length == 0u64 || applications.length == 0u64 {
         true -> PublishForwardedResult { applied_count: 0u64, skipped_unmatched_clauses: 0u64 },
         false -> publish_forwarded_apps_step(relations, applications, args, ensures_roots, nodes, children, app_decls, 0u64, out_applied, 0u64, 0u64)
+    }
+}
+
+// Mirrors Rust `elaboration/program.rs`: zero-alloc O(N) check whether
+// `requirements` is already strictly ascending (both unique and binary-searchable).
+public machine requirements_strictly_ascending(
+    requirements: @[u64]
+) -> bool {
+    match requirements.length <= 1u64 {
+        true -> true,
+        false -> check_step(requirements, 1u64)
+    }
+
+    machine check_step(
+        requirements: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64
+        requires idx <= requirements.length
+        terminates by requirements.length - idx
+    {
+        match idx >= requirements.length {
+            true -> true,
+            false ->
+                match requirements[idx - 1u64] < requirements[idx] {
+                    false -> false,
+                    true -> check_step(requirements, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Adaptive membership test: O(log N) binary probe when requirements are strictly
+// ascending and length > 8, otherwise linear scan.
+public machine is_requirement_member(
+    requirements: @[u64],
+    strictly_ascending: bool,
+    target: u64
+) -> bool {
+    match strictly_ascending && (requirements.length > 8u64) {
+        true -> binary_probe(requirements, 0u64, requirements.length, target),
+        false -> linear_probe(requirements, 0u64, target)
+    }
+
+    machine linear_probe(
+        requirements: @[u64],
+        idx: u64,
+        target: u64
+    ) -> bool
+        requires idx <= requirements.length
+        terminates by requirements.length - idx
+    {
+        match idx >= requirements.length {
+            true -> false,
+            false ->
+                match requirements[idx] == target {
+                    true -> true,
+                    false -> linear_probe(requirements, idx + 1u64, target)
+                }
+        }
+    }
+
+    machine binary_probe(
+        requirements: @[u64],
+        low: u64,
+        high: u64,
+        target: u64
+    ) -> bool
+        requires low <= high
+        requires high <= requirements.length
+        terminates by high - low
+    {
+        match low >= high {
+            true -> false,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                let cur: u64 = requirements[mid];
+                match cur == target {
+                    true -> true,
+                    false ->
+                        match cur < target {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                match high - next_low < high - low {
+                                    true -> binary_probe(requirements, next_low, high, target),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match mid - low < high - low {
+                                    true -> binary_probe(requirements, low, mid, target),
+                                    false -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public const SUMMARY_MERGE_SKIP_OTHER_EMPTY: u8 = 0u8;
+public const SUMMARY_MERGE_MOVE_INTO_EMPTY: u8 = 1u8;
+public const SUMMARY_MERGE_ELEMENTWISE: u8 = 2u8;
+
+public const SUMMARY_INSERT_APPENDED_TAIL: u8 = 0u8;
+public const SUMMARY_INSERT_MERGED_TAIL: u8 = 1u8;
+public const SUMMARY_INSERT_BINARY: u8 = 2u8;
+public const SUMMARY_INSERT_FULL: u8 = 3u8;
+
+public data CalleeSummaryRow [copy] {
+    key: u64;
+    present: bool;
+    completes_normally: bool;
+    fixed_inputs: bool;
+}
+
+public data CalleeSummaryInsertResult [copy] {
+    path_kind: u8;
+    new_count: u64;
+}
+
+// Mirrors Rust `CalleeSummaries::merge`: skip when `other` is empty, move in O(1)
+// when `self` is empty, otherwise merge elementwise.
+public machine classify_callee_summaries_merge(
+    self_len: u64,
+    other_len: u64
+) -> u8 {
+    match other_len == 0u64 {
+        true -> SUMMARY_MERGE_SKIP_OTHER_EMPTY,
+        false ->
+            match self_len == 0u64 {
+                true -> SUMMARY_MERGE_MOVE_INTO_EMPTY,
+                false -> SUMMARY_MERGE_ELEMENTWISE
+            }
+    }
+}
+
+machine merge_summary_row(
+    existing: CalleeSummaryRow,
+    incoming: CalleeSummaryRow
+) -> CalleeSummaryRow {
+    match !existing.present || !incoming.present {
+        true -> CalleeSummaryRow {
+                key: existing.key,
+                present: false,
+                completes_normally: false,
+                fixed_inputs: false
+            },
+        false ->
+            match existing.completes_normally != incoming.completes_normally {
+                true -> CalleeSummaryRow {
+                        key: existing.key,
+                        present: false,
+                        completes_normally: false,
+                        fixed_inputs: false
+                    },
+                false ->
+                    CalleeSummaryRow {
+                        key: existing.key,
+                        present: true,
+                        completes_normally: existing.completes_normally,
+                        fixed_inputs: existing.fixed_inputs && incoming.fixed_inputs
+                    }
+            }
+    }
+}
+
+// Mirrors Rust `CalleeSummaries::insert_key` / `block_key` O(1) monotonic-tail fast path.
+public machine insert_callee_summary_row(
+    rows: @mutable [CalleeSummaryRow],
+    count: u64,
+    incoming: CalleeSummaryRow
+) -> CalleeSummaryInsertResult
+    requires count <= rows.length
+    ensures result.new_count <= rows.length
+{
+    match count == 0u64 {
+        true ->
+            match rows.length == 0u64 {
+                true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: 0u64 },
+                false -> {
+                    rows[0u64] = incoming;
+                    CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_APPENDED_TAIL, new_count: 1u64 }
+                }
+            },
+        false -> {
+            let last_idx: u64 = count - 1u64;
+            let last: CalleeSummaryRow = rows[last_idx];
+            match incoming.key > last.key {
+                true ->
+                    match count >= rows.length {
+                        true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: count },
+                        false -> {
+                            rows[count] = incoming;
+                            CalleeSummaryInsertResult {
+                                path_kind: SUMMARY_INSERT_APPENDED_TAIL,
+                                new_count: count + 1u64
+                            }
+                        }
+                    },
+                false ->
+                    match incoming.key == last.key {
+                        true -> {
+                            rows[last_idx] = merge_summary_row(last, incoming);
+                            CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_MERGED_TAIL, new_count: count }
+                        },
+                        false -> {
+                            let pos: u64 = find_pos(@rows[..], 0u64, count, incoming.key);
+                            match pos < count {
+                                true ->
+                                    match rows[pos].key == incoming.key {
+                                        true -> {
+                                            rows[pos] = merge_summary_row(rows[pos], incoming);
+                                            CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_BINARY, new_count: count }
+                                        },
+                                        false ->
+                                            match count >= rows.length {
+                                                true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: count },
+                                                false -> {
+                                                    shift_rows_right(rows, count, pos);
+                                                    rows[pos] = incoming;
+                                                    CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_BINARY, new_count: count + 1u64 }
+                                                }
+                                            }
+                                    },
+                                false -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: count }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine find_pos(
+        rows: @[CalleeSummaryRow],
+        low: u64,
+        high: u64,
+        key: u64
+    ) -> u64
+        requires low <= high
+        requires high <= rows.length
+        terminates by high - low
+        ensures result <= high
+    {
+        match low >= high {
+            true -> low,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                match rows[mid].key < key {
+                    true -> {
+                        let next_low: u64 = mid + 1u64;
+                        match high - next_low < high - low {
+                            true -> find_pos(rows, next_low, high, key),
+                            false -> low
+                        }
+                    },
+                    false ->
+                        match mid - low < high - low {
+                            true -> find_pos(rows, low, mid, key),
+                            false -> low
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_rows_right(
+        rows: @mutable [CalleeSummaryRow],
+        write_idx: u64,
+        stop_idx: u64
+    )
+        requires stop_idx <= write_idx
+        requires write_idx < rows.length
+        terminates by write_idx - stop_idx
+    {
+        match write_idx <= stop_idx {
+            true -> {
+            },
+            false -> {
+                let prev: u64 = write_idx - 1u64;
+                rows[write_idx] = rows[prev];
+                shift_rows_right(rows, prev, stop_idx)
+            }
+        }
     }
 }

@@ -16,7 +16,7 @@ use matrix::{
     FiniteAxisKind, MatrixCoverage, finite_axes, first_uncovered_assignment, format_assignment,
 };
 use storage_stability::{
-    CoverageBinding, coverage_bindings, guard_may_change_storage, unchanged_subject,
+    CoverageBinding, coverage_bindings_with_pending, guard_may_change_storage, unchanged_subject,
 };
 use subjects::same_coverage_subject;
 
@@ -30,7 +30,12 @@ pub(crate) fn validate_case_dispatch_exhaustiveness_in(
     cohort: &crate::lowerer::TypingCohort<'_>,
 ) -> Result<(), Diagnostic> {
     let mut run = Vec::new();
-    for (ordinal, machine) in program.machines.iter().enumerate() {
+    let skip_before = if cohort.completed_machines.is_empty() {
+        cohort.machines
+    } else {
+        0
+    };
+    for (ordinal, machine) in program.machines.iter().enumerate().skip(skip_before) {
         if ordinal < cohort.machines && !cohort.completes(machine.symbol) {
             continue;
         }
@@ -84,17 +89,24 @@ fn ensure_coverage_bindings(scope: &mut DispatchScope<'_>, ready: &mut bool) {
         return;
     }
     *ready = true;
-    scope.bindings = coverage_bindings(scope);
+    let (bindings, mut unresolved_inferred_locals) = coverage_bindings_with_pending(scope);
+    scope.bindings = bindings;
     // A local typed from its initializer can read another local, as
     // the hoisted subject `items[index]` reads `index`. Its type is
-    // only known once that local has a binding, so repeat until no
-    // binding changes; each pass can settle at least one more local.
-    for _ in 0..scope.program.state_locals(scope.state).count() {
-        let next = coverage_bindings(scope);
+    // only known once that local has a binding, so repeat only while
+    // inferred/captured locals remain unresolved; each pass can settle
+    // at least one more local.
+    let max_extra_passes = unresolved_inferred_locals;
+    for _ in 0..max_extra_passes {
+        if unresolved_inferred_locals == 0 {
+            break;
+        }
+        let (next, next_unresolved) = coverage_bindings_with_pending(scope);
         if next == scope.bindings {
             break;
         }
         scope.bindings = next;
+        unresolved_inferred_locals = next_unresolved;
     }
 }
 

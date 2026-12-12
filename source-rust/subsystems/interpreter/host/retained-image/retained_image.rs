@@ -89,6 +89,21 @@ fn execute_prepared_with_host(
     execute_installed(host, installation, quantum)
 }
 
+fn resolve_execution_target<'request>(
+    request: &TerminalRuntimeRequest<'request>,
+) -> Result<&'request str, TerminalRuntimeError> {
+    request
+        .target
+        .or_else(|| {
+            request
+                .provisions
+                .map(|provisions| provisions.target_slot().owner.target_name())
+        })
+        .ok_or(TerminalRuntimeError::InvalidProvision(
+            "native layout inspection requires the completed image's target",
+        ))
+}
+
 fn admit_prepared_installation(
     host: &HostedTerminalProgram<'_>,
     layouts: Option<&PreparedNativeImageLayouts>,
@@ -96,20 +111,15 @@ fn admit_prepared_installation(
     let Some(prepared) = layouts else {
         return host.admit_runtime_supplies(None);
     };
-    let execution_target = host.request().target.or_else(|| {
-        host.request()
-            .provisions
-            .map(|provisions| provisions.target_slot().owner.target_name())
-    });
-    let Some(target) = execution_target else {
+    let target = resolve_execution_target(host.request())?;
+    if target != prepared.target {
+        let _ =
+            require_valid_inspection(target::NativeTarget::from_omega_target_name(Some(target)))?;
         return Err(TerminalRuntimeError::InvalidProvision(
-            "native layout inspection requires the completed image's target",
+            "native layout inspection names another artifact or target",
         ));
-    };
-    let _ = require_valid_inspection(target::NativeTarget::from_omega_target_name(Some(target)))?;
-    if *host.request().artifact.manifest().identity().as_bytes() != prepared.manifest_identity
-        || target != prepared.target
-    {
+    }
+    if *host.request().artifact.manifest().identity().as_bytes() != prepared.manifest_identity {
         return Err(TerminalRuntimeError::InvalidProvision(
             "native layout inspection names another artifact or target",
         ));
@@ -303,16 +313,7 @@ fn inspect(
     request: &TerminalRuntimeRequest<'_>,
 ) -> Result<TerminalNativeCodeLayoutEnvironment, TerminalRuntimeError> {
     let artifact = request.artifact;
-    let execution_target = request.target.or_else(|| {
-        request
-            .provisions
-            .map(|provisions| provisions.target_slot().owner.target_name())
-    });
-    let Some(target) = execution_target else {
-        return Err(TerminalRuntimeError::InvalidProvision(
-            "native layout inspection requires the completed image's target",
-        ));
-    };
+    let target = resolve_execution_target(request)?;
     let selected_target =
         require_valid_inspection(target::NativeTarget::from_omega_target_name(Some(target)))?;
     if image.psi_artifact().manifest().identity() != artifact.manifest().identity()

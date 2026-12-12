@@ -174,25 +174,40 @@ machine step_types_loop(
         false -> {
             let kind: u8 = entry_kinds[cursor];
             let before: u64 = current_version;
-            let after: u64 = match kind == STEP_KIND_KEEP {
-                true -> before,
-                false -> before + 1u64
-            };
-            let next_spells: u64 = match kind == STEP_KIND_KEEP {
-                true -> spell_calls,
-                false -> spell_calls + 1u64
-            };
-            let target: u64 = match kind == STEP_KIND_ADD {
-                true -> before,
-                false -> after
-            };
-            steps_out[cursor] = CastStepTypePlan {
-                before_version: before as u32,
-                after_version: after as u32,
-                target_version: target as u32,
-                result_version: after as u32
-            };
-            step_types_loop(entry_kinds, cursor + 1u64, after, next_spells, steps_out)
+            transition kind == STEP_KIND_KEEP {
+                true -> {
+                    steps_out[cursor] = CastStepTypePlan {
+                        before_version: before as u32,
+                        after_version: before as u32,
+                        target_version: before as u32,
+                        result_version: before as u32
+                    };
+                    step_types_loop(entry_kinds, cursor + 1u64, before, spell_calls, steps_out)
+                },
+                false -> {
+                    let after: u64 = before + 1u64;
+                    transition kind == STEP_KIND_ADD {
+                        true -> {
+                            steps_out[cursor] = CastStepTypePlan {
+                                before_version: before as u32,
+                                after_version: after as u32,
+                                target_version: before as u32,
+                                result_version: after as u32
+                            };
+                            step_types_loop(entry_kinds, cursor + 1u64, after, spell_calls + 1u64, steps_out)
+                        },
+                        false -> {
+                            steps_out[cursor] = CastStepTypePlan {
+                                before_version: before as u32,
+                                after_version: after as u32,
+                                target_version: after as u32,
+                                result_version: after as u32
+                            };
+                            step_types_loop(entry_kinds, cursor + 1u64, after, spell_calls + 1u64, steps_out)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -216,4 +231,78 @@ public machine plan_domain_cast_step_types(
             },
         false -> step_types_loop(entry_kinds, 0u64, 1u64, 1u64, steps_out)
     }
+}
+
+public data CastRunFastPaths [copy] {
+    has_add: bool;
+    has_remove: bool;
+    needs_ancestor_check: bool;
+    needs_initial_atoms: bool;
+    needs_added_domains_scan: bool;
+}
+
+machine scan_run_entry_kinds(
+    entry_kinds: @[u8],
+    cursor: u64,
+    has_add: bool,
+    has_remove: bool
+) -> CastRunFastPaths
+    requires entry_kinds.length <= 4096u64
+    requires cursor <= entry_kinds.length
+    terminates by entry_kinds.length - cursor
+{
+    transition cursor == entry_kinds.length {
+        true ->
+            CastRunFastPaths {
+                has_add: has_add,
+                has_remove: has_remove,
+                needs_ancestor_check: has_add || has_remove,
+                needs_initial_atoms: has_add,
+                needs_added_domains_scan: has_add
+            },
+        false -> {
+            let kind: u8 = entry_kinds[cursor];
+            let next_add: bool = has_add || kind == STEP_KIND_ADD;
+            let next_remove: bool = has_remove || kind == STEP_KIND_REMOVE;
+            transition next_add && next_remove {
+                true ->
+                    CastRunFastPaths {
+                        has_add: true,
+                        has_remove: true,
+                        needs_ancestor_check: true,
+                        needs_initial_atoms: true,
+                        needs_added_domains_scan: true
+                    },
+                false -> scan_run_entry_kinds(entry_kinds, cursor + 1u64, next_add, next_remove)
+            }
+        }
+    }
+}
+
+// Mirrors `account_run` run-level fast-path gating: pure `=Keep` runs skip the
+// redundant ancestor walk, and runs without `+Add` skip `initial_atoms` and
+// `added_domains` collection.
+public machine plan_cast_run_fast_paths(
+    entry_kinds: @[u8]
+) -> CastRunFastPaths
+    requires entry_kinds.length <= 4096u64
+{
+    scan_run_entry_kinds(entry_kinds, 0u64, false, false)
+}
+
+// Mirrors `account_run` reference-view wrapping: `before` is only assigned on
+// entry 0 (`first_before`) or on `+Add` entries (`cast.target_type = before`),
+// so subsequent `=Keep` and `-Remove` entries skip wrapping `before`.
+public machine step_needs_before_view_wrap(
+    position: u64,
+    entry_kind: u8
+) -> bool {
+    position == 0u64 || entry_kind == STEP_KIND_ADD
+}
+
+// Mirrors `domain_label`: only names containing `::` can strip a carrier prefix.
+public machine domain_label_may_strip_carrier_prefix(
+    has_double_colon: bool
+) -> bool {
+    has_double_colon
 }

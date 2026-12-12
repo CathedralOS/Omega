@@ -85,19 +85,31 @@ pub(crate) fn retain_descriptors(
     Ok(())
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
+fn parse_private_descriptor_name(name_bytes: &[u8]) -> Option<i32> {
+    if name_bytes.is_empty() {
+        return None;
+    }
+    let mut descriptor: i32 = 0;
+    for &byte in name_bytes {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        descriptor = descriptor
+            .checked_mul(10)?
+            .checked_add(i32::from(byte - b'0'))?;
+    }
+    (descriptor >= 3).then_some(descriptor)
+}
+
 #[cfg(not(target_os = "linux"))]
 fn ambient_descriptors() -> io::Result<Vec<i32>> {
     let mut descriptors = Vec::new();
     for entry in std::fs::read_dir("/dev/fd")? {
         let entry = entry?;
-        let file_name = entry.file_name();
-        let Some(name) = file_name.to_str() else {
-            continue;
-        };
-        let Ok(descriptor) = name.parse::<i32>() else {
-            continue;
-        };
-        if descriptor >= 3 {
+        if let Some(descriptor) =
+            parse_private_descriptor_name(entry.file_name().as_encoded_bytes())
+        {
             descriptors.push(descriptor);
         }
     }
@@ -106,4 +118,21 @@ fn ambient_descriptors() -> io::Result<Vec<i32>> {
         descriptors.dedup();
     }
     Ok(descriptors)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_descriptor_parser_accepts_decimal_fds_above_stderr() {
+        assert_eq!(parse_private_descriptor_name(b""), None);
+        assert_eq!(parse_private_descriptor_name(b"0"), None);
+        assert_eq!(parse_private_descriptor_name(b"2"), None);
+        assert_eq!(parse_private_descriptor_name(b"3"), Some(3));
+        assert_eq!(parse_private_descriptor_name(b"128"), Some(128));
+        assert_eq!(parse_private_descriptor_name(b"-4"), None);
+        assert_eq!(parse_private_descriptor_name(b"4a"), None);
+        assert_eq!(parse_private_descriptor_name(b"999999999999"), None);
+    }
 }

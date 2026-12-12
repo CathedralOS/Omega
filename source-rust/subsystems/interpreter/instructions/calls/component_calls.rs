@@ -224,10 +224,39 @@ impl<'artifact> TerminalExecution<'artifact> {
                             .and_then(|slot| domains.get(slot))
                             .filter(|domain| domain.id == *identity)
                             .or_else(|| {
-                                domains
+                                let first = domains.first()?;
+                                if *identity < first.id {
+                                    return None;
+                                }
+                                if *identity == first.id {
+                                    return Some(first);
+                                }
+                                let last_index = domains.len() - 1;
+                                if last_index == 0 {
+                                    return None;
+                                }
+                                let last = &domains[last_index];
+                                if *identity > last.id {
+                                    return None;
+                                }
+                                if *identity == last.id {
+                                    return Some(last);
+                                }
+                                if last_index <= 1 {
+                                    return None;
+                                }
+                                let first_raw = first.id.get();
+                                let offset = (identity.get() - first_raw) as usize;
+                                if last.id.get() - first_raw == last_index as u64 {
+                                    return Some(&domains[offset]);
+                                }
+                                if offset < last_index && domains[offset].id == *identity {
+                                    return Some(&domains[offset]);
+                                }
+                                domains[1..last_index]
                                     .binary_search_by_key(identity, |domain| domain.id)
                                     .ok()
-                                    .map(|domain_index| &domains[domain_index])
+                                    .map(|domain_index| &domains[domain_index + 1])
                             });
                         domain.is_some_and(|domain| {
                             domain.carrier == left.structural_type

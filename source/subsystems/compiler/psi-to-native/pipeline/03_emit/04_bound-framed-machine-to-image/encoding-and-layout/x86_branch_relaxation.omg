@@ -175,14 +175,19 @@ public machine sort_block_offsets(
         entry_index: u64,
         len: u64
     )
-        requires entry_index <= len && len <= entries.length
+        requires entry_index >= 1u64 && entry_index <= len && len <= entries.length
         terminates by len - entry_index
     {
         transition entry_index < len {
             true -> {
                 let key: BlockOffsetEntry = entries[entry_index];
-                inner(entries, entry_index, key);
-                outer(entries, entry_index + 1u64, len)
+                transition entries[entry_index - 1u64].block_id > key.block_id {
+                    true -> {
+                        inner(entries, entry_index, key);
+                        outer(entries, entry_index + 1u64, len)
+                    },
+                    _ -> outer(entries, entry_index + 1u64, len)
+                }
             },
             _ -> done()
         }
@@ -227,31 +232,48 @@ public machine lookup_block_offset(
 ) -> OptU64
     requires count <= entries.length
 {
-    bsearch(entries, 0u64, count, count, block_id)
+    bsearch(entries, 0u64, count, block_id)
 
     machine bsearch(
         entries: @[BlockOffsetEntry],
         lo: u64,
-        hi: u64,
-        remaining: u64,
+        span: u64,
         block_id: u64
     ) -> OptU64
-        requires lo <= hi && hi <= entries.length
-        terminates by remaining
+        requires lo <= entries.length && span <= entries.length - lo
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let half: u64 = (hi - lo) / 2u64;
-                let mid: u64 = lo + half;
-                let cur: BlockOffsetEntry = entries[mid];
-                transition cur.block_id == block_id {
-                    true -> OptU64 { some: true, value: cur.offset },
-                    _ -> {
-                        transition cur.block_id < block_id {
-                            true -> bsearch(entries, mid + 1u64, hi, remaining - 1u64, block_id),
-                            _ -> bsearch(entries, lo, mid, remaining - 1u64, block_id)
+                let half: u64 = span >> 1u64;
+                match half < span && half < entries.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < entries.length && rem >= 1u64 {
+                            true -> {
+                                let cur: BlockOffsetEntry = entries[mid];
+                                transition cur.block_id == block_id {
+                                    true -> OptU64 { some: true, value: cur.offset },
+                                    _ -> {
+                                        transition cur.block_id < block_id {
+                                            true -> {
+                                                let right_lo: u64 = mid + 1u64;
+                                                let right_span: u64 = rem - 1u64;
+                                                match right_lo <= entries.length && right_span <= entries.length - right_lo && right_span < span {
+                                                    true -> bsearch(entries, right_lo, right_span, block_id),
+                                                    _ -> OptU64 { some: false, value: 0u64 }
+                                                }
+                                            },
+                                            _ -> bsearch(entries, lo, half, block_id)
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> OptU64 { some: false, value: 0u64 }
                         }
-                    }
+                    },
+                    _ -> OptU64 { some: false, value: 0u64 }
                 }
             },
             _ -> OptU64 { some: false, value: 0u64 }

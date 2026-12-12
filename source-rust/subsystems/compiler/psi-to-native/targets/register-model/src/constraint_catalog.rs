@@ -340,6 +340,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub store64_pair: Option<RegisterConstraintKey>,
     pub packed_load128_pair: Option<RegisterConstraintKey>,
     pub packed_store128_pair: Option<RegisterConstraintKey>,
+    pub multiply_i64_immediate: Option<RegisterConstraintKey>,
     pub multiply_add_i64: Option<RegisterConstraintKey>,
     pub vzeroupper: Option<RegisterConstraintKey>,
     pub packed_load_512: Option<RegisterConstraintKey>,

@@ -64,15 +64,38 @@ pub(crate) fn provider_candidates(
             position,
         ));
     }
-    static_providers.sort_unstable_by_key(|(key, _)| *key);
+    if static_providers.len() > 1 && !static_providers.is_sorted_by_key(|(key, _)| *key) {
+        static_providers.sort_unstable_by_key(|(key, _)| *key);
+    }
+    let boundary_symbol_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
+    let boundary_index: Option<Vec<((u32, u32), semantic_vocabulary::BoundaryMachineId)>> =
+        (supplied.len() > 1 && boundaries.len() > 8).then(|| {
+            let mut entries: Vec<_> = boundaries
+                .iter()
+                .map(|(boundary, &symbol)| (boundary_symbol_key(symbol), boundary))
+                .collect();
+            if entries.len() > 1 && !entries.is_sorted_by_key(|(key, _)| *key) {
+                entries.sort_unstable_by_key(|(key, _)| *key);
+            }
+            entries
+        });
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     let rows = (|| {
         let mut rows = Vec::with_capacity(supplied.len());
         for row in supplied {
-            let boundary = boundaries
-                .iter()
-                .find_map(|(boundary, symbol)| (*symbol == row.requirement).then_some(boundary))
-                .ok_or("a supplied requirement has no boundary declaration")?;
+            let boundary = match &boundary_index {
+                Some(entries) => {
+                    let key = boundary_symbol_key(row.requirement);
+                    let start = entries.partition_point(|(entry_key, _)| *entry_key < key);
+                    entries
+                        .get(start)
+                        .and_then(|&(entry_key, id)| (entry_key == key).then_some(id))
+                }
+                None => boundaries.iter().find_map(|(boundary, symbol)| {
+                    (*symbol == row.requirement).then_some(boundary)
+                }),
+            }
+            .ok_or("a supplied requirement has no boundary declaration")?;
             let requirement = module
                 .boundary_machine(boundary)
                 .ok_or("a supplied requirement's boundary was not published")?
@@ -98,39 +121,45 @@ pub(crate) fn provider_candidates(
                 row.provider,
                 &mut identities,
             )?);
-            let key = source_key(
-                typed.implementation_value_head(row.provider),
-                row.requirement,
-            );
-            let begin = static_providers.partition_point(|(candidate, _)| *candidate < key);
-            let end = begin
-                + static_providers[begin..].partition_point(|(candidate, _)| *candidate == key);
-            if begin != end {
-                let mut seen_boundaries = Vec::with_capacity(end - begin);
-                for &(_, position) in &static_providers[begin..end] {
-                    let question = &static_conformances[position];
-                    let stated = question
-                        .provider
-                        .as_ref()
-                        .ok_or("a static provider question lost its prepared candidate")?;
-                    if seen_boundaries.contains(&stated.boundary) {
-                        return Err("a supplied candidate has competing static provider questions");
+            if !static_providers.is_empty() {
+                let key = source_key(
+                    typed.implementation_value_head(row.provider),
+                    row.requirement,
+                );
+                let begin = static_providers.partition_point(|(candidate, _)| *candidate < key);
+                let end = begin
+                    + static_providers[begin..].partition_point(|(candidate, _)| *candidate == key);
+                if begin != end {
+                    let mut seen_boundaries = Vec::with_capacity(end - begin);
+                    for &(_, position) in &static_providers[begin..end] {
+                        let question = &static_conformances[position];
+                        let stated = question
+                            .provider
+                            .as_ref()
+                            .ok_or("a static provider question lost its prepared candidate")?;
+                        if seen_boundaries.contains(&stated.boundary) {
+                            return Err(
+                                "a supplied candidate has competing static provider questions",
+                            );
+                        }
+                        seen_boundaries.push(stated.boundary);
+                        if boundaries.get(stated.boundary) != Some(&row.requirement)
+                            || stated.declaration != provider_declaration
+                            || !matches!(
+                                question.implementation,
+                                terminal_check_tables::contracts::StaticImplementation::Machine(id)
+                                    if id == row.machine
+                            )
+                        {
+                            return Err(
+                                "a static provider question changes its supplied candidate",
+                            );
+                        }
                     }
-                    seen_boundaries.push(stated.boundary);
-                    if boundaries.get(stated.boundary) != Some(&row.requirement)
-                        || stated.declaration != provider_declaration
-                        || !matches!(
-                            question.implementation,
-                            terminal_check_tables::contracts::StaticImplementation::Machine(id)
-                                if id == row.machine
-                        )
-                    {
-                        return Err("a static provider question changes its supplied candidate");
-                    }
+                    // The complete question retains this exact row and proves its
+                    // required header before the one final catalog publication.
+                    continue;
                 }
-                // The complete question retains this exact row and proves its
-                // required header before the one final catalog publication.
-                continue;
             }
             rows.push(terminal_psi::ProviderCandidateConformance {
                 boundary,
@@ -169,25 +198,27 @@ pub(crate) fn provider_candidates(
     })();
     module.identities = identities.build();
     let mut rows = rows?;
-    let text = |identity: terminal_psi::TerminalIdentityIndex| {
-        module.identities.text(identity).unwrap_or_default()
-    };
-    rows.sort_by(|left, right| {
-        (
-            left.boundary,
-            text(left.provider_identity),
-            text(left.provider_declaration.identity()),
-            text(left.candidate_identity),
-            left.candidate,
-        )
-            .cmp(&(
-                right.boundary,
-                text(right.provider_identity),
-                text(right.provider_declaration.identity()),
-                text(right.candidate_identity),
-                right.candidate,
-            ))
-    });
+    if rows.len() > 1 {
+        let text = |identity: terminal_psi::TerminalIdentityIndex| {
+            module.identities.text(identity).unwrap_or_default()
+        };
+        rows.sort_by(|left, right| {
+            (
+                left.boundary,
+                text(left.provider_identity),
+                text(left.provider_declaration.identity()),
+                text(left.candidate_identity),
+                left.candidate,
+            )
+                .cmp(&(
+                    right.boundary,
+                    text(right.provider_identity),
+                    text(right.provider_declaration.identity()),
+                    text(right.candidate_identity),
+                    right.candidate,
+                ))
+        });
+    }
     Ok(rows)
 }
 

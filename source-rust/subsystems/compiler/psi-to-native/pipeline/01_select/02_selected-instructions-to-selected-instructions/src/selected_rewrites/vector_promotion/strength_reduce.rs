@@ -482,6 +482,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
     let sub_row = environment
         .constraint(keys.subtract_i64)
         .filter(|row| row.operands.len() == 3);
+    let immediate_product = keys
+        .multiply_i64_immediate
+        .and_then(|key| environment.constraint(key))
+        .filter(|row| is_untied_row(row, 2));
     let mul_row = environment
         .constraint(keys.multiply_i64)
         .filter(|row| row.operands.len() == 3);
@@ -649,11 +653,53 @@ pub(crate) fn strength_reduce_constant_multiplies(
                 let rhs = inst.operands[1].virtual_register;
                 let dst = inst.operands[2].virtual_register;
                 let pair = lookup_const(rhs, &local_consts)
-                    .map(|c| (lhs, c))
-                    .or_else(|| lookup_const(lhs, &local_consts).map(|c| (rhs, c)));
-                if let Some((idx, c)) = pair
-                    && let Some(decomp) = decompose_mul_constant(c, max_add_shift, 63)
+                    .map(|factor| (lhs, factor))
+                    .or_else(|| lookup_const(lhs, &local_consts).map(|factor| (rhs, factor)));
+                let decomposition =
+                    pair.and_then(|(_, factor)| decompose_mul_constant(factor, max_add_shift, 63));
+                // Keep one-instruction shifts and scaled adds. For a remaining
+                // product, use a single IMUL when its sign-extended immediate
+                // reproduces the full 64-bit bit pattern. This runs after DAG
+                // extraction so the original product remains available there.
+                if let Some((source, factor)) = pair
+                    && !matches!(
+                        decomposition,
+                        Some(
+                            MulDecomp::Zero
+                                | MulDecomp::One
+                                | MulDecomp::Shift(_)
+                                | MulDecomp::AddShifted { b: 0, .. }
+                        )
+                    )
+                    && let Some(row) = immediate_product
+                    && !row_clobbers_beyond(row, &inst.clobbers)
+                    && let Ok(immediate) = i32::try_from(factor as i64)
                 {
+                    let kind = if let SelectedInstructionKind::ExactMultiplyI64 {
+                        obligation,
+                        accepted_fact,
+                    } = inst.kind
+                    {
+                        SelectedInstructionKind::ExactMultiplyI64Immediate {
+                            immediate,
+                            obligation,
+                            accepted_fact,
+                        }
+                    } else {
+                        SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate }
+                    };
+                    new_insts.push(SelectedInstruction {
+                        id: inst.id,
+                        kind,
+                        constraint: row.key,
+                        operands: make_operands(row, &[source, dst]),
+                        implicit_uses: row.implicit_uses.clone(),
+                        implicit_defs: row.implicit_defs.clone(),
+                        clobbers: row.clobbers.clone(),
+                        provenance: std::mem::take(&mut inst.provenance),
+                    });
+                    handled = true;
+                } else if let (Some((idx, _)), Some(decomp)) = (pair, decomposition) {
                     match decomp {
                         MulDecomp::Zero => {
                             if let Some(mrow) = mat_row
@@ -2577,7 +2623,9 @@ pub(crate) fn fuse_shifted_alu_and_adds(
         .iter()
         .map(|a| a.instruction)
         .collect();
-    mem_inst_ids.sort_unstable();
+    if !mem_inst_ids.is_sorted() {
+        mem_inst_ids.sort_unstable();
+    }
 
     let settlement_positions: Vec<(SelectedBlockId, usize)> = function
         .boundary_settlements
@@ -2595,10 +2643,10 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     let flag_users = cmp_row
         .filter(|_| {
             is_aarch64
-                && function
-                    .blocks
-                    .iter()
-                    .any(|b| b.instructions.iter().any(|i| shifted_flag_consumer(i.kind)))
+                && function.blocks.iter().any(|b| {
+                    b.instructions.len() >= 2
+                        && b.instructions.iter().any(|i| shifted_flag_consumer(i.kind))
+                })
         })
         .map(|row| FlagUsers::new(&function.blocks, &row.implicit_defs));
 
@@ -2648,9 +2696,10 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 };
                 if let Some(fold) = fold
                     && folder.can_move(&fold, k)
-                    && !settlement_positions
-                        .iter()
-                        .any(|&(id, pos)| id == block.id && (fold.first()..=k).contains(&pos))
+                    && (!has_settlements
+                        || !settlement_positions
+                            .iter()
+                            .any(|&(id, pos)| id == block.id && (fold.first()..=k).contains(&pos)))
                 {
                     let (key, row, operands) =
                         if block.instructions[k].kind == SelectedInstructionKind::ZeroExtendU32 {
@@ -2683,9 +2732,9 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     inst.kind = fold.kind;
                     inst.constraint = key;
                     inst.operands = operands;
-                    inst.implicit_defs = row.implicit_defs.clone();
-                    inst.implicit_uses = row.implicit_uses.clone();
-                    inst.clobbers = row.clobbers.clone();
+                    inst.implicit_defs.clone_from(&row.implicit_defs);
+                    inst.implicit_uses.clone_from(&row.implicit_uses);
+                    inst.clobbers.clone_from(&row.clobbers);
                     block_changed = true;
                     any_fused = true;
                     continue;
@@ -2831,9 +2880,9 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                         erow,
                                         &[src_op.virtual_register, dst_op.virtual_register],
                                     );
-                                    dst_inst.implicit_uses = erow.implicit_uses.clone();
-                                    dst_inst.implicit_defs = erow.implicit_defs.clone();
-                                    dst_inst.clobbers = erow.clobbers.clone();
+                                    dst_inst.implicit_uses.clone_from(&erow.implicit_uses);
+                                    dst_inst.implicit_defs.clone_from(&erow.implicit_defs);
+                                    dst_inst.clobbers.clone_from(&erow.clobbers);
                                     merge_provenance_into(&mut dst_inst.provenance, sh_prov);
                                     deleted[sh_pos] = true;
                                     uses[sh_idx] = 0;

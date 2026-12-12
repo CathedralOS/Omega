@@ -74,13 +74,11 @@ impl LinuxLaunchSpec {
         } else {
             build_sorted_env(std::env::vars_os(), env_entries)
         };
-        let path_value = env_vars
-            .binary_search_by(|(existing_name, _)| {
-                existing_name.as_os_str().cmp(std::ffi::OsStr::new("PATH"))
-            })
-            .ok()
-            .map(|entry_index| env_vars[entry_index].1.clone())
-            .or_else(|| std::env::var_os("PATH"));
+        let path_value = lookup_sorted_by(&env_vars, |(existing_name, _)| {
+            existing_name.as_os_str().cmp(std::ffi::OsStr::new("PATH"))
+        })
+        .map(|entry_index| env_vars[entry_index].1.clone())
+        .or_else(|| std::env::var_os("PATH"));
 
         let mut envp = Vec::with_capacity(env_vars.len());
         for (name, value) in env_vars {
@@ -144,12 +142,12 @@ fn resolve_program_candidates(
     let mut candidates = Vec::new();
     if let Some(path) = path_value {
         for dir in path.as_bytes().split(|&b| b == b':') {
-            let mut full = if dir.is_empty() {
-                b".".to_vec()
-            } else {
-                dir.to_vec()
-            };
-            if !full.ends_with(b"/") {
+            let base: &[u8] = if dir.is_empty() { b"." } else { dir };
+            let needs_slash = !base.ends_with(b"/");
+            let mut full =
+                Vec::with_capacity(base.len() + usize::from(needs_slash) + prog_bytes.len());
+            full.extend_from_slice(base);
+            if needs_slash {
                 full.push(b'/');
             }
             full.extend_from_slice(prog_bytes);
@@ -182,7 +180,11 @@ fn trampoline_memfd() -> io::Result<RawFd> {
         let owned = unsafe { OwnedFd::from_raw_fd(raw) };
         // Guarantee `mfd >= 4` so `posix_spawn_file_actions_adddup2(..., 0..=3)`
         // cannot clobber `/proc/self/fd/{mfd}` before `execve` opens it.
-        let owned = rustix::io::fcntl_dupfd_cloexec(&owned, 4).map_err(|err| err.raw_os_error())?;
+        let owned = if owned.as_raw_fd() >= 4 {
+            owned
+        } else {
+            rustix::io::fcntl_dupfd_cloexec(&owned, 4).map_err(|err| err.raw_os_error())?
+        };
         let mut offset = 0usize;
         while offset < TRAMPOLINE_ELF.len() {
             match rustix::io::write(&owned, &TRAMPOLINE_ELF[offset..]) {
@@ -292,6 +294,13 @@ pub(crate) struct LinuxTrampolineChild {
     resource_usage: Option<ProcessResourceUsage>,
 }
 
+fn relocate_descriptor_above_reserved(descriptor: OwnedFd) -> io::Result<OwnedFd> {
+    if descriptor.as_raw_fd() >= 4 {
+        return Ok(descriptor);
+    }
+    rustix::io::fcntl_dupfd_cloexec(&descriptor, 4).map_err(io::Error::from)
+}
+
 fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [-1 as libc::c_int; 2];
     // SAFETY: `fds` is a valid 2-element array.
@@ -352,12 +361,12 @@ impl LinuxTrampolineChild {
 
         let (mut ctrl_parent, ctrl_child) = UnixStream::pair()?;
 
-        // Relocate all four child descriptors to `>= 4` so `adddup2(src, 0..=3)`
+        // Relocate any child descriptor below `4` so `adddup2(src, 0..=3)`
         // never overwrites an unconsumed source descriptor and clears CLOEXEC on 0..=3.
-        let child_stdin = rustix::io::fcntl_dupfd_cloexec(&child_stdin, 4)?;
-        let child_stdout = rustix::io::fcntl_dupfd_cloexec(&child_stdout, 4)?;
-        let child_stderr = rustix::io::fcntl_dupfd_cloexec(&child_stderr, 4)?;
-        let ctrl_child = rustix::io::fcntl_dupfd_cloexec(&ctrl_child, 4)?;
+        let child_stdin = relocate_descriptor_above_reserved(child_stdin)?;
+        let child_stdout = relocate_descriptor_above_reserved(child_stdout)?;
+        let child_stderr = relocate_descriptor_above_reserved(child_stderr)?;
+        let ctrl_child = relocate_descriptor_above_reserved(ctrl_child.into())?;
 
         let mut fa = FileActionsGuard::new()?;
         fa.add_dup2(child_stdin.as_raw_fd(), 0)?;
@@ -641,7 +650,7 @@ fn send_launch_spec(control_stream: &mut UnixStream, spec: &LinuxLaunchSpec) -> 
             unsafe {
                 std::slice::from_raw_parts(
                     root.seccomp_filter.as_ptr().cast::<u8>(),
-                    root.seccomp_filter.len() * size_of::<libc::sock_filter>(),
+                    std::mem::size_of_val(root.seccomp_filter),
                 )
             }
         };
@@ -720,7 +729,7 @@ fn build_sorted_env(
                 {
                     env_vars.push((name, override_value));
                 } else {
-                    match env_vars.binary_search_by(|(existing_name, _)| {
+                    match search_sorted_by(&env_vars, |(existing_name, _)| {
                         existing_name.as_os_str().cmp(name.as_os_str())
                     }) {
                         Ok(existing_index) => env_vars[existing_index].1 = override_value,
@@ -729,7 +738,7 @@ fn build_sorted_env(
                 }
             }
             None => {
-                if let Ok(existing_index) = env_vars.binary_search_by(|(existing_name, _)| {
+                if let Some(existing_index) = lookup_sorted_by(&env_vars, |(existing_name, _)| {
                     existing_name.as_os_str().cmp(name.as_os_str())
                 }) {
                     env_vars.remove(existing_index);
@@ -738,6 +747,65 @@ fn build_sorted_env(
         }
     }
     env_vars
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn search_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search_by(compare) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

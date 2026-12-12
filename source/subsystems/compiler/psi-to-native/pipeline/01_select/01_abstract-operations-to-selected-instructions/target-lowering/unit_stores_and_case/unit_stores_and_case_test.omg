@@ -341,8 +341,133 @@ public machine test_stores_case_and_borrowed_arrivals()
     let csum: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(16u64, 24u64, 64u64, 2u64, 2u64, @arms, 2u64);
     require_true(csum.error == |usc|::ERR_OK);
     require_true(csum.edge_clones_skipped == 1u64);
+    require_true(!csum.all_edges_trivial);
     require_true(csum.total_payloads == 1u64);
     require_true(csum.payload_offset_checksum == 24u64);
+
+    // When all arms have zero bindings and zero cleanup, skip reference_exits entirely
+    mutable trivial_arms: [|usc|::CaseArmSpec; 16] = arms;
+    trivial_arms[1u64].target_structural_params = 0u64;
+    trivial_arms[1u64].structural_bindings = 0u64;
+    let trivial_summary: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(16u64, 24u64, 64u64, 2u64, 2u64, @trivial_arms, 2u64);
+    require_true(trivial_summary.error == |usc|::ERR_OK);
+    require_true(trivial_summary.edge_clones_skipped == 2u64);
+    require_true(trivial_summary.all_edges_trivial);
+
+    // Structural case source resolution across home, borrowed block param, borrowed param, owned param, and rejections
+    mutable source_context: |usc|::FunctionRootContext = ctx;
+    source_context.params[1u64] = |usc|::ParamDecl {
+        place: 12u64,
+        structural_type: 102u64,
+        access: |usc|::ACCESS_SHARED_BORROW,
+        multiplicity: |usc|::MULT_AFFINE,
+        placement_id: 71u64,
+        backing_size: 8u64,
+        is_address_join_type: false
+    };
+    source_context.params[2u64] = |usc|::ParamDecl {
+        place: 13u64,
+        structural_type: 103u64,
+        access: |usc|::ACCESS_WRITE_ONLY_BORROW,
+        multiplicity: |usc|::MULT_AFFINE,
+        placement_id: 72u64,
+        backing_size: 8u64,
+        is_address_join_type: false
+    };
+    source_context.param_count = 3u64;
+    source_context.block_params[1u64] = |usc|::BlockParamEntry {
+        block: 3u64,
+        place: 14u64,
+        structural_type: 104u64,
+        access: |usc|::ACCESS_SHARED_BORROW,
+        multiplicity: |usc|::MULT_AFFINE,
+        backing_size: 16u64,
+        is_address_join_type: true,
+        in_address_joins: true,
+        in_block_views: false
+    };
+    source_context.block_param_count = 2u64;
+
+    let home_resolution: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
+        @source_context,
+        20u64,
+        |usc|::ACCESS_OWNED,
+        |usc|::MULT_AFFINE,
+        200u64,
+        false,
+        true
+    );
+    require_true(home_resolution.error == |usc|::ERR_OK);
+    require_true(home_resolution.source_kind == |usc|::CASE_SOURCE_HOME);
+
+    let block_borrow_resolution: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
+        @source_context,
+        14u64,
+        |usc|::ACCESS_SHARED_BORROW,
+        |usc|::MULT_AFFINE,
+        104u64,
+        true,
+        true
+    );
+    require_true(block_borrow_resolution.error == |usc|::ERR_OK);
+    require_true(block_borrow_resolution.source_kind == |usc|::CASE_SOURCE_BORROWED_BLOCK_PARAMETER);
+
+    let borrowed_param_resolution: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
+        @source_context,
+        12u64,
+        |usc|::ACCESS_SHARED_BORROW,
+        |usc|::MULT_AFFINE,
+        102u64,
+        true,
+        true
+    );
+    require_true(borrowed_param_resolution.error == |usc|::ERR_OK);
+    require_true(borrowed_param_resolution.source_kind == |usc|::CASE_SOURCE_BORROWED_PARAMETER);
+
+    let bad_borrow_class: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
+        @source_context,
+        12u64,
+        |usc|::ACCESS_SHARED_BORROW,
+        |usc|::MULT_AFFINE,
+        102u64,
+        false,
+        true
+    );
+    require_true(bad_borrow_class.error == |usc|::ERR_SHAPE_MISMATCH);
+
+    let owned_param_resolution: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
+        @source_context,
+        10u64,
+        |usc|::ACCESS_OWNED,
+        |usc|::MULT_AFFINE,
+        100u64,
+        false,
+        true
+    );
+    require_true(owned_param_resolution.error == |usc|::ERR_OK);
+    require_true(owned_param_resolution.source_kind == |usc|::CASE_SOURCE_OWNED_PARAMETER);
+
+    let bad_owned_shape: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
+        @source_context,
+        10u64,
+        |usc|::ACCESS_OWNED,
+        |usc|::MULT_AFFINE,
+        100u64,
+        false,
+        false
+    );
+    require_true(bad_owned_shape.error == |usc|::ERR_SHAPE_MISMATCH);
+
+    let write_only_rejected: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
+        @source_context,
+        13u64,
+        |usc|::ACCESS_WRITE_ONLY_BORROW,
+        |usc|::MULT_AFFINE,
+        103u64,
+        true,
+        true
+    );
+    require_true(write_only_rejected.error == |usc|::ERR_ACCESS_MISMATCH);
 
     // Region bounds violation fails closed
     let cbad: |usc|::CaseLoweringSummary = |usc|::validate_structural_case_terminator(48u64, 24u64, 64u64, 2u64, 2u64, @arms, 2u64);

@@ -320,3 +320,134 @@ public machine test_signature_free_diamond_inheritance_and_overload_refusal()
     assert_equal_u32(ambiguous_inherited.candidate_count, 2u32);
     assert_equal_u32(ambiguous_inherited.overload_owner_trait_symbol, 100u32);
 }
+
+public machine test_signature_free_leaf_fast_path_and_early_stop()
+    satisfies Stage02ServiceReachesAndRequirementsTests::run
+    crashes? Trap
+{
+    // Leaf trait (Trait 0, no parents) with 1 unique requirement and 2 overloaded requirements.
+    // Chain: Trait 1 (Child) -> Trait 2 (Parent) -> Trait 3 (Grandparent).
+    // Child and Parent both declare hash 9001; Grandparent should never be visited due to early stop.
+    mutable traits: [|signature_free_requirements|::TraitNodeRow; 4];
+    traits[0u64] = |signature_free_requirements|::TraitNodeRow {
+        trait_symbol: 200u32,
+        requirement_start: 0u32,
+        requirement_count: 3u32,
+        parent_edge_start: 0u32,
+        parent_edge_count: 0u32
+    };
+    traits[1u64] = |signature_free_requirements|::TraitNodeRow {
+        trait_symbol: 201u32,
+        requirement_start: 3u32,
+        requirement_count: 1u32,
+        parent_edge_start: 0u32,
+        parent_edge_count: 1u32
+    };
+    traits[2u64] = |signature_free_requirements|::TraitNodeRow {
+        trait_symbol: 202u32,
+        requirement_start: 4u32,
+        requirement_count: 1u32,
+        parent_edge_start: 1u32,
+        parent_edge_count: 1u32
+    };
+    traits[3u64] = |signature_free_requirements|::TraitNodeRow {
+        trait_symbol: 203u32,
+        requirement_start: 5u32,
+        requirement_count: 1u32,
+        parent_edge_start: 0u32,
+        parent_edge_count: 0u32
+    };
+    mutable parent_edges: [u32; 2];
+    parent_edges[0u64] = 2u32;
+    parent_edges[1u64] = 3u32;
+
+    mutable requirements: [|signature_free_requirements|::TraitRequirementRow; 6];
+    requirements[0u64] = |signature_free_requirements|::TraitRequirementRow {
+        requirement_symbol: 600u32,
+        name_hash: 8001u64,
+        is_visible_from_use: true
+    };
+    requirements[1u64] = |signature_free_requirements|::TraitRequirementRow {
+        requirement_symbol: 601u32,
+        name_hash: 8002u64,
+        is_visible_from_use: true
+    };
+    requirements[2u64] = |signature_free_requirements|::TraitRequirementRow {
+        requirement_symbol: 602u32,
+        name_hash: 8002u64,
+        is_visible_from_use: true
+    };
+    requirements[3u64] = |signature_free_requirements|::TraitRequirementRow {
+        requirement_symbol: 603u32,
+        name_hash: 9001u64,
+        is_visible_from_use: true
+    };
+    requirements[4u64] = |signature_free_requirements|::TraitRequirementRow {
+        requirement_symbol: 604u32,
+        name_hash: 9001u64,
+        is_visible_from_use: true
+    };
+    requirements[5u64] = |signature_free_requirements|::TraitRequirementRow {
+        requirement_symbol: 605u32,
+        name_hash: 9001u64,
+        is_visible_from_use: true
+    };
+
+    mutable visited_bitmap: [u64; 1];
+    mutable work_stack: [u32; 4];
+    visited_bitmap[0u64] = 0u64;
+    work_stack[0u64] = 999u32;
+
+    // Leaf unique lookup bypasses work_stack and visited_bitmap completely.
+    let leaf_ok: |signature_free_requirements|::SignatureFreeResolutionOutcome = |signature_free_requirements|::resolve_signature_free_requirement(
+        2u32,
+        |signature_free_requirements|::TRAIT_LOOKUP_UNIQUE,
+        0u32,
+        8001u64,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited_bitmap[..],
+        @mutable work_stack[..]
+    );
+    assert_equal_u32(leaf_ok.status, |signature_free_requirements|::SIGFREE_OK);
+    assert_equal_u32(leaf_ok.declaring_trait_symbol, 200u32);
+    assert_equal_u32(leaf_ok.requirement_symbol, 600u32);
+    assert_equal_u64(visited_bitmap[0u64], 0u64);
+    assert_equal_u32(work_stack[0u64], 999u32);
+
+    // Leaf same-owner overload attributes ambiguity to Trait 0 (200) without touching traversal scratch.
+    let leaf_overload: |signature_free_requirements|::SignatureFreeResolutionOutcome = |signature_free_requirements|::resolve_signature_free_requirement(
+        2u32,
+        |signature_free_requirements|::TRAIT_LOOKUP_UNIQUE,
+        0u32,
+        8002u64,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited_bitmap[..],
+        @mutable work_stack[..]
+    );
+    assert_equal_u32(leaf_overload.status, |signature_free_requirements|::SIGFREE_ERR_REQUIREMENT_NOT_UNIQUE);
+    assert_equal_u32(leaf_overload.candidate_count, 2u32);
+    assert_equal_u32(leaf_overload.overload_owner_trait_symbol, 200u32);
+    assert_equal_u64(visited_bitmap[0u64], 0u64);
+
+    // Multi-owner ambiguity between Trait 1 (Child) and Trait 2 (Parent) stops before visiting Trait 3 (Grandparent).
+    let early_stop: |signature_free_requirements|::SignatureFreeResolutionOutcome = |signature_free_requirements|::resolve_signature_free_requirement(
+        2u32,
+        |signature_free_requirements|::TRAIT_LOOKUP_UNIQUE,
+        1u32,
+        9001u64,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited_bitmap[..],
+        @mutable work_stack[..]
+    );
+    assert_equal_u32(early_stop.status, |signature_free_requirements|::SIGFREE_ERR_REQUIREMENT_NOT_UNIQUE);
+    assert_equal_u32(early_stop.candidate_count, 2u32);
+    assert_equal_u32(early_stop.overload_owner_trait_symbol, 201u32);
+    // Bit 3 (Grandparent) must remain unmarked (0) because early stop halted at Parent.
+    assert_equal_u64((visited_bitmap[0u64] >> 3u64) & 1u64, 0u64);
+}

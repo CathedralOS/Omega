@@ -23,18 +23,42 @@ fn merge_provenance(
         return;
     }
     let mut data = target.clone().into_data();
-    data.operations.append(&mut extra.operations);
-    data.operations.sort_unstable();
-    data.operations.dedup();
-    data.edges.append(&mut extra.edges);
-    data.edges.sort_unstable();
-    data.edges.dedup();
-    data.work.append(&mut extra.work);
-    data.work.sort_unstable();
-    data.work.dedup();
-    data.obligations.append(&mut extra.obligations);
-    data.obligations.sort_unstable();
-    data.obligations.dedup();
+    if !extra.operations.is_empty() {
+        data.operations.append(&mut extra.operations);
+        if data.operations.len() > 1 {
+            if !data.operations.is_sorted() {
+                data.operations.sort_unstable();
+            }
+            data.operations.dedup();
+        }
+    }
+    if !extra.edges.is_empty() {
+        data.edges.append(&mut extra.edges);
+        if data.edges.len() > 1 {
+            if !data.edges.is_sorted() {
+                data.edges.sort_unstable();
+            }
+            data.edges.dedup();
+        }
+    }
+    if !extra.work.is_empty() {
+        data.work.append(&mut extra.work);
+        if data.work.len() > 1 {
+            if !data.work.is_sorted() {
+                data.work.sort_unstable();
+            }
+            data.work.dedup();
+        }
+    }
+    if !extra.obligations.is_empty() {
+        data.obligations.append(&mut extra.obligations);
+        if data.obligations.len() > 1 {
+            if !data.obligations.is_sorted() {
+                data.obligations.sort_unstable();
+            }
+            data.obligations.dedup();
+        }
+    }
     *target = SelectedInstructionProvenance::from_data(data);
 }
 
@@ -65,6 +89,22 @@ fn shift_kind(kind: SelectedInstructionKind) -> Option<(ShiftDirection, u8)> {
         }
         _ => None,
     }
+}
+
+fn block_has_shift_before_alu(instructions: &[selected_instructions::SelectedInstruction]) -> bool {
+    if instructions.len() < 2 {
+        return false;
+    }
+    let mut seen_shift = false;
+    for inst in instructions {
+        if seen_shift && alu_kind(inst.kind).is_some() {
+            return true;
+        }
+        if shift_kind(inst.kind).is_some() {
+            seen_shift = true;
+        }
+    }
+    false
 }
 
 /// Fuse same-block single-use `Shift{Left,RightU,RightI}64Immediate` instructions
@@ -103,13 +143,11 @@ pub(crate) fn fuse_shifted_alu(
     let implicit_defs = add_row.implicit_defs.clone();
     let clobbers = add_row.clobbers.clone();
 
-    let has_shift = function.blocks.iter().any(|block| {
-        block
-            .instructions
-            .iter()
-            .any(|inst| shift_kind(inst.kind).is_some())
-    });
-    if !has_shift {
+    let has_shift_before_alu = function
+        .blocks
+        .iter()
+        .any(|block| block_has_shift_before_alu(&block.instructions));
+    if !has_shift_before_alu {
         return Ok(());
     }
 
@@ -242,7 +280,9 @@ pub(crate) fn fuse_shifted_alu(
         .iter()
         .map(|access| access.instruction)
         .collect();
-    mem_inst_ids.sort_unstable();
+    if mem_inst_ids.len() > 1 && !mem_inst_ids.is_sorted() {
+        mem_inst_ids.sort_unstable();
+    }
     let has_settlements = !function.boundary_settlements.is_empty();
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
     let mut any_fused = false;
@@ -255,10 +295,10 @@ pub(crate) fn fuse_shifted_alu(
     let mut deleted: Vec<bool> = Vec::new();
 
     for block in function.blocks.iter_mut() {
-        let len = block.instructions.len();
-        if len < 2 {
+        if !block_has_shift_before_alu(&block.instructions) {
             continue;
         }
+        let len = block.instructions.len();
         deleted.clear();
         deleted.resize(len, false);
         let mut block_changed = false;
@@ -466,7 +506,11 @@ pub(crate) fn fuse_shifted_alu(
 
     if any_fused {
         if !settlement_remaps.is_empty() {
-            settlement_remaps.sort_unstable_by_key(|(block_id, _)| *block_id);
+            if settlement_remaps.len() > 1
+                && !settlement_remaps.is_sorted_by_key(|(block_id, _)| *block_id)
+            {
+                settlement_remaps.sort_unstable_by_key(|(block_id, _)| *block_id);
+            }
             let contracts = std::sync::Arc::make_mut(&mut function.contracts);
             for settlement in &mut contracts.boundary_settlements {
                 if let Ok(pos) = settlement_remaps

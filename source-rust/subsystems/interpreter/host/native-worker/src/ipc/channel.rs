@@ -15,8 +15,28 @@ rather than authentication; both peers verify the OS-reported process identity
 any adapter or request.
 */
 
+#[cfg(any(unix, test))]
+const MINIMUM_PRIVATE_FD: i32 = 3;
+
+#[cfg(any(unix, test))]
+fn validate_private_descriptor(raw_fd: i32) -> std::io::Result<()> {
+    if raw_fd < MINIMUM_PRIVATE_FD {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "worker channel is not a private descriptor",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn clamp_pipe_timeout_millis(timeout: std::time::Duration) -> u32 {
+    timeout.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32
+}
+
 #[cfg(unix)]
 mod unix {
+    use super::{MINIMUM_PRIVATE_FD, validate_private_descriptor};
     use std::io::{self, Read};
     use std::os::fd::{FromRawFd, OwnedFd, RawFd};
     use std::os::unix::net::UnixStream;
@@ -31,7 +51,13 @@ mod unix {
         let (original_parent, original_child) = UnixStream::pair()?;
         fn private_copy(stream: &UnixStream) -> io::Result<UnixStream> {
             use std::os::fd::AsRawFd;
-            let raw = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) };
+            let raw = unsafe {
+                libc::fcntl(
+                    stream.as_raw_fd(),
+                    libc::F_DUPFD_CLOEXEC,
+                    MINIMUM_PRIVATE_FD,
+                )
+            };
             if raw == -1 {
                 return Err(io::Error::last_os_error());
             }
@@ -60,13 +86,8 @@ mod unix {
     }
 
     pub(crate) fn receive(raw: RawFd, timeout: Duration) -> io::Result<UnixStream> {
-        if raw < 3 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "worker channel is not a private descriptor",
-            ));
-        }
-        let duplicate = unsafe { libc::fcntl(raw, libc::F_DUPFD_CLOEXEC, 3) };
+        validate_private_descriptor(raw)?;
+        let duplicate = unsafe { libc::fcntl(raw, libc::F_DUPFD_CLOEXEC, MINIMUM_PRIVATE_FD) };
         if duplicate == -1 {
             return Err(io::Error::last_os_error());
         }
@@ -139,7 +160,7 @@ mod windows {
         text.encode_utf16().chain([0]).collect()
     }
     fn milliseconds(timeout: Duration) -> u32 {
-        timeout.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32
+        super::clamp_pipe_timeout_millis(timeout)
     }
     fn owned(raw: windows_sys::Win32::Foundation::HANDLE) -> io::Result<OwnedHandle> {
         if raw.is_null() || raw == INVALID_HANDLE_VALUE {
@@ -383,3 +404,24 @@ mod windows {
 pub use unix::*;
 #[cfg(windows)]
 pub use windows::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn channel_descriptor_and_timeout_clamping_policies() {
+        assert!(validate_private_descriptor(-1).is_err());
+        assert!(validate_private_descriptor(0).is_err());
+        assert!(validate_private_descriptor(2).is_err());
+        assert!(validate_private_descriptor(3).is_ok());
+
+        assert_eq!(clamp_pipe_timeout_millis(Duration::ZERO), 1);
+        assert_eq!(clamp_pipe_timeout_millis(Duration::from_millis(250)), 250);
+        assert_eq!(
+            clamp_pipe_timeout_millis(Duration::from_secs(u64::from(u32::MAX))),
+            u32::MAX - 1
+        );
+    }
+}

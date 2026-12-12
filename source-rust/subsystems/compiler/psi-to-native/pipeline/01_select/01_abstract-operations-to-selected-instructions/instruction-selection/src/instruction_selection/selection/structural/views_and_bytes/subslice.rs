@@ -4,7 +4,7 @@ use super::super::{
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    ByteViewHomes, invalid, scale_by_stride, transport_register,
+    ByteViewHomes, invalid, scale_by_stride_lazy, transport_register,
 };
 use crate::instruction_selection::selection::element_view_homes::ElementViewHomes;
 
@@ -177,20 +177,17 @@ pub(crate) fn create(
         }
     };
     let start_offset = match stride {
-        Some(stride) => {
-            let scale_provenance =
-                obligation_provenance(row, &[*start, *end, *length], &[*obligation]);
-            scale_by_stride(
-                builder,
-                result.place,
-                0,
-                start_register,
-                u64::from(stride),
-                scale_provenance.clone(),
-                scale_provenance,
-            )?
-        }
-        None => start_register,
+        Some(1) | None => start_register,
+        Some(stride) => scale_by_stride_lazy(
+            builder,
+            result.place,
+            0,
+            start_register,
+            u64::from(stride),
+            true,
+            || obligation_provenance(row, &[*start, *end, *length], &[*obligation]),
+            || obligation_provenance(row, &[*start, *end, *length], &[*obligation]),
+        )?,
     };
     let (byte_offset, root_length) = if let Some((_, parent_offset, root_length, _)) = parent {
         let byte_offset = transport_register(builder, result.place, 0)?;

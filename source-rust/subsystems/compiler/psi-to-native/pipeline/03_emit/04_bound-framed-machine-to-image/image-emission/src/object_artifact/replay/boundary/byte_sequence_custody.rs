@@ -18,15 +18,15 @@ pub fn linux_write_line_custody_is_exact(
             target.architecture,
             Architecture::X86_64 | Architecture::Aarch64
         )
+        || !settlement.native_result.is_unit()
         || !settlement.scalar_arguments.is_empty()
         || !settlement.runtime_scalar_arguments.is_empty()
-        || settlement.arguments.as_slice() != std::slice::from_ref(&custody.argument)
         || !custody.argument.path.is_empty()
         || !custody
             .structural_type
             .shape
             .is_borrowed_view_byte_sequence()
-        || !settlement.native_result.is_unit()
+        || settlement.arguments.as_slice() != std::slice::from_ref(&custody.argument)
     {
         return false;
     }

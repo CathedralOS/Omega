@@ -1944,11 +1944,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         function.virtual_registers.extend(new_vregs);
     }
 
-    // x86-64: Fuse single-kind sign-extended indexed loads (`Load{8,16,32}Indexed` or
+    // Fuse single-kind sign-extended indexed loads (`Load{8,16,32}Indexed` or
     // `LoadIndexed { byte_size: 1|2|4, signed: false }` whose EVERY use is a matching
-    // `SignExtendI{8,16,32}`) into `LoadIndexed { ..., signed: true }` (`movsxd`/`movsx`)
+    // `SignExtendI{8,16,32}`) into MOVSX/MOVSXD or LDRSB/LDRSH/LDRSW
     // and rewrite the sign-extension users to `CopyI64` for subsequent DCE/copy-prop.
-    if is_x86_64
+    if (is_x86_64 || is_aarch64)
         && let Some(copy_row) = environment.constraint(keys.copy_i64)
         && copy_row.operands.len() == 2
         && copy_row
@@ -2377,26 +2377,57 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
     if environment.physical().model().architecture != target::Architecture::X86_64 {
         return false;
     }
+    let cmp_mem_row = keys
+        .compare_mem_i64
+        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
+    let cmp_mem_imm_row = keys
+        .compare_mem_i64_immediate
+        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
+    let add_mem_row = keys
+        .add_mem_i64
+        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
+    if cmp_mem_row.is_none() && cmp_mem_imm_row.is_none() && add_mem_row.is_none() {
+        return false;
+    }
+    if !function.blocks.iter().any(|block| {
+        block.instructions.len() >= 2
+            && block.instructions.iter().any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Load64 { .. } | SelectedInstructionKind::Load8 { .. }
+                )
+            })
+    }) {
+        return false;
+    }
     let Some(flags_units) = environment
         .physical()
         .model()
         .view_named("condition_flags")
-        .map(|v| v.units.clone())
+        .map(|v| v.units.as_slice())
     else {
         return false;
     };
     let touches_flags =
         |units: &[register_model::RegisterUnitId]| units.iter().any(|u| flags_units.contains(u));
 
-    let mut use_counts: StampMap<usize> = StampMap::with_capacity(function.virtual_registers.len());
+    let mut use_counts: StampMap<u8> = StampMap::with_capacity(function.virtual_registers.len());
+    let mut protected_foreign_ops: Vec<semantic_vocabulary::OperationId> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            ) {
+                protected_foreign_ops.extend(inst.provenance.operations.iter().copied());
+            }
             for op in &inst.operands {
                 if matches!(
                     op.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                 ) {
-                    *use_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
+                    let count = use_counts.get_or_insert_with(op.virtual_register.0, || 0);
+                    *count = count.saturating_add(1);
                 }
             }
         }
@@ -2405,32 +2436,26 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 op.access,
                 RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
             ) {
-                *use_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
+                let count = use_counts.get_or_insert_with(op.virtual_register.0, || 0);
+                *count = count.saturating_add(1);
             }
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
                 if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                    *use_counts.get_or_insert_with(reg.0, || 0) += 1;
+                    let count = use_counts.get_or_insert_with(reg.0, || 0);
+                    *count = count.saturating_add(1);
                 }
             });
         }
     }
-
-    let mut protected_foreign_ops: Vec<semantic_vocabulary::OperationId> = function
-        .blocks
-        .iter()
-        .flat_map(|b| b.instructions.iter())
-        .filter(|inst| {
-            matches!(
-                inst.kind,
-                SelectedInstructionKind::NormalizedForeignCall { .. }
-            )
-        })
-        .flat_map(|inst| inst.provenance.operations.iter().copied())
-        .collect();
-    protected_foreign_ops.sort_unstable();
-    protected_foreign_ops.dedup();
+    if protected_foreign_ops.len() > 1 {
+        if !protected_foreign_ops.is_sorted() {
+            protected_foreign_ops.sort_unstable();
+        }
+        protected_foreign_ops.dedup();
+    }
+    let has_protected_foreign_ops = !protected_foreign_ops.is_empty();
 
     let is_trap_and_memory_free = |inst: &SelectedInstruction| -> bool {
         register_op_purity(&inst.kind).is_some()
@@ -2472,20 +2497,16 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
             )
     };
 
-    let cmp_mem_row = keys
-        .compare_mem_i64
-        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
-    let cmp_mem_imm_row = keys
-        .compare_mem_i64_immediate
-        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
-    let add_mem_row = keys
-        .add_mem_i64
-        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
-
     let mut changed = false;
+    let mut removed: Vec<bool> = Vec::new();
     for block in &mut function.blocks {
         let len = block.instructions.len();
-        let mut removed = vec![false; len];
+        if len < 2 {
+            continue;
+        }
+        removed.clear();
+        removed.resize(len, false);
+        let mut block_removed = false;
 
         for load_idx in 0..len {
             if removed[load_idx] {
@@ -2501,11 +2522,12 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 {
                     continue;
                 }
-                let is_prot = load
-                    .provenance
-                    .operations
-                    .iter()
-                    .any(|op| protected_foreign_ops.binary_search(op).is_ok());
+                let is_prot = has_protected_foreign_ops
+                    && load
+                        .provenance
+                        .operations
+                        .iter()
+                        .any(|op| protected_foreign_ops.binary_search(op).is_ok());
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted post-index load folding recognizes only Load8 and Load64; other kinds are skipped.
                 let (w, off) = match load.kind {
@@ -2559,11 +2581,12 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                             .operands
                             .iter()
                             .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
-                        && !mid
-                            .provenance
-                            .operations
-                            .iter()
-                            .any(|op| protected_foreign_ops.binary_search(op).is_ok())
+                        && (!has_protected_foreign_ops
+                            || !mid
+                                .provenance
+                                .operations
+                                .iter()
+                                .any(|op| protected_foreign_ops.binary_search(op).is_ok()))
                     {
                         target_use = Some(mid_idx);
                     }
@@ -2587,6 +2610,7 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 continue;
             };
 
+            let dummy_vreg = VirtualRegisterId(0);
             #[allow(clippy::wildcard_enum_match_arm)]
             // Targeted constant-index folding recognizer; other instructions are skipped.
             let replacement = match block.instructions[use_idx].kind {
@@ -2604,7 +2628,8 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                                 },
                                 key,
                                 row,
-                                vec![r1, base],
+                                [r1, base, dummy_vreg],
+                                2usize,
                             ))
                         } else if r1 == loaded && r0 != loaded {
                             Some((
@@ -2614,7 +2639,8 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                                 },
                                 key,
                                 row,
-                                vec![r0, base],
+                                [r0, base, dummy_vreg],
+                                2usize,
                             ))
                         } else {
                             None
@@ -2638,7 +2664,8 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                                 },
                                 key,
                                 row,
-                                vec![base],
+                                [base, dummy_vreg, dummy_vreg],
+                                1usize,
                             ))
                         } else {
                             // `Load8` zero-extends to 64 bits: folding into 8-bit `cmp [mem], imm8`
@@ -2693,7 +2720,8 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                                 },
                                 key,
                                 row,
-                                vec![base],
+                                [base, dummy_vreg, dummy_vreg],
+                                1usize,
                             ))
                         }
                     } else {
@@ -2738,14 +2766,16 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                                 SelectedInstructionKind::AddMemI64 { byte_offset: disp },
                                 key,
                                 row,
-                                vec![r1, base, dst],
+                                [r1, base, dst],
+                                3usize,
                             ))
                         } else if r1 == loaded && r0 != loaded {
                             Some((
                                 SelectedInstructionKind::AddMemI64 { byte_offset: disp },
                                 key,
                                 row,
-                                vec![r0, base, dst],
+                                [r0, base, dst],
+                                3usize,
                             ))
                         } else {
                             None
@@ -2757,24 +2787,25 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                 _ => None,
             };
 
-            if let Some((new_kind, new_key, new_row, new_vregs)) = replacement {
+            if let Some((new_kind, new_key, new_row, new_vregs, new_vreg_count)) = replacement {
                 let load_id = block.instructions[load_idx].id;
                 let load_prov = std::mem::take(&mut block.instructions[load_idx].provenance);
                 removed[load_idx] = true;
+                block_removed = true;
                 let consumer = &mut block.instructions[use_idx];
                 consumer.kind = new_kind;
                 consumer.constraint = new_key;
-                consumer.operands = make_operands(new_row, &new_vregs);
-                consumer.implicit_uses = new_row.implicit_uses.clone();
-                consumer.implicit_defs = new_row.implicit_defs.clone();
-                consumer.clobbers = new_row.clobbers.clone();
+                consumer.operands = make_operands(new_row, &new_vregs[..new_vreg_count]);
+                consumer.implicit_uses.clone_from(&new_row.implicit_uses);
+                consumer.implicit_defs.clone_from(&new_row.implicit_defs);
+                consumer.clobbers.clone_from(&new_row.clobbers);
                 cleanup::merge_provenance_into(&mut consumer.provenance, load_prov);
                 on_mem_remap(load_id, consumer.id);
                 changed = true;
             }
         }
 
-        if removed.iter().any(|&r| r) {
+        if block_removed {
             let mut idx = 0usize;
             block.instructions.retain(|_| {
                 let keep = !removed[idx];

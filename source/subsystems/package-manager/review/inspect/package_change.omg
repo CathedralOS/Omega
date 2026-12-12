@@ -170,6 +170,55 @@ machine sorted_rows_contain(
     }
 }
 
+machine sorted_rows_contains_range(
+    pool: @[u8],
+    rows: @[|ren|::TextSpan],
+    target: @[u8]
+) -> bool {
+    match rows.length == 0u64 {
+        true -> false,
+        _ -> {
+            let first_span: |ren|::TextSpan = rows[0u64];
+            match first_span.start <= pool.length && first_span.len <= pool.length - first_span.start {
+                false -> false,
+                _ -> {
+                    let first_cmp: i8 = cmp_bytes(@pool[first_span.start..first_span.start + first_span.len], target);
+                    match first_cmp == 0i8 {
+                        true -> true,
+                        _ ->
+                            match first_cmp > 0i8 {
+                                true -> false,
+                                _ -> {
+                                    let last_index: u64 = rows.length - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> false,
+                                        _ -> {
+                                            let last_span: |ren|::TextSpan = rows[last_index];
+                                            match last_span.start <= pool.length && last_span.len <= pool.length - last_span.start {
+                                                false -> false,
+                                                _ -> {
+                                                    let last_cmp: i8 = cmp_bytes(@pool[last_span.start..last_span.start + last_span.len], target);
+                                                    match last_cmp == 0i8 {
+                                                        true -> true,
+                                                        _ ->
+                                                            match last_cmp < 0i8 || last_index <= 1u64 {
+                                                                true -> false,
+                                                                _ -> sorted_rows_contain(pool, rows, target, 1u64, last_index - 1u64)
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `OccurrenceBuildGrants::admits`:
 // If a phase grant already admits the request, returns true immediately.
 // Otherwise every participating deployment must contain its projected request meaning
@@ -209,7 +258,7 @@ public machine occurrence_build_grants_admits(
                 match d.row_start <= acc_rows.length && d.row_count <= acc_rows.length - d.row_start && req.start <= req_pool.length && req.len <= req_pool.length - req.start {
                     false -> false,
                     _ ->
-                        match sorted_rows_contain(acc_pool, acc_rows, @req_pool[req.start..req.start + req.len], d.row_start, d.row_count) {
+                        match sorted_rows_contains_range(acc_pool, @acc_rows[d.row_start..d.row_start + d.row_count], @req_pool[req.start..req.start + req.len]) {
                             true -> check_all(deps, acc_pool, acc_rows, req_pool, reqs, i + 1u64),
                             _ -> false
                         }

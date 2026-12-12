@@ -1,8 +1,8 @@
-use diagnostics::Diagnostic;
-use image::{EmittedImageOutput, final_image_symbol_digest};
 use crate::image_elf::{
     ElfDynamicExecutableEmissionError, ValidatedElfDynamicExecutable, emit_elf_dynamic_executable,
 };
+use diagnostics::Diagnostic;
+use image::EmittedImageOutput;
 use target::{Architecture, NormalizedElfInterpreterPlan, ObjectFormat};
 
 use crate::ObjectArtifact;
@@ -210,18 +210,25 @@ pub(crate) fn validate_dynamic_elf_image_emission(
 ) -> Result<(), Diagnostic> {
     crate::function_fragments::replay::validate(artifact)?;
     let admitted = emission.admitted();
+    let admitted_image = admitted.image();
+    validate_target(artifact, admitted_image)?;
     let prepared_entry = crate::entries::hosted_unit_entry::prepare(artifact)?;
     let prepared =
         crate::entries::hosted_unit_entry::prepared_parts(artifact, prepared_entry.as_ref());
-    validate_target(artifact, admitted.image())?;
     let output = admitted.output();
     validate_terminal_image(artifact, &prepared, output)?;
-    let mut replayed_image = super::build_entry_image(artifact, &prepared)?;
-    let symbol_digest = final_image_symbol_digest(&replayed_image);
-    replayed_image.memory.text = output.final_text_bytes.to_vec();
-    replayed_image.memory.data = output.final_data_bytes.to_vec();
-    if replayed_image != *admitted.image()
-        || symbol_digest != final_image_symbol_digest(admitted.image())
+    let replayed_image = super::build_entry_image(artifact, &prepared)?;
+    if admitted_image.memory.text.as_slice() != output.final_text_bytes.as_slice()
+        || admitted_image.memory.data.as_slice() != output.final_data_bytes.as_slice()
+        || replayed_image.target != admitted_image.target
+        || replayed_image.memory.bss_size != admitted_image.memory.bss_size
+        || replayed_image.memory.bss_alignment != admitted_image.memory.bss_alignment
+        || replayed_image.import_program != admitted_image.import_program
+        || replayed_image.symbol_table != admitted_image.symbol_table
+        || replayed_image.relocation_table != admitted_image.relocation_table
+        || replayed_image.executable_regions != admitted_image.executable_regions
+        || replayed_image.data_regions != admitted_image.data_regions
+        || replayed_image.function_unwinds != admitted_image.function_unwinds
     {
         return Err(Diagnostic::error(
             "admitted dynamic ELF final image does not replay from the exact object artifact",

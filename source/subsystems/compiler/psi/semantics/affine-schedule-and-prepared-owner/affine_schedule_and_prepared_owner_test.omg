@@ -111,60 +111,33 @@ public machine test_affine_schedule_verification_and_claim_routing()
         a0
     ];
     assert_true(|ast|::verify_edge_schedule(@actions, 3u64, @expected, 2u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_OK);
-    // Extra expected action fails with mismatch
+    // Neither an extra action nor a missing action matches the schedule.
+    assert_true(|ast|::verify_edge_schedule(@actions, 3u64, @expected, 1u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_MISMATCH);
     assert_true(|ast|::verify_edge_schedule(@actions, 3u64, @expected, 3u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_MISMATCH);
-    // Disposing copyable root with non-RetireHome fails with unowned disposal
-    let bad_copy: [|ast|::CleanupActionRow; 16] = [
-        |ast|::CleanupActionRow {
-            kind: |ast|::ACTION_DISPOSE_AFFINE,
-            place: 0u64,
-            structural_type: 10u64,
-            cleanup_machine: 0u64,
-            aux_tag: 0u64
-        },
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0
-    ];
-    assert_true(|ast|::verify_edge_schedule(@bad_copy, 1u64, @expected, 0u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_UNOWNED_DISPOSAL);
-    // Place outside machine fails
-    let bad_place: [|ast|::CleanupActionRow; 16] = [
-        |ast|::CleanupActionRow {
-            kind: |ast|::ACTION_RETIRE_HOME,
-            place: 9u64,
-            structural_type: 10u64,
-            cleanup_machine: 0u64,
-            aux_tag: 0u64
-        },
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0,
-        a0
-    ];
-    assert_true(|ast|::verify_edge_schedule(@bad_place, 1u64, @expected, 0u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_OUTSIDE_MACHINE);
+    // An unrepresented suffix cannot be validated.
+    assert_true(|ast|::verify_edge_schedule(@actions, 17u64, @expected, 2u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_MISMATCH);
+    assert_true(|ast|::verify_edge_schedule(@actions, 3u64, @expected, 17u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_MISMATCH);
+
+    // The last slot and the highest root bit are both usable.
+    mutable full: [|ast|::CleanupActionRow; 16] = actions;
+    full[15u64].place = 63u64;
+    let roots: u64 = affine_mask | copyable_mask | (1u64 << 63u64);
+    assert_true(|ast|::verify_edge_schedule(@full, 16u64, @full, 16u64, 64u64, roots, 0u64, roots) == |ast|::SCHED_OK);
+    full[15u64].place = 64u64;
+    assert_true(|ast|::verify_edge_schedule(@full, 16u64, @full, 16u64, 65u64, roots, 0u64, roots) == |ast|::SCHED_ERR_UNOWNED_DISPOSAL);
+
+    // Root errors take precedence even after an earlier schedule mismatch.
+    mutable invalid: [|ast|::CleanupActionRow; 16] = actions;
+    invalid[1u64] = actions[2u64];
+    invalid[2u64] = actions[1u64];
+    assert_true(|ast|::verify_edge_schedule(@invalid, 3u64, @expected, 2u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_MISMATCH);
+    invalid = actions;
+    invalid[1u64].cleanup_machine = 6u64;
+    assert_true(|ast|::verify_edge_schedule(@invalid, 3u64, @expected, 2u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_MISMATCH);
+    invalid[2u64].place = 0u64;
+    assert_true(|ast|::verify_edge_schedule(@invalid, 3u64, @expected, 2u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_UNOWNED_DISPOSAL);
+    invalid[2u64].place = 4u64;
+    assert_true(|ast|::verify_edge_schedule(@invalid, 3u64, @expected, 2u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_OUTSIDE_MACHINE);
 
     // verify_with_claims routing
     let r_collapse: |ast|::VerifyClaimsOutcome = |ast|::route_verify_with_claims(false, true, true, false, true, true);
@@ -209,19 +182,20 @@ public machine test_transfer_source_membership_validation()
     };
     assert_true(|ast|::validate_transfer_source_memberships(move_mismatch) == |ast|::XFER_ERR_CARRIER_MISMATCH);
 
-    let move_pkg_ok: |ast|::TransferSpec = |ast|::TransferSpec {
-        op_kind: |ast|::OP_MOVE_STRUCTURAL,
-        has_structural_result: true,
-        result_type: 1u64,
-        current_carrier: 2u64,
-        moved_owner_carries: true,
-        result_domain_mask: 0u64,
-        supplied_domain_mask: 0u64,
-        declared_domain_mask: 0u64,
-        routed_domain_mask: 0u64,
-        proved_routed_mask: 0u64
-    };
-    assert_true(|ast|::validate_transfer_source_memberships(move_pkg_ok) == |ast|::XFER_OK);
+    mutable package_transfer: |ast|::TransferSpec = move_mismatch;
+    package_transfer.moved_owner_carries = true;
+    assert_true(|ast|::validate_transfer_source_memberships(package_transfer) == |ast|::XFER_OK);
+
+    // A copy with domains must match its presented carrier. Evidence for
+    // moving an owner cannot authorize a copy.
+    package_transfer.op_kind = |ast|::OP_LEAF_COPY;
+    package_transfer.result_domain_mask = 1u64;
+    package_transfer.declared_domain_mask = 1u64;
+    assert_true(|ast|::validate_transfer_source_memberships(package_transfer) == |ast|::XFER_ERR_CARRIER_MISMATCH);
+    package_transfer.current_carrier = package_transfer.result_type;
+    assert_true(|ast|::validate_transfer_source_memberships(package_transfer) == |ast|::XFER_OK);
+    package_transfer.declared_domain_mask = 0u64;
+    assert_true(|ast|::validate_transfer_source_memberships(package_transfer) == |ast|::XFER_ERR_DOMAIN_ABSENT);
 
     // Missing non-routed domain (bit 0) passes; missing routed domain (bit 1) requires proof
     let routed_unproved: |ast|::TransferSpec = |ast|::TransferSpec {

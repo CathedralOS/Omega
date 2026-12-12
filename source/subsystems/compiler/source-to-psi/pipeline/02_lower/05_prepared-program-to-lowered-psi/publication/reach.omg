@@ -1,13 +1,31 @@
 // Stage 05 (`05_prepared-program-to-lowered-psi`) service reach publication and closure.
 // Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/reach.rs`.
 //
-// Adopts fast-path sorted union (empty-from skip, single-element binary-search insert
-// without re-sorting), iterative flat-stack DFS with cycle detection for service
-// inheritance closures, and reusable scratch buffers for fixed-point reach propagation.
+// Uses sorted service rows, flat-stack DFS for inheritance, and a reverse
+// call queue to publish inferred reach as each callee gains services.
 
 public const CLOSURE_OK: u64 = 0u64;
 public const CLOSURE_ERR_UNKNOWN: u64 = 1u64;
 public const CLOSURE_ERR_CYCLE: u64 = 2u64;
+public const CLOSURE_ERR_CAPACITY: u64 = 3u64;
+
+const UNSEEN: u8 = 0u8;
+const ACTIVE: u8 = 1u8;
+const COMPLETE: u8 = 2u8;
+
+// One slot per definition. The active path links back to the previous
+// definition by its one-based position. Zero returns to the root list.
+public data ClosureSlot [copy] {
+    previous: u64;
+    remaining: u64;
+    visit: u8;
+}
+
+data ClosureStep [copy] {
+    status: u64;
+    handle: u64;
+    remaining: u64;
+}
 
 public data AppliedServiceBinding [copy] {
     machine: u64;
@@ -119,20 +137,23 @@ machine lower_bound_u64_loop(
     sorted: @[u64],
     lo: u64,
     hi: u64,
-    target: u64,
-    fuel: u64
+    target: u64
 ) -> u64
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match sorted[mid] < target {
-                true -> lower_bound_u64_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
-                false -> lower_bound_u64_loop(sorted, lo, mid, target, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> lo,
+                true ->
+                    match sorted[mid] < target {
+                        true -> lower_bound_u64_loop(sorted, mid + 1u64, hi, target),
+                        false -> lower_bound_u64_loop(sorted, lo, mid, target)
+                    }
             }
         }
     }
@@ -167,7 +188,7 @@ public machine sorted_insert_one_u64(
     requires to_count <= to.length
     ensures result <= to.length
 {
-    let raw_pos: u64 = lower_bound_u64_loop(to, 0u64, to_count, value, 64u64);
+    let raw_pos: u64 = lower_bound_u64_loop(to, 0u64, to_count, value);
     let pos: u64 = match raw_pos <= to_count {
         true -> raw_pos,
         false -> to_count
@@ -190,54 +211,54 @@ public machine sorted_insert_one_u64(
     }
 }
 
-machine sorted_union_from_loop(
-    to: @mutable [u64],
-    to_count: u64,
-    from: @[u64],
-    from_start: u64,
-    from_count: u64,
-    offset: u64
-) -> u64
-    requires to_count <= to.length
-    requires from_start <= 1048576u64
-    requires from_count <= 1048576u64
-    requires offset <= from_count
-    ensures result <= to.length
-    terminates by from_count - offset
-{
-    match offset < from_count {
-        false -> to_count,
-        true -> {
-            let idx: u64 = from_start + offset;
-            let next_count: u64 = match idx < from.length {
-                true -> sorted_insert_one_u64(to, to_count, from[idx]),
-                false -> to_count
-            };
-            sorted_union_from_loop(to, next_count, from, from_start, from_count, offset + 1u64)
-        }
-    }
+public const REACH_OK: u64 = 0u64;
+public const REACH_INVALID: u64 = 1u64;
+public const REACH_CAPACITY: u64 = 2u64;
+
+public data UnionResult [copy] {
+    status: u64;
+    count: u64;
 }
 
-// Fast-path sorted union over caller-owned sorted slices.
-// Mirrors `reach::union` while skipping empty `from` and inserting single elements
-// in place via binary search without re-sorting.
+// The destination stays sorted even on failure. A full row can still
+// absorb duplicates, but a missing service must never be dropped.
 public machine sorted_union_u64(
     to: @mutable [u64],
     to_count: u64,
     from: @[u64],
     from_start: u64,
     from_count: u64
-) -> u64
+) -> UnionResult
     requires to_count <= to.length
-    ensures result <= to.length
+    ensures result.count <= to.length
+    terminates by from_count
 {
-    match from_count == 0u64 {
-        true -> to_count,
-        false ->
-            match from_start <= 1048576u64 && from_count <= 1048576u64 {
-                false -> to_count,
-                true -> sorted_union_from_loop(to, to_count, from, from_start, from_count, 0u64)
+    transition {
+        from_count == 0u64 -> UnionResult { status: REACH_OK, count: to_count },
+        from_start >= from.length -> UnionResult { status: REACH_INVALID, count: to_count },
+        _ -> {
+            let value: u64 = from[from_start];
+            let missing: bool = match to_count == to.length {
+                false -> false,
+                true -> {
+                    let pos: u64 = lower_bound_u64_loop(to, 0u64, to_count, value);
+                    match pos < to_count {
+                        true -> to[pos] != value,
+                        false -> true
+                    }
+                }
+            };
+            transition missing {
+                true -> UnionResult { status: REACH_CAPACITY, count: to_count },
+                false -> {
+                    let count: u64 = match to_count < to.length {
+                        true -> sorted_insert_one_u64(to, to_count, value),
+                        false -> to_count
+                    };
+                    sorted_union_u64(to, count, from, from_start + 1u64, from_count - 1u64)
+                }
             }
+        }
     }
 }
 
@@ -261,562 +282,388 @@ machine find_service_def_loop(
     }
 }
 
-machine contains_u64_loop(
-    arr: @[u64],
-    count: u64,
-    target: u64,
-    index: u64
-) -> bool
-    requires count <= arr.length
-    requires index <= count
-    terminates by count - index
+machine clear_closure_slots(
+    slots: @mutable [ClosureSlot],
+    count: u64
+)
+    requires count <= slots.length
+    terminates by count
 {
-    match index < count {
-        false -> false,
-        true ->
-            match arr[index] == target {
-                true -> true,
-                false -> contains_u64_loop(arr, count, target, index + 1u64)
-            }
-    }
-}
-
-machine push_parents_loop(
-    parent_pool: @[u64],
-    start: u64,
-    count: u64,
-    offset: u64,
-    pending_id: @mutable [u64],
-    pending_exit: @mutable [bool],
-    sp: u64
-) -> u64
-    requires start <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    requires sp <= pending_id.length
-    requires pending_id.length == pending_exit.length
-    ensures result <= pending_id.length
-    terminates by count - offset
-{
-    match offset < count {
-        false -> sp,
+    transition count > 0u64 {
+        false -> {
+        },
         true -> {
-            let idx: u64 = start + offset;
-            let next_sp: u64 = match idx < parent_pool.length && sp < pending_id.length {
-                true -> {
-                    pending_id[sp] = parent_pool[idx];
-                    pending_exit[sp] = false;
-                    sp + 1u64
-                },
-                false -> sp
-            };
-            push_parents_loop(parent_pool, start, count, offset + 1u64, pending_id, pending_exit, next_sp)
+            slots[count - 1u64] = ClosureSlot { previous: 0u64, remaining: 0u64, visit: UNSEEN };
+            clear_closure_slots(slots, count - 1u64)
         }
     }
 }
 
-machine init_pending_roots_loop(
-    roots: @[u64],
-    root_count: u64,
-    index: u64,
-    pending_id: @mutable [u64],
-    pending_exit: @mutable [bool],
-    sp: u64
-) -> u64
-    requires root_count <= roots.length
-    requires index <= root_count
-    requires sp <= pending_id.length
-    requires pending_id.length == pending_exit.length
-    ensures result <= pending_id.length
-    terminates by root_count - index
+// Consume siblings in reverse order, skipping previously completed services.
+// A dense ID is only a hint. Sparse and reordered tables use exact lookup.
+machine next_service(
+    defs: @[ServiceNodeDef],
+    slots: @[ClosureSlot],
+    ids: @[u64],
+    remaining: u64
+) -> ClosureStep
+    requires remaining <= ids.length
+    requires defs.length <= slots.length
+    ensures result.remaining <= remaining
+    terminates by remaining
 {
-    match index < root_count {
-        false -> sp,
-        true ->
-            match sp < pending_id.length {
-                false -> sp,
+    transition remaining > 0u64 {
+        false -> ClosureStep { status: CLOSURE_OK, handle: 0u64, remaining: 0u64 },
+        true -> {
+            let cursor: u64 = remaining - 1u64;
+            let id: u64 = ids[cursor];
+            let dense: u64 = match id > 0u64 {
+                true -> id - 1u64,
+                false -> defs.length
+            };
+            let index: u64 = match dense < defs.length && defs[dense].id == id {
+                true -> dense,
+                false -> find_service_def_loop(defs, defs.length, id, 0u64)
+            };
+            transition id > 0u64 && index < defs.length {
+                false -> ClosureStep { status: CLOSURE_ERR_UNKNOWN, handle: 0u64, remaining: cursor },
                 true -> {
-                    pending_id[sp] = roots[index];
-                    pending_exit[sp] = false;
-                    init_pending_roots_loop(roots, root_count, index + 1u64, pending_id, pending_exit, sp + 1u64)
+                    transition slots[index].visit == COMPLETE {
+                        true -> next_service(defs, slots, ids, cursor),
+                        false ->
+                            match slots[index].visit == ACTIVE {
+                                true -> ClosureStep { status: CLOSURE_ERR_CYCLE, handle: 0u64, remaining: cursor },
+                                false -> ClosureStep { status: CLOSURE_OK, handle: index + 1u64, remaining: cursor }
+                            }
+                    }
                 }
             }
+        }
     }
 }
 
-machine source_closure_dfs_loop(
+machine next_parent(
     defs: @[ServiceNodeDef],
-    def_count: u64,
-    parent_pool: @[u64],
-    pending_id: @mutable [u64],
-    pending_exit: @mutable [bool],
-    sp: u64,
-    active: @mutable [u64],
-    active_len: u64,
-    out_completed: @mutable [u64],
-    completed_len: u64,
-    fuel: u64
-) -> ClosureOut
-    requires def_count <= defs.length
-    requires sp <= pending_id.length
-    requires pending_id.length == pending_exit.length
-    requires active_len <= active.length
-    requires completed_len <= out_completed.length
-    terminates by fuel
+    slots: @[ClosureSlot],
+    parents: @[u64],
+    index: u64
+) -> ClosureStep
+    requires index < defs.length && defs.length <= slots.length
 {
-    match fuel == 0u64 || sp == 0u64 {
-        true -> ClosureOut { status: CLOSURE_OK, count: completed_len },
+    let start: u64 = defs[index].parent_start;
+    let remaining: u64 = slots[index].remaining;
+    match start <= parents.length {
+        false -> ClosureStep { status: CLOSURE_ERR_UNKNOWN, handle: 0u64, remaining: 0u64 },
+        true -> {
+            let row: @[u64] = @parents[start..];
+            match remaining <= row.length {
+                true -> next_service(defs, slots, row, remaining),
+                false -> ClosureStep { status: CLOSURE_ERR_UNKNOWN, handle: 0u64, remaining: 0u64 }
+            }
+        }
+    }
+}
+
+// Each step enters a previously unseen definition or finishes an active
+// one. Sibling scans consume their own spans, including shared parent lists.
+machine walk_closure(
+    defs: @[ServiceNodeDef],
+    parents: @[u64],
+    roots: @[u64],
+    roots_left: u64,
+    slots: @mutable [ClosureSlot],
+    current: u64,
+    completed: u64,
+    steps: u64
+) -> ClosureOut
+    requires defs.length <= slots.length && current <= defs.length
+    requires roots_left <= roots.length
+    terminates by steps
+{
+    let next: ClosureStep = match current > 0u64 {
+        true -> next_parent(defs, @slots[..], parents, current - 1u64),
+        false -> next_service(defs, @slots[..], roots, roots_left)
+    };
+    transition next.status != CLOSURE_OK || (current == 0u64 && next.handle == 0u64) {
+        true -> ClosureOut { status: next.status, count: completed },
         false -> {
-            let top: u64 = sp - 1u64;
-            let id: u64 = pending_id[top];
-            let exiting: bool = pending_exit[top];
-            let def_idx: u64 = find_service_def_loop(defs, def_count, id, 0u64);
-            match def_idx < def_count {
-                false -> ClosureOut { status: CLOSURE_ERR_UNKNOWN, count: completed_len },
-                true ->
-                    match exiting {
+            transition steps > 0u64 && completed < defs.length {
+                false -> ClosureOut { status: CLOSURE_ERR_CAPACITY, count: 0u64 },
+                true -> {
+                    let child: u64 = next.handle;
+                    transition child > 0u64 && child <= defs.length {
                         true -> {
-                            let next_active: u64 = match active_len > 0u64 {
-                                true -> active_len - 1u64,
-                                false -> 0u64
+                            let index: u64 = child - 1u64;
+                            slots[index] = ClosureSlot {
+                                previous: current,
+                                remaining: defs[index].parent_count,
+                                visit: ACTIVE
                             };
-                            let next_completed: u64 = sorted_insert_one_u64(out_completed, completed_len, id);
-                            source_closure_dfs_loop(
-                                defs,
-                                def_count,
-                                parent_pool,
-                                pending_id,
-                                pending_exit,
-                                top,
-                                active,
-                                next_active,
-                                out_completed,
-                                next_completed,
-                                fuel - 1u64
-                            )
-                        },
-                        false ->
-                            match contains_u64_loop(active, active_len, id, 0u64) {
-                                true -> ClosureOut { status: CLOSURE_ERR_CYCLE, count: completed_len },
+                            transition current > 0u64 {
+                                true -> {
+                                    slots[current - 1u64].remaining = next.remaining;
+                                    walk_closure(defs, parents, roots, roots_left, slots, child, completed, steps - 1u64)
+                                },
                                 false -> {
-                                    let pos: u64 = lower_bound_u64_loop(out_completed, 0u64, completed_len, id, 64u64);
-                                    let done: bool = match pos < completed_len {
-                                        true -> out_completed[pos] == id,
-                                        false -> false
-                                    };
-                                    match done {
-                                        true ->
-                                            source_closure_dfs_loop(
-                                                defs,
-                                                def_count,
-                                                parent_pool,
-                                                pending_id,
-                                                pending_exit,
-                                                top,
-                                                active,
-                                                active_len,
-                                                out_completed,
-                                                completed_len,
-                                                fuel - 1u64
-                                            ),
-                                        false -> {
-                                            let next_active: u64 = match active_len < active.length {
-                                                true -> {
-                                                    active[active_len] = id;
-                                                    active_len + 1u64
-                                                },
-                                                false -> active_len
-                                            };
-                                            pending_id[top] = id;
-                                            pending_exit[top] = true;
-                                            let def_node: ServiceNodeDef = defs[def_idx];
-                                            let next_sp: u64 = match def_node.parent_start <= 1048576u64 && def_node.parent_count <= 1048576u64 {
-                                                true ->
-                                                    push_parents_loop(
-                                                        parent_pool,
-                                                        def_node.parent_start,
-                                                        def_node.parent_count,
-                                                        0u64,
-                                                        pending_id,
-                                                        pending_exit,
-                                                        sp
-                                                    ),
-                                                false -> sp
-                                            };
-                                            source_closure_dfs_loop(
-                                                defs,
-                                                def_count,
-                                                parent_pool,
-                                                pending_id,
-                                                pending_exit,
-                                                next_sp,
-                                                active,
-                                                next_active,
-                                                out_completed,
-                                                completed_len,
-                                                fuel - 1u64
-                                            )
-                                        }
+                                    transition next.remaining <= roots.length {
+                                        true -> walk_closure(defs, parents, roots, next.remaining, slots, child, completed, steps - 1u64),
+                                        false -> ClosureOut { status: CLOSURE_ERR_UNKNOWN, count: 0u64 }
                                     }
                                 }
                             }
+                        },
+                        false -> {
+                            let previous: u64 = match current > 0u64 {
+                                true -> slots[current - 1u64].previous,
+                                false -> 0u64
+                            };
+                            transition current > 0u64 && previous <= defs.length {
+                                true -> {
+                                    slots[current - 1u64].visit = COMPLETE;
+                                    walk_closure(defs, parents, roots, roots_left, slots, previous, completed + 1u64, steps - 1u64)
+                                },
+                                false -> ClosureOut { status: CLOSURE_ERR_UNKNOWN, count: 0u64 }
+                            }
+                        }
                     }
+                }
             }
         }
     }
 }
 
-// Compute the canonical sorted transitive inheritance closure of `roots`.
-// Mirrors `reach::source_closure` with an empty fast path and flat stack DFS.
+machine publish_closure(
+    defs: @[ServiceNodeDef],
+    slots: @[ClosureSlot],
+    index: u64,
+    output: @mutable [u64],
+    written: u64
+) -> u64
+    requires defs.length <= slots.length && index <= defs.length
+    requires written <= output.length
+    ensures result <= output.length
+    terminates by defs.length - index
+{
+    transition index < defs.length {
+        false -> written,
+        true -> {
+            let service: u64 = defs[index].id;
+            let next: u64 = match slots[index].visit == COMPLETE {
+                false -> written,
+                true -> {
+                    match written < output.length && (written == 0u64 || output[written - 1u64] < service) {
+                        true -> {
+                            output[written] = service;
+                            written + 1u64
+                        },
+                        false -> sorted_insert_one_u64(output, written, service)
+                    }
+                }
+            };
+            publish_closure(defs, slots, index + 1u64, output, next)
+        }
+    }
+}
+
+// Validate the entire reachable graph and its output size before publishing.
+// Each definition contributes at most one entry and one exit.
 public machine compute_source_closure(
     defs: @[ServiceNodeDef],
     def_count: u64,
     parent_pool: @[u64],
     roots: @[u64],
     root_count: u64,
+    slots: @mutable [ClosureSlot],
     out_completed: @mutable [u64]
 ) -> ClosureOut
-    requires def_count <= defs.length
+    requires def_count <= defs.length && def_count <= slots.length
+    requires def_count <= 18446744073709551615u64 - def_count
     requires root_count <= roots.length
+    ensures result.count <= out_completed.length
 {
     match root_count == 0u64 {
         true -> ClosureOut { status: CLOSURE_OK, count: 0u64 },
         false -> {
-            mutable pending_id: [u64; 64] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable pending_exit: [bool; 64] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            mutable active: [u64; 64] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let init_sp: u64 = init_pending_roots_loop(roots, root_count, 0u64, @mutable pending_id[..], @mutable pending_exit[..], 0u64);
-            source_closure_dfs_loop(
-                defs,
-                def_count,
-                parent_pool,
-                @mutable pending_id[..],
-                @mutable pending_exit[..],
-                init_sp,
-                @mutable active[..],
-                0u64,
-                out_completed,
-                0u64,
-                512u64
-            )
+            let active_defs: @[ServiceNodeDef] = @defs[0u64..def_count];
+            clear_closure_slots(slots, def_count);
+            let closure: ClosureOut = walk_closure(active_defs, parent_pool, roots, root_count, slots, 0u64, 0u64, def_count + def_count);
+            match closure.status == CLOSURE_OK {
+                false -> ClosureOut { status: closure.status, count: 0u64 },
+                true -> {
+                    match closure.count <= out_completed.length {
+                        false -> ClosureOut { status: CLOSURE_ERR_CAPACITY, count: 0u64 },
+                        true -> {
+                            let written: u64 = publish_closure(active_defs, @slots[..], 0u64, out_completed, 0u64);
+                            ClosureOut { status: CLOSURE_OK, count: written }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-// Fixed-point reach propagation over fixed-stride per-machine service rows (`row_stride` slots each).
-machine copy_row_to_scratch_loop(
+// One slot per machine and one link per distinct caller/callee pair.
+// Both chains use one-based handles with zero as the empty sentinel.
+public data ReachSlot [copy] {
+    base: u64;
+    first_caller: u64;
+    next_pending: u64;
+}
+
+public data ReachLink [copy] {
+    caller: u64;
+    previous: u64;
+}
+
+data ReachBuild [copy] {
+    status: u64;
+    used: u64;
+}
+
+data ReachQueue [copy] {
+    first: u64;
+    last: u64;
+    status: u64;
+}
+
+machine init_slots(
+    slots: @mutable [ReachSlot],
+    counts: @[u64],
+    stride: u64,
+    capacity: u64,
+    base: u64,
+    index: u64
+) -> u64
+    requires slots.length <= counts.length && index <= slots.length
+    requires base <= capacity
+    terminates by slots.length - index
+{
+    transition {
+        index == slots.length -> REACH_OK,
+        stride > capacity - base || counts[index] > stride -> REACH_CAPACITY,
+        _ -> {
+            slots[index] = ReachSlot { base: base, first_caller: 0u64, next_pending: 0u64 };
+            init_slots(slots, counts, stride, capacity, base + stride, index + 1u64)
+        }
+    }
+}
+
+machine copy_prefix(
+    source: @[u64],
+    dest: @mutable [u64],
+    count: u64
+)
+    requires count <= source.length && count <= dest.length
+    terminates by count
+{
+    transition count > 0u64 {
+        false -> {
+        },
+        true -> {
+            let index: u64 = count - 1u64;
+            dest[index] = source[index];
+            copy_prefix(source, dest, index)
+        }
+    }
+}
+
+// Stage each union in a shared row so a short destination never publishes
+// a partial merge. The source may also be a row in the same table.
+machine stage_union(
     rows: @[u64],
     base: u64,
     count: u64,
-    offset: u64,
-    scratch: @mutable [u64]
-)
-    requires base <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    terminates by count - offset
-{
-    match offset < count {
-        false -> {
-        },
-        true -> {
-            let src_idx: u64 = base + offset;
-            match src_idx < rows.length && offset < scratch.length {
-                true -> {
-                    scratch[offset] = rows[src_idx];
-                },
-                false -> {
-                }
-            };
-            copy_row_to_scratch_loop(rows, base, count, offset + 1u64, scratch)
-        }
-    }
-}
-
-machine copy_scratch_to_row_loop(
-    scratch: @[u64],
-    count: u64,
-    offset: u64,
-    rows: @mutable [u64],
-    base: u64
-)
-    requires base <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    terminates by count - offset
-{
-    match offset < count {
-        false -> {
-        },
-        true -> {
-            let dst_idx: u64 = base + offset;
-            match offset < scratch.length && dst_idx < rows.length {
-                true -> {
-                    rows[dst_idx] = scratch[offset];
-                },
-                false -> {
-                }
-            };
-            copy_scratch_to_row_loop(scratch, count, offset + 1u64, rows, base)
-        }
-    }
-}
-
-machine union_one_direct_callee(
-    callee: u64,
-    rows: @[u64],
-    row_counts: @[u64],
-    machine_count: u64,
-    row_stride: u64,
-    scratch: @mutable [u64],
-    scratch_count: u64
-) -> u64
-    requires row_stride <= 64u64
-    requires scratch_count <= scratch.length
-    ensures result <= scratch.length
-{
-    match callee < row_counts.length {
-        false -> scratch_count,
-        true ->
-            match callee < machine_count {
-                false -> scratch_count,
-                true ->
-                    match callee <= 1024u64 {
-                        false -> scratch_count,
-                        true -> {
-                            let callee_base: u64 = callee * row_stride;
-                            let callee_len: u64 = row_counts[callee];
-                            sorted_union_u64(scratch, scratch_count, rows, callee_base, callee_len)
-                        }
-                    }
-            }
-    }
-}
-
-machine union_direct_callees_loop(
-    direct_callees: @[u64],
+    source: @[u64],
     start: u64,
-    count: u64,
-    offset: u64,
-    rows: @[u64],
-    row_counts: @[u64],
-    machine_count: u64,
-    row_stride: u64,
-    scratch: @mutable [u64],
-    scratch_count: u64
-) -> u64
-    requires start <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    requires row_stride <= 64u64
-    requires scratch_count <= scratch.length
-    ensures result <= scratch.length
-    terminates by count - offset
-{
-    match offset < count {
-        false -> scratch_count,
+    length: u64,
+    scratch: @mutable [u64]
+) -> UnionResult {
+    match base <= rows.length && count <= scratch.length {
+        false -> UnionResult { status: REACH_CAPACITY, count: count },
         true -> {
-            let edge_idx: u64 = start + offset;
-            let next_count: u64 = match edge_idx < direct_callees.length {
-                false -> scratch_count,
-                true -> union_one_direct_callee(direct_callees[edge_idx], rows, row_counts, machine_count, row_stride, scratch, scratch_count)
-            };
-            union_direct_callees_loop(direct_callees, start, count, offset + 1u64, rows, row_counts, machine_count, row_stride, scratch, next_count)
+            let row: @[u64] = @rows[base..];
+            match count <= row.length {
+                false -> UnionResult { status: REACH_CAPACITY, count: count },
+                true -> {
+                    copy_prefix(row, scratch, count);
+                    sorted_union_u64(scratch, count, source, start, length)
+                }
+            }
+        }
+    }
+}
+
+machine commit_union(
+    rows: @mutable [u64],
+    counts: @mutable [u64],
+    caller: u64,
+    base: u64,
+    scratch: @[u64],
+    merged: UnionResult
+) -> u64
+    requires caller < counts.length
+{
+    transition {
+        merged.status != REACH_OK || counts[caller] == merged.count -> merged.status,
+        base <= rows.length && merged.count <= scratch.length -> {
+            let row: @mutable [u64] = @mutable rows[base..];
+            match merged.count <= row.length {
+                false -> REACH_CAPACITY,
+                true -> {
+                    copy_prefix(scratch, row, merged.count);
+                    counts[caller] = merged.count;
+                    REACH_OK
+                }
+            }
+        },
+        _ -> REACH_CAPACITY
+    }
+}
+
+machine record_call(
+    slots: @mutable [ReachSlot],
+    links: @mutable [ReachLink],
+    used: u64,
+    caller: u64,
+    callee: u64
+) -> ReachBuild {
+    transition {
+        callee >= slots.length -> ReachBuild { status: REACH_INVALID, used: used },
+        caller == callee -> ReachBuild { status: REACH_OK, used: used },
+        _ -> {
+            let previous: u64 = slots[callee].first_caller;
+            // Invocations are grouped by caller, including installation work.
+            transition {
+                previous > 0u64 && previous <= links.length && links[previous - 1u64].caller == caller -> ReachBuild { status: REACH_OK, used: used },
+                used >= links.length -> ReachBuild { status: REACH_CAPACITY, used: used },
+                _ -> {
+                    links[used] = ReachLink { caller: caller, previous: previous };
+                    slots[callee].first_caller = used + 1u64;
+                    ReachBuild { status: REACH_OK, used: used + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine record_direct_calls(
+    direct: @[u64],
+    index: u64,
+    count: u64,
+    caller: u64,
+    slots: @mutable [ReachSlot],
+    links: @mutable [ReachLink],
+    build: ReachBuild
+) -> ReachBuild
+    terminates by count
+{
+    transition {
+        count == 0u64 || build.status != REACH_OK -> build,
+        index >= direct.length -> ReachBuild { status: REACH_INVALID, used: build.used },
+        _ -> {
+            let updated: ReachBuild = record_call(slots, links, build.used, caller, direct[index]);
+            record_direct_calls(direct, index + 1u64, count - 1u64, caller, slots, links, updated)
         }
     }
 }
@@ -841,249 +688,210 @@ machine find_boundary_loop(
     }
 }
 
-machine union_boundary_callees_loop(
-    boundary_calls: @[u64],
-    start: u64,
-    count: u64,
-    offset: u64,
-    boundaries: @[BoundaryReachInput],
-    boundary_count: u64,
-    boundary_ceiling_pool: @[u64],
-    rows: @[u64],
-    row_counts: @[u64],
-    machine_count: u64,
-    row_stride: u64,
-    scratch: @mutable [u64],
-    scratch_count: u64
-) -> u64
-    requires start <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    requires boundary_count <= boundaries.length
-    requires machine_count <= row_counts.length
-    requires row_stride <= 64u64
-    requires scratch_count <= scratch.length
-    ensures result <= scratch.length
-    terminates by count - offset
-{
-    match offset < count {
-        false -> scratch_count,
-        true -> {
-            let edge_idx: u64 = start + offset;
-            let next_count: u64 = match edge_idx < boundary_calls.length {
-                false -> scratch_count,
-                true -> {
-                    let bid: u64 = boundary_calls[edge_idx];
-                    let b_idx: u64 = find_boundary_loop(boundaries, boundary_count, bid, 0u64);
-                    match b_idx < boundary_count {
-                        false -> scratch_count,
-                        true -> {
-                            let b: BoundaryReachInput = boundaries[b_idx];
-                            let after_ceil: u64 = sorted_union_u64(scratch, scratch_count, boundary_ceiling_pool, b.ceiling_start, b.ceiling_count);
-                            match b.has_install_work && b.install_work_machine < machine_count && b.install_work_machine <= 1024u64 {
-                                false -> after_ceil,
-                                true -> {
-                                    let work_base: u64 = b.install_work_machine * row_stride;
-                                    let work_len: u64 = row_counts[b.install_work_machine];
-                                    sorted_union_u64(scratch, after_ceil, rows, work_base, work_len)
-                                }
-                            }
-                        }
-                    }
-                }
-            };
-            union_boundary_callees_loop(
-                boundary_calls,
-                start,
-                count,
-                offset + 1u64,
-                boundaries,
-                boundary_count,
-                boundary_ceiling_pool,
-                rows,
-                row_counts,
-                machine_count,
-                row_stride,
-                scratch,
-                next_count
-            )
-        }
-    }
-}
-
-machine propagate_round_loop(
-    machines: @[MachineReachInput],
-    machine_count: u64,
-    direct_callees: @[u64],
-    boundary_calls: @[u64],
-    boundaries: @[BoundaryReachInput],
-    boundary_count: u64,
-    boundary_ceiling_pool: @[u64],
-    rows: @mutable [u64],
-    row_counts: @mutable [u64],
-    row_stride: u64,
-    scratch: @mutable [u64],
+machine record_boundaries(
+    calls: @[u64],
     index: u64,
-    changed: bool
-) -> bool
-    requires machine_count <= machines.length
-    requires machine_count <= row_counts.length
-    requires boundary_count <= boundaries.length
-    requires row_stride <= 64u64
-    requires index <= machine_count
-    terminates by machine_count - index
-{
-    match index < machine_count {
-        false -> changed,
-        true -> {
-            let m: MachineReachInput = machines[index];
-            let next_changed: bool = match m.has_authored_ceiling || index > 1024u64 {
-                true -> changed,
-                false -> {
-                    let base: u64 = index * row_stride;
-                    let cur_len: u64 = row_counts[index];
-                    let safe_len: u64 = match cur_len <= row_stride && cur_len <= scratch.length {
-                        true -> cur_len,
-                        false -> 0u64
-                    };
-                    copy_row_to_scratch_loop(rows, base, safe_len, 0u64, scratch);
-                    let after_direct: u64 = match m.direct_start <= 1048576u64 && m.direct_count <= 1048576u64 {
-                        true ->
-                            union_direct_callees_loop(
-                                direct_callees,
-                                m.direct_start,
-                                m.direct_count,
-                                0u64,
-                                rows,
-                                row_counts,
-                                machine_count,
-                                row_stride,
-                                scratch,
-                                safe_len
-                            ),
-                        false -> safe_len
-                    };
-                    let after_all: u64 = match m.boundary_start <= 1048576u64 && m.boundary_count <= 1048576u64 {
-                        true ->
-                            union_boundary_callees_loop(
-                                boundary_calls,
-                                m.boundary_start,
-                                m.boundary_count,
-                                0u64,
-                                boundaries,
-                                boundary_count,
-                                boundary_ceiling_pool,
-                                rows,
-                                row_counts,
-                                machine_count,
-                                row_stride,
-                                scratch,
-                                after_direct
-                            ),
-                        false -> after_direct
-                    };
-                    let capped_len: u64 = match after_all <= row_stride {
-                        true -> after_all,
-                        false -> row_stride
-                    };
-                    match capped_len != safe_len {
-                        false -> changed,
-                        true -> {
-                            copy_scratch_to_row_loop(scratch, capped_len, 0u64, rows, base);
-                            row_counts[index] = capped_len;
-                            true
-                        }
-                    }
-                }
-            };
-            propagate_round_loop(
-                machines,
-                machine_count,
-                direct_callees,
-                boundary_calls,
-                boundaries,
-                boundary_count,
-                boundary_ceiling_pool,
-                rows,
-                row_counts,
-                row_stride,
-                scratch,
-                index + 1u64,
-                next_changed
-            )
-        }
-    }
-}
-
-machine propagate_fixpoint_loop(
-    machines: @[MachineReachInput],
-    machine_count: u64,
-    direct_callees: @[u64],
-    boundary_calls: @[u64],
+    remaining: u64,
+    caller: u64,
     boundaries: @[BoundaryReachInput],
-    boundary_count: u64,
-    boundary_ceiling_pool: @[u64],
+    ceilings: @[u64],
     rows: @mutable [u64],
-    row_counts: @mutable [u64],
-    row_stride: u64,
+    counts: @mutable [u64],
+    slots: @mutable [ReachSlot],
+    links: @mutable [ReachLink],
     scratch: @mutable [u64],
-    rounds_done: u64,
-    rounds_left: u64
-) -> u64
-    requires machine_count <= machines.length
-    requires machine_count <= row_counts.length
-    requires boundary_count <= boundaries.length
-    requires row_stride <= 64u64
-    requires rounds_done <= 64u64
-    terminates by rounds_left
+    build: ReachBuild
+) -> ReachBuild
+    requires caller < slots.length && slots.length <= counts.length
+    terminates by remaining
 {
-    match rounds_left == 0u64 {
-        true -> rounds_done,
-        false -> {
-            let changed: bool = propagate_round_loop(
-                machines,
-                machine_count,
-                direct_callees,
-                boundary_calls,
-                boundaries,
-                boundary_count,
-                boundary_ceiling_pool,
-                rows,
-                row_counts,
-                row_stride,
-                scratch,
-                0u64,
-                false
-            );
-            let next_done: u64 = match rounds_done < 64u64 {
-                true -> rounds_done + 1u64,
-                false -> rounds_done
-            };
-            match changed {
-                false -> next_done,
-                true ->
-                    propagate_fixpoint_loop(
-                        machines,
-                        machine_count,
-                        direct_callees,
-                        boundary_calls,
-                        boundaries,
-                        boundary_count,
-                        boundary_ceiling_pool,
-                        rows,
-                        row_counts,
-                        row_stride,
-                        scratch,
-                        next_done,
-                        rounds_left - 1u64
-                    )
+    transition {
+        remaining == 0u64 || build.status != REACH_OK -> build,
+        index >= calls.length -> ReachBuild { status: REACH_INVALID, used: build.used },
+        _ -> {
+            let position: u64 = find_boundary_loop(boundaries, boundaries.length, calls[index], 0u64);
+            transition position < boundaries.length {
+                false -> ReachBuild { status: REACH_INVALID, used: build.used },
+                true -> {
+                    let boundary: BoundaryReachInput = boundaries[position];
+                    let base: u64 = slots[caller].base;
+                    let merged: UnionResult = stage_union(@rows[..], base, counts[caller], ceilings, boundary.ceiling_start, boundary.ceiling_count, scratch);
+                    let status: u64 = commit_union(rows, counts, caller, base, @scratch[..], merged);
+                    let updated: ReachBuild = match status == REACH_OK && boundary.has_install_work {
+                        true -> record_call(slots, links, build.used, caller, boundary.install_work_machine),
+                        false -> ReachBuild { status: status, used: build.used }
+                    };
+                    record_boundaries(calls, index + 1u64, remaining - 1u64, caller, boundaries, ceilings, rows, counts, slots, links, scratch, updated)
+                }
             }
         }
     }
 }
 
-// Run fixed-point service reach propagation, reusing a single stack scratch row
-// across all machines and rounds. Returns the number of rounds executed.
+machine build_callers(
+    machines: @[MachineReachInput],
+    direct: @[u64],
+    calls: @[u64],
+    boundaries: @[BoundaryReachInput],
+    ceilings: @[u64],
+    rows: @mutable [u64],
+    counts: @mutable [u64],
+    slots: @mutable [ReachSlot],
+    links: @mutable [ReachLink],
+    scratch: @mutable [u64],
+    caller: u64,
+    build: ReachBuild
+) -> ReachBuild
+    requires slots.length <= machines.length && slots.length <= counts.length && caller <= slots.length
+    terminates by slots.length - caller
+{
+    transition caller < slots.length && build.status == REACH_OK {
+        false -> build,
+        true -> {
+            let input: MachineReachInput = machines[caller];
+            let updated: ReachBuild = match input.has_authored_ceiling {
+                true -> build,
+                false -> {
+                    let recorded: ReachBuild = record_direct_calls(direct, input.direct_start, input.direct_count, caller, slots, links, build);
+                    record_boundaries(
+                        calls,
+                        input.boundary_start,
+                        input.boundary_count,
+                        caller,
+                        boundaries,
+                        ceilings,
+                        rows,
+                        counts,
+                        slots,
+                        links,
+                        scratch,
+                        recorded
+                    )
+                }
+            };
+            build_callers(machines, direct, calls, boundaries, ceilings, rows, counts, slots, links, scratch, caller + 1u64, updated)
+        }
+    }
+}
+
+// Only the tail can be pending without a successor.
+machine enqueue(
+    slots: @mutable [ReachSlot],
+    queue: ReachQueue,
+    index: u64
+) -> ReachQueue
+    requires index < slots.length
+{
+    let handle: u64 = index + 1u64;
+    transition {
+        slots[index].first_caller == 0u64 || queue.last == handle || slots[index].next_pending != 0u64 -> queue,
+        queue.last > 0u64 && queue.last <= slots.length -> {
+            slots[queue.last - 1u64].next_pending = handle;
+            ReachQueue { first: queue.first, last: handle, status: REACH_OK }
+        },
+        _ -> ReachQueue { first: handle, last: handle, status: REACH_OK }
+    }
+}
+
+machine seed_queue(
+    slots: @mutable [ReachSlot],
+    counts: @[u64],
+    index: u64,
+    queue: ReachQueue
+) -> ReachQueue
+    requires slots.length <= counts.length && index <= slots.length
+    terminates by slots.length - index
+{
+    transition index < slots.length {
+        false -> queue,
+        true -> {
+            let updated: ReachQueue = match counts[index] > 0u64 {
+                true -> enqueue(slots, queue, index),
+                false -> queue
+            };
+            seed_queue(slots, counts, index + 1u64, updated)
+        }
+    }
+}
+
+machine update_callers(
+    slots: @mutable [ReachSlot],
+    links: @[ReachLink],
+    rows: @mutable [u64],
+    counts: @mutable [u64],
+    scratch: @mutable [u64],
+    queue: ReachQueue,
+    callee: u64,
+    link: u64
+) -> ReachQueue
+    requires callee < slots.length && slots.length <= counts.length
+    terminates by link
+{
+    transition {
+        link == 0u64 -> queue,
+        link > links.length -> ReachQueue { first: 0u64, last: 0u64, status: REACH_INVALID },
+        _ -> {
+            let edge: ReachLink = links[link - 1u64];
+            let caller: u64 = edge.caller;
+            let previous: u64 = edge.previous;
+            transition caller < slots.length && previous < link {
+                false -> ReachQueue { first: 0u64, last: 0u64, status: REACH_INVALID },
+                true -> {
+                    let base: u64 = slots[caller].base;
+                    let count: u64 = counts[caller];
+                    let merged: UnionResult = stage_union(@rows[..], base, count, @rows[..], slots[callee].base, counts[callee], scratch);
+                    let status: u64 = commit_union(rows, counts, caller, base, @scratch[..], merged);
+                    transition status == REACH_OK {
+                        false -> ReachQueue { first: 0u64, last: 0u64, status: status },
+                        true -> {
+                            let updated: ReachQueue = match merged.count != count {
+                                true -> enqueue(slots, queue, caller),
+                                false -> queue
+                            };
+                            update_callers(slots, links, rows, counts, scratch, updated, callee, previous)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_pending(
+    slots: @mutable [ReachSlot],
+    links: @[ReachLink],
+    rows: @mutable [u64],
+    counts: @mutable [u64],
+    scratch: @mutable [u64],
+    queue: ReachQueue,
+    remaining: u64
+) -> u64
+    requires slots.length <= counts.length
+    terminates by remaining
+{
+    transition {
+        queue.first == 0u64 -> queue.status,
+        remaining == 0u64 || queue.first > slots.length -> REACH_INVALID,
+        _ -> {
+            let callee: u64 = queue.first - 1u64;
+            let link: u64 = slots[callee].first_caller;
+            let first: u64 = slots[callee].next_pending;
+            slots[callee].next_pending = 0u64;
+            let last: u64 = match first == 0u64 {
+                true -> 0u64,
+                false -> queue.last
+            };
+            let pending: ReachQueue = ReachQueue { first: first, last: last, status: REACH_OK };
+            let updated: ReachQueue = update_callers(slots, links, rows, counts, scratch, pending, callee, link);
+            propagate_pending(slots, links, rows, counts, scratch, updated, remaining - 1u64)
+        }
+    }
+}
+
+// Rows start sorted and duplicate-free. Only consume them on REACH_OK.
+// On failure, earlier successful unions may already have been committed.
+// Each enqueue, including each seed, accounts for at least one distinct
+// service in its row. The backing table bounds the number of queue pops.
 public machine propagate_service_reach(
     machines: @[MachineReachInput],
     machine_count: u64,
@@ -1094,92 +902,44 @@ public machine propagate_service_reach(
     boundary_ceiling_pool: @[u64],
     rows: @mutable [u64],
     row_counts: @mutable [u64],
-    row_stride: u64
+    row_stride: u64,
+    slots: @mutable [ReachSlot],
+    links: @mutable [ReachLink],
+    scratch: @mutable [u64]
 ) -> u64
-    requires machine_count <= machines.length
-    requires machine_count <= row_counts.length
+    requires machine_count <= machines.length && machine_count <= row_counts.length
     requires boundary_count <= boundaries.length
-    requires row_stride <= 64u64
+    requires machine_count <= slots.length && row_stride <= scratch.length
 {
-    mutable scratch: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    propagate_fixpoint_loop(
-        machines,
-        machine_count,
-        direct_callees,
-        boundary_calls,
-        boundaries,
-        boundary_count,
-        boundary_ceiling_pool,
-        rows,
-        row_counts,
-        row_stride,
-        @mutable scratch[..],
-        0u64,
-        64u64
-    )
+    let active: @mutable [ReachSlot] = @mutable slots[0u64..machine_count];
+    let buffer: @mutable [u64] = @mutable scratch[0u64..row_stride];
+    let status: u64 = init_slots(active, @row_counts[..], row_stride, rows.length, 0u64, 0u64);
+    transition status == REACH_OK {
+        false -> status,
+        true -> {
+            let empty: ReachBuild = ReachBuild { status: REACH_OK, used: 0u64 };
+            let build: ReachBuild = build_callers(
+                machines,
+                direct_callees,
+                boundary_calls,
+                @boundaries[0u64..boundary_count],
+                boundary_ceiling_pool,
+                rows,
+                row_counts,
+                active,
+                links,
+                buffer,
+                0u64,
+                empty
+            );
+            transition build.status == REACH_OK {
+                false -> build.status,
+                true -> {
+                    let queue: ReachQueue = seed_queue(active, @row_counts[..], 0u64, ReachQueue { first: 0u64, last: 0u64, status: REACH_OK });
+                    let budget: u64 = rows.length;
+                    propagate_pending(active, @links[..], rows, row_counts, buffer, queue, budget)
+                }
+            }
+        }
+    }
 }

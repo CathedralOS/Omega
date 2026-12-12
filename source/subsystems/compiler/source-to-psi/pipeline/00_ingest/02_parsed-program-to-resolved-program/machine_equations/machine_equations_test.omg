@@ -592,3 +592,51 @@ public machine test_member_projection_routing()
     assert_eq_bool(|atp|::classify_member_projection_route(false, false, true, false) == |atp|::PROJ_ROUTE_NAMED_FIELD, true);
     assert_eq_bool(|atp|::classify_member_projection_route(false, false, true, true) == |atp|::PROJ_ROUTE_GENERIC_EQUATION_FIELD, true);
 }
+
+// 8. Single-pass structural equation validation preserves recovery-over-kind diagnostic priority.
+public machine test_single_pass_structural_equation_validation()
+    satisfies MachineEquationsTests::run
+    crashes? Trap
+{
+    let eqs_priority: [|acs|::StructuralEquationFlags; 2] = [
+        |acs|::StructuralEquationFlags {
+            defines_structure: true,
+            requires_argument_recovery: false,
+            kind_is_valid: false
+        },
+        |acs|::StructuralEquationFlags {
+            defines_structure: true,
+            requires_argument_recovery: true,
+            kind_is_valid: true
+        }
+    ];
+    assert_eq_bool(|acs|::validate_machine_structural_equations_single_pass(@eqs_priority[..], true) == |acs|::DECL_VALID_ERR_RECOVERY_DISALLOWED, true);
+    assert_eq_bool(|acs|::validate_machine_structural_equations_single_pass(@eqs_priority[..], false) == |acs|::DECL_VALID_ERR_INVALID_KIND, true);
+
+    let eqs_ok: [|acs|::StructuralEquationFlags; 2] = [
+        |acs|::StructuralEquationFlags {
+            defines_structure: false,
+            requires_argument_recovery: true,
+            kind_is_valid: false
+        },
+        |acs|::StructuralEquationFlags {
+            defines_structure: true,
+            requires_argument_recovery: false,
+            kind_is_valid: true
+        }
+    ];
+    assert_eq_bool(|acs|::validate_machine_structural_equations_single_pass(@eqs_ok[..], true) == |acs|::DECL_VALID_OK, true);
+}
+
+// 9. Constructor application gate handles direct integer width path and pre-allocation arity checks.
+public machine test_constructor_application_arity_fast_paths()
+    satisfies MachineEquationsTests::run
+    crashes? Trap
+{
+    assert_eq_bool(|acs|::classify_constructor_application_gate(true, true, false, 1u64, 1u64) == |acs|::CTOR_ARITY_ERR_LIFETIMES, true);
+    assert_eq_bool(|acs|::classify_constructor_application_gate(false, true, false, 0u64, 1u64) == |acs|::CTOR_ARITY_OK_INTEGER_DIRECT, true);
+    assert_eq_bool(|acs|::classify_constructor_application_gate(false, true, false, 0u64, 2u64) == |acs|::CTOR_ARITY_ERR_MISMATCH, true);
+    assert_eq_bool(|acs|::classify_constructor_application_gate(false, false, true, 2u64, 2u64) == |acs|::CTOR_ARITY_ERR_LIFETIMES, true);
+    assert_eq_bool(|acs|::classify_constructor_application_gate(false, false, false, 2u64, 3u64) == |acs|::CTOR_ARITY_ERR_MISMATCH, true);
+    assert_eq_bool(|acs|::classify_constructor_application_gate(false, false, false, 2u64, 2u64) == |acs|::CTOR_ARITY_OK_DATA_PARAMS, true);
+}

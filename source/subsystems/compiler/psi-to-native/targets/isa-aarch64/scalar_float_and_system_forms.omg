@@ -9,6 +9,7 @@
 // `hosted/{hosted_exit_process.rs,hosted_write_byte.rs}`.
 
 use {wire}/codec_bytes.omg as cb;
+use {selected_instruction_operations}/aarch64_logical_immediate.omg as logical;
 use immediate_offset.omg as io;
 use selected_form_encoding.omg as sfe;
 
@@ -367,7 +368,7 @@ public machine word_cset(
 }
 
 // ---------------------------------------------------------------------------
-// Canonical movz / movn + movk 64-bit immediate materialization
+// Canonical move-wide or logical seed and MOVK repairs
 // Mirrors `core_encoding/movn_materialization.rs`.
 // ---------------------------------------------------------------------------
 
@@ -390,7 +391,7 @@ machine append_movk_tail(
     pos: u64,
     reg: u8,
     value: u64,
-    skip_val: u16,
+    seed: u64,
     shift: u8
 ) -> |io|::AppendBytesResult
     requires pos <= out.length && reg < 32u8 && shift <= 4u8
@@ -400,15 +401,15 @@ machine append_movk_tail(
     transition shift < 4u8 {
         true -> {
             let ch: u16 = u64_chunk(value, shift);
-            transition ch != skip_val {
+            transition ch != u64_chunk(seed, shift) {
                 true -> {
                     let rw: |io|::AppendBytesResult = push_w(out, pos, word_movk(reg, ch, shift));
                     transition rw.ok && rw.next_len <= out.length {
-                        true -> append_movk_tail(out, rw.next_len, reg, value, skip_val, shift + 1u8),
+                        true -> append_movk_tail(out, rw.next_len, reg, value, seed, shift + 1u8),
                         _ -> fail_at(pos)
                     }
                 },
-                _ -> append_movk_tail(out, pos, reg, value, skip_val, shift + 1u8)
+                _ -> append_movk_tail(out, pos, reg, value, seed, shift + 1u8)
             }
         },
         _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
@@ -465,42 +466,64 @@ public machine append_canonical_materialization(
             };
             let nonzero: u8 = nz0 + nz1 + nz2 + nz3;
             let non_ones: u8 = no0 + no1 + no2 + no3;
-            let use_movn: bool = non_ones < nonzero;
-            let skip_val: u16 = match use_movn {
-                true -> 65535u16,
-                _ -> 0u16
-            };
-            let first: u8 = match c0 != skip_val {
-                true -> 0u8,
-                _ ->
-                    match c1 != skip_val {
-                        true -> 1u8,
-                        _ ->
-                            match c2 != skip_val {
-                                true -> 2u8,
-                                _ ->
-                                    match c3 != skip_val {
-                                        true -> 3u8,
-                                        _ -> 0u8
-                                    }
-                            }
-                    }
-            };
-            let first_chunk: u16 = u64_chunk(value, first);
-            let first_word: u32 = match use_movn {
-                true -> word_movn(reg, 65535u16 - first_chunk, first),
-                _ -> |sfe|::word_movz(reg, first_chunk, first)
-            };
-            let r0: |io|::AppendBytesResult = push_w(out, pos, first_word);
-            transition r0.ok && r0.next_len <= out.length {
+            let shortcut: |logical|::MaterializationSeed = |logical|::aarch64_materialization_shortcut(value, reg as u32, nonzero as u32, non_ones as u32);
+            transition shortcut.present {
                 true -> {
-                    let res: |io|::AppendBytesResult = append_movk_tail(out, r0.next_len, reg, value, skip_val, first + 1u8);
-                    transition res.ok && res.next_len <= out.length {
-                        true -> res,
+                    let initial: |io|::AppendBytesResult = push_w(out, pos, shortcut.word);
+                    transition initial.ok && initial.next_len <= out.length {
+                        true -> {
+                            let tail: |io|::AppendBytesResult = append_movk_tail(out, initial.next_len, reg, value, shortcut.seed, 0u8);
+                            match tail.ok {
+                                true -> tail,
+                                _ -> fail_at(pos)
+                            }
+                        },
                         _ -> fail_at(pos)
                     }
                 },
-                _ -> fail_at(pos)
+                _ -> {
+                    let use_movn: bool = non_ones < nonzero;
+                    let skip_val: u16 = match use_movn {
+                        true -> 65535u16,
+                        _ -> 0u16
+                    };
+                    let first: u8 = match c0 != skip_val {
+                        true -> 0u8,
+                        _ ->
+                            match c1 != skip_val {
+                                true -> 1u8,
+                                _ ->
+                                    match c2 != skip_val {
+                                        true -> 2u8,
+                                        _ ->
+                                            match c3 != skip_val {
+                                                true -> 3u8,
+                                                _ -> 0u8
+                                            }
+                                    }
+                            }
+                    };
+                    let first_chunk: u16 = u64_chunk(value, first);
+                    let first_word: u32 = match use_movn {
+                        true -> word_movn(reg, 65535u16 - first_chunk, first),
+                        _ -> |sfe|::word_movz(reg, first_chunk, first)
+                    };
+                    let r0: |io|::AppendBytesResult = push_w(out, pos, first_word);
+                    transition r0.ok && r0.next_len <= out.length {
+                        true -> {
+                            let fill: u64 = match use_movn {
+                                true -> 0xFFFFFFFFFFFFFFFFu64,
+                                _ -> 0u64
+                            };
+                            let res: |io|::AppendBytesResult = append_movk_tail(out, r0.next_len, reg, value, fill, first + 1u8);
+                            transition res.ok && res.next_len <= out.length {
+                                true -> res,
+                                _ -> fail_at(pos)
+                            }
+                        },
+                        _ -> fail_at(pos)
+                    }
+                }
             }
         }
     }
@@ -510,11 +533,25 @@ public machine append_canonical_materialization(
 // Simple scalar integer forms (`core_encoding/selected_forms.rs`)
 // ---------------------------------------------------------------------------
 
+machine push_arithmetic_immediate(
+    out: @mutable [u8],
+    base: u32,
+    value: u32
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length
+{
+    transition {
+        value <= 4095u32 -> push_w(out, 0u64, base | (value << 10u32)),
+        value <= 16773120u32 && (value & 4095u32) == 0u32 -> push_w(out, 0u64, base | 0x00400000u32 | ((value >> 12u32) << 10u32)),
+        _ -> fail_at(0u64)
+    }
+}
+
 public machine encode_simple_scalar_form(
     kind: u8,
     op1: u32,
     op2: u32,
-    imm_or_cond: u16,
+    imm_or_cond: u32,
     aux_u8: u8,
     r0: u8,
     r1: u8,
@@ -529,25 +566,24 @@ public machine encode_simple_scalar_form(
             transition {
                 kind == SIMPLE_FIXED -> push_w(out, 0u64, op1),
                 kind == SIMPLE_CSET ->
-                    match imm_or_cond < 16u16 {
+                    match imm_or_cond < 16u32 {
                         true -> push_w(out, 0u64, word_cset(r0, imm_or_cond as u8)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_CSEL ->
-                    match imm_or_cond < 16u16 {
+                    match imm_or_cond < 16u32 {
                         true -> push_w(out, 0u64, |sfe|::word_csel(r2, r0, r1, imm_or_cond as u8)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_RR -> push_w(out, 0u64, word_rr(op1, r1, r0)),
                 kind == SIMPLE_ROR64 ->
-                    match imm_or_cond >= 1u16 && imm_or_cond <= 63u16 {
-                        true ->
-                            push_w(out, 0u64, 2478833664u32 | ((r0 as u32) << 16u32) | ((imm_or_cond as u32) << 10u32) | ((r0 as u32) << 5u32) | (r1 as u32)),
+                    match imm_or_cond >= 1u32 && imm_or_cond <= 63u32 {
+                        true -> push_w(out, 0u64, 2478833664u32 | ((r0 as u32) << 16u32) | (imm_or_cond << 10u32) | ((r0 as u32) << 5u32) | (r1 as u32)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_ROR32 ->
-                    match imm_or_cond >= 1u16 && imm_or_cond <= 31u16 {
-                        true -> push_w(out, 0u64, 327155712u32 | ((r0 as u32) << 16u32) | ((imm_or_cond as u32) << 10u32) | ((r0 as u32) << 5u32) | (r1 as u32)),
+                    match imm_or_cond >= 1u32 && imm_or_cond <= 31u32 {
+                        true -> push_w(out, 0u64, 327155712u32 | ((r0 as u32) << 16u32) | (imm_or_cond << 10u32) | ((r0 as u32) << 5u32) | (r1 as u32)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_RR2 -> push_w2(out, 0u64, word_rr(op1, r1, r0), word_rr(op2, r1, r1)),
@@ -558,30 +594,21 @@ public machine encode_simple_scalar_form(
                     },
                 kind == SIMPLE_RM_RD -> push_w(out, 0u64, op1 | ((r0 as u32) << 16u32) | (r1 as u32)),
                 kind == SIMPLE_CMP0 -> push_w(out, 0u64, |sfe|::word_cmp_imm(true, r0, 0u16)),
-                kind == SIMPLE_CMP_IMM ->
-                    match imm_or_cond <= 4095u16 {
-                        true -> push_w(out, 0u64, |sfe|::word_cmp_imm(true, r0, imm_or_cond)),
-                        _ -> fail_at(0u64)
-                    },
+                kind == SIMPLE_CMP_IMM -> push_arithmetic_immediate(out, |sfe|::word_cmp_imm(true, r0, 0u16), imm_or_cond),
                 kind == SIMPLE_CMP_REG -> push_w(out, 0u64, |sfe|::word_cmp_reg(r0, r1)),
                 kind == SIMPLE_CCMP_REG ->
-                    match imm_or_cond < 16u16 && aux_u8 <= 15u8 {
-                        true ->
-                            push_w(
-                                out,
-                                0u64,
-                                4198498304u32 | ((r1 as u32) << 16u32) | ((imm_or_cond as u32) << 12u32) | ((r0 as u32) << 5u32) | (aux_u8 as u32)
-                            ),
+                    match imm_or_cond < 16u32 && aux_u8 <= 15u8 {
+                        true -> push_w(out, 0u64, 4198498304u32 | ((r1 as u32) << 16u32) | (imm_or_cond << 12u32) | ((r0 as u32) << 5u32) | (aux_u8 as u32)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_CCMP_IMM ->
-                    match imm_or_cond < 16u16 && aux_u8 <= 15u8 && op1 <= 31u32 {
-                        true -> push_w(out, 0u64, 4198500352u32 | (op1 << 16u32) | ((imm_or_cond as u32) << 12u32) | ((r0 as u32) << 5u32) | (aux_u8 as u32)),
+                    match imm_or_cond < 16u32 && aux_u8 <= 15u8 && op1 <= 31u32 {
+                        true -> push_w(out, 0u64, 4198500352u32 | (op1 << 16u32) | (imm_or_cond << 12u32) | ((r0 as u32) << 5u32) | (aux_u8 as u32)),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_RRI12 ->
-                    match imm_or_cond <= 4095u16 {
-                        true -> push_w(out, 0u64, |sfe|::word_rri12(op1, r1, r0, imm_or_cond)),
+                    match imm_or_cond <= 4095u32 || op1 == 0x91000000u32 || op1 == 0xD1000000u32 {
+                        true -> push_arithmetic_immediate(out, |sfe|::word_rri12(op1, r1, r0, 0u16), imm_or_cond),
                         _ -> fail_at(0u64)
                     },
                 kind == SIMPLE_RRR -> push_w(out, 0u64, |sfe|::word_rrr(op1, r2, r0, r1)),

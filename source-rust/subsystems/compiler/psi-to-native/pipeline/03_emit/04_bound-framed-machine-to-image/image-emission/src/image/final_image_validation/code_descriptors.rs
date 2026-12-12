@@ -13,11 +13,38 @@ pub(super) fn validate_targets(
     let Some(pool) = &artifact.code_descriptor_pool else {
         return Ok(());
     };
-    for address in &pool.addresses {
-        let descriptor = pool
+    let descriptor_key = |source: published_object::CodeDescriptorSource| match source {
+        published_object::CodeDescriptorSource::Machine(id) => id.get(),
+    };
+    let descriptors_sorted = pool.addresses.len() > 1
+        && pool
             .descriptors
-            .iter()
-            .find(|descriptor| Some(descriptor.source) == address_source(address))
+            .windows(2)
+            .all(|pair| descriptor_key(pair[0].source) < descriptor_key(pair[1].source));
+    for address in &pool.addresses {
+        let expected_source = address_source(address);
+        let descriptor = expected_source
+            .and_then(|source| {
+                let key = descriptor_key(source);
+                usize::try_from(key.saturating_sub(1))
+                    .ok()
+                    .and_then(|slot| pool.descriptors.get(slot))
+                    .filter(|descriptor| descriptor.source == source)
+                    .or_else(|| {
+                        if descriptors_sorted {
+                            pool.descriptors
+                                .binary_search_by_key(&key, |descriptor| {
+                                    descriptor_key(descriptor.source)
+                                })
+                                .ok()
+                                .map(|index| &pool.descriptors[index])
+                        } else {
+                            pool.descriptors
+                                .iter()
+                                .find(|descriptor| descriptor.source == source)
+                        }
+                    })
+            })
             .ok_or_else(|| {
                 Diagnostic::error("final selected machine address has no retained storage")
                     .with_refusal_kind(

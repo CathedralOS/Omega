@@ -356,15 +356,9 @@ impl TerminalBuildBindingAdapter {
             ));
         };
         let target_code = target.code();
-        let lookup = match group.engines.last() {
-            Some((last_row, _)) if last_row.target.code() < target_code => Err(group.engines.len()),
-            Some((last_row, _)) if last_row.target.code() == target_code => {
-                Ok(group.engines.len() - 1)
-            }
-            _ => group
-                .engines
-                .binary_search_by_key(&target_code, |(row, _)| row.target.code()),
-        };
+        let lookup = lookup_sorted_tail_first_by_key(&group.engines, &target_code, |(row, _)| {
+            row.target.code()
+        });
         let index = match lookup {
             Ok(index) => index,
             Err(index) => {
@@ -381,16 +375,18 @@ impl TerminalBuildBindingAdapter {
                     .engines
                     .try_reserve(1)
                     .map_err(|_| refuse("cannot retain test engine configuration"))?;
-                group.engines.insert(
-                    index,
-                    (
-                        TestTargetEngines {
-                            target,
-                            selection: Default::default(),
-                        },
-                        lease,
-                    ),
+                let row = (
+                    TestTargetEngines {
+                        target,
+                        selection: Default::default(),
+                    },
+                    lease,
                 );
+                if index == group.engines.len() {
+                    group.engines.push(row);
+                } else {
+                    group.engines.insert(index, row);
+                }
                 index
             }
         };
@@ -401,6 +397,39 @@ impl TerminalBuildBindingAdapter {
             selection.psi = policy;
         }
         Ok(TerminalEffectResult::Unit)
+    }
+}
+
+fn lookup_sorted_tail_first_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    let Some(last) = slice.last() else {
+        return Err(0);
+    };
+    let last_index = slice.len() - 1;
+    match key(last).cmp(target) {
+        std::cmp::Ordering::Less => return Err(slice.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match key(&slice[0]).cmp(target) {
+        std::cmp::Ordering::Greater => Err(0),
+        std::cmp::Ordering::Equal => Ok(0),
+        std::cmp::Ordering::Less => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by_key(target, key) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
     }
 }
 

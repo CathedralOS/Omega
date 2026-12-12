@@ -64,7 +64,7 @@ pub(in crate::encoding::recovery) fn policy(
 pub(in crate::encoding::recovery) fn target(
     reader: &mut Reader<'_>,
 ) -> Result<target::TargetProfile, Error> {
-    let identity = reader.string()?;
+    let identity = reader.str_slice()?;
     target::TargetProfile::ALL
         .into_iter()
         .find(|profile| profile.identity().as_str() == identity)

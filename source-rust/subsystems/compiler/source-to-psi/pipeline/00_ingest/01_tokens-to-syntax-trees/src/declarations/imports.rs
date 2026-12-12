@@ -227,8 +227,17 @@ pub(crate) fn mark_product_operand_imports(
 ) {
     use syntax_trees::item::Item;
 
+    if roots.import_range.is_empty() {
+        return;
+    }
     let mut occurrences = qualifiers.occurrences(trees, roots);
+    if occurrences.is_empty() {
+        return;
+    }
     for handle in &roots.items[roots.import_range.clone()] {
+        if occurrences.is_empty() {
+            break;
+        }
         let Item::Use(UseItem { alias, .. }) = trees.root_item(*handle) else {
             continue;
         };

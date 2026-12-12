@@ -80,15 +80,10 @@ public machine read_pe32_plus_image_base(
         false -> PeImageBaseResult { status: UW_ERR_TRUNCATED, image_base: 0u64 },
         true -> {
             let pe: u64 = read_u32_le(bytes, 60u64) as u64;
-            match pe <= 18446744073709551567u64 {
-                false -> PeImageBaseResult { status: UW_ERR_OVERFLOW, image_base: 0u64 },
-                true -> {
-                    let base_off: u64 = pe + 48u64;
-                    match bytes.length >= 8u64 && base_off <= bytes.length - 8u64 {
-                        false -> PeImageBaseResult { status: UW_ERR_TRUNCATED, image_base: 0u64 },
-                        true -> PeImageBaseResult { status: UW_OK, image_base: read_u64_le(bytes, base_off) }
-                    }
-                }
+            let base_off: u64 = pe + 48u64;
+            match base_off <= bytes.length - 8u64 {
+                false -> PeImageBaseResult { status: UW_ERR_TRUNCATED, image_base: 0u64 },
+                true -> PeImageBaseResult { status: UW_OK, image_base: read_u64_le(bytes, base_off) }
             }
         }
     }

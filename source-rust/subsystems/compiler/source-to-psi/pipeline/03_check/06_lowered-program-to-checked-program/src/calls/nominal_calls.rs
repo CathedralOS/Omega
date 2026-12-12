@@ -47,25 +47,31 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
         ));
     }
     for (owner, storage) in &elaboration.nominal_types {
-        let valid = module
-            .machines
-            .binary_search_by_key(owner, |machine| machine.id)
+        let machine = usize::try_from(owner.get() - 1)
             .ok()
-            .and_then(|position| module.machines.get(position))
-            .is_some_and(|machine| {
-                (machine
-                    .structural_parameters
-                    .iter()
-                    .any(|formal| formal.structural_type == *storage)
-                    || machine
-                        .result
-                        .structural()
-                        .is_some_and(|result| result.structural_type == *storage))
-                    && elaboration
-                        .value_parameters
-                        .get(*owner)
-                        .is_some_and(|count| *count > 0)
+            .and_then(|slot| module.machines.get(slot))
+            .filter(|candidate| candidate.id == *owner)
+            .or_else(|| {
+                module
+                    .machines
+                    .binary_search_by_key(owner, |candidate| candidate.id)
+                    .ok()
+                    .and_then(|position| module.machines.get(position))
             });
+        let valid = machine.is_some_and(|machine| {
+            (machine
+                .structural_parameters
+                .iter()
+                .any(|formal| formal.structural_type == *storage)
+                || machine
+                    .result
+                    .structural()
+                    .is_some_and(|result| result.structural_type == *storage))
+                && elaboration
+                    .value_parameters
+                    .get(*owner)
+                    .is_some_and(|count| *count > 0)
+        });
         if !valid {
             return Err(refusal(
                 RefusalReason::ForeignIdentity,
@@ -80,6 +86,11 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
     );
     let mut observed = 0;
     for caller in &module.machines {
+        let caller_rows_start = rows.partition_point(|row| row.caller < caller.id);
+        let caller_rows_end = caller_rows_start
+            + rows[caller_rows_start..].partition_point(|row| row.caller == caller.id);
+        let caller_rows = &rows[caller_rows_start..caller_rows_end];
+        let mut caller_has_record_index_compat: Option<bool> = None;
         for operation in caller.operations() {
             let Some(call) = operation.declared_invocation() else {
                 continue;
@@ -105,7 +116,12 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                 structural: call.structural_arguments,
                 result,
             }
-            .validate(elaboration, &type_index)?;
+            .validate(
+                elaboration,
+                &type_index,
+                caller_rows,
+                &mut caller_has_record_index_compat,
+            )?;
         }
         let mut tails = None;
         for formation in &caller.call_formations {
@@ -136,7 +152,12 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                 structural: call.structural_arguments,
                 result,
             }
-            .validate(elaboration, &type_index)?;
+            .validate(
+                elaboration,
+                &type_index,
+                caller_rows,
+                &mut caller_has_record_index_compat,
+            )?;
         }
     }
     if observed != rows.len() {
@@ -177,7 +198,23 @@ impl NominalSite<'_> {
         &self,
         elaboration: &Elaboration,
         type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        caller_rows: &[terminal_psi::generic_calls::NominalCallType],
+        caller_has_record_index_compat: &mut Option<bool>,
     ) -> Checked<usize> {
+        let site_rows_start = caller_rows.partition_point(|row| row.site < self.site);
+        let site_rows_end = site_rows_start
+            + caller_rows[site_rows_start..].partition_point(|row| row.site == self.site);
+        let site_rows = &caller_rows[site_rows_start..site_rows_end];
+        let callee_types_start = elaboration
+            .nominal_types
+            .partition_point(|(owner, _)| *owner < self.callee.id);
+        let callee_types_end = callee_types_start
+            + elaboration.nominal_types[callee_types_start..]
+                .partition_point(|(owner, _)| *owner == self.callee.id);
+        let callee_types = &elaboration.nominal_types[callee_types_start..callee_types_end];
+        if callee_types.is_empty() && site_rows.is_empty() {
+            return Ok(0);
+        }
         let module = &elaboration.module;
         let failure = |detail| fault(self.caller.id, self.site, detail);
         let parameters =
@@ -222,15 +259,10 @@ impl NominalSite<'_> {
         };
         let mut observed = 0;
         for (position, actual, formal, presentation_matches) in parameters.chain(result) {
-            let key = (self.caller.id, self.site, position);
-            let required = elaboration
-                .nominal_types
-                .binary_search(&(self.callee.id, formal))
+            let required = callee_types
+                .binary_search_by_key(&formal, |(_, storage)| *storage)
                 .is_ok();
-            let Ok(index) = elaboration
-                .nominal_calls
-                .binary_search_by_key(&key, |row| row.key())
-            else {
+            let Ok(index) = site_rows.binary_search_by_key(&position, |row| row.position) else {
                 if required {
                     return Err(failure(
                         "nominal call type has no complete type correspondence",
@@ -238,7 +270,7 @@ impl NominalSite<'_> {
                 }
                 continue;
             };
-            let row = &elaboration.nominal_calls[index];
+            let row = &site_rows[index];
             let count = elaboration
                 .value_parameters
                 .get(self.callee.id)
@@ -250,6 +282,21 @@ impl NominalSite<'_> {
                 .len()
                 .checked_sub(count)
                 .ok_or_else(|| failure("nominal const input count exceeds the callee"))?;
+            let missing_compat = row.same_family_transport
+                && !*caller_has_record_index_compat.get_or_insert_with(|| {
+                    elaboration
+                        .tables
+                        .machines
+                        .get(self.caller.id)
+                        .is_some_and(|tables| {
+                            tables.obligations.iter().any(|(_, obligation)| {
+                                matches!(
+                                    obligation.kind,
+                                    terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
+                                )
+                            })
+                        })
+                });
             if !required
                 || row.callee != self.callee.id
                 || row.expected != formal
@@ -268,19 +315,7 @@ impl NominalSite<'_> {
                     self.arguments,
                     row,
                 )
-                || (row.same_family_transport
-                    && !elaboration
-                        .tables
-                        .machines
-                        .get(self.caller.id)
-                        .is_some_and(|tables| {
-                            tables.obligations.iter().any(|(_, obligation)| {
-                                matches!(
-                                    obligation.kind,
-                                    terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
-                                )
-                            })
-                        }))
+                || missing_compat
             {
                 return Err(failure(
                     "nominal call type changed its complete type or const actuals",

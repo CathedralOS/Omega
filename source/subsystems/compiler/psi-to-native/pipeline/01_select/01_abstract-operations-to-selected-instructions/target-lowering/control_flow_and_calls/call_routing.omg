@@ -1,0 +1,187 @@
+// 1:1 Omega port of target-lowering call contract validation, opened-argument
+// referent rewriting, published-scalar result placement checks, and structural
+// call argument routing.
+//
+// Mirrors:
+//   - target-lowering/src/target_lowering/control_flow/calls/calls.rs
+
+use control_flow_and_calls.omg as cfc;
+
+public data PublishedScalarPlacementRequest [copy] {
+    result_byte_size: u64;
+    placement_shape_matches: bool;
+    location_count: u64;
+    single_indirect_matches_size: bool;
+    all_locations_are_registers: bool;
+    single_register_zero_offset_matches_size: bool;
+}
+
+// Mirrors `calls.rs::published_scalar_contract` result placement validation.
+public machine validate_published_scalar_result_placement(
+    request: PublishedScalarPlacementRequest
+) -> bool {
+    let is_wide_result: bool = request.result_byte_size > 8u64 && (request.result_byte_size % 8u64) == 0u64;
+    match is_wide_result {
+        true ->
+            request.placement_shape_matches && (request.single_indirect_matches_size || (request.location_count > 0u64 && request.all_locations_are_registers)),
+        false -> request.single_register_zero_offset_matches_size
+    }
+}
+
+public data OpenedArgumentResolution [copy] {
+    admitted: bool;
+    effective_structural_type: u64;
+    has_opened_referent: bool;
+    opened_referent: u64;
+}
+
+// Mirrors `calls.rs::lower_call` opened-argument rewriting.
+public machine resolve_opened_call_argument(
+    formal_access: u8,
+    formal_structural_type: u64,
+    has_opened_override: bool,
+    stored_structural_type: u64,
+    path_ends_in_referent: bool
+) -> OpenedArgumentResolution {
+    match has_opened_override {
+        false ->
+            OpenedArgumentResolution {
+                admitted: true,
+                effective_structural_type: formal_structural_type,
+                has_opened_referent: false,
+                opened_referent: 0u64
+            },
+        true ->
+            match formal_access == |cfc|::ACCESS_OWNED {
+                true ->
+                    match formal_structural_type == stored_structural_type {
+                        true ->
+                            OpenedArgumentResolution {
+                                admitted: true,
+                                effective_structural_type: stored_structural_type,
+                                has_opened_referent: false,
+                                opened_referent: 0u64
+                            },
+                        false ->
+                            OpenedArgumentResolution {
+                                admitted: false,
+                                effective_structural_type: 0u64,
+                                has_opened_referent: false,
+                                opened_referent: 0u64
+                            }
+                    },
+                false ->
+                    OpenedArgumentResolution {
+                        admitted: true,
+                        effective_structural_type: stored_structural_type,
+                        has_opened_referent: path_ends_in_referent,
+                        opened_referent: match path_ends_in_referent {
+                            true -> formal_structural_type,
+                            false -> 0u64
+                        }
+                    }
+            }
+    }
+}
+
+public data StructuralArgumentRoute [copy] {
+    case FixedArrayView;
+    case SharedOwnerByteView;
+    case ReferentPath;
+    case AggregateBorrowReference;
+    case OwnedParameter;
+    case PrimitiveReference;
+    case StorageArgument;
+    case AddressJoinWindow;
+    case ByteOrBlockView;
+    case DirectOpaqueReferent;
+    case StructuralHome;
+    case GenericRosterArgument;
+}
+
+public data StructuralArgumentRoutingFacts [copy] {
+    formal_is_view_descriptor: bool;
+    formal_is_byte_sequence: bool;
+    fixed_array_view_matched: bool;
+    shared_owner_byte_view_matched: bool;
+    path_empty: bool;
+    path_contains_referent: bool;
+    is_aggregate_borrow_reference: bool;
+    is_owned_parameter: bool;
+    is_primitive_reference: bool;
+    is_byte_or_element_view_formal: bool;
+    argument_access: u8;
+    has_source_parameter: bool;
+    source_parameter_is_owned: bool;
+    has_structural_home: bool;
+    is_block_view: bool;
+    is_address_join: bool;
+    is_live_view: bool;
+    opaque_direct_referent_eligible: bool;
+}
+
+// Mirrors `calls.rs::structural_argument` routing precedence.
+public machine select_structural_argument_route(
+    facts: StructuralArgumentRoutingFacts
+) -> StructuralArgumentRoute {
+    let can_probe_fixed_array: bool = facts.formal_is_view_descriptor && (facts.has_source_parameter || facts.has_structural_home || facts.is_block_view
+        || facts.is_address_join);
+    match can_probe_fixed_array && facts.fixed_array_view_matched {
+        true -> StructuralArgumentRoute::FixedArrayView,
+        false ->
+            match facts.shared_owner_byte_view_matched {
+                true -> StructuralArgumentRoute::SharedOwnerByteView,
+                false ->
+                    match facts.path_contains_referent {
+                        true -> StructuralArgumentRoute::ReferentPath,
+                        false ->
+                            match facts.is_aggregate_borrow_reference {
+                                true -> StructuralArgumentRoute::AggregateBorrowReference,
+                                false ->
+                                    match facts.is_owned_parameter {
+                                        true -> StructuralArgumentRoute::OwnedParameter,
+                                        false ->
+                                            match facts.is_primitive_reference && (facts.path_empty || facts.has_structural_home) {
+                                                true -> StructuralArgumentRoute::PrimitiveReference,
+                                                false -> {
+                                                    let invocation_projection: bool = !facts.path_empty && !facts.formal_is_byte_sequence && ((facts.has_source_parameter
+                                                        && !facts.source_parameter_is_owned) || facts.is_block_view);
+                                                    let route_storage: bool = (invocation_projection || (!facts.is_byte_or_element_view_formal
+                                                        && facts.is_address_join)) && facts.argument_access != |cfc|::ACCESS_OWNED;
+                                                    match route_storage {
+                                                        true -> StructuralArgumentRoute::StorageArgument,
+                                                        false ->
+                                                            match facts.is_address_join {
+                                                                true -> StructuralArgumentRoute::AddressJoinWindow,
+                                                                false ->
+                                                                    match facts.is_block_view || (facts.is_byte_or_element_view_formal && (facts.is_live_view
+                                                                            || facts.has_structural_home)) {
+                                                                        true -> StructuralArgumentRoute::ByteOrBlockView,
+                                                                        false ->
+                                                                            match facts.path_empty && facts.opaque_direct_referent_eligible {
+                                                                                true -> StructuralArgumentRoute::DirectOpaqueReferent,
+                                                                                false ->
+                                                                                    match facts.has_structural_home {
+                                                                                        true -> StructuralArgumentRoute::StructuralHome,
+                                                                                        false -> StructuralArgumentRoute::GenericRosterArgument
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `calls.rs::land_result` view-table registration check.
+public machine result_registers_live_view(
+    is_bounded_owned_byte_sequence: bool,
+    is_view_descriptor: bool
+) -> bool {
+    is_bounded_owned_byte_sequence || is_view_descriptor
+}

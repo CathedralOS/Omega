@@ -219,6 +219,7 @@ pub(crate) fn install_import_thunks(
     let dylibs = plan_dylibs(&prepared)?;
     image.validate_import_program()?;
     let mut thunks = Vec::with_capacity(prepared.len());
+    let mut last_dylib_index: Option<usize> = None;
     for prepared_import in prepared {
         let symbol_handle = prepared_import.symbol_handle;
         let symbol = prepared_import.symbol;
@@ -242,11 +243,20 @@ pub(crate) fn install_import_thunks(
             symbol: symbol.clone(),
         });
 
-        let dylib_ordinal = dylibs
-            .iter()
-            .position(|dylib| dylib.path.as_ref() == prepared_import.library)
-            .map(|index| u8::try_from(index + 1).expect("preflighted Mach-O dylib ordinal"))
-            .expect("preflighted Mach-O import library must be in load-command roster");
+        let dylib_index = if let Some(prev) = last_dylib_index
+            && dylibs[prev].path.as_ref() == prepared_import.library
+        {
+            prev
+        } else {
+            let found = dylibs
+                .iter()
+                .position(|dylib| dylib.path.as_ref() == prepared_import.library)
+                .expect("preflighted Mach-O import library must be in load-command roster");
+            last_dylib_index = Some(found);
+            found
+        };
+        let dylib_ordinal =
+            u8::try_from(dylib_index + 1).expect("preflighted Mach-O dylib ordinal");
         thunks.push(MachoImportThunk {
             symbol,
             bind_symbol: prepared_import.bind_symbol,

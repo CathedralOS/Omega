@@ -1180,7 +1180,9 @@ impl PlaceAliasingFacts {
                 }
             }
         }
-        direct_indirect_return_records.sort_unstable();
+        if !direct_indirect_return_records.is_sorted() {
+            direct_indirect_return_records.sort_unstable();
+        }
         direct_indirect_return_records.dedup();
 
         // 7. Identify same-block `StructuralLeafCopy` operations whose unmutated
@@ -1662,64 +1664,104 @@ impl PlaceAliasingFacts {
         else {
             return false;
         };
-        let block_count = source.blocks.len();
-        let block_pos = |id: semantic_vocabulary::BlockId| -> Option<usize> {
-            source.blocks.iter().position(|block| block.id == id)
-        };
-        let mut pred_counts = vec![0u32; block_count];
-        for block in &source.blocks {
-            let mut bump = |target: semantic_vocabulary::BlockId| {
-                if let Some(pos) = block_pos(target) {
-                    pred_counts[pos] = pred_counts[pos].saturating_add(1);
-                }
-            };
-            match &block.terminator {
-                LegalizedScalarTerminator::Jump { successor, .. } => bump(successor.target),
-                LegalizedScalarTerminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => {
-                    bump(when_true.target);
-                    bump(when_false.target);
-                }
-                LegalizedScalarTerminator::StructuralCase { cases, .. } => {
-                    for case in cases {
-                        bump(case.target);
-                    }
-                }
-                _ => {}
-            }
-        }
-        // Build the straight-line single-predecessor block chain starting at
-        // `def_block_idx` in strictly ascending block index order so lowering
-        // always visits the producer before every consumer in the chain.
-        let mut chain = vec![def_block_idx];
-        let mut cur_block = def_block_idx;
-        while let LegalizedScalarTerminator::Jump { successor, .. } =
-            &source.blocks[cur_block].terminator
-        {
-            if !successor.structural_bindings.is_empty() || !successor.cleanup_calls.is_empty() {
-                break;
-            }
-            let Some(next_idx) = block_pos(successor.target) else {
-                break;
-            };
-            if next_idx <= cur_block
-                || pred_counts[next_idx] != 1
-                || source.blocks[next_idx].id == source.entry_block
-                || !source.blocks[next_idx].structural_parameters.is_empty()
+        // Fast-path single-block chains without allocating `pred_counts` or a
+        // heap `Vec` when `def_block` does not end in a plain ascending jump.
+        let first_ascending_target = match &source.blocks[def_block_idx].terminator {
+            LegalizedScalarTerminator::Jump { successor, .. }
+                if successor.structural_bindings.is_empty()
+                    && successor.cleanup_calls.is_empty() =>
             {
-                break;
+                source.block_index(successor.target).filter(|&next_idx| {
+                    next_idx > def_block_idx
+                        && source.blocks[next_idx].id != source.entry_block
+                        && source.blocks[next_idx].structural_parameters.is_empty()
+                })
             }
-            chain.push(next_idx);
-            cur_block = next_idx;
+            _ => None,
+        };
+        let mut inline_chain = [def_block_idx; 8];
+        let mut inline_chain_len = 1usize;
+        let mut overflow_chain: Vec<usize> = Vec::new();
+        if let Some(first_next) = first_ascending_target {
+            let block_count = source.blocks.len();
+            let mut pred_counts = vec![0u32; block_count];
+            for block in &source.blocks {
+                let mut bump = |target: semantic_vocabulary::BlockId| {
+                    if let Some(pos) = source.block_index(target) {
+                        pred_counts[pos] = pred_counts[pos].saturating_add(1);
+                    }
+                };
+                match &block.terminator {
+                    LegalizedScalarTerminator::Jump { successor, .. } => bump(successor.target),
+                    LegalizedScalarTerminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        bump(when_true.target);
+                        bump(when_false.target);
+                    }
+                    LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                        for case in cases {
+                            bump(case.target);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // Build the straight-line single-predecessor block chain starting at
+            // `def_block_idx` in strictly ascending block index order so lowering
+            // always visits the producer before every consumer in the chain.
+            if pred_counts[first_next] == 1 {
+                inline_chain[1] = first_next;
+                inline_chain_len = 2;
+                let mut cur_block = first_next;
+                while let LegalizedScalarTerminator::Jump { successor, .. } =
+                    &source.blocks[cur_block].terminator
+                {
+                    if !successor.structural_bindings.is_empty()
+                        || !successor.cleanup_calls.is_empty()
+                    {
+                        break;
+                    }
+                    let Some(next_idx) = source.block_index(successor.target) else {
+                        break;
+                    };
+                    if next_idx <= cur_block
+                        || pred_counts[next_idx] != 1
+                        || source.blocks[next_idx].id == source.entry_block
+                        || !source.blocks[next_idx].structural_parameters.is_empty()
+                    {
+                        break;
+                    }
+                    if overflow_chain.is_empty() && inline_chain_len < inline_chain.len() {
+                        inline_chain[inline_chain_len] = next_idx;
+                        inline_chain_len += 1;
+                    } else {
+                        if overflow_chain.is_empty() {
+                            overflow_chain.reserve(inline_chain_len + 4);
+                            overflow_chain.extend_from_slice(&inline_chain[..inline_chain_len]);
+                        }
+                        overflow_chain.push(next_idx);
+                    }
+                    cur_block = next_idx;
+                }
+            }
         }
+        let chain: &[usize] = if !overflow_chain.is_empty() {
+            &overflow_chain
+        } else {
+            &inline_chain[..inline_chain_len]
+        };
         let mut current = result_place;
         let mut current_pos = (def_block_idx, def_inst_idx);
         for _ in 0..4 {
             for (b_idx, block) in source.blocks.iter().enumerate() {
-                let in_chain = chain.contains(&b_idx);
+                let in_chain = if chain.len() == 1 {
+                    b_idx == def_block_idx
+                } else {
+                    chain.contains(&b_idx)
+                };
                 if !in_chain
                     && block.instructions.iter().any(|inst| {
                         !self.is_deferred_establish(inst.operation, current)
@@ -1735,7 +1777,7 @@ impl PlaceAliasingFacts {
 
             let mut next_hop: Option<((usize, usize), PlaceId)> = None;
             let mut packed_consumers = 0usize;
-            for &b_idx in &chain {
+            for &b_idx in chain {
                 for (i_idx, inst) in source.blocks[b_idx].instructions.iter().enumerate() {
                     if (b_idx, i_idx) == current_pos
                         || self.is_deferred_establish(inst.operation, current)

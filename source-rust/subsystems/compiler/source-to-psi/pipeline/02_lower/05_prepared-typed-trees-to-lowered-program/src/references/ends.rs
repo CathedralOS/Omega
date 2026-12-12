@@ -156,6 +156,9 @@ pub(crate) fn install(
                     .then_some(index)
             })
             .collect();
+        if active.is_empty() {
+            return Ok((walks.into_reusable(), Vec::new()));
+        }
         let planned = if parallel && active.len() >= 2 && worker_budget::current_workers() > 1 {
             use worker_budget::prelude::*;
             active.sort_unstable_by(|&a, &b| {
@@ -176,7 +179,9 @@ pub(crate) fn install(
                     )
                 })
                 .collect();
-            done.sort_unstable_by_key(|(index, _)| *index);
+            if done.len() > 1 && !done.is_sorted_by_key(|(index, _)| *index) {
+                done.sort_unstable_by_key(|(index, _)| *index);
+            }
             done
         } else {
             active

@@ -59,7 +59,7 @@ pub(crate) struct LinuxPrivateRoot {
     pub(crate) directories: Vec<std::ffi::CString>,
     pub(crate) files: Vec<(std::ffi::CString, std::sync::Arc<[u8]>, bool)>,
     pub(crate) sender: Option<std::os::unix::net::UnixDatagram>,
-    pub(crate) seccomp_filter: Vec<libc::sock_filter>,
+    pub(crate) seccomp_filter: &'static [libc::sock_filter],
 }
 
 #[cfg(target_os = "linux")]
@@ -90,7 +90,7 @@ pub(crate) fn prepare_linux(
         }
         program_syscalls::filter()
     } else {
-        Vec::new()
+        &[]
     };
 
     Ok((

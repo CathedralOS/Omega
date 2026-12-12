@@ -346,3 +346,44 @@ public machine probe_prepared_pair(
         }
     }
 }
+
+public data ProviderScanCache [copy] {
+    has_scanned_revision: bool;
+    last_applied_signatures_revision: u64;
+}
+
+// Mirrors `SelectedMethods::should_rescan_applications`:
+// skips fixpoint rescanning when provider rows exist and neither conformances nor
+// applied callable signatures changed since the last scan.
+public machine should_rescan_provider_applications(
+    provider_count: u64,
+    providers_grew: bool,
+    cache: ProviderScanCache,
+    current_applied_signatures_revision: u64
+) -> bool {
+    match provider_count == 0u64 {
+        true -> false,
+        false -> providers_grew || !cache.has_scanned_revision || cache.last_applied_signatures_revision != current_applied_signatures_revision
+    }
+}
+
+// Mirrors `self.providers.chunk_by(|left, right| left.0 == right.0)` so each
+// distinct provider requirement queries `closed_requirement_applications_for_template` once.
+public machine next_provider_requirement_group(
+    rows: @[ProviderRow],
+    group_start_index: u64,
+    row_count: u64
+) -> ProviderRange
+    requires group_start_index <= row_count, row_count <= rows.length
+{
+    match group_start_index < row_count {
+        false -> ProviderRange { start_index: group_start_index, row_count: 0u64 },
+        true -> {
+            let requirement: SymbolKey = rows[group_start_index].requirement;
+            ProviderRange {
+                start_index: group_start_index,
+                row_count: count_matching_requirement_loop(rows, group_start_index, row_count, requirement, 0u64)
+            }
+        }
+    }
+}

@@ -190,3 +190,106 @@ public machine test_select_implementation_requirement_row_validates_binders_and_
         @rows[0u64..4u64]
     ).status == |reqs|::SELECTION_INVALID_REALIZATION);
 }
+
+public machine test_requirement_dispatch_and_zero_clone_closure_indices()
+    satisfies Stage04RequirementApplicationsTests::run
+    crashes? Trap
+{
+    let impl_param_rewrite: u8 = |reqs|::classify_requirement_application_fast_path(|reqs|::RequirementDispatchSummary {
+        has_trait_signature: true,
+        owner_is_boundary: false,
+        owner_has_parameters: false,
+        requirement_has_parameters: false,
+        single_arg_is_impl_param: true,
+        single_arg_is_conformance: true,
+        has_valid_requirement_ref: true,
+        has_static_record_bound: true
+    });
+    assert_true(impl_param_rewrite == |reqs|::APPLY_REQ_REWRITE_IMPL_PARAM);
+
+    let conformance_rewrite: u8 = |reqs|::classify_requirement_application_fast_path(|reqs|::RequirementDispatchSummary {
+        has_trait_signature: true,
+        owner_is_boundary: false,
+        owner_has_parameters: false,
+        requirement_has_parameters: false,
+        single_arg_is_impl_param: false,
+        single_arg_is_conformance: true,
+        has_valid_requirement_ref: false,
+        has_static_record_bound: false
+    });
+    assert_true(conformance_rewrite == |reqs|::APPLY_REQ_REWRITE_CONFORMANCE);
+
+    let boundary_no_rewrite: u8 = |reqs|::classify_requirement_application_fast_path(|reqs|::RequirementDispatchSummary {
+        has_trait_signature: true,
+        owner_is_boundary: true,
+        owner_has_parameters: false,
+        requirement_has_parameters: false,
+        single_arg_is_impl_param: false,
+        single_arg_is_conformance: true,
+        has_valid_requirement_ref: false,
+        has_static_record_bound: false
+    });
+    assert_true(boundary_no_rewrite == |reqs|::APPLY_REQ_PREPARE_DIRECT);
+
+    let named_conformance_scope: u8 = |reqs|::classify_requirement_application_fast_path(|reqs|::RequirementDispatchSummary {
+        has_trait_signature: true,
+        owner_is_boundary: false,
+        owner_has_parameters: true,
+        requirement_has_parameters: false,
+        single_arg_is_impl_param: false,
+        single_arg_is_conformance: false,
+        has_valid_requirement_ref: false,
+        has_static_record_bound: false
+    });
+    assert_true(named_conformance_scope == |reqs|::APPLY_REQ_SCOPE_FROM_NAMED_CONFORMANCE);
+
+    let param_kinds: [u8; 4] = [
+        |reqs|::PARAMETER_KIND_TYPE,
+        |reqs|::PARAMETER_KIND_MACHINE,
+        |reqs|::PARAMETER_KIND_PROOF,
+        |reqs|::PARAMETER_KIND_PROOF
+    ];
+    let args: [|reqs|::StaticArgumentSummary; 4] = [
+        |reqs|::StaticArgumentSummary {
+            has_application: true,
+            has_const_literal: false,
+            has_evidence_projection: false
+        },
+        |reqs|::StaticArgumentSummary {
+            has_application: true,
+            has_const_literal: false,
+            has_evidence_projection: false
+        },
+        |reqs|::StaticArgumentSummary {
+            has_application: true,
+            has_const_literal: false,
+            has_evidence_projection: true
+        },
+        |reqs|::StaticArgumentSummary {
+            has_application: true,
+            has_const_literal: false,
+            has_evidence_projection: false
+        }
+    ];
+    mutable out_indices: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let count: u64 = |reqs|::collect_machine_or_proof_closure_indices(@param_kinds[0u64..4u64], @args[0u64..4u64], @mutable out_indices[0u64..4u64]);
+    assert_true(count == 2u64);
+    assert_true(out_indices[0u64] == 1u64);
+    assert_true(out_indices[1u64] == 3u64);
+}
+
+public machine test_symbol_kind_guards_for_impl_param_and_receiver_probes()
+    satisfies Stage04RequirementApplicationsTests::run
+    crashes? Trap
+{
+    assert_true(|reqs|::should_probe_implementation_parameter_owner(true, |reqs|::SYMBOL_KIND_TYPE_PARAMETER));
+    assert_true(!|reqs|::should_probe_implementation_parameter_owner(false, |reqs|::SYMBOL_KIND_TYPE_PARAMETER));
+    assert_true(!|reqs|::should_probe_implementation_parameter_owner(true, |reqs|::SYMBOL_KIND_CONFORMANCE));
+    assert_true(!|reqs|::should_probe_implementation_parameter_owner(true, |reqs|::SYMBOL_KIND_OTHER));
+
+    assert_true(|reqs|::classify_requirement_receiver_probe(false, |reqs|::SYMBOL_KIND_CONST) == |reqs|::RECEIVER_PROBE_NONE);
+    assert_true(|reqs|::classify_requirement_receiver_probe(true, |reqs|::SYMBOL_KIND_CONST) == |reqs|::RECEIVER_PROBE_CONST_RECORD);
+    assert_true(|reqs|::classify_requirement_receiver_probe(true, |reqs|::SYMBOL_KIND_TRAIT) == |reqs|::RECEIVER_PROBE_BOUNDARY_TRAIT);
+    assert_true(|reqs|::classify_requirement_receiver_probe(true, |reqs|::SYMBOL_KIND_CONFORMANCE) == |reqs|::RECEIVER_PROBE_CONFORMANCE);
+    assert_true(|reqs|::classify_requirement_receiver_probe(true, |reqs|::SYMBOL_KIND_OTHER) == |reqs|::RECEIVER_PROBE_NONE);
+}

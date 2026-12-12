@@ -44,6 +44,10 @@ pub fn classified_boundary_shape(
 trait ScalarLeafSink {
     fn push_leaf(&mut self, offset: u32, byte_size: u32, is_float: bool);
     fn push_byte_run(&mut self, offset: u32, byte_size: u32) -> Result<(), InvalidStructuralShape>;
+    fn collapses_large_fixed_array(&self) -> bool {
+        false
+    }
+    fn note_repeated_elements(&mut self) {}
 }
 
 impl ScalarLeafSink for LeafClassifier {
@@ -60,6 +64,16 @@ impl ScalarLeafSink for LeafClassifier {
             .ok_or(InvalidStructuralShape)?;
         self.push_integer_byte_run(offset, last);
         Ok(())
+    }
+
+    fn collapses_large_fixed_array(&self) -> bool {
+        self.policy != CallingPolicy::SystemVAMD64 || self.referent.byte_size > 16
+    }
+
+    fn note_repeated_elements(&mut self) {
+        if self.hfa_count > 0 {
+            self.hfa_possible = false;
+        }
     }
 }
 
@@ -167,13 +181,24 @@ fn collect_scalar_leaves<S: ScalarLeafSink>(
                     )
                 })
                 .ok_or(InvalidStructuralShape)?;
-            for ordinal in 0..*length {
-                let offset = u64::from(stride)
-                    .checked_mul(ordinal)
+            if *length > 4 && leaves.collapses_large_fixed_array() {
+                let last_offset = u64::from(stride)
+                    .checked_mul(*length - 1)
                     .and_then(|offset| u64::from(base_offset).checked_add(offset))
                     .and_then(|offset| u32::try_from(offset).ok())
                     .ok_or(InvalidStructuralShape)?;
-                collect_scalar_leaves(*element, offset, layouts, leaves, depth + 1, None)?;
+                collect_scalar_leaves(*element, base_offset, layouts, leaves, depth + 1, None)?;
+                leaves.note_repeated_elements();
+                collect_scalar_leaves(*element, last_offset, layouts, leaves, depth + 1, None)?;
+            } else {
+                for ordinal in 0..*length {
+                    let offset = u64::from(stride)
+                        .checked_mul(ordinal)
+                        .and_then(|offset| u64::from(base_offset).checked_add(offset))
+                        .and_then(|offset| u32::try_from(offset).ok())
+                        .ok_or(InvalidStructuralShape)?;
+                    collect_scalar_leaves(*element, offset, layouts, leaves, depth + 1, None)?;
+                }
             }
         }
         _ => return Err(InvalidStructuralShape),

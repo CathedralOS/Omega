@@ -1,0 +1,950 @@
+// 1:1 Omega port of `fuse_compare_zero_branches` and `split_x86_tbl_u8x16`
+// from `selected_rewrites/vector_promotion/cleanup_passes.rs`:
+// - `fuse_compare_zero_branches_block`: fuses trailing `CompareI64Zero` /
+//   `CompareI64Immediate(0)` + `ConditionalBranch{NonZero,Zero}` into
+//   `BranchIf{NonZero,Zero}I64`, preserving settlement, memory-access,
+//   register-class, and OperationContinuation work guards.
+// - `split_x86_tbl_u8x16_function`: propagates `already_sanitized` and
+//   `low_nibbles` (`0xf0f0_f0f0_f0f0_f0f0` mask) through `PackedCopy128Reg`
+//   and `PackedBitAndU8x16Reg`, hoists `PackedSanitizeTblIndicesU8x16Reg` to
+//   single-def index defining sites, and rewrites `PackedTblU8x16Reg` to
+//   `PackedTblU8x16RawReg`.
+
+use cleanup_passes.omg as cp;
+
+public const MAX_BLOCKS: u64 = 4u64;
+public const MAX_BLOCK_INSTS: u64 = 12u64;
+public const MAX_VREGS: u64 = 32u64;
+
+public const HIGH_NIBBLE_BITS: u64 = 0xf0f0f0f0f0f0f0f0u64;
+
+// Instruction kinds.
+public const INST_OTHER: u8 = 0u8;
+public const INST_COMPARE_I64_ZERO: u8 = 1u8;
+public const INST_COMPARE_I64_IMM: u8 = 2u8;
+public const INST_MATERIALIZE_I64: u8 = 3u8;
+public const INST_PACKED_MATERIALIZE_ZERO: u8 = 4u8;
+public const INST_PACKED_FROM_GPR64_ZEXT: u8 = 5u8;
+public const INST_PACKED_FROM_GPR64_PAIR: u8 = 6u8;
+public const INST_PACKED_COPY_128: u8 = 7u8;
+public const INST_PACKED_BIT_AND_U8X16: u8 = 8u8;
+public const INST_PACKED_TBL_U8X16: u8 = 9u8;
+public const INST_PACKED_TBL_U8X16_RAW: u8 = 10u8;
+public const INST_PACKED_SANITIZE_TBL_U8X16: u8 = 11u8;
+
+// Terminator kinds.
+public const TERM_OTHER: u8 = 0u8;
+public const TERM_COND_BRANCH_NONZERO: u8 = 1u8;
+public const TERM_COND_BRANCH_ZERO: u8 = 2u8;
+public const TERM_BRANCH_IF_NONZERO_I64: u8 = 3u8;
+public const TERM_BRANCH_IF_ZERO_I64: u8 = 4u8;
+
+// Virtual register origin tags for def-site placement.
+public const ORIGIN_OTHER: u8 = 0u8;
+public const ORIGIN_ENTRY_PARAM: u8 = 1u8;
+public const ORIGIN_BLOCK_PARAM: u8 = 2u8;
+
+public data CmpBranchInstruction [copy] {
+    instruction_id: u32;
+    kind_tag: u8;
+    immediate_value: u64;
+    operand_0: u32;
+    operand_0_is_use: bool;
+    operand_count: u8;
+    has_obligations: bool;
+    has_edges: bool;
+    provenance_ops_mask: u64;
+    provenance_work_units: u64;
+    is_memory_access: bool;
+}
+
+public data CmpBranchBlock [copy] {
+    instruction_count: u64;
+    instructions: [CmpBranchInstruction; 12];
+    has_op_continuation: bool;
+    has_settlement_at_or_after_last: bool;
+    terminator_kind: u8;
+    terminator_operand_count: u8;
+    terminator_operand_0: u32;
+    terminator_provenance_ops_mask: u64;
+    terminator_provenance_work_units: u64;
+}
+
+public machine fuse_compare_zero_branches_block(
+    block: @mutable CmpBranchBlock,
+    vreg_classes: @[u16; 32],
+    expected_class: u16
+) -> bool {
+    match block.instruction_count == 0u64 || block.instruction_count > MAX_BLOCK_INSTS {
+        true -> false,
+        false -> {
+            let last_index: u64 = block.instruction_count - 1u64;
+            let last: CmpBranchInstruction = block.instructions[last_index];
+            let is_cmp_zero: bool = last.kind_tag == INST_COMPARE_I64_ZERO || (last.kind_tag == INST_COMPARE_I64_IMM && last.immediate_value == 0u64);
+            let guards_ok: bool = is_cmp_zero && last.operand_count == 1u8 && last.operand_0_is_use && !last.has_obligations && !last.has_edges
+                && !(block.has_op_continuation && last.provenance_work_units != 0u64) && !last.is_memory_access && !block.has_settlement_at_or_after_last;
+            let src_reg: u64 = last.operand_0 as u64;
+            let class_ok: bool = match src_reg < MAX_VREGS {
+                true -> vreg_classes[src_reg] == expected_class,
+                false -> false
+            };
+            let new_term_kind: u8 = match block.terminator_operand_count == 0u8 {
+                true -> {
+                    match block.terminator_kind == TERM_COND_BRANCH_NONZERO {
+                        true -> TERM_BRANCH_IF_NONZERO_I64,
+                        false -> {
+                            match block.terminator_kind == TERM_COND_BRANCH_ZERO {
+                                true -> TERM_BRANCH_IF_ZERO_I64,
+                                false -> TERM_OTHER
+                            }
+                        }
+                    }
+                },
+                false -> TERM_OTHER
+            };
+            match guards_ok && class_ok && new_term_kind != TERM_OTHER {
+                true -> {
+                    block.instruction_count = last_index;
+                    block.terminator_kind = new_term_kind;
+                    block.terminator_operand_count = 1u8;
+                    block.terminator_operand_0 = last.operand_0;
+                    block.terminator_provenance_ops_mask = block.terminator_provenance_ops_mask | last.provenance_ops_mask;
+                    let prev_work: u64 = block.terminator_provenance_work_units;
+                    block.terminator_provenance_work_units = match prev_work <= 18446744073709551615u64 - last.provenance_work_units {
+                        true -> prev_work + last.provenance_work_units,
+                        _ -> 18446744073709551615u64
+                    };
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// =========================================================================
+// `split_x86_tbl_u8x16` 1:1 port
+// =========================================================================
+
+public data TblInstruction [copy] {
+    instruction_id: u32;
+    kind_tag: u8;
+    immediate_value: u64;
+    operand_0: u32;
+    operand_1: u32;
+    operand_2: u32;
+    has_def: bool;
+    def_vreg: u32;
+}
+
+public data TblBlock [copy] {
+    instruction_count: u64;
+    instructions: [TblInstruction; 12];
+}
+
+public data TblVregMeta [copy] {
+    origin_kind: u8;
+    origin_block_index: u64;
+    is_multi_def: bool;
+}
+
+public data TblFunction [copy] {
+    entry_block_index: u64;
+    block_count: u64;
+    blocks: [TblBlock; 4];
+    vreg_count: u64;
+    vregs: [TblVregMeta; 32];
+}
+
+public data SplitTblResult [copy] {
+    changed: bool;
+    sanitizers_inserted: u64;
+    next_instruction_id: u32;
+    next_vreg_id: u32;
+}
+
+data DefSiteInfo [copy] {
+    found: bool;
+    block_index: u64;
+    insert_position: u64;
+}
+
+data ConstGprEntry [copy] {
+    valid: bool;
+    bits: u64;
+}
+
+data InsertionItem [copy] {
+    block_index: u64;
+    insert_position: u64;
+    instruction: TblInstruction;
+}
+
+machine bit_for_vreg(
+    vreg_index: u64
+) -> u64 {
+    match vreg_index < MAX_VREGS {
+        true -> |cp|::bit_u64(vreg_index),
+        _ -> 0u64
+    }
+}
+
+machine collect_tbl_and_consts_inst_loop(
+    block: @TblBlock,
+    inst_count: u64,
+    inst_index: u64,
+    vregs: @[TblVregMeta; 32],
+    vreg_count: u64,
+    const_gprs: @mutable [ConstGprEntry; 32],
+    tbl_index_mask: u64
+) -> u64
+    requires inst_count <= MAX_BLOCK_INSTS && inst_index <= inst_count && vreg_count <= MAX_VREGS
+    terminates by inst_count - inst_index
+{
+    transition inst_index < inst_count {
+        true -> {
+            let inst: TblInstruction = block.instructions[inst_index];
+            let next_mask: u64 = match inst.kind_tag == INST_PACKED_TBL_U8X16 {
+                true -> tbl_index_mask | bit_for_vreg(inst.operand_1 as u64),
+                false -> tbl_index_mask
+            };
+            match inst.kind_tag == INST_MATERIALIZE_I64 {
+                true -> {
+                    let dst: u64 = inst.operand_0 as u64;
+                    match dst < vreg_count {
+                        true -> {
+                            match !vregs[dst].is_multi_def {
+                                true -> {
+                                    const_gprs[dst] = ConstGprEntry { valid: true, bits: inst.immediate_value };
+                                },
+                                _ -> {
+                                }
+                            };
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            collect_tbl_and_consts_inst_loop(block, inst_count, inst_index + 1u64, vregs, vreg_count, const_gprs, next_mask)
+        },
+        _ -> tbl_index_mask
+    }
+}
+
+machine collect_tbl_and_consts_blocks_loop(
+    function: @TblFunction,
+    block_count: u64,
+    block_index: u64,
+    vreg_count: u64,
+    const_gprs: @mutable [ConstGprEntry; 32],
+    tbl_index_mask: u64
+) -> u64
+    requires block_count <= MAX_BLOCKS && block_index <= block_count && vreg_count <= MAX_VREGS
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        true -> {
+            let raw_len: u64 = function.blocks[block_index].instruction_count;
+            let next_mask: u64 = match raw_len <= MAX_BLOCK_INSTS {
+                true -> collect_tbl_and_consts_inst_loop(@function.blocks[block_index], raw_len, 0u64, @function.vregs, vreg_count, const_gprs, tbl_index_mask),
+                false ->
+                    collect_tbl_and_consts_inst_loop(
+                        @function.blocks[block_index],
+                        MAX_BLOCK_INSTS,
+                        0u64,
+                        @function.vregs,
+                        vreg_count,
+                        const_gprs,
+                        tbl_index_mask
+                    )
+            };
+            collect_tbl_and_consts_blocks_loop(function, block_count, block_index + 1u64, vreg_count, const_gprs, next_mask)
+        },
+        _ -> tbl_index_mask
+    }
+}
+
+machine seed_param_def_sites_loop(
+    vregs: @[TblVregMeta; 32],
+    vreg_count: u64,
+    vreg_index: u64,
+    entry_block_index: u64,
+    block_count: u64,
+    def_sites: @mutable [DefSiteInfo; 32]
+)
+    requires vreg_count <= MAX_VREGS && vreg_index <= vreg_count && block_count <= MAX_BLOCKS
+    terminates by vreg_count - vreg_index
+{
+    transition vreg_index < vreg_count {
+        true -> {
+            let meta: TblVregMeta = vregs[vreg_index];
+            match !meta.is_multi_def {
+                true -> {
+                    match meta.origin_kind == ORIGIN_ENTRY_PARAM && entry_block_index < block_count {
+                        true -> {
+                            def_sites[vreg_index] = DefSiteInfo {
+                                found: true,
+                                block_index: entry_block_index,
+                                insert_position: 0u64
+                            };
+                        },
+                        false -> {
+                            match meta.origin_kind == ORIGIN_BLOCK_PARAM && meta.origin_block_index < block_count {
+                                true -> {
+                                    def_sites[vreg_index] = DefSiteInfo {
+                                        found: true,
+                                        block_index: meta.origin_block_index,
+                                        insert_position: 0u64
+                                    };
+                                },
+                                _ -> {
+                                }
+                            };
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            seed_param_def_sites_loop(vregs, vreg_count, vreg_index + 1u64, entry_block_index, block_count, def_sites)
+        },
+        _ -> {
+        }
+    }
+}
+
+data SanitizeSets [copy] {
+    already_sanitized_mask: u64;
+    low_nibbles_mask: u64;
+}
+
+machine seed_block_defs_and_sanitized_loop(
+    block: @TblBlock,
+    block_index: u64,
+    inst_count: u64,
+    inst_index: u64,
+    vregs: @[TblVregMeta; 32],
+    vreg_count: u64,
+    const_gprs: @[ConstGprEntry; 32],
+    def_sites: @mutable [DefSiteInfo; 32],
+    sets: SanitizeSets
+) -> SanitizeSets
+    requires inst_count <= MAX_BLOCK_INSTS && inst_index <= inst_count && vreg_count <= MAX_VREGS
+    terminates by inst_count - inst_index
+{
+    transition inst_index < inst_count {
+        true -> {
+            let inst: TblInstruction = block.instructions[inst_index];
+            match inst.has_def {
+                true -> {
+                    let dv: u64 = inst.def_vreg as u64;
+                    match dv < vreg_count {
+                        true -> {
+                            match !vregs[dv].is_multi_def && !def_sites[dv].found {
+                                true -> {
+                                    def_sites[dv] = DefSiteInfo {
+                                        found: true,
+                                        block_index: block_index,
+                                        insert_position: inst_index + 1u64
+                                    };
+                                },
+                                _ -> {
+                                }
+                            };
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            let next_sets: SanitizeSets = match inst.kind_tag == INST_PACKED_MATERIALIZE_ZERO {
+                true -> {
+                    let dst: u64 = inst.operand_0 as u64;
+                    match dst < vreg_count {
+                        true -> {
+                            match !vregs[dst].is_multi_def {
+                                true -> {
+                                    let bit: u64 = bit_for_vreg(dst);
+                                    SanitizeSets {
+                                        already_sanitized_mask: sets.already_sanitized_mask | bit,
+                                        low_nibbles_mask: sets.low_nibbles_mask | bit
+                                    }
+                                },
+                                false -> sets
+                            }
+                        },
+                        false -> sets
+                    }
+                },
+                false -> {
+                    match inst.kind_tag == INST_PACKED_FROM_GPR64_ZEXT {
+                        true -> {
+                            let lo: u64 = inst.operand_0 as u64;
+                            let dst: u64 = inst.operand_1 as u64;
+                            match lo < vreg_count && dst < vreg_count {
+                                true -> {
+                                    let c_lo: ConstGprEntry = const_gprs[lo];
+                                    match !vregs[dst].is_multi_def && c_lo.valid && |cp|::bytes_already_valid_for_x86_tbl(c_lo.bits) {
+                                        true -> {
+                                            let bit: u64 = bit_for_vreg(dst);
+                                            let next_low: u64 = match (c_lo.bits & HIGH_NIBBLE_BITS) == 0u64 {
+                                                true -> sets.low_nibbles_mask | bit,
+                                                false -> sets.low_nibbles_mask
+                                            };
+                                            SanitizeSets {
+                                                already_sanitized_mask: sets.already_sanitized_mask | bit,
+                                                low_nibbles_mask: next_low
+                                            }
+                                        },
+                                        false -> sets
+                                    }
+                                },
+                                false -> sets
+                            }
+                        },
+                        false -> {
+                            match inst.kind_tag == INST_PACKED_FROM_GPR64_PAIR {
+                                true -> {
+                                    let lo: u64 = inst.operand_0 as u64;
+                                    let hi: u64 = inst.operand_1 as u64;
+                                    let dst: u64 = inst.operand_2 as u64;
+                                    match lo < vreg_count && hi < vreg_count && dst < vreg_count {
+                                        true -> {
+                                            let c_lo: ConstGprEntry = const_gprs[lo];
+                                            let c_hi: ConstGprEntry = const_gprs[hi];
+                                            match !vregs[dst].is_multi_def && c_lo.valid && c_hi.valid && |cp|::bytes_already_valid_for_x86_tbl(c_lo.bits)
+                                                    && |cp|::bytes_already_valid_for_x86_tbl(c_hi.bits) {
+                                                true -> {
+                                                    let bit: u64 = bit_for_vreg(dst);
+                                                    let next_low: u64 = match ((c_lo.bits | c_hi.bits) & HIGH_NIBBLE_BITS) == 0u64 {
+                                                        true -> sets.low_nibbles_mask | bit,
+                                                        false -> sets.low_nibbles_mask
+                                                    };
+                                                    SanitizeSets {
+                                                        already_sanitized_mask: sets.already_sanitized_mask | bit,
+                                                        low_nibbles_mask: next_low
+                                                    }
+                                                },
+                                                false -> sets
+                                            }
+                                        },
+                                        false -> sets
+                                    }
+                                },
+                                false -> sets
+                            }
+                        }
+                    }
+                }
+            };
+            seed_block_defs_and_sanitized_loop(block, block_index, inst_count, inst_index + 1u64, vregs, vreg_count, const_gprs, def_sites, next_sets)
+        },
+        _ -> sets
+    }
+}
+
+machine seed_all_blocks_defs_loop(
+    function: @TblFunction,
+    block_count: u64,
+    block_index: u64,
+    vreg_count: u64,
+    const_gprs: @[ConstGprEntry; 32],
+    def_sites: @mutable [DefSiteInfo; 32],
+    sets: SanitizeSets
+) -> SanitizeSets
+    requires block_count <= MAX_BLOCKS && block_index <= block_count && vreg_count <= MAX_VREGS
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        true -> {
+            let raw_len: u64 = function.blocks[block_index].instruction_count;
+            let next_sets: SanitizeSets = match raw_len <= MAX_BLOCK_INSTS {
+                true ->
+                    seed_block_defs_and_sanitized_loop(
+                        @function.blocks[block_index],
+                        block_index,
+                        raw_len,
+                        0u64,
+                        @function.vregs,
+                        vreg_count,
+                        const_gprs,
+                        def_sites,
+                        sets
+                    ),
+                false ->
+                    seed_block_defs_and_sanitized_loop(
+                        @function.blocks[block_index],
+                        block_index,
+                        MAX_BLOCK_INSTS,
+                        0u64,
+                        @function.vregs,
+                        vreg_count,
+                        const_gprs,
+                        def_sites,
+                        sets
+                    )
+            };
+            seed_all_blocks_defs_loop(function, block_count, block_index + 1u64, vreg_count, const_gprs, def_sites, next_sets)
+        },
+        _ -> sets
+    }
+}
+
+machine propagate_block_sanitize_loop(
+    block: @TblBlock,
+    inst_count: u64,
+    inst_index: u64,
+    vregs: @[TblVregMeta; 32],
+    vreg_count: u64,
+    sets: SanitizeSets
+) -> SanitizeSets
+    requires inst_count <= MAX_BLOCK_INSTS && inst_index <= inst_count && vreg_count <= MAX_VREGS
+    terminates by inst_count - inst_index
+{
+    transition inst_index < inst_count {
+        true -> {
+            let inst: TblInstruction = block.instructions[inst_index];
+            let next_sets: SanitizeSets = match inst.kind_tag == INST_PACKED_COPY_128 {
+                true -> {
+                    let src: u64 = inst.operand_0 as u64;
+                    let dst: u64 = inst.operand_1 as u64;
+                    match src < vreg_count && dst < vreg_count {
+                        true -> {
+                            match !vregs[dst].is_multi_def {
+                                true -> {
+                                    let sbit: u64 = bit_for_vreg(src);
+                                    let dbit: u64 = bit_for_vreg(dst);
+                                    let next_low: u64 = match (sets.low_nibbles_mask & sbit) != 0u64 {
+                                        true -> sets.low_nibbles_mask | dbit,
+                                        false -> sets.low_nibbles_mask
+                                    };
+                                    let next_san: u64 = match (sets.already_sanitized_mask & sbit) != 0u64 {
+                                        true -> sets.already_sanitized_mask | dbit,
+                                        false -> sets.already_sanitized_mask
+                                    };
+                                    SanitizeSets { already_sanitized_mask: next_san, low_nibbles_mask: next_low }
+                                },
+                                false -> sets
+                            }
+                        },
+                        false -> sets
+                    }
+                },
+                false -> {
+                    match inst.kind_tag == INST_PACKED_BIT_AND_U8X16 {
+                        true -> {
+                            let lhs: u64 = inst.operand_0 as u64;
+                            let rhs: u64 = inst.operand_1 as u64;
+                            let dst: u64 = inst.operand_2 as u64;
+                            match lhs < vreg_count && rhs < vreg_count && dst < vreg_count {
+                                true -> {
+                                    let lhs_low: bool = (sets.low_nibbles_mask & bit_for_vreg(lhs)) != 0u64;
+                                    let rhs_low: bool = (sets.low_nibbles_mask & bit_for_vreg(rhs)) != 0u64;
+                                    match !vregs[dst].is_multi_def && (lhs_low || rhs_low) {
+                                        true -> {
+                                            let dbit: u64 = bit_for_vreg(dst);
+                                            SanitizeSets {
+                                                already_sanitized_mask: sets.already_sanitized_mask | dbit,
+                                                low_nibbles_mask: sets.low_nibbles_mask | dbit
+                                            }
+                                        },
+                                        false -> sets
+                                    }
+                                },
+                                false -> sets
+                            }
+                        },
+                        false -> sets
+                    }
+                }
+            };
+            propagate_block_sanitize_loop(block, inst_count, inst_index + 1u64, vregs, vreg_count, next_sets)
+        },
+        _ -> sets
+    }
+}
+
+machine propagate_all_blocks_once(
+    function: @TblFunction,
+    block_count: u64,
+    block_index: u64,
+    vreg_count: u64,
+    sets: SanitizeSets
+) -> SanitizeSets
+    requires block_count <= MAX_BLOCKS && block_index <= block_count && vreg_count <= MAX_VREGS
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        true -> {
+            let raw_len: u64 = function.blocks[block_index].instruction_count;
+            let next_sets: SanitizeSets = match raw_len <= MAX_BLOCK_INSTS {
+                true -> propagate_block_sanitize_loop(@function.blocks[block_index], raw_len, 0u64, @function.vregs, vreg_count, sets),
+                false -> propagate_block_sanitize_loop(@function.blocks[block_index], MAX_BLOCK_INSTS, 0u64, @function.vregs, vreg_count, sets)
+            };
+            propagate_all_blocks_once(function, block_count, block_index + 1u64, vreg_count, next_sets)
+        },
+        _ -> sets
+    }
+}
+
+machine propagate_sanitize_fixpoint(
+    function: @TblFunction,
+    block_count: u64,
+    vreg_count: u64,
+    remaining_rounds: u64,
+    sets: SanitizeSets
+) -> SanitizeSets
+    requires block_count <= MAX_BLOCKS && vreg_count <= MAX_VREGS
+    terminates by remaining_rounds
+{
+    transition remaining_rounds > 0u64 {
+        true -> {
+            let next_sets: SanitizeSets = propagate_all_blocks_once(function, block_count, 0u64, vreg_count, sets);
+            match next_sets.already_sanitized_mask == sets.already_sanitized_mask && next_sets.low_nibbles_mask == sets.low_nibbles_mask {
+                true -> sets,
+                false -> propagate_sanitize_fixpoint(function, block_count, vreg_count, remaining_rounds - 1u64, next_sets)
+            }
+        },
+        _ -> sets
+    }
+}
+
+data PlanSanitizersOutcome [copy] {
+    has_sanitized: bool;
+    insertion_count: u64;
+    next_instruction_id: u32;
+    next_vreg_id: u32;
+}
+
+machine plan_sanitizers_loop(
+    vreg_count: u64,
+    vreg_index: u64,
+    vregs: @[TblVregMeta; 32],
+    tbl_index_mask: u64,
+    already_sanitized_mask: u64,
+    def_sites: @[DefSiteInfo; 32],
+    sanitized_map_valid: @mutable [bool; 32],
+    sanitized_map_vreg: @mutable [u32; 32],
+    insertions: @mutable [InsertionItem; 16],
+    insertion_count: u64,
+    has_sanitized: bool,
+    next_instruction_id: u32,
+    next_vreg_id: u32
+) -> PlanSanitizersOutcome
+    requires vreg_count <= MAX_VREGS && vreg_index <= vreg_count && insertion_count <= 16u64
+    ensures result.insertion_count <= 16u64
+    terminates by vreg_count - vreg_index
+{
+    transition vreg_index < vreg_count {
+        true -> {
+            let bit: u64 = bit_for_vreg(vreg_index);
+            match (tbl_index_mask & bit) == 0u64 {
+                true ->
+                    plan_sanitizers_loop(
+                        vreg_count,
+                        vreg_index + 1u64,
+                        vregs,
+                        tbl_index_mask,
+                        already_sanitized_mask,
+                        def_sites,
+                        sanitized_map_valid,
+                        sanitized_map_vreg,
+                        insertions,
+                        insertion_count,
+                        has_sanitized,
+                        next_instruction_id,
+                        next_vreg_id
+                    ),
+                false -> {
+                    match (already_sanitized_mask & bit) != 0u64 {
+                        true -> {
+                            sanitized_map_valid[vreg_index] = true;
+                            sanitized_map_vreg[vreg_index] = vreg_index as u32;
+                            plan_sanitizers_loop(
+                                vreg_count,
+                                vreg_index + 1u64,
+                                vregs,
+                                tbl_index_mask,
+                                already_sanitized_mask,
+                                def_sites,
+                                sanitized_map_valid,
+                                sanitized_map_vreg,
+                                insertions,
+                                insertion_count,
+                                true,
+                                next_instruction_id,
+                                next_vreg_id
+                            )
+                        },
+                        false -> {
+                            let site: DefSiteInfo = def_sites[vreg_index];
+                            match !vregs[vreg_index].is_multi_def && site.found && insertion_count < 16u64 {
+                                true -> {
+                                    mutable san_inst: TblInstruction;
+                                    san_inst.instruction_id = next_instruction_id;
+                                    san_inst.kind_tag = INST_PACKED_SANITIZE_TBL_U8X16;
+                                    san_inst.operand_0 = vreg_index as u32;
+                                    san_inst.operand_1 = next_vreg_id;
+                                    san_inst.has_def = true;
+                                    san_inst.def_vreg = next_vreg_id;
+                                    insertions[insertion_count] = InsertionItem {
+                                        block_index: site.block_index,
+                                        insert_position: site.insert_position,
+                                        instruction: san_inst
+                                    };
+                                    sanitized_map_valid[vreg_index] = true;
+                                    sanitized_map_vreg[vreg_index] = next_vreg_id;
+                                    let next_id: u32 = match next_instruction_id < 4294967295u32 {
+                                        true -> next_instruction_id + 1u32,
+                                        _ -> next_instruction_id
+                                    };
+                                    let next_vr: u32 = match next_vreg_id < 4294967295u32 {
+                                        true -> next_vreg_id + 1u32,
+                                        _ -> next_vreg_id
+                                    };
+                                    plan_sanitizers_loop(
+                                        vreg_count,
+                                        vreg_index + 1u64,
+                                        vregs,
+                                        tbl_index_mask,
+                                        already_sanitized_mask,
+                                        def_sites,
+                                        sanitized_map_valid,
+                                        sanitized_map_vreg,
+                                        insertions,
+                                        insertion_count + 1u64,
+                                        true,
+                                        next_id,
+                                        next_vr
+                                    )
+                                },
+                                false ->
+                                    plan_sanitizers_loop(
+                                        vreg_count,
+                                        vreg_index + 1u64,
+                                        vregs,
+                                        tbl_index_mask,
+                                        already_sanitized_mask,
+                                        def_sites,
+                                        sanitized_map_valid,
+                                        sanitized_map_vreg,
+                                        insertions,
+                                        insertion_count,
+                                        has_sanitized,
+                                        next_instruction_id,
+                                        next_vreg_id
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ ->
+            PlanSanitizersOutcome {
+                has_sanitized: has_sanitized,
+                insertion_count: insertion_count,
+                next_instruction_id: next_instruction_id,
+                next_vreg_id: next_vreg_id
+            }
+    }
+}
+
+machine rewrite_block_tbl_insts_loop(
+    block: @mutable TblBlock,
+    inst_count: u64,
+    inst_index: u64,
+    sanitized_map_valid: @[bool; 32],
+    sanitized_map_vreg: @[u32; 32],
+    changed: bool
+) -> bool
+    requires inst_count <= MAX_BLOCK_INSTS && inst_index <= inst_count
+    terminates by inst_count - inst_index
+{
+    transition inst_index < inst_count {
+        true -> {
+            let inst: TblInstruction = block.instructions[inst_index];
+            let idx_reg: u64 = inst.operand_1 as u64;
+            let did_rewrite: bool = match inst.kind_tag == INST_PACKED_TBL_U8X16 && idx_reg < MAX_VREGS {
+                true -> {
+                    match sanitized_map_valid[idx_reg] {
+                        true -> {
+                            block.instructions[inst_index].kind_tag = INST_PACKED_TBL_U8X16_RAW;
+                            block.instructions[inst_index].operand_1 = sanitized_map_vreg[idx_reg];
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            };
+            rewrite_block_tbl_insts_loop(block, inst_count, inst_index + 1u64, sanitized_map_valid, sanitized_map_vreg, changed || did_rewrite)
+        },
+        _ -> changed
+    }
+}
+
+machine rewrite_all_blocks_tbl_loop(
+    function: @mutable TblFunction,
+    block_count: u64,
+    block_index: u64,
+    sanitized_map_valid: @[bool; 32],
+    sanitized_map_vreg: @[u32; 32],
+    changed: bool
+) -> bool
+    requires block_count <= MAX_BLOCKS && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        true -> {
+            let raw_len: u64 = function.blocks[block_index].instruction_count;
+            let next_changed: bool = match raw_len <= MAX_BLOCK_INSTS {
+                true -> rewrite_block_tbl_insts_loop(@mutable function.blocks[block_index], raw_len, 0u64, sanitized_map_valid, sanitized_map_vreg, changed),
+                false ->
+                    rewrite_block_tbl_insts_loop(@mutable function.blocks[block_index], MAX_BLOCK_INSTS, 0u64, sanitized_map_valid, sanitized_map_vreg, changed)
+            };
+            rewrite_all_blocks_tbl_loop(function, block_count, block_index + 1u64, sanitized_map_valid, sanitized_map_vreg, next_changed)
+        },
+        _ -> changed
+    }
+}
+
+machine shift_tbl_insts_right(
+    insts: @mutable [TblInstruction; 12],
+    insert_pos: u64,
+    cursor: u64
+)
+    requires insert_pos <= cursor && cursor < MAX_BLOCK_INSTS
+    terminates by cursor - insert_pos
+{
+    transition cursor > insert_pos {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            insts[cursor] = insts[prev];
+            shift_tbl_insts_right(insts, insert_pos, prev)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine apply_insertions_rev_loop(
+    function: @mutable TblFunction,
+    block_count: u64,
+    insertions: @[InsertionItem; 16],
+    remaining: u64
+)
+    requires block_count <= MAX_BLOCKS && remaining <= 16u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let slot: u64 = remaining - 1u64;
+            let item: InsertionItem = insertions[slot];
+            match item.block_index < block_count {
+                true -> {
+                    let cur_len: u64 = function.blocks[item.block_index].instruction_count;
+                    match cur_len < MAX_BLOCK_INSTS && item.insert_position <= cur_len {
+                        true -> {
+                            shift_tbl_insts_right(@mutable function.blocks[item.block_index].instructions, item.insert_position, cur_len);
+                            function.blocks[item.block_index].instructions[item.insert_position] = item.instruction;
+                            function.blocks[item.block_index].instruction_count = cur_len + 1u64;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            apply_insertions_rev_loop(function, block_count, insertions, slot)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine split_x86_tbl_u8x16_function(
+    function: @mutable TblFunction,
+    next_instruction_id: u32,
+    next_vreg_id: u32
+) -> SplitTblResult {
+    let block_count: u64 = match function.block_count <= MAX_BLOCKS {
+        true -> function.block_count,
+        _ -> MAX_BLOCKS
+    };
+    let vreg_count: u64 = match function.vreg_count <= MAX_VREGS {
+        true -> function.vreg_count,
+        _ -> MAX_VREGS
+    };
+    mutable const_gprs: [ConstGprEntry; 32];
+    let tbl_index_mask: u64 = collect_tbl_and_consts_blocks_loop(function, block_count, 0u64, vreg_count, @mutable const_gprs, 0u64);
+    match tbl_index_mask == 0u64 {
+        true -> SplitTblResult {
+                changed: false,
+                sanitizers_inserted: 0u64,
+                next_instruction_id: next_instruction_id,
+                next_vreg_id: next_vreg_id
+            },
+        false -> {
+            mutable def_sites: [DefSiteInfo; 32];
+            seed_param_def_sites_loop(@function.vregs, vreg_count, 0u64, function.entry_block_index, block_count, @mutable def_sites);
+            let seeded: SanitizeSets = seed_all_blocks_defs_loop(
+                function,
+                block_count,
+                0u64,
+                vreg_count,
+                @const_gprs,
+                @mutable def_sites,
+                SanitizeSets { already_sanitized_mask: 0u64, low_nibbles_mask: 0u64 }
+            );
+            // Skip fixpoint propagation completely when nothing was seeded.
+            let final_sets: SanitizeSets = match seeded.already_sanitized_mask != 0u64 || seeded.low_nibbles_mask != 0u64 {
+                true -> propagate_sanitize_fixpoint(function, block_count, vreg_count, vreg_count, seeded),
+                false -> seeded
+            };
+            mutable sanitized_map_valid: [bool; 32];
+            mutable sanitized_map_vreg: [u32; 32];
+            mutable insertions: [InsertionItem; 16];
+            let plan: PlanSanitizersOutcome = plan_sanitizers_loop(
+                vreg_count,
+                0u64,
+                @function.vregs,
+                tbl_index_mask,
+                final_sets.already_sanitized_mask,
+                @def_sites,
+                @mutable sanitized_map_valid,
+                @mutable sanitized_map_vreg,
+                @mutable insertions,
+                0u64,
+                false,
+                next_instruction_id,
+                next_vreg_id
+            );
+            match !plan.has_sanitized {
+                true ->
+                    SplitTblResult {
+                        changed: false,
+                        sanitizers_inserted: 0u64,
+                        next_instruction_id: plan.next_instruction_id,
+                        next_vreg_id: plan.next_vreg_id
+                    },
+                false -> {
+                    let changed: bool = rewrite_all_blocks_tbl_loop(function, block_count, 0u64, @sanitized_map_valid, @sanitized_map_vreg, false);
+                    apply_insertions_rev_loop(function, block_count, @insertions, plan.insertion_count);
+                    SplitTblResult {
+                        changed: changed,
+                        sanitizers_inserted: plan.insertion_count,
+                        next_instruction_id: plan.next_instruction_id,
+                        next_vreg_id: plan.next_vreg_id
+                    }
+                }
+            }
+        }
+    }
+}

@@ -92,18 +92,16 @@ pub fn restricted_build_request_acceptance_text(
     request: &build_consent::RestrictedBuildRequest,
 ) -> Result<String, PackageReviewEncodingError> {
     let request = crate::record::PackagePolicyRestrictedBuildRequest::from(request);
+    let schema = restricted_request_schema(&request);
     canonical_request_text(|encoder| {
         builder::frame_row(
             encoder,
             package,
             target,
-            (
-                PackagePolicyRowKind::RestrictedBuildRequest,
-                restricted_request_schema(&request),
-            ),
+            (PackagePolicyRowKind::RestrictedBuildRequest, schema),
             true,
             true,
-            &|encoder| baseline::request(encoder, &request, restricted_request_schema(&request)),
+            &|encoder| baseline::request(encoder, &request, schema),
         )
     })
 }

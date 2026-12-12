@@ -39,6 +39,11 @@ fn publish_hosted_program<Context>(
     let mut relocations = Vec::with_capacity(entry.fixups.len());
     let mut previous_end = 0;
     for fixup in &entry.fixups {
+        if previous_end > fixup.offset
+            || matches!(fixup.destination, EntrySymbol::Import(index) if index >= entry.imports.len())
+        {
+            return Err(invalid());
+        }
         let end = fixup.offset.checked_add(4).ok_or_else(invalid)?;
         let field: [u8; 4] = entry
             .bytes
@@ -50,7 +55,7 @@ fn publish_hosted_program<Context>(
             (Architecture::X86_64, EntryFixupKind::X86Relative32) => {
                 (word == 0, RelocationKind::X86_64Relative32)
             }
-            (Architecture::Aarch64, kind) if fixup.offset.is_multiple_of(4) => match kind {
+            (Architecture::Aarch64, kind) if (fixup.offset & 3) == 0 => match kind {
                 EntryFixupKind::Aarch64Branch26 => {
                     (word == 0x9400_0000, RelocationKind::Aarch64Branch26)
                 }
@@ -65,10 +70,7 @@ fn publish_hosted_program<Context>(
             },
             _ => (false, RelocationKind::X86_64Relative32),
         };
-        if !admissible
-            || previous_end > fixup.offset
-            || matches!(fixup.destination, EntrySymbol::Import(index) if index >= entry.imports.len())
-        {
+        if !admissible {
             return Err(invalid());
         }
         relocations.push(relocation_kind);

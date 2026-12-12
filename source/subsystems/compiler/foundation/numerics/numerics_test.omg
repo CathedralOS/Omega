@@ -483,6 +483,14 @@ public machine test_float_semantics_catalog_and_contracts(
 
     // Every fixed catalog row 0..41 round-trips its name -> row index cleanly.
     verify_all_fixed_ops(0u64, bufs);
+    let unk_empty: [u8; 0] = [];
+    let unk_len3: [u8; 3] = "sub";
+    let unk_len24: [u8; 24] = "subtract_toward_infinity";
+    let unk_len35: [u8; 35] = "fused_multiply_add_toward_positives";
+    require_true(|fsem|::fixed_op_from_name(@unk_empty[..]) == |fsem|::NO_FIXED_OP);
+    require_true(|fsem|::fixed_op_from_name(@unk_len3[..]) == |fsem|::NO_FIXED_OP);
+    require_true(|fsem|::fixed_op_from_name(@unk_len24[..]) == |fsem|::NO_FIXED_OP);
+    require_true(|fsem|::fixed_op_from_name(@unk_len35[..]) == |fsem|::NO_FIXED_OP);
 
     // Contract identity commitments distinguish fixed ops, from_integer, to_<int>, and to_<int>_saturating.
     let op_add: |fsem|::FloatSemanticOpIdentity = |fsem|::FloatSemanticOpIdentity {

@@ -20,11 +20,12 @@ fn run(extra: &[&str]) -> Output {
 }
 
 #[test]
-fn a_finished_program_reports_its_return() {
+fn a_finished_program_returns_without_a_work_report_or_exit_banner() {
     let output = run(&[]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    assert!(stderr.lines().any(|line| line == "Psi exit 0"), "{stderr}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(stderr.is_empty(), "{stderr}");
 }
 
 #[test]

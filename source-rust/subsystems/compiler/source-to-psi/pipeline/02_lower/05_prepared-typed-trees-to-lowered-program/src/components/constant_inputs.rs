@@ -53,11 +53,11 @@ impl ForwardedConsts {
         signatures: &IdTable<MachineId, Signature>,
         scopes: impl Iterator<Item = (MachineId, &'a [ConstBinding])>,
     ) -> Checked<Self> {
-        let mut result = Self(signatures.map(|_, _| Vec::new()));
         if !components.callee_first().any(|(_, cyclic)| cyclic) {
-            return Ok(result);
+            return Ok(Self::default());
         }
         let mut static_slots = vec![Vec::new(); signatures.len()];
+        let mut has_static_slots = false;
         for (machine, inputs) in scopes {
             if inputs.is_empty() || components.members(machine)?.is_empty() {
                 continue;
@@ -75,8 +75,15 @@ impl ForwardedConsts {
                         .then_some(position)
                 })
                 .collect::<Vec<_>>();
-            static_slots[index(machine)] = slots;
+            if !slots.is_empty() {
+                has_static_slots = true;
+                static_slots[index(machine)] = slots;
+            }
         }
+        if !has_static_slots {
+            return Ok(Self::default());
+        }
+        let mut result: Option<Self> = None;
         let mut selected = vec![None; signatures.len()];
         let mut pending = Vec::new();
         for (members, cyclic) in components.callee_first() {
@@ -127,10 +134,11 @@ impl ForwardedConsts {
                         }
                     }
                 }
+                let table = result.get_or_insert_with(|| Self(signatures.map(|_, _| Vec::new())));
                 for &member in members {
                     let slot =
                         selected[index(member)].expect("all members reached by reverse calls");
-                    result
+                    table
                         .0
                         .get_mut(member)
                         .expect("component member has a signature")
@@ -138,6 +146,6 @@ impl ForwardedConsts {
                 }
             }
         }
-        Ok(result)
+        Ok(result.unwrap_or_default())
     }
 }

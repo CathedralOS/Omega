@@ -21,32 +21,6 @@ fn is_partial_affine_path(
         && crate::runtime_structural_path_tip(types.iter(), root, path).is_some()
 }
 
-fn contains_sorted_path(
-    sorted: &[Vec<StructuralPathSegment>],
-    target: &[StructuralPathSegment],
-) -> bool {
-    let Some(first) = sorted.first() else {
-        return false;
-    };
-    match target.cmp(first.as_slice()) {
-        std::cmp::Ordering::Less => return false,
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = sorted.len() - 1;
-    match target.cmp(sorted[last_index].as_slice()) {
-        std::cmp::Ordering::Greater => return false,
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Less => {}
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    sorted[1..last_index]
-        .binary_search_by(|entry| entry.as_slice().cmp(target))
-        .is_ok()
-}
-
 /// Tests typed coverage of a receiving region, not allocation or access
 /// authority. A live sibling or missing ancestor cannot be erased by a
 /// store into this region. Callers retain their own home and loan checks.
@@ -61,29 +35,43 @@ pub(crate) fn structural_region_is_vacant(
     let Some(selected) = crate::runtime_structural_path_tip(types.iter(), root, region) else {
         return false;
     };
-    if missing.iter().any(|absent| {
-        crate::structural_paths_may_overlap(absent, region) && !absent.starts_with(region)
-    }) {
-        return false;
-    }
-    if contains_sorted_path(missing, region) {
+    // The storage walk normally supplies paths relative to the selected
+    // root. For a nested region, its descendants form one contiguous run.
+    let descendants = if region.is_empty() {
+        missing
+    } else {
+        let mut span = 0..0;
+        for (index, absent) in missing.iter().enumerate() {
+            if absent.starts_with(region) {
+                if span.is_empty() {
+                    span.start = index;
+                } else if span.end != index {
+                    return false;
+                }
+                span.end = index + 1;
+            } else if crate::structural_paths_may_overlap(absent, region) {
+                // Even an exact match cannot override an overlapping path.
+                return false;
+            }
+        }
+        &missing[span]
+    };
+    if descendants
+        .first()
+        .is_some_and(|path| path.len() == region.len())
+    {
         return true;
     }
-    let children: Vec<&[StructuralPathSegment]> = missing
-        .iter()
-        .filter_map(|absent| absent.strip_prefix(region))
-        .collect();
-    // The counting pass proves an empty typed complement before any
-    // output is allocated or untouched array elements are enumerated.
-    let region_len = region.len();
-    let mut selected_path = region.to_vec();
-    let mut admit = |path: &[StructuralPathSegment], case| {
-        selected_path.truncate(region_len);
-        selected_path.extend_from_slice(path);
-        admitted_case(&selected_path, case)
-    };
-    partition_slices(types, selected.id, &children, None, 0, &mut admit)
-        .is_some_and(|residuals| residuals.is_empty())
+    partition_slices(
+        types,
+        selected.id,
+        descendants,
+        None,
+        region,
+        0,
+        &mut |path, case| admitted_case(path, case),
+    )
+    .is_some_and(|residuals| residuals.is_empty())
 }
 
 pub(crate) fn partial_affine_residuals(
@@ -92,11 +80,12 @@ pub(crate) fn partial_affine_residuals(
     moved_paths: &[Vec<StructuralPathSegment>],
     max_residuals: usize,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
-    partition(
+    partition_slices(
         types,
         root_type,
         moved_paths,
         None,
+        &[],
         max_residuals,
         &mut |_, _| false,
     )
@@ -132,54 +121,41 @@ pub(crate) fn partial_affine_residuals_in_regions_with_cases(
     max_residuals: usize,
     admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
-    partition(
+    partition_slices(
         types,
         root_type,
         moved_paths,
         Some(regions),
+        &[],
         max_residuals,
         admitted_case,
     )
 }
 
-fn partition(
-    types: &[StructuralTypeDeclaration],
-    root_type: StructuralTypeId,
-    moved_paths: &[Vec<StructuralPathSegment>],
-    regions: Option<&[Vec<StructuralPathSegment>]>,
-    max_residuals: usize,
-    admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
-) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
-    let moved = moved_paths.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    let regions = regions.map(|paths| paths.iter().map(Vec::as_slice).collect::<Vec<_>>());
-    partition_slices(
-        types,
-        root_type,
-        &moved,
-        regions.as_deref(),
-        max_residuals,
-        admitted_case,
-    )
-}
+type StructuralPaths = [Vec<StructuralPathSegment>];
 
-/// Partition `root_type` using strictly lexicographically sorted `moved` and
-/// optional `regions` path slices. Because inputs are sorted, strict order and
-/// prefix overlap are checked in O(N) over adjacent pairs instead of O(N^2).
+/// Each input path starts with `root_path`. Validate its remaining segments
+/// against `root_type` and check adjacent paths for order and prefix overlap.
 fn partition_slices(
     types: &[StructuralTypeDeclaration],
     root_type: StructuralTypeId,
-    moved: &[&[StructuralPathSegment]],
-    regions: Option<&[&[StructuralPathSegment]]>,
+    moved: &StructuralPaths,
+    regions: Option<&StructuralPaths>,
+    root_path: &[StructuralPathSegment],
     max_residuals: usize,
     admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
     find_structural_type(types, root_type)?;
-    let valid = |paths: &[&[StructuralPathSegment]], allow_root: bool| {
+    let valid = |paths: &StructuralPaths, allow_root: bool| {
         paths.iter().all(|path| {
-            allow_root && path.is_empty() || is_partial_affine_path(types, root_type, path)
-        }) && paths
-            .windows(2)
-            .all(|pair| pair[0] < pair[1] && !pair[1].starts_with(pair[0]))
+            let tail = &path[root_path.len()..];
+            allow_root && tail.is_empty() || is_partial_affine_path(types, root_type, tail)
+        }) && paths.windows(2).all(|pair| {
+            // A strict difference before either path ends proves both
+            // ordering and disjointness. The root prefix is already shared.
+            let end = pair[0].len().min(pair[1].len());
+            pair[0][root_path.len()..end] < pair[1][root_path.len()..end]
+        })
     };
     if moved.is_empty() && regions.is_none()
         || !valid(moved, regions.is_some())
@@ -187,15 +163,24 @@ fn partition_slices(
     {
         return None;
     }
-    if moved.iter().any(|path| path.is_empty()) || regions.is_some_and(<[_]>::is_empty) {
+    if moved
+        .first()
+        .is_some_and(|path| path.len() == root_path.len())
+        || regions.is_some_and(<[_]>::is_empty)
+    {
         return Some(Vec::new());
     }
-    let regions = regions.filter(|paths| !paths.iter().any(|path| path.is_empty()));
+    let regions = regions.filter(|paths| {
+        paths
+            .first()
+            .is_none_or(|path| path.len() != root_path.len())
+    });
     if moved.is_empty() && regions.is_none() {
-        return (max_residuals != 0).then(|| vec![(Vec::new(), root_type)]);
+        return (max_residuals != 0).then(|| vec![(root_path.to_vec(), root_type)]);
     }
     let mut residuals = Vec::new();
-    let mut prefix = Vec::new();
+    // Case evidence refers to the full path, even for a nested receiving region.
+    let mut prefix = root_path.to_vec();
     let count = visit(
         types,
         root_type,
@@ -210,8 +195,11 @@ fn partition_slices(
     if count > max_residuals {
         return None;
     }
+    if count == 0 {
+        return Some(residuals);
+    }
     residuals.try_reserve_exact(count).ok()?;
-    prefix.clear();
+    prefix.truncate(root_path.len());
     let emitted = visit(
         types,
         root_type,
@@ -226,11 +214,49 @@ fn partition_slices(
     (emitted == count && residuals.len() == count).then_some(residuals)
 }
 
+// A direct move or cleanup scope names a whole element. Nested paths and
+// wider arrays still need the typed walk.
+fn direct_array_mask(
+    length: u64,
+    depth: usize,
+    moved: &StructuralPaths,
+    regions: Option<&StructuralPaths>,
+) -> Option<u64> {
+    if !(1..=64).contains(&length) {
+        return None;
+    }
+    let mask = |paths: &StructuralPaths| {
+        paths
+            .iter()
+            .try_fold(0u64, |bits, path| match &path[depth..] {
+                [StructuralPathSegment::FixedIndex(index)] if *index < length => {
+                    Some(bits | (1u64 << index))
+                }
+                _ => None,
+            })
+    };
+    let requested = match regions {
+        Some(paths) => mask(paths)?,
+        None => u64::MAX >> (64 - length),
+    };
+    Some(requested & !mask(moved)?)
+}
+
+fn residual_path(
+    prefix: &[StructuralPathSegment],
+    segment: StructuralPathSegment,
+) -> Vec<StructuralPathSegment> {
+    let mut path = Vec::with_capacity(prefix.len() + 1);
+    path.extend_from_slice(prefix);
+    path.push(segment);
+    path
+}
+
 fn visit(
     types: &[StructuralTypeDeclaration],
     current: StructuralTypeId,
-    moved: &[&[StructuralPathSegment]],
-    regions: Option<&[&[StructuralPathSegment]]>,
+    moved: &StructuralPaths,
+    regions: Option<&StructuralPaths>,
     prefix: &mut Vec<StructuralPathSegment>,
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
@@ -241,6 +267,7 @@ fn visit(
         return Some(0);
     }
     let declaration = find_structural_type(types, current)?;
+    let depth = prefix.len();
     let mut count = 0usize;
     match &declaration.shape {
         StructuralTypeShape::Record { fields, .. } => {
@@ -263,45 +290,38 @@ fn visit(
             element,
             length: terminal_psi::ArrayExtent::Literal(length),
         } if *length != 0 => {
-            let mut touched = moved
-                .iter()
-                .map(|path| match path.first()? {
-                    StructuralPathSegment::FixedIndex(index) if index < length => Some(*index),
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>()?;
-            touched.sort_unstable();
-            touched.dedup();
-            if !emit && regions.is_none() {
-                count = usize::try_from(*length).ok()?.checked_sub(touched.len())?;
+            if let Some(mut remaining) = direct_array_mask(*length, depth, moved, regions) {
+                count = remaining.count_ones() as usize;
+                if count > max_residuals {
+                    return None;
+                }
+                if emit {
+                    if residuals.len().checked_add(count)? > max_residuals {
+                        return None;
+                    }
+                    while remaining != 0 {
+                        let index = 63 - remaining.leading_zeros();
+                        remaining ^= 1u64 << index;
+                        let segment = StructuralPathSegment::FixedIndex(u64::from(index));
+                        residuals.push((residual_path(prefix, segment), *element));
+                    }
+                }
+                return Some(count);
             }
-            let requested = if let Some(regions) = regions {
-                let mut req = regions
-                    .iter()
-                    .map(|path| match path.first()? {
-                        StructuralPathSegment::FixedIndex(index) if index < length => Some(*index),
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                req.sort_unstable();
-                req.dedup();
-                req
-            } else {
-                touched
+            // Nested paths for one array element are contiguous. Count
+            // untouched elements without enumerating a potentially huge array.
+            let same_element = |left: &Vec<StructuralPathSegment>,
+                                right: &Vec<StructuralPathSegment>| {
+                left.get(depth) == right.get(depth)
             };
-            let indexes = (0..if emit && regions.is_none() {
-                *length
-            } else {
-                0
-            })
-                .rev()
-                .chain(
-                    requested
-                        .into_iter()
-                        .rev()
-                        .filter(|_| regions.is_some() || !emit),
-                );
-            for index in indexes {
+            if !emit && regions.is_none() {
+                let touched = moved.chunk_by(same_element).count();
+                count = usize::try_from(*length).ok()?.checked_sub(touched)?;
+                if count > max_residuals {
+                    return None;
+                }
+            }
+            let mut visit_element = |index| {
                 count = count.checked_add(child(
                     types,
                     *element,
@@ -314,65 +334,61 @@ fn visit(
                     emit,
                     admitted_case,
                 )?)?;
-                if count > max_residuals {
-                    return None;
+                (count <= max_residuals).then_some(())
+            };
+            if emit && regions.is_none() {
+                for index in (0..*length).rev() {
+                    visit_element(index)?;
+                }
+            } else {
+                // The typed projection check already validated both sets of
+                // indices, including moves outside a requested region.
+                for group in regions.unwrap_or(moved).chunk_by(same_element).rev() {
+                    let StructuralPathSegment::FixedIndex(index) = group[0].get(depth)? else {
+                        return None;
+                    };
+                    visit_element(*index)?;
                 }
             }
         }
         terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
-            // A common-field cleanup does not observe the case. Retain
-            // the payload namespace only when the receiving scope asks
-            // for it; a requested payload still needs actual membership.
-            let payload_regions = regions.map(|paths| {
-                paths
-                    .iter()
-                    .copied()
-                    .filter(|path| matches!(path.first(), Some(StructuralPathSegment::Case(_))))
-                    .collect::<Vec<_>>()
-            });
-            if payload_regions
-                .as_ref()
-                .is_none_or(|paths| !paths.is_empty())
-            {
-                let selected_case = moved
-                    .iter()
-                    .find_map(|path| match path.first() {
-                        Some(StructuralPathSegment::Case(case)) => Some(*case),
-                        _ => None,
-                    })
-                    .or_else(|| {
+            // Validated paths are sorted. Case segments precede common
+            // fields, so both groups can borrow their original ranges.
+            let is_payload = |path: &Vec<StructuralPathSegment>| {
+                matches!(path.get(depth), Some(StructuralPathSegment::Case(_)))
+            };
+            let (payload_moves, common_moves) = moved.split_at(moved.partition_point(is_payload));
+            let common = declaration.shape.direct_fields();
+            // A common-field-only cleanup needs no case evidence.
+            if regions.is_none_or(|paths| paths.first().is_some_and(is_payload)) {
+                let selected_case = match payload_moves.first().and_then(|path| path.get(depth)) {
+                    Some(StructuralPathSegment::Case(case)) => *case,
+                    _ => {
                         let mut matching =
                             cases.iter().filter(|case| admitted_case(prefix, case.id));
                         let case = matching.next()?;
-                        matching.next().is_none().then_some(case.id)
-                    })?;
-                let selected = find_structural_case(cases, selected_case)?;
-                if moved.iter().any(|path| match path.first() {
-                    Some(StructuralPathSegment::Case(case)) => *case != selected_case,
-                    Some(StructuralPathSegment::Field(_)) => {
-                        declaration.shape.direct_fields().is_none()
+                        matching.next().is_none().then_some(case.id)?
                     }
-                    _ => true,
-                }) {
+                };
+                let selected = find_structural_case(cases, selected_case)?;
+                if payload_moves
+                    .iter()
+                    .any(|path| path[depth] != StructuralPathSegment::Case(selected_case))
+                    || (!common_moves.is_empty() && common.is_none())
+                    || common_moves.iter().any(|path| {
+                        !matches!(path.get(depth), Some(StructuralPathSegment::Field(_)))
+                    })
+                {
                     return None;
                 }
-                let payload_moves = moved
-                    .iter()
-                    .filter_map(|path| {
-                        matches!(path.first(), Some(StructuralPathSegment::Case(_)))
-                            .then_some(&path[1..])
-                    })
-                    .collect::<Vec<_>>();
                 prefix.push(StructuralPathSegment::Case(selected_case));
-                let case_regions = region_children(
-                    payload_regions.as_deref(),
-                    StructuralPathSegment::Case(selected_case),
-                );
+                let case_regions =
+                    region_children(regions, depth, &StructuralPathSegment::Case(selected_case));
                 count = fields_residuals(
                     types,
                     &selected.fields,
-                    &payload_moves,
-                    case_regions.as_deref(),
+                    payload_moves,
+                    case_regions,
                     prefix,
                     max_residuals,
                     residuals,
@@ -381,16 +397,11 @@ fn visit(
                 )?;
                 prefix.pop();
             }
-            if let Some(common) = declaration.shape.direct_fields() {
-                let common_moves = moved
-                    .iter()
-                    .copied()
-                    .filter(|path| matches!(path.first(), Some(StructuralPathSegment::Field(_))))
-                    .collect::<Vec<_>>();
+            if let Some(common) = common {
                 count = count.checked_add(fields_residuals(
                     types,
                     common,
-                    &common_moves,
+                    common_moves,
                     regions,
                     prefix,
                     max_residuals,
@@ -408,8 +419,8 @@ fn visit(
 fn fields_residuals(
     types: &[StructuralTypeDeclaration],
     fields: &[terminal_psi::StructuralFieldDeclaration],
-    moved: &[&[StructuralPathSegment]],
-    regions: Option<&[&[StructuralPathSegment]]>,
+    moved: &StructuralPaths,
+    regions: Option<&StructuralPaths>,
     prefix: &mut Vec<StructuralPathSegment>,
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
@@ -421,8 +432,8 @@ fn fields_residuals(
         let segment = StructuralPathSegment::Field(field.identity);
         // A scoped cleanup does not inspect presentation or erasure of
         // sibling storage it was not asked to dispose.
-        let field_regions = region_children(regions, segment.clone());
-        if field_regions.as_ref().is_some_and(Vec::is_empty) {
+        let field_regions = region_children(regions, prefix.len(), &segment);
+        if field_regions.is_some_and(<[_]>::is_empty) {
             continue;
         }
         if field.relevance.is_erased() {
@@ -454,18 +465,41 @@ fn fields_residuals(
     (count <= max_residuals).then_some(count)
 }
 
+// All paths in a run share the prefix already consumed by the walk.
+// Their next segments are sorted, even when field declaration order differs.
+fn child_paths<'a>(
+    paths: &'a StructuralPaths,
+    depth: usize,
+    segment: &StructuralPathSegment,
+) -> &'a StructuralPaths {
+    let start = paths.partition_point(|path| path.get(depth) < Some(segment));
+    let remaining = &paths[start..];
+    let Some(first) = remaining.first() else {
+        return &[];
+    };
+    if first.get(depth) != Some(segment) {
+        return &[];
+    }
+    if first.len() == depth + 1 {
+        // A whole-child path excludes any other entry with this prefix.
+        return &remaining[..1];
+    }
+    let count = remaining.partition_point(|path| path.get(depth) == Some(segment));
+    &remaining[..count]
+}
+
 fn region_children<'a>(
-    regions: Option<&[&'a [StructuralPathSegment]]>,
-    segment: StructuralPathSegment,
-) -> Option<Vec<&'a [StructuralPathSegment]>> {
-    let paths = regions?
-        .iter()
-        .filter_map(|path| {
-            let (head, tail) = path.split_first()?;
-            (*head == segment).then_some(tail)
-        })
-        .collect::<Vec<_>>();
-    (!paths.iter().any(|path| path.is_empty())).then_some(paths)
+    regions: Option<&'a StructuralPaths>,
+    depth: usize,
+    segment: &StructuralPathSegment,
+) -> Option<&'a StructuralPaths> {
+    let children = child_paths(regions?, depth, segment);
+    // An exact request covers the entire child. An empty run covers nothing.
+    if children.first().is_some_and(|path| path.len() == depth + 1) {
+        None
+    } else {
+        Some(children)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -473,16 +507,16 @@ fn child(
     types: &[StructuralTypeDeclaration],
     child_type: StructuralTypeId,
     segment: StructuralPathSegment,
-    moved: &[&[StructuralPathSegment]],
-    regions: Option<&[&[StructuralPathSegment]]>,
+    moved: &StructuralPaths,
+    regions: Option<&StructuralPaths>,
     prefix: &mut Vec<StructuralPathSegment>,
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
     emit: bool,
     admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<usize> {
-    let regions = region_children(regions, segment.clone());
-    if regions.as_ref().is_some_and(Vec::is_empty) {
+    let regions = region_children(regions, prefix.len(), &segment);
+    if regions.is_some_and(<[_]>::is_empty) {
         return Some(0);
     }
     child_with_regions(
@@ -504,47 +538,43 @@ fn child_with_regions(
     types: &[StructuralTypeDeclaration],
     child_type: StructuralTypeId,
     segment: StructuralPathSegment,
-    moved: &[&[StructuralPathSegment]],
-    regions: Option<Vec<&[StructuralPathSegment]>>,
+    moved: &StructuralPaths,
+    regions: Option<&StructuralPaths>,
     prefix: &mut Vec<StructuralPathSegment>,
     max_residuals: usize,
     residuals: &mut Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>,
     emit: bool,
     admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<usize> {
-    let descendants = moved
-        .iter()
-        .filter_map(|path| {
-            let (head, tail) = path.split_first()?;
-            (head == &segment).then_some(tail)
-        })
-        .collect::<Vec<_>>();
-    prefix.push(segment);
-    let count = if descendants.is_empty() && regions.is_none() {
+    let descendants = child_paths(moved, prefix.len(), &segment);
+    if descendants
+        .first()
+        .is_some_and(|path| path.len() == prefix.len() + 1)
+    {
+        // Validation rules out any other move below a whole-child move.
+        return Some(0);
+    }
+    if descendants.is_empty() && regions.is_none() {
         if emit {
             if residuals.len() == max_residuals {
                 return None;
             }
-            residuals.push((prefix.clone(), child_type));
+            residuals.push((residual_path(prefix, segment), child_type));
         }
-        1
-    } else if descendants.iter().all(|path| !path.is_empty()) {
-        visit(
-            types,
-            child_type,
-            &descendants,
-            regions.as_deref(),
-            prefix,
-            max_residuals,
-            residuals,
-            emit,
-            admitted_case,
-        )?
-    } else if descendants.len() != 1 {
-        return None;
-    } else {
-        0
-    };
+        return Some(1);
+    }
+    prefix.push(segment);
+    let count = visit(
+        types,
+        child_type,
+        descendants,
+        regions,
+        prefix,
+        max_residuals,
+        residuals,
+        emit,
+        admitted_case,
+    );
     prefix.pop();
-    Some(count)
+    count
 }

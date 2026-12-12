@@ -3,7 +3,7 @@ use crate::declarations::operators::parse_operator_spelling;
 use crate::parameters::callable::{parse_optional_parameters, parse_optional_return_type};
 use crate::parameters::generics::GenericParameterSyntax;
 use crate::parameters::generics::parse_generic_parameters;
-use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};
+use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
@@ -27,10 +27,9 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     language: BodyLanguage,
 ) -> ParseResult<'tokens, 'source, Machine> {
     let declaration_start = input;
-    let file_qualified_head = input.at_punctuation(PunctuationKind::Pipe)
-        && input.punctuation_at_raw(2) == Some(PunctuationKind::Pipe);
     let (spelling, input) = if !input.at_name_like()
-        && !file_qualified_head
+        && !(input.at_punctuation(PunctuationKind::Pipe)
+            && input.punctuation_at_raw(2) == Some(PunctuationKind::Pipe))
         && input
             .first_punctuation()
             .is_some_and(|punctuation| punctuation != PunctuationKind::Semicolon)
@@ -40,11 +39,14 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     } else {
         (None, input)
     };
-    let (path, input) = parse_path_handle_span(input, |member| {
-        syntax_trees
-            .expressions
-            .append_identifier_path_member(member)
-    })?;
+    let (
+        MachinePath {
+            name,
+            attached_data,
+            entry_name,
+        },
+        input,
+    ) = parse_machine_path(syntax_trees, input)?;
     let (generic_parameters, input) = parse_generic_parameters(
         syntax_trees,
         input,
@@ -84,11 +86,6 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     } else {
         clauses.return_type
     };
-    let MachinePath {
-        name,
-        attached_data,
-        entry_name,
-    } = split_machine_path(syntax_trees, path);
 
     let body_start = input;
     let (body, input) = match language {
@@ -184,26 +181,40 @@ struct MachinePath {
     entry_name: Option<Identifier>,
 }
 
-fn split_machine_path(syntax_trees: &SyntaxTrees, path: HandleSpan<Identifier>) -> MachinePath {
-    let members = syntax_trees.expressions.identifier_path_members(path);
-
-    if members.len() <= 1 {
-        return MachinePath {
-            name: members
-                .first()
-                .cloned()
-                .expect("machine path should contain a name"),
-            attached_data: None,
-            entry_name: None,
-        };
+fn parse_machine_path<'tokens, 'source>(
+    syntax_trees: &SyntaxTrees,
+    input: Input<'tokens, 'source>,
+) -> ParseResult<'tokens, 'source, MachinePath> {
+    let (first, mut rest) = input.take_path_head()?;
+    if !rest.at_path_member() {
+        return Ok((
+            MachinePath {
+                name: first,
+                attached_data: None,
+                entry_name: None,
+            },
+            rest,
+        ));
     }
 
-    let name = Identifier::from_path(syntax_trees, members);
+    let mut members = vec![first];
+    while rest.at_path_member() {
+        let member_start = rest.take_path_separator()?;
+        let (member, after_member) = member_start.take_identifier()?;
+        members.push(member);
+        rest = after_member;
+    }
+
+    let name = Identifier::from_path(syntax_trees, &members);
     let attached_data = Identifier::from_path(syntax_trees, &members[..members.len() - 1]);
+    let entry_name = members.pop();
 
-    MachinePath {
-        name,
-        attached_data: Some(attached_data),
-        entry_name: members.last().cloned(),
-    }
+    Ok((
+        MachinePath {
+            name,
+            attached_data: Some(attached_data),
+            entry_name,
+        },
+        rest,
+    ))
 }

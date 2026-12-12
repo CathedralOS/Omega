@@ -78,8 +78,12 @@ pub fn verify_indexed_theorem_roots(
                 .is_some_and(|(last_key, _, _)| key > *last_key)
         {
             return Err(Error::SourceCarrierMismatch);
+        } else if expected_index[0].0 == key {
+            0
+        } else if expected_index.len() == 2 {
+            1
         } else {
-            expected_index.partition_point(|(candidate_key, _, _)| *candidate_key < key)
+            1 + expected_index[1..].partition_point(|(candidate_key, _, _)| *candidate_key < key)
         };
         let mut unique_match: Option<(usize, &TerminalIndexedTheorem)> = None;
         for &(candidate_key, position, row) in &expected_index[start..] {

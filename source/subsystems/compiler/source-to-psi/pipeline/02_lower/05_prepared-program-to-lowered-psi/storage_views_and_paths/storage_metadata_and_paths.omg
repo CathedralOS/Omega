@@ -720,3 +720,171 @@ public machine names_storage(
         false -> false
     }
 }
+
+public data ValueRemapPair [copy] {
+    original: u64;
+    replacement: u64;
+}
+
+machine find_remap_loop(
+    remap: @[ValueRemapPair],
+    count: u64,
+    target: u64,
+    pos: u64
+) -> u64
+    requires count <= remap.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> target,
+        false ->
+            match remap[pos].original == target {
+                true -> remap[pos].replacement,
+                false -> find_remap_loop(remap, count, target, pos + 1u64)
+            }
+    }
+}
+
+// Fast-paths empty remap slices and leaf scalar value IDs without worklist allocation
+// (mirrors `lower/places/paths.rs::remap_scalar_value_ids`).
+public machine remap_scalar_value_leaf(
+    value_id: u64,
+    remap: @[ValueRemapPair],
+    remap_count: u64
+) -> u64
+    requires remap_count <= remap.length
+{
+    match remap_count == 0u64 {
+        true -> value_id,
+        false -> find_remap_loop(remap, remap_count, value_id, 0u64)
+    }
+}
+
+machine memberships_sorted_loop(
+    items: @[u64],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= items.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> true,
+        false ->
+            match pos == 0u64 {
+                true -> memberships_sorted_loop(items, count, 1u64),
+                false ->
+                    match items[pos - 1u64] <= items[pos] {
+                        false -> false,
+                        true -> memberships_sorted_loop(items, count, pos + 1u64)
+                    }
+            }
+    }
+}
+
+machine insert_membership_shift_loop(
+    items: @mutable [u64],
+    key: u64,
+    pos: u64
+) -> bool
+    requires pos < items.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            items[0u64] = key;
+            true
+        },
+        false -> {
+            let prev: u64 = items[pos - 1u64];
+            match key < prev {
+                true -> {
+                    items[pos] = prev;
+                    insert_membership_shift_loop(items, key, pos - 1u64)
+                },
+                false -> {
+                    items[pos] = key;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine sort_memberships_loop(
+    items: @mutable [u64],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= items.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> true,
+        false -> {
+            let key: u64 = items[pos];
+            _ = insert_membership_shift_loop(items, key, pos);
+            sort_memberships_loop(items, count, pos + 1u64)
+        }
+    }
+}
+
+machine dedup_memberships_loop(
+    items: @mutable [u64],
+    count: u64,
+    read_pos: u64,
+    write_pos: u64
+) -> u64
+    requires count <= items.length
+    requires read_pos <= count
+    requires write_pos <= count
+    requires write_pos > 0u64
+    ensures result <= count
+    terminates by count - read_pos
+{
+    match read_pos == count {
+        true -> write_pos,
+        false -> {
+            let cur: u64 = items[read_pos];
+            let prev: u64 = items[write_pos - 1u64];
+            match cur == prev {
+                true -> dedup_memberships_loop(items, count, read_pos + 1u64, write_pos),
+                false ->
+                    match write_pos < count {
+                        true -> {
+                            items[write_pos] = cur;
+                            dedup_memberships_loop(items, count, read_pos + 1u64, write_pos + 1u64)
+                        },
+                        false -> write_pos
+                    }
+            }
+        }
+    }
+}
+
+// Guarded sort + in-place dedup for record value domain memberships
+// (mirrors `lower/places/declaration.rs::value_memberships`).
+public machine dedup_sorted_memberships(
+    items: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= items.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            match memberships_sorted_loop(@items[..], count, 1u64) {
+                true -> {
+                },
+                false -> {
+                    _ = sort_memberships_loop(items, count, 1u64);
+                }
+            };
+            dedup_memberships_loop(items, count, 1u64, 1u64)
+        }
+    }
+}

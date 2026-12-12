@@ -205,6 +205,50 @@ pub fn append_canonical_consumed_unit(bytes: &mut Vec<u8>, unit: &ConsumedSource
     append_field(bytes, &unit.content_digest);
 }
 
+/// Stream a length-prefixed canonical `ConsumedSourceUnit` directly into
+/// `digest` without allocating an intermediate byte buffer. Matches
+/// `digest.bytes(&canonical_consumed_unit_bytes(unit))` byte-for-byte.
+pub fn hash_canonical_consumed_unit(
+    digest: &mut wire::digest_encoder::DomainDigestEncoder,
+    unit: &ConsumedSourceUnit,
+) {
+    digest.u64(
+        u64::try_from(canonical_consumed_unit_len(unit))
+            .expect("consumed source unit byte length fits u64"),
+    );
+    digest.byte(match unit.kind {
+        ConsumedSourceUnitKind::PackageAuthored => 0,
+        ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Product) => 1,
+        ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Build) => 4,
+        ConsumedSourceUnitKind::ToolchainVirtual => 2,
+        ConsumedSourceUnitKind::ToolchainOwned => 3,
+        ConsumedSourceUnitKind::ToolchainContract => 5,
+    });
+    match unit.package {
+        None => digest.byte(0),
+        Some(package) => {
+            digest.byte(1);
+            digest.bytes(&package.digest());
+        }
+    }
+    match &unit.toolchain_namespace {
+        None => digest.byte(0),
+        Some(namespace) => {
+            digest.byte(1);
+            digest.bytes(namespace.as_bytes());
+        }
+    }
+    digest.u64(
+        u64::try_from(unit.relative_path.len())
+            .expect("consumed source path component count fits u64"),
+    );
+    for component in &unit.relative_path {
+        digest.bytes(component.as_bytes());
+    }
+    digest.u64(unit.byte_count);
+    digest.bytes(&unit.content_digest);
+}
+
 /// Match retained source bytes without reopening a source file. Declaration
 /// descriptions and their exact toolchain owners must commit to the same
 /// revision using the producer's existing framing.
@@ -353,5 +397,73 @@ mod tests {
         );
         assert!(toolchain_owned_identity_digest("..", vec!["a.omg".into()], b"").is_err());
         assert!(toolchain_owned_identity_digest("ns", vec!["a/b.omg".into()], b"").is_err());
+    }
+
+    #[test]
+    fn streaming_hash_canonical_consumed_unit_matches_materialized_bytes() {
+        let pkg = PackageKeyIdentity::from_digest([9; 32]).unwrap();
+        let cases = [
+            ConsumedSourceUnit::from_retained(
+                ConsumedSourceUnitKind::PackageAuthored,
+                Some(pkg),
+                None,
+                vec!["src".into(), "main.omg".into()],
+                42,
+                [1; 32],
+            )
+            .unwrap(),
+            ConsumedSourceUnit::from_retained(
+                ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Product),
+                Some(pkg),
+                None,
+                vec![".omega".into(), "generated".into(), "gen.omg".into()],
+                10,
+                [2; 32],
+            )
+            .unwrap(),
+            ConsumedSourceUnit::from_retained(
+                ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Build),
+                Some(pkg),
+                None,
+                vec![".omega".into(), "generated".into(), "build.omg".into()],
+                11,
+                [3; 32],
+            )
+            .unwrap(),
+            ConsumedSourceUnit::from_retained(
+                ConsumedSourceUnitKind::ToolchainVirtual,
+                None,
+                None,
+                vec!["prelude.omg".into()],
+                7,
+                [4; 32],
+            )
+            .unwrap(),
+            ConsumedSourceUnit::from_retained(
+                ConsumedSourceUnitKind::ToolchainOwned,
+                None,
+                Some("omega".into()),
+                vec!["core".into(), "math.omg".into()],
+                99,
+                [5; 32],
+            )
+            .unwrap(),
+            ConsumedSourceUnit::from_retained(
+                ConsumedSourceUnitKind::ToolchainContract,
+                None,
+                Some("host".into()),
+                vec!["fs.omg".into()],
+                55,
+                [6; 32],
+            )
+            .unwrap(),
+        ];
+        for unit in &cases {
+            let mut materialized = wire::digest_encoder::DomainDigestEncoder::new(b"test-domain\0");
+            materialized.bytes(&canonical_consumed_unit_bytes(unit));
+            let mut streamed = wire::digest_encoder::DomainDigestEncoder::new(b"test-domain\0");
+            hash_canonical_consumed_unit(&mut streamed, unit);
+            assert_eq!(streamed.finish(), materialized.finish());
+        }
     }
 }

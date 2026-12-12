@@ -299,304 +299,144 @@ public machine structural_memberships_disjoint_from_write(
     }
 }
 
-machine find_sp_type_step(
+// Handles are one-based. A missing or ambiguous declaration has handle zero.
+machine unique_type_handle(
     types: @[SpTypeRow],
-    idx: u64,
-    type_id: u32
+    type_id: u32,
+    index: u64,
+    selected: u64
 ) -> u64
-    requires idx <= types.length
-    terminates by types.length - idx
+    requires index <= types.length
+    terminates by types.length - index
 {
-    transition idx == types.length {
-        true -> types.length,
-        false -> {
-            transition types[idx].type_id == type_id {
-                true -> idx,
-                false -> find_sp_type_step(types, idx + 1u64, type_id)
-            }
-        }
+    transition {
+        type_id == 0u32 -> 0u64,
+        index == types.length -> selected,
+        types[index].type_id != type_id -> unique_type_handle(types, type_id, index + 1u64, selected),
+        selected != 0u64 -> 0u64,
+        _ -> unique_type_handle(types, type_id, index + 1u64, index + 1u64)
     }
 }
 
-machine find_unique_sp_field_step(
+// Carry the child type directly. Both record and case fields use the same
+// checked span, uniqueness and erasure rules.
+machine field_child(
     fields: @[SpFieldRow],
-    idx: u64,
-    end: u64,
-    field_id: u64,
-    seen: u64,
-    first_idx: u64
-) -> u64
-    requires idx <= end
-    requires end <= fields.length
-    terminates by end - idx
-{
-    transition idx == end {
-        true -> {
-            transition seen == 1u64 {
-                true -> first_idx,
-                false -> fields.length
-            }
-        },
-        false -> {
-            transition (fields[idx].field_id as u64) == field_id {
-                false -> find_unique_sp_field_step(fields, idx + 1u64, end, field_id, seen, first_idx),
-                true -> {
-                    transition seen == 0u64 {
-                        true -> find_unique_sp_field_step(fields, idx + 1u64, end, field_id, 1u64, idx),
-                        false -> fields.length
-                    }
-                }
-            }
+    start: u64,
+    length: u64,
+    field_id: u64
+) -> u32 {
+    transition {
+        field_id == 0u64 || start > fields.length -> 0u32,
+        length > fields.length - start -> 0u32,
+        _ -> select(@fields[start..start + length], field_id, 0u64, 0u32)
+    }
+
+    machine select(
+        fields: @[SpFieldRow],
+        field_id: u64,
+        index: u64,
+        child: u32
+    ) -> u32
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        transition {
+            index == fields.length -> child,
+            (fields[index].field_id as u64) != field_id -> select(fields, field_id, index + 1u64, child),
+            child != 0u32 || fields[index].erased || fields[index].child_type == 0u32 -> 0u32,
+            _ -> select(fields, field_id, index + 1u64, fields[index].child_type)
         }
     }
 }
 
-machine find_unique_sp_case_step(
+machine unique_case_handle(
     cases: @[SpCaseRow],
-    idx: u64,
-    end: u64,
     case_id: u64,
-    seen: u64,
-    first_idx: u64
+    index: u64,
+    selected: u64
 ) -> u64
-    requires idx <= end
-    requires end <= cases.length
-    terminates by end - idx
+    requires index <= cases.length
+    terminates by cases.length - index
 {
-    transition idx == end {
-        true -> {
-            transition seen == 1u64 {
-                true -> first_idx,
-                false -> cases.length
-            }
-        },
-        false -> {
-            transition (cases[idx].case_id as u64) == case_id {
-                false -> find_unique_sp_case_step(cases, idx + 1u64, end, case_id, seen, first_idx),
-                true -> {
-                    transition seen == 0u64 {
-                        true -> find_unique_sp_case_step(cases, idx + 1u64, end, case_id, 1u64, idx),
-                        false -> cases.length
-                    }
-                }
-            }
-        }
+    transition {
+        index == cases.length -> selected,
+        (cases[index].case_id as u64) != case_id -> unique_case_handle(cases, case_id, index + 1u64, selected),
+        selected != 0u64 -> 0u64,
+        _ -> unique_case_handle(cases, case_id, index + 1u64, index + 1u64)
     }
 }
 
-// Mirrors `canonical_projection_declaration_with_lookup` + `qualification_path_carrier` (`AllElements`).
-machine proj_tip_step(
+// A case selector must be followed immediately by its field. Consume them
+// together so the walk only needs the type ID at the current position.
+machine projection_type(
     types: @[SpTypeRow],
     fields: @[SpFieldRow],
     cases: @[SpCaseRow],
     root: u32,
-    in_case: bool,
-    case_fields_start: u64,
-    case_fields_len: u64,
     path: @[PathSegment],
-    pos: u64,
-    len: u64
-) -> TipResult
-    requires pos <= len
-    requires len <= path.length
-    terminates by len - pos
+    index: u64
+) -> u32
+    requires index <= path.length
+    terminates by path.length - index
 {
-    transition pos == len {
-        true -> {
-            transition in_case {
-                true -> TipResult { found: false, type_id: 0u32 },
-                false -> {
-                    let tpos: u64 = find_sp_type_step(types, 0u64, root);
-                    transition tpos < types.length {
-                        true -> TipResult { found: true, type_id: types[tpos].type_id },
-                        false -> TipResult { found: false, type_id: 0u32 }
-                    }
-                }
-            }
-        },
-        false -> {
-            let seg: PathSegment = path[pos];
-            transition seg.kind == SP_SEG_FIELD {
-                true -> {
-                    transition in_case {
-                        true -> {
-                            // Mirrors skipping redundant declaration(root) lookup when stepping from Case -> Field.
-                            transition case_fields_start <= fields.length {
-                                false -> TipResult { found: false, type_id: 0u32 },
-                                true -> {
-                                    transition case_fields_len <= fields.length - case_fields_start {
-                                        false -> TipResult { found: false, type_id: 0u32 },
-                                        true -> {
-                                            let fpos: u64 = find_unique_sp_field_step(
-                                                fields,
-                                                case_fields_start,
-                                                case_fields_start + case_fields_len,
-                                                seg.a,
-                                                0u64,
-                                                0u64
-                                            );
-                                            transition fpos < fields.length {
-                                                false -> TipResult { found: false, type_id: 0u32 },
-                                                true -> {
-                                                    let f: SpFieldRow = fields[fpos];
-                                                    transition f.erased {
-                                                        true -> TipResult { found: false, type_id: 0u32 },
-                                                        false -> proj_tip_step(types, fields, cases, f.child_type, false, 0u64, 0u64, path, pos + 1u64, len)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            let tpos: u64 = find_sp_type_step(types, 0u64, root);
-                            transition tpos < types.length {
-                                false -> TipResult { found: false, type_id: 0u32 },
-                                true -> {
-                                    let ty: SpTypeRow = types[tpos];
-                                    transition ty.shape != SP_SHAPE_RECORD {
-                                        true -> TipResult { found: false, type_id: 0u32 },
-                                        false -> {
-                                            transition ty.items_start <= fields.length {
-                                                false -> TipResult { found: false, type_id: 0u32 },
-                                                true -> {
-                                                    transition ty.items_len <= fields.length - ty.items_start {
-                                                        false -> TipResult { found: false, type_id: 0u32 },
-                                                        true -> {
-                                                            let fpos: u64 = find_unique_sp_field_step(
-                                                                fields,
-                                                                ty.items_start,
-                                                                ty.items_start + ty.items_len,
-                                                                seg.a,
-                                                                0u64,
-                                                                0u64
-                                                            );
-                                                            transition fpos < fields.length {
-                                                                false -> TipResult { found: false, type_id: 0u32 },
-                                                                true -> {
-                                                                    let f: SpFieldRow = fields[fpos];
-                                                                    transition f.erased {
-                                                                        true -> TipResult { found: false, type_id: 0u32 },
-                                                                        false ->
-                                                                            proj_tip_step(
-                                                                                types,
-                                                                                fields,
-                                                                                cases,
-                                                                                f.child_type,
-                                                                                false,
-                                                                                0u64,
-                                                                                0u64,
-                                                                                path,
-                                                                                pos + 1u64,
-                                                                                len
-                                                                            )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    transition in_case {
-                        true -> TipResult { found: false, type_id: 0u32 },
-                        false -> {
-                            let tpos: u64 = find_sp_type_step(types, 0u64, root);
-                            transition tpos < types.length {
-                                false -> TipResult { found: false, type_id: 0u32 },
-                                true -> {
-                                    let ty: SpTypeRow = types[tpos];
-                                    transition seg.kind == SP_SEG_REFERENT {
-                                        true -> {
-                                            transition ty.shape == SP_SHAPE_REFERENCE {
-                                                false -> TipResult { found: false, type_id: 0u32 },
-                                                true -> proj_tip_step(types, fields, cases, ty.child_type, false, 0u64, 0u64, path, pos + 1u64, len)
-                                            }
-                                        },
-                                        false -> {
-                                            transition seg.kind == SP_SEG_CASE {
-                                                true -> {
-                                                    transition ty.shape != SP_SHAPE_SUM {
-                                                        true -> TipResult { found: false, type_id: 0u32 },
-                                                        false -> {
-                                                            transition ty.items_start <= cases.length {
-                                                                false -> TipResult { found: false, type_id: 0u32 },
-                                                                true -> {
-                                                                    transition ty.items_len <= cases.length - ty.items_start {
-                                                                        false -> TipResult { found: false, type_id: 0u32 },
-                                                                        true -> {
-                                                                            let cpos: u64 = find_unique_sp_case_step(
-                                                                                cases,
-                                                                                ty.items_start,
-                                                                                ty.items_start + ty.items_len,
-                                                                                seg.a,
-                                                                                0u64,
-                                                                                0u64
-                                                                            );
-                                                                            transition cpos < cases.length {
-                                                                                false -> TipResult { found: false, type_id: 0u32 },
-                                                                                true -> {
-                                                                                    let c: SpCaseRow = cases[cpos];
-                                                                                    proj_tip_step(
-                                                                                        types,
-                                                                                        fields,
-                                                                                        cases,
-                                                                                        root,
-                                                                                        true,
-                                                                                        c.fields_start,
-                                                                                        c.fields_len,
-                                                                                        path,
-                                                                                        pos + 1u64,
-                                                                                        len
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition seg.kind == SP_SEG_FIXED_INDEX {
-                                                        true -> {
-                                                            let arr_ok: bool = ty.shape == SP_SHAPE_FIXED_ARRAY && ty.has_literal_len && seg.a < ty.literal_len;
-                                                            let ev_ok: bool = ty.shape == SP_SHAPE_ELEMENT_VIEW;
-                                                            transition arr_ok || ev_ok {
-                                                                false -> TipResult { found: false, type_id: 0u32 },
-                                                                true ->
-                                                                    proj_tip_step(types, fields, cases, ty.child_type, false, 0u64, 0u64, path, pos + 1u64, len)
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            transition seg.kind == SP_SEG_ALL_ELEMENTS && (ty.shape == SP_SHAPE_FIXED_ARRAY || ty.shape == SP_SHAPE_ELEMENT_VIEW) {
-                                                                false -> TipResult { found: false, type_id: 0u32 },
-                                                                true ->
-                                                                    proj_tip_step(types, fields, cases, ty.child_type, false, 0u64, 0u64, path, pos + 1u64, len)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    let handle: u64 = unique_type_handle(types, root, 0u64, 0u64);
+    transition {
+        handle == 0u64 || handle > types.length -> 0u32,
+        index == path.length -> root,
+        _ -> {
+            let owner: SpTypeRow = types[handle - 1u64];
+            let segment: PathSegment = path[index];
+            transition {
+                segment.kind != SP_SEG_CASE -> projection_type(types, fields, cases, project_child(owner, segment, fields), path, index + 1u64),
+                owner.shape != SP_SHAPE_SUM || index + 1u64 >= path.length -> 0u32,
+                path[index + 1u64].kind != SP_SEG_FIELD -> 0u32,
+                _ -> {
+                    let child: u32 = case_field_child(owner, segment.a, path[index + 1u64].a, cases, fields);
+                    projection_type(types, fields, cases, child, path, index + 2u64)
                 }
             }
         }
+    }
+}
+
+machine case_field_child(
+    owner: SpTypeRow,
+    case_id: u64,
+    field_id: u64,
+    cases: @[SpCaseRow],
+    fields: @[SpFieldRow]
+) -> u32 {
+    transition {
+        case_id == 0u64 || owner.items_start > cases.length -> 0u32,
+        owner.items_len > cases.length - owner.items_start -> 0u32,
+        _ -> {
+            let variants: @[SpCaseRow] = @cases[owner.items_start..owner.items_start + owner.items_len];
+            let selected: u64 = unique_case_handle(variants, case_id, 0u64, 0u64);
+            transition selected > 0u64 && selected <= variants.length {
+                true -> {
+                    let variant: SpCaseRow = variants[selected - 1u64];
+                    field_child(fields, variant.fields_start, variant.fields_len, field_id)
+                },
+                _ -> 0u32
+            }
+        }
+    }
+}
+
+machine project_child(
+    owner: SpTypeRow,
+    segment: PathSegment,
+    fields: @[SpFieldRow]
+) -> u32 {
+    let array: bool = owner.shape == SP_SHAPE_FIXED_ARRAY;
+    let view: bool = owner.shape == SP_SHAPE_ELEMENT_VIEW;
+    transition {
+        segment.kind == SP_SEG_FIELD && owner.shape == SP_SHAPE_RECORD -> field_child(fields, owner.items_start, owner.items_len, segment.a),
+        segment.kind == SP_SEG_REFERENT && owner.shape == SP_SHAPE_REFERENCE -> owner.child_type,
+        segment.kind == SP_SEG_FIXED_INDEX && (view || (array && owner.has_literal_len && segment.a < owner.literal_len)) -> owner.child_type,
+        segment.kind == SP_SEG_ALL_ELEMENTS && (array || view) -> owner.child_type,
+        _ -> 0u32
     }
 }
 
@@ -610,5 +450,6 @@ public machine canonical_projection_tip(
 ) -> TipResult
     requires len <= path.length
 {
-    proj_tip_step(types, fields, cases, root, false, 0u64, 0u64, path, 0u64, len)
+    let tip: u32 = projection_type(types, fields, cases, root, @path[..len], 0u64);
+    TipResult { found: tip != 0u32, type_id: tip }
 }

@@ -377,14 +377,6 @@ machine byte_fp(
     h.state
 }
 
-machine gap_eq(
-    a: @PlacedGap,
-    b: @PlacedGap
-) -> bool {
-    a.section_offset == b.section_offset && a.address == b.address && a.byte_count == b.byte_count && a.byte_report_fingerprint == b.byte_report_fingerprint
-        && digest32_eq(@a.byte_digest, @b.byte_digest)
-}
-
 machine compute_inventory_evidence(
     enc: @mutable |de|::DomainDigestEncoder,
     inv_domain: @[u8],
@@ -703,17 +695,22 @@ public machine replay_extent(
                 match gap_index < inv.gap_count {
                     false -> EXTENT_ERR_GAP_PARTITION_MISMATCH,
                     _ -> {
-                        let gs: @[u8] = @bytes[offset..offset + len];
-                        let expected: PlacedGap = PlacedGap {
-                            section_offset: offset,
-                            address: inv.base_address + offset,
-                            byte_count: len,
-                            byte_digest: digest_domain_bytes(enc, gap_domain, gs),
-                            byte_report_fingerprint: byte_fp(gs)
-                        };
-                        match gap_eq(@inv.gaps[gap_index], @expected) {
-                            true -> EXTENT_OK,
-                            _ -> EXTENT_ERR_GAP_PARTITION_MISMATCH
+                        let g: @PlacedGap = @inv.gaps[gap_index];
+                        match g.section_offset == offset && g.address == inv.base_address + offset && g.byte_count == len {
+                            false -> EXTENT_ERR_GAP_PARTITION_MISMATCH,
+                            _ -> {
+                                let gs: @[u8] = @bytes[offset..offset + len];
+                                match g.byte_report_fingerprint == byte_fp(gs) {
+                                    false -> EXTENT_ERR_GAP_PARTITION_MISMATCH,
+                                    _ -> {
+                                        let expected_digest: [u8; 32] = digest_domain_bytes(enc, gap_domain, gs);
+                                        match digest32_eq(@g.byte_digest, @expected_digest) {
+                                            true -> EXTENT_OK,
+                                            _ -> EXTENT_ERR_GAP_PARTITION_MISMATCH
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

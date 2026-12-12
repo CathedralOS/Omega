@@ -33,7 +33,7 @@ public data DecodedInsn [copy] {
 
 public data SchedulerWorkspace {
     succ_mask: [u64; 64];
-    edge_lat: [u16; 4096];
+    edge_lat: [u8; 4096];
     in_degree: [u8; 64];
     height: [u32; 64];
     earliest: [u32; 64];
@@ -246,7 +246,10 @@ public machine schedule_region(
                         };
                         w.succ_mask[i] = w.succ_mask[i] | (1u64 << j);
                         let cell: u64 = i * 64u64 + j;
-                        w.edge_lat[cell] = lat3;
+                        w.edge_lat[cell] = match lat3 > 255u16 {
+                            true -> 255u8,
+                            false -> lat3 as u8
+                        };
                         let deg: u8 = w.in_degree[j];
                         match deg < 255u8 {
                             true -> {
@@ -274,7 +277,11 @@ public machine schedule_region(
         transition i < n {
             false -> i,
             true -> {
-                let _inner: u64 = build_dag_inner(insns, w, i, i + 1u64, n, 0u64);
+                let a: DecodedInsn = insns[i];
+                let _inner: u64 = match a.writes_lo == 0u64 && a.reads_lo == 0u64 && !a.writes_flags && !a.reads_flags && a.mem_kind == MEM_NONE {
+                    true -> n,
+                    false -> build_dag_inner(insns, w, i, i + 1u64, n, 0u64)
+                };
                 build_dag_outer(insns, w, i + 1u64, n)
             }
         }
@@ -326,7 +333,10 @@ public machine schedule_region(
                 let i: u64 = rem - 1u64;
                 let base_h: u32 = insns[i].latency as u32;
                 let mask: u64 = w.succ_mask[i];
-                w.height[i] = height_succs(w, i, i + 1u64, n, mask, base_h);
+                w.height[i] = match mask == 0u64 {
+                    true -> base_h,
+                    false -> height_succs(w, i, i + 1u64, n, mask, base_h)
+                };
                 compute_heights(insns, w, i, n)
             }
         }
@@ -478,7 +488,10 @@ public machine schedule_region(
         transition emitted < n && rlen > 0u64 {
             false -> emitted,
             true -> {
-                let best_pos: u64 = pick_best_ready(w, rlen, 1u64, 0u64, cyc);
+                let best_pos: u64 = match rlen == 1u64 {
+                    true -> 0u64,
+                    false -> pick_best_ready(w, rlen, 1u64, 0u64, cyc)
+                };
                 let chosen: u64 = w.ready[best_pos] as u64;
                 let last_pos: u64 = rlen - 1u64;
                 w.ready[best_pos] = w.ready[last_pos];
@@ -492,7 +505,10 @@ public machine schedule_region(
                             false -> 4294967295u32
                         };
                         let mask: u64 = w.succ_mask[chosen];
-                        let next_rlen: u64 = release_succs(w, chosen, chosen + 1u64, n, mask, issue_cyc, last_pos);
+                        let next_rlen: u64 = match mask == 0u64 {
+                            true -> last_pos,
+                            false -> release_succs(w, chosen, chosen + 1u64, n, mask, issue_cyc, last_pos)
+                        };
                         list_schedule(w, n, next_rlen, emitted + 1u64, next_cyc)
                     }
                 }

@@ -123,6 +123,9 @@ pub(crate) fn join_abi_declarations(
         rows: &'a [CallingAbiDeclaration],
         roster: &str,
     ) -> Checked<Vec<&'a CallingAbiDeclaration>> {
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut ordered: Vec<_> = rows.iter().collect();
         if ordered.len() > 1 && !ordered.is_sorted_by_key(|row| row.id) {
             ordered.sort_unstable_by_key(|row| row.id);
@@ -229,6 +232,51 @@ pub(crate) fn join_abi_declarations(
     Ok(joined)
 }
 
+fn validate_and_index_storage_signatures(
+    context: MachineId,
+    source_ids: impl ExactSizeIterator<Item = CallingSignatureId>,
+    storage_ids: impl ExactSizeIterator<Item = CallingSignatureId>,
+) -> Checked<Vec<(CallingSignatureId, usize)>> {
+    if storage_ids.len() != source_ids.len() {
+        return Err(identity(
+            context,
+            "calling ABI storage differs from its admitted signature roster",
+        ));
+    }
+    if storage_ids.len() == 0 {
+        return Ok(Vec::new());
+    }
+    let mut sorted_source: Vec<CallingSignatureId> = source_ids.collect();
+    if sorted_source.len() > 1 && !sorted_source.is_sorted() {
+        sorted_source.sort_unstable();
+    }
+    if sorted_source.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(identity(
+            context,
+            "calling ABI storage has a missing, extra or duplicate application",
+        ));
+    }
+    let mut storage_by_id: Vec<(CallingSignatureId, usize)> = storage_ids
+        .enumerate()
+        .map(|(index, id)| (id, index))
+        .collect();
+    if storage_by_id.len() > 1 && !storage_by_id.is_sorted_by_key(|(id, _)| *id) {
+        storage_by_id.sort_unstable_by_key(|(id, _)| *id);
+    }
+    if storage_by_id.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        || sorted_source
+            .iter()
+            .zip(&storage_by_id)
+            .any(|(src_id, (sto_id, _))| src_id != sto_id)
+    {
+        return Err(identity(
+            context,
+            "calling ABI storage has a missing, extra or duplicate application",
+        ));
+    }
+    Ok(storage_by_id)
+}
+
 fn policy_declaration(
     context: MachineId,
     scope: &terminal_psi::ProofApplicationScope,
@@ -293,31 +341,11 @@ pub(crate) fn publish(
     {
         return Err(identity(context, "competing calling-policy publication"));
     }
-    if storage.len() != source.signatures.len() {
-        return Err(identity(
-            context,
-            "calling ABI storage differs from its admitted signature roster",
-        ));
-    }
-    for row in storage {
-        if source
-            .signatures
-            .iter()
-            .filter(|source| source.id == row.id)
-            .count()
-            != 1
-            || storage
-                .iter()
-                .filter(|candidate| candidate.id == row.id)
-                .count()
-                != 1
-        {
-            return Err(identity(
-                context,
-                "calling ABI storage has a missing, extra or duplicate application",
-            ));
-        }
-    }
+    let storage_by_id = validate_and_index_storage_signatures(
+        context,
+        source.signatures.iter().map(|row| row.id),
+        storage.iter().map(|row| row.id),
+    )?;
     let scope = &elaboration.module.scalars.scalar_applications.proof_scope;
     let mut requests = Vec::with_capacity(source.requests.len());
     let mut calling_relationship_spans = Vec::with_capacity(source.requests.len());
@@ -335,24 +363,23 @@ pub(crate) fn publish(
             let mut instances = Vec::with_capacity(request.instances.len());
             for instance in &request.instances {
                 let callable = TargetMachineCallable::Machine(instance.policy);
+                let Some(policy_machine) = elaboration.module.machine(instance.policy) else {
+                    return Err(identity(
+                        context,
+                        "calling policy has no actual source-produced executable row",
+                    ));
+                };
                 if !elaboration
-                    .module
                     .machines
-                    .iter()
-                    .any(|machine| machine.id == instance.policy)
-                    || !elaboration
-                        .machines
-                        .get(instance.policy)
-                        .is_some_and(|symbol| symbol.is_valid())
+                    .get(instance.policy)
+                    .is_some_and(|symbol| symbol.is_valid())
                 {
                     return Err(identity(
                         context,
                         "calling policy has no actual source-produced executable row",
                     ));
                 }
-                let actual = elaboration
-                    .module
-                    .machine(instance.policy)
+                let actual = Some(policy_machine)
                     .filter(|machine| !machine.blocks.is_empty())
                     .and_then(|machine| machine.declaration.as_ref())
                     .ok_or_else(|| {
@@ -369,12 +396,9 @@ pub(crate) fn publish(
                     ));
                 }
                 if instance.signatures.iter().any(|id| {
-                    source
-                        .signatures
-                        .iter()
-                        .filter(|source| source.id == *id)
-                        .count()
-                        != 1
+                    storage_by_id
+                        .binary_search_by_key(id, |(key, _)| *key)
+                        .is_err()
                 }) {
                     return Err(identity(
                         context,
@@ -448,9 +472,10 @@ pub(crate) fn publish(
                     "calling ABI coordinate disagrees with its complete application key",
                 ));
             }
-            let prepared = storage
-                .iter()
-                .find(|row| row.id == source.id)
+            let prepared = storage_by_id
+                .binary_search_by_key(&source.id, |(id, _)| *id)
+                .ok()
+                .map(|slot| &storage[storage_by_id[slot].1])
                 .ok_or_else(|| identity(context, "calling ABI lost its canonical storage"))?;
             declarations.push(CallingAbiDeclaration {
                 id: source.id,
@@ -735,5 +760,68 @@ mod policy_scope_tests {
             });
         unavailable.calls = scope.calls;
         assert!(policy_declaration(context, &unavailable, callable, &actual).is_err());
+    }
+
+    #[test]
+    fn validate_and_index_storage_signatures_checks_exact_bijection() {
+        let context = MachineId::new(1).unwrap();
+        let id1 = CallingSignatureId::new(1).unwrap();
+        let id2 = CallingSignatureId::new(2).unwrap();
+        let id3 = CallingSignatureId::new(3).unwrap();
+        let id4 = CallingSignatureId::new(4).unwrap();
+
+        assert!(
+            validate_and_index_storage_signatures(context, std::iter::empty(), std::iter::empty())
+                .unwrap()
+                .is_empty()
+        );
+
+        let indexed = validate_and_index_storage_signatures(
+            context,
+            [id3, id1, id2].into_iter(),
+            [id2, id3, id1].into_iter(),
+        )
+        .unwrap();
+        assert_eq!(indexed, vec![(id1, 2), (id2, 0), (id3, 1)]);
+
+        // Length mismatch
+        assert!(
+            validate_and_index_storage_signatures(
+                context,
+                [id1, id2].into_iter(),
+                [id1].into_iter()
+            )
+            .is_err()
+        );
+
+        // Duplicate source ID
+        assert!(
+            validate_and_index_storage_signatures(
+                context,
+                [id1, id1].into_iter(),
+                [id1, id2].into_iter()
+            )
+            .is_err()
+        );
+
+        // Duplicate storage ID
+        assert!(
+            validate_and_index_storage_signatures(
+                context,
+                [id1, id2].into_iter(),
+                [id2, id2].into_iter()
+            )
+            .is_err()
+        );
+
+        // Mismatched IDs of equal length
+        assert!(
+            validate_and_index_storage_signatures(
+                context,
+                [id1, id2, id3].into_iter(),
+                [id1, id2, id4].into_iter()
+            )
+            .is_err()
+        );
     }
 }

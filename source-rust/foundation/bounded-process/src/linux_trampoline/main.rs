@@ -294,7 +294,8 @@ struct CStringArray {
 
 impl CStringArray {
     fn new(strings: Vec<CString>) -> Self {
-        let mut pointers: Vec<*const c_char> = strings.iter().map(|s| s.as_ptr()).collect();
+        let mut pointers = Vec::with_capacity(strings.len() + 1);
+        pointers.extend(strings.iter().map(|s| s.as_ptr()));
         pointers.push(std::ptr::null());
         Self {
             _strings: strings,
@@ -878,21 +879,34 @@ unsafe fn run_child(
             .max(3);
 
         // Relocate `err_write` above every retained descriptor number and keep CLOEXEC.
-        let moved_err = fcntl(err_write, F_DUPFD_CLOEXEC, max_target + 1);
-        if moved_err < 0 {
-            child_fail(err_write, last_errno());
-        }
-        close(err_write);
-        let err_fd = moved_err;
+        // `err_write` was created with `pipe2(..., O_CLOEXEC)`, so when it already
+        // sits above `max_target` it needs no `fcntl`+`close` relocation.
+        let err_fd = if err_write > max_target {
+            err_write
+        } else {
+            let moved_err = fcntl(err_write, F_DUPFD_CLOEXEC, max_target + 1);
+            if moved_err < 0 {
+                child_fail(err_write, last_errno());
+            }
+            close(err_write);
+            moved_err
+        };
 
-        // Relocate received retained descriptors above `err_fd` so `dup2` onto
-        // exact target descriptor numbers cannot clobber any sibling descriptor.
-        for (descriptor_index, (_, received)) in req.retained_fds.iter().enumerate() {
-            let relocated_fd = fcntl(*received, F_DUPFD_CLOEXEC, max_target + 2);
+        // Relocate received retained descriptors above `max_target` and `err_fd` so
+        // `dup2` onto exact target descriptor numbers cannot clobber any sibling.
+        // Descriptors received with `MSG_CMSG_CLOEXEC` that already sit above
+        // `max_target` and differ from `err_fd` can stay in place.
+        let relocation_floor = max_target.max(err_fd) + 1;
+        for (descriptor_index, &(_, received)) in req.retained_fds.iter().enumerate() {
+            if received > max_target && received != err_fd {
+                temp_retained[descriptor_index].1 = received;
+                continue;
+            }
+            let relocated_fd = fcntl(received, F_DUPFD_CLOEXEC, relocation_floor);
             if relocated_fd < 0 {
                 child_fail(err_fd, last_errno());
             }
-            close(*received);
+            close(received);
             temp_retained[descriptor_index].1 = relocated_fd;
         }
 
@@ -945,6 +959,20 @@ unsafe fn run_child(
             }
         }
         child_fail(err_fd, first_err.unwrap_or(2));
+    }
+}
+
+unsafe fn terminate_and_reap(target_pid: c_int, status: &mut c_int, raw_rusage: &mut [u8; 144]) {
+    // SAFETY: `target_pid` is our direct process-group leader child.
+    unsafe {
+        let _ = killpg(target_pid, SIGKILL);
+        loop {
+            let waited = wait4(target_pid, status, 0, raw_rusage);
+            if waited < 0 && last_errno() == 4 {
+                continue;
+            }
+            break;
+        }
     }
 }
 
@@ -1124,14 +1152,7 @@ fn main() {
             if (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
                 // Parent dropped `BoundedProcessChild` or died: terminate target group & reap.
                 unsafe {
-                    let _ = killpg(target_pid, SIGKILL);
-                }
-                loop {
-                    let w = unsafe { wait4(target_pid, &raw mut status, 0, &raw mut raw_rusage) };
-                    if w < 0 && last_errno() == 4 {
-                        continue;
-                    }
-                    break;
+                    terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
                 }
                 break;
             }
@@ -1144,14 +1165,7 @@ fn main() {
             let p = unsafe { poll(fds.as_mut_ptr(), 1, 5) };
             if p > 0 && (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
                 unsafe {
-                    let _ = killpg(target_pid, SIGKILL);
-                }
-                loop {
-                    let w = unsafe { wait4(target_pid, &raw mut status, 0, &raw mut raw_rusage) };
-                    if w < 0 && last_errno() == 4 {
-                        continue;
-                    }
-                    break;
+                    terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
                 }
                 break;
             }

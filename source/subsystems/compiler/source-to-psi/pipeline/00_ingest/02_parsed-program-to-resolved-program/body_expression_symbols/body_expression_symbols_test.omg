@@ -421,3 +421,26 @@ public machine test_static_argument_attachment_planning()
     assert_equal_u8(|epg|::plan_static_argument_attachment(|epg|::ATTACH_OWNER_NAME, @direct_steps[..], 0u32), |epg|::ATTACH_PLAN_MEMBER_HOP);
     assert_equal_u8(|epg|::plan_static_argument_attachment(|epg|::ATTACH_OWNER_OTHER, @direct_steps[..], 1u32), |epg|::ATTACH_PLAN_REJECT);
 }
+
+// 13. Member symbol resolution skips qualifier clones and gates case_variant extraction on valid symbols.
+public machine test_member_symbol_resolution_gating()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+{
+    assert_equal_u8(|bes|::plan_member_symbol_resolution(true, true, true, true), |bes|::MEMBER_ACTION_KEEP_CASE_VARIANT);
+    assert_equal_u8(|bes|::plan_member_symbol_resolution(false, true, false, true), |bes|::MEMBER_ACTION_WRITE_QUALIFIER_ONLY);
+    assert_equal_u8(|bes|::plan_member_symbol_resolution(false, false, false, true), |bes|::MEMBER_ACTION_SKIP_UNRESOLVED);
+    assert_equal_u8(|bes|::plan_member_symbol_resolution(false, false, true, false), |bes|::MEMBER_ACTION_WRITE_MEMBER_ONLY);
+    assert_equal_u8(|bes|::plan_member_symbol_resolution(false, false, true, true), |bes|::MEMBER_ACTION_WRITE_MEMBER_AND_CASE);
+}
+
+// 14. Name resolution writes single-segment lexical hits directly and skips eager member vectors on invalid symbols.
+public machine test_name_member_symbol_fast_paths()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+{
+    assert_equal_u8(|bes|::plan_name_member_symbols(true, 1u64, false), |bes|::NAME_MEMBERS_DIRECT_LEXICAL_SINGLE);
+    assert_equal_u8(|bes|::plan_name_member_symbols(true, 3u64, false), |bes|::NAME_MEMBERS_WALK_LEXICAL_SUFFIX);
+    assert_equal_u8(|bes|::plan_name_member_symbols(false, 2u64, true), |bes|::NAME_MEMBERS_RESOLVE_SCOPED_PATH);
+    assert_equal_u8(|bes|::plan_name_member_symbols(false, 2u64, false), |bes|::NAME_MEMBERS_DEFER_TO_FALLBACKS);
+}

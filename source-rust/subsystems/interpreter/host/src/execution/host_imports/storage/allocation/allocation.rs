@@ -74,15 +74,29 @@ impl AllocationValues {
     }
 
     fn host_range_overlaps(&self, start: u64, end: u64) -> bool {
-        if start >= end || self.host_addresses.is_empty() {
+        if start >= end {
             return false;
         }
-        let pos = self
-            .host_addresses
-            .partition_point(|&address| address < start);
-        self.host_addresses
-            .get(pos)
-            .is_some_and(|&address| address < end)
+        let Some(&first) = self.host_addresses.first() else {
+            return false;
+        };
+        if first >= start {
+            return first < end;
+        }
+        let last_index = self.host_addresses.len() - 1;
+        if last_index == 0 {
+            return false;
+        }
+        let last = self.host_addresses[last_index];
+        if last < start {
+            return false;
+        }
+        if last_index <= 1 {
+            return last < end;
+        }
+        let pos =
+            1 + self.host_addresses[1..last_index].partition_point(|&address| address < start);
+        self.host_addresses[pos] < end
     }
 
     // `allocate` is the only writer of `allocations`, and it places each new
@@ -91,10 +105,21 @@ impl AllocationValues {
     // only to the last allocation that starts at or below its base.
     fn backing_for_range(&self, base: u64, length: u64) -> Option<&Allocation> {
         let end = base.checked_add(length)?;
-        let following = self
-            .allocations
-            .partition_point(|allocation| allocation.address <= base);
-        let allocation = &self.allocations[following.checked_sub(1)?];
+        let first = self.allocations.first()?;
+        if base < first.address {
+            return None;
+        }
+        let last_index = self.allocations.len() - 1;
+        let candidate_index = if last_index == 0 {
+            0
+        } else if base >= self.allocations[last_index].address {
+            last_index
+        } else if last_index <= 1 {
+            0
+        } else {
+            self.allocations[1..last_index].partition_point(|allocation| allocation.address <= base)
+        };
+        let allocation = &self.allocations[candidate_index];
         let allocation_end = allocation.address + allocation.length;
         ((allocation.address == base && length <= allocation.length)
             || (base < allocation_end && end <= allocation_end))
@@ -200,9 +225,23 @@ impl AllocationValues {
         }
         bytes.resize(capacity, 0);
         // Keep `allocations` sorted by `address` for `backing_for_range` binary search.
-        let insert_at = self
-            .allocations
-            .partition_point(|allocation| allocation.address < address);
+        let insert_at = match self.allocations.last() {
+            None => 0,
+            Some(last) if last.address < address => self.allocations.len(),
+            Some(_) => {
+                if address <= self.allocations[0].address {
+                    0
+                } else {
+                    let last_index = self.allocations.len() - 1;
+                    if last_index <= 1 {
+                        1
+                    } else {
+                        1 + self.allocations[1..last_index]
+                            .partition_point(|allocation| allocation.address < address)
+                    }
+                }
+            }
+        };
         self.allocations.insert(
             insert_at,
             Allocation {
@@ -256,16 +295,27 @@ impl AllocationValues {
         if address == 0 {
             return Ok(());
         }
-        let insert_at = if self
-            .host_addresses
-            .last()
-            .is_some_and(|&last| last < address)
-        {
-            self.host_addresses.len()
-        } else {
-            match self.host_addresses.binary_search(&address) {
-                Ok(_) => return Ok(()),
-                Err(position) => position,
+        let insert_at = match self.host_addresses.last() {
+            None => 0,
+            Some(&last) if last < address => self.host_addresses.len(),
+            Some(&last) if last == address => return Ok(()),
+            Some(_) => {
+                let first = self.host_addresses[0];
+                if address < first {
+                    0
+                } else if address == first {
+                    return Ok(());
+                } else {
+                    let last_index = self.host_addresses.len() - 1;
+                    if last_index <= 1 {
+                        1
+                    } else {
+                        match self.host_addresses[1..last_index].binary_search(&address) {
+                            Ok(_) => return Ok(()),
+                            Err(offset) => offset + 1,
+                        }
+                    }
+                }
             }
         };
         if (16..self.next_address).contains(&address) {
@@ -278,7 +328,35 @@ impl AllocationValues {
     }
 
     pub(in crate::execution::host_imports) fn is_host_address(&self, address: u64) -> bool {
-        address == 0 || self.host_addresses.binary_search(&address).is_ok()
+        if address == 0 {
+            return true;
+        }
+        let Some(&first) = self.host_addresses.first() else {
+            return false;
+        };
+        if address < first {
+            return false;
+        }
+        if address == first {
+            return true;
+        }
+        let last_index = self.host_addresses.len() - 1;
+        if last_index == 0 {
+            return false;
+        }
+        let last = self.host_addresses[last_index];
+        if address > last {
+            return false;
+        }
+        if address == last {
+            return true;
+        }
+        if last_index <= 1 {
+            return false;
+        }
+        self.host_addresses[1..last_index]
+            .binary_search(&address)
+            .is_ok()
     }
 
     pub(in crate::execution::host_imports) fn release(
@@ -288,14 +366,9 @@ impl AllocationValues {
         if address == 0 {
             return Ok(());
         }
-        let position = self
-            .allocations
-            .binary_search_by_key(&address, |value| value.address)
-            .map_err(|_| {
-                TerminalEffectRejection::new(
-                    "free address belongs to no allocation in this instance",
-                )
-            })?;
+        let position = find_allocation_by_address(&self.allocations, address).ok_or_else(|| {
+            TerminalEffectRejection::new("free address belongs to no allocation in this instance")
+        })?;
         let allocation = &mut self.allocations[position];
         allocation.backing.retire()?;
         if let Some(charge) = &mut allocation.charge {
@@ -305,6 +378,34 @@ impl AllocationValues {
         }
         Ok(())
     }
+}
+
+fn find_allocation_by_address(allocations: &[Allocation], address: u64) -> Option<usize> {
+    let last_index = allocations.len().checked_sub(1)?;
+    let last = allocations[last_index].address;
+    if address > last {
+        return None;
+    }
+    if address == last {
+        return Some(last_index);
+    }
+    if last_index == 0 {
+        return None;
+    }
+    let first = allocations[0].address;
+    if address < first {
+        return None;
+    }
+    if address == first {
+        return Some(0);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    allocations[1..last_index]
+        .binary_search_by_key(&address, |value| value.address)
+        .ok()
+        .map(|offset| offset + 1)
 }
 
 pub(in crate::execution::host_imports) struct AllocationImport {

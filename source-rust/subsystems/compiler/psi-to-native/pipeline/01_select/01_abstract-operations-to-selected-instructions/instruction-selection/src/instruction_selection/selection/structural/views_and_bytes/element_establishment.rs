@@ -6,7 +6,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::runtime_address::{
     cross_references, footprint, projection_origin, scale,
 };
-use crate::instruction_selection::selection::construction::scalar_graph::structural::scale_by_stride;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::scale_by_stride_lazy;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
@@ -395,14 +395,15 @@ pub(crate) fn establish(
             {
                 return Err(invalid());
             }
-            let length = scale_by_stride(
+            let length = scale_by_stride_lazy(
                 builder,
                 *destination,
                 8,
                 count,
                 geometry.length_scale,
-                provenance(row),
-                obligation_provenance(row, &[*source_length], &[*obligation]),
+                row.work.is_empty(),
+                || provenance(row),
+                || obligation_provenance(row, &[*source_length], &[*obligation]),
             )?;
             (backing, length)
         }

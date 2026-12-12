@@ -387,25 +387,50 @@ machine rep_read_loop(
     records: @[RecordShapeDesc; 16],
     pending: @mutable [ValueDesc; 16],
     sp: @mutable u64,
+    cur_sp: u64,
     visited: @mutable [u64; 16],
     visited_count: @mutable u64,
-    fuel: u64
+    visited_mask: u64,
+    rem_unvisited: u64
 ) -> u64
-    terminates by fuel
+    requires cur_sp <= 16u64
+    requires rem_unvisited <= 16u64
+    terminates by 17u64 * rem_unvisited + cur_sp
 {
-    let cur: u64 = $sp;
-    match cur == 0u64 || fuel == 0u64 {
+    match cur_sp == 0u64 {
         true -> auth_ok(),
         false -> {
-            let top: u64 = cur - 1u64;
+            let top: u64 = cur_sp - 1u64;
             $sp = top;
-            let st: u64 = match top < 16u64 {
-                true -> step_rep_read(pending[top], domain_table, records, pending, sp, visited, visited_count),
-                false -> auth_ok()
+            let item: ValueDesc = pending[top];
+            let is_new_record: bool = match item.is_record && item.record_id < 16u64 {
+                false -> false,
+                true -> (visited_mask & (1u64 << item.record_id)) == 0u64
             };
+            let st: u64 = step_rep_read(item, domain_table, records, pending, sp, visited, visited_count);
             match st != auth_ok() {
                 true -> st,
-                false -> rep_read_loop(domain_table, records, pending, sp, visited, visited_count, fuel - 1u64)
+                false -> {
+                    let next_sp: u64 = $sp;
+                    match is_new_record {
+                        true ->
+                            match rem_unvisited > 0u64 && next_sp <= 16u64 && 17u64 * (rem_unvisited - 1u64) + next_sp < 17u64 * rem_unvisited + cur_sp {
+                                false -> auth_ok(),
+                                true -> {
+                                    let bit: u64 = match item.record_id < 16u64 {
+                                        true -> 1u64 << item.record_id,
+                                        false -> 0u64
+                                    };
+                                    rep_read_loop(domain_table, records, pending, sp, next_sp, visited, visited_count, visited_mask | bit, rem_unvisited - 1u64)
+                                }
+                            },
+                        false ->
+                            match next_sp < cur_sp && 17u64 * rem_unvisited + next_sp < 17u64 * rem_unvisited + cur_sp {
+                                false -> auth_ok(),
+                                true -> rep_read_loop(domain_table, records, pending, sp, next_sp, visited, visited_count, visited_mask, rem_unvisited)
+                            }
+                    }
+                }
             }
         }
     }
@@ -425,7 +450,7 @@ public machine representation_read_authorized(
             mutable sp: u64 = 1u64;
             mutable visited: [u64; 16];
             mutable visited_count: u64 = 0u64;
-            rep_read_loop(domain_table, records, @mutable pending, @mutable sp, @mutable visited, @mutable visited_count, 32u64)
+            rep_read_loop(domain_table, records, @mutable pending, @mutable sp, 1u64, @mutable visited, @mutable visited_count, 0u64, 16u64)
         }
     }
 }
@@ -652,23 +677,71 @@ machine missing_zero_loop(
     records: @[RecordShapeDesc; 16],
     pending: @mutable [ZeroItem; 16],
     sp: @mutable u64,
-    fuel: u64
+    cur_sp: u64,
+    visited_mask: u64,
+    rem_unvisited: u64
 ) -> u64
-    terminates by fuel
+    requires cur_sp <= 16u64
+    requires rem_unvisited <= 32u64
+    terminates by 17u64 * rem_unvisited + cur_sp
 {
-    let cur: u64 = $sp;
-    match cur == 0u64 || fuel == 0u64 {
+    match cur_sp == 0u64 {
         true -> auth_ok(),
         false -> {
-            let top: u64 = cur - 1u64;
+            let top: u64 = cur_sp - 1u64;
             $sp = top;
-            let st: u64 = match top < 16u64 {
-                true -> step_missing_zero(pending[top], is_establishment, domain_table, records, pending, sp),
-                false -> auth_ok()
-            };
-            match st != auth_ok() {
-                true -> st,
-                false -> missing_zero_loop(is_establishment, domain_table, records, pending, sp, fuel - 1u64)
+            let item: ZeroItem = pending[top];
+            match item.value.is_record && item.value.record_id < 16u64 {
+                false -> {
+                    let st: u64 = step_missing_zero(item, is_establishment, domain_table, records, pending, sp);
+                    match st != auth_ok() {
+                        true -> st,
+                        false -> {
+                            let next_sp: u64 = $sp;
+                            match next_sp < cur_sp && 17u64 * rem_unvisited + next_sp < 17u64 * rem_unvisited + cur_sp {
+                                false -> auth_ok(),
+                                true -> missing_zero_loop(is_establishment, domain_table, records, pending, sp, next_sp, visited_mask, rem_unvisited)
+                            }
+                        }
+                    }
+                },
+                true -> {
+                    let cbit: u64 = match item.contained {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let slot: u64 = (item.value.record_id << 1u64) | cbit;
+                    let bit: u64 = match slot < 32u64 {
+                        true -> 1u64 << slot,
+                        false -> 0u64
+                    };
+                    match (visited_mask & bit) != 0u64 {
+                        true -> missing_zero_loop(is_establishment, domain_table, records, pending, sp, top, visited_mask, rem_unvisited),
+                        false -> {
+                            let st: u64 = step_missing_zero(item, is_establishment, domain_table, records, pending, sp);
+                            match st != auth_ok() {
+                                true -> st,
+                                false -> {
+                                    let next_sp: u64 = $sp;
+                                    match rem_unvisited > 0u64 && next_sp <= 16u64 && 17u64 * (rem_unvisited - 1u64) + next_sp < 17u64 * rem_unvisited + cur_sp {
+                                        false -> auth_ok(),
+                                        true ->
+                                            missing_zero_loop(
+                                                is_establishment,
+                                                domain_table,
+                                                records,
+                                                pending,
+                                                sp,
+                                                next_sp,
+                                                visited_mask | bit,
+                                                rem_unvisited - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -697,7 +770,7 @@ public machine check_zero_established(
             mutable pending: [ZeroItem; 16];
             pending[0u64] = ZeroItem { value: root, contained: false };
             mutable sp: u64 = 1u64;
-            missing_zero_loop(is_establishment, domain_table, records, @mutable pending, @mutable sp, 32u64)
+            missing_zero_loop(is_establishment, domain_table, records, @mutable pending, @mutable sp, 1u64, 0u64, 32u64)
         }
     }
 }

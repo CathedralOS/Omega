@@ -89,11 +89,44 @@ machine collect_inherited_candidates(
         first_requirement_symbol: SIGFREE_ABSENT,
         all_share_first_owner: true
     };
-    transition work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
+    let selected_slot: u64 = selected_trait_index as u64;
+    transition selected_slot >= traits.length {
         true -> initial_state,
         false -> {
-            work_stack[0u64] = selected_trait_index;
-            depth_first_loop(traits, requirements, parent_trait_indices, target_name_hash, visited_bitmap, work_stack, 1u64, traits.length, initial_state)
+            let selected_row: TraitNodeRow = traits[selected_slot];
+            // A leaf trait has no parents; scan its own requirements directly
+            // without touching the traversal work stack or visited bitmap.
+            transition selected_row.parent_edge_count == 0u32 {
+                true ->
+                    scan_trait_requirements(
+                        requirements,
+                        selected_row.trait_symbol,
+                        target_name_hash,
+                        selected_row.requirement_start as u64,
+                        selected_row.requirement_count as u64,
+                        true,
+                        initial_state
+                    ),
+                false -> {
+                    transition work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
+                        true -> initial_state,
+                        false -> {
+                            work_stack[0u64] = selected_trait_index;
+                            depth_first_loop(
+                                traits,
+                                requirements,
+                                parent_trait_indices,
+                                target_name_hash,
+                                visited_bitmap,
+                                work_stack,
+                                1u64,
+                                traits.length,
+                                initial_state
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -103,6 +136,7 @@ machine collect_inherited_candidates(
         target_hash: u64,
         requirement_index: u64,
         remaining_count: u64,
+        stop_on_duplicate_same_owner: bool,
         accumulated: CandidateScanState
     ) -> CandidateScanState
         terminates by remaining_count
@@ -137,7 +171,20 @@ machine collect_inherited_candidates(
                         }
                     }
                 };
-                scan_trait_requirements(requirement_table, declaring_trait_symbol, target_hash, requirement_index + 1u64, remaining_count - 1u64, updated)
+                let ambiguity_decided: bool = updated.candidate_count > 1u32 && (stop_on_duplicate_same_owner || !updated.all_share_first_owner);
+                transition ambiguity_decided {
+                    true -> updated,
+                    false ->
+                        scan_trait_requirements(
+                            requirement_table,
+                            declaring_trait_symbol,
+                            target_hash,
+                            requirement_index + 1u64,
+                            remaining_count - 1u64,
+                            stop_on_duplicate_same_owner,
+                            updated
+                        )
+                }
             }
         }
     }
@@ -199,29 +246,37 @@ machine collect_inherited_candidates(
                             target_hash,
                             trait_row.requirement_start as u64,
                             trait_row.requirement_count as u64,
+                            false,
                             accumulated
                         );
-                        let next_depth: u64 = push_parents(
-                            parent_edges,
-                            stack,
-                            trait_row.parent_edge_start as u64,
-                            trait_row.parent_edge_count as u64,
-                            top_slot
-                        );
-                        transition rem_unvisited > 0u64 && next_depth <= stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
-                            true ->
-                                depth_first_loop(
-                                    trait_table,
-                                    requirement_table,
+                        // Once two distinct declaring traits match, both
+                        // ambiguity and owner attribution are settled.
+                        transition next_state.candidate_count > 1u32 && !next_state.all_share_first_owner {
+                            true -> next_state,
+                            false -> {
+                                let next_depth: u64 = push_parents(
                                     parent_edges,
-                                    target_hash,
-                                    visited,
                                     stack,
-                                    next_depth,
-                                    rem_unvisited - 1u64,
-                                    next_state
-                                ),
-                            false -> next_state
+                                    trait_row.parent_edge_start as u64,
+                                    trait_row.parent_edge_count as u64,
+                                    top_slot
+                                );
+                                transition rem_unvisited > 0u64 && next_depth <= stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
+                                    true ->
+                                        depth_first_loop(
+                                            trait_table,
+                                            requirement_table,
+                                            parent_edges,
+                                            target_hash,
+                                            visited,
+                                            stack,
+                                            next_depth,
+                                            rem_unvisited - 1u64,
+                                            next_state
+                                        ),
+                                    false -> next_state
+                                }
+                            }
                         }
                     }
                 }

@@ -252,7 +252,7 @@ fn patch_aarch64_adrp(
 ) -> Result<(), Diagnostic> {
     let instruction_page = instruction_address & !0xfff;
     let symbol_page = symbol_address & !0xfff;
-    let page_delta = (symbol_page as i64 - instruction_page as i64) / 4096;
+    let page_delta = (symbol_page as i64 - instruction_page as i64) >> 12;
 
     if !(-(1 << 20)..(1 << 20)).contains(&page_delta) {
         return Err(Diagnostic::error(format!(
@@ -293,13 +293,13 @@ fn patch_aarch64_branch26(
     isa: &str,
 ) -> Result<(), Diagnostic> {
     let byte_delta = symbol_address as i64 - instruction_address as i64;
-    if byte_delta % 4 != 0 {
+    if (byte_delta & 3) != 0 {
         return Err(Diagnostic::error(
             "AArch64 branch relocation target is not instruction-aligned",
         )
         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
-    let immediate = byte_delta / 4;
+    let immediate = byte_delta >> 2;
     if !(-(1 << 25)..(1 << 25)).contains(&immediate) {
         return Err(Diagnostic::error(format!(
             "AArch64 branch relocation is out of range: {immediate} instruction(s)"

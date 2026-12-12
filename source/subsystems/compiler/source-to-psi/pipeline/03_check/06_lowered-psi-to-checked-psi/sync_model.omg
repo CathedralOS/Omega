@@ -151,6 +151,24 @@ public machine masked_subgraph_is_acyclic(
     mutable stack_edge: [u64; 256];
     scan_roots(cfg, @mutable color, @mutable stack_node, @mutable stack_edge, 0)
 
+    machine count_unvisited(
+        color: @mutable [u8; 256],
+        node_count: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires node_count <= 256, i <= node_count, acc <= i
+        ensures result <= node_count
+        reaches none
+        terminates by node_count - i
+    {
+        transition {
+            i >= node_count -> acc,
+            color[i] == 0 -> count_unvisited(color, node_count, i + 1, acc + 1),
+            _ -> count_unvisited(color, node_count, i + 1, acc)
+        }
+    }
+
     machine scan_roots(
         cfg: @MaskedCfg,
         color: @mutable [u8; 256],
@@ -169,7 +187,8 @@ public machine masked_subgraph_is_acyclic(
                 color[start] = 1;
                 stack_node[0] = start;
                 stack_edge[0] = 0;
-                match dfs(cfg, color, stack_node, stack_edge, 1, 131584u64) {
+                let rem_unvisited: u64 = count_unvisited(color, cfg.node_count, 0, 0);
+                match dfs(cfg, color, stack_node, stack_edge, 1, rem_unvisited, cfg.edge_count) {
                     true -> scan_roots(cfg, color, stack_node, stack_edge, start + 1),
                     false -> false
                 }
@@ -177,23 +196,24 @@ public machine masked_subgraph_is_acyclic(
         }
     }
 
-    // 3-color DFS on <= 256 nodes and <= 512 edges visits each (node, edge) pair
-    // at most once and pops each node once (<= 256 * 513 = 131328 steps).
+    // 3-color DFS on <= 256 nodes and <= 512 edges: each step either pops a
+    // finished node, consumes one remaining edge on the stack, or discovers an
+    // unvisited node (adding at most 512 edges + 1 depth while dropping 513).
     machine dfs(
         cfg: @MaskedCfg,
         color: @mutable [u8; 256],
         stack_node: @mutable [u64; 256],
         stack_edge: @mutable [u64; 256],
         depth: u64,
-        fuel: u64
+        rem_unvisited: u64,
+        rem_stack_edges: u64
     ) -> bool
-        requires cfg.node_count <= 256, cfg.edge_count <= 512, depth <= 256
+        requires cfg.node_count <= 256, cfg.edge_count <= 512, depth <= 256, rem_unvisited <= 256, rem_stack_edges <= 131072
         reaches none
-        terminates by fuel
+        terminates by 513u64 * rem_unvisited + rem_stack_edges + depth
     {
         transition {
             depth == 0 -> true,
-            fuel == 0 -> false,
             _ -> {
                 let top: u64 = depth - 1;
                 let u: u64 = stack_node[top];
@@ -207,40 +227,52 @@ public machine masked_subgraph_is_acyclic(
                             _ -> {
                             }
                         };
-                        dfs(cfg, color, stack_node, stack_edge, depth - 1, fuel - 1)
+                        dfs(cfg, color, stack_node, stack_edge, depth - 1, rem_unvisited, rem_stack_edges)
                     },
-                    false -> {
-                        stack_edge[top] = ei + 1;
-                        let e: MaskedCfgEdge = cfg.edges[ei];
-                        let active: bool = e.from == u && e.to < cfg.node_count && cfg.reachable[e.to] && !e.must_unmask && !e.consumed_wake_edge;
-                        match active {
-                            false -> dfs(cfg, color, stack_node, stack_edge, depth, fuel - 1),
-                            true -> {
-                                let v: u64 = e.to;
-                                match v >= 256 {
-                                    true -> false,
-                                    false ->
-                                        match color[v] == 1 {
+                    false ->
+                        match rem_stack_edges == 0 {
+                            true -> false,
+                            false -> {
+                                stack_edge[top] = ei + 1;
+                                let e: MaskedCfgEdge = cfg.edges[ei];
+                                let active: bool = e.from == u && e.to < cfg.node_count && cfg.reachable[e.to] && !e.must_unmask && !e.consumed_wake_edge;
+                                match active {
+                                    false -> dfs(cfg, color, stack_node, stack_edge, depth, rem_unvisited, rem_stack_edges - 1),
+                                    true -> {
+                                        let v: u64 = e.to;
+                                        match v >= 256 {
                                             true -> false,
                                             false ->
-                                                match color[v] == 2 {
-                                                    true -> dfs(cfg, color, stack_node, stack_edge, depth, fuel - 1),
+                                                match color[v] == 1 {
+                                                    true -> false,
                                                     false ->
-                                                        match depth >= 256 {
-                                                            true -> false,
-                                                            false -> {
-                                                                color[v] = 1;
-                                                                stack_node[depth] = v;
-                                                                stack_edge[depth] = 0;
-                                                                dfs(cfg, color, stack_node, stack_edge, depth + 1, fuel - 1)
-                                                            }
+                                                        match color[v] == 2 {
+                                                            true -> dfs(cfg, color, stack_node, stack_edge, depth, rem_unvisited, rem_stack_edges - 1),
+                                                            false ->
+                                                                match depth < 256 && rem_unvisited > 0 && rem_stack_edges - 1 <= 131072 - cfg.edge_count {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        let next_depth: u64 = depth + 1;
+                                                                        let next_unvisited: u64 = rem_unvisited - 1;
+                                                                        let next_edges: u64 = (rem_stack_edges - 1) + cfg.edge_count;
+                                                                        match 513u64 * next_unvisited + next_edges + next_depth < 513u64 * rem_unvisited + rem_stack_edges + depth {
+                                                                            false -> false,
+                                                                            true -> {
+                                                                                color[v] = 1;
+                                                                                stack_node[depth] = v;
+                                                                                stack_edge[depth] = 0;
+                                                                                dfs(cfg, color, stack_node, stack_edge, next_depth, next_unvisited, next_edges)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
                                                         }
                                                 }
                                         }
+                                    }
                                 }
                             }
                         }
-                    }
                 }
             }
         }

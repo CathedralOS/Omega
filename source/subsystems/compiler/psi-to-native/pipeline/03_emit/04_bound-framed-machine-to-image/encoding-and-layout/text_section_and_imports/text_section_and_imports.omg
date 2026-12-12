@@ -137,25 +137,57 @@ machine dedup_and_assign_symbols_loop(
     }
 }
 
-machine find_import_symbol_loop(
+machine find_import_symbol_bsearch(
+    imports: @[NormalizedImportDecl],
+    boundary: u64,
+    ordinal: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= imports.length && span <= imports.length - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> 0u64,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < imports.length - lo {
+                false -> 0u64,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let decl: NormalizedImportDecl = imports[mid];
+                    match decl.boundary == boundary && decl.ordinal == ordinal {
+                        true -> decl.symbol,
+                        false ->
+                            match decl.boundary < boundary || (decl.boundary == boundary && decl.ordinal < ordinal) {
+                                true -> find_import_symbol_bsearch(imports, boundary, ordinal, mid + 1u64, span_m1 - half),
+                                false -> find_import_symbol_bsearch(imports, boundary, ordinal, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_import_symbol(
     imports: @[NormalizedImportDecl],
     import_count: u64,
     boundary: u64,
-    ordinal: u64,
-    index: u64
+    ordinal: u64
 ) -> u64
-    requires import_count <= imports.length && index <= import_count
-    terminates by import_count - index
+    requires import_count <= imports.length
 {
-    match index >= import_count {
-        true -> 0u64,
-        false -> {
-            let decl: NormalizedImportDecl = imports[index];
+    match import_count == 1u64 {
+        true -> {
+            let decl: NormalizedImportDecl = imports[0u64];
             match decl.boundary == boundary && decl.ordinal == ordinal {
                 true -> decl.symbol,
-                false -> find_import_symbol_loop(imports, import_count, boundary, ordinal, index + 1u64)
+                false -> 0u64
             }
-        }
+        },
+        false -> find_import_symbol_bsearch(imports, boundary, ordinal, 0u64, import_count)
     }
 }
 
@@ -233,7 +265,7 @@ machine bind_import_fields_loop(
                                 fixed_activation_count: 0u64
                             },
                         true -> {
-                            let sym: u64 = find_import_symbol_loop(imports, import_count, row.boundary, row.ordinal, 0u64);
+                            let sym: u64 = find_import_symbol(imports, import_count, row.boundary, row.ordinal);
                             match sym == 0u64 {
                                 true -> BuildImportsResult {
                                         ok: false,
@@ -266,42 +298,60 @@ public machine build_normalized_imports_and_bindings(
                 field_count: 0u64,
                 fixed_activation_count: 0u64
             },
-        true -> {
-            let counts: PartitionCounts = collect_import_keys_loop(fields, out_imports, 0u64, 0u64, 0u64);
-            match counts.ok && counts.import_fields <= out_imports.length {
-                false -> BuildImportsResult {
-                        ok: false,
+        true ->
+            match fields.length == 0u64 {
+                true -> BuildImportsResult {
+                        ok: true,
                         import_count: 0u64,
                         field_count: 0u64,
                         fixed_activation_count: 0u64
                     },
-                true -> {
-                    match counts.import_fields > 1u64 {
-                        true -> sort_import_keys_loop(out_imports, counts.import_fields, 1u64),
-                        false -> {
-                        }
-                    };
-                    let unique: u64 = dedup_and_assign_symbols_loop(out_imports, function_count, counts.import_fields, 0u64, 0u64);
-                    match unique <= out_imports.length {
+                false -> {
+                    let counts: PartitionCounts = collect_import_keys_loop(fields, out_imports, 0u64, 0u64, 0u64);
+                    match counts.ok && counts.import_fields <= out_imports.length {
                         false -> BuildImportsResult {
                                 ok: false,
                                 import_count: 0u64,
                                 field_count: 0u64,
                                 fixed_activation_count: 0u64
                             },
-                        true -> {
-                            let bound: BuildImportsResult = bind_import_fields_loop(fields, @out_imports[..], unique, out_bindings, 0u64, 0u64);
-                            BuildImportsResult {
-                                ok: bound.ok,
-                                import_count: bound.import_count,
-                                field_count: bound.field_count,
-                                fixed_activation_count: counts.fixed_activations
+                        true ->
+                            match counts.import_fields == 0u64 {
+                                true -> BuildImportsResult {
+                                        ok: true,
+                                        import_count: 0u64,
+                                        field_count: 0u64,
+                                        fixed_activation_count: counts.fixed_activations
+                                    },
+                                false -> {
+                                    match counts.import_fields > 1u64 {
+                                        true -> sort_import_keys_loop(out_imports, counts.import_fields, 1u64),
+                                        false -> {
+                                        }
+                                    };
+                                    let unique: u64 = dedup_and_assign_symbols_loop(out_imports, function_count, counts.import_fields, 0u64, 0u64);
+                                    match unique <= out_imports.length {
+                                        false -> BuildImportsResult {
+                                                ok: false,
+                                                import_count: 0u64,
+                                                field_count: 0u64,
+                                                fixed_activation_count: 0u64
+                                            },
+                                        true -> {
+                                            let bound: BuildImportsResult = bind_import_fields_loop(fields, @out_imports[..], unique, out_bindings, 0u64, 0u64);
+                                            BuildImportsResult {
+                                                ok: bound.ok,
+                                                import_count: bound.import_count,
+                                                field_count: bound.field_count,
+                                                fixed_activation_count: counts.fixed_activations
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
                     }
                 }
             }
-        }
     }
 }
 

@@ -361,3 +361,14 @@ public machine resolve_index_subject(
             }
     }
 }
+
+// Mirrors `value_expressions.rs::assign_type_argument_value_expression_symbols`:
+// Skip scanning trait declarations for named-slot binding when the argument list
+// is empty or the applied target is not a Trait declaration (e.g. Data/Domain/Alias).
+public machine should_bind_trait_named_slot_arguments(
+    argument_count: u64,
+    target_symbol: u32,
+    target_kind: u8
+) -> bool {
+    argument_count > 0u64 && target_symbol != SYM_INVALID && target_kind == SYM_KIND_TRAIT
+}

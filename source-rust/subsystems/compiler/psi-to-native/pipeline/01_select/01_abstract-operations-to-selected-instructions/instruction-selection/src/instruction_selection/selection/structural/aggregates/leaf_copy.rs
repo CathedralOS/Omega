@@ -81,12 +81,6 @@ pub(crate) fn copy(
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
-    let input = builder
-        .transport
-        .pointers
-        .iter()
-        .find(|(place, _)| *place == *source)
-        .map(|(_, pointer)| *pointer);
     let geometry = match path {
         operation_operands::structural_stores::StructuralCopyPath::Ordinary(path)
             if !path.is_empty() =>
@@ -126,6 +120,12 @@ pub(crate) fn copy(
     let (input, pointer_slots) = if geometry.is_some() {
         projection_origin(function, builder, row, *source, *byte_offset, pointer_slots)?
     } else {
+        let input = builder
+            .transport
+            .pointers
+            .iter()
+            .find(|(place, _)| *place == *source)
+            .map(|(_, pointer)| *pointer);
         (input, pointer_slots)
     };
     let Some(input) = input else {
@@ -612,6 +612,8 @@ fn fragment_copy_alias(
     }; 8];
     let mut stack_len = 0usize;
     let mut spill: Vec<super::super::TransportFragment> = Vec::new();
+    let mut previous_offset = 0u32;
+    let mut needs_sort = false;
     for &fragment in &builder.transport.fragments {
         if fragment.place != *source || fragment.byte_size == 0 {
             continue;
@@ -619,6 +621,10 @@ fn fragment_copy_alias(
         if builder.registers[fragment.register.0 as usize].class != builder.class {
             return false;
         }
+        if (stack_len > 0 || !spill.is_empty()) && fragment.byte_offset < previous_offset {
+            needs_sort = true;
+        }
+        previous_offset = fragment.byte_offset;
         if spill.is_empty() && stack_len < stack.len() {
             stack[stack_len] = fragment;
             stack_len += 1;
@@ -636,7 +642,9 @@ fn fragment_copy_alias(
     } else {
         return false;
     };
-    fragments.sort_unstable_by_key(|fragment| fragment.byte_offset);
+    if needs_sort {
+        fragments.sort_unstable_by_key(|fragment| fragment.byte_offset);
+    }
     let mut cursor = 0u32;
     for fragment in fragments.iter() {
         let Some(end) = fragment.byte_offset.checked_add(fragment.byte_size) else {
@@ -681,6 +689,9 @@ pub(crate) fn reseat(
     else {
         return Err(invalid());
     };
+    if row.result.is_some() {
+        return Err(invalid());
+    }
     let destination_admits = match destination {
         operation_operands::structural_stores::StructuralWindowRoot::Parameter(destination) => {
             matches!(
@@ -704,7 +715,7 @@ pub(crate) fn reseat(
             parameter,
         } => block_home(source, parameter.place) == Some((*block, parameter)),
     };
-    if row.result.is_some() || !destination_admits {
+    if !destination_admits {
         return Err(invalid());
     }
     if shape.byte_size == 0 {
@@ -1011,25 +1022,52 @@ fn copy_from_fragments(
     let leaf_end = byte_offset
         .checked_add(shape.byte_size)
         .ok_or_else(invalid)?;
-    let mut fragments: Vec<super::super::TransportFragment> = builder
-        .transport
-        .fragments
-        .iter()
-        .copied()
-        .filter(|fragment| fragment.place == *place)
-        .filter(|fragment| {
-            let Some(end) = fragment.byte_offset.checked_add(fragment.byte_size) else {
-                return false;
-            };
-            end > byte_offset && fragment.byte_offset < leaf_end
-        })
-        .collect();
-    if fragments.is_empty() {
-        return Err(invalid());
+    let mut stack = [super::super::TransportFragment {
+        place: *place,
+        byte_offset: 0,
+        byte_size: 0,
+        register: VirtualRegisterId(0),
+    }; 8];
+    let mut stack_len = 0usize;
+    let mut spill: Vec<super::super::TransportFragment> = Vec::new();
+    let mut previous_offset = 0u32;
+    let mut needs_sort = false;
+    for &fragment in &builder.transport.fragments {
+        if fragment.place != *place {
+            continue;
+        }
+        let Some(end) = fragment.byte_offset.checked_add(fragment.byte_size) else {
+            continue;
+        };
+        if end <= byte_offset || fragment.byte_offset >= leaf_end {
+            continue;
+        }
+        if (stack_len > 0 || !spill.is_empty()) && fragment.byte_offset < previous_offset {
+            needs_sort = true;
+        }
+        previous_offset = fragment.byte_offset;
+        if spill.is_empty() && stack_len < stack.len() {
+            stack[stack_len] = fragment;
+            stack_len += 1;
+        } else {
+            if spill.is_empty() {
+                spill.extend_from_slice(&stack[..stack_len]);
+            }
+            spill.push(fragment);
+        }
     }
-    fragments.sort_unstable_by_key(|fragment| fragment.byte_offset);
+    let fragments: &mut [super::super::TransportFragment] = if !spill.is_empty() {
+        spill.as_mut_slice()
+    } else if stack_len > 0 {
+        &mut stack[..stack_len]
+    } else {
+        return Err(invalid());
+    };
+    if needs_sort {
+        fragments.sort_unstable_by_key(|fragment| fragment.byte_offset);
+    }
     let mut cursor = byte_offset;
-    for fragment in &fragments {
+    for fragment in fragments.iter() {
         let fragment_end = fragment
             .byte_offset
             .checked_add(fragment.byte_size)
@@ -1042,7 +1080,7 @@ fn copy_from_fragments(
     if cursor != leaf_end {
         return Err(invalid());
     }
-    for fragment in fragments {
+    for &fragment in fragments.iter() {
         let fragment_offset = fragment.byte_offset;
         let width = fragment.byte_size;
         let value = fragment.register;

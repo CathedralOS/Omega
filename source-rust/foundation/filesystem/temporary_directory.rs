@@ -30,9 +30,9 @@ pub struct TemporaryDirectory {
 
 impl TemporaryDirectory {
     pub fn create(purpose: &str, keep: bool) -> io::Result<Self> {
-        let mut directory_builder = std::fs::DirBuilder::new();
+        let directory_builder = &mut std::fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut directory_builder, 0o700);
+        std::os::unix::fs::DirBuilderExt::mode(directory_builder, 0o700);
         let temporary_root = std::env::temp_dir();
         let mut candidate_name = String::with_capacity(purpose.len() + 39);
         candidate_name.push_str("omega-");
@@ -72,15 +72,18 @@ impl Drop for TemporaryDirectory {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::TemporaryDirectory;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn invocation_scratch_is_private_until_it_is_removed() {
+    fn invocation_scratch_is_removed_without_affecting_another_invocation() {
         let scratch = TemporaryDirectory::create("private", false).unwrap();
+        let other = TemporaryDirectory::create("private", false).unwrap();
         let path = scratch.path().to_owned();
+        assert_ne!(path, other.path());
         let name = path.file_name().unwrap().to_str().unwrap();
         let expected_prefix = format!("omega-private-{}-", std::process::id());
         assert!(name.starts_with(&expected_prefix));
@@ -89,9 +92,12 @@ mod tests {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit())
         );
+        #[cfg(unix)]
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
         std::fs::write(path.join("entry"), b"scratch").unwrap();
+        std::fs::write(other.path().join("entry"), b"other").unwrap();
         drop(scratch);
-        assert!(!path.exists());
+        assert!(!path.try_exists().unwrap());
+        assert_eq!(std::fs::read(other.path().join("entry")).unwrap(), b"other");
     }
 }

@@ -535,8 +535,8 @@ pub(crate) fn validate_structural_foundation(
             }
         }
     }
-    let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
-        module.types.structural_types.iter(),
+    let contracts = terminal_semantics::inhabitation::TerminalContracts::from_slice(
+        &module.types.structural_types,
     );
     let inhabitation = terminal_semantics::inhabitation::Inhabitation::prepare(&contracts)
         .map_err(|_| {
@@ -569,14 +569,18 @@ fn contains_sorted_value<T: Copy + Ord>(values: &[T], target: T) -> bool {
     if target == first {
         return true;
     }
-    let last = values[values.len() - 1];
+    let last_index = values.len() - 1;
+    let last = values[last_index];
     if target > last {
         return false;
     }
     if target == last {
         return true;
     }
-    values.binary_search(&target).is_ok()
+    if last_index <= 1 {
+        return false;
+    }
+    values[1..last_index].binary_search(&target).is_ok()
 }
 
 fn validate_boundary_application_operations(module: &TerminalModule) -> Result<(), CodecError> {
@@ -597,10 +601,13 @@ fn validate_boundary_application_operations(module: &TerminalModule) -> Result<(
             Some(0)
         } else if op_id == last_op {
             Some(last_index)
+        } else if last_index <= 1 {
+            None
         } else {
-            demands
+            demands[1..last_index]
                 .binary_search_by_key(&op_id, |demand| demand.terminal_operation())
                 .ok()
+                .map(|offset| 1 + offset)
         };
         if let Some(ordinal) = ordinal {
             if found[ordinal] {
@@ -667,8 +674,13 @@ fn validate_callback_registrars(module: &TerminalModule) -> Result<(), CodecErro
                 Some(0)
             } else if key == last_registrar {
                 Some(last_index)
+            } else if last_index <= 1 {
+                None
             } else {
-                registrars.binary_search(&key).ok()
+                registrars[1..last_index]
+                    .binary_search(&key)
+                    .ok()
+                    .map(|offset| 1 + offset)
             };
             if let Some(index) = index
                 && !matched[index]
@@ -786,7 +798,7 @@ fn find_service_slot(service_ids: &[ServiceId], id: ServiceId) -> usize {
     if service_ids[last_index] == id {
         return last_index;
     }
-    service_ids
+    1 + service_ids[1..last_index]
         .binary_search(&id)
         .expect("service parent targets were validated before graph traversal")
 }

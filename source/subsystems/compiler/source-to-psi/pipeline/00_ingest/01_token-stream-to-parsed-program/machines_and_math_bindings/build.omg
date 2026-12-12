@@ -1,0 +1,8 @@
+use machines_and_math_bindings_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_machines_and_math_bindings" };
+    _ = builder.tests.group::<|test|::Stage01MachinesAndMathBindingsTests::run>();
+}

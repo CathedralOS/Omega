@@ -48,17 +48,22 @@ machine decode_formals_step(
                         false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: pos },
                         true -> {
                             let pos_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, pos + 1u64);
-                            let ty_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, pos_res.next_offset);
-                            // type_identity == 0 is ABSENT and must fail closed
-                            match pos_res.ok && ty_res.ok && ty_res.value != 0u32 {
+                            match pos_res.ok {
                                 false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: pos },
                                 true -> {
-                                    out[idx] = ErasedProofFormal {
-                                        source_kind: source_kind,
-                                        position: pos_res.value,
-                                        type_identity: ty_res.value
-                                    };
-                                    decode_formals_step(bytes, ty_res.next_offset, count, idx + 1u64, out)
+                                    let ty_res: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, pos_res.next_offset);
+                                    // type_identity == 0 is ABSENT and must fail closed
+                                    match ty_res.ok && ty_res.value != 0u32 {
+                                        false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: pos },
+                                        true -> {
+                                            out[idx] = ErasedProofFormal {
+                                                source_kind: source_kind,
+                                                position: pos_res.value,
+                                                type_identity: ty_res.value
+                                            };
+                                            decode_formals_step(bytes, ty_res.next_offset, count, idx + 1u64, out)
+                                        }
+                                    }
                                 }
                             }
                         }

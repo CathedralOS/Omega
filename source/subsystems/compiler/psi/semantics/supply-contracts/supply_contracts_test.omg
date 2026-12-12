@@ -21,6 +21,135 @@ machine expect(
     }
 }
 
+// Slot 0 inherits every later service. Each later service inherits
+// its predecessors except slot 0, so there are 190 edges and no cycle.
+machine fill_dense_hierarchy(
+    services: @mutable [|bs|::ServiceDeclRow],
+    slot: u64,
+    earlier_parents: u64
+) -> u64
+    requires services.length == 20u64 && slot > 0u64 && slot <= 20u64
+    terminates by 20u64 - slot
+{
+    transition slot < 20u64 {
+        true -> {
+            services[slot] = |bs|::ServiceDeclRow {
+                service_id: (slot + 1u64) as u32,
+                parents_mask: earlier_parents
+            };
+            fill_dense_hierarchy(services, slot + 1u64, earlier_parents | (1u64 << slot))
+        },
+        _ -> earlier_parents
+    }
+}
+
+machine dense_service_hierarchy_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    mutable services: [|bs|::ServiceDeclRow; 20];
+    let parents: u64 = fill_dense_hierarchy(@mutable services[..], 1u64, 0u64);
+    services[0u64] = |bs|::ServiceDeclRow { service_id: 1u32, parents_mask: parents };
+    expect(|bs|::validate_service_hierarchy(@services[..], 20u64) == |bs|::BS_OK);
+    services[1u64].parents_mask = 1u64;
+    expect(|bs|::validate_service_hierarchy(@services[..], 20u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
+}
+
+machine fill_forward_chain(
+    services: @mutable [|bs|::ServiceDeclRow],
+    slot: u64
+) -> u64
+    requires services.length >= 64u64 && slot <= 63u64
+    terminates by 63u64 - slot
+{
+    transition slot < 63u64 {
+        true -> {
+            services[slot] = |bs|::ServiceDeclRow {
+                service_id: (slot + 1u64) as u32,
+                parents_mask: 1u64 << (slot + 1u64)
+            };
+            fill_forward_chain(services, slot + 1u64)
+        },
+        _ -> {
+            services[63u64] = |bs|::ServiceDeclRow { service_id: 64u32, parents_mask: 0u64 };
+            slot
+        }
+    }
+}
+
+machine full_width_service_mask_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    mutable services: [|bs|::ServiceDeclRow; 65];
+    _ = fill_forward_chain(@mutable services[..], 0u64);
+    let all_services: u64 = 18446744073709551615u64;
+    expect(|bs|::validate_service_hierarchy(@services[..], 64u64) == |bs|::BS_OK);
+    expect(|bs|::validate_service_contract_mask(@services[..], 64u64, all_services) == |bs|::BS_OK);
+    expect(|bs|::validate_service_contract_mask(@services[..], 64u64, 1u64 << 63u64) == |bs|::BS_OK);
+    expect(|bs|::validate_service_hierarchy(@services[..], 65u64) == |bs|::BS_ERR_CAPACITY);
+    expect(|bs|::validate_service_contract_mask(@services[..], 65u64, 0u64) == |bs|::BS_ERR_CAPACITY);
+    services[63u64].parents_mask = 1u64;
+    expect(|bs|::validate_service_hierarchy(@services[..], 64u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
+}
+
+machine service_masks_respect_active_slots_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    mutable services: [|bs|::ServiceDeclRow; 2];
+    expect(|bs|::validate_service_hierarchy(@services[..], 0u64) == |bs|::BS_OK);
+    expect(|bs|::validate_service_contract_mask(@services[..], 0u64, 0u64) == |bs|::BS_OK);
+    expect(|bs|::validate_service_contract_mask(@services[..], 0u64, 1u64) == |bs|::BS_ERR_BAD_CONTRACT_ROW);
+    expect(|bs|::validate_service_hierarchy(@services[..], 1u64) == |bs|::BS_ERR_NON_CANONICAL_IDS);
+    services[0u64] = |bs|::ServiceDeclRow { service_id: 1u32, parents_mask: 2u64 };
+    expect(|bs|::validate_service_hierarchy(@services[..], 1u64) == |bs|::BS_ERR_BAD_CONTRACT_ROW);
+    expect(|bs|::validate_service_contract_mask(@services[..], 1u64, 3u64) == |bs|::BS_ERR_BAD_CONTRACT_ROW);
+    services[1u64].service_id = 1u32;
+    expect(|bs|::validate_service_hierarchy(@services[..], 2u64) == |bs|::BS_ERR_NON_CANONICAL_IDS);
+    services[0u64].parents_mask = 1u64;
+    expect(|bs|::validate_service_hierarchy(@services[..], 1u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
+}
+
+machine sparse_machine_reach_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    // Only three machines participate. The other slots need no visits.
+    mutable rows: [u64; 1025];
+    rows[1024u64] = 8u64;
+    let edges: [|bs|::CallEdgeRow; 2] = [
+        |bs|::CallEdgeRow { caller_idx: 0u64, callee_idx: 512u64 },
+        |bs|::CallEdgeRow { caller_idx: 512u64, callee_idx: 1024u64 }
+    ];
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 2u64, @mutable rows[..], 1025u64) == |bs|::BS_OK);
+    expect(rows[0u64] == 8u64 && rows[512u64] == 8u64 && rows[1024u64] == 8u64);
+    expect(rows[1u64] == 0u64 && rows[1023u64] == 0u64);
+}
+
+machine recursive_machine_reach_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    mutable rows: [u64; 4] = [1u64, 2u64, 4u64, 8u64];
+    let edges: [|bs|::CallEdgeRow; 6] = [
+        |bs|::CallEdgeRow { caller_idx: 0u64, callee_idx: 1u64 },
+        |bs|::CallEdgeRow { caller_idx: 0u64, callee_idx: 1u64 },
+        |bs|::CallEdgeRow { caller_idx: 1u64, callee_idx: 1u64 },
+        |bs|::CallEdgeRow { caller_idx: 1u64, callee_idx: 2u64 },
+        |bs|::CallEdgeRow { caller_idx: 2u64, callee_idx: 0u64 },
+        |bs|::CallEdgeRow { caller_idx: 3u64, callee_idx: 2u64 }
+    ];
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 0u64, @mutable rows[..], 4u64) == |bs|::BS_OK);
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 6u64, @mutable rows[..], 0u64) == |bs|::BS_OK);
+    expect(rows[0] == 1u64 && rows[1] == 2u64 && rows[2] == 4u64 && rows[3] == 8u64);
+    // Restrict the edge prefix, then the machine prefix. Both exclude slot 3.
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 5u64, @mutable rows[..], 4u64) == |bs|::BS_OK);
+    expect(rows[0] == 7u64 && rows[1] == 7u64 && rows[2] == 7u64 && rows[3] == 8u64);
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 6u64, @mutable rows[..], 3u64) == |bs|::BS_OK);
+    expect(rows[3] == 8u64);
+}
+
 machine body_services_inheritance_cycle_and_worklist_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
@@ -109,6 +238,19 @@ machine domain_issuance_routes_and_exclusion_test()
         target_identity: 555u32
     };
     expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+
+    // A matching provider cannot authorize an unknown kind or absent issuer.
+    routes[0u64] = |di|::IssuanceRouteRow {
+        kind: |di|::ROUTE_BOUNDARY_REQUIREMENT,
+        issuer_declaration_id: 666u32,
+        target_identity: 888u32
+    };
+    expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    routes[0u64].kind = 255u8;
+    expect(|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    routes[0u64].kind = |di|::ROUTE_BOUNDARY_REQUIREMENT;
+    routes[0u64].issuer_declaration_id = 0u32;
+    expect(|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
 
     // Unrelated route excludes the machine.
     routes[0u64] = |di|::IssuanceRouteRow {

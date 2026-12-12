@@ -662,17 +662,32 @@ impl CompiledProgram {
         if id == first {
             return Some(first_idx);
         }
-        let &(last, last_idx) = self.overflow_machine_map.last()?;
+        let last_index = self.overflow_machine_map.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let (last, last_idx) = self.overflow_machine_map[last_index];
         if id > last {
             return None;
         }
         if id == last {
             return Some(last_idx);
         }
-        self.overflow_machine_map
+        if last_index <= 1 {
+            return None;
+        }
+        let first_raw = first.get();
+        let offset = (id.get() - first_raw) as usize;
+        if last.get() - first_raw == last_index as u64 {
+            return Some(self.overflow_machine_map[offset].1);
+        }
+        if offset < last_index && self.overflow_machine_map[offset].0 == id {
+            return Some(self.overflow_machine_map[offset].1);
+        }
+        self.overflow_machine_map[1..last_index]
             .binary_search_by_key(&id, |&(candidate, _)| candidate)
             .ok()
-            .map(|position| self.overflow_machine_map[position].1)
+            .map(|position| self.overflow_machine_map[position + 1].1)
     }
 }
 
@@ -2294,14 +2309,28 @@ impl TerminalExecution<'_> {
         }
         if !edge.retire_places.is_empty() {
             if self.structural_values.len() < edge.retire_places.len() {
+                let last_index = edge.retire_places.len() - 1;
                 let first_retire = edge.retire_places[0];
-                let last_retire = edge.retire_places[edge.retire_places.len() - 1];
-                self.structural_values.retain(|place, _| {
-                    *place < first_retire
-                        || *place > last_retire
-                        || (*place != first_retire
-                            && *place != last_retire
-                            && edge.retire_places.binary_search(place).is_err())
+                let last_retire = edge.retire_places[last_index];
+                let first_raw = first_retire.get();
+                let is_contiguous = last_retire.get() - first_raw == last_index as u64;
+                self.structural_values.retain(|&place, _| {
+                    if place < first_retire || place > last_retire {
+                        return true;
+                    }
+                    if is_contiguous || place == first_retire || place == last_retire {
+                        return false;
+                    }
+                    if last_index <= 1 {
+                        return true;
+                    }
+                    let offset = (place.get() - first_raw) as usize;
+                    if offset < last_index && edge.retire_places[offset] == place {
+                        return false;
+                    }
+                    edge.retire_places[1..last_index]
+                        .binary_search(&place)
+                        .is_err()
                 });
             } else {
                 for &place in edge.retire_places.iter() {

@@ -110,49 +110,6 @@ pub(crate) fn prepare_shim(
     };
     let mut bytes = code.bytes.clone();
     let start = artifact.text_bytes.len();
-    let mut relocations = artifact.relocations.clone();
-    let mut symbolic = Vec::new();
-    for (fixup, kind) in binding.relocations() {
-        // These calls were internal displacements before the migration. Resolve
-        // only their declared fields after body placement; retain object relocation
-        // records for receiver imports, data and x86 receiver body calls.
-        if fixup.destination == EntrySymbol::Body
-            && (code.mode != HostedEntryMode::Receiver
-                || artifact.target.architecture == target::Architecture::Aarch64)
-        {
-            let origin = start.checked_add(fixup.offset).ok_or_else(invalid)?;
-            match fixup.kind {
-                EntryFixupKind::X86Relative32 => {
-                    let delta = i32::try_from(
-                        artifact.entry_function().text_offset as i128 - origin as i128 - 4,
-                    )
-                    .map_err(|_| invalid())?;
-                    bytes
-                        .get_mut(fixup.offset..fixup.offset + 4)
-                        .ok_or_else(invalid)?
-                        .copy_from_slice(&delta.to_le_bytes());
-                }
-                EntryFixupKind::Aarch64Branch26 => {
-                    let delta = artifact.entry_function().text_offset as i128 - origin as i128;
-                    if !origin.is_multiple_of(4)
-                        || delta % 4 != 0
-                        || !(-134_217_728..134_217_728).contains(&delta)
-                    {
-                        return Err(invalid());
-                    }
-                    bytes
-                        .get_mut(fixup.offset..fixup.offset + 4)
-                        .ok_or_else(invalid)?
-                        .copy_from_slice(
-                            &(0x9400_0000 | ((delta / 4) as u32 & 0x03ff_ffff)).to_le_bytes(),
-                        );
-                }
-                _ => return Err(invalid()),
-            }
-        } else {
-            symbolic.push((fixup, kind, destination(fixup.destination)?));
-        }
-    }
     let form = hosted_unit_entry::unit_entry_form(artifact.target).ok_or_else(invalid)?;
     use hosted_unit_entry::EntrySurface;
     let (name, surface) = match (code.mode, artifact.target) {
@@ -204,18 +161,58 @@ pub(crate) fn prepare_shim(
         name,
         &invalid,
     )?;
-    for (fixup, kind, destination) in symbolic {
-        relocations.push_record(RelocationRecord {
-            origin: RelocationOrigin::Materialization {
-                object_symbol_handle: symbol,
-            },
-            section: SectionKind::Text,
-            offset: offset.checked_add(fixup.offset).ok_or_else(invalid)?,
-            byte_width: 4,
-            symbol_handle: destination,
-            addend: fixup.addend,
-            kind,
-        });
+    let mut relocations = artifact.relocations.clone();
+    for (fixup, kind) in binding.relocations() {
+        // These calls were internal displacements before the migration. Resolve
+        // only their declared fields after body placement; retain object relocation
+        // records for receiver imports, data and x86 receiver body calls.
+        if fixup.destination == EntrySymbol::Body
+            && (code.mode != HostedEntryMode::Receiver
+                || artifact.target.architecture == target::Architecture::Aarch64)
+        {
+            let origin = start.checked_add(fixup.offset).ok_or_else(invalid)?;
+            match fixup.kind {
+                EntryFixupKind::X86Relative32 => {
+                    let delta = i32::try_from(
+                        artifact.entry_function().text_offset as i128 - origin as i128 - 4,
+                    )
+                    .map_err(|_| invalid())?;
+                    bytes
+                        .get_mut(fixup.offset..fixup.offset + 4)
+                        .ok_or_else(invalid)?
+                        .copy_from_slice(&delta.to_le_bytes());
+                }
+                EntryFixupKind::Aarch64Branch26 => {
+                    let delta = artifact.entry_function().text_offset as i128 - origin as i128;
+                    if !origin.is_multiple_of(4)
+                        || delta % 4 != 0
+                        || !(-134_217_728..134_217_728).contains(&delta)
+                    {
+                        return Err(invalid());
+                    }
+                    bytes
+                        .get_mut(fixup.offset..fixup.offset + 4)
+                        .ok_or_else(invalid)?
+                        .copy_from_slice(
+                            &(0x9400_0000 | ((delta / 4) as u32 & 0x03ff_ffff)).to_le_bytes(),
+                        );
+                }
+                _ => return Err(invalid()),
+            }
+        } else {
+            let destination = destination(fixup.destination)?;
+            relocations.push_record(RelocationRecord {
+                origin: RelocationOrigin::Materialization {
+                    object_symbol_handle: symbol,
+                },
+                section: SectionKind::Text,
+                offset: offset.checked_add(fixup.offset).ok_or_else(invalid)?,
+                byte_width: 4,
+                symbol_handle: destination,
+                addend: fixup.addend,
+                kind,
+            });
+        }
     }
     let mut shim = surface.shim(symbol, offset);
     if code.mode == HostedEntryMode::OwnedStack {

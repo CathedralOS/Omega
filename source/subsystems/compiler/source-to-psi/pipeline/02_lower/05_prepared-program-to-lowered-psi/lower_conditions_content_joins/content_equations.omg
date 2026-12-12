@@ -331,3 +331,127 @@ public machine qualify_content_equations(
             }
     }
 }
+
+public data CanonicalSidesResult [copy] {
+    swapped: bool;
+    first_digest: u64;
+    second_digest: u64;
+}
+
+machine slices_lex_greater_loop(
+    left: @[u64],
+    left_len: u64,
+    right: @[u64],
+    right_len: u64,
+    idx: u64
+) -> bool
+    requires left_len <= left.length
+    requires right_len <= right.length
+    requires idx <= left_len
+    terminates by left_len - idx
+{
+    match (idx >= left_len) || (idx >= right_len) {
+        true -> left_len > right_len,
+        false ->
+            match left[idx] != right[idx] {
+                true -> left[idx] > right[idx],
+                false -> slices_lex_greater_loop(left, left_len, right, right_len, idx + 1u64)
+            }
+    }
+}
+
+machine hash_part_slice(
+    parts: @[u64],
+    len: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires len <= parts.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> acc,
+        false -> {
+            let next: u64 = ((acc % 1000000007u64) * 131u64) + (parts[idx] % 1000000007u64);
+            hash_part_slice(parts, len, idx + 1u64, next)
+        }
+    }
+}
+
+// Mirrors Rust `declare/content_contracts.rs`: canonicalize two hoisted side
+// slices by lexicographic order without per-equation allocation.
+public machine canonicalize_content_contract_sides(
+    left_parts: @[u64],
+    left_len: u64,
+    right_parts: @[u64],
+    right_len: u64
+) -> CanonicalSidesResult
+    requires left_len <= left_parts.length
+    requires right_len <= right_parts.length
+{
+    let swapped: bool = slices_lex_greater_loop(left_parts, left_len, right_parts, right_len, 0u64);
+    let left_hash: u64 = hash_part_slice(left_parts, left_len, 0u64, left_len);
+    let right_hash: u64 = hash_part_slice(right_parts, right_len, 0u64, right_len);
+    match swapped {
+        true -> CanonicalSidesResult {
+                swapped: true,
+                first_digest: right_hash,
+                second_digest: left_hash
+            },
+        false -> CanonicalSidesResult {
+                swapped: false,
+                first_digest: left_hash,
+                second_digest: right_hash
+            }
+    }
+}
+
+// Mirrors Rust `declare/selected.rs::publish_direct_machine_conformers`:
+// O(log K) binary search over pre-collected sorted covered machine IDs.
+public machine is_machine_covered_sorted(
+    covered: @[u64],
+    count: u64,
+    machine_id: u64
+) -> bool
+    requires count <= covered.length
+{
+    probe(covered, 0u64, count, machine_id)
+
+    machine probe(
+        covered: @[u64],
+        low: u64,
+        high: u64,
+        machine_id: u64
+    ) -> bool
+        requires low <= high
+        requires high <= covered.length
+        terminates by high - low
+    {
+        match low >= high {
+            true -> false,
+            false -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                let cur: u64 = covered[mid];
+                match cur == machine_id {
+                    true -> true,
+                    false ->
+                        match cur < machine_id {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                match high - next_low < high - low {
+                                    true -> probe(covered, next_low, high, machine_id),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match mid - low < high - low {
+                                    true -> probe(covered, low, mid, machine_id),
+                                    false -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+}

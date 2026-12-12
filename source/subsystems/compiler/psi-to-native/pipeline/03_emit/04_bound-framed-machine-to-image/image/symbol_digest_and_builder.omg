@@ -193,10 +193,40 @@ public machine copy_object_imports_dense(
 {
     match norm_by_slot.length >= symbols.length && normalized_imports.length < 4294967295u64 {
         false -> 0u64,
-        true -> {
-            let _z: u64 = clear_u32(norm_by_slot, 0u64, symbols.length);
-            let _f: u64 = index_normalized(normalized_imports, norm_by_slot, 0u64);
-            collect(symbols, normalized_imports, @norm_by_slot[0..symbols.length], out_imports, 0u64, 0u64)
+        true ->
+            match normalized_imports.length == 0u64 {
+                true -> collect_unplanned(symbols, out_imports, 0u64, 0u64),
+                false -> {
+                    let _z: u64 = clear_u32(norm_by_slot, 0u64, symbols.length);
+                    let _f: u64 = index_normalized(normalized_imports, norm_by_slot, 0u64);
+                    collect(symbols, normalized_imports, @norm_by_slot[0..symbols.length], out_imports, 0u64, 0u64)
+                }
+            }
+    }
+
+    machine collect_unplanned(
+        syms: @[DigestSymbolRow],
+        out: @mutable [|it|::ImageImportRecord],
+        idx: u64,
+        out_idx: u64
+    ) -> u64
+        requires idx <= syms.length && out_idx <= out.length
+        ensures result <= out.length
+        reaches none
+        terminates by syms.length - idx
+    {
+        transition idx < syms.length && out_idx < out.length {
+            false -> out_idx,
+            true -> {
+                let s: DigestSymbolRow = syms[idx];
+                match s.kind != BUILD_SYM_IMPORT {
+                    true -> collect_unplanned(syms, out, idx + 1u64, out_idx),
+                    false -> {
+                        out[out_idx] = |it|::ImageImportRecord { symbol_handle: s.handle, has_plan: false, locator_id: 0u64 };
+                        collect_unplanned(syms, out, idx + 1u64, out_idx + 1u64)
+                    }
+                }
+            }
         }
     }
 

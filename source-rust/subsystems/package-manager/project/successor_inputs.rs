@@ -29,20 +29,73 @@ impl<'a> AliasRef<'a> {
     }
 }
 
+fn lookup_prepared_request(
+    prepared: &[((DependencyPurpose, usize), PreparedRequest)],
+    key: (DependencyPurpose, usize),
+) -> Option<usize> {
+    let first = prepared.first()?;
+    match first.0.cmp(&key) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = prepared.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match prepared[last_index].0.cmp(&key) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return None;
+    }
+    prepared[1..last_index]
+        .binary_search_by_key(&key, |(entry, _)| *entry)
+        .ok()
+        .map(|offset| offset + 1)
+}
+
 fn insert_unique_alias<'a>(
     seen: &mut Vec<AliasRef<'a>>,
     alias_ref: AliasRef<'a>,
     name: &str,
     settled: &[super::SettledSource],
 ) -> bool {
-    if seen.last().is_none_or(|last| last.as_str(settled) < name) {
+    let Some(&last) = seen.last() else {
         seen.push(alias_ref);
         return true;
+    };
+    let last_index = seen.len() - 1;
+    match last.as_str(settled).cmp(name) {
+        std::cmp::Ordering::Less => {
+            seen.push(alias_ref);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
     }
-    match seen.binary_search_by(|existing| existing.as_str(settled).cmp(name)) {
+    if last_index == 0 {
+        seen.insert(0, alias_ref);
+        return true;
+    }
+    match seen[0].as_str(settled).cmp(name) {
+        std::cmp::Ordering::Greater => {
+            seen.insert(0, alias_ref);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        seen.insert(1, alias_ref);
+        return true;
+    }
+    match seen[1..last_index].binary_search_by(|existing| existing.as_str(settled).cmp(name)) {
         Ok(_) => false,
-        Err(insert_at) => {
-            seen.insert(insert_at, alias_ref);
+        Err(offset) => {
+            seen.insert(offset + 1, alias_ref);
             true
         }
     }
@@ -68,11 +121,11 @@ impl SourceHost<'_, '_> {
         // A suspended query may have already seen some of these occurrences. A demand
         // must agree with exactly that preparation, even when another alias names the same source.
         for demand in returned.demanded_sources() {
-            let prepared_request_index = prepared
-                .binary_search_by_key(&(demand.purpose, demand.request_ordinal), |(key, _)| *key)
-                .map_err(|_| {
-                    "the staged Build demanded a dependency that was never prepared".to_owned()
-                })?;
+            let prepared_request_index =
+                lookup_prepared_request(&prepared, (demand.purpose, demand.request_ordinal))
+                    .ok_or_else(|| {
+                        "the staged Build demanded a dependency that was never prepared".to_owned()
+                    })?;
             let request = &prepared[prepared_request_index].1;
             if self.settled[request.settled].declaration.identity() != demand.package {
                 return Err("the staged Build demanded another dependency instance"

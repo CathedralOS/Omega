@@ -41,10 +41,7 @@ fn check_expectations(run: &EngineRun, expected: &TestExpectations) -> Result<()
     }
     for (path, wanted) in &expected.files {
         let name = String::from_utf8_lossy(path);
-        let Some(actual) = observed
-            .files
-            .binary_search_by(|(entry_path, _)| entry_path.as_slice().cmp(path.as_slice()))
-            .ok()
+        let Some(actual) = lookup_observed_file_index(&observed.files, path.as_slice())
             .map(|index| &observed.files[index].1)
         else {
             mismatches.push(format!("file `{name}` has no observation"));
@@ -71,6 +68,31 @@ fn check_expectations(run: &EngineRun, expected: &TestExpectations) -> Result<()
         mismatches.push(reason);
     }
     Err(EngineError::Failed(mismatches.join("; ")))
+}
+
+fn lookup_observed_file_index<T>(files: &[(Vec<u8>, T)], path: &[u8]) -> Option<usize> {
+    let first = files.first()?;
+    match first.0.as_slice().cmp(path) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = files.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match files[last_index].0.as_slice().cmp(path) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return None;
+    }
+    files[1..last_index]
+        .binary_search_by(|(entry_path, _)| entry_path.as_slice().cmp(path))
+        .ok()
+        .map(|offset| offset + 1)
 }
 
 fn format_byte(bytes: &[u8], offset: usize) -> String {
@@ -457,6 +479,106 @@ mod tests {
             error.contains("native/Psi comparison for file `disk.img`: differs at byte 2: Psi 0x43, native 0x44"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn empty_stderr_requires_silence_even_when_engines_agree() {
+        let compare = |stderr| {
+            assess(
+                psi_run(PsiTermination::Returned, b"", b"\0", []),
+                Some(native_run(
+                    ProcessExitObservation::Exited(0),
+                    false,
+                    b"",
+                    b"\0",
+                    [],
+                )),
+                TestExecution::Compare,
+                &TestExpectations {
+                    stderr,
+                    ..Default::default()
+                },
+            )
+        };
+        compare(None).unwrap();
+        let error = compare(Some(Arc::from(&b""[..]))).unwrap_err();
+        assert_eq!(
+            error
+                .matches("stderr byte 0: expected end of stream, observed 0x00")
+                .count(),
+            2,
+            "{error}"
+        );
+        assert!(error.contains("comparison agrees"), "{error}");
+    }
+
+    #[test]
+    fn each_declared_output_needs_its_own_observation_and_exact_bytes() {
+        let expected = TestExpectations {
+            files: vec![
+                (b"a".to_vec(), TestFileExpectation::Missing),
+                (
+                    b"b".to_vec(),
+                    TestFileExpectation::Bytes(Arc::from(&b"\0\xff"[..])),
+                ),
+                (b"c".to_vec(), TestFileExpectation::Observe),
+            ],
+            ..Default::default()
+        };
+        let files = [
+            (b"a".as_slice(), FileObservation::Absent),
+            (b"b".as_slice(), FileObservation::Present(vec![0, 255])),
+            (b"c".as_slice(), FileObservation::Absent),
+        ];
+        let compare = |observations: &[(&'static [u8], FileObservation)]| {
+            assess(
+                psi_run(PsiTermination::Returned, b"", b"", files.clone()),
+                Some(native_run(
+                    ProcessExitObservation::Exited(0),
+                    false,
+                    b"",
+                    b"",
+                    observations.iter().cloned(),
+                )),
+                TestExecution::Compare,
+                &expected,
+            )
+        };
+        compare(&files).unwrap();
+        let missing = compare(&files[..2]).unwrap_err();
+        assert!(missing.contains("file `c` has no observation"), "{missing}");
+        assert!(missing.contains("observed file names differ"), "{missing}");
+        let mut truncated = files.clone();
+        truncated[1].1 = FileObservation::Present(vec![0]);
+        let error = compare(&truncated).unwrap_err();
+        assert!(error.contains("failed on the native engine: file `b` differs at byte 1: expected 0xff, observed end of file"), "{error}");
+        assert!(error.contains("passed on Psi interpreter"), "{error}");
+        assert!(error.contains("Psi 0xff, native end of file"), "{error}");
+    }
+
+    #[test]
+    fn identical_output_cannot_prove_a_return_when_exit_zero_is_possible() {
+        let compare = |can_exit| {
+            assess(
+                psi_run(PsiTermination::Returned, b"done", b"", []),
+                Some(native_run(
+                    ProcessExitObservation::Exited(0),
+                    can_exit,
+                    b"done",
+                    b"",
+                    [],
+                )),
+                TestExecution::Compare,
+                &Default::default(),
+            )
+        };
+        compare(false).unwrap();
+        let error = compare(true).unwrap_err();
+        assert!(
+            error.contains("incomplete result on the native engine"),
+            "{error}"
+        );
+        assert!(error.contains("comparison unavailable"), "{error}");
     }
 
     #[test]

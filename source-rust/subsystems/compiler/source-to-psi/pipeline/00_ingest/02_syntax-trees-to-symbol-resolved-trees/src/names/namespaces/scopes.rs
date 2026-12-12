@@ -111,6 +111,9 @@ pub(in crate::names) fn record_declaration_owners(
     program: &SymbolResolvedTrees,
     symbols: &mut SymbolTable,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
+    if program.conformances.is_empty() {
+        return Ok(());
+    }
     let mut ownership = Vec::new();
     let mut seen = arena::HandleSet::new();
     let mut diagnostics = Vec::new();
@@ -350,16 +353,27 @@ impl DeclarationTypeScopes {
             .filter(|machine| machine.lexical_parent.is_valid())
         {
             let parent = program.machines.get(machine.lexical_parent);
-            let mut parameters = program.machine_type_parameters(parent).to_vec();
+            let parent_parameters = program.machine_type_parameters(parent);
+            let parent_owned = owned.get(parent.symbol);
+            let parent_attached = program
+                .data_definition_by_symbol(parent.attached_data_symbol)
+                .map_or(&[][..], |data| {
+                    program.data_type_parameters(data.type_parameters)
+                });
+            if parent_parameters.is_empty()
+                && parent.conformance_bounds.is_empty()
+                && parent_owned.is_none_or(Vec::is_empty)
+                && parent_attached.is_empty()
+            {
+                continue;
+            }
+            let mut parameters = parent_parameters.to_vec();
             parameters.extend(evidence_type_parameters(&parent.conformance_bounds));
-            if let Some(inherited) = owned.get(parent.symbol) {
+            if let Some(inherited) = parent_owned {
                 extend_declaration_type_scope(&mut parameters, inherited);
             }
-            if let Some(data) = program.data_definition_by_symbol(parent.attached_data_symbol) {
-                extend_declaration_type_scope(
-                    &mut parameters,
-                    program.data_type_parameters(data.type_parameters),
-                );
+            if !parent_attached.is_empty() {
+                extend_declaration_type_scope(&mut parameters, parent_attached);
             }
             if let Some(inherited) = owned.get_mut(machine.symbol) {
                 extend_declaration_type_scope(inherited, &parameters);
@@ -772,18 +786,44 @@ impl TraitLexicalScopes {
         let mut seen_requirements = arena::HandleSet::<symbols::Symbol>::new();
         let mut collected = Vec::new();
         for trait_definition in program.traits.iter() {
-            visited.clear();
-            seen_requirements.clear();
-            collected.clear();
-            collect_trait_requirements(
-                program,
-                trait_definition,
-                &mut visited,
-                &mut seen_requirements,
-                &mut collected,
-            );
             let start = requirement_symbols.len() as u32;
-            requirement_symbols.extend_from_slice(&collected);
+            if trait_definition.symbol.is_valid() {
+                if trait_definition.refines.is_none()
+                    && program
+                        .trait_requirements(trait_definition.requires)
+                        .is_empty()
+                {
+                    let signatures = program.trait_machine_signatures(trait_definition.machines);
+                    if signatures.len() <= 1 {
+                        if let Some(requirement) = signatures.first()
+                            && requirement.symbol.is_valid()
+                        {
+                            requirement_symbols.push(requirement.symbol);
+                        }
+                    } else {
+                        seen_requirements.clear();
+                        for requirement in signatures {
+                            if requirement.symbol.is_valid()
+                                && seen_requirements.insert(requirement.symbol)
+                            {
+                                requirement_symbols.push(requirement.symbol);
+                            }
+                        }
+                    }
+                } else {
+                    visited.clear();
+                    seen_requirements.clear();
+                    collected.clear();
+                    collect_trait_requirements(
+                        program,
+                        trait_definition,
+                        &mut visited,
+                        &mut seen_requirements,
+                        &mut collected,
+                    );
+                    requirement_symbols.extend_from_slice(&collected);
+                }
+            }
             let end = requirement_symbols.len() as u32;
             trait_entries.push((symbol_key(trait_definition.symbol), start, end));
         }
@@ -842,11 +882,16 @@ impl TraitLexicalScopes {
             } else if trait_by_implementation.is_empty() {
                 None
             } else {
-                let owner_key = symbol_key(symbols.get(root.symbol).declaration_owner);
-                trait_by_implementation
-                    .binary_search_by_key(&owner_key, |(key, _)| *key)
-                    .ok()
-                    .map(|index| trait_by_implementation[index].1)
+                let declaration_owner = symbols.get(root.symbol).declaration_owner;
+                if !declaration_owner.is_valid() {
+                    None
+                } else {
+                    let owner_key = symbol_key(declaration_owner);
+                    trait_by_implementation
+                        .binary_search_by_key(&owner_key, |(key, _)| *key)
+                        .ok()
+                        .map(|index| trait_by_implementation[index].1)
+                }
             };
             if let Some(owner) = owner.filter(|owner| owner.is_valid()) {
                 machine_traits.push((symbol_key(machine.symbol), owner));

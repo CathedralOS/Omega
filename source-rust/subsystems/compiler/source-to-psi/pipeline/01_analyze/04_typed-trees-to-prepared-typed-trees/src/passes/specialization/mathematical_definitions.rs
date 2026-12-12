@@ -8,7 +8,7 @@ use crate::source_state::domain::ProofFact;
 use crate::source_state::expression::ExpressionHandle;
 use crate::source_state::mathematical::MathematicalBody;
 use crate::source_state::name::Identifier;
-use crate::source_state::proposition::{PropositionBinderArgument, PropositionBinderArgumentKind};
+use crate::source_state::proposition::PropositionBinderArgumentKind;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use arena::HandleSpan;
 use source_text::SourceSpan;
@@ -16,6 +16,27 @@ use symbols::{SymbolHandle, SymbolKind};
 use typed_trees::static_operand_binding::{Served, Stop, unserved};
 
 use std::cmp::Ordering;
+
+#[derive(Clone, Copy)]
+struct BinderArgSpec {
+    kind: PropositionBinderArgumentKind,
+    symbol: SymbolHandle,
+    has_evidence_projection: bool,
+}
+
+fn append_arg_paths<'a>(paths: impl Iterator<Item = &'a [Identifier]>, name: &mut String) {
+    for (index, path) in paths.enumerate() {
+        if index > 0 {
+            name.push('$');
+        }
+        for (segment_index, segment) in path.iter().enumerate() {
+            if segment_index > 0 {
+                name.push_str("::");
+            }
+            name.push_str(segment.as_str());
+        }
+    }
+}
 
 fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
@@ -90,11 +111,19 @@ impl GeneratedDefinitions {
         });
         self.by_key.insert(key_slot, entry_index);
         let instance_key = symbol_key(instance);
-        let instance_slot = self
+        if self
             .by_instance
-            .partition_point(|(existing_key, _)| *existing_key < instance_key);
-        self.by_instance
-            .insert(instance_slot, (instance_key, entry_index));
+            .last()
+            .is_none_or(|(last_key, _)| *last_key < instance_key)
+        {
+            self.by_instance.push((instance_key, entry_index));
+        } else {
+            let instance_slot = self
+                .by_instance
+                .partition_point(|(existing_key, _)| *existing_key < instance_key);
+            self.by_instance
+                .insert(instance_slot, (instance_key, entry_index));
+        }
     }
 
     /// Keeps `formula` for the first clause that applies `instance`.
@@ -179,6 +208,7 @@ pub(super) fn close(
             formulas.extend(close_calls(program, root, generated).map_err(|stop| (stop, span))?);
         }
     }
+    let mut binder_specs = Vec::new();
     for handle in facts {
         let ProofFact::Proposition(application) = program.proof_facts.get(handle) else {
             continue;
@@ -187,10 +217,36 @@ pub(super) fn close(
             continue;
         }
         let proposition = application.proposition;
-        let binder_arguments = application.binder_arguments.clone();
+        binder_specs.clear();
+        binder_specs.extend(
+            application
+                .binder_arguments
+                .iter()
+                .map(|argument| BinderArgSpec {
+                    kind: argument.kind,
+                    symbol: argument.symbol,
+                    has_evidence_projection: argument.evidence_projection.is_some(),
+                }),
+        );
         let span = program.proof_fact_source_span(handle).unwrap_or_default();
-        let (instance, formula) = select_parts(program, proposition, &binder_arguments, generated)
-            .map_err(|stop| (stop, span))?;
+        let (instance, formula) = select_parts(
+            program,
+            proposition,
+            &binder_specs,
+            generated,
+            |program, name| {
+                if let ProofFact::Proposition(application) = program.proof_facts.get(handle) {
+                    append_arg_paths(
+                        application
+                            .binder_arguments
+                            .iter()
+                            .map(|argument| argument.path.as_ref()),
+                        name,
+                    );
+                }
+            },
+        )
+        .map_err(|stop| (stop, span))?;
         formulas.extend(formula);
         if let ProofFact::Proposition(application) = program.proof_facts.get_mut(handle) {
             application.proposition = instance;
@@ -203,8 +259,9 @@ pub(super) fn close(
 fn select_parts(
     program: &mut TypedTrees,
     proposition: SymbolHandle,
-    binder_arguments: &[PropositionBinderArgument],
+    binder_arguments: &[BinderArgSpec],
     generated: &mut GeneratedDefinitions,
+    format_arg_paths: impl FnOnce(&TypedTrees, &mut String),
 ) -> Served<(SymbolHandle, Option<ExpressionHandle>)> {
     let (definition_symbol, binders_span) = {
         let definition = program
@@ -225,16 +282,20 @@ fn select_parts(
     for (binder, argument) in binders.iter().zip(binder_arguments) {
         if binder.kind != TypeParameterKind::Type
             || argument.kind != PropositionBinderArgumentKind::Type
-            || argument.evidence_projection.is_some()
+            || argument.has_evidence_projection
         {
             return Err(unserved(
                 "a proposition applied at a binder other than a type",
             ));
         }
+        if !argument.symbol.is_valid() {
+            return Err(unserved(
+                "a generic proposition applied at a type that is not a closed named type",
+            ));
+        }
         let actual = program
             .type_reference_table
             .find_named_type_reference(argument.symbol)
-            .filter(|_| argument.symbol.is_valid())
             .ok_or(unserved(
                 "a generic proposition applied at a type that is not a closed named type",
             ))?;
@@ -253,17 +314,7 @@ fn select_parts(
     let mut name = String::with_capacity(definition.name.as_str().len() + 32);
     name.push_str(definition.name.as_str());
     name.push_str("$specialized$");
-    for (index, argument) in binder_arguments.iter().enumerate() {
-        if index > 0 {
-            name.push('$');
-        }
-        for (segment_index, segment) in argument.path.iter().enumerate() {
-            if segment_index > 0 {
-                name.push_str("::");
-            }
-            name.push_str(segment.as_str());
-        }
-    }
+    format_arg_paths(program, &mut name);
     name.push('$');
     use std::fmt::Write as _;
     let _ = write!(name, "{}", program.symbols.symbols().len() + 1);
@@ -339,7 +390,7 @@ fn close_calls(
         return Ok(Vec::new());
     }
     let mut formulas = Vec::new();
-    let mut binder_arguments = Vec::new();
+    let mut binder_specs = Vec::new();
     for (handle, proposition, written) in calls {
         if !program
             .expression_table
@@ -349,21 +400,34 @@ fn close_calls(
                 "a generic proposition is applied without its type arguments",
             ));
         }
-        binder_arguments.clear();
-        binder_arguments.extend(
+        binder_specs.clear();
+        binder_specs.extend(
             program
                 .expression_table
                 .static_machine_application_arguments(written)
                 .iter()
-                .map(|argument| PropositionBinderArgument {
+                .map(|argument| BinderArgSpec {
                     kind: PropositionBinderArgumentKind::Type,
-                    path: argument.path.clone(),
-                    const_literal: argument.const_literal.clone(),
-                    evidence_projection: argument.evidence_projection.clone(),
                     symbol: argument.symbol,
+                    has_evidence_projection: argument.evidence_projection.is_some(),
                 }),
         );
-        let (instance, formula) = select_parts(program, proposition, &binder_arguments, generated)?;
+        let (instance, formula) = select_parts(
+            program,
+            proposition,
+            &binder_specs,
+            generated,
+            |program, name| {
+                append_arg_paths(
+                    program
+                        .expression_table
+                        .static_machine_application_arguments(written)
+                        .iter()
+                        .map(|argument| argument.path.as_ref()),
+                    name,
+                );
+            },
+        )?;
         formulas.extend(formula);
         if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle) {
             call.target_symbol = instance;
@@ -382,9 +446,11 @@ pub(super) fn relation(
     if arguments.is_empty() {
         return Ok(relation);
     }
-    if program
-        .mathematical_definition_by_symbol(relation)
-        .is_none()
+    if !relation.is_valid()
+        || program.symbols.get(relation).kind != SymbolKind::MathematicalDefinition
+        || program
+            .mathematical_definition_by_symbol(relation)
+            .is_none()
     {
         return Err(unserved(
             "a generic quotient's relation is no declared proposition",
@@ -393,24 +459,45 @@ pub(super) fn relation(
     let handles = program
         .type_reference_table
         .type_reference_handles(arguments);
-    let mut binder_arguments = Vec::with_capacity(handles.len());
+    let mut binder_specs = Vec::with_capacity(handles.len());
     for &argument in handles {
-        let TypeReferenceNode::Named { symbol, name } =
+        let TypeReferenceNode::Named { symbol, .. } =
             program.type_reference_table.type_reference(argument)
         else {
             return Err(unserved(
                 "a generic quotient's relation is applied at a type that is not a closed named type",
             ));
         };
-        binder_arguments.push(PropositionBinderArgument {
+        binder_specs.push(BinderArgSpec {
             kind: PropositionBinderArgumentKind::Type,
-            path: vec![name.clone()].into_boxed_slice(),
-            const_literal: None,
-            evidence_projection: None,
             symbol: *symbol,
+            has_evidence_projection: false,
         });
     }
-    let (instance, formula) = select_parts(program, relation, &binder_arguments, generated)?;
+    let (instance, formula) = select_parts(
+        program,
+        relation,
+        &binder_specs,
+        generated,
+        |program, name| {
+            for (index, &argument) in program
+                .type_reference_table
+                .type_reference_handles(arguments)
+                .iter()
+                .enumerate()
+            {
+                if index > 0 {
+                    name.push('$');
+                }
+                if let TypeReferenceNode::Named {
+                    name: type_name, ..
+                } = program.type_reference_table.type_reference(argument)
+                {
+                    name.push_str(type_name.as_str());
+                }
+            }
+        },
+    )?;
     // The formula's calls are served with the first clause applying it.
     if let Some(formula) = formula {
         generated.defer(instance, formula);

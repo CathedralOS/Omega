@@ -110,17 +110,21 @@ public machine find_declaration_contract(
                                 false ->
                                     match target_id == last_id {
                                         true -> last_pos,
-                                        false -> {
-                                            let probe: u64 = target_id - 1u64;
-                                            transition probe < len {
-                                                true ->
-                                                    match contracts[probe].id == target_id {
-                                                        true -> probe,
-                                                        false -> bsearch_decl_contract_step(contracts, 0u64, len, target_id, len)
-                                                    },
-                                                false -> bsearch_decl_contract_step(contracts, 0u64, len, target_id, len)
+                                        false ->
+                                            match last_pos <= 1u64 {
+                                                true -> len,
+                                                false -> {
+                                                    let probe: u64 = target_id - 1u64;
+                                                    transition probe < len {
+                                                        true ->
+                                                            match contracts[probe].id == target_id {
+                                                                true -> probe,
+                                                                false -> bsearch_decl_contract_step(contracts, 1u64, last_pos - 1u64, target_id, len)
+                                                            },
+                                                        false -> bsearch_decl_contract_step(contracts, 1u64, last_pos - 1u64, target_id, len)
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }

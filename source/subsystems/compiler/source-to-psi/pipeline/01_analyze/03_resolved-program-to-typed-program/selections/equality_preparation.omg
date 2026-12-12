@@ -413,3 +413,63 @@ public machine plan_expanded_equality_finalization(
         }
     }
 }
+
+// Mirrors `prepare_in_cohort` operand fast path: when both observed operand
+// handles match, skip the right-hand data lookup and cached identity
+// comparison, routing directly via the single `left_data` lookup.
+public const EQ_OPERAND_PAIR_SKIP: u32 = 0u32;
+public const EQ_OPERAND_PAIR_EXPAND: u32 = 1u32;
+public const EQ_OPERAND_PAIR_MISMATCH: u32 = 2u32;
+
+public data EqualityOperandPairOutcome [copy] {
+    action: u32;
+    used_same_handle_fast_path: bool;
+}
+
+public machine classify_equality_operand_pair(
+    left_type_handle: u32,
+    right_type_handle: u32,
+    left_has_data: bool,
+    right_has_data: bool,
+    left_is_implicit_enum: bool,
+    identities_equal: bool
+) -> EqualityOperandPairOutcome {
+    transition left_type_handle == right_type_handle {
+        true ->
+            match !left_has_data || left_is_implicit_enum {
+                true -> EqualityOperandPairOutcome {
+                        action: EQ_OPERAND_PAIR_SKIP,
+                        used_same_handle_fast_path: true
+                    },
+                false -> EqualityOperandPairOutcome {
+                        action: EQ_OPERAND_PAIR_EXPAND,
+                        used_same_handle_fast_path: true
+                    }
+            },
+        false ->
+            match !left_has_data && !right_has_data {
+                true -> EqualityOperandPairOutcome {
+                        action: EQ_OPERAND_PAIR_SKIP,
+                        used_same_handle_fast_path: false
+                    },
+                false ->
+                    match !identities_equal {
+                        true -> EqualityOperandPairOutcome {
+                                action: EQ_OPERAND_PAIR_MISMATCH,
+                                used_same_handle_fast_path: false
+                            },
+                        false ->
+                            match left_is_implicit_enum {
+                                true -> EqualityOperandPairOutcome {
+                                        action: EQ_OPERAND_PAIR_SKIP,
+                                        used_same_handle_fast_path: false
+                                    },
+                                false -> EqualityOperandPairOutcome {
+                                        action: EQ_OPERAND_PAIR_EXPAND,
+                                        used_same_handle_fast_path: false
+                                    }
+                            }
+                    }
+            }
+    }
+}

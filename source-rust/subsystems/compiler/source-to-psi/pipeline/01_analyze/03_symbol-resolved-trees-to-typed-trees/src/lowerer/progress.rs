@@ -9,19 +9,26 @@ use typed::machine::resolve_satisfied_declaration;
 pub(crate) fn normalize_trait_progress_premises(
     program: &mut typed::TypedTrees,
 ) -> Result<(), Diagnostic> {
+    if program.traits().is_empty() {
+        return Ok(());
+    }
     let mut signature_updates = program
         .traits()
         .iter()
         .flat_map(|trait_definition| program.trait_machine_signatures(trait_definition))
         .map(|signature| {
             let guarantee = if signature.termination_guarantee.promises_termination() {
-                TerminationGuarantee::Terminates {
-                    premises: authored_premises(
+                let contracts = program.state_signature_contracts(signature);
+                let premises = if contracts.is_empty() {
+                    Vec::new()
+                } else {
+                    authored_premises(
                         program,
-                        program.state_signature_contracts(signature),
+                        contracts,
                         program.state_signature_parameters(signature),
-                    )?,
-                }
+                    )?
+                };
+                TerminationGuarantee::Terminates { premises }
             } else {
                 TerminationGuarantee::NoGuarantee
             };
@@ -76,44 +83,52 @@ pub(crate) fn normalize_machine_progress_premises(
     program: &mut typed::TypedTrees,
     machine_frontier: usize,
 ) -> Result<(), Diagnostic> {
-    let mut authored_updates = program
-        .machines()
-        .iter()
-        .skip(machine_frontier)
-        .filter(|machine| {
-            matches!(
-                machine.termination_plan.interface,
-                TerminationInterface::Published(TerminationGuarantee::Terminates { .. })
-            )
-        })
-        .map(|machine| {
-            let parameters = program
-                .machine_states(machine)
-                .first()
-                .map(|state| program.state_parameters(state))
-                .unwrap_or_default();
-            let contracts = program.machine_contracts(machine);
-            // An implementation that writes no `requires` clause inherits
-            // its requirement's, and with them the requirement's progress
-            // premises on the corresponding formals (termination.md).
-            let inherits = !contracts
+    if machine_frontier >= program.machines().len() {
+        return Ok(());
+    }
+    let mut any_authored_change = false;
+    let mut authored_updates = Vec::new();
+    for machine in program.machines().iter().skip(machine_frontier) {
+        if !matches!(
+            machine.termination_plan.interface,
+            TerminationInterface::Published(TerminationGuarantee::Terminates { .. })
+        ) {
+            continue;
+        }
+        let contracts = program.machine_contracts(machine);
+        // An implementation that writes no `requires` clause inherits
+        // its requirement's, and with them the requirement's progress
+        // premises on the corresponding formals (termination.md).
+        let inherits = !machine.satisfies.is_empty()
+            && !contracts
                 .iter()
                 .any(|contract| contract.kind == typed::signature::SignatureContractKind::Requires);
-            let premises = match inherits
-                .then(|| inherited_guarantee(program, machine))
-                .transpose()?
-                .flatten()
-            {
-                Some(TerminationGuarantee::Terminates { premises }) => premises,
-                _ => authored_premises(program, contracts, parameters)?,
-            };
-            let interface =
-                TerminationInterface::Published(TerminationGuarantee::Terminates { premises });
-            Ok((machine.symbol, interface))
-        })
-        .collect::<Result<Vec<_>, Diagnostic>>()?;
+        let premises = match inherits
+            .then(|| inherited_guarantee(program, machine))
+            .transpose()?
+            .flatten()
+        {
+            Some(TerminationGuarantee::Terminates { premises }) => premises,
+            _ if contracts.is_empty() => Vec::new(),
+            _ => {
+                let parameters = program
+                    .machine_states(machine)
+                    .first()
+                    .map(|state| program.state_parameters(state))
+                    .unwrap_or_default();
+                authored_premises(program, contracts, parameters)?
+            }
+        };
+        let interface =
+            TerminationInterface::Published(TerminationGuarantee::Terminates { premises });
+        if machine.termination_plan.interface != interface {
+            any_authored_change = true;
+        }
+        authored_updates.push((machine.symbol, interface));
+    }
 
     if !authored_updates.is_empty() {
+        let before_dedup = authored_updates.len();
         if authored_updates.len() > 1
             && !authored_updates.windows(2).all(|pair| {
                 (pair[0].0.arena_index(), pair[0].0.generation())
@@ -123,35 +138,45 @@ pub(crate) fn normalize_machine_progress_premises(
             authored_updates.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
             authored_updates.dedup_by_key(|(symbol, _)| *symbol);
         }
-        for position in machine_frontier..program.machines().len() {
-            let machine = program.machines().at(position);
-            if let Ok(index) = authored_updates.binary_search_by_key(
-                &(machine.symbol.arena_index(), machine.symbol.generation()),
-                |(symbol, _)| (symbol.arena_index(), symbol.generation()),
-            ) {
-                let interface = &authored_updates[index].1;
-                if machine.termination_plan.interface != *interface {
-                    program.machine_mut(position).termination_plan.interface = interface.clone();
+        let had_dups = authored_updates.len() != before_dedup;
+        if any_authored_change || had_dups {
+            for position in machine_frontier..program.machines().len() {
+                let machine = program.machines().at(position);
+                if let Ok(index) = authored_updates.binary_search_by_key(
+                    &(machine.symbol.arena_index(), machine.symbol.generation()),
+                    |(symbol, _)| (symbol.arena_index(), symbol.generation()),
+                ) {
+                    let interface = &authored_updates[index].1;
+                    if machine.termination_plan.interface != *interface {
+                        program.machine_mut(position).termination_plan.interface =
+                            interface.clone();
+                    }
                 }
             }
         }
     }
 
+    let mut any_inherited_change = false;
     let mut inherited_updates = Vec::new();
     for machine in program.machines().iter().skip(machine_frontier) {
-        if machine
-            .termination_plan
-            .interface
-            .published()
-            .is_some_and(TerminationGuarantee::promises_termination)
+        if machine.satisfies.is_empty()
+            || machine
+                .termination_plan
+                .interface
+                .published()
+                .is_some_and(TerminationGuarantee::promises_termination)
         {
             continue;
         }
         if let Some(guarantee) = inherited_guarantee(program, machine)? {
+            if machine.termination_plan.interface.published() != Some(&guarantee) {
+                any_inherited_change = true;
+            }
             inherited_updates.push((machine.symbol, guarantee));
         }
     }
     if !inherited_updates.is_empty() {
+        let before_dedup = inherited_updates.len();
         if inherited_updates.len() > 1
             && !inherited_updates.windows(2).all(|pair| {
                 (pair[0].0.arena_index(), pair[0].0.generation())
@@ -162,16 +187,19 @@ pub(crate) fn normalize_machine_progress_premises(
                 .sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
             inherited_updates.dedup_by_key(|(symbol, _)| *symbol);
         }
-        for position in machine_frontier..program.machines().len() {
-            let machine = program.machines().at(position);
-            if let Ok(index) = inherited_updates.binary_search_by_key(
-                &(machine.symbol.arena_index(), machine.symbol.generation()),
-                |(symbol, _)| (symbol.arena_index(), symbol.generation()),
-            ) {
-                let guarantee = &inherited_updates[index].1;
-                if machine.termination_plan.interface.published() != Some(guarantee) {
-                    program.machine_mut(position).termination_plan.interface =
-                        TerminationInterface::Published(guarantee.clone());
+        let had_dups = inherited_updates.len() != before_dedup;
+        if any_inherited_change || had_dups {
+            for position in machine_frontier..program.machines().len() {
+                let machine = program.machines().at(position);
+                if let Ok(index) = inherited_updates.binary_search_by_key(
+                    &(machine.symbol.arena_index(), machine.symbol.generation()),
+                    |(symbol, _)| (symbol.arena_index(), symbol.generation()),
+                ) {
+                    let guarantee = &inherited_updates[index].1;
+                    if machine.termination_plan.interface.published() != Some(guarantee) {
+                        program.machine_mut(position).termination_plan.interface =
+                            TerminationInterface::Published(guarantee.clone());
+                    }
                 }
             }
         }
@@ -301,6 +329,9 @@ fn inherited_guarantee(
     program: &typed::TypedTrees,
     machine: &typed::machine::Machine,
 ) -> Result<Option<TerminationGuarantee>, Diagnostic> {
+    if machine.satisfies.is_empty() {
+        return Ok(None);
+    }
     for conformance in program.machine_trait_conformances(machine) {
         let Some(declaration) = resolve_satisfied_declaration(program, machine, conformance) else {
             continue;
@@ -366,11 +397,17 @@ fn authored_premises(
     contracts: arena::RootRows<'_, typed::signature::SignatureContract>,
     parameters: arena::RootRows<'_, typed::signature::StateParameter>,
 ) -> Result<Vec<ProgressPremise>, Diagnostic> {
+    if contracts.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut premises = Vec::new();
     for contract in contracts
         .iter()
         .filter(|contract| contract.kind == typed::signature::SignatureContractKind::Requires)
     {
+        if contract.facts.is_empty() {
+            continue;
+        }
         for fact in program.proof_facts.span_or_empty(contract.facts) {
             let Some(membership) = fact.as_membership() else {
                 continue;
@@ -406,18 +443,18 @@ fn subject_path(
     parameters: arena::RootRows<'_, typed::signature::StateParameter>,
 ) -> Option<ProgressSubject> {
     match program.expression_table.expression(expression) {
-        typed::expression::ExpressionNode::Name(path)
-            if program
-                .expression_table
-                .name_path_members(path.members)
-                .len()
-                == 1 =>
-        {
-            let identifier = &program.expression_table.name_path_members(path.members)[0];
+        typed::expression::ExpressionNode::Name(path) => {
+            let [identifier] = program.expression_table.name_path_members(path.members) else {
+                return None;
+            };
             let name = identifier.as_str();
-            let root = parameters
-                .iter()
-                .find(|parameter| path.symbol.is_valid() && parameter.symbol == path.symbol)
+            let root = (path.symbol.is_valid())
+                .then(|| {
+                    parameters
+                        .iter()
+                        .find(|parameter| parameter.symbol == path.symbol)
+                })
+                .flatten()
                 .or_else(|| {
                     parameters
                         .iter()

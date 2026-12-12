@@ -338,6 +338,34 @@ public machine encode_extend_scalar(
     }
 }
 
+// Use the implicit one-count form of Group 2 for both register banks.
+machine append_immediate_shift(
+    out: @mutable [u8],
+    pos: u64,
+    wide: bool,
+    register: u8,
+    operation: u8,
+    count: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && register < 16u8 && operation < 8u8
+    ensures result.next_len <= out.length
+{
+    let prefix: u8 = |sfe|::rex(wide, 0u8, 0u8, register);
+    let operand: u8 = |sfe|::modrm(3u8, operation, register);
+    transition count == 1u8 {
+        true ->
+            match prefix != 64u8 {
+                true -> p3(out, pos, prefix, 209u8, operand),
+                _ -> p2(out, pos, 209u8, operand)
+            },
+        _ ->
+            match prefix != 64u8 {
+                true -> p4(out, pos, prefix, 193u8, operand, count),
+                _ -> p3(out, pos, 193u8, operand, count)
+            }
+    }
+}
+
 public machine encode_extend_integer_word(
     src: u8,
     dst: u8,
@@ -351,11 +379,14 @@ public machine encode_extend_integer_word(
     transition bits >= 1u8 && bits < 64u8 {
         true -> {
             let count: u8 = 64u8 - bits;
-            let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 137u8, src, dst);
+            let r0: |sfe|::AppendResult = match src != dst {
+                true -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst),
+                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            };
             transition !r0.ok {
                 true -> r0,
                 _ -> {
-                    let r1: |sfe|::AppendResult = p4(out, r0.next_len, |sfe|::rex64(0u8, 0u8, dst), 193u8, |sfe|::modrm(3u8, 4u8, dst), count);
+                    let r1: |sfe|::AppendResult = append_immediate_shift(out, r0.next_len, true, dst, 4u8, count);
                     transition !r1.ok {
                         true -> r1,
                         _ -> {
@@ -363,7 +394,7 @@ public machine encode_extend_integer_word(
                                 true -> 7u8,
                                 _ -> 5u8
                             };
-                            p4(out, r1.next_len, |sfe|::rex64(0u8, 0u8, dst), 193u8, |sfe|::modrm(3u8, sh_op, dst), count)
+                            append_immediate_shift(out, r1.next_len, true, dst, sh_op, count)
                         }
                     }
                 }
@@ -554,6 +585,32 @@ public machine encode_subtract_i64(
     }
 }
 
+// Both exact and wrapping products take the low 64 bits. IMUL sign-extends
+// its multiplier, so require the original bits to round-trip through i32.
+public machine encode_multiply_i64_immediate(
+    source: u8,
+    destination: u8,
+    factor: i64,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires source < 16u8 && destination < 16u8
+    ensures result.next_len <= output.length
+{
+    let prefix: u8 = |sfe|::rex64(destination, 0u8, source);
+    let operands: u8 = |sfe|::modrm(3u8, destination, source);
+    transition {
+        factor >= -128i64 && factor <= 127i64 -> p4(output, 0u64, prefix, 107u8, operands, i8_byte(factor)),
+        factor >= -2147483648i64 && factor <= 2147483647i64 && output.length >= 7u64 -> {
+            let bytes: [u8; 4] = i32_le(factor);
+            output[0u64] = prefix;
+            output[1u64] = 105u8;
+            output[2u64] = operands;
+            p4(output, 3u64, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
 public machine encode_multiply_i64(
     variant: u8,
     lhs: u8,
@@ -634,6 +691,27 @@ public machine encode_bitwise_not(
     }
 }
 
+machine append_input_copy(
+    out: @mutable [u8],
+    wide: bool,
+    src: u8,
+    dst: u8
+) -> |sfe|::AppendResult
+    requires src < 16u8 && dst < 16u8
+    ensures result.next_len <= out.length
+{
+    transition src == dst {
+        true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
+        _ -> {
+            let prefix: u8 = |sfe|::rex(wide, src, 0u8, dst);
+            transition prefix == 64u8 {
+                true -> p2(out, 0u64, 137u8, |sfe|::modrm(3u8, src, dst)),
+                _ -> p3(out, 0u64, prefix, 137u8, |sfe|::modrm(3u8, src, dst))
+            }
+        }
+    }
+}
+
 public machine encode_bitwise_imm(
     op: u8,
     src: u8,
@@ -655,17 +733,25 @@ public machine encode_bitwise_imm(
                     }
                 }
             };
-            let r0: |sfe|::AppendResult = match dst != src {
-                true -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst),
-                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            // A nonnegative AND mask clears bits 31 through 63. A 32-bit
+            // write zero-extends and produces the same sign and zero flags.
+            let wide: bool = op != BIT_AND || imm32 < 0i32;
+            let copied: |sfe|::AppendResult = append_input_copy(out, wide, src, dst);
+            let prefix: u8 = |sfe|::rex(wide, 0u8, 0u8, dst);
+            let r0: |sfe|::AppendResult = match copied.ok && prefix != 64u8 {
+                true -> p1(out, copied.next_len, prefix),
+                _ -> copied
             };
             transition r0.ok && r0.next_len <= out.length {
                 true -> {
                     let v: i64 = imm32 as i64;
                     transition v >= -128i64 && v <= 127i64 {
-                        true -> p4(out, r0.next_len, |sfe|::rex64(0u8, 0u8, dst), 131u8, |sfe|::modrm(3u8, ext, dst), i8_byte(v)),
+                        true -> p3(out, r0.next_len, 131u8, |sfe|::modrm(3u8, ext, dst), i8_byte(v)),
                         _ -> {
-                            let r1: |sfe|::AppendResult = p3(out, r0.next_len, |sfe|::rex64(0u8, 0u8, dst), 129u8, |sfe|::modrm(3u8, ext, dst));
+                            let r1: |sfe|::AppendResult = match dst == 0u8 {
+                                true -> p1(out, r0.next_len, 5u8 | (ext << 3u8)),
+                                _ -> p2(out, r0.next_len, 129u8, |sfe|::modrm(3u8, ext, dst))
+                            };
                             transition !r1.ok {
                                 true -> r1,
                                 _ -> p_i32(out, r1.next_len, v)
@@ -711,7 +797,7 @@ public machine encode_shift_rotate_imm64(
                 _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
             };
             transition r0.ok && r0.next_len <= out.length {
-                true -> p4(out, r0.next_len, |sfe|::rex64(0u8, 0u8, dst), 193u8, |sfe|::modrm(3u8, ext, dst), shift),
+                true -> append_immediate_shift(out, r0.next_len, true, dst, ext, shift),
                 _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
@@ -730,24 +816,9 @@ public machine encode_rotate_right_i32_imm(
 {
     transition shift >= 1u8 && shift <= 31u8 {
         true -> {
-            let r0: |sfe|::AppendResult = match dst != src {
-                true -> {
-                    let mrex: u8 = |sfe|::rex(false, src, 0u8, dst);
-                    match mrex != 64u8 {
-                        true -> p3(out, 0u64, mrex, 137u8, |sfe|::modrm(3u8, src, dst)),
-                        _ -> p2(out, 0u64, 137u8, |sfe|::modrm(3u8, src, dst))
-                    }
-                },
-                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
-            };
+            let r0: |sfe|::AppendResult = append_input_copy(out, false, src, dst);
             transition r0.ok && r0.next_len <= out.length {
-                true -> {
-                    let rrex: u8 = |sfe|::rex(false, 0u8, 0u8, dst);
-                    match rrex != 64u8 {
-                        true -> p4(out, r0.next_len, rrex, 193u8, |sfe|::modrm(3u8, 1u8, dst), shift),
-                        _ -> p3(out, r0.next_len, 193u8, |sfe|::modrm(3u8, 1u8, dst), shift)
-                    }
-                },
+                true -> append_immediate_shift(out, r0.next_len, false, dst, 1u8, shift),
                 _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
@@ -915,16 +986,7 @@ public machine encode_swap_bytes(
             }
         },
         _ -> {
-            let r0: |sfe|::AppendResult = match dst != src {
-                true -> {
-                    let rb: u8 = |sfe|::rex(false, src, 0u8, dst);
-                    match rb != 64u8 {
-                        true -> p3(out, 0u64, rb, 137u8, |sfe|::modrm(3u8, src, dst)),
-                        _ -> p2(out, 0u64, 137u8, |sfe|::modrm(3u8, src, dst))
-                    }
-                },
-                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
-            };
+            let r0: |sfe|::AppendResult = append_input_copy(out, false, src, dst);
             transition r0.ok && r0.next_len <= out.length {
                 true -> {
                     match dst >= 8u8 {

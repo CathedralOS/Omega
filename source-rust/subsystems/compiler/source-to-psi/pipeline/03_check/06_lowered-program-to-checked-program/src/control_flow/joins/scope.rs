@@ -160,6 +160,25 @@ pub(super) fn predicate_row(tables: &MachineTables, block: BlockId) -> Option<Kn
 /// `entry_reads` are results of reads at the top of the join, before any
 /// write of the block. Each is fixed when control arrives, like a parameter,
 /// so the predicate may name it although the read runs after the entry.
+fn contains_structural_proposition(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            parts.iter().any(contains_structural_proposition)
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            contains_structural_proposition(premise) || contains_structural_proposition(conclusion)
+        }
+        Proposition::Atom(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_) => true,
+        _ => false,
+    }
+}
+
 pub(super) fn in_scope(
     lowered: &TerminalMachine,
     tables: &MachineTables,
@@ -170,43 +189,29 @@ pub(super) fn in_scope(
 ) -> bool {
     let mut inside = true;
     let scalar_only = proposition.visit_value_ids(|value| {
-        inside &= entry_reads.contains(&value)
+        if !inside {
+            return;
+        }
+        inside = entry_reads.contains(&value)
             || available_value(lowered, tables, dominating_bindings, block, value);
     });
     if !inside || scalar_only {
         return inside;
     }
     proposition.visit_scalar_terms(|term| {
+        if !inside {
+            return;
+        }
         if let semantic_vocabulary::scalar_term_predicate_quint_pattern!(root, ..)
         | ScalarTerm::StructuralRead { root, .. } = term
         {
-            inside &= available_place(lowered, dominating_bindings, block, *root);
+            inside = available_place(lowered, dominating_bindings, block, *root);
         }
     });
     // Structural propositions have no scalar-term traversal. They are not
     // candidates for this scalar arrival protocol, even when they name no
     // ValueId that the check above could reject.
-    let mut pending = vec![proposition];
-    while let Some(proposition) = pending.pop() {
-        match proposition {
-            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
-                pending.extend(parts);
-            }
-            Proposition::Implication {
-                premise,
-                conclusion,
-            } => {
-                pending.push(premise);
-                pending.push(conclusion);
-            }
-            Proposition::Atom(_)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::ContentConservation(_) => inside = false,
-            _ => {}
-        }
-    }
-    inside
+    inside && !contains_structural_proposition(proposition)
 }
 
 /// A raw storage term needs an actual formal at a binding that is in scope.
@@ -339,12 +344,29 @@ pub(super) fn available_value(
     }
 }
 
-pub(crate) fn connective(parts: Vec<Proposition>, conjunction: bool) -> Proposition {
+pub(crate) fn connective(mut parts: Vec<Proposition>, conjunction: bool) -> Proposition {
     let (unit, zero) = if conjunction {
         (Proposition::Truth, Proposition::Falsehood)
     } else {
         (Proposition::Falsehood, Proposition::Truth)
     };
+    if parts.is_empty() {
+        return unit;
+    }
+    if parts.len() == 1 {
+        let only = &parts[0];
+        if *only == zero {
+            return zero;
+        }
+        if *only == unit {
+            return unit;
+        }
+        let is_nested_same = (conjunction && matches!(only, Proposition::Conjunction(_)))
+            || (!conjunction && matches!(only, Proposition::Disjunction(_)));
+        if !is_nested_same {
+            return parts.pop().unwrap_or(unit);
+        }
+    }
     let mut flat = Vec::with_capacity(parts.len());
     let mut pending = parts;
     while let Some(mut part) = pending.pop() {
@@ -364,15 +386,21 @@ pub(crate) fn connective(parts: Vec<Proposition>, conjunction: bool) -> Proposit
             _ => flat.push(part),
         }
     }
-    flat.sort_unstable();
-    flat.dedup();
+    if flat.len() > 1 {
+        if !flat.is_sorted() {
+            flat.sort_unstable();
+        }
+        flat.dedup();
+    }
     match flat.len() {
         0 => unit,
         1 => flat.pop().unwrap_or(unit),
         _ => {
             // Arrivals retain this list. Discard storage for projections that
             // became unit facts or duplicates before publishing its operands.
-            flat.shrink_to_fit();
+            if flat.capacity() > flat.len() {
+                flat.shrink_to_fit();
+            }
             if conjunction {
                 Proposition::Conjunction(flat)
             } else {
@@ -380,6 +408,33 @@ pub(crate) fn connective(parts: Vec<Proposition>, conjunction: bool) -> Proposit
             }
         }
     }
+}
+
+/// Two-pointer O(S + L) sorted intersection matching `control_flow/joins/scope.omg`.
+/// Retains entries of strictly sorted `shared` that also appear in sorted `leaves`.
+fn intersect_sorted_refs<'a>(shared: &mut Vec<&'a Proposition>, leaves: &[&'a Proposition]) {
+    let mut shared_read = 0usize;
+    let mut shared_write = 0usize;
+    let mut leaf_read = 0usize;
+    let shared_len = shared.len();
+    let leaf_len = leaves.len();
+    while shared_read < shared_len && leaf_read < leaf_len {
+        match shared[shared_read].cmp(leaves[leaf_read]) {
+            std::cmp::Ordering::Equal => {
+                shared[shared_write] = shared[shared_read];
+                shared_write += 1;
+                shared_read += 1;
+                leaf_read += 1;
+            }
+            std::cmp::Ordering::Less => {
+                shared_read += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                leaf_read += 1;
+            }
+        }
+    }
+    shared.truncate(shared_write);
 }
 
 /// State what every arrival proves before the alternatives. The prover can
@@ -422,14 +477,20 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
 
     let mut shared = Vec::new();
     conjuncts(&arms[0], &mut shared);
-    shared.sort_unstable();
-    shared.dedup();
+    if shared.len() > 1 {
+        if !shared.is_sorted() {
+            shared.sort_unstable();
+        }
+        shared.dedup();
+    }
     let mut leaves = Vec::new();
     for arm in &arms[1..] {
         leaves.clear();
         conjuncts(arm, &mut leaves);
-        leaves.sort_unstable();
-        shared.retain(|leaf| leaves.binary_search(leaf).is_ok());
+        if leaves.len() > 1 && !leaves.is_sorted() {
+            leaves.sort_unstable();
+        }
+        intersect_sorted_refs(&mut shared, &leaves);
         if shared.is_empty() {
             return Proposition::Disjunction(arms);
         }
@@ -457,17 +518,25 @@ pub(crate) fn project(
     }
 }
 
-/// Rename scalar identities simultaneously within the same machine. Storage
-/// observations keep their full subject and are resolved separately at the
-/// actual arrival point; renaming cannot decide a case or an extent.
-pub(super) fn rename(proposition: &Proposition, renaming: &[(ValueId, ValueId)]) -> Proposition {
-    let mut renamed = proposition.clone();
-    renamed.remap_value_ids(|value| {
+/// Rename scalar identities in place within the same machine.
+pub(super) fn rename_in_place(proposition: &mut Proposition, renaming: &[(ValueId, ValueId)]) {
+    if renaming.is_empty() {
+        return;
+    }
+    proposition.remap_value_ids(|value| {
         renaming
             .iter()
             .find(|(from, _)| *from == value)
             .map_or(value, |(_, to)| *to)
     });
+}
+
+/// Rename scalar identities simultaneously within the same machine. Storage
+/// observations keep their full subject and are resolved separately at the
+/// actual arrival point; renaming cannot decide a case or an extent.
+pub(super) fn rename(proposition: &Proposition, renaming: &[(ValueId, ValueId)]) -> Proposition {
+    let mut renamed = proposition.clone();
+    rename_in_place(&mut renamed, renaming);
     renamed
 }
 

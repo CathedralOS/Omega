@@ -581,6 +581,8 @@ fn encoded_effects(
         | Semantic::RotateRightI64Immediate
         | Semantic::RotateRightI32Immediate
         | Semantic::BitwiseAndI64Mask
+        | Semantic::ExactMultiplyI64Immediate
+        | Semantic::WrappingMultiplyI64Immediate
         | Semantic::BitwiseAndI64Immediate
         | Semantic::BitwiseOrI64Immediate
         | Semantic::BitwiseXorI64Immediate => clobber_flags(vec![0], vec![1]),
@@ -1345,7 +1347,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedShuffleI16x8Reg => crate::encoder_resolved(4, Some(10)),
         Semantic::ZeroExtendU8 | Semantic::ZeroExtendU16 => crate::encoder_resolved(3, Some(4)),
         Semantic::SignExtendI8 | Semantic::SignExtendI16 => Size::ExactBytes(4),
-        Semantic::ExtendIntegerWord => Size::ExactBytes(11),
+        Semantic::ExtendIntegerWord => crate::encoder_resolved(6, Some(11)),
         Semantic::ZeroExtendU32 => crate::encoder_resolved(2, Some(3)),
         Semantic::SignExtendI32 => Size::ExactBytes(3),
         Semantic::MaterializeI64 => Size::EncoderResolved {
@@ -1389,12 +1391,17 @@ fn size(semantic: Semantic) -> Size {
         Semantic::ShiftLeftI64Immediate
         | Semantic::ShiftRightU64Immediate
         | Semantic::ShiftRightI64Immediate
-        | Semantic::RotateRightI64Immediate => crate::encoder_resolved(4, Some(7)),
-        Semantic::RotateRightI32Immediate => crate::encoder_resolved(3, Some(7)),
-        Semantic::BitwiseAndI64Mask
-        | Semantic::BitwiseAndI64Immediate
-        | Semantic::BitwiseOrI64Immediate
-        | Semantic::BitwiseXorI64Immediate => crate::encoder_resolved(4, Some(10)),
+        | Semantic::RotateRightI64Immediate => crate::encoder_resolved(3, Some(7)),
+        Semantic::ExactMultiplyI64Immediate | Semantic::WrappingMultiplyI64Immediate => {
+            crate::encoder_resolved(4, Some(7))
+        }
+        Semantic::RotateRightI32Immediate => crate::encoder_resolved(2, Some(7)),
+        Semantic::BitwiseAndI64Mask | Semantic::BitwiseAndI64Immediate => {
+            crate::encoder_resolved(3, Some(10))
+        }
+        Semantic::BitwiseOrI64Immediate | Semantic::BitwiseXorI64Immediate => {
+            crate::encoder_resolved(4, Some(10))
+        }
         Semantic::ConditionalBranchNonZero
         | Semantic::ConditionalBranchZero
         | Semantic::ConditionalBranchU64LessThan

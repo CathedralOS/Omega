@@ -99,3 +99,63 @@ public machine test_f32x8_int256_and_128_register_routes()
         }
     };
 }
+
+public machine test_wide_512_dispatch_and_argument_preconditions()
+    satisfies PackedSimdAndCryptoLoweringTests::run
+    crashes? Trap
+{
+    assert_true(|ps|::validate_packed_argument_preconditions(true, 10u64, 11u64, 32u64, 32u64));
+    assert_true(!|ps|::validate_packed_argument_preconditions(false, 10u64, 11u64, 32u64, 32u64));
+    assert_true(!|ps|::validate_packed_argument_preconditions(true, 10u64, 10u64, 32u64, 32u64));
+    assert_true(!|ps|::validate_packed_argument_preconditions(true, 10u64, 11u64, 16u64, 32u64));
+
+    let fma512_zmm: |ps|::WideVectorDispatchPlan = |ps|::plan_wide_float_dispatch(true, 3u64, true, true);
+    match fma512_zmm.tier {
+        |ps|::WideVectorExecutionTier::Avx512Zmm -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(fma512_zmm.vector_bytes == 64u64 && fma512_zmm.chunk_count == 1u64 && fma512_zmm.needs_destructive_accumulator_copy);
+
+    let add512_avx2: |ps|::WideVectorDispatchPlan = |ps|::plan_wide_float_dispatch(true, 2u64, false, true);
+    match add512_avx2.tier {
+        |ps|::WideVectorExecutionTier::Avx2Ymm256 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(add512_avx2.vector_bytes == 64u64 && add512_avx2.chunk_count == 2u64 && !add512_avx2.needs_destructive_accumulator_copy);
+
+    let add512_neon: |ps|::WideVectorDispatchPlan = |ps|::plan_wide_float_dispatch(true, 2u64, false, false);
+    match add512_neon.tier {
+        |ps|::WideVectorExecutionTier::Vector128Chunks -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(add512_neon.vector_bytes == 64u64 && add512_neon.chunk_count == 4u64);
+
+    let usdot512_vnni: |ps|::WideVectorDispatchPlan = |ps|::plan_wide_int_dispatch(true, true, true);
+    match usdot512_vnni.tier {
+        |ps|::WideVectorExecutionTier::Avx512Zmm -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(usdot512_vnni.vector_bytes == 64u64 && usdot512_vnni.chunk_count == 1u64 && usdot512_vnni.needs_destructive_accumulator_copy);
+
+    let usdot512_avx2: |ps|::WideVectorDispatchPlan = |ps|::plan_wide_int_dispatch(true, false, true);
+    match usdot512_avx2.tier {
+        |ps|::WideVectorExecutionTier::Avx2Ymm256 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(usdot512_avx2.chunk_count == 2u64);
+}

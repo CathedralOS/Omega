@@ -524,3 +524,101 @@ public machine test_equality_hoisted_variant_prefilter_and_direct_fold()
     let disj: |elf|::StructuralFoldSummary = |elf|::fold_structural_variants(@variants[..], 1u32, 2u32);
     require_true(disj.live_variants == 0u32 && !disj.emitted_any && !disj.empty_fallback_bool);
 }
+
+public machine test_prelude_replacement_and_indexed_attached_machine_lookup()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    let machines: [|crb|::AttachedMachineRow; 3] = [
+        |crb|::AttachedMachineRow { machine_symbol: 1u32, attached_data_symbol: 10u32 },
+        |crb|::AttachedMachineRow { machine_symbol: 2u32, attached_data_symbol: 20u32 },
+        |crb|::AttachedMachineRow { machine_symbol: 2u32, attached_data_symbol: 30u32 }
+    ];
+    let empty_pos: |crb|::AttachedMachinePosition = |crb|::AttachedMachinePosition { present: false, machine_index: 0u32, has_duplicate: false };
+    let positions: [|crb|::AttachedMachinePosition; 4] = [
+        empty_pos,
+        |crb|::AttachedMachinePosition { present: true, machine_index: 0u32, has_duplicate: false },
+        |crb|::AttachedMachinePosition { present: true, machine_index: 1u32, has_duplicate: true },
+        empty_pos
+    ];
+
+    // Unique symbol 1 attached to owner 10 hits O(1) index fast path.
+    let fast_ok: |crb|::AttachedMachineLookup = |crb|::lookup_attached_method_machine_indexed(@positions[..], @machines[..], 1u32, 10u32);
+    require_true(fast_ok.found && fast_ok.machine_index == 0u32 && fast_ok.used_unique_index_fast_path);
+
+    // Unique symbol 1 checked against wrong owner 99 rejects on O(1) fast path without linear scan.
+    let fast_miss: |crb|::AttachedMachineLookup = |crb|::lookup_attached_method_machine_indexed(@positions[..], @machines[..], 1u32, 99u32);
+    require_true(!fast_miss.found && fast_miss.used_unique_index_fast_path);
+
+    // Duplicate symbol 2 falls back to linear scan and finds owner 30 at index 2.
+    let dup_ok: |crb|::AttachedMachineLookup = |crb|::lookup_attached_method_machine_indexed(@positions[..], @machines[..], 2u32, 30u32);
+    require_true(dup_ok.found && dup_ok.machine_index == 2u32 && !dup_ok.used_unique_index_fast_path);
+
+    // Prelude replacement short-circuit: same symbol or non-prelude target returns false; prelude or core reflection returns true.
+    require_true(!|crb|::check_replaced_prelude_operation(5u32, 5u32, true, true, true, true));
+    require_true(!|crb|::check_replaced_prelude_operation(5u32, 6u32, false, true, true, true));
+    require_true(!|crb|::check_replaced_prelude_operation(5u32, 6u32, true, false, true, true));
+    require_true(|crb|::check_replaced_prelude_operation(5u32, 6u32, true, true, true, false));
+    require_true(|crb|::check_replaced_prelude_operation(5u32, 6u32, true, true, false, true));
+    require_true(!|crb|::check_replaced_prelude_operation(5u32, 6u32, true, true, false, false));
+}
+
+public machine test_late_selected_receiver_equations_and_product_query_fast_path()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    let machines: [|crb|::MachineEquationRow; 3] = [
+        |crb|::MachineEquationRow { machine_symbol: 1u32, has_structural_type_equations: true },
+        |crb|::MachineEquationRow { machine_symbol: 2u32, has_structural_type_equations: false },
+        |crb|::MachineEquationRow { machine_symbol: 2u32, has_structural_type_equations: true }
+    ];
+    let empty_pos: |crb|::AttachedMachinePosition = |crb|::AttachedMachinePosition { present: false, machine_index: 0u32, has_duplicate: false };
+    let positions: [|crb|::AttachedMachinePosition; 4] = [
+        empty_pos,
+        |crb|::AttachedMachinePosition { present: true, machine_index: 0u32, has_duplicate: false },
+        |crb|::AttachedMachinePosition { present: true, machine_index: 1u32, has_duplicate: true },
+        empty_pos
+    ];
+
+    // Unique machine 1 hits O(1) index fast path and reports structural equations.
+    let unique_hit: |crb|::MachineEquationCheck = |crb|::check_late_selected_receiver_equations(@positions[..], @machines[..], 1u32);
+    require_true(unique_hit.has_structural_equations && unique_hit.used_unique_index_fast_path);
+
+    // Absent machine 3 short-circuits on O(1) fast path without linear scan.
+    let absent_miss: |crb|::MachineEquationCheck = |crb|::check_late_selected_receiver_equations(@positions[..], @machines[..], 3u32);
+    require_true(!absent_miss.has_structural_equations && absent_miss.used_unique_index_fast_path);
+
+    // Duplicate machine 2 falls back to linear scan and detects second row's structural equations.
+    let dup_hit: |crb|::MachineEquationCheck = |crb|::check_late_selected_receiver_equations(@positions[..], @machines[..], 2u32);
+    require_true(dup_hit.has_structural_equations && !dup_hit.used_unique_index_fast_path);
+
+    // Product query prelude fast check rejects non-prelude declarations immediately.
+    require_true(!|crb|::product_query_prelude_fast_check(false, true, true));
+    require_true(!|crb|::product_query_prelude_fast_check(true, false, true));
+    require_true(|crb|::product_query_prelude_fast_check(true, true, true));
+}
+
+public machine test_equality_operand_same_handle_fast_path()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    // Same handle, non-data -> skip on same-handle fast path.
+    let same_prim: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(7u32, 7u32, false, false, false, true);
+    require_true(same_prim.action == |eqp|::EQ_OPERAND_PAIR_SKIP && same_prim.used_same_handle_fast_path);
+
+    // Same handle, implicit enum -> skip on same-handle fast path.
+    let same_enum: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(9u32, 9u32, true, true, true, true);
+    require_true(same_enum.action == |eqp|::EQ_OPERAND_PAIR_SKIP && same_enum.used_same_handle_fast_path);
+
+    // Same handle, explicit record -> expand on same-handle fast path.
+    let same_rec: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(11u32, 11u32, true, true, false, true);
+    require_true(same_rec.action == |eqp|::EQ_OPERAND_PAIR_EXPAND && same_rec.used_same_handle_fast_path);
+
+    // Distinct handles with mismatching identity -> refuse mismatch.
+    let diff_bad: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(11u32, 12u32, true, true, false, false);
+    require_true(diff_bad.action == |eqp|::EQ_OPERAND_PAIR_MISMATCH && !diff_bad.used_same_handle_fast_path);
+
+    // Distinct handles with matching identity and implicit enum -> skip.
+    let diff_enum: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(11u32, 12u32, true, true, true, true);
+    require_true(diff_enum.action == |eqp|::EQ_OPERAND_PAIR_SKIP && !diff_enum.used_same_handle_fast_path);
+}

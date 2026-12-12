@@ -351,6 +351,21 @@ public machine test_uses_any_witness_and_field_needs_opening()
     assert_true(|pfg|::uses_any_witness(@types, @fields, @contracts, |pfg|::FIELD_KIND_STRUCTURAL, 4u64, wmask));
     // Pure callable contract 1 -> false
     assert_true(!|pfg|::uses_any_witness(@types, @fields, @contracts, |pfg|::FIELD_KIND_SCALAR_CALLABLE, 1u64, wmask));
+
+    // The last structural and callable slots form a cycle. A callable
+    // bit is never a direct type witness, even at a matching bit offset.
+    mutable cyclic_types: [|pfg|::TypeRow; 32] = types;
+    mutable cyclic_fields: [|pfg|::FieldDecl; 32] = fields;
+    mutable cyclic_contracts: [|pfg|::CallableContractRow; 16] = contracts;
+    cyclic_types[31u64] = types[4u64];
+    cyclic_fields[0u64].target_id = 15u64;
+    cyclic_contracts[15u64] = |pfg|::CallableContractRow { present: true, structural_type_mask: |pfg|::bit_of(31u64) };
+    assert_true(!|pfg|::uses_any_witness(@cyclic_types, @cyclic_fields, @cyclic_contracts, |pfg|::FIELD_KIND_STRUCTURAL, 31u64, wmask));
+    assert_true(!|pfg|::uses_any_witness(@cyclic_types, @cyclic_fields, @cyclic_contracts, |pfg|::FIELD_KIND_STRUCTURAL, 31u64, |pfg|::bit_of(47u64)));
+    cyclic_contracts[15u64].structural_type_mask = |pfg|::bit_of(31u64) | |pfg|::bit_of(3u64);
+    assert_true(|pfg|::uses_any_witness(@cyclic_types, @cyclic_fields, @cyclic_contracts, |pfg|::FIELD_KIND_STRUCTURAL, 31u64, wmask));
+    cyclic_fields[0u64].target_id = 16u64;
+    assert_true(!|pfg|::uses_any_witness(@cyclic_types, @cyclic_fields, @cyclic_contracts, |pfg|::FIELD_KIND_STRUCTURAL, 31u64, wmask));
     // Non-package record 4 -> field_needs_opening is false
     assert_true(!|pfg|::field_needs_opening(@types, @fields, @contracts, 4u64, fields[0u64]));
     // Package record 7: copyable leaf tag (field 1) -> false
@@ -513,9 +528,9 @@ public machine test_hidden_reference_field_and_check_field_accesses()
         |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 300u64 },
         |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 200u64 },
         |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 30u64 },
-        s0,
-        s0,
-        s0,
+        |pfg|::PathStep { kind: |pfg|::SEG_FIXED_INDEX, id: 0u64 },
+        |pfg|::PathStep { kind: |pfg|::SEG_RUNTIME_INDEX, id: 9u64 },
+        |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 300u64 },
         s0,
         s0,
         s0,
@@ -535,6 +550,48 @@ public machine test_hidden_reference_field_and_check_field_accesses()
     assert_true(hidden.tail_start == 1u64);
     assert_true(hidden.access == |pfg|::ACCESS_MUTABLE);
     assert_true(hidden.referent == 0u64);
+    // A protected prefix cannot justify releasing a loan through an
+    // erased or ambiguous field later in the path.
+    mutable changed_fields: [|pfg|::FieldDecl; 32] = fields;
+    changed_fields[0u64].erased = true;
+    assert_true(!|pfg|::hidden_reference_field(@types, @changed_fields, @contracts, 3u64, @paths, 0u64, 2u64).found);
+    changed_fields[0u64] = fields[0u64];
+    changed_fields[2u64].identity = 300u64;
+    assert_true(!|pfg|::hidden_reference_field(@types, @changed_fields, @contracts, 3u64, @paths, 0u64, 2u64).found);
+    changed_fields[2u64] = fields[2u64];
+    changed_fields[2u64].field_id = 30u64;
+    assert_true(!|pfg|::hidden_reference_field(@types, @changed_fields, @contracts, 3u64, @paths, 0u64, 2u64).found);
+    assert_true(!|pfg|::hidden_reference_field(@types, @fields, @contracts, 3u64, @paths, 0u64, 3u64).found);
+
+    // The runtime path selects by identity. A separate trailing field uses its ID.
+    assert_true(|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 0u64, 2u64, false, 0u64));
+    // A later invalid step cannot hide the protected first field.
+    assert_true(|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 0u64, 3u64, false, 0u64));
+    assert_true(!|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 2u64, 1u64, false, 0u64));
+    assert_true(|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 16u64, 0u64, true, 30u64));
+    assert_true(!|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 16u64, 0u64, true, 300u64));
+    mutable nested: [|pfg|::TypeRow; 32] = types;
+    nested[4u64] = nested[3u64];
+    nested[4u64].shape = |pfg|::SHAPE_FIXED_ARRAY;
+    nested[4u64].is_package_schema = false;
+    nested[4u64].field_len = 0u64;
+    nested[4u64].referent_or_element = 3u64;
+    nested[5u64] = nested[4u64];
+    nested[5u64].referent_or_element = 4u64;
+    mutable indexed_path: [|pfg|::PathStep; 16] = paths;
+    indexed_path[6u64] = paths[1u64];
+    let indexed: |pfg|::HiddenRefMatch = |pfg|::hidden_reference_field(@nested, @fields, @contracts, 5u64, @indexed_path, 3u64, 4u64);
+    assert_true(indexed.found && indexed.record == 3u64 && indexed.field_id == 30u64);
+    assert_true(indexed.tail_start == 6u64 && indexed.referent == 0u64);
+    // A later package cannot replace the first owner when its witness differs.
+    mutable nested_packages: [|pfg|::TypeRow; 32] = types;
+    nested_packages[2u64].is_package_schema = true;
+    nested_packages[2u64].schema_witness_mask = |pfg|::bit_of(0u64);
+    nested_packages[3u64].schema_witness_mask = |pfg|::bit_of(1u64);
+    assert_true(!|pfg|::hidden_reference_field(@nested_packages, @fields, @contracts, 3u64, @paths, 0u64, 2u64).found);
+    assert_true(|pfg|::enters_package(@nested, @fields, @contracts, 5u64, @paths, 3u64, 3u64, false, 0u64));
+    assert_true(|pfg|::enters_package(@nested, @fields, @contracts, 5u64, @paths, 3u64, 2u64, true, 30u64));
+    assert_true(!|pfg|::enters_package(@nested, @fields, @contracts, 5u64, @paths, 3u64, 2u64, false, 0u64));
 
     // Unopened projection fails without event, succeeds on Project / checked Store / tested Invoke
     let proj_uses: [|pfg|::StorageUseRow; 16] = [
@@ -570,6 +627,9 @@ public machine test_hidden_reference_field_and_check_field_accesses()
     assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @proj_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_INVOKE, false) == |pfg|::CHECK_OK);
     // ReleaseReference on hidden reference field is exempt even with EVENT_NONE
     assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @proj_uses, 1u64, true, 3u64, 0u64, 2u64, |pfg|::EVENT_NONE, false) == |pfg|::CHECK_OK);
+    changed_fields[2u64] = fields[2u64];
+    changed_fields[0u64].erased = true;
+    assert_true(|pfg|::check_field_accesses(@types, @changed_fields, @contracts, @paths, @proj_uses, 1u64, true, 3u64, 0u64, 2u64, |pfg|::EVENT_NONE, false) == |pfg|::CHECK_ERR_UNOPENED_PROJECTION);
 
     // Element use & Canonical use entering package field are rejected
     let elem_uses: [|pfg|::StorageUseRow; 16] = [
@@ -599,7 +659,7 @@ public machine test_hidden_reference_field_and_check_field_accesses()
         u0
     ];
     assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @elem_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_PROJECT, false) == |pfg|::CHECK_ERR_UNOPENED_ELEMENT);
-    let canon_uses: [|pfg|::StorageUseRow; 16] = [
+    mutable canonical_uses: [|pfg|::StorageUseRow; 16] = [
         |pfg|::StorageUseRow {
             kind: |pfg|::USE_CANONICAL,
             root_type: 3u64,
@@ -625,7 +685,76 @@ public machine test_hidden_reference_field_and_check_field_accesses()
         u0,
         u0
     ];
-    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @canon_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_PROJECT, false) == |pfg|::CHECK_ERR_UNOPENED_CANONICAL);
+    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @canonical_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_PROJECT, false) == |pfg|::CHECK_ERR_UNOPENED_CANONICAL);
+    // A runtime index cannot be used as a canonical step.
+    canonical_uses[0u64].root_type = 5u64;
+    canonical_uses[0u64].path_start = 3u64;
+    canonical_uses[0u64].path_len = 3u64;
+    indexed_path[5u64] = paths[2u64];
+    assert_true(|pfg|::check_field_accesses(
+        @nested,
+        @fields,
+        @contracts,
+        @indexed_path,
+        @canonical_uses,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        |pfg|::EVENT_NONE,
+        false
+    ) == |pfg|::CHECK_OK);
+    indexed_path[4u64] = paths[3u64];
+    canonical_uses[0u64].path_len = 4u64;
+    // The invalid suffix does not hide a protected prefix.
+    assert_true(|pfg|::check_field_accesses(
+        @nested,
+        @fields,
+        @contracts,
+        @indexed_path,
+        @canonical_uses,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        |pfg|::EVENT_NONE,
+        false
+    ) == |pfg|::CHECK_ERR_UNOPENED_CANONICAL);
+    canonical_uses[0u64].kind = |pfg|::USE_OBSERVED_FIELD;
+    canonical_uses[0u64].path_len = 2u64;
+    canonical_uses[0u64].has_trailing_field = true;
+    canonical_uses[0u64].trailing_field_id = 30u64;
+    assert_true(|pfg|::check_field_accesses(
+        @nested,
+        @fields,
+        @contracts,
+        @indexed_path,
+        @canonical_uses,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        |pfg|::EVENT_NONE,
+        false
+    ) == |pfg|::CHECK_ERR_UNOPENED_CANONICAL);
+    canonical_uses[0u64].trailing_field_id = 300u64;
+    assert_true(|pfg|::check_field_accesses(
+        @nested,
+        @fields,
+        @contracts,
+        @indexed_path,
+        @canonical_uses,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        |pfg|::EVENT_NONE,
+        false
+    ) == |pfg|::CHECK_OK);
 }
 
 public machine test_package_storage_versions_and_witness_preservation()

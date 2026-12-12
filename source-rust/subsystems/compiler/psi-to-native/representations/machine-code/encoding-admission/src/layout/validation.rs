@@ -245,6 +245,16 @@ pub fn derive_order(
     policy: SelectedFunctionLayoutPolicy,
 ) -> Result<Vec<&EncodedLayoutBlock>, Error> {
     let invalid = || Error::UnsupportedFunctionShape(function.machine);
+    if let [only] = function.blocks.as_slice() {
+        if only.id != function.entry_block
+            || (policy == SelectedFunctionLayoutPolicy::SingleEntryBlockV1
+                && !matches!(only.terminator, EncodedLayoutTerminator::Return { .. }))
+            || fallthrough(only).is_some()
+        {
+            return Err(invalid());
+        }
+        return Ok(vec![only]);
+    }
     let positions = BlockTable::from_unique_entries(
         function
             .blocks
@@ -280,7 +290,8 @@ pub fn derive_order(
         return Err(invalid());
     }
     let mut in_degree = vec![0usize; count];
-    let mut jump_target = vec![None; count];
+    let mut jump_target: Vec<Option<usize>> = Vec::new();
+    let mut has_jump = false;
     for (source, block) in function.blocks.iter().enumerate() {
         let mut count_edge = |successor: &EncodedLayoutSuccessor| {
             if let Some(destination) = position_of(successor.block) {
@@ -293,7 +304,13 @@ pub fn derive_order(
         match &block.terminator {
             EncodedLayoutTerminator::Return { .. } | EncodedLayoutTerminator::Stop { .. } => {}
             EncodedLayoutTerminator::Jump { successor, .. } => {
-                jump_target[source] = count_edge(successor);
+                if let Some(destination) = count_edge(successor) {
+                    if jump_target.is_empty() {
+                        jump_target.resize(count, None);
+                    }
+                    jump_target[source] = Some(destination);
+                    has_jump = true;
+                }
             }
             EncodedLayoutTerminator::ConditionalBranch {
                 when_nonzero,
@@ -349,88 +366,89 @@ pub fn derive_order(
             }
         }
     }
-    let mut chain_head: Vec<usize> = (0..count).collect();
-    let mut chain_tail: Vec<usize> = (0..count).collect();
-    let mut init_visited = vec![false; count];
-    for root in 0..count {
-        if preceding[root].is_none() {
-            let mut cur = root;
-            init_visited[cur] = true;
-            while let Some(next) = following[cur] {
-                if std::mem::replace(&mut init_visited[next], true) {
-                    return Err(invalid());
+    let mut visited = vec![false; count];
+    if has_jump {
+        let mut chain_head: Vec<usize> = (0..count).collect();
+        let mut chain_tail: Vec<usize> = (0..count).collect();
+        for root in 0..count {
+            if preceding[root].is_none() {
+                let mut cur = root;
+                visited[cur] = true;
+                while let Some(next) = following[cur] {
+                    if std::mem::replace(&mut visited[next], true) {
+                        return Err(invalid());
+                    }
+                    cur = next;
                 }
-                cur = next;
+                chain_head[cur] = root;
+                chain_tail[root] = cur;
             }
-            chain_head[cur] = root;
-            chain_tail[root] = cur;
         }
-    }
-    let link_jump = |source: usize,
-                     destination: usize,
-                     following: &mut [Option<usize>],
-                     preceding: &mut [Option<usize>],
-                     chain_head: &mut [usize],
-                     chain_tail: &mut [usize]| {
-        if following[source].is_some()
-            || destination == entry_pos
-            || destination == source
-            || preceding[destination].is_some()
-            || chain_head[source] == destination
-        {
-            return;
+        let link_jump = |source: usize,
+                         destination: usize,
+                         following: &mut [Option<usize>],
+                         preceding: &mut [Option<usize>],
+                         chain_head: &mut [usize],
+                         chain_tail: &mut [usize]| {
+            if following[source].is_some()
+                || destination == entry_pos
+                || destination == source
+                || preceding[destination].is_some()
+                || chain_head[source] == destination
+            {
+                return;
+            }
+            let head = chain_head[source];
+            let tail = chain_tail[destination];
+            following[source] = Some(destination);
+            preceding[destination] = Some(source);
+            chain_tail[head] = tail;
+            chain_head[tail] = head;
+        };
+        for (source, &target) in jump_target.iter().enumerate() {
+            if let Some(destination) = target
+                && in_degree[destination] == 1
+            {
+                link_jump(
+                    source,
+                    destination,
+                    &mut following,
+                    &mut preceding,
+                    &mut chain_head,
+                    &mut chain_tail,
+                );
+            }
         }
-        let head = chain_head[source];
-        let tail = chain_tail[destination];
-        following[source] = Some(destination);
-        preceding[destination] = Some(source);
-        chain_tail[head] = tail;
-        chain_head[tail] = head;
-    };
-    for (source, &target) in jump_target.iter().enumerate() {
-        if let Some(destination) = target
-            && in_degree[destination] == 1
-        {
-            link_jump(
-                source,
-                destination,
-                &mut following,
-                &mut preceding,
-                &mut chain_head,
-                &mut chain_tail,
-            );
+        for (source, &target) in jump_target.iter().enumerate() {
+            if let Some(destination) = target
+                && preceding[source].is_none()
+            {
+                link_jump(
+                    source,
+                    destination,
+                    &mut following,
+                    &mut preceding,
+                    &mut chain_head,
+                    &mut chain_tail,
+                );
+            }
         }
-    }
-    for (source, &target) in jump_target.iter().enumerate() {
-        if let Some(destination) = target
-            && preceding[source].is_none()
-        {
-            link_jump(
-                source,
-                destination,
-                &mut following,
-                &mut preceding,
-                &mut chain_head,
-                &mut chain_tail,
-            );
+        for (source, &target) in jump_target.iter().enumerate() {
+            if let Some(destination) = target {
+                link_jump(
+                    source,
+                    destination,
+                    &mut following,
+                    &mut preceding,
+                    &mut chain_head,
+                    &mut chain_tail,
+                );
+            }
         }
-    }
-    for (source, &target) in jump_target.iter().enumerate() {
-        if let Some(destination) = target {
-            link_jump(
-                source,
-                destination,
-                &mut following,
-                &mut preceding,
-                &mut chain_head,
-                &mut chain_tail,
-            );
-        }
+        visited.fill(false);
     }
     let roots = std::iter::once(entry_pos)
         .chain((0..count).filter(|index| *index != entry_pos && preceding[*index].is_none()));
-    let visited = &mut init_visited;
-    visited.fill(false);
     let mut order = Vec::with_capacity(count);
     for root in roots {
         let mut current = Some(root);

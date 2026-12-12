@@ -1,7 +1,7 @@
 //! Order facts between two immutable SSA values. Compare the same subjects
 //! after substituting successor arguments. An unknown arrival, a loop header,
 //! or a spent work budget cannot contribute a path-local proof.
-use super::{ConditionDef, EdgeGuard, OutgoingEdge, ScopedValueRanges, visit_guard_comparisons};
+use super::{ConditionDef, GuardComparisons, OutgoingEdge, ScopedValueRanges};
 use legalized_operations::{
     LegalizedScalarComparison, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
 };
@@ -153,7 +153,7 @@ impl ScopedValueRanges {
 pub(super) struct ComparisonFacts<'a> {
     pub machine: MachineId,
     pub contracts: Option<&'a ProvedValueRanges>,
-    pub conditions: &'a [(ValueId, ConditionDef)],
+    pub guards: &'a GuardComparisons,
     pub incoming: &'a [Vec<(usize, usize)>],
     pub outgoing: &'a [Vec<OutgoingEdge>],
     pub loop_headers: &'a [bool],
@@ -172,15 +172,16 @@ impl ComparisonFacts<'_> {
     /// Resolve order facts once, independently of the interval fixed point.
     /// Each comparison pays for at most 32 incoming edges and bindings total,
     /// including every arm of a diamond. No quadratic table of pairs is built.
-    pub(super) fn decisions(&self, ranges: &ScopedValueRanges) -> Vec<(ValueId, bool)> {
-        if self.conditions.is_empty() {
-            return Vec::new();
-        }
-        // Condition definitions already exclude non-integers and are sorted
-        // by result ID, so filtering preserves binary-search order.
-        self.conditions
-            .iter()
-            .filter_map(|&(result, definition)| {
+    pub(super) fn decisions(
+        &self,
+        ranges: &ScopedValueRanges,
+        conditions: Vec<(ValueId, ConditionDef)>,
+    ) -> Vec<(ValueId, bool)> {
+        // Consume the sorted definitions here. Path queries and interval
+        // propagation both use the immutable edge comparisons.
+        conditions
+            .into_iter()
+            .filter_map(|(result, definition)| {
                 let ConditionDef::Compare {
                     block,
                     predicate,
@@ -243,22 +244,19 @@ impl ComparisonFacts<'_> {
                 (argument(left), argument(right))
             };
             let mut path = self.possible_order(predecessor, source_left, source_right, remaining);
-            if let EdgeGuard::Bool(condition, expected) = *guard {
-                visit_guard_comparisons(
-                    condition,
-                    expected,
-                    self.conditions,
-                    0,
-                    &mut |predicate, first, second, taken| {
-                        let order = ordering(predicate);
-                        let order = if taken { order } else { order.negated() };
-                        if (first, second) == (source_left, source_right) {
-                            path = path.intersect(order);
-                        } else if (second, first) == (source_left, source_right) {
-                            path = path.intersect(order.reversed());
-                        }
-                    },
-                );
+            for comparison in self.guards.get(guard) {
+                let order = ordering(comparison.predicate);
+                let order = if comparison.expected {
+                    order
+                } else {
+                    order.negated()
+                };
+                let subjects = (comparison.left, comparison.right);
+                if subjects == (source_left, source_right) {
+                    path = path.intersect(order);
+                } else if subjects == (source_right, source_left) {
+                    path = path.intersect(order.reversed());
+                }
             }
             let combined = arrivals.map_or(path, |other| other.union(path));
             if combined == ValueOrder::ANY {
@@ -294,17 +292,18 @@ mod tests {
             },
         )];
         let incoming = [vec![], vec![(0, 0), (0, 1)]];
+        let mut guards = GuardComparisons::default();
         let outgoing = [
             vec![
-                (1, vec![], EdgeGuard::Bool(condition, true)),
-                (1, vec![], EdgeGuard::Bool(condition, false)),
+                (1, vec![], guards.record(condition, true, &conditions)),
+                (1, vec![], guards.record(condition, false, &conditions)),
             ],
             vec![],
         ];
         let mut facts = ComparisonFacts {
             machine: MachineId::new(1).unwrap(),
             contracts: None,
-            conditions: &conditions,
+            guards: &guards,
             incoming: &incoming,
             outgoing: &outgoing,
             loop_headers: &[false, false],

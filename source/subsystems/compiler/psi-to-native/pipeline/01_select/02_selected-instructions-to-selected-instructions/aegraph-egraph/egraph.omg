@@ -116,23 +116,24 @@ public machine uf_find_const(
     parent: @[u64],
     id: u64
 ) -> u64 {
-    uf_find_const_loop(parent, id, parent.length)
+    uf_find_const_loop(parent, id, 0u64)
 }
 
 machine uf_find_const_loop(
     parent: @[u64],
     cur: u64,
-    fuel: u64
+    depth: u64
 ) -> u64
-    terminates by fuel
+    requires depth <= parent.length
+    terminates by parent.length - depth
 {
-    transition (fuel == 0u64 || cur >= parent.length) {
+    transition (depth >= parent.length || cur >= parent.length) {
         true -> cur,
         false -> {
             let p: u64 = parent[cur];
             transition (p == cur) {
                 true -> cur,
-                false -> uf_find_const_loop(parent, p, fuel - 1u64)
+                false -> uf_find_const_loop(parent, p, depth + 1u64)
             }
         }
     }
@@ -143,8 +144,7 @@ public machine uf_find(
     id: u64
 ) -> u64 {
     let root: u64 = uf_find_const(parent, id);
-    let plen: u64 = parent.length;
-    _ = uf_compress_loop(parent, id, root, plen);
+    _ = uf_compress_loop(parent, id, root, 0u64);
     root
 }
 
@@ -152,11 +152,12 @@ machine uf_compress_loop(
     parent: @mutable [u64],
     cur: u64,
     root: u64,
-    fuel: u64
+    depth: u64
 ) -> u64
-    terminates by fuel
+    requires depth <= parent.length
+    terminates by parent.length - depth
 {
-    transition (fuel == 0u64 || cur >= parent.length) {
+    transition (depth >= parent.length || cur >= parent.length) {
         true -> root,
         false -> {
             let p: u64 = parent[cur];
@@ -164,7 +165,7 @@ machine uf_compress_loop(
                 true -> root,
                 false -> {
                     parent[cur] = root;
-                    uf_compress_loop(parent, p, root, fuel - 1u64)
+                    uf_compress_loop(parent, p, root, depth + 1u64)
                 }
             }
         }
@@ -252,7 +253,7 @@ public machine hashcons_lookup_with_hash(
         false -> {
             let mask: u64 = slots.length - 1u64;
             let start: u64 = hash & mask;
-            hashcons_lookup_loop(slots, nodes, node_count, needle, mask, start, slots.length)
+            hashcons_lookup_loop(slots, nodes, node_count, needle, mask, start, 0u64)
         }
     }
 }
@@ -264,11 +265,12 @@ machine hashcons_lookup_loop(
     needle: |en|::ENode,
     mask: u64,
     idx: u64,
-    fuel: u64
+    probe: u64
 ) -> u64
-    terminates by fuel
+    requires probe <= slots.length
+    terminates by slots.length - probe
 {
-    transition (fuel == 0u64 || idx >= slots.length) {
+    transition (probe >= slots.length || idx >= slots.length) {
         true -> |en|::EMPTY_SLOT,
         false -> {
             let slot: u64 = slots[idx];
@@ -279,7 +281,7 @@ machine hashcons_lookup_loop(
                         true -> slot,
                         false -> {
                             let next_idx: u64 = (idx + 1u64) & mask;
-                            hashcons_lookup_loop(slots, nodes, node_count, needle, mask, next_idx, fuel - 1u64)
+                            hashcons_lookup_loop(slots, nodes, node_count, needle, mask, next_idx, probe + 1u64)
                         }
                     }
                 }
@@ -302,7 +304,7 @@ public machine hashcons_insert_if_absent(
             let slen: u64 = slots.length;
             let mask: u64 = slen - 1u64;
             let start: u64 = hash & mask;
-            hashcons_insert_loop(slots, nodes, node_count, node_id, nodes[node_id], mask, start, slen)
+            hashcons_insert_loop(slots, nodes, node_count, node_id, nodes[node_id], mask, start, 0u64)
         }
     }
 }
@@ -315,11 +317,12 @@ machine hashcons_insert_loop(
     needle: |en|::ENode,
     mask: u64,
     idx: u64,
-    fuel: u64
+    probe: u64
 ) -> bool
-    terminates by fuel
+    requires probe <= slots.length
+    terminates by slots.length - probe
 {
-    transition (fuel == 0u64 || idx >= slots.length) {
+    transition (probe >= slots.length || idx >= slots.length) {
         true -> false,
         false -> {
             let slot: u64 = slots[idx];
@@ -333,7 +336,7 @@ machine hashcons_insert_loop(
                         true -> false,
                         false -> {
                             let next_idx: u64 = (idx + 1u64) & mask;
-                            hashcons_insert_loop(slots, nodes, node_count, node_id, needle, mask, next_idx, fuel - 1u64)
+                            hashcons_insert_loop(slots, nodes, node_count, node_id, needle, mask, next_idx, probe + 1u64)
                         }
                     }
                 }
@@ -355,7 +358,10 @@ machine push_if_unmarked(
     marks: @mutable [u64],
     stack: @mutable [u64],
     sp: u64
-) -> u64 {
+) -> u64
+    requires sp <= stack.length
+    ensures result >= sp && result <= stack.length
+{
     transition (c < marks.length && marks[c] != epoch && sp < stack.length) {
         true -> {
             marks[c] = epoch;
@@ -377,38 +383,63 @@ machine reaches_dfs_loop(
     marks: @mutable [u64],
     stack: @mutable [u64],
     sp: u64,
-    fuel: u64
+    rem_unmarked: u64
 ) -> bool
-    terminates by fuel
+    requires sp <= stack.length && sp <= 1048576u64 && stack.length <= 1048576u64 && rem_unmarked <= 1048576u64
+    terminates by 2u64 * rem_unmarked + sp
 {
-    transition (sp == 0u64 || fuel == 0u64) {
+    transition (sp == 0u64) {
         true -> false,
         false -> {
-            let top_idx: u64 = sp - 1u64;
-            transition (top_idx >= stack.length) {
-                true -> false,
+            let next_sp: u64 = sp - 1u64;
+            let cur: u64 = stack[next_sp];
+            transition (cur >= class_head.length) {
+                true -> reaches_dfs_loop(parent, nodes, class_head, node_next, target1, target2, epoch, marks, stack, next_sp, rem_unmarked),
                 false -> {
-                    let cur: u64 = stack[top_idx];
-                    let next_sp: u64 = top_idx;
-                    transition (cur >= class_head.length) {
-                        true -> reaches_dfs_loop(parent, nodes, class_head, node_next, target1, target2, epoch, marks, stack, next_sp, fuel - 1u64),
+                    let res: ScanHit = scan_class_children_for_targets(
+                        parent,
+                        nodes,
+                        node_next,
+                        class_head[cur],
+                        target1,
+                        target2,
+                        epoch,
+                        marks,
+                        stack,
+                        next_sp,
+                        0u64
+                    );
+                    transition (res.hit) {
+                        true -> true,
                         false -> {
-                            let res: ScanHit = scan_class_children_for_targets(
-                                parent,
-                                nodes,
-                                node_next,
-                                class_head[cur],
-                                target1,
-                                target2,
-                                epoch,
-                                marks,
-                                stack,
-                                next_sp,
-                                nodes.length
-                            );
-                            transition (res.hit) {
-                                true -> true,
-                                false -> reaches_dfs_loop(parent, nodes, class_head, node_next, target1, target2, epoch, marks, stack, res.sp, fuel - 1u64)
+                            transition (res.sp >= next_sp && res.sp <= stack.length && res.sp <= 1048576u64) {
+                                false -> false,
+                                true -> {
+                                    let added: u64 = res.sp - next_sp;
+                                    transition (added <= rem_unmarked) {
+                                        false -> false,
+                                        true -> {
+                                            let next_rem: u64 = rem_unmarked - added;
+                                            transition (2u64 * next_rem + res.sp < 2u64 * rem_unmarked + sp) {
+                                                true ->
+                                                    reaches_dfs_loop(
+                                                        parent,
+                                                        nodes,
+                                                        class_head,
+                                                        node_next,
+                                                        target1,
+                                                        target2,
+                                                        epoch,
+                                                        marks,
+                                                        stack,
+                                                        res.sp,
+                                                        next_rem
+                                                    ),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -430,7 +461,10 @@ machine push_if_unmarked_when(
     marks: @mutable [u64],
     stack: @mutable [u64],
     sp: u64
-) -> u64 {
+) -> u64
+    requires sp <= stack.length
+    ensures result >= sp && result <= stack.length
+{
     transition cond {
         true -> push_if_unmarked(c, epoch, marks, stack, sp),
         false -> sp
@@ -459,11 +493,12 @@ machine scan_class_children_for_targets(
     marks: @mutable [u64],
     stack: @mutable [u64],
     sp: u64,
-    fuel: u64
+    visited: u64
 ) -> ScanHit
-    terminates by fuel
+    requires sp <= stack.length && visited <= nodes.length
+    terminates by nodes.length - visited
 {
-    transition (nid == |en|::EMPTY_SLOT || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length) {
+    transition (nid == |en|::EMPTY_SLOT || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length) {
         true -> ScanHit { hit: false, sp: sp },
         false -> {
             let n: |en|::ENode = nodes[nid];
@@ -497,7 +532,7 @@ machine scan_class_children_for_targets(
                                         marks,
                                         stack,
                                         sp3,
-                                        fuel - 1u64
+                                        visited + 1u64
                                     )
                                 }
                             }
@@ -528,10 +563,20 @@ public machine reaches_either(
         true -> ReachResult { reached: true, epoch: epoch },
         false -> {
             let next_epoch: u64 = bump_epoch(epoch);
-            let sp: u64 = push_if_unmarked(rs, next_epoch, marks, stack, 0u64);
-            let fuel: u64 = sat_add_u64(parent.length, 1u64);
-            let hit: bool = reaches_dfs_loop(parent, nodes, class_head, node_next, rt1, rt2, next_epoch, marks, stack, sp, fuel);
-            ReachResult { reached: hit, epoch: next_epoch }
+            let marks_cap: u64 = marks.length;
+            let stack_cap: u64 = stack.length;
+            transition (marks_cap > 1048576u64 || stack_cap > 1048576u64) {
+                true -> ReachResult { reached: false, epoch: next_epoch },
+                false -> {
+                    let sp: u64 = push_if_unmarked(rs, next_epoch, marks, stack, 0u64);
+                    let rem: u64 = match sp <= marks_cap {
+                        true -> marks_cap - sp,
+                        false -> 0u64
+                    };
+                    let hit: bool = reaches_dfs_loop(parent, nodes, class_head, node_next, rt1, rt2, next_epoch, marks, stack, sp, rem);
+                    ReachResult { reached: hit, epoch: next_epoch }
+                }
+            }
         }
     }
 }
@@ -561,12 +606,22 @@ public machine children_reach_target(
                 true -> ReachResult { reached: true, epoch: epoch },
                 false -> {
                     let next_epoch: u64 = bump_epoch(epoch);
-                    let sp1: u64 = push_if_unmarked(ca, next_epoch, marks, stack, 0u64);
-                    let sp2: u64 = push_if_unmarked_when(arity >= 2u8, cb, next_epoch, marks, stack, sp1);
-                    let sp3: u64 = push_if_unmarked_when(arity >= 3u8, cc, next_epoch, marks, stack, sp2);
-                    let fuel: u64 = sat_add_u64(parent.length, 1u64);
-                    let hit: bool = reaches_dfs_loop(parent, nodes, class_head, node_next, rt, |en|::EMPTY_SLOT, next_epoch, marks, stack, sp3, fuel);
-                    ReachResult { reached: hit, epoch: next_epoch }
+                    let marks_cap: u64 = marks.length;
+                    let stack_cap: u64 = stack.length;
+                    transition (marks_cap > 1048576u64 || stack_cap > 1048576u64) {
+                        true -> ReachResult { reached: false, epoch: next_epoch },
+                        false -> {
+                            let sp1: u64 = push_if_unmarked(ca, next_epoch, marks, stack, 0u64);
+                            let sp2: u64 = push_if_unmarked_when(arity >= 2u8, cb, next_epoch, marks, stack, sp1);
+                            let sp3: u64 = push_if_unmarked_when(arity >= 3u8, cc, next_epoch, marks, stack, sp2);
+                            let rem: u64 = match sp3 <= marks_cap {
+                                true -> marks_cap - sp3,
+                                false -> 0u64
+                            };
+                            let hit: bool = reaches_dfs_loop(parent, nodes, class_head, node_next, rt, |en|::EMPTY_SLOT, next_epoch, marks, stack, sp3, rem);
+                            ReachResult { reached: hit, epoch: next_epoch }
+                        }
+                    }
                 }
             }
         }
@@ -885,7 +940,7 @@ public machine aegraph_union_acyclic(
                         ep,
                         reach_marks,
                         reach_stack,
-                        nodes.length
+                        0u64
                     );
                     _ = set_u64_if(drop, keep, parent);
                     _ = merge_class_facts(keep, drop, const_has, const_val, is_vec_zero, ranges);
@@ -1039,11 +1094,12 @@ machine move_dropped_nodes(
     epoch: u64,
     reach_marks: @mutable [u64],
     reach_stack: @mutable [u64],
-    fuel: u64
+    visited: u64
 ) -> u64
-    terminates by fuel
+    requires visited <= nodes.length
+    terminates by nodes.length - visited
 {
-    transition (nid == |en|::EMPTY_SLOT || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length || nid >= node_class.length) {
+    transition (nid == |en|::EMPTY_SLOT || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length || nid >= node_class.length) {
         true -> epoch,
         false -> {
             let next_nid: u64 = node_next[nid];
@@ -1075,7 +1131,7 @@ machine move_dropped_nodes(
                 check.epoch,
                 reach_marks,
                 reach_stack,
-                fuel - 1u64
+                visited + 1u64
             )
         }
     }
@@ -1281,16 +1337,19 @@ machine topo_start_dfs(
     out_order: @mutable [u64],
     out_len: u64
 ) -> u64 {
-    let can_push: bool = c < state.length && c < class_head.length && dfs_class.length > 0u64 && dfs_nid.length > 0u64;
-    let base_fuel: u64 = sat_add_u64(sat_add_u64(class_count, nodes.length), 1u64);
-    let fuel: u64 = sat_add_u64(base_fuel, base_fuel);
+    let st_cap: u64 = state.length;
+    let dc_cap: u64 = dfs_class.length;
+    let dn_cap: u64 = dfs_nid.length;
+    let n_cap: u64 = nodes.length;
+    let can_push: bool = c < st_cap && c < class_head.length && dc_cap > 0u64 && dn_cap > 0u64 && st_cap <= 1048576u64 && dc_cap <= 1048576u64
+        && n_cap <= 1048576u64;
     transition can_push {
         false -> out_len,
         true -> {
             state [c] = 1u8;
             dfs_class[0u64] = c;
             dfs_nid[0u64] = class_head[c];
-            topo_dfs_loop(parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, 1u64, out_len, fuel)
+            topo_dfs_loop(parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, 1u64, out_len, st_cap - 1u64, n_cap)
         }
     }
 }
@@ -1334,7 +1393,10 @@ machine topo_push_child_if(
     dfs_class: @mutable [u64],
     dfs_nid: @mutable [u64],
     sp: u64
-) -> u64 {
+) -> u64
+    requires sp <= dfs_class.length && sp <= dfs_nid.length
+    ensures result >= sp && result <= dfs_class.length && result <= dfs_nid.length
+{
     transition cond {
         true -> topo_push_child(child, parent, class_head, state, dfs_class, dfs_nid, sp),
         false -> sp
@@ -1363,7 +1425,10 @@ machine topo_push_child(
     dfs_class: @mutable [u64],
     dfs_nid: @mutable [u64],
     sp: u64
-) -> u64 {
+) -> u64
+    requires sp <= dfs_class.length && sp <= dfs_nid.length
+    ensures result >= sp && result <= dfs_class.length && result <= dfs_nid.length
+{
     let cc: u64 = uf_find_const(parent, child);
     let ok: bool = cc < state.length && cc < class_head.length && sp < dfs_class.length && sp < dfs_nid.length;
     transition (ok && state [cc] == 0u8) {
@@ -1402,33 +1467,55 @@ machine topo_dfs_loop(
     out_order: @mutable [u64],
     sp: u64,
     out_len: u64,
-    fuel: u64
+    rem_unvisited: u64,
+    rem_edges: u64
 ) -> u64
-    terminates by fuel
+    requires sp <= dfs_class.length && sp <= dfs_nid.length && dfs_class.length <= 1048576u64 && rem_unvisited <= 1048576u64 && rem_edges <= 1048576u64
+    terminates by 2u64 * rem_unvisited + rem_edges + sp
 {
-    transition (sp == 0u64 || fuel == 0u64) {
+    transition (sp == 0u64) {
         true -> out_len,
         false -> {
             let top: u64 = sp - 1u64;
-            transition (top >= dfs_class.length || top >= dfs_nid.length) {
-                true -> out_len,
+            let cur: u64 = dfs_class[top];
+            let nid: u64 = dfs_nid[top];
+            transition (nid == |en|::EMPTY_SLOT || nid >= nodes.length || nid >= node_next.length) {
+                true -> {
+                    _ = set_u8_if(cur, 2u8, state);
+                    let next_out: u64 = topo_emit_out(out_order, out_len, cur);
+                    topo_dfs_loop(parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, top, next_out, rem_unvisited, rem_edges)
+                },
                 false -> {
-                    let cur: u64 = dfs_class[top];
-                    let nid: u64 = dfs_nid[top];
-                    transition (nid == |en|::EMPTY_SLOT || nid >= nodes.length || nid >= node_next.length) {
+                    dfs_nid[top] = node_next[nid];
+                    let n: |en|::ENode = nodes[nid];
+                    let arity: u8 = |en|::enode_arity(n.kind);
+                    let sp1: u64 = topo_push_child_if(arity >= 1u8, n.a, parent, class_head, state, dfs_class, dfs_nid, sp);
+                    let sp2: u64 = topo_push_child_if(arity >= 2u8, n.b, parent, class_head, state, dfs_class, dfs_nid, sp1);
+                    let sp3: u64 = topo_push_child_if(arity >= 3u8, n.c, parent, class_head, state, dfs_class, dfs_nid, sp2);
+                    let added: u64 = sp3 - sp;
+                    transition (rem_edges > 0u64 && added <= rem_unvisited) {
+                        false -> out_len,
                         true -> {
-                            _ = set_u8_if(cur, 2u8, state);
-                            let next_out: u64 = topo_emit_out(out_order, out_len, cur);
-                            topo_dfs_loop(parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, top, next_out, fuel - 1u64)
-                        },
-                        false -> {
-                            dfs_nid[top] = node_next[nid];
-                            let n: |en|::ENode = nodes[nid];
-                            let arity: u8 = |en|::enode_arity(n.kind);
-                            let sp1: u64 = topo_push_child_if(arity >= 1u8, n.a, parent, class_head, state, dfs_class, dfs_nid, sp);
-                            let sp2: u64 = topo_push_child_if(arity >= 2u8, n.b, parent, class_head, state, dfs_class, dfs_nid, sp1);
-                            let sp3: u64 = topo_push_child_if(arity >= 3u8, n.c, parent, class_head, state, dfs_class, dfs_nid, sp2);
-                            topo_dfs_loop(parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, sp3, out_len, fuel - 1u64)
+                            let next_rem_u: u64 = rem_unvisited - added;
+                            let next_rem_e: u64 = rem_edges - 1u64;
+                            transition (2u64 * next_rem_u + next_rem_e + sp3 < 2u64 * rem_unvisited + rem_edges + sp) {
+                                true ->
+                                    topo_dfs_loop(
+                                        parent,
+                                        nodes,
+                                        class_head,
+                                        node_next,
+                                        state,
+                                        dfs_class,
+                                        dfs_nid,
+                                        out_order,
+                                        sp3,
+                                        out_len,
+                                        next_rem_u,
+                                        next_rem_e
+                                    ),
+                                false -> out_len
+                            }
                         }
                     }
                 }
@@ -1514,7 +1601,6 @@ machine rebuild_classes_loop(
                     let old_head: u64 = class_head[c];
                     class_head[c] = |en|::EMPTY_SLOT;
                     class_tail[c] = |en|::EMPTY_SLOT;
-                    let nlen: u64 = nodes.length;
                     let hc1: u64 = rebuild_one_class(
                         c,
                         old_head,
@@ -1527,7 +1613,7 @@ machine rebuild_classes_loop(
                         class_tail,
                         hc_slots,
                         hc_count,
-                        nlen
+                        0u64
                     );
                     rebuild_classes_loop(c + 1u64, class_count, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, hc1)
                 }
@@ -1580,11 +1666,12 @@ machine rebuild_one_class(
     class_tail: @mutable [u64],
     hc_slots: @mutable [u64],
     hc_count: u64,
-    fuel: u64
+    visited: u64
 ) -> u64
-    terminates by fuel
+    requires visited <= nodes.length
+    terminates by nodes.length - visited
 {
-    transition (nid == |en|::EMPTY_SLOT || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length || nid >= node_class.length) {
+    transition (nid == |en|::EMPTY_SLOT || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length || nid >= node_class.length) {
         true -> hc_count,
         false -> {
             let next_nid: u64 = node_next[nid];
@@ -1592,7 +1679,7 @@ machine rebuild_one_class(
             let arity: u8 = |en|::enode_arity(canon.kind);
             let self_ref: bool = (arity >= 1u8 && canon.a == c) || (arity >= 2u8 && canon.b == c) || (arity >= 3u8 && canon.c == c);
             let next_hc: u64 = rebuild_keep_node(self_ref, c, nid, canon, node_count, nodes, node_class, node_next, class_head, class_tail, hc_slots, hc_count);
-            rebuild_one_class(c, next_nid, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, next_hc, fuel - 1u64)
+            rebuild_one_class(c, next_nid, node_count, parent, nodes, node_class, node_next, class_head, class_tail, hc_slots, next_hc, visited + 1u64)
         }
     }
 }
@@ -1607,7 +1694,7 @@ machine update_one_class_range(
 ) -> u64 {
     transition (c < class_head.length && c < ranges.length) {
         true -> {
-            let merged: ValueRange = fold_class_ranges(class_head[c], parent, nodes, node_next, ranges, ranges[c], nodes.length);
+            let merged: ValueRange = fold_class_ranges(class_head[c], parent, nodes, node_next, ranges, ranges[c], 0u64);
             ranges[c] = merged;
             1u64
         },
@@ -1645,16 +1732,17 @@ machine fold_class_ranges(
     node_next: @[u64],
     ranges: @[ValueRange],
     acc: ValueRange,
-    fuel: u64
+    visited: u64
 ) -> ValueRange
-    terminates by fuel
+    requires visited <= nodes.length
+    terminates by nodes.length - visited
 {
-    transition (nid == |en|::EMPTY_SLOT || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length) {
+    transition (nid == |en|::EMPTY_SLOT || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length) {
         true -> acc,
         false -> {
             let derived: ValueRange = derive_node_range(parent, ranges, nodes[nid]);
             let next_acc: ValueRange = range_refine(acc, derived);
-            fold_class_ranges(node_next[nid], parent, nodes, node_next, ranges, next_acc, fuel - 1u64)
+            fold_class_ranges(node_next[nid], parent, nodes, node_next, ranges, next_acc, visited + 1u64)
         }
     }
 }

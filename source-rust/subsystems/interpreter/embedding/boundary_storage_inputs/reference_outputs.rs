@@ -182,16 +182,23 @@ pub(crate) fn stage(
                             std::cmp::Ordering::Equal => return Some(first.1),
                             std::cmp::Ordering::Greater => {}
                         }
-                        let last = source_cases.last()?;
+                        let last_index = source_cases.len() - 1;
+                        if last_index == 0 {
+                            return None;
+                        }
+                        let last = &source_cases[last_index];
                         match prefix.cmp(last.0.as_slice()) {
                             std::cmp::Ordering::Greater => return None,
                             std::cmp::Ordering::Equal => return Some(last.1),
                             std::cmp::Ordering::Less => {}
                         }
-                        source_cases
+                        if last_index <= 1 {
+                            return None;
+                        }
+                        source_cases[1..last_index]
                             .binary_search_by(|(path, _)| path.as_slice().cmp(prefix))
                             .ok()
-                            .map(|case_index| source_cases[case_index].1)
+                            .map(|offset| source_cases[offset + 1].1)
                     },
                 )?;
                 if !active {

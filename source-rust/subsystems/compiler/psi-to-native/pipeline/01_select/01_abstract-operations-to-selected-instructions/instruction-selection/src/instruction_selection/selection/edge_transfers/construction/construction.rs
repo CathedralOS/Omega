@@ -25,8 +25,15 @@ pub(crate) fn prepare(
     mut edge_work: Vec<super::EdgeWork>,
     allow_vector128_copy: bool,
 ) -> Result<(), SelectedInstructionError> {
-    // Preserve full-width loop arguments when selection admitted ZMM operations.
+    // Preserve full-width loop arguments when selection admitted ZMM operations
+    // and at least one successor carries a structural binding.
+    let has_structural_bindings = function.blocks.iter().any(|block| {
+        terminator_successors(&block.terminator)
+            .iter()
+            .any(|successor| !successor.structural_bindings.is_empty())
+    });
     let allow_vector512_copy = allow_vector128_copy
+        && has_structural_bindings
         && function.blocks.iter().any(|block| {
             block.instructions.iter().any(|instruction| {
                 matches!(
@@ -43,17 +50,21 @@ pub(crate) fn prepare(
             .sum::<usize>();
     let mut bridges = Vec::new();
     let entry_block = function.entry_block;
-    let max_block_id = function
-        .blocks
-        .iter()
-        .map(|block| block.id.0 as usize)
-        .max()
-        .unwrap_or(0);
-    let mut fallthrough_chains = FallthroughChainIndex::with_capacity(max_block_id + 1);
     let has_conditional_branch = function
         .blocks
         .iter()
         .any(|block| is_conditional_branch_terminator(&block.terminator));
+    let mut fallthrough_chains = if has_conditional_branch {
+        let max_block_id = function
+            .blocks
+            .iter()
+            .map(|block| block.id.0 as usize)
+            .max()
+            .unwrap_or(0);
+        FallthroughChainIndex::with_capacity(max_block_id + 1)
+    } else {
+        FallthroughChainIndex::with_capacity(0)
+    };
     let heat = if has_conditional_branch {
         BlockHeatAnalysis::compute(&function.blocks, entry_block)
     } else {
@@ -274,15 +285,17 @@ pub(crate) fn prepare(
                     }
                     Ok(())
                 };
-            let initial_inputs: Vec<VirtualRegisterId> =
-                active.iter().map(|(_, argument, _)| *argument).collect();
-            emit_scalar_copies(
-                &initial_inputs,
-                &mut snapshots,
-                &mut instructions,
-                contracts,
-                &mut next_instruction,
-            )?;
+            if !active.is_empty() {
+                let initial_inputs: Vec<VirtualRegisterId> =
+                    active.iter().map(|(_, argument, _)| *argument).collect();
+                emit_scalar_copies(
+                    &initial_inputs,
+                    &mut snapshots,
+                    &mut instructions,
+                    contracts,
+                    &mut next_instruction,
+                )?;
+            }
             let scalar_references = {
                 let mut emission = Emission {
                     function: function_index,
@@ -345,13 +358,15 @@ pub(crate) fn prepare(
             // descriptor, scalar-reference, and address stores so no store
             // instruction can read a target block parameter while its
             // incoming edge-transfer argument is already live.
-            emit_scalar_copies(
-                &snapshots,
-                &mut transfers,
-                &mut instructions,
-                contracts,
-                &mut next_instruction,
-            )?;
+            if !active.is_empty() {
+                emit_scalar_copies(
+                    &snapshots,
+                    &mut transfers,
+                    &mut instructions,
+                    contracts,
+                    &mut next_instruction,
+                )?;
+            }
             let mut position = 0;
             for binding in &mut continuation.bindings {
                 if let SelectedValueTransport::Registers { argument, .. } = &mut binding.transport {
@@ -523,6 +538,7 @@ struct BlockHeatAnalysis {
     block_index: Vec<usize>,
     heat: Vec<u32>,
     idom: Vec<usize>,
+    rpo_num: Vec<usize>,
 }
 
 impl BlockHeatAnalysis {
@@ -531,6 +547,7 @@ impl BlockHeatAnalysis {
             block_index: Vec::new(),
             heat: Vec::new(),
             idom: Vec::new(),
+            rpo_num: Vec::new(),
         }
     }
 
@@ -552,11 +569,24 @@ impl BlockHeatAnalysis {
         // 1. Function-exit blocks (no intra-function successors, or Jump chains to them).
         let mut exits = vec![false; n];
         let mut any_exit = false;
+        let mut succ_offsets = Vec::with_capacity(n + 1);
+        let mut succ_targets = Vec::with_capacity(n.saturating_mul(2));
+        succ_offsets.push(0);
         for (idx, block) in blocks.iter().enumerate() {
-            if terminator_successors(&block.terminator).is_empty() {
+            let successors = terminator_successors(&block.terminator);
+            if successors.is_empty() {
                 exits[idx] = true;
                 any_exit = true;
+            } else {
+                for s in successors {
+                    if let Some(&target_idx) = block_index.get(s.block.0 as usize)
+                        && target_idx != usize::MAX
+                    {
+                        succ_targets.push(target_idx);
+                    }
+                }
             }
+            succ_offsets.push(succ_targets.len());
         }
         if any_exit {
             loop {
@@ -580,20 +610,7 @@ impl BlockHeatAnalysis {
             }
         }
 
-        // 2. Reachable RPO and predecessor lists from `entry_block`.
-        let mut succs: Vec<Vec<usize>> = Vec::with_capacity(n);
-        for block in blocks {
-            let mut out = Vec::new();
-            for s in terminator_successors(&block.terminator) {
-                if let Some(&target_idx) = block_index.get(s.block.0 as usize)
-                    && target_idx != usize::MAX
-                {
-                    out.push(target_idx);
-                }
-            }
-            succs.push(out);
-        }
-
+        // 2. Reachable RPO from `entry_block`.
         let mut rpo = Vec::with_capacity(n);
         let mut rpo_num = vec![usize::MAX; n];
         let entry_idx = block_index
@@ -613,7 +630,8 @@ impl BlockHeatAnalysis {
                 }
                 visited[node] = true;
                 stack.push((node, true));
-                for &target in succs[node].iter().rev() {
+                let range = succ_offsets[node]..succ_offsets[node + 1];
+                for &target in succ_targets[range].iter().rev() {
                     if !visited[target] {
                         stack.push((target, false));
                     }
@@ -625,11 +643,53 @@ impl BlockHeatAnalysis {
             }
         }
 
-        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+        // Fast path for acyclic CFGs: if no reachable edge retreats in RPO
+        // (`rpo_num[v] <= rpo_num[u]`), there are zero loops and zero backedges.
+        let mut has_retreating_edge = false;
+        let mut pred_counts = vec![0usize; n];
+        let mut total_reachable_edges = 0usize;
         for &u in &rpo {
-            for &v in &succs[u] {
+            let u_rpo = rpo_num[u];
+            for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
                 if rpo_num[v] != usize::MAX {
-                    preds[v].push(u);
+                    pred_counts[v] += 1;
+                    total_reachable_edges += 1;
+                    if rpo_num[v] <= u_rpo {
+                        has_retreating_edge = true;
+                    }
+                }
+            }
+        }
+        if !has_retreating_edge {
+            let heat = exits
+                .into_iter()
+                .map(|is_exit| if is_exit { 0 } else { 1 })
+                .collect();
+            return Self {
+                block_index,
+                heat,
+                idom: Vec::new(),
+                rpo_num,
+            };
+        }
+
+        // Flat CSR predecessor lists for reachable blocks.
+        let mut pred_offsets = Vec::with_capacity(n + 1);
+        let mut pred_cursor = Vec::with_capacity(n);
+        let mut running = 0usize;
+        pred_offsets.push(0);
+        for &count in &pred_counts {
+            pred_cursor.push(running);
+            running += count;
+            pred_offsets.push(running);
+        }
+        let mut pred_targets = vec![0usize; total_reachable_edges];
+        for &u in &rpo {
+            for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
+                if rpo_num[v] != usize::MAX {
+                    let slot = pred_cursor[v];
+                    pred_targets[slot] = u;
+                    pred_cursor[v] = slot + 1;
                 }
             }
         }
@@ -653,7 +713,7 @@ impl BlockHeatAnalysis {
                 let mut changed = false;
                 for &b in rpo.iter().skip(1) {
                     let mut new_idom = usize::MAX;
-                    for &p in &preds[b] {
+                    for &p in &pred_targets[pred_offsets[b]..pred_offsets[b + 1]] {
                         if idom[p] != usize::MAX {
                             new_idom = if new_idom == usize::MAX {
                                 p
@@ -674,39 +734,60 @@ impl BlockHeatAnalysis {
         }
 
         let dominates_idx = |a: usize, b: usize| -> bool {
-            if a == usize::MAX || b == usize::MAX || idom[b] == usize::MAX {
+            if a == usize::MAX
+                || b == usize::MAX
+                || idom[b] == usize::MAX
+                || rpo_num[a] > rpo_num[b]
+            {
                 return false;
             }
+            let a_rpo = rpo_num[a];
             let mut cur = b;
-            while cur != a && cur != idom[cur] {
+            while cur != a && cur != idom[cur] && rpo_num[cur] > a_rpo {
                 cur = idom[cur];
             }
             cur == a
         };
 
-        // 4. Natural loop nesting depth: group backedges by loop header and
-        // reverse-walk predecessors inside each loop body.
-        let mut backedges_by_header: Vec<Vec<usize>> = vec![Vec::new(); n];
+        // 4. Natural loop nesting depth: collect backedges `(header, latch)`
+        // in a flat Vec and reverse-walk predecessors inside each loop body.
+        let mut backedges: Vec<(usize, usize)> = Vec::new();
         for &u in &rpo {
             let u_rpo = rpo_num[u];
-            for &h in &succs[u] {
+            for &h in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
                 if rpo_num[h] <= u_rpo && dominates_idx(h, u) {
-                    backedges_by_header[h].push(u);
+                    backedges.push((h, u));
                 }
             }
+        }
+        if backedges.is_empty() {
+            let heat = exits
+                .into_iter()
+                .map(|is_exit| if is_exit { 0 } else { 1 })
+                .collect();
+            return Self {
+                block_index,
+                heat,
+                idom,
+                rpo_num,
+            };
+        }
+        if backedges.len() > 1 {
+            backedges.sort_unstable_by_key(|&(header, _)| header);
         }
         let mut loop_depth = vec![0u32; n];
         let mut seen_stamp = vec![0u32; n];
         let mut stamp = 0u32;
         let mut worklist = Vec::new();
-        for header in 0..n {
-            if backedges_by_header[header].is_empty() {
-                continue;
-            }
+        let mut edge_index = 0usize;
+        while edge_index < backedges.len() {
+            let header = backedges[edge_index].0;
             stamp += 1;
             seen_stamp[header] = stamp;
             loop_depth[header] = loop_depth[header].saturating_add(1);
-            for &latch in &backedges_by_header[header] {
+            while edge_index < backedges.len() && backedges[edge_index].0 == header {
+                let latch = backedges[edge_index].1;
+                edge_index += 1;
                 if seen_stamp[latch] != stamp {
                     seen_stamp[latch] = stamp;
                     loop_depth[latch] = loop_depth[latch].saturating_add(1);
@@ -714,7 +795,7 @@ impl BlockHeatAnalysis {
                 }
             }
             while let Some(node) = worklist.pop() {
-                for &pred in &preds[node] {
+                for &pred in &pred_targets[pred_offsets[node]..pred_offsets[node + 1]] {
                     if seen_stamp[pred] != stamp {
                         seen_stamp[pred] = stamp;
                         loop_depth[pred] = loop_depth[pred].saturating_add(1);
@@ -738,6 +819,7 @@ impl BlockHeatAnalysis {
             block_index,
             heat,
             idom,
+            rpo_num,
         }
     }
 
@@ -747,6 +829,13 @@ impl BlockHeatAnalysis {
             .copied()
             .filter(|&idx| idx != usize::MAX)
             .map_or(1, |idx| self.heat[idx])
+    }
+
+    fn is_loop_backedge(&self, source: SelectedBlockId, target: SelectedBlockId) -> bool {
+        if self.idom.is_empty() {
+            return false;
+        }
+        self.dominates(target, source)
     }
 
     fn dominates(&self, a: SelectedBlockId, b: SelectedBlockId) -> bool {
@@ -764,11 +853,18 @@ impl BlockHeatAnalysis {
         else {
             return false;
         };
-        if self.idom[b_idx] == usize::MAX {
+        if self.idom.get(b_idx).copied().unwrap_or(usize::MAX) == usize::MAX {
             return false;
         }
+        if !self.rpo_num.is_empty() && self.rpo_num[a_idx] > self.rpo_num[b_idx] {
+            return false;
+        }
+        let a_rpo = self.rpo_num.get(a_idx).copied().unwrap_or(0);
         let mut cur = b_idx;
         while cur != a_idx && cur != self.idom[cur] {
+            if !self.rpo_num.is_empty() && self.rpo_num[cur] <= a_rpo {
+                break;
+            }
             cur = self.idom[cur];
         }
         cur == a_idx
@@ -865,7 +961,7 @@ fn maybe_invert_branch_for_fallthrough(
     // invert so the hotter continuation falls through — either directly or via
     // its already-required edge-transfer bridge — without adding any bridge.
     let prefer_hot_fallthrough = taken_heat > fallthrough_heat
-        && !heat.dominates(taken.block, source.id)
+        && !heat.is_loop_backedge(source.id, taken.block)
         && fallthrough_no_work
         && (taken_direct_ok || !taken_no_work);
     if !avoid_fallthrough_bridge && !prefer_hot_fallthrough {
@@ -1039,6 +1135,7 @@ mod tests {
             block_index: (0..exits.len()).collect(),
             heat: exits.iter().map(|&e| if e { 0 } else { 1 }).collect(),
             idom: vec![usize::MAX; exits.len()],
+            rpo_num: Vec::new(),
         }
     }
 

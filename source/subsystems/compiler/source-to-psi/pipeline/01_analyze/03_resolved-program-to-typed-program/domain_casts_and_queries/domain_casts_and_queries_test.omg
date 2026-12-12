@@ -380,3 +380,41 @@ public machine test_incremental_domain_cast_step_type_reuse()
     // Step 3 (Add): before=2, after=3, target=2 (before), result=3 (after).
     require_true(steps[3u64].before_version == 2u32 && steps[3u64].after_version == 3u32 && steps[3u64].target_version == 2u32);
 }
+
+public machine test_cast_run_fast_paths_keep_remove_and_add()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    let keep_only: [u8; 2] = [|osa|::STEP_KIND_KEEP, |osa|::STEP_KIND_KEEP];
+    let p_keep: |osa|::CastRunFastPaths = |osa|::plan_cast_run_fast_paths(@keep_only[..]);
+    require_true(!p_keep.has_add && !p_keep.has_remove);
+    require_true(!p_keep.needs_ancestor_check && !p_keep.needs_initial_atoms && !p_keep.needs_added_domains_scan);
+
+    let remove_only: [u8; 2] = [|osa|::STEP_KIND_KEEP, |osa|::STEP_KIND_REMOVE];
+    let p_rem: |osa|::CastRunFastPaths = |osa|::plan_cast_run_fast_paths(@remove_only[..]);
+    require_true(!p_rem.has_add && p_rem.has_remove);
+    require_true(p_rem.needs_ancestor_check && !p_rem.needs_initial_atoms && !p_rem.needs_added_domains_scan);
+
+    let with_add: [u8; 2] = [|osa|::STEP_KIND_REMOVE, |osa|::STEP_KIND_ADD];
+    let p_add: |osa|::CastRunFastPaths = |osa|::plan_cast_run_fast_paths(@with_add[..]);
+    require_true(p_add.has_add && p_add.has_remove);
+    require_true(p_add.needs_ancestor_check && p_add.needs_initial_atoms && p_add.needs_added_domains_scan);
+}
+
+public machine test_cast_before_view_wrap_and_domain_label_prefix_gate()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    // Position 0 always wraps `before` for `first_before`.
+    require_true(|osa|::step_needs_before_view_wrap(0u64, |osa|::STEP_KIND_KEEP));
+    require_true(|osa|::step_needs_before_view_wrap(0u64, |osa|::STEP_KIND_REMOVE));
+    require_true(|osa|::step_needs_before_view_wrap(0u64, |osa|::STEP_KIND_ADD));
+
+    // Subsequent positions only wrap `before` for `+Add` (`target_type = before`).
+    require_true(!|osa|::step_needs_before_view_wrap(1u64, |osa|::STEP_KIND_KEEP));
+    require_true(!|osa|::step_needs_before_view_wrap(2u64, |osa|::STEP_KIND_REMOVE));
+    require_true(|osa|::step_needs_before_view_wrap(1u64, |osa|::STEP_KIND_ADD));
+
+    require_true(!|osa|::domain_label_may_strip_carrier_prefix(false));
+    require_true(|osa|::domain_label_may_strip_carrier_prefix(true));
+}

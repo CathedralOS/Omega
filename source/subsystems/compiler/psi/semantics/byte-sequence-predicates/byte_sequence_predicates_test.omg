@@ -126,4 +126,15 @@ machine test_scalar_constants_contiguous_fast_path_and_cycles()
     let s_bad: |sc|::ScalarConstantsTable = |sc|::register_value(s2, 500u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 1u64, arg_b: 0u64 });
 
     assert_true(r_sum.found && r_sum.value == 14u64 && !r_cyc.found && r_sparse.found && r_sparse.value == 99u64 && !s_bad.valid);
+
+    // Endpoint, out-of-range, 2-element gap, and interior sparse lookup checks.
+    assert_true(|sc|::lookup_value_index(s0, 100u64) == 8u64);
+    assert_true(|sc|::lookup_value_index(s2, 50u64) == 8u64);
+    assert_true(|sc|::lookup_value_index(s2, 100u64) == 0u64);
+    assert_true(|sc|::lookup_value_index(s2, 250u64) == 8u64);
+    assert_true(|sc|::lookup_value_index(s2, 500u64) == 1u64);
+    assert_true(|sc|::lookup_value_index(s2, 999u64) == 8u64);
+    let s3: |sc|::ScalarConstantsTable = |sc|::register_value(s2, 900u64, |sc|::ScalarOrigin { kind: 1u64, arg_a: 77u64, arg_b: 0u64 });
+    assert_true(|sc|::lookup_value_index(s3, 500u64) == 1u64);
+    assert_true(|sc|::lookup_value_index(s3, 700u64) == 8u64);
 }

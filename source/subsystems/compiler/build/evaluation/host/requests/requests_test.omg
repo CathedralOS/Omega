@@ -256,7 +256,15 @@ public machine test_workspace_catalogs_and_dependency_options()
     mutable issued_svcs: [|opts|::IssuedServiceRow; 8];
     mutable issued_svc_count: u64 = 0u64;
     let svc30: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 30u32, 11u64);
-    match svc30.status == |opts|::OPT_OK {
+    let svc10: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 10u32, 11u64);
+    let svc20: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 20u32, 11u64);
+    let svc40: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 40u32, 11u64);
+    let svc40_dup: |opts|::OptionIssueResult = |opts|::issue_reflected_service(@mutable issued_svcs[..], @mutable issued_svc_count, 40u32, 11u64);
+    match svc30.status == |opts|::OPT_OK && svc10.status == |opts|::OPT_OK && svc20.status == |opts|::OPT_OK && svc40.status == |opts|::OPT_OK
+            && svc40_dup.status == |opts|::OPT_OK && issued_svc_count == 4u64 && |opts|::lookup_service_slot(@services[..], 3u64, 10u32) == 0u64
+            && |opts|::lookup_service_slot(@services[..], 3u64, 20u32) == 1u64 && |opts|::lookup_service_slot(@services[..], 3u64, 30u32) == 2u64
+            && |opts|::lookup_service_slot(@services[..], 3u64, 5u32) == |opts|::NO_PRIOR_SET && |opts|::lookup_service_slot(@services[..], 3u64, 15u32) == |opts|::NO_PRIOR_SET
+            && |opts|::lookup_service_slot(@services[..], 3u64, 99u32) == |opts|::NO_PRIOR_SET {
         true -> {
         },
         false -> fail()

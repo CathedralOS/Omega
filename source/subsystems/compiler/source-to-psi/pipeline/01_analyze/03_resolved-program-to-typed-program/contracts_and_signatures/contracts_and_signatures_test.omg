@@ -574,3 +574,69 @@ public machine test_named_implementation_namespace_path()
     );
     assert_equal_u32(err_m.status as u32, |runtime_callable_inventory|::IMPL_PATH_ERR_STALE_OR_MISMATCH as u32);
 }
+
+// 12. State signature lowering skips empty bounds/invocations/contracts and unchanged type-ref tables.
+public machine test_state_signature_lowering_fast_paths()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    let empty: |signatures_and_lifetimes|::SignatureLoweringPlan = |signatures_and_lifetimes|::plan_state_signature_fast_paths(
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        10u64,
+        10u64,
+        true
+    );
+    assert_equal_bool(empty.needs_conformance_bounds, false);
+    assert_equal_bool(empty.needs_invocations, false);
+    assert_equal_bool(empty.needs_domain_membership_contracts, false);
+    assert_equal_bool(empty.needs_invocation_lifetime_bind, false);
+
+    let full: |signatures_and_lifetimes|::SignatureLoweringPlan = |signatures_and_lifetimes|::plan_state_signature_fast_paths(
+        2u64,
+        1u64,
+        3u64,
+        1u64,
+        10u64,
+        14u64,
+        true
+    );
+    assert_equal_bool(full.needs_conformance_bounds, true);
+    assert_equal_bool(full.needs_invocations, true);
+    assert_equal_bool(full.needs_domain_membership_contracts, true);
+    assert_equal_bool(full.needs_invocation_lifetime_bind, true);
+
+    let same_owner: |signatures_and_lifetimes|::SignatureLoweringPlan = |signatures_and_lifetimes|::plan_state_signature_fast_paths(
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        10u64,
+        12u64,
+        false
+    );
+    assert_equal_bool(same_owner.needs_invocation_lifetime_bind, false);
+}
+
+// 13. Captured arguments skip allocation when ancestors have zero params/bounds, and call arguments gate owner retention.
+public machine test_captured_arguments_capacity_and_type_owner_retention()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    let zero_tp: [u32; 2] = [0u32, 0u32];
+    let zero_bd: [u32; 2] = [0u32, 0u32];
+    let cap_zero: |signatures_and_lifetimes|::CapturedArgsPlan = |signatures_and_lifetimes|::plan_captured_arguments_capacity(@zero_tp[..], @zero_bd[..]);
+    assert_equal_bool(cap_zero.total_captured == 0u64, true);
+    assert_equal_bool(cap_zero.needs_reverse_and_alloc, false);
+
+    let some_tp: [u32; 2] = [2u32, 1u32];
+    let some_bd: [u32; 2] = [1u32, 3u32];
+    let cap_some: |signatures_and_lifetimes|::CapturedArgsPlan = |signatures_and_lifetimes|::plan_captured_arguments_capacity(@some_tp[..], @some_bd[..]);
+    assert_equal_bool(cap_some.total_captured == 7u64, true);
+    assert_equal_bool(cap_some.needs_reverse_and_alloc, true);
+
+    assert_equal_bool(|signatures_and_lifetimes|::call_arguments_needs_type_owner_retention(5u64, 5u64), false);
+    assert_equal_bool(|signatures_and_lifetimes|::call_arguments_needs_type_owner_retention(5u64, 8u64), true);
+}

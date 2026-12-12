@@ -225,8 +225,10 @@ impl TerminalMachineProvenance {
                             {
                                 let start = if *boundary == first.boundary {
                                     0
+                                } else if candidates.len() == 2 {
+                                    1
                                 } else {
-                                    candidates
+                                    1 + candidates[1..]
                                         .partition_point(|candidate| candidate.boundary < *boundary)
                                 };
                                 for candidate in &candidates[start..] {
@@ -251,13 +253,26 @@ impl TerminalMachineProvenance {
                                 pairs.sort_unstable_by_key(|&(boundary_id, _)| boundary_id);
                                 pairs
                             });
-                            let start = indexed
-                                .partition_point(|&(boundary_id, _)| boundary_id < *boundary);
-                            for &(boundary_id, candidate_machine) in &indexed[start..] {
-                                if boundary_id != *boundary {
-                                    break;
+                            if let (Some(&(first_boundary, _)), Some(&(last_boundary, _))) =
+                                (indexed.first(), indexed.last())
+                                && *boundary >= first_boundary
+                                && *boundary <= last_boundary
+                            {
+                                let start = if *boundary == first_boundary {
+                                    0
+                                } else if indexed.len() == 2 {
+                                    1
+                                } else {
+                                    1 + indexed[1..].partition_point(|&(boundary_id, _)| {
+                                        boundary_id < *boundary
+                                    })
+                                };
+                                for &(boundary_id, candidate_machine) in &indexed[start..] {
+                                    if boundary_id != *boundary {
+                                        break;
+                                    }
+                                    visit(candidate_machine);
                                 }
-                                visit(candidate_machine);
                             }
                         }
                     }

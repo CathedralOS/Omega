@@ -155,6 +155,60 @@ fn readers() -> TerminalModule {
 }
 
 #[test]
+fn hidden_reference_requires_a_live_unambiguous_tail() {
+    use crate::packages::hidden_reference_referent;
+    use terminal_psi::StructuralPathSegment::{Field, FixedIndex, Referent};
+
+    fn record_fields(
+        program: &mut TerminalModule,
+        record: StructuralTypeId,
+    ) -> &mut Vec<StructuralFieldDeclaration> {
+        let row = program
+            .types
+            .structural_types
+            .iter_mut()
+            .find(|row| row.id == record)
+            .unwrap();
+        let StructuralTypeShape::Record { fields, .. } = &mut row.shape else {
+            unreachable!()
+        };
+        fields
+    }
+
+    let mut program = readers();
+    record_fields(&mut program, ty(7))[0].field_type = StructuralFieldType::Structural(ty(8));
+    let mut payload = byte_view_descriptor(8, None);
+    payload.shape = StructuralTypeShape::Record {
+        fields: vec![declaration(3, StructuralFieldType::Structural(ty(6)))],
+        storage: StructuralRecordStorage::Packed,
+    };
+    let mut array = byte_view_descriptor(9, None);
+    array.shape = StructuralTypeShape::FixedArray {
+        element: ty(7),
+        length: terminal_psi::ArrayExtent::Literal(2),
+    };
+    program.types.structural_types.extend([payload, array]);
+    let path = [
+        FixedIndex(1),
+        Field(TerminalIdentityIndex(1)),
+        Field(TerminalIdentityIndex(3)),
+        Referent,
+    ];
+    let selected = |module: &TerminalModule| hidden_reference_referent(module, ty(9), &path[..3]);
+    assert_eq!(selected(&program), Some(ty(1)));
+    assert_eq!(hidden_reference_referent(&program, ty(9), &path), None);
+    for (identity, field_id) in [(3, 4), (4, 3)] {
+        let mut duplicate = declaration(field_id, StructuralFieldType::Structural(ty(6)));
+        duplicate.identity = TerminalIdentityIndex(identity);
+        record_fields(&mut program, ty(8)).push(duplicate);
+        assert_eq!(selected(&program), None);
+        record_fields(&mut program, ty(8)).pop();
+    }
+    record_fields(&mut program, ty(8))[0].relevance = language_core::BindingRelevance::Erased;
+    assert_eq!(selected(&program), None);
+}
+
+#[test]
 fn a_closed_callback_preserves_an_unpassed_exclusive_input() {
     let mut module = readers();
     let machine = &mut module.machines[0];
@@ -682,6 +736,78 @@ fn result(slot: u64, ty: StructuralTypeId) -> OperationResult {
 }
 
 #[test]
+fn only_a_move_can_use_the_checked_owner_substitution() {
+    use crate::descriptor_lifetimes::StructuralTypeIndex;
+    use crate::structural_qualifications::Memberships;
+
+    let mut program = shared_pair_projections();
+    let mut names = std::mem::take(&mut program.identities).into_builder();
+    let owner = names.intern("declaration of Owner");
+    for (witness, carrier, name) in [(1, 6, "public"), (2, 8, "opened")] {
+        let argument = format!("named(name({name}))");
+        program.types.structural_types[witness - 1].identity = names.intern(&argument);
+        let row = &mut program.types.structural_types[carrier - 1];
+        row.identity = names.intern(&format!("generic(name(Owner),{argument})"));
+        row.declaration_identity = owner;
+        row.shape = StructuralTypeShape::Record {
+            fields: vec![],
+            storage: StructuralRecordStorage::Packed,
+        };
+    }
+    program.identities = names.build();
+    program.execution.packages.sites.truncate(1);
+    let machine = &mut program.machines[0];
+    machine.structural_places.truncate(3);
+    machine.blocks[0].operations.truncate(1);
+    let operation = &mut machine.blocks[0].operations[0];
+    let copy = operation.kind.clone();
+    operation.kind = O::MoveStructuralValue {
+        source: StructuralArgument {
+            place: place(1),
+            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
+            access: StructuralAccess::Owned,
+        },
+    };
+    let sites = check_package_sites(&program).expect("an owner projected at its opening");
+    let machine = &program.machines[0];
+    let operation = &machine.blocks[0].operations[0];
+    let types = StructuralTypeIndex::new(&program.types.structural_types);
+    let carries = |operation, public_type, memberships: &Memberships| {
+        let standalone =
+            sites.moved_owner_carries(&program, machine, operation, public_type, memberships);
+        assert_eq!(
+            standalone,
+            sites.moved_owner_carries_indexed(
+                &program,
+                Some(&types),
+                machine,
+                operation,
+                public_type,
+                memberships,
+            )
+        );
+        standalone
+    };
+    let mut public = Memberships::default();
+    assert!(carries(operation, ty(6), &public));
+    assert!(!carries(operation, ty(8), &public));
+    let mut copied = operation.clone();
+    copied.kind = copy;
+    assert!(!carries(&copied, ty(6), &public));
+    let domain = semantic_vocabulary::StructuralDomainId::new(1).unwrap();
+    public.whole.push(domain);
+    assert!(!carries(operation, ty(6), &public));
+    public.whole.clear();
+    public
+        .projected
+        .push(terminal_psi::StructuralPathQualification {
+            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
+            domain,
+        });
+    assert!(!carries(operation, ty(6), &public));
+}
+
+#[test]
 fn a_field_read_through_an_alias_must_reach_its_recorded_package() {
     let mut program = readers();
     program.machines[0].structural_places = vec![
@@ -1133,6 +1259,132 @@ fn package_sites_expire_the_saved_callback_if_a_call_lends_the_record_or_foreign
 }
 
 #[test]
+fn canonical_package_access_checks_each_owner_and_the_observed_field() {
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Segment;
+    let mut program = repeated_reader_with_output();
+    program.execution.packages.sites.clear();
+    program.execution.packages.openings.clear();
+    program.machines[0].blocks[0].operations.truncate(1);
+    let mut readers = byte_view_descriptor(9, None);
+    readers.shape = StructuralTypeShape::FixedArray {
+        element: ty(7),
+        length: terminal_psi::ArrayExtent::Literal(2),
+    };
+    let case = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
+    let mut choice = byte_view_descriptor(10, None);
+    choice.shape = StructuralTypeShape::Sum {
+        cases: vec![terminal_psi::StructuralCaseDeclaration {
+            declaration_identity: Default::default(),
+            id: case,
+            identity: TerminalIdentityIndex(10),
+            fields: vec![declaration(5, StructuralFieldType::Structural(ty(7)))],
+        }],
+    };
+    let mut wrapper = byte_view_descriptor(11, None);
+    wrapper.shape = StructuralTypeShape::Record {
+        fields: vec![
+            declaration(3, StructuralFieldType::Structural(ty(9))),
+            declaration(4, StructuralFieldType::Structural(ty(10))),
+        ],
+        storage: StructuralRecordStorage::Packed,
+    };
+    program
+        .types
+        .structural_types
+        .extend([readers, choice, wrapper]);
+    program.machines[0].structural_parameters[0].structural_type = ty(11);
+    let mut check = |operation| {
+        program.machines[0].blocks[0].operations[0].kind = operation;
+        check_package_sites(&program).err()
+    };
+    let observed = |index| O::ScalarStructuralField {
+        source: place(1),
+        path: vec![Segment::Field(field(3)), Segment::FixedIndex(index)],
+        field: field(2),
+    };
+    let unopened = Some("canonical operation enters a package field without its opening");
+    assert_eq!(check(observed(1)), unopened);
+    assert_eq!(check(observed(2)), None);
+    assert_eq!(
+        check(O::ScalarStructuralField {
+            source: place(1),
+            path: vec![
+                Segment::Field(field(4)),
+                Segment::Case(case),
+                Segment::Field(field(5))
+            ],
+            field: field(2),
+        }),
+        unopened
+    );
+    // The invalid suffix cannot conceal a protected prefix.
+    assert_eq!(
+        check(O::StructuralCaseLeafCopy {
+            source: place(1),
+            path: vec![
+                Segment::Field(field(3)),
+                Segment::FixedIndex(0),
+                Segment::Field(field(2)),
+                Segment::Field(field(99)),
+            ],
+        }),
+        unopened
+    );
+}
+
+#[test]
+fn package_witness_search_follows_sparse_cycles_across_words() {
+    let mut program = repeated_reader_with_output();
+    program.execution.packages.sites.clear();
+    program.execution.packages.openings.clear();
+    program.machines[0].blocks[0].operations.truncate(1);
+    let sparse = ty(1_000_003);
+    let types = &mut program.types.structural_types;
+    for identity in 9..=128 {
+        let mut row = byte_view_descriptor(identity, None);
+        row.shape = StructuralTypeShape::Record {
+            fields: vec![],
+            storage: StructuralRecordStorage::Packed,
+        };
+        types.push(row);
+    }
+    let mut cycle = byte_view_descriptor(129, None);
+    cycle.id = sparse;
+    cycle.shape = StructuralTypeShape::Record {
+        fields: vec![
+            declaration(
+                1,
+                StructuralFieldType::Scalar(ScalarType::Callable(callable(1))),
+            ),
+            declaration(2, StructuralFieldType::Structural(ty(65))),
+        ],
+        storage: StructuralRecordStorage::Packed,
+    };
+    types.push(cycle);
+    let contract = &mut program.execution.callables.contracts[0];
+    contract.structural_parameters = vec![param(1, sparse), param(2, ty(64))];
+    contract.proof.structural_parameters = contract.structural_parameters.clone();
+    check_package_sites(&program).expect("the cycle does not reach a package witness");
+
+    // The two parameter branches cross the boundary between slots 63 and 64.
+    for slot in [63, 64] {
+        let shape = &mut program.types.structural_types[slot].shape;
+        let saved = std::mem::replace(
+            shape,
+            StructuralTypeShape::FixedArray {
+                element: ty(6),
+                length: terminal_psi::ArrayExtent::Literal(2),
+            },
+        );
+        assert_eq!(
+            check_package_sites(&program).err(),
+            Some("operation enters a package field without its checked opening")
+        );
+        program.types.structural_types[slot].shape = saved;
+    }
+}
+
+#[test]
 fn package_sites_keep_a_fixed_reader_index_across_a_scalar_output_write() {
     let mut program = repeated_reader_with_output();
     let mut index = value(9);
@@ -1170,8 +1422,13 @@ fn package_sites_keep_a_fixed_reader_index_across_a_scalar_output_write() {
         }
         indexed
     };
-    check_package_sites(&indexed(StructuralPathSegment::FixedIndex(0)))
-        .expect("a literal index is unaffected by an output write");
+    let mut fixed = indexed(StructuralPathSegment::FixedIndex(0));
+    check_package_sites(&fixed).expect("a literal index is unaffected by an output write");
+    fixed.execution.packages.sites.remove(0);
+    assert_eq!(
+        check_package_sites(&fixed).err(),
+        Some("operation enters a package field without its checked opening")
+    );
     assert_callback_expires(indexed(StructuralPathSegment::RuntimeIndex {
         index: ValueId::new(9).unwrap(),
         obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),

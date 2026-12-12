@@ -310,3 +310,84 @@ public machine validate_relation_family_result(
         false -> CONTRACT_CHECK_ERR_RELATION_NOT_TYPE
     }
 }
+
+public data SignatureLoweringPlan [copy] {
+    needs_conformance_bounds: bool;
+    needs_invocations: bool;
+    needs_domain_membership_contracts: bool;
+    needs_invocation_lifetime_bind: bool;
+}
+
+public data CapturedArgsPlan [copy] {
+    total_captured: u64;
+    needs_reverse_and_alloc: bool;
+}
+
+// Mirrors `callable_signature::lower_state_signature`: skips empty bounds,
+// empty invokes, empty domain-constrained parameters, and invocation lifetime
+// binding when no own lifetimes exist or no new type references were added.
+public machine plan_state_signature_fast_paths(
+    conformance_bounds_count: u64,
+    invokes_count: u64,
+    domain_constrained_count: u64,
+    lifetime_param_count: u64,
+    type_ref_count_before: u64,
+    type_ref_count_after: u64,
+    symbol_valid_and_distinct: bool
+) -> SignatureLoweringPlan {
+    SignatureLoweringPlan {
+        needs_conformance_bounds: conformance_bounds_count > 0u64,
+        needs_invocations: invokes_count > 0u64,
+        needs_domain_membership_contracts: domain_constrained_count > 0u64,
+        needs_invocation_lifetime_bind: symbol_valid_and_distinct && (lifetime_param_count > 0u64) && (type_ref_count_after > type_ref_count_before)
+    }
+}
+
+machine sum_captured_counts(
+    type_param_counts: @[u32],
+    bound_counts: @[u32],
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires type_param_counts.length <= 4096u64
+    requires bound_counts.length == type_param_counts.length
+    requires cursor <= type_param_counts.length
+    requires acc <= 100000000000000u64
+    terminates by type_param_counts.length - cursor
+{
+    transition cursor == type_param_counts.length {
+        true -> acc,
+        false -> {
+            let add_tp: u64 = type_param_counts[cursor] as u64;
+            let add_bd: u64 = bound_counts[cursor] as u64;
+            let next_acc: u64 = acc + add_tp + add_bd;
+            transition next_acc <= 100000000000000u64 {
+                true -> sum_captured_counts(type_param_counts, bound_counts, cursor + 1u64, next_acc),
+                false -> sum_captured_counts(type_param_counts, bound_counts, cursor + 1u64, 100000000000000u64)
+            }
+        }
+    }
+}
+
+// Mirrors `lexical_context::captured_arguments` pre-sizing fast path: avoids
+// reversing the enclosing chain and allocating when ancestors have no static
+// parameters or conformance bounds.
+public machine plan_captured_arguments_capacity(
+    ancestor_type_param_counts: @[u32],
+    ancestor_bound_counts: @[u32]
+) -> CapturedArgsPlan
+    requires ancestor_type_param_counts.length <= 4096u64
+    requires ancestor_bound_counts.length == ancestor_type_param_counts.length
+{
+    let total: u64 = sum_captured_counts(ancestor_type_param_counts, ancestor_bound_counts, 0u64, 0u64);
+    CapturedArgsPlan { total_captured: total, needs_reverse_and_alloc: total > 0u64 }
+}
+
+// Mirrors `lexical_context::call_arguments`: only retains new type owners when
+// lowering authored arguments inserted at least one new type reference.
+public machine call_arguments_needs_type_owner_retention(
+    type_ref_count_before: u64,
+    type_ref_count_after: u64
+) -> bool {
+    type_ref_count_after > type_ref_count_before
+}

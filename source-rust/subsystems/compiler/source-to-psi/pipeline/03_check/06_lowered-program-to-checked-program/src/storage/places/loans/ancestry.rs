@@ -451,7 +451,13 @@ impl<'a> super::super::Storage<'a> {
             if child.selected_parents.is_empty() {
                 return Ok(false);
             }
-            let position = index(child.obligation.get());
+            let position = by_obligation
+                .get(index(child.obligation.get()))
+                .copied()
+                .flatten()
+                .ok_or_else(|| {
+                    self.foreign(concerns, "loan ancestry names no actual parent occurrence")
+                })?;
             match visited.get(position).copied().flatten() {
                 Some(Ancestry::Checked(verdict)) => return Ok(verdict),
                 Some(Ancestry::Visiting) => {
@@ -497,28 +503,38 @@ impl<'a> super::super::Storage<'a> {
 
     /// Keep every possible parent alive until the selected child ends.
     /// Retaining a parent never gives its authority to another descriptor.
-    pub(super) fn retain_ancestors(&self, formed: &mut [Formed]) -> Checked<()> {
-        let mut positions = formed
+    pub(super) fn retain_ancestors(
+        &self,
+        formed: &mut [Formed],
+        by_obligation: &[Option<usize>],
+    ) -> Checked<()> {
+        if !formed
             .iter()
-            .enumerate()
-            .map(|(position, loan)| (loan.obligation, position))
-            .collect::<Vec<_>>();
-        positions.sort_unstable_by_key(|(identity, _)| *identity);
+            .any(|loan| loan.immediate_parents().next().is_some())
+        {
+            return Ok(());
+        }
         let mut parent_indices = Vec::new();
         let mut parents = Vec::with_capacity(formed.len());
         let mut children = vec![0usize; formed.len()];
         for loan in formed.iter() {
             let start = parent_indices.len();
             for &identity in loan.immediate_parents() {
-                let position = positions
-                    .binary_search_by_key(&identity, |(identity, _)| *identity)
-                    .map_err(|_| {
+                let parent = by_obligation
+                    .get(index(identity.get()))
+                    .copied()
+                    .flatten()
+                    .filter(|&slot| {
+                        formed
+                            .get(slot)
+                            .is_some_and(|row| row.obligation == identity)
+                    })
+                    .ok_or_else(|| {
                         self.foreign(
                             Construct::Obligation(loan.obligation),
                             "loan ancestry names no actual parent occurrence",
                         )
                     })?;
-                let parent = positions[position].1;
                 children[parent] += 1;
                 parent_indices.push(parent);
             }
@@ -1445,12 +1461,31 @@ impl<'a> super::super::Storage<'a> {
         }
         // Walk every ancestor chain of this loan: no root lender may be
         // activation-owned storage (other than immutable program-image bytes).
-        let mut visited = Vec::new();
+        let mut visited_mask: u64 = 0;
+        let mut visited_slots = if formed.len() > 64 {
+            vec![false; formed.len()]
+        } else {
+            Vec::new()
+        };
         let mut pending = vec![loan];
         while let Some(current) = pending.pop() {
-            match visited.binary_search(&current.obligation) {
-                Ok(_) => continue,
-                Err(pos) => visited.insert(pos, current.obligation),
+            if let Some(slot) = by_obligation
+                .get(index(current.obligation.get()))
+                .copied()
+                .flatten()
+            {
+                if formed.len() <= 64 {
+                    let bit = 1u64 << slot;
+                    if (visited_mask & bit) != 0 {
+                        continue;
+                    }
+                    visited_mask |= bit;
+                } else {
+                    if visited_slots[slot] {
+                        continue;
+                    }
+                    visited_slots[slot] = true;
+                }
             }
             let mut has_parent = false;
             for &parent_id in current.immediate_parents() {

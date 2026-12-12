@@ -4,9 +4,12 @@
 // invocations retain their entered stages on Drop, and independent callable
 // bodies remain visible as separate `NativePipelineUnit::Callable` scopes.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 #[cfg(feature = "test-support")]
-use std::sync::{Mutex, atomic::AtomicBool};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use target::TargetProfile;
 
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, StageMeta};

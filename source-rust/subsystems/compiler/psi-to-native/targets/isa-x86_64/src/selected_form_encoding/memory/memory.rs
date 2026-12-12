@@ -1,5 +1,5 @@
 use super::emit::{append_base_displacement, modrm, rex, rex64, rr64};
-use super::request_validation::{guard_canonical, resolve_registers};
+use super::request_validation::{guard_canonical, resolve_exact_gpr64_codes, resolve_gpr64_code};
 use super::{
     MachineAlternativeFamily as Family, MachineAlternativeKey, MachineEncodedControlEffect,
     MachineEncodedEffects, MachineEncodedMemoryEffect as MemEff, MachineEncodedStackEffect,
@@ -94,11 +94,7 @@ fn ordinary_request(
     if alternative != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::AlternativeMismatch);
     }
-    if operands.len() != 2 {
-        return Err(Error::OperandCountMismatch);
-    }
-    let regs = resolve_registers(physical, operands)?;
-    let (base, reg) = (regs[0], regs[1]);
+    let [base, reg] = resolve_exact_gpr64_codes::<2>(physical, operands)?;
     let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
     if matches!(
         kind,
@@ -212,7 +208,10 @@ fn mem_alu_request(
     if operands.len() != expected_ops {
         return Err(Error::OperandCountMismatch);
     }
-    let regs = resolve_registers(physical, operands)?;
+    let mut regs = [0u8; 3];
+    for (slot_index, &operand_id) in operands.iter().enumerate() {
+        regs[slot_index] = resolve_gpr64_code(physical, operand_id)?;
+    }
     let mut bytes = Vec::with_capacity(12);
     let (reads, writes, pointer_operand, byte_count) = match kind {
         Kind::CompareMemI64 { mem_on_left, .. } => {

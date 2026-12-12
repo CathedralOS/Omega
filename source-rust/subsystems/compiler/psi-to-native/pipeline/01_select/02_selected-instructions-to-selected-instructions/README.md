@@ -19,3 +19,30 @@ scratch; completed inter-stage facts belong to the representation.
 
 [Choosing when to share an intermediate value](src/aegraph/README.md) explains
 how instruction selection compares plans and what the measurements support.
+
+## How the selector compares encoded sizes
+
+The extractor compares the bytes of competing legal covers before their latency and register-pressure scores. The target encoders use the [same assumed registers as the measurements](src/aegraph/byte_measurements.md). If an alternative has no price, the entire comparison keeps the latency model. No alternative is discarded for lack of a price. The offline solver still chooses its own cover independently.
+
+A sign-extended x86-64 factor can occupy the immediate field of a multiply. For example, multiplying by 48 costs four bytes in this form. A register multiply costs seven bytes with the assumed distinct low registers, plus five bytes if it alone needs the constant. A shifted add followed by a shift costs eleven bytes. When another output needs 48, the immediate product still costs four bytes, but its plan must also pay for that output. The graph keeps all legal alternatives. It preserves a checked product's obligation and accepted fact only when the result and both original operands match.
+
+The tree estimate can charge a shared expression twice. A second estimate assumes all potentially shared expressions are available. The selector scores both complete schedules and then tries reuse of only the values in the better schedule. For example, reading two multiply inputs again in an Arm64 multiply-add can require saving them across an earlier output. An add using their existing product can avoid those saves. These estimates propose plans and do not guarantee a minimum.
+
+The last comparison prices the original and proposed sequences after placement, with copies and preserved inputs included. Only the winning sequence publishes new registers and instruction IDs. A size tie can still favor a faster or smaller schedule. The model cannot predict the final register assignment, coalescing or spills. A lower byte count does not guarantee faster execution.
+
+## Checking which instructions reached the graph
+
+With packed vector promotion enabled, a scalar function containing a foreign call used to skip graph selection entirely. The pass now sends the function to the same scalar graph optimizer used after vector promotion. The call, its scalar argument producers and its result transfers remain barriers. Independent expressions on either side can still be optimized. The scalar path skips slot and vector rewrites and compacts instruction IDs only when selection changes the function.
+
+A byte trace can omit a region without changing the optimum on any remaining graph. Set `OMEGA_DAG_COVERAGE=1` for both the instrumented compiler and the replay test to check the population separately. Use one process per trace and retain every line of stderr.
+
+```sh
+timeout 1800 mbx build --release -p omega -p selected-instructions-to-selected-instructions --features selected-instructions-to-selected-instructions/dag-bytes < /dev/null
+export OMEGA_DAG_COVERAGE=1
+timeout 300 target/release/omega build --target linux_x86_64 --target linux_arm64 --build-dir target/sites samples/programs/algorithms/dijkstra_binary_heap/build.omg < /dev/null 2>target/sites.trace
+OMEGA_DAG_TRACES="$PWD/target/sites.trace" timeout 600 mbx test -p selected-instructions-to-selected-instructions --lib --features dag-bytes aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
+```
+
+The [recorder](src/aegraph/byte_sites.rs) takes a census of the input and output plans, including terminators. It scans each function again before graph optimization. The [reader](src/aegraph/byte_site_replay.rs) pairs the plans, checks their instruction counts and reconstructs the expected regions from each visit's admission and flag markers. Each `DAGBYTES3` record must match one visit, block ordinal, starting position and width. Replacing a missing record with another occurrence of a different region fails. Older captures remain replayable with the inventory requirement off.
+
+Plan instruction counts and graph visit counts have different denominators. A function can bypass the pass, change before the pass or run through it twice. The operation counts use distinct operation IDs claimed by input instructions within a machine and stage invocation. They report how many appear on admitted instructions and how many still appear in the output. Rewriting or eliminating an instruction can remove its claim. These counts alone cannot establish fact loss, semantic equivalence or complete target coverage. The check relies on the production admission predicate and on a complete capture of the compiler process. It rejects overlapping invocations of this stage on the same architecture when machine IDs would be ambiguous.

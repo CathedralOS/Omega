@@ -1,4 +1,5 @@
 use cleanup.omg as cl;
+use dead_local_stores.omg as dls;
 
 public trait CleanupTests {
     machine run()
@@ -138,4 +139,158 @@ public machine test_interval_coverage_fallthrough_inversion_and_single_block_tra
     assert_eq_bool(|cl|::is_vreg_local_to_block(s2, 3u64), true);
     assert_eq_bool(|cl|::is_vreg_local_to_block(s3, 3u64), false);
     assert_eq_bool(|cl|::is_vreg_local_to_block(s3, 4u64), false);
+}
+
+public machine test_dead_local_stores_cfg_overwrite_and_loop_liveness()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    // Slot 0: bytes [0, 16) (base=0, size=16).
+    // b0 -> b1:
+    //   [0] store bytes [0, 8) (dead! overwritten in b1 before any read; has ops=4, work=2 -> transfers to b0 terminator!)
+    //   [1] store bytes [8, 16) (live! read in b2)
+    // b1 -> {b1, b2}:
+    //   [0] store bytes [0, 8) (live! read immediately after)
+    //   [1] load bytes [0, 8)
+    // b2 -> {}:
+    //   [0] load bytes [8, 16)
+    mutable func: |dls|::StoreCleanFunction;
+    func.slot_count = 1u64;
+    func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 16u64 };
+    func.block_count = 3u64;
+
+    func.blocks[0u64].instruction_count = 2u64;
+    func.blocks[0u64].successor_mask = 2u64; // -> b1
+    func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_JUMP;
+    func.blocks[0u64].instructions[0u64].instruction_id = 1u32;
+    func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    func.blocks[0u64].instructions[0u64].slot_index = 0u64;
+    func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
+    func.blocks[0u64].instructions[0u64].byte_width = 8u64;
+    func.blocks[0u64].instructions[0u64].provenance_ops_mask = 4u64;
+    func.blocks[0u64].instructions[0u64].provenance_work_units = 2u64;
+    func.blocks[0u64].instructions[1u64].instruction_id = 2u32;
+    func.blocks[0u64].instructions[1u64].kind_tag = |dls|::INST_STORE_RANGE;
+    func.blocks[0u64].instructions[1u64].slot_index = 0u64;
+    func.blocks[0u64].instructions[1u64].byte_offset = 8u64;
+    func.blocks[0u64].instructions[1u64].byte_width = 8u64;
+
+    func.blocks[1u64].instruction_count = 2u64;
+    func.blocks[1u64].successor_mask = 6u64; // -> b1 | b2
+    func.blocks[1u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    func.blocks[1u64].instructions[0u64].instruction_id = 3u32;
+    func.blocks[1u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    func.blocks[1u64].instructions[0u64].slot_index = 0u64;
+    func.blocks[1u64].instructions[0u64].byte_offset = 0u64;
+    func.blocks[1u64].instructions[0u64].byte_width = 8u64;
+    func.blocks[1u64].instructions[1u64].instruction_id = 4u32;
+    func.blocks[1u64].instructions[1u64].kind_tag = |dls|::INST_LOAD_RANGE;
+    func.blocks[1u64].instructions[1u64].slot_index = 0u64;
+    func.blocks[1u64].instructions[1u64].byte_offset = 0u64;
+    func.blocks[1u64].instructions[1u64].byte_width = 8u64;
+
+    func.blocks[2u64].instruction_count = 1u64;
+    func.blocks[2u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    func.blocks[2u64].instructions[0u64].instruction_id = 5u32;
+    func.blocks[2u64].instructions[0u64].kind_tag = |dls|::INST_LOAD_RANGE;
+    func.blocks[2u64].instructions[0u64].slot_index = 0u64;
+    func.blocks[2u64].instructions[0u64].byte_offset = 8u64;
+    func.blocks[2u64].instructions[0u64].byte_width = 8u64;
+
+    let res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable func);
+    let hi_mask: u64 = |dls|::byte_range_mask(8u64, 8u64);
+    assert_eq_bool(res.any_removed, true);
+    assert_eq_u64(res.removed_count, 1u64);
+    assert_eq_u64(res.live_out_masks[0u64], hi_mask);
+    assert_eq_u64(res.live_in_masks[1u64], hi_mask);
+    assert_eq_u64(func.blocks[0u64].instruction_count, 1u64);
+    assert_eq_u32(func.blocks[0u64].instructions[0u64].instruction_id, 2u32);
+    assert_eq_u64(func.blocks[0u64].terminator_provenance_ops_mask, 4u64);
+    assert_eq_u64(func.blocks[0u64].terminator_provenance_work_units, 2u64);
+}
+
+public machine test_dead_local_stores_packed_edge_reads_and_transfer_host()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    // Slot 0: bytes [0, 8), Slot 1: bytes [8, 16).
+    // b0 (TERM_OP_INVOKE_OR_TRAP, cannot transfer to terminator; has transfer host inst 10):
+    //   [0] store slot 0 [0, 8) (dead! overwritten by packed op's output; ops=8, work=3 -> transfers to host inst 10!)
+    //   [1] store slot 1 [0, 8) (live! read by packed op's input)
+    //   [2] packed read slot 1 [0, 8), write slot 0 [0, 8)
+    //   [3] pure other (is_transfer_host=true, id=10)
+    //   [4] store slot 0 [0, 8) (protected! must NOT be removed even though dead!)
+    //   [5] store slot 0 [0, 8) (has_obligations=true! must NOT be removed!)
+    mutable func: |dls|::StoreCleanFunction;
+    func.slot_count = 2u64;
+    func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    func.slots[1u64] = |dls|::SlotLayout { base_byte: 8u64, size_bytes: 8u64 };
+    func.block_count = 1u64;
+    func.blocks[0u64].instruction_count = 6u64;
+    func.blocks[0u64].terminator_kind = |dls|::TERM_OP_INVOKE_OR_TRAP;
+    func.blocks[0u64].instructions[0u64].instruction_id = 1u32;
+    func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    func.blocks[0u64].instructions[0u64].slot_index = 0u64;
+    func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
+    func.blocks[0u64].instructions[0u64].byte_width = 8u64;
+    func.blocks[0u64].instructions[0u64].provenance_ops_mask = 8u64;
+    func.blocks[0u64].instructions[0u64].provenance_work_units = 3u64;
+
+    func.blocks[0u64].instructions[1u64].instruction_id = 2u32;
+    func.blocks[0u64].instructions[1u64].kind_tag = |dls|::INST_STORE_RANGE;
+    func.blocks[0u64].instructions[1u64].slot_index = 1u64;
+    func.blocks[0u64].instructions[1u64].byte_offset = 0u64;
+    func.blocks[0u64].instructions[1u64].byte_width = 8u64;
+
+    func.blocks[0u64].instructions[2u64].instruction_id = 3u32;
+    func.blocks[0u64].instructions[2u64].kind_tag = |dls|::INST_PACKED_READ_WRITE;
+    func.blocks[0u64].instructions[2u64].slot_index = 0u64;
+    func.blocks[0u64].instructions[2u64].byte_offset = 0u64;
+    func.blocks[0u64].instructions[2u64].byte_width = 8u64;
+    func.blocks[0u64].instructions[2u64].read_slot_index = 1u64;
+    func.blocks[0u64].instructions[2u64].read_byte_offset = 0u64;
+    func.blocks[0u64].instructions[2u64].read_byte_width = 8u64;
+
+    func.blocks[0u64].instructions[3u64].instruction_id = 10u32;
+    func.blocks[0u64].instructions[3u64].kind_tag = |dls|::INST_PURE_OTHER;
+    func.blocks[0u64].instructions[3u64].is_transfer_host = true;
+
+    func.blocks[0u64].instructions[4u64].instruction_id = 11u32;
+    func.blocks[0u64].instructions[4u64].kind_tag = |dls|::INST_STORE_RANGE;
+    func.blocks[0u64].instructions[4u64].slot_index = 0u64;
+    func.blocks[0u64].instructions[4u64].byte_offset = 0u64;
+    func.blocks[0u64].instructions[4u64].byte_width = 8u64;
+    func.blocks[0u64].instructions[4u64].is_protected = true;
+
+    func.blocks[0u64].instructions[5u64].instruction_id = 12u32;
+    func.blocks[0u64].instructions[5u64].kind_tag = |dls|::INST_STORE_RANGE;
+    func.blocks[0u64].instructions[5u64].slot_index = 0u64;
+    func.blocks[0u64].instructions[5u64].byte_offset = 0u64;
+    func.blocks[0u64].instructions[5u64].byte_width = 8u64;
+    func.blocks[0u64].instructions[5u64].has_obligations = true;
+
+    let res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable func);
+    // Only instruction 1 (index 0) is removed; provenance (ops=8, work=3) transfers to host instruction 10 (now at index 2).
+    assert_eq_bool(res.any_removed, true);
+    assert_eq_u64(res.removed_count, 1u64);
+    assert_eq_u64(func.blocks[0u64].instruction_count, 5u64);
+    assert_eq_u32(func.blocks[0u64].instructions[2u64].instruction_id, 10u32);
+    assert_eq_u64(func.blocks[0u64].instructions[2u64].provenance_ops_mask, 8u64);
+    assert_eq_u64(func.blocks[0u64].instructions[2u64].provenance_work_units, 3u64);
+
+    // Structural edge read mask keeps a trailing store live.
+    mutable func_edge: |dls|::StoreCleanFunction;
+    func_edge.slot_count = 1u64;
+    func_edge.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    func_edge.block_count = 1u64;
+    func_edge.blocks[0u64].instruction_count = 1u64;
+    func_edge.blocks[0u64].structural_edge_read_mask = |dls|::byte_range_mask(0u64, 8u64);
+    func_edge.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_JUMP;
+    func_edge.blocks[0u64].instructions[0u64].instruction_id = 20u32;
+    func_edge.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    func_edge.blocks[0u64].instructions[0u64].slot_index = 0u64;
+    func_edge.blocks[0u64].instructions[0u64].byte_offset = 0u64;
+    func_edge.blocks[0u64].instructions[0u64].byte_width = 8u64;
+    let res_edge: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable func_edge);
+    assert_eq_bool(res_edge.any_removed, false);
 }

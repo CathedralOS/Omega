@@ -139,3 +139,129 @@ public machine rebind_path_segments_in_place(
         }
     }
 }
+
+public data InsertMappingOutcome [copy] {
+    new_count: u64;
+    used_tail_fast_path: bool;
+}
+
+// Mirrors `map_insert` in `frame_types.rs`: O(1) monotonic-tail append/overwrite
+// when `source_identifier >= last.source_identifier`, falling back to sorted shift.
+public machine insert_mapped_identifier(
+    entries: @mutable [IdentifierMappingEntry],
+    entry_count: u64,
+    source_identifier: u32,
+    target_identifier: u32
+) -> InsertMappingOutcome
+    requires entry_count <= entries.length
+    ensures result.new_count <= entries.length
+{
+    match entry_count == 0u64 {
+        true ->
+            match entries.length > 0u64 {
+                true -> {
+                    entries[0u64] = IdentifierMappingEntry {
+                        source_identifier: source_identifier,
+                        target_identifier: target_identifier
+                    };
+                    InsertMappingOutcome { new_count: 1u64, used_tail_fast_path: true }
+                },
+                false -> InsertMappingOutcome { new_count: 0u64, used_tail_fast_path: true }
+            },
+        false -> {
+            let last: IdentifierMappingEntry = entries[entry_count - 1u64];
+            match {
+                last.source_identifier == source_identifier -> {
+                    entries[entry_count - 1u64] = IdentifierMappingEntry {
+                        source_identifier: source_identifier,
+                        target_identifier: target_identifier
+                    };
+                    InsertMappingOutcome { new_count: entry_count, used_tail_fast_path: true }
+                },
+                last.source_identifier < source_identifier ->
+                    match entry_count < entries.length {
+                        true -> {
+                            entries[entry_count] = IdentifierMappingEntry {
+                                source_identifier: source_identifier,
+                                target_identifier: target_identifier
+                            };
+                            InsertMappingOutcome { new_count: entry_count + 1u64, used_tail_fast_path: true }
+                        },
+                        false -> InsertMappingOutcome { new_count: entry_count, used_tail_fast_path: true }
+                    },
+                _ -> insert_sorted_fallback(entries, entry_count, source_identifier, target_identifier)
+            }
+        }
+    }
+
+    machine insert_sorted_fallback(
+        entries: @mutable [IdentifierMappingEntry],
+        entry_count: u64,
+        source_identifier: u32,
+        target_identifier: u32
+    ) -> InsertMappingOutcome
+        requires entry_count <= entries.length
+        ensures result.new_count <= entries.length
+    {
+        let pos: u64 = find_insert_pos(entries, entry_count, 0u64, source_identifier);
+        match pos < entry_count && entries[pos].source_identifier == source_identifier {
+            true -> {
+                entries[pos] = IdentifierMappingEntry {
+                    source_identifier: source_identifier,
+                    target_identifier: target_identifier
+                };
+                InsertMappingOutcome { new_count: entry_count, used_tail_fast_path: false }
+            },
+            false ->
+                match entry_count < entries.length {
+                    false -> InsertMappingOutcome { new_count: entry_count, used_tail_fast_path: false },
+                    true -> {
+                        shift_right_loop(entries, pos, entry_count);
+                        entries[pos] = IdentifierMappingEntry {
+                            source_identifier: source_identifier,
+                            target_identifier: target_identifier
+                        };
+                        InsertMappingOutcome { new_count: entry_count + 1u64, used_tail_fast_path: false }
+                    }
+                }
+        }
+    }
+
+    machine find_insert_pos(
+        entries: @[IdentifierMappingEntry],
+        entry_count: u64,
+        cursor: u64,
+        source_identifier: u32
+    ) -> u64
+        requires cursor <= entry_count, entry_count <= entries.length
+        ensures result <= entry_count
+        terminates by entry_count - cursor
+    {
+        transition cursor < entry_count {
+            false -> cursor,
+            true ->
+                match entries[cursor].source_identifier >= source_identifier {
+                    true -> cursor,
+                    false -> find_insert_pos(entries, entry_count, cursor + 1u64, source_identifier)
+                }
+        }
+    }
+
+    machine shift_right_loop(
+        entries: @mutable [IdentifierMappingEntry],
+        stop_pos: u64,
+        write_index: u64
+    )
+        requires stop_pos <= write_index, write_index < entries.length
+        terminates by write_index - stop_pos
+    {
+        transition write_index > stop_pos {
+            false -> {
+            },
+            true -> {
+                entries[write_index] = entries[write_index - 1u64];
+                shift_right_loop(entries, stop_pos, write_index - 1u64)
+            }
+        }
+    }
+}

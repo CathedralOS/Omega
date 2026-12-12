@@ -241,14 +241,33 @@ impl<'a> Storage<'a> {
         }
         let mut edges = predecessor.terminator.successor_edges();
         edges.retain(|(_, into)| *into == target);
-        edges.sort_unstable_by_key(|(edge, _)| *edge);
+        if edges.is_empty() {
+            return Ok(None);
+        }
+        if edges.len() > 1 && !edges.is_sorted_by_key(|(edge, _)| *edge) {
+            edges.sort_unstable_by_key(|(edge, _)| *edge);
+        }
+        let single_edge = edges.len() == 1;
+        let is_window = matches!(asked, Asked::Window { .. });
         let mut changed = false;
         let mut restored_edges = Vec::new();
-        for write in self.cleanup_writes.iter().filter(|write| {
-            edges
+        for write in &self.cleanup_writes {
+            if !watched
+                .possible_regions()
+                .any(|region| region.root == write.backing.root)
+            {
+                continue;
+            }
+            if single_edge {
+                if edges[0].0 != write.edge {
+                    continue;
+                }
+            } else if edges
                 .binary_search_by_key(&write.edge, |(edge, _)| *edge)
-                .is_ok()
-        }) {
+                .is_err()
+            {
+                continue;
+            }
             let written = Backing::direct(Lineage {
                 root: write.backing.root,
                 segments: write.backing.path.clone(),
@@ -267,19 +286,19 @@ impl<'a> Storage<'a> {
                 }
             }
             changed |= ends;
-            if ends
-                && matches!(asked, Asked::Window { .. })
-                && !restored_edges.contains(&write.edge)
-            {
+            if ends && is_window && !single_edge && !restored_edges.contains(&write.edge) {
                 restored_edges.push(write.edge);
             }
         }
-        if matches!(asked, Asked::Window { .. }) {
+        if is_window {
             // Every actual incoming edge must restore this exact captured owner.
             // One alternative's write cannot close another alternative's window.
-            return Ok((!edges.is_empty()
-                && edges.iter().all(|(edge, _)| restored_edges.contains(edge)))
-            .then_some(Reached::Closed));
+            let closed = if single_edge {
+                changed
+            } else {
+                edges.iter().all(|(edge, _)| restored_edges.contains(edge))
+            };
+            return Ok(closed.then_some(Reached::Closed));
         }
         Ok(changed.then_some(Reached::Unknown))
     }

@@ -312,12 +312,14 @@ pub(crate) fn prepare_selected(
     // Selected callback headers also create substituted types before copying
     // a body. Form their data views along with every other new type from this
     // pass, so later readers see the same exact application and field types.
-    data_applications::prepare_from(program, first_type).map_err(|reason| {
-        vec![
-            Diagnostic::error(reason)
-                .with_refusal_kind(PreparationRefusalKind::DataApplicationPreparationFailed),
-        ]
-    })?;
+    if program.type_reference_table.type_reference_count() > first_type {
+        data_applications::prepare_from(program, first_type).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(PreparationRefusalKind::DataApplicationPreparationFailed),
+            ]
+        })?;
+    }
     Ok(roots)
 }
 
@@ -393,6 +395,7 @@ struct SpecializationIndex {
     symbol_flags: Vec<(u32, u8)>,
     closed_requirement_slots: Vec<usize>,
     closed_requirements_dirty: bool,
+    closed_requirements_revision: u64,
     has_generic_conformances: bool,
     reflection_targets: reflected_fields::ReflectionTargets,
     has_generic_definitions: bool,
@@ -527,6 +530,7 @@ impl SpecializationIndex {
             symbol_flags,
             closed_requirement_slots,
             closed_requirements_dirty: false,
+            closed_requirements_revision: program.applied_callable_signatures_revision(),
             has_generic_conformances,
             reflection_targets,
             has_generic_definitions,
@@ -578,6 +582,12 @@ impl SpecializationIndex {
         if !self.closed_requirements_dirty {
             return;
         }
+        self.closed_requirements_dirty = false;
+        let current_revision = program.applied_callable_signatures_revision();
+        if current_revision == self.closed_requirements_revision {
+            return;
+        }
+        self.closed_requirements_revision = current_revision;
         for slot in self.closed_requirement_slots.drain(..) {
             if let Some(entry) = self.symbol_flags.get_mut(slot) {
                 entry.1 &= !FLAG_CLOSED_REQUIREMENT;
@@ -592,7 +602,6 @@ impl SpecializationIndex {
                 self.closed_requirement_slots.push(slot);
             }
         }
-        self.closed_requirements_dirty = false;
     }
 
     pub(super) fn mark_closed_requirements_dirty(&mut self) {
@@ -729,16 +738,21 @@ fn close_entry(
         .ok_or(unserved(
             "the selected entry application has no ordinary machine body",
         ))?;
-    let parameters = program.machine_callable_parameters(machine);
-    let mut arguments = program
-        .expression_table
-        .static_machine_application_arguments(application)
-        .to_vec();
-    if parameters.is_empty() || parameters.len() != arguments.len() {
+    if machine.type_parameters.is_empty() && machine.conformance_bounds.is_empty() {
         return Err(unserved(
             "the selected entry application must supply every declared static parameter",
         ));
     }
+    let parameters = program.machine_callable_parameters(machine);
+    let arg_slice = program
+        .expression_table
+        .static_machine_application_arguments(application);
+    if parameters.len() != arg_slice.len() {
+        return Err(unserved(
+            "the selected entry application must supply every declared static parameter",
+        ));
+    }
+    let mut arguments = arg_slice.to_vec();
     specialize_application(
         program,
         callee,
@@ -779,11 +793,15 @@ fn mix_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
     hash
 }
 
-fn hash_application_key(key: &ApplicationKey) -> u64 {
+fn hash_application_parts<'a>(
+    template: (u32, u32),
+    requirement: Option<(u32, u32)>,
+    arguments: impl ExactSizeIterator<Item = &'a Identity>,
+) -> u64 {
     let mut hash = FNV_OFFSET_BASIS;
-    hash = mix_u32(hash, key.template.0);
-    hash = mix_u32(hash, key.template.1);
-    match key.requirement {
+    hash = mix_u32(hash, template.0);
+    hash = mix_u32(hash, template.1);
+    match requirement {
         None => hash = mix_u32(hash, 0),
         Some((a, b)) => {
             hash = mix_u32(hash, 1);
@@ -791,8 +809,8 @@ fn hash_application_key(key: &ApplicationKey) -> u64 {
             hash = mix_u32(hash, b);
         }
     }
-    hash = mix_u32(hash, key.arguments.len() as u32);
-    for arg in &key.arguments {
+    hash = mix_u32(hash, arguments.len() as u32);
+    for arg in arguments {
         match arg {
             Identity::Type(id) => {
                 hash = mix_u32(hash, 1);
@@ -840,6 +858,11 @@ fn hash_application_key(key: &ApplicationKey) -> u64 {
     hash
 }
 
+#[cfg(test)]
+fn hash_application_key(key: &ApplicationKey) -> u64 {
+    hash_application_parts(key.template, key.requirement, key.arguments.iter())
+}
+
 struct ApplicationIndex<V> {
     entries: Vec<(u64, ApplicationKey, V)>,
     buckets: Vec<u32>,
@@ -860,7 +883,18 @@ impl<V> ApplicationIndex<V> {
         self.entries.is_empty()
     }
 
+    #[cfg(test)]
     fn find(&self, hash: u64, key: &ApplicationKey) -> Option<usize> {
+        self.find_by_parts(hash, key.template, key.requirement, key.arguments.iter())
+    }
+
+    fn find_by_parts<'a>(
+        &self,
+        hash: u64,
+        template: (u32, u32),
+        requirement: Option<(u32, u32)>,
+        arguments: impl ExactSizeIterator<Item = &'a Identity> + Clone,
+    ) -> Option<usize> {
         if self.buckets.is_empty() {
             return None;
         }
@@ -873,7 +907,12 @@ impl<V> ApplicationIndex<V> {
             }
             let index = entry as usize;
             let (entry_hash, entry_key, _) = &self.entries[index];
-            if *entry_hash == hash && entry_key == key {
+            if *entry_hash == hash
+                && entry_key.template == template
+                && entry_key.requirement == requirement
+                && entry_key.arguments.len() == arguments.len()
+                && entry_key.arguments.iter().eq(arguments.clone())
+            {
                 return Some(index);
             }
             slot = (slot + 1) & mask;
@@ -925,6 +964,7 @@ struct GeneratedMachines {
 }
 
 impl GeneratedMachines {
+    #[cfg(test)]
     fn get_or_generate(
         &mut self,
         template: SymbolHandle,
@@ -948,24 +988,66 @@ impl GeneratedMachines {
         Ok(&self.applications.entries[index].2)
     }
 
+    fn get_or_generate_operands(
+        &mut self,
+        template: SymbolHandle,
+        requirement: Option<SymbolHandle>,
+        operands: &[typed_trees::static_operand_binding::Operand],
+        generate: impl FnOnce() -> Served<Generated>,
+    ) -> Served<&Generated> {
+        let template_order = symbol_order(template);
+        let requirement_order = requirement.map(symbol_order);
+        let identities = operands.iter().map(|operand| &operand.identity);
+        let hash = hash_application_parts(template_order, requirement_order, identities.clone());
+        let index = match self.applications.find_by_parts(
+            hash,
+            template_order,
+            requirement_order,
+            identities,
+        ) {
+            Some(index) => index,
+            None => {
+                let generated = generate()?;
+                let key = ApplicationKey {
+                    template: template_order,
+                    requirement: requirement_order,
+                    arguments: operands
+                        .iter()
+                        .map(|operand| operand.identity.clone())
+                        .collect(),
+                };
+                self.applications.insert(hash, key, generated)
+            }
+        };
+        Ok(&self.applications.entries[index].2)
+    }
+
     fn get_or_generate_conformance(
         &mut self,
         template: SymbolHandle,
-        arguments: Vec<Identity>,
+        operands: &[typed_trees::static_operand_binding::Operand],
         generate: impl FnOnce(
             &mut mathematical_definitions::GeneratedDefinitions,
         ) -> Served<SymbolHandle>,
     ) -> Served<SymbolHandle> {
-        let key = ApplicationKey {
-            template: symbol_order(template),
-            requirement: None,
-            arguments,
-        };
-        let hash = hash_application_key(&key);
-        if let Some(index) = self.conformances.find(hash, &key) {
+        let template_order = symbol_order(template);
+        let identities = operands.iter().map(|operand| &operand.identity);
+        let hash = hash_application_parts(template_order, None, identities.clone());
+        if let Some(index) = self
+            .conformances
+            .find_by_parts(hash, template_order, None, identities)
+        {
             return Ok(self.conformances.entries[index].2);
         }
         let generated = generate(&mut self.definitions)?;
+        let key = ApplicationKey {
+            template: template_order,
+            requirement: None,
+            arguments: operands
+                .iter()
+                .map(|operand| operand.identity.clone())
+                .collect(),
+        };
         self.conformances.insert(hash, key, generated);
         Ok(generated)
     }

@@ -286,30 +286,36 @@ public machine flat_set_contains(
 ) -> bool
     requires len <= entries.length
 {
-    search(entries, 0u64, len, key, len)
+    search(entries, 0u64, len, key)
 
     machine search(
         entries: @[u64],
         lo: u64,
-        hi: u64,
-        key: u64,
-        fuel: u64
+        span: u64,
+        key: u64
     ) -> bool
-        requires lo <= hi && hi <= entries.length
-        terminates by fuel
+        requires lo <= entries.length && span <= entries.length - lo
+        terminates by span
     {
-        transition fuel > 0u64 && lo < hi {
-            false -> false,
+        transition span == 0u64 {
+            true -> false,
             _ -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let cur: u64 = entries[mid];
-                match cur == key {
-                    true -> true,
-                    _ ->
-                        match cur < key {
-                            true -> search(entries, mid + 1u64, hi, key, fuel - 1u64),
-                            _ -> search(entries, lo, mid, key, fuel - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < entries.length - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let cur: u64 = entries[mid];
+                        match cur == key {
+                            true -> true,
+                            _ ->
+                                match cur < key {
+                                    true -> search(entries, mid + 1u64, span_m1 - half, key),
+                                    _ -> search(entries, lo, half, key)
+                                }
                         }
+                    }
                 }
             }
         }

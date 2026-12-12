@@ -79,18 +79,50 @@ pub fn select_boundary_applications(
             ));
         }
     }
-    let mut rows = Vec::with_capacity(demands.rows().len());
+    let demand_count = demands.rows().len();
+    let row_index = (demand_count > 1 && selected_rows.len() > 8).then(|| {
+        let mut index = selected_rows
+            .iter()
+            .enumerate()
+            .filter_map(
+                |(pos, (_, _, _, _, trait_name, trait_package, row_requirement))| {
+                    (*trait_name == *row_requirement)
+                        .then_some(((*trait_name, *trait_package), pos))
+                },
+            )
+            .collect::<Vec<_>>();
+        if index.len() > 1 {
+            index.sort_unstable_by_key(|&(key, pos)| (key, pos));
+        }
+        index
+    });
+    let mut external_provider_index: Option<crate::external_providers::ExternalProviderIndex<'_>> =
+        None;
+    let mut checked_body_index: Option<crate::bodies::CheckedBodyIndex<'_>> = None;
+    let mut rows = Vec::with_capacity(demand_count);
     for demand in demands.rows() {
         let requirement = demand.requirement();
         let overload = requirement.overload();
         let package = requirement.package();
-        let mut matching = selected_rows.iter().filter(
-            |(_, _, _, _, trait_name, trait_package, row_requirement)| {
-                *trait_name == overload && *trait_package == package && *row_requirement == overload
-            },
-        );
-        let first = matching.next();
-        let second = matching.next();
+        let (first, second) = if let Some(index) = &row_index {
+            let key = (overload, package);
+            let start = index.partition_point(|&(k, _)| k < key);
+            let len = index[start..].partition_point(|&(k, _)| k == key);
+            let matched = &index[start..start + len];
+            (
+                matched.first().map(|&(_, pos)| &selected_rows[pos]),
+                matched.get(1).map(|&(_, pos)| &selected_rows[pos]),
+            )
+        } else {
+            let mut matching = selected_rows.iter().filter(
+                |(_, _, _, _, trait_name, trait_package, row_requirement)| {
+                    *trait_name == overload
+                        && *trait_package == package
+                        && *row_requirement == overload
+                },
+            );
+            (matching.next(), matching.next())
+        };
         let (Some((plan, row, execution, external_realization, _, _, _)), None) = (first, second)
         else {
             return Err(error(&format!(
@@ -111,8 +143,20 @@ pub fn select_boundary_applications(
         };
         let realization = match &row.binding {
             ProviderBinding::CompilerIntrinsic { .. } => {
-                let execution = crate::selected_external_execution(
+                let provider_index =
+                    if demand_count > 1 && module.interfaces.external_providers.len() > 8 {
+                        Some(&*external_provider_index.get_or_insert_with(|| {
+                            crate::external_providers::ExternalProviderIndex::build(
+                                &module.interfaces.external_providers,
+                                &module.identities,
+                            )
+                        }))
+                    } else {
+                        None
+                    };
+                let execution = crate::bodies::selected_external_execution_with_index(
                     &module.interfaces.external_providers,
+                    provider_index,
                     &module.identities,
                     requirement.declaration(),
                     plan,
@@ -132,8 +176,20 @@ pub fn select_boundary_applications(
                 }
             }
             ProviderBinding::CheckedAdapter { .. } => {
-                let body = crate::bodies::select_terminal_checked_body(module, demand, plan, row)
-                    .map_err(|diagnostic| vec![diagnostic])?;
+                let body_index = if demand_count > 1
+                    && module.interfaces.boundary_application_candidates.len() > 8
+                {
+                    Some(
+                        &*checked_body_index
+                            .get_or_insert_with(|| crate::bodies::CheckedBodyIndex::build(module)),
+                    )
+                } else {
+                    None
+                };
+                let body = crate::bodies::select_terminal_checked_body(
+                    module, demand, plan, row, body_index,
+                )
+                .map_err(|diagnostic| vec![diagnostic])?;
                 match &body.specialization {
                     Some(specialization) => Realization::SpecializedCheckedBody {
                         realization_template: specialization.template.clone(),

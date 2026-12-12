@@ -79,16 +79,23 @@ impl GuestAddressTable {
             std::cmp::Ordering::Equal => return Some(first.1),
             std::cmp::Ordering::Greater => {}
         }
-        let last = self.by_storage.last()?;
+        let last_index = self.by_storage.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let last = &self.by_storage[last_index];
         match key.cmp(&last.0) {
             std::cmp::Ordering::Greater => return None,
             std::cmp::Ordering::Equal => return Some(last.1),
             std::cmp::Ordering::Less => {}
         }
-        self.by_storage
+        if last_index <= 1 {
+            return None;
+        }
+        self.by_storage[1..last_index]
             .binary_search_by(|(existing, _)| existing.cmp(key))
             .ok()
-            .map(|pos| self.by_storage[pos].1)
+            .map(|offset| self.by_storage[offset + 1].1)
     }
 
     pub(crate) fn insert_storage(
@@ -97,16 +104,32 @@ impl GuestAddressTable {
         mut span: GuestExposedSpan,
     ) -> Option<u32> {
         let insert_at = if let Some((last_key, last_base)) = self.by_storage.last() {
+            let last_index = self.by_storage.len() - 1;
             match key.cmp(last_key) {
                 std::cmp::Ordering::Greater => self.by_storage.len(),
                 std::cmp::Ordering::Equal => return Some(*last_base),
-                std::cmp::Ordering::Less => match self
-                    .by_storage
-                    .binary_search_by(|(existing, _)| existing.cmp(&key))
-                {
-                    Ok(pos) => return Some(self.by_storage[pos].1),
-                    Err(pos) => pos,
-                },
+                std::cmp::Ordering::Less => {
+                    if last_index == 0 {
+                        0
+                    } else {
+                        match key.cmp(&self.by_storage[0].0) {
+                            std::cmp::Ordering::Less => 0,
+                            std::cmp::Ordering::Equal => return Some(self.by_storage[0].1),
+                            std::cmp::Ordering::Greater => {
+                                if last_index <= 1 {
+                                    1
+                                } else {
+                                    match self.by_storage[1..last_index]
+                                        .binary_search_by(|(existing, _)| existing.cmp(&key))
+                                    {
+                                        Ok(offset) => return Some(self.by_storage[offset + 1].1),
+                                        Err(offset) => offset + 1,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         } else {
             0
@@ -134,9 +157,10 @@ impl GuestAddressTable {
         let last_idx = self.spans.len() - 1;
         let span_idx = if addr >= self.spans[last_idx].base {
             last_idx
+        } else if last_idx <= 1 {
+            0
         } else {
-            let idx = self.spans.partition_point(|span| span.base <= addr);
-            idx.checked_sub(1)?
+            self.spans[1..last_idx].partition_point(|span| span.base <= addr)
         };
         let span = &self.spans[span_idx];
         let span_end = span.base.checked_add(span.byte_len)?;

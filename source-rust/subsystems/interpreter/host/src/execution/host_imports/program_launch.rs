@@ -57,6 +57,35 @@ pub struct RuntimeProgramLaunchTable {
     grants: Vec<RuntimeProgramGrant>,
 }
 
+fn search_grant(grants: &[RuntimeProgramGrant], logical_path: &str) -> Result<usize, usize> {
+    let Some(first) = grants.first() else {
+        return Err(0);
+    };
+    match first.logical_path.as_str().cmp(logical_path) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = grants.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match grants[last_index].logical_path.as_str().cmp(logical_path) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(grants.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match grants[1..last_index]
+        .binary_search_by(|grant| grant.logical_path.as_str().cmp(logical_path))
+    {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
 impl RuntimeProgramLaunchTable {
     pub fn new() -> Self {
         Self::default()
@@ -71,8 +100,7 @@ impl RuntimeProgramLaunchTable {
     }
 
     pub fn get(&self, logical_path: &str) -> Option<&RuntimeProgramGrant> {
-        self.grants
-            .binary_search_by(|grant| grant.logical_path.as_str().cmp(logical_path))
+        search_grant(&self.grants, logical_path)
             .ok()
             .map(|index| &self.grants[index])
     }
@@ -97,10 +125,7 @@ impl RuntimeProgramLaunchTable {
             self.grants.push(grant);
             return Ok(());
         }
-        match self
-            .grants
-            .binary_search_by(|existing| existing.logical_path.cmp(&grant.logical_path))
-        {
+        match search_grant(&self.grants, &grant.logical_path) {
             Ok(_) => Err(format!(
                 "duplicate program grant for `{}`",
                 grant.logical_path

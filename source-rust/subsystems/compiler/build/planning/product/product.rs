@@ -665,10 +665,7 @@ impl compiler::ComponentSuppliers for PlannedProduct {
         package: semantic_vocabulary::PackageKeyIdentity,
         profile: TargetProfile,
     ) -> Result<compiler::ComponentSourcePublication, Vec<Diagnostic>> {
-        let supplier = self
-            .suppliers
-            .binary_search_by_key(&package, |(key, _)| *key)
-            .ok()
+        let supplier = lookup_supplier_index(&self.suppliers, package)
             .map(|index| &self.suppliers[index].1)
             .ok_or_else(|| {
                 vec![Diagnostic::error(
@@ -719,4 +716,32 @@ impl compiler::ComponentSuppliers for PlannedProduct {
             semantic_bindings: choices.semantic_bindings,
         })
     }
+}
+
+fn lookup_supplier_index<T>(
+    suppliers: &[(semantic_vocabulary::PackageKeyIdentity, T)],
+    package: semantic_vocabulary::PackageKeyIdentity,
+) -> Option<usize> {
+    let first = suppliers.first()?;
+    match first.0.cmp(&package) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = suppliers.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match suppliers[last_index].0.cmp(&package) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return None;
+    }
+    suppliers[1..last_index]
+        .binary_search_by_key(&package, |(key, _)| *key)
+        .ok()
+        .map(|offset| offset + 1)
 }

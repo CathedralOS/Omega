@@ -36,7 +36,7 @@ public machine shift_offset_by_insertions(
 ) -> |cb|::OptU64
     requires ins_count <= insertions.length
 {
-    let count: u64 = partition_point(insertions, 0u64, ins_count, ins_count, offset);
+    let count: u64 = partition_point(insertions, 0u64, ins_count, offset);
     let growth: u64 = match count > 0u64 {
         true -> insertions[count - 1u64].cumulative_growth,
         _ -> 0u64
@@ -49,20 +49,37 @@ public machine shift_offset_by_insertions(
     machine partition_point(
         insertions: @[InsertionPoint],
         lo: u64,
-        hi: u64,
-        rem: u64,
+        span: u64,
         offset: u64
     ) -> u64
-        requires lo <= hi && hi <= insertions.length
+        requires lo <= insertions.length && span <= insertions.length - lo
         ensures result <= insertions.length
-        terminates by rem
+        terminates by span
     {
-        transition lo < hi && rem > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match insertions[mid].position <= offset {
-                    true -> partition_point(insertions, mid + 1u64, hi, rem - 1u64, offset),
-                    _ -> partition_point(insertions, lo, mid, rem - 1u64, offset)
+                let half: u64 = span >> 1u64;
+                match half < span && half < insertions.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < insertions.length && rem >= 1u64 {
+                            true ->
+                                match insertions[mid].position <= offset {
+                                    true -> {
+                                        let right_lo: u64 = mid + 1u64;
+                                        let right_span: u64 = rem - 1u64;
+                                        match right_lo <= insertions.length && right_span <= insertions.length - right_lo && right_span < span {
+                                            true -> partition_point(insertions, right_lo, right_span, offset),
+                                            _ -> lo
+                                        }
+                                    },
+                                    _ -> partition_point(insertions, lo, half, offset)
+                                },
+                            _ -> lo
+                        }
+                    },
+                    _ -> lo
                 }
             },
             _ -> lo
@@ -101,7 +118,7 @@ public machine cond_branch_reaches(
                         _ ->
                             match row_len == 4u64 {
                                 true -> |lg|::aarch64_cond_branch_in_range(d.value),
-                                _ -> d.value >= -134217728i64 && d.value <= 134217724i64 && (d.value % 4i64) == 0i64
+                                _ -> d.value >= -134217728i64 && d.value <= 134217724i64 && (d.value & 3i64) == 0i64
                             }
                     }
                 },
@@ -226,29 +243,50 @@ public machine widen_and_patch_branches(
     ) -> |cb|::OptU64
         requires count <= offsets.length
     {
-        bsearch(offsets, 0u64, count, count, block_id)
+        match block_id < count && offsets[block_id].block_id == block_id {
+            true -> |cb|::OptU64 { some: true, value: offsets[block_id].offset },
+            _ -> bsearch(offsets, 0u64, count, block_id)
+        }
 
         machine bsearch(
             offsets: @[|br|::BlockOffsetEntry],
             lo: u64,
-            hi: u64,
-            rem: u64,
+            span: u64,
             block_id: u64
         ) -> |cb|::OptU64
-            requires lo <= hi && hi <= offsets.length
-            terminates by rem
+            requires lo <= offsets.length && span <= offsets.length - lo
+            terminates by span
         {
-            transition lo < hi && rem > 0u64 {
+            transition span > 0u64 {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    let e: |br|::BlockOffsetEntry = offsets[mid];
-                    match e.block_id == block_id {
-                        true -> |cb|::OptU64 { some: true, value: e.offset },
-                        _ ->
-                            match e.block_id < block_id {
-                                true -> bsearch(offsets, mid + 1u64, hi, rem - 1u64, block_id),
-                                _ -> bsearch(offsets, lo, mid, rem - 1u64, block_id)
+                    let half: u64 = span >> 1u64;
+                    match half < span && half < offsets.length - lo {
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let rem: u64 = span - half;
+                            match mid < offsets.length && rem >= 1u64 {
+                                true -> {
+                                    let e: |br|::BlockOffsetEntry = offsets[mid];
+                                    match e.block_id == block_id {
+                                        true -> |cb|::OptU64 { some: true, value: e.offset },
+                                        _ ->
+                                            match e.block_id < block_id {
+                                                true -> {
+                                                    let right_lo: u64 = mid + 1u64;
+                                                    let right_span: u64 = rem - 1u64;
+                                                    match right_lo <= offsets.length && right_span <= offsets.length - right_lo && right_span < span {
+                                                        true -> bsearch(offsets, right_lo, right_span, block_id),
+                                                        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                                                    }
+                                                },
+                                                _ -> bsearch(offsets, lo, half, block_id)
+                                            }
+                                    }
+                                },
+                                _ -> |cb|::OptU64 { some: false, value: 0u64 }
                             }
+                        },
+                        _ -> |cb|::OptU64 { some: false, value: 0u64 }
                     }
                 },
                 _ -> |cb|::OptU64 { some: false, value: 0u64 }
@@ -264,7 +302,39 @@ public machine widen_and_patch_branches(
         requires block_count <=
         blocks.length && block_count <= offsets.length
     {
-        copy_sort(blocks, offsets, 0u64, block_count)
+        copy_strictly_increasing(blocks, offsets, 0u64, block_count, false, 0u64)
+
+        machine copy_strictly_increasing(
+            blocks: @[|br|::BlockLayout],
+            offsets: @mutable [|br|::BlockOffsetEntry],
+            i: u64,
+            n: u64,
+            has_prev: bool,
+            prev_id: u64
+        )
+            requires n <=
+            blocks.length && n <= offsets.length && i <= n
+            terminates by n - i
+        {
+            transition i < n {
+                true -> {
+                    let id: u64 = blocks[i].block_id;
+                    let e: |br|::BlockOffsetEntry = |br|::BlockOffsetEntry { block_id: id, offset: blocks[i].offset };
+                    match has_prev && prev_id > id {
+                        true -> {
+                            insert_sorted(offsets, i, e);
+                            copy_sort(blocks, offsets, i + 1u64, n)
+                        },
+                        _ -> {
+                            offsets[i] = e;
+                            copy_strictly_increasing(blocks, offsets, i + 1u64, n, true, id)
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        }
 
         machine copy_sort(
             blocks: @[|br|::BlockLayout],

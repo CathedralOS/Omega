@@ -97,6 +97,19 @@ machine test_input_debts_symbolic_array_and_provider_chain()
     let sym_expand: u64 = |idp|::symbolic_array_unknown_check(|idp|::UNKNOWN_SYMBOLIC_ARRAY, |idp|::ACCESS_SHARED, true, true);
     let sym_mut_bad: u64 = |idp|::symbolic_array_unknown_check(|idp|::UNKNOWN_SYMBOLIC_ARRAY, |idp|::ACCESS_MUTABLE, true, true);
 
+    // A direct entry never descends. Symbolic entries must neither
+    // re-enter the formal nor repeat an element on this particular path.
+    let prefix: [u64; 2] = [3u64, 2u64];
+    let symbolic: u64 = |idp|::UNKNOWN_SYMBOLIC_ARRAY;
+    let shared: u64 = |idp|::ACCESS_SHARED;
+    assert_true(|idp|::input_contents_step(|idp|::UNKNOWN_OTHER, shared, false, false, 4u64, @prefix[..], 4u64) == |idp|::SYM_APPEND_DIRECT);
+    assert_true(|idp|::input_contents_step(symbolic, shared, false, true, 4u64, @prefix[..], 1u64) == |idp|::SYM_REJECT);
+    assert_true(|idp|::input_contents_step(symbolic, shared, true, false, 4u64, @prefix[..], 1u64) == |idp|::SYM_REJECT);
+    assert_true(|idp|::input_contents_step(symbolic, shared, true, true, 4u64, @prefix[..], 4u64) == |idp|::SYM_REJECT);
+    assert_true(|idp|::input_contents_step(symbolic, shared, true, true, 4u64, @prefix[..], 2u64) == |idp|::SYM_REJECT);
+    assert_true(|idp|::input_contents_step(symbolic, shared, true, true, 4u64, @prefix[..1u64], 2u64) == |idp|::SYM_EXPAND_ELEMENT);
+    assert_true(|idp|::input_contents_step(symbolic, shared, true, true, 4u64, @prefix[..], 1u64) == |idp|::SYM_EXPAND_ELEMENT);
+
     let callee_chain: |idp|::ProviderChain = |idp|::ProviderChain {
         len: 2u64,
         sites: [20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],

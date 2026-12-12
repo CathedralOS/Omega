@@ -671,12 +671,15 @@ machine arm_bound_dir_loop(
     sp: u64,
     has_lower: bool,
     has_upper: bool,
-    fuel: u64
+    visited: @mutable [bool; 128],
+    rem_unvisited: u64
 ) -> DirectBound
+    requires stack.length <= 1048576u64
     requires sp <= stack.length
-    terminates by fuel
+    requires rem_unvisited <= 128u64
+    terminates by 1048577u64 * rem_unvisited + sp
 {
-    match fuel == 0u64 || sp == 0u64 {
+    match sp == 0u64 {
         true -> DirectBound {
                 present: has_lower || has_upper,
                 value_id: target,
@@ -686,46 +689,70 @@ machine arm_bound_dir_loop(
         false -> {
             let cur_id: u64 = stack[sp - 1u64];
             let next_sp: u64 = sp - 1u64;
-            match cur_id < nodes.length {
-                false -> arm_bound_dir_loop(nodes, children, target, stack, next_sp, has_lower, has_upper, fuel - 1u64),
-                true -> {
-                    let cur: PropNode = nodes[cur_id];
-                    match cur.kind == PROP_CONJUNCTION {
-                        true -> {
-                            let s: u64 = cur.premise_or_start;
-                            let l: u64 = cur.conclusion_or_len;
-                            let sp2: u64 = match s <= children.length {
-                                true ->
-                                    match l <= children.length - s {
-                                        true -> push_children(children, s, s + l, stack, next_sp),
-                                        false -> next_sp
-                                    },
-                                false -> next_sp
-                            };
-                            arm_bound_dir_loop(nodes, children, target, stack, sp2, has_lower, has_upper, fuel - 1u64)
-                        },
-                        false -> {
-                            let db: DirectBound = direct_scalar_bound_value(cur);
-                            let nl: bool = match db.present && db.value_id == target {
-                                true -> has_lower || db.has_lower,
-                                false -> has_lower
-                            };
-                            let nu: bool = match db.present && db.value_id == target {
-                                true -> has_upper || db.has_upper,
-                                false -> has_upper
-                            };
-                            match nl && nu {
+            match cur_id < nodes.length && cur_id < 128u64 {
+                false -> arm_bound_dir_loop(nodes, children, target, stack, next_sp, has_lower, has_upper, visited, rem_unvisited),
+                true ->
+                    match visited[cur_id] {
+                        true -> arm_bound_dir_loop(nodes, children, target, stack, next_sp, has_lower, has_upper, visited, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
                                 true -> DirectBound {
-                                        present: true,
+                                        present: has_lower || has_upper,
                                         value_id: target,
-                                        has_lower: true,
-                                        has_upper: true
+                                        has_lower: has_lower,
+                                        has_upper: has_upper
                                     },
-                                false -> arm_bound_dir_loop(nodes, children, target, stack, next_sp, nl, nu, fuel - 1u64)
+                                false -> {
+                                    visited[cur_id] = true;
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    let cur: PropNode = nodes[cur_id];
+                                    match cur.kind == PROP_CONJUNCTION {
+                                        true -> {
+                                            let s: u64 = cur.premise_or_start;
+                                            let l: u64 = cur.conclusion_or_len;
+                                            let sp2: u64 = match s <= children.length {
+                                                true ->
+                                                    match l <= children.length - s {
+                                                        true -> push_children(children, s, s + l, stack, next_sp),
+                                                        false -> next_sp
+                                                    },
+                                                false -> next_sp
+                                            };
+                                            match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
+                                                true -> arm_bound_dir_loop(nodes, children, target, stack, sp2, has_lower, has_upper, visited, next_rem),
+                                                false ->
+                                                    DirectBound {
+                                                        present: has_lower || has_upper,
+                                                        value_id: target,
+                                                        has_lower: has_lower,
+                                                        has_upper: has_upper
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            let db: DirectBound = direct_scalar_bound_value(cur);
+                                            let nl: bool = match db.present && db.value_id == target {
+                                                true -> has_lower || db.has_lower,
+                                                false -> has_lower
+                                            };
+                                            let nu: bool = match db.present && db.value_id == target {
+                                                true -> has_upper || db.has_upper,
+                                                false -> has_upper
+                                            };
+                                            match nl && nu {
+                                                true -> DirectBound {
+                                                        present: true,
+                                                        value_id: target,
+                                                        has_lower: true,
+                                                        has_upper: true
+                                                    },
+                                                false -> arm_bound_dir_loop(nodes, children, target, stack, next_sp, nl, nu, visited, next_rem)
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
                     }
-                }
             }
         }
     }
@@ -740,9 +767,23 @@ public machine arm_direct_bound_directions(
 ) -> DirectBound
     requires stack.length >= 1u64
 {
-    stack[0u64] = arm_id;
-    let fuel: u64 = stack.length;
-    arm_bound_dir_loop(nodes, children, target, stack, 1u64, false, false, fuel)
+    match stack.length <= 1048576u64 {
+        false -> DirectBound {
+                present: false,
+                value_id: target,
+                has_lower: false,
+                has_upper: false
+            },
+        true -> {
+            mutable visited: [bool; 128];
+            let init_rem: u64 = match nodes.length <= 128u64 {
+                true -> nodes.length,
+                false -> 128u64
+            };
+            stack[0u64] = arm_id;
+            arm_bound_dir_loop(nodes, children, target, stack, 1u64, false, false, @mutable visited, init_rem)
+        }
+    }
 }
 
 machine slice_contains_u64(
@@ -772,57 +813,73 @@ machine collect_arm0_candidates(
     sp: u64,
     cands: @mutable [u64],
     cand_len: u64,
-    fuel: u64
+    visited: @mutable [bool; 128],
+    rem_unvisited: u64
 ) -> u64
+    requires stack.length <= 1048576u64
     requires sp <= stack.length
     requires cand_len <= cands.length
+    requires rem_unvisited <= 128u64
     ensures result <= cands.length
-    terminates by fuel
+    terminates by 1048577u64 * rem_unvisited + sp
 {
-    match fuel == 0u64 || sp == 0u64 {
+    match sp == 0u64 {
         true -> cand_len,
         false -> {
             let cur_id: u64 = stack[sp - 1u64];
             let next_sp: u64 = sp - 1u64;
-            match cur_id < nodes.length {
-                false -> collect_arm0_candidates(nodes, children, stack, next_sp, cands, cand_len, fuel - 1u64),
-                true -> {
-                    let cur: PropNode = nodes[cur_id];
-                    match cur.kind == PROP_CONJUNCTION {
-                        true -> {
-                            let s: u64 = cur.premise_or_start;
-                            let l: u64 = cur.conclusion_or_len;
-                            let sp2: u64 = match s <= children.length {
-                                true ->
-                                    match l <= children.length - s {
-                                        true -> push_children(children, s, s + l, stack, next_sp),
-                                        false -> next_sp
-                                    },
-                                false -> next_sp
-                            };
-                            collect_arm0_candidates(nodes, children, stack, sp2, cands, cand_len, fuel - 1u64)
-                        },
-                        false -> {
-                            let db: DirectBound = direct_scalar_bound_value(cur);
-                            let next_cl: u64 = match db.present {
-                                true ->
-                                    match slice_contains_u64(cands, 0u64, cand_len, db.value_id) {
-                                        true -> cand_len,
-                                        false ->
-                                            match cand_len < cands.length {
-                                                true -> {
-                                                    cands[cand_len] = db.value_id;
-                                                    cand_len + 1u64
-                                                },
+            match cur_id < nodes.length && cur_id < 128u64 {
+                false -> collect_arm0_candidates(nodes, children, stack, next_sp, cands, cand_len, visited, rem_unvisited),
+                true ->
+                    match visited[cur_id] {
+                        true -> collect_arm0_candidates(nodes, children, stack, next_sp, cands, cand_len, visited, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> cand_len,
+                                false -> {
+                                    visited[cur_id] = true;
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    let cur: PropNode = nodes[cur_id];
+                                    match cur.kind == PROP_CONJUNCTION {
+                                        true -> {
+                                            let s: u64 = cur.premise_or_start;
+                                            let l: u64 = cur.conclusion_or_len;
+                                            let sp2: u64 = match s <= children.length {
+                                                true ->
+                                                    match l <= children.length - s {
+                                                        true -> push_children(children, s, s + l, stack, next_sp),
+                                                        false -> next_sp
+                                                    },
+                                                false -> next_sp
+                                            };
+                                            match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
+                                                true -> collect_arm0_candidates(nodes, children, stack, sp2, cands, cand_len, visited, next_rem),
                                                 false -> cand_len
                                             }
-                                    },
-                                false -> cand_len
-                            };
-                            collect_arm0_candidates(nodes, children, stack, next_sp, cands, next_cl, fuel - 1u64)
-                        }
+                                        },
+                                        false -> {
+                                            let db: DirectBound = direct_scalar_bound_value(cur);
+                                            let next_cl: u64 = match db.present {
+                                                true ->
+                                                    match slice_contains_u64(cands, 0u64, cand_len, db.value_id) {
+                                                        true -> cand_len,
+                                                        false ->
+                                                            match cand_len < cands.length {
+                                                                true -> {
+                                                                    cands[cand_len] = db.value_id;
+                                                                    cand_len + 1u64
+                                                                },
+                                                                false -> cand_len
+                                                            }
+                                                    },
+                                                false -> cand_len
+                                            };
+                                            collect_arm0_candidates(nodes, children, stack, next_sp, cands, next_cl, visited, next_rem)
+                                        }
+                                    }
+                                }
+                            }
                     }
-                }
             }
         }
     }
@@ -922,12 +979,16 @@ public machine unanimous_disjunction_bound_values(
     requires stack.length >= 1u64
     ensures result <= out.length
 {
-    match arm_start < arm_end && arm_end - arm_start <= 64u64 {
+    match arm_start < arm_end && arm_end - arm_start <= 64u64 && stack.length <= 1048576u64 {
         false -> 0u64,
         true -> {
+            mutable visited: [bool; 128];
+            let init_rem: u64 = match nodes.length <= 128u64 {
+                true -> nodes.length,
+                false -> 128u64
+            };
             stack[0u64] = children[arm_start];
-            let fuel: u64 = stack.length;
-            let cl: u64 = collect_arm0_candidates(nodes, children, stack, 1u64, cands, 0u64, fuel);
+            let cl: u64 = collect_arm0_candidates(nodes, children, stack, 1u64, cands, 0u64, @mutable visited, init_rem);
             filter_unanimous_cands(nodes, children, arm_start, arm_end, cands, 0u64, cl, stack, out, 0u64)
         }
     }

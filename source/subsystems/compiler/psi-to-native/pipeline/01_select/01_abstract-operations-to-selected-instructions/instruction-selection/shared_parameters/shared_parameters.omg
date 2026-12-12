@@ -65,6 +65,17 @@ public data StructuralAccessKind [copy] {
     case WriteOnlyBorrow;
 }
 
+public machine structural_access_tag(
+    access: StructuralAccessKind
+) -> u8 {
+    match access {
+        StructuralAccessKind::Owned -> 0u8,
+        StructuralAccessKind::SharedBorrow -> 1u8,
+        StructuralAccessKind::MutableBorrow -> 2u8,
+        StructuralAccessKind::WriteOnlyBorrow -> 3u8
+    }
+}
+
 public machine lattice_top(
 ) -> RootLatticeValue {
     RootLatticeValue { tag: LATTICE_TOP, root_id: 0u32 }

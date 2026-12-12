@@ -263,6 +263,9 @@ pub(crate) fn prepare_in_cohort(
         };
         let second_owner = owner_iter.next();
         let own_for = |owner: SymbolHandle| {
+            if realizations.is_empty() {
+                return None;
+            }
             let key = (owner.arena_index(), owner.generation());
             let position = realizations
                 .partition_point(|(symbol, _)| (symbol.arena_index(), symbol.generation()) < key);
@@ -398,19 +401,29 @@ pub(crate) fn prepare_in_cohort(
         let right_type = observed(right)?;
         let already_borrowed = [left != left_type, right != right_type];
         let left_data = preparation.data(left_type);
-        let right_data = preparation.data(right_type);
-        if left_data.is_none() && right_data.is_none() {
-            continue;
-        }
-        if cached_identity(preparation.program, &mut identities_by_slot, left_type)
-            != cached_identity(preparation.program, &mut identities_by_slot, right_type)
-        {
-            return Err(Diagnostic::error("cannot compare values with `==`/`!=`: the operands are different data types (equality requires both operands to be the same type)")
-                .with_source_span(preparation.program.expression_table.source_span(handle))
-                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualityOperandTypeMismatch));
-        }
-        if preparation.is_implicit(left_type) {
-            continue;
+        if left_type == right_type {
+            let Some(data) = left_data else {
+                continue;
+            };
+            if preparation.is_implicit_data(data) {
+                continue;
+            }
+        } else {
+            let right_data = preparation.data(right_type);
+            if left_data.is_none() && right_data.is_none() {
+                continue;
+            }
+            let left_is_implicit = left_data.is_some_and(|data| preparation.is_implicit_data(data));
+            if cached_identity(preparation.program, &mut identities_by_slot, left_type)
+                != cached_identity(preparation.program, &mut identities_by_slot, right_type)
+            {
+                return Err(Diagnostic::error("cannot compare values with `==`/`!=`: the operands are different data types (equality requires both operands to be the same type)")
+                    .with_source_span(preparation.program.expression_table.source_span(handle))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::EqualityOperandTypeMismatch));
+            }
+            if left_is_implicit {
+                continue;
+            }
         }
         let comparison = preparation.compare(
             left_type,
@@ -555,6 +568,13 @@ impl<'program> Preparation<'program> {
         reference: TypeReferenceHandle,
         site: source_text::SourceSpan,
     ) -> Result<&'program Selection, Diagnostic> {
+        if self.family.is_empty() {
+            return Err(Diagnostic::error(format!(
+                "type `{}` is not Equatable: structural equality requires an exact named core Equatable implementation",
+                self.program.display_type_reference(reference)
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::EqualityNotImplemented));
+        }
         let identity = self.program.package_qualified_type_identity(reference);
         let first = self
             .family
@@ -600,16 +620,18 @@ impl<'program> Preparation<'program> {
         ) && self.program.primitive_type_reference(reference).is_some()
     }
 
-    fn is_implicit(&self, reference: TypeReferenceHandle) -> bool {
-        let Some(data) = self.data(reference) else {
-            return false;
-        };
+    fn is_implicit_data(&self, data: &DataDefinition) -> bool {
         if data.quotient.is_some() {
             return false;
         }
         let members = self.program.data_members(data);
         DataDefinition::shape_kind_from_members(members) == DataShapeKind::Enum
             && members.iter().all(|member| matches!(member, DataMember::Variant(variant) if self.program.data_payload_fields(variant).is_empty()))
+    }
+
+    fn is_implicit(&self, reference: TypeReferenceHandle) -> bool {
+        self.data(reference)
+            .is_some_and(|data| self.is_implicit_data(data))
     }
 
     fn is_text(&self, reference: TypeReferenceHandle) -> bool {
@@ -944,12 +966,21 @@ impl<'program> Preparation<'program> {
         own_synthesis: Option<NormalizedTypeIdentity>,
         already_borrowed: [bool; 2],
     ) -> Result<ExpressionHandle, Diagnostic> {
-        self.require_ordinary_equality(application)?;
-        if self.is_primitive(application)
-            || self.is_text(application)
-            || self.is_implicit(application)
-        {
+        if self.is_primitive(application) || self.is_text(application) {
             return Ok(self.binary(left, BinaryOperator::Equal, right));
+        }
+        if let Some(data) = self.data(application) {
+            if data.quotient.is_some() {
+                return Err(Diagnostic::error(
+                    "quotient equality requires a lifted operation with an equivalence law, not an `Equatable` binding",
+                )
+                .with_refusal_kind(
+                    diagnostics::TypingRefusalKind::QuotientEqualityRequiresLiftedLaw,
+                ));
+            }
+            if self.is_implicit_data(data) {
+                return Ok(self.binary(left, BinaryOperator::Equal, right));
+            }
         }
         let identity = self.program.package_qualified_type_identity(application);
         if own_synthesis != Some(identity) {
@@ -1039,22 +1070,6 @@ impl<'program> Preparation<'program> {
             self.fold_push(&mut combined, variants_expr, BinaryOperator::And);
         }
         Ok(combined.unwrap_or_else(|| self.insert(ExpressionNode::Boolean(true))))
-    }
-
-    fn require_ordinary_equality(
-        &self,
-        application: TypeReferenceHandle,
-    ) -> Result<(), Diagnostic> {
-        if self
-            .data(application)
-            .is_some_and(|data| data.quotient.is_some())
-        {
-            return Err(Diagnostic::error(
-                "quotient equality requires a lifted operation with an equivalence law, not an `Equatable` binding",
-            )
-            .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientEqualityRequiresLiftedLaw));
-        }
-        Ok(())
     }
 
     fn fold_fields(

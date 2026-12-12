@@ -33,11 +33,11 @@ impl ResultCases {
         machine: &DescriptorMachine,
         state: &State,
         returned: &DescriptorLocation,
+        root_type: StructuralTypeId,
     ) -> Self {
         let Some(storage) = replay.canonical_storage(machine, state, returned, None) else {
             return Self::default();
         };
-        let root_type = machine.place_types.get(&returned.root).copied();
         let facts: Vec<(Vec<DescriptorPathSegment>, CaseSet)> = state
             .cases
             .facts
@@ -49,10 +49,10 @@ impl ResultCases {
             .collect();
         let mut zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)> = Vec::new();
         if !state.cases.zeroed.is_empty() {
-            for (z_loc, subtree) in state.cases.zeroed.descendants(&storage) {
-                let rel = &z_loc.path[storage.path.len()..];
-                if !rel.contains(&DescriptorPathSegment::Referent) {
-                    zeroed.push((rel.to_vec(), subtree.clone()));
+            for (zeroed_location, subtree) in state.cases.zeroed.descendants(&storage) {
+                let relative_path = &zeroed_location.path[storage.path.len()..];
+                if !relative_path.contains(&DescriptorPathSegment::Referent) {
+                    zeroed.push((relative_path.to_vec(), subtree.clone()));
                 }
             }
             if zeroed.first().is_none_or(|(path, _)| !path.is_empty())
@@ -60,14 +60,14 @@ impl ResultCases {
                     &state.cases.zeroed,
                     &*replay.type_index,
                     &storage,
-                    root_type,
+                    Some(root_type),
                 )
             {
                 zeroed.insert(0, (Vec::new(), sliced));
             }
         }
         Self {
-            root_type,
+            root_type: Some(root_type),
             facts,
             zeroed,
         }
@@ -78,16 +78,20 @@ impl ResultCases {
         types: impl crate::StructuralDeclarations<'a>,
         path: &[DescriptorPathSegment],
     ) -> Option<CaseSet> {
-        if let Some(active) = self.get_fact(path) {
-            return Some(active.clone());
-        }
-        if self.zeroed.is_empty() {
-            return None;
-        }
-        for (z_path, subtree) in &self.zeroed {
-            if let Some(rel) = path.strip_prefix(z_path.as_slice())
-                && !rel.contains(&DescriptorPathSegment::Referent)
-                && let Some(case) = subtree.case_at(types.clone(), rel)
+        self.get_fact(path)
+            .cloned()
+            .or_else(|| self.zeroed_case(types, path))
+    }
+
+    fn zeroed_case<'a>(
+        &self,
+        types: impl crate::StructuralDeclarations<'a>,
+        path: &[DescriptorPathSegment],
+    ) -> Option<CaseSet> {
+        for (root, subtree) in &self.zeroed {
+            if let Some(relative) = path.strip_prefix(root.as_slice())
+                && !relative.contains(&DescriptorPathSegment::Referent)
+                && let Some(case) = subtree.case_at(types.clone(), relative)
             {
                 return Some(CaseSet::singleton(case));
             }
@@ -96,7 +100,7 @@ impl ResultCases {
     }
 
     pub(crate) fn join<'a>(&mut self, types: impl crate::StructuralDeclarations<'a>, other: &Self) {
-        if self.root_type != other.root_type {
+        if self.root_type.is_none() || self.root_type != other.root_type {
             self.root_type = None;
             self.facts.clear();
             self.zeroed.clear();
@@ -110,22 +114,35 @@ impl ResultCases {
             self.zeroed.clear();
             return;
         }
-        let mut joined_facts: Vec<(Vec<DescriptorPathSegment>, CaseSet)> = Vec::new();
-        for (path, left_cases) in &self.facts {
-            if let Some(right_cases) = other.get_fact(path) {
-                joined_facts.push((path.clone(), left_cases.union(right_cases)));
-            } else if let Some(right_zero) = other.lookup_case(types.clone(), path) {
-                joined_facts.push((path.clone(), left_cases.union(&right_zero)));
+        // Capture preserves path order. Compact the left side in place while
+        // advancing the right cursor at most once per explicit fact.
+        let mut right = other.facts.iter().peekable();
+        self.facts.retain_mut(|(path, active)| {
+            while right.peek().is_some_and(|(candidate, _)| candidate < path) {
+                right.next();
             }
-        }
+            if let Some((_, cases)) = right.next_if(|(candidate, _)| candidate == path) {
+                *active = active.union(cases);
+                true
+            } else if let Some(implied) = other.zeroed_case(types.clone(), path) {
+                *active = active.union(&implied);
+                true
+            } else {
+                false
+            }
+        });
+
+        // Every explicit match survived compaction. Only a zeroed subtree
+        // can supply a left case for a path present solely on the right.
         if !self.zeroed.is_empty() {
             for (path, right_cases) in &other.facts {
-                if self.get_fact(path).is_none()
-                    && let Some(left_zero) = self.lookup_case(types.clone(), path)
-                    && let Err(index) = joined_facts
-                        .binary_search_by(|(existing, _)| existing.as_slice().cmp(path.as_slice()))
+                if let Err(index) = self
+                    .facts
+                    .binary_search_by(|(existing, _)| existing.cmp(path))
+                    && let Some(implied) = self.zeroed_case(types.clone(), path)
                 {
-                    joined_facts.insert(index, (path.clone(), left_zero.union(right_cases)));
+                    self.facts
+                        .insert(index, (path.clone(), implied.union(right_cases)));
                 }
             }
         }
@@ -165,7 +182,6 @@ impl ResultCases {
                 }
             }
         }
-        self.facts = joined_facts;
         self.zeroed = joined_zeroed;
     }
 
@@ -198,7 +214,7 @@ impl ResultCases {
         if self.facts.is_empty() && self.zeroed.is_empty() {
             return Some(());
         }
-        if machine.place_types.get(&result.root).copied() != self.root_type {
+        if *machine.place_types.get(&result.root)? != self.root_type? {
             return None;
         }
         let storage = replay.canonical_storage(machine, state, result, None)?;

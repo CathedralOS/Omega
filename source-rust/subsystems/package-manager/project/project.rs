@@ -196,14 +196,12 @@ impl ExecutedBuild {
                     result.requests(),
                 )?;
             for demand in demanded {
-                let prepared_request_index = self
-                    .requests
-                    .binary_search_by_key(&(demand.purpose, demand.request_ordinal), |(key, _)| {
-                        *key
-                    })
-                    .map_err(|_| {
-                        "workspace member demanded a dependency that was never prepared".to_owned()
-                    })?;
+                let prepared_request_index = search_sorted_by(&self.requests, |(key, _)| {
+                    key.cmp(&(demand.purpose, demand.request_ordinal))
+                })
+                .map_err(|_| {
+                    "workspace member demanded a dependency that was never prepared".to_owned()
+                })?;
                 let request = &self.requests[prepared_request_index].1;
                 let provider = &settled[request.settled];
                 if provider.declaration.identity() != demand.package {
@@ -1072,6 +1070,36 @@ fn open_products_with(
         products.2.add_completed(OPEN_DISPOSE_SESSION, microseconds);
     }
     Ok(products)
+}
+
+fn search_sorted_by<T>(
+    entries: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = entries.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&entries[last_index]) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(entries.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match entries[1..last_index].binary_search_by(compare) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
 }
 
 #[cfg(test)]

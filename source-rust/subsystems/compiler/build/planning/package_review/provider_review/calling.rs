@@ -192,12 +192,13 @@ pub(in crate::planning::package_review) fn project(
                         alignment,
                     },
                 ) => {
-                    let binder_index = binder_indices
-                        .binary_search_by_key(&binder, |&(id, _)| id)
-                        .map(|slot| binder_indices[slot].1)
-                        .map_err(|_| unavailable("the reviewed native callback's static binder"))?;
-                    if requirement_identities
-                        .binary_search_by_key(&requirement, |&(id, _)| id)
+                    let binder_index =
+                        lookup_sorted_by_key(&binder_indices, &binder, |&(id, _)| id)
+                            .map(|slot| binder_indices[slot].1)
+                            .map_err(|_| {
+                                unavailable("the reviewed native callback's static binder")
+                            })?;
+                    if lookup_sorted_by_key(&requirement_identities, &requirement, |&(id, _)| id)
                         .is_err()
                     {
                         return Err(unavailable(
@@ -238,14 +239,13 @@ pub(in crate::planning::package_review) fn project(
                 "the calling application's complete callback custody",
             ));
         };
-        let native_ordinal = parameter_ordinals
-            .binary_search_by_key(&param_id, |&(id, _)| id)
+        let native_ordinal = lookup_sorted_by_key(&parameter_ordinals, &param_id, |&(id, _)| id)
             .map(|slot| parameter_ordinals[slot].1)
             .map_err(|_| unavailable("the callback demand's native parameter"))?;
-        let requirement = requirement_identities
-            .binary_search_by_key(&demand.requirement, |&(id, _)| id)
-            .map(|slot| requirement_identities[slot].1.clone())
-            .map_err(|_| unavailable("the callback demand's inbound requirement"))?;
+        let requirement =
+            lookup_sorted_by_key(&requirement_identities, &demand.requirement, |&(id, _)| id)
+                .map(|slot| requirement_identities[slot].1.clone())
+                .map_err(|_| unavailable("the callback demand's inbound requirement"))?;
         demands.push(PackagePolicyCallbackDemand {
             destination: PackagePolicyCallbackDestination::Parameter { native_ordinal },
             requirement,
@@ -260,12 +260,10 @@ pub(in crate::planning::package_review) fn project(
                 "the calling application's complete callback custody",
             ));
         };
-        let native_ordinal = parameter_ordinals
-            .binary_search_by_key(&param_id, |&(id, _)| id)
+        let native_ordinal = lookup_sorted_by_key(&parameter_ordinals, &param_id, |&(id, _)| id)
             .map(|slot| parameter_ordinals[slot].1)
             .map_err(|_| unavailable("the callback materialization's native parameter"))?;
-        let binder_index = binder_indices
-            .binary_search_by_key(&row.binder, |&(id, _)| id)
+        let binder_index = lookup_sorted_by_key(&binder_indices, &row.binder, |&(id, _)| id)
             .map(|slot| binder_indices[slot].1)
             .map_err(|_| unavailable("the callback materialization's static binder"))?;
         materializations.push(PackagePolicyCallbackMaterialization {
@@ -361,19 +359,17 @@ fn project_opaque_uses(
                 "the calling application's exact selected opaque representation",
             ));
         };
-        let slot = if grouped
-            .last()
-            .is_some_and(|entry| *entry.0 < record.selection.opaque)
-        {
-            grouped.push((&record.selection.opaque, record, Vec::new()));
-            grouped.len() - 1
-        } else {
-            match grouped.binary_search_by(|entry| entry.0.cmp(&record.selection.opaque)) {
-                Ok(slot) => slot,
-                Err(slot) => {
-                    grouped.insert(slot, (&record.selection.opaque, record, Vec::new()));
-                    slot
-                }
+        let slot = match lookup_sorted_tail_first_by(&grouped, |entry| {
+            entry.0.cmp(&record.selection.opaque)
+        }) {
+            Ok(slot) => slot,
+            Err(slot) if slot == grouped.len() => {
+                grouped.push((&record.selection.opaque, record, Vec::new()));
+                slot
+            }
+            Err(slot) => {
+                grouped.insert(slot, (&record.selection.opaque, record, Vec::new()));
+                slot
             }
         };
         if grouped[slot].1.selected_application_commitment != record.selected_application_commitment
@@ -529,6 +525,71 @@ fn sort_keep_last_by_key<K: Ord, V>(entries: &mut Vec<(K, V)>) {
         }
     }
     entries.truncate(write_index);
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match key(first).cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match key(&slice[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by_key(target, key) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
+}
+
+fn lookup_sorted_tail_first_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(last) = slice.last() else {
+        return Err(0);
+    };
+    let last_index = slice.len() - 1;
+    match compare(last) {
+        std::cmp::Ordering::Less => return Err(slice.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match compare(&slice[0]) {
+        std::cmp::Ordering::Greater => Err(0),
+        std::cmp::Ordering::Equal => Ok(0),
+        std::cmp::Ordering::Less => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by(compare) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

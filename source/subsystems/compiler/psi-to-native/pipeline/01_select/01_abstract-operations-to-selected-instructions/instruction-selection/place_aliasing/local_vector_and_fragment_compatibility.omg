@@ -1,0 +1,684 @@
+// 1:1 Omega port of `place_aliasing.rs` fragment compatibility predicates,
+// 5-hop packed-result-in-GPRs forwarding chain, and `packed_result_is_local_vector_only`
+// ascending single-predecessor straight-line vector-consumer analysis.
+
+use place_aliasing.omg as pa;
+
+public const FRAG_LOC_OTHER: u8 = 0u8;
+public const FRAG_LOC_REGISTER: u8 = 1u8;
+public const FRAG_LOC_STACK: u8 = 2u8;
+
+public const GPR_HOP_OTHER: u8 = 0u8;
+public const GPR_HOP_DEFERRED_STORE: u8 = 1u8;
+public const GPR_HOP_LEAF_COPY: u8 = 2u8;
+public const GPR_HOP_WRAPPER_RECORD: u8 = 3u8;
+
+public data FragmentLocation [copy] {
+    kind: u8;
+    value_byte_offset: u32;
+    byte_size: u32;
+}
+
+public data LocalVectorBlock [copy] {
+    inst_start: u32;
+    inst_count: u32;
+    pred_count: u32;
+    is_entry_block: bool;
+    has_structural_params: bool;
+    has_plain_jump: bool;
+    jump_target_block: u32;
+    terminator_mentions_place_id: u32;
+    terminator_mentions_any: bool;
+}
+
+public data LocalVectorInst [copy] {
+    operation_id: u32;
+    mentions_place_id: u32;
+    mentions_any: bool;
+    is_deferred_establish: bool;
+    is_deferred_store: bool;
+    deferred_dest_place: u32;
+    consumer_admitted: bool;
+}
+
+public data GprReturnEvent [copy] {
+    operation_id: u32;
+    mentions_place_id: u32;
+    is_deferred_establish: bool;
+    hop_kind: u8;
+    hop_dest_place: u32;
+}
+
+public data GprReturnTerminatorEvent [copy] {
+    is_plain_return: bool;
+    mentions_place_id: u32;
+    mentions_any: bool;
+}
+
+// 1:1 port of the 8-byte word-boundary check used by `StructuralScalarFieldRead`
+// and `PrimitiveScalarRead` (lines 599-617).
+public machine direct_fragment_scalar_read_ok(
+    byte_offset: u32,
+    byte_size: u32
+) -> bool {
+    match byte_size > 0u32 && byte_offset <= 4294967295u32 - byte_size {
+        false -> false,
+        true -> {
+            let end_minus_one: u32 = byte_offset + byte_size - 1u32;
+            (byte_offset / 8u32) == (end_minus_one / 8u32)
+        }
+    }
+}
+
+// 1:1 port of `fragment_compatible_call_argument` (lines 1892-1927).
+public machine fragment_compatible_call_argument(
+    shape_byte_size: u32,
+    is_indirect_argument: bool,
+    locations: @[FragmentLocation]
+) -> bool {
+    match shape_byte_size == 0u32 || shape_byte_size > 16u32 {
+        true -> false,
+        false ->
+            match is_indirect_argument {
+                true -> true,
+                false -> check_locations(shape_byte_size, locations, 0u64)
+            }
+    }
+
+    machine check_locations(
+        total_size: u32,
+        locations: @[FragmentLocation],
+        location_index: u64
+    ) -> bool
+        requires location_index <= locations.length
+        terminates by locations.length - location_index
+    {
+        transition (location_index < locations.length) {
+            false -> true,
+            true -> {
+                let location: FragmentLocation = locations[location_index];
+                let kind_ok: bool = location.kind == FRAG_LOC_REGISTER || location.kind == FRAG_LOC_STACK;
+                let range_ok: bool = kind_ok && location.byte_size > 0u32 && location.value_byte_offset <= 4294967295u32 - location.byte_size;
+                match range_ok {
+                    false -> false,
+                    true -> {
+                        let end_offset: u32 = location.value_byte_offset + location.byte_size;
+                        let same_word: bool = end_offset <= total_size && (location.value_byte_offset / 8u32) == ((end_offset - 1u32) / 8u32);
+                        match same_word {
+                            false -> false,
+                            true -> check_locations(total_size, locations, location_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `return_placement_fragment_compatible` (lines 1929-1958).
+public machine return_placement_fragment_compatible(
+    has_placement: bool,
+    is_direct_fragments: bool,
+    is_indirect_result: bool,
+    total_byte_size: u32,
+    locations: @[FragmentLocation]
+) -> bool {
+    match !has_placement || !is_direct_fragments || is_indirect_result || total_byte_size == 0u32 || total_byte_size > 16u32 {
+        true -> false,
+        false -> check_locations(total_byte_size, locations, 0u64)
+    }
+
+    machine check_locations(
+        total_size: u32,
+        locations: @[FragmentLocation],
+        location_index: u64
+    ) -> bool
+        requires total_size > 0u32 && total_size <= 16u32
+        requires location_index <= locations.length
+        terminates by locations.length - location_index
+    {
+        transition (location_index < locations.length) {
+            false -> true,
+            true -> {
+                let location: FragmentLocation = locations[location_index];
+                let first_word_size: u32 = match total_size < 8u32 {
+                    true -> total_size,
+                    false -> 8u32
+                };
+                let low_ok: bool = location.kind == FRAG_LOC_REGISTER && location.value_byte_offset == 0u32 && location.byte_size == first_word_size;
+                let high_ok: bool = location.kind == FRAG_LOC_REGISTER && location.value_byte_offset == 8u32 && total_size > 8u32 && location.byte_size == total_size - 8u32;
+                match low_ok || high_ok {
+                    false -> false,
+                    true -> check_locations(total_size, locations, location_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the ascending single-predecessor straight-line chain builder in
+// `packed_result_is_local_vector_only` (lines 1697-1717).
+public machine build_ascending_straight_line_chain(
+    blocks: @[LocalVectorBlock],
+    def_block_index: u32,
+    chain_out: @mutable [u32]
+) -> u64
+    requires
+    blocks.length <= 256u64
+    requires chain_out.length >= 1u64
+    ensures result >= 1u64 && result <= chain_out.length
+{
+    let max_chain_length: u64 = chain_out.length;
+    chain_out[0u64] = def_block_index;
+    step(blocks, def_block_index, chain_out, 1u64, max_chain_length, blocks.length)
+
+    machine step(
+        blocks: @[LocalVectorBlock],
+        current_block_index: u32,
+        chain_out: @mutable [u32],
+        chain_length: u64,
+        max_chain_length: u64,
+        remaining: u64
+    ) -> u64
+        requires max_chain_length == chain_out.length
+        requires chain_length >= 1u64 && chain_length <= max_chain_length
+        ensures result >= 1u64 && result <= max_chain_length
+        terminates by remaining
+    {
+        transition (remaining == 0u64) {
+            true -> chain_length,
+            false -> {
+                let current_slot: u64 = current_block_index as u64;
+                match current_slot < blocks.length {
+                    false -> chain_length,
+                    true -> {
+                        let block: LocalVectorBlock = blocks[current_slot];
+                        let next_block_index: u32 = block.jump_target_block;
+                        let next_slot: u64 = next_block_index as u64;
+                        let can_follow: bool = block.has_plain_jump && next_block_index != |pa|::NONE_BLOCK && next_block_index > current_block_index
+                            && next_slot < blocks.length && blocks[next_slot].pred_count == 1u32 && !blocks[next_slot].is_entry_block && !blocks[next_slot].has_structural_params
+                            && chain_length < max_chain_length;
+                        match can_follow {
+                            false -> chain_length,
+                            true -> {
+                                chain_out[chain_length] = next_block_index;
+                                step(blocks, next_block_index, chain_out, chain_length + 1u64, max_chain_length, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ChainHopScanResult [copy] {
+    failed: bool;
+    has_next_hop: bool;
+    hop_block: u32;
+    hop_inst_offset: u32;
+    hop_place: u32;
+    packed_consumers: u64;
+}
+
+// 1:1 port of `packed_result_is_local_vector_only` 4-hop chain verification (lines 1718-1780).
+public machine check_packed_result_local_vector_only(
+    blocks: @[LocalVectorBlock],
+    insts: @[LocalVectorInst],
+    def_block_idx: u32,
+    def_inst_offset: u32,
+    result_place: u32,
+    chain_scratch: @mutable [u32]
+) -> bool
+    requires
+    blocks.length <= 256u64
+    requires chain_scratch.length >= 1u64
+{
+    let chain_len: u64 = build_ascending_straight_line_chain(blocks, def_block_idx, chain_scratch);
+    hop_loop(blocks, insts, @chain_scratch[..], chain_len, def_block_idx, def_inst_offset, result_place, 4u64)
+
+    machine chain_contains(
+        chain: @[u32],
+        chain_length: u64,
+        block_index: u32,
+        chain_index: u64
+    ) -> bool
+        requires chain_length <= chain.length && chain_index <= chain_length
+        terminates by chain_length - chain_index
+    {
+        transition (chain_index < chain_length) {
+            false -> false,
+            true ->
+                match chain[chain_index] == block_index {
+                    true -> true,
+                    false -> chain_contains(chain, chain_length, block_index, chain_index + 1u64)
+                }
+        }
+    }
+
+    machine block_has_non_establish_mention(
+        instructions: @[LocalVectorInst],
+        inst_start: u64,
+        inst_count: u64,
+        target_place: u32,
+        inst_offset: u64
+    ) -> bool
+        requires inst_start <= 4294967295u64 && inst_count <= 4294967295u64
+        requires inst_offset <= inst_count
+        terminates by inst_count - inst_offset
+    {
+        transition (inst_offset < inst_count) {
+            false -> false,
+            true -> {
+                let instruction_index: u64 = inst_start + inst_offset;
+                match instruction_index < instructions.length {
+                    false -> false,
+                    true -> {
+                        let row: LocalVectorInst = instructions[instruction_index];
+                        match !row.is_deferred_establish && row.mentions_any && row.mentions_place_id == target_place {
+                            true -> true,
+                            false -> block_has_non_establish_mention(instructions, inst_start, inst_count, target_place, inst_offset + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_outside_and_terminators(
+        blocks: @[LocalVectorBlock],
+        instructions: @[LocalVectorInst],
+        chain: @[u32],
+        chain_length: u64,
+        target_place: u32,
+        block_index: u64
+    ) -> bool
+        requires
+        blocks.length <= 256u64
+        requires chain_length <= chain.length && block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        transition (block_index < blocks.length) {
+            false -> true,
+            true -> {
+                let block: LocalVectorBlock = blocks[block_index];
+                let terminator_mentions: bool = block.terminator_mentions_any && block.terminator_mentions_place_id == target_place;
+                match terminator_mentions {
+                    true -> false,
+                    false -> {
+                        let in_chain: bool = chain_contains(chain, chain_length, block_index as u32, 0u64);
+                        let bad_outside: bool = !in_chain && block_has_non_establish_mention(
+                            instructions,
+                            block.inst_start as u64,
+                            block.inst_count as u64,
+                            target_place,
+                            0u64
+                        );
+                        match bad_outside {
+                            true -> false,
+                            false -> check_outside_and_terminators(blocks, instructions, chain, chain_length, target_place, block_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_block_in_chain(
+        instructions: @[LocalVectorInst],
+        block_index: u32,
+        inst_start: u64,
+        inst_count: u64,
+        current_block_index: u32,
+        current_instruction_offset: u32,
+        target_place: u32,
+        inst_offset: u64,
+        state: ChainHopScanResult
+    ) -> ChainHopScanResult
+        requires inst_start <= 4294967295u64 && inst_count <= 4294967295u64
+        requires inst_offset <= inst_count
+        terminates by inst_count - inst_offset
+    {
+        transition (state.failed || inst_offset >= inst_count) {
+            true -> state,
+            false -> {
+                let instruction_index: u64 = inst_start + inst_offset;
+                match instruction_index < instructions.length {
+                    false -> state,
+                    true -> {
+                        let row: LocalVectorInst = instructions[instruction_index];
+                        let is_self: bool = block_index == current_block_index && (inst_offset as u32) == current_instruction_offset;
+                        let skip: bool = is_self || row.is_deferred_establish || !(row.mentions_any && row.mentions_place_id == target_place);
+                        match skip {
+                            true ->
+                                scan_block_in_chain(
+                                    instructions,
+                                    block_index,
+                                    inst_start,
+                                    inst_count,
+                                    current_block_index,
+                                    current_instruction_offset,
+                                    target_place,
+                                    inst_offset + 1u64,
+                                    state
+                                ),
+                            false -> {
+                                let before_current: bool = block_index < current_block_index || (block_index == current_block_index && (inst_offset as u32) < current_instruction_offset);
+                                match before_current {
+                                    true ->
+                                        ChainHopScanResult {
+                                            failed: true,
+                                            has_next_hop: false,
+                                            hop_block: 0u32,
+                                            hop_inst_offset: 0u32,
+                                            hop_place: 0u32,
+                                            packed_consumers: 0u64
+                                        },
+                                    false ->
+                                        match row.is_deferred_store {
+                                            true ->
+                                                match state.has_next_hop || state.packed_consumers > 0u64 {
+                                                    true ->
+                                                        ChainHopScanResult {
+                                                            failed: true,
+                                                            has_next_hop: false,
+                                                            hop_block: 0u32,
+                                                            hop_inst_offset: 0u32,
+                                                            hop_place: 0u32,
+                                                            packed_consumers: 0u64
+                                                        },
+                                                    false -> {
+                                                        let next_state: ChainHopScanResult = ChainHopScanResult {
+                                                            failed: false,
+                                                            has_next_hop: true,
+                                                            hop_block: block_index,
+                                                            hop_inst_offset: inst_offset as u32,
+                                                            hop_place: row.deferred_dest_place,
+                                                            packed_consumers: 0u64
+                                                        };
+                                                        scan_block_in_chain(
+                                                            instructions,
+                                                            block_index,
+                                                            inst_start,
+                                                            inst_count,
+                                                            current_block_index,
+                                                            current_instruction_offset,
+                                                            target_place,
+                                                            inst_offset + 1u64,
+                                                            next_state
+                                                        )
+                                                    }
+                                                },
+                                            false ->
+                                                match !state.has_next_hop && row.consumer_admitted {
+                                                    true -> {
+                                                        let next_count: u64 = match
+                                                        state.packed_consumers < 18446744073709551615u64 {
+                                                            true -> state.packed_consumers + 1u64, false -> state.packed_consumers
+                                                        }
+                                                        ;
+                                                        let next_state: ChainHopScanResult = ChainHopScanResult {
+                                                            failed: false,
+                                                            has_next_hop: false,
+                                                            hop_block: 0u32,
+                                                            hop_inst_offset: 0u32,
+                                                            hop_place: 0u32,
+                                                            packed_consumers: next_count
+                                                        };
+                                                        scan_block_in_chain(
+                                                            instructions,
+                                                            block_index,
+                                                            inst_start,
+                                                            inst_count,
+                                                            current_block_index,
+                                                            current_instruction_offset,
+                                                            target_place,
+                                                            inst_offset + 1u64,
+                                                            next_state
+                                                        )
+                                                    },
+                                                    false ->
+                                                        ChainHopScanResult {
+                                                            failed: true,
+                                                            has_next_hop: false,
+                                                            hop_block: 0u32,
+                                                            hop_inst_offset: 0u32,
+                                                            hop_place: 0u32,
+                                                            packed_consumers: 0u64
+                                                        }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_chain_blocks(
+        blocks: @[LocalVectorBlock],
+        insts: @[LocalVectorInst],
+        chain: @[u32],
+        chain_len: u64,
+        chain_pos: u64,
+        cur_block: u32,
+        cur_inst_off: u32,
+        target_place: u32,
+        state: ChainHopScanResult
+    ) -> ChainHopScanResult
+        requires chain_len <= chain.length && chain_pos <= chain_len
+        terminates by chain_len - chain_pos
+    {
+        transition (state.failed || chain_pos >= chain_len) {
+            true -> state,
+            false -> {
+                let b_idx: u32 = chain[chain_pos];
+                let b_slot: u64 = b_idx as u64;
+                match b_slot < blocks.length {
+                    false -> state,
+                    true -> {
+                        let blk: LocalVectorBlock = blocks[b_slot];
+                        let next_state: ChainHopScanResult = scan_block_in_chain(
+                            insts,
+                            b_idx,
+                            blk.inst_start as u64,
+                            blk.inst_count as u64,
+                            cur_block,
+                            cur_inst_off,
+                            target_place,
+                            0u64,
+                            state
+                        );
+                        scan_chain_blocks(blocks, insts, chain, chain_len, chain_pos + 1u64, cur_block, cur_inst_off, target_place, next_state)
+                    }
+                }
+            }
+        }
+    }
+
+    machine hop_loop(
+        blocks: @[LocalVectorBlock],
+        insts: @[LocalVectorInst],
+        chain: @[u32],
+        chain_len: u64,
+        cur_block: u32,
+        cur_inst_off: u32,
+        cur_place: u32,
+        hops_left: u64
+    ) -> bool
+        requires
+        blocks.length <= 256u64
+        requires chain_len <= chain.length
+        terminates by hops_left
+    {
+        transition (hops_left == 0u64) {
+            true -> false,
+            false -> {
+                let outside_ok: bool = check_outside_and_terminators(blocks, insts, chain, chain_len, cur_place, 0u64);
+                match outside_ok {
+                    false -> false,
+                    true -> {
+                        let init_state: ChainHopScanResult = ChainHopScanResult {
+                            failed: false,
+                            has_next_hop: false,
+                            hop_block: 0u32,
+                            hop_inst_offset: 0u32,
+                            hop_place: 0u32,
+                            packed_consumers: 0u64
+                        };
+                        let scan: ChainHopScanResult = scan_chain_blocks(blocks, insts, chain, chain_len, 0u64, cur_block, cur_inst_off, cur_place, init_state);
+                        match scan.failed {
+                            true -> false,
+                            false ->
+                                match scan.has_next_hop {
+                                    true -> hop_loop(blocks, insts, chain, chain_len, scan.hop_block, scan.hop_inst_offset, scan.hop_place, hops_left - 1u64),
+                                    false -> scan.packed_consumers > 0u64
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data GprHopScanResult [copy] {
+    failed: bool;
+    has_next_hop: bool;
+    hop_op: u32;
+    hop_place: u32;
+}
+
+// 1:1 port of the 5-hop forwarding loop in `packed_result_returns_in_gprs` (lines 1419-1637).
+public machine trace_packed_gpr_return_hops(
+    events: @[GprReturnEvent],
+    terminators: @[GprReturnTerminatorEvent],
+    producer_op: u32,
+    result_place: u32
+) -> bool {
+    hop_loop(events, terminators, producer_op, result_place, 5u64)
+
+    machine scan_events(
+        events: @[GprReturnEvent],
+        current_producer: u32,
+        current_place: u32,
+        event_index: u64,
+        state: GprHopScanResult
+    ) -> GprHopScanResult
+        requires event_index <= events.length
+        terminates by events.length - event_index
+    {
+        transition (state.failed || event_index >= events.length) {
+            true -> state,
+            false -> {
+                let event: GprReturnEvent = events[event_index];
+                let skip: bool = event.operation_id == current_producer || (event.is_deferred_establish && event.mentions_place_id == current_place)
+                    || event.mentions_place_id != current_place;
+                match skip {
+                    true -> scan_events(events, current_producer, current_place, event_index + 1u64, state),
+                    false -> {
+                        let valid_hop: bool = !state.has_next_hop && (event.hop_kind == GPR_HOP_DEFERRED_STORE || event.hop_kind == GPR_HOP_LEAF_COPY
+                            || event.hop_kind == GPR_HOP_WRAPPER_RECORD);
+                        match valid_hop {
+                            false -> GprHopScanResult {
+                                    failed: true,
+                                    has_next_hop: false,
+                                    hop_op: 0u32,
+                                    hop_place: 0u32
+                                },
+                            true ->
+                                scan_events(
+                                    events,
+                                    current_producer,
+                                    current_place,
+                                    event_index + 1u64,
+                                    GprHopScanResult {
+                                        failed: false,
+                                        has_next_hop: true,
+                                        hop_op: event.operation_id,
+                                        hop_place: event.hop_dest_place
+                                    }
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_terminators(
+        terminators: @[GprReturnTerminatorEvent],
+        current_place: u32,
+        has_next_hop: bool,
+        terminator_index: u64,
+        saw_return: bool
+    ) -> u8
+        requires terminator_index <= terminators.length
+        terminates by terminators.length - terminator_index
+    {
+        // Returns: 0 = ok (no return), 1 = ok (saw return), 2 = rejected.
+        transition (terminator_index < terminators.length) {
+            false ->
+                match saw_return {
+                    true -> 1u8,
+                    false -> 0u8
+                },
+            true -> {
+                let terminator: GprReturnTerminatorEvent = terminators[terminator_index];
+                match terminator.mentions_any && terminator.mentions_place_id == current_place {
+                    false -> scan_terminators(terminators, current_place, has_next_hop, terminator_index + 1u64, saw_return),
+                    true ->
+                        match terminator.is_plain_return && !has_next_hop {
+                            true -> scan_terminators(terminators, current_place, has_next_hop, terminator_index + 1u64, true),
+                            false -> 2u8
+                        }
+                }
+            }
+        }
+    }
+
+    machine hop_loop(
+        events: @[GprReturnEvent],
+        terminators: @[GprReturnTerminatorEvent],
+        current_producer: u32,
+        current_place: u32,
+        hops_left: u64
+    ) -> bool
+        terminates by hops_left
+    {
+        transition (hops_left == 0u64) {
+            true -> false,
+            false -> {
+                let initial_state: GprHopScanResult = GprHopScanResult {
+                    failed: false,
+                    has_next_hop: false,
+                    hop_op: 0u32,
+                    hop_place: 0u32
+                };
+                let event_scan: GprHopScanResult = scan_events(events, current_producer, current_place, 0u64, initial_state);
+                match event_scan.failed {
+                    true -> false,
+                    false -> {
+                        let terminator_status: u8 = scan_terminators(terminators, current_place, event_scan.has_next_hop, 0u64, false);
+                        match terminator_status == 2u8 {
+                            true -> false,
+                            false ->
+                                match terminator_status == 1u8 {
+                                    true -> !event_scan.has_next_hop,
+                                    false ->
+                                        match event_scan.has_next_hop {
+                                            true -> hop_loop(events, terminators, event_scan.hop_op, event_scan.hop_place, hops_left - 1u64),
+                                            false -> false
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

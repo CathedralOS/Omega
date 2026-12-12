@@ -1282,7 +1282,7 @@ pub(super) fn merge_state<'a>(
                 existing.effect_contents(query),
                 incoming.effect_contents(query),
             ) {
-                (Some(left), Some(right)) => Some(left.union_with(&right)),
+                (Some(left), Some(right)) => Some(left.into_union(right)),
                 _ => None,
             };
             if existing.contents.get(query) != Some(&value) {

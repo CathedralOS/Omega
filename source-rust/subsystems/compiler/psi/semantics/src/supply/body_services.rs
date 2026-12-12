@@ -4,7 +4,7 @@
 
 use crate::callable_values::{CallableInvocationTarget, CallableValueProgram, CallableValueView};
 use semantic_vocabulary::{MachineId, ServiceId};
-use terminal_psi::{ExternalReach, TerminalModule};
+use terminal_psi::{ExternalReach, ServiceDeclaration, TerminalModule};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -13,21 +13,23 @@ pub struct BodyServiceReaches {
     machines: Vec<MachineId>,
     rows: Vec<Vec<ServiceId>>,
 }
+
+fn machine_position(machines: &[MachineId], machine: MachineId) -> Option<usize> {
+    if let Some(slot) = machine
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && machines.get(slot) == Some(&machine)
+    {
+        return Some(slot);
+    }
+    machines.binary_search(&machine).ok()
+}
+
 impl BodyServiceReaches {
     pub fn get(&self, machine: MachineId) -> Result<&[ServiceId]> {
-        let position = machine
-            .get()
-            .checked_sub(1)
-            .and_then(|slot| usize::try_from(slot).ok())
-            .filter(|&slot| self.machines.get(slot) == Some(&machine))
-            .map_or_else(
-                || {
-                    self.machines
-                        .binary_search(&machine)
-                        .map_err(|_| "body service summary has no such machine")
-                },
-                Ok,
-            )?;
+        let position = machine_position(&self.machines, machine)
+            .ok_or("body service summary has no such machine")?;
         Ok(&self.rows[position])
     }
 }
@@ -71,6 +73,160 @@ impl ServiceProgram for CallableValueProgram<'_> {
 impl ServiceProgram for CallableValueView<'_> {
     fn values(&self) -> CallableValueView<'_> {
         *self
+    }
+}
+
+/// Each service owns a range in one pool of resolved parent slots.
+struct ServiceParents<'module> {
+    services: &'module [ServiceDeclaration],
+    offsets: Vec<usize>,
+    slots: Vec<usize>,
+}
+
+impl<'module> ServiceParents<'module> {
+    fn new(services: &'module [ServiceDeclaration]) -> Result<Self> {
+        let edge_count = services.iter().map(|service| service.parents.len()).sum();
+        let mut graph = Self {
+            services,
+            offsets: Vec::new(),
+            slots: Vec::with_capacity(edge_count),
+        };
+        if edge_count == 0 {
+            return Ok(graph);
+        }
+        graph.offsets.reserve_exact(services.len() + 1);
+        graph.offsets.push(0);
+        let mut parents_first = true;
+        for (slot, service) in services.iter().enumerate() {
+            if service.parents.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return Err("body service inheritance repeats or reorders a parent");
+            }
+            for &parent in &service.parents {
+                let parent_slot = graph.position(parent)?;
+                parents_first &= parent_slot < slot;
+                graph.slots.push(parent_slot);
+            }
+            graph.offsets.push(graph.slots.len());
+        }
+        // Strictly decreasing slots already prove that every path ends.
+        if !parents_first {
+            graph.check_cycles()?;
+        }
+        Ok(graph)
+    }
+
+    fn position(&self, service: ServiceId) -> Result<usize> {
+        if let Some(slot) = service
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && self.services.get(slot).is_some_and(|row| row.id == service)
+        {
+            return Ok(slot);
+        }
+        self.services
+            .binary_search_by_key(&service, |row| row.id)
+            .map_err(|_| "body service row names an absent service")
+    }
+
+    fn parents(&self, slot: usize) -> &[usize] {
+        if self.slots.is_empty() {
+            return &[];
+        }
+        &self.slots[self.offsets[slot]..self.offsets[slot + 1]]
+    }
+
+    fn validate_row(&self, row: &[ServiceId]) -> Result<()> {
+        // Every parent search relies on the entire row being canonical.
+        if row.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err("body service contract row is not canonical");
+        }
+        for &service in row {
+            let slot = self.position(service)?;
+            for &parent in self.parents(slot) {
+                let parent_id = self.services[parent].id;
+                if row.get(parent) != Some(&parent_id) && row.binary_search(&parent_id).is_err() {
+                    return Err("body service contract row omits an inherited parent");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Retain a cursor per active service. Pending siblings stay in the pool.
+    fn check_cycles(&self) -> Result<()> {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Visit {
+            Unseen,
+            Active,
+            Done,
+        }
+
+        let mut visits = vec![Visit::Unseen; self.services.len()];
+        let mut stack = Vec::new();
+        for root in 0..self.services.len() {
+            if visits[root] != Visit::Unseen {
+                continue;
+            }
+            visits[root] = Visit::Active;
+            stack.push((root, self.parents(root).iter()));
+            while let Some((slot, parents)) = stack.last_mut() {
+                let Some(&parent) = parents.next() else {
+                    visits[*slot] = Visit::Done;
+                    stack.pop();
+                    continue;
+                };
+                match visits[parent] {
+                    Visit::Active => return Err("body service inheritance has a cycle"),
+                    Visit::Done => {}
+                    Visit::Unseen => {
+                        visits[parent] = Visit::Active;
+                        stack.push((parent, self.parents(parent).iter()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct ServiceClosure {
+    generation: u32,
+    marks: Vec<u32>,
+    pending: Vec<usize>,
+    reached: Vec<ServiceId>,
+}
+
+impl ServiceClosure {
+    fn expand<'a>(&'a mut self, graph: &'a ServiceParents<'_>, start: usize) -> &'a [ServiceId] {
+        if graph.parents(start).is_empty() {
+            return std::slice::from_ref(&graph.services[start].id);
+        }
+        self.marks.resize(graph.services.len(), 0);
+        if self.generation == u32::MAX {
+            self.marks.fill(0);
+            self.generation = 1;
+        } else {
+            self.generation += 1;
+        }
+        self.reached.clear();
+        self.marks[start] = self.generation;
+        self.pending.push(start);
+        while let Some(slot) = self.pending.pop() {
+            self.reached.push(graph.services[slot].id);
+            for &parent in graph.parents(slot) {
+                // Mark on discovery so a shared parent occupies one slot.
+                if self.marks[parent] != self.generation {
+                    self.marks[parent] = self.generation;
+                    self.pending.push(parent);
+                }
+            }
+        }
+        if !self.reached.is_sorted() {
+            self.reached.sort_unstable();
+        }
+        &self.reached
     }
 }
 
@@ -118,115 +274,25 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         .iter()
         .map(|machine| machine.id)
         .collect::<Vec<_>>();
-    let machine_position = |machine: MachineId| {
-        if let Some(slot) = machine
-            .get()
-            .checked_sub(1)
-            .and_then(|slot| usize::try_from(slot).ok())
-            && machines.get(slot) == Some(&machine)
-        {
-            return Ok(slot);
-        }
-        machines
-            .binary_search(&machine)
-            .map_err(|_| "body service edge names an absent machine")
+    let callee_position = |machine| {
+        machine_position(&machines, machine).ok_or("body service edge names an absent machine")
     };
-    let service_position = |service: ServiceId| {
-        if let Some(slot) = service
-            .get()
-            .checked_sub(1)
-            .and_then(|slot| usize::try_from(slot).ok())
-            && module
-                .interfaces
-                .services
-                .get(slot)
-                .is_some_and(|row| row.id == service)
-        {
-            return Ok(slot);
-        }
-        module
-            .interfaces
-            .services
-            .binary_search_by_key(&service, |row| row.id)
-            .map_err(|_| "body service row names an absent service")
-    };
-    let mut parent_positions = Vec::with_capacity(module.interfaces.services.len());
-    let mut has_parents = false;
-    for service in &module.interfaces.services {
-        if service.parents.windows(2).any(|rows| rows[0] >= rows[1]) {
-            return Err("body service inheritance repeats or reorders a parent".into());
-        }
-        has_parents |= !service.parents.is_empty();
-        let mut parents = Vec::with_capacity(service.parents.len());
-        for parent in &service.parents {
-            parents.push(service_position(*parent)?);
-        }
-        parent_positions.push(parents);
-    }
-    if has_parents {
-        let mut colors = vec![0u8; module.interfaces.services.len()];
-        let mut cycle_pending = Vec::new();
-        for root in 0..module.interfaces.services.len() {
-            if colors[root] != 0 {
-                continue;
-            }
-            cycle_pending.clear();
-            cycle_pending.push((root, false));
-            while let Some((position, leaving)) = cycle_pending.pop() {
-                if leaving {
-                    colors[position] = 2;
-                    continue;
-                }
-                match colors[position] {
-                    1 => return Err("body service inheritance has a cycle".into()),
-                    2 => continue,
-                    _ => {}
-                }
-                colors[position] = 1;
-                cycle_pending.push((position, true));
-                cycle_pending.extend(
-                    parent_positions[position]
-                        .iter()
-                        .rev()
-                        .map(|parent| (*parent, false)),
-                );
-            }
-        }
-    }
-    let validate_row = |row: &[ServiceId]| -> Result<()> {
-        if row.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return Err("body service contract row is not canonical");
-        }
-        for service in row {
-            let position = service_position(*service)?;
-            if module.interfaces.services[position]
-                .parents
-                .iter()
-                .any(|parent| row.binary_search(parent).is_err())
-            {
-                return Err("body service contract row omits an inherited parent");
-            }
-        }
-        Ok(())
-    };
+    let service_parents = ServiceParents::new(&module.interfaces.services)?;
     for boundary in &module.interfaces.boundary_machines {
-        validate_row(&boundary.published_service_ceiling)?;
+        service_parents.validate_row(&boundary.published_service_ceiling)?;
     }
     for contract in &module.execution.callables.contracts {
-        validate_row(&contract.envelope.service_reach)?;
+        service_parents.validate_row(&contract.envelope.service_reach)?;
     }
     let program = program()?;
     let program = program.values();
     let mut rows = vec![Vec::new(); machines.len()];
-    let mut predecessors = vec![Vec::new(); machines.len()];
-    let mut service_pending = Vec::new();
-    let mut service_marks = Vec::new();
-    let mut current_mark = 0u32;
-    let mut discovered_services = Vec::new();
+    let mut callers = ServiceCallers::new(machines.len());
+    let mut closure = ServiceClosure::default();
     for (position, machine) in module.machines.iter().enumerate() {
         for operation in machine.operations() {
             let required = crate::storage::native_borrows::required_services(module, operation)?;
-            union(&mut rows[position], &required);
+            union_sorted_services(&mut rows[position], &required);
         }
         let body = program.body(machine.id)?;
         if let Some(reason) = body
@@ -242,10 +308,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
             match invocation.target {
                 CallableInvocationTarget::Machine(callee) => {
                     program.validate_actuals(machine.id, callee, invocation)?;
-                    let callee = machine_position(callee)?;
-                    if callee != position && predecessors[callee].last() != Some(&position) {
-                        predecessors[callee].push(position);
-                    }
+                    callers.record(position, callee_position(callee)?);
                 }
                 CallableInvocationTarget::Value(_, contract) => {
                     let contract = module
@@ -253,7 +316,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                         .callables
                         .contract(contract)
                         .ok_or("body service invocation names a missing callable contract")?;
-                    union(&mut rows[position], &contract.envelope.service_reach);
+                    union_sorted_services(&mut rows[position], &contract.envelope.service_reach);
                 }
                 CallableInvocationTarget::Opaque => {
                     let boundary = invocation
@@ -287,12 +350,12 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                         && let Ok(index) =
                             installed.binary_search_by_key(&boundary.id, |(id, _)| *id)
                     {
-                        let callee = machine_position(installed[index].1)?;
-                        if callee != position && predecessors[callee].last() != Some(&position) {
-                            predecessors[callee].push(position);
-                        }
+                        callers.record(position, callee_position(installed[index].1)?);
                     } else {
-                        union(&mut rows[position], &boundary.published_service_ceiling);
+                        union_sorted_services(
+                            &mut rows[position],
+                            &boundary.published_service_ceiling,
+                        );
                     }
                 }
             }
@@ -303,169 +366,169 @@ fn body_service_reaches_with<Program: ServiceProgram>(
             if let Some(ExternalReach::InstructionService(Some(service))) =
                 operation.kind.external_reach()
             {
-                let start = service_position(service)?;
-                if parent_positions[start].is_empty() {
-                    union(&mut rows[position], &[service]);
-                    continue;
-                }
-                if service_marks.is_empty() {
-                    service_marks.resize(module.interfaces.services.len(), 0);
-                }
-                if current_mark == u32::MAX {
-                    service_marks.fill(0);
-                    current_mark = 1;
-                } else {
-                    current_mark += 1;
-                }
-                service_pending.clear();
-                discovered_services.clear();
-                service_pending.push(start);
-                while let Some(service) = service_pending.pop() {
-                    if service_marks[service] == current_mark {
-                        continue;
-                    }
-                    service_marks[service] = current_mark;
-                    discovered_services.push(module.interfaces.services[service].id);
-                    service_pending.extend_from_slice(&parent_positions[service]);
-                }
-                if !discovered_services.is_empty() {
-                    if discovered_services.len() > 1 && !discovered_services.is_sorted() {
-                        discovered_services.sort_unstable();
-                    }
-                    union(&mut rows[position], &discovered_services);
-                }
+                let start = service_parents.position(service)?;
+                union_sorted_services(&mut rows[position], closure.expand(&service_parents, start));
             }
         }
     }
-    propagate_body_service_reaches(&predecessors, &mut rows);
+    callers.propagate(&mut rows);
     Ok(BodyServiceReaches { machines, rows })
 }
 
-/// One link per machine, indexed by slot. A zero handle ends the queue.
-/// Only the tail is queued without a successor.
-struct CallerQueue {
-    next: Box<[usize]>,
-    first: usize,
-    last: usize,
+// The reverse edges share a single pool. Both the edge chain and the
+// pending queue use one-based handles, so zeroed slots start empty.
+#[derive(Clone, Copy, Default)]
+struct CallerSlot {
+    first_caller: usize,
+    next_pending: usize,
 }
 
-impl CallerQueue {
-    fn new(machine_count: usize) -> Self {
+struct CallerLink {
+    caller: usize,
+    previous: usize,
+}
+
+/// Reverse calls over dense machine positions. Record the edges that carry
+/// service requirements, then propagate the initial rows to their callers.
+#[derive(Default)]
+pub struct ServiceCallers {
+    machine_count: usize,
+    slots: Box<[CallerSlot]>,
+    links: Vec<CallerLink>,
+    first_pending: usize,
+    last_pending: usize,
+}
+
+impl ServiceCallers {
+    pub fn new(machine_count: usize) -> Self {
         Self {
-            next: vec![0; machine_count].into_boxed_slice(),
-            first: 0,
-            last: 0,
+            machine_count,
+            ..Self::default()
         }
+    }
+
+    /// Both positions must be below the machine count. Grouping edges by
+    /// caller coalesces repeated calls to the same callee.
+    pub fn record(&mut self, caller: usize, callee: usize) {
+        if caller == callee {
+            return;
+        }
+        if self.slots.is_empty() {
+            self.slots = vec![CallerSlot::default(); self.machine_count].into_boxed_slice();
+        }
+        let previous = self.slots[callee].first_caller;
+        if previous == 0 {
+            // Discover the initial work here, without scanning every machine.
+            self.enqueue(callee);
+        } else if self.links[previous - 1].caller == caller {
+            // Each caller's invocations are recorded together.
+            return;
+        }
+        self.links.push(CallerLink { caller, previous });
+        self.slots[callee].first_caller = self.links.len();
     }
 
     fn enqueue(&mut self, slot: usize) {
         let handle = slot + 1;
-        if self.last == handle || self.next[slot] != 0 {
+        // Only the tail is queued without a successor.
+        if self.last_pending == handle || self.slots[slot].next_pending != 0 {
             return;
         }
-        if self.last == 0 {
-            self.first = handle;
+        if self.last_pending == 0 {
+            self.first_pending = handle;
         } else {
-            self.next[self.last - 1] = handle;
+            self.slots[self.last_pending - 1].next_pending = handle;
         }
-        self.last = handle;
+        self.last_pending = handle;
     }
 
     fn pop(&mut self) -> Option<usize> {
-        let slot = self.first.checked_sub(1)?;
-        self.first = std::mem::take(&mut self.next[slot]);
-        if self.first == 0 {
-            self.last = 0;
+        let slot = self.first_pending.checked_sub(1)?;
+        self.first_pending = std::mem::take(&mut self.slots[slot].next_pending);
+        if self.first_pending == 0 {
+            self.last_pending = 0;
         }
         Some(slot)
     }
-}
 
-fn propagate_body_service_reaches(predecessors: &[Vec<usize>], rows: &mut [Vec<ServiceId>]) {
-    // A terminal row can receive services but has no callers to notify.
-    let mut seeds =
-        rows.iter()
-            .zip(predecessors)
-            .enumerate()
-            .filter_map(|(slot, (services, callers))| {
-                (!services.is_empty() && !callers.is_empty()).then_some(slot)
-            });
-    let Some(first) = seeds.next() else {
-        return;
-    };
-    let mut pending = CallerQueue::new(rows.len());
-    pending.enqueue(first);
-    for slot in seeds {
-        pending.enqueue(slot);
-    }
-    while let Some(callee) = pending.pop() {
-        for &caller in &predecessors[callee] {
-            if caller == callee {
+    /// Rows must be sorted, duplicate-free and indexed by the same positions.
+    pub fn propagate(mut self, rows: &mut [Vec<ServiceId>]) {
+        while let Some(callee) = self.pop() {
+            if rows[callee].is_empty() {
                 continue;
             }
-            let changed = if caller < callee {
-                let (left, right) = rows.split_at_mut(callee);
-                union(&mut left[caller], &right[0])
-            } else {
-                let (left, right) = rows.split_at_mut(caller);
-                union(&mut right[0], &left[callee])
-            };
-            if changed && !predecessors[caller].is_empty() {
-                pending.enqueue(caller);
+            let mut link = self.slots[callee].first_caller;
+            while let Some(index) = link.checked_sub(1) {
+                let CallerLink { caller, previous } = self.links[index];
+                link = previous;
+                let changed = if caller < callee {
+                    let (left, right) = rows.split_at_mut(callee);
+                    union_sorted_services(&mut left[caller], &right[0])
+                } else {
+                    let (left, right) = rows.split_at_mut(caller);
+                    union_sorted_services(&mut right[0], &left[callee])
+                };
+                if changed && self.slots[caller].first_caller != 0 {
+                    self.enqueue(caller);
+                }
             }
         }
     }
 }
 
-fn union(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
-    if source.is_empty() {
+// Both rows are canonical. Count only absent IDs before growing the
+// destination, then merge from the back until the unread prefix is in place.
+pub(crate) fn union_sorted_services(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
+    let Some(&first) = source.first() else {
         return false;
-    }
-    if target.is_empty() {
+    };
+    if target.last().is_none_or(|&last| last < first) {
         target.extend_from_slice(source);
         return true;
     }
-    let mut t = 0;
-    let mut s = 0;
-    while t < target.len() && s < source.len() {
-        match target[t].cmp(&source[s]) {
-            std::cmp::Ordering::Less => t += 1,
-            std::cmp::Ordering::Equal => {
-                t += 1;
-                s += 1;
+
+    let mut target_index = 0;
+    let mut missing = 0;
+    for (source_index, &service) in source.iter().enumerate() {
+        while target_index < target.len() && target[target_index] < service {
+            target_index += 1;
+        }
+        if target_index == target.len() {
+            if missing == 0 {
+                target.extend_from_slice(&source[source_index..]);
+                return true;
             }
-            std::cmp::Ordering::Greater => break,
+            missing += source.len() - source_index;
+            break;
+        }
+        if target[target_index] == service {
+            target_index += 1;
+        } else {
+            missing += 1;
         }
     }
-    if s == source.len() {
+    if missing == 0 {
         return false;
     }
-    if t == target.len() {
-        target.extend_from_slice(&source[s..]);
-        return true;
-    }
-    let mut merged = Vec::with_capacity(target.len() + (source.len() - s));
-    merged.extend_from_slice(&target[..t]);
-    while t < target.len() && s < source.len() {
-        match target[t].cmp(&source[s]) {
-            std::cmp::Ordering::Less => {
-                merged.push(target[t]);
-                t += 1;
+
+    let mut target_end = target.len();
+    let mut source_end = source.len();
+    let mut output_end = target_end + missing;
+    target.resize(output_end, first);
+    while output_end > target_end {
+        let service = source[source_end - 1];
+        output_end -= 1;
+        if target_end > 0 && target[target_end - 1] > service {
+            target_end -= 1;
+            target[output_end] = target[target_end];
+        } else {
+            if target_end > 0 && target[target_end - 1] == service {
+                target_end -= 1;
             }
-            std::cmp::Ordering::Equal => {
-                merged.push(target[t]);
-                t += 1;
-                s += 1;
-            }
-            std::cmp::Ordering::Greater => {
-                merged.push(source[s]);
-                s += 1;
-            }
+            source_end -= 1;
+            target[output_end] = service;
         }
     }
-    merged.extend_from_slice(&target[t..]);
-    merged.extend_from_slice(&source[s..]);
-    *target = merged;
     true
 }
 
@@ -473,18 +536,193 @@ fn union(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
 mod tests {
     use super::*;
 
+    fn service(id: u64, parents: &[u64]) -> ServiceDeclaration {
+        ServiceDeclaration {
+            id: ServiceId::new(id).unwrap(),
+            identity: terminal_psi::TerminalIdentityIndex(id as u32),
+            parents: parents
+                .iter()
+                .map(|&parent| ServiceId::new(parent).unwrap())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn service_union_reuses_capacity_for_every_pair_of_small_sets() {
+        let rows: [Vec<_>; 16] = std::array::from_fn(|mask| {
+            (0..4u64)
+                .filter(|bit| mask & (1usize << bit) != 0)
+                .map(|bit| ServiceId::new(10 * (bit + 1)).unwrap())
+                .collect()
+        });
+        let mut services = Vec::with_capacity(4);
+        let allocation = services.as_ptr();
+        for (destination, initial) in rows.iter().enumerate() {
+            for (source, additions) in rows.iter().enumerate() {
+                services.clear();
+                services.extend_from_slice(initial);
+                let changed = union_sorted_services(&mut services, additions);
+                assert_eq!(changed, source & !destination != 0);
+                assert_eq!(services, rows[destination | source]);
+                assert_eq!(services.as_ptr(), allocation);
+            }
+        }
+    }
+
+    #[test]
+    fn machine_lookup_checks_identity_at_the_dense_slot() {
+        let [first, second, third] = [1, 2, 3].map(|id| MachineId::new(id).unwrap());
+        assert_eq!(machine_position(&[first, second, third], second), Some(1));
+        assert_eq!(machine_position(&[second, third], second), Some(0));
+        assert_eq!(machine_position(&[second, third], first), None);
+        assert_eq!(machine_position(&[], first), None);
+    }
+
+    #[test]
+    fn contract_row_checks_order_before_parent_membership() {
+        let services = [
+            service(10, &[]),
+            service(20, &[10]),
+            service(30, &[]),
+            service(40, &[30]),
+        ];
+        let graph = ServiceParents::new(&services).unwrap();
+        let [first, second, third, fourth] = services.each_ref().map(|service| service.id);
+        let absent = ServiceId::new(99).unwrap();
+        let unordered = Err("body service contract row is not canonical");
+        assert_eq!(graph.validate_row(&[second, third, first]), unordered);
+        assert_eq!(graph.validate_row(&[absent, absent]), unordered);
+        assert_eq!(
+            graph.validate_row(&[absent]),
+            Err("body service row names an absent service")
+        );
+        assert_eq!(graph.validate_row(&[first, second]), Ok(()));
+        assert_eq!(graph.validate_row(&[third, fourth]), Ok(()));
+        assert_eq!(
+            graph.validate_row(&[first, second, fourth]),
+            Err("body service contract row omits an inherited parent")
+        );
+    }
+
+    #[test]
+    fn shared_parents_preserve_sparse_service_ids_across_generations() {
+        let services = [
+            service(10, &[]),
+            service(20, &[]),
+            service(30, &[]),
+            service(40, &[]),
+            service(50, &[]),
+            service(60, &[10, 20, 30, 40, 50]),
+            service(70, &[10, 20, 30, 60]),
+        ];
+        let graph = ServiceParents::new(&services).unwrap();
+        let mut closure = ServiceClosure::default();
+        let ids = services.each_ref().map(|service| service.id);
+        assert_eq!(closure.expand(&graph, 0), &ids[..1]);
+        assert!(closure.marks.is_empty());
+        assert_eq!(closure.expand(&graph, 6), &ids);
+        closure.generation = u32::MAX;
+        assert_eq!(closure.expand(&graph, 5), &ids[..6]);
+        assert_eq!(closure.expand(&graph, 6), &ids);
+    }
+
+    #[test]
+    fn dense_inheritance_distinguishes_shared_parents_from_a_cycle() {
+        let ids: [u64; 20] = std::array::from_fn(|slot| slot as u64 + 1);
+        let mut services: [_; 20] = std::array::from_fn(|slot| {
+            let parents = if slot == 0 { &ids[1..] } else { &ids[1..slot] };
+            service(ids[slot], parents)
+        });
+        let graph = ServiceParents::new(&services).unwrap();
+        assert_eq!(graph.slots.len(), 190);
+        let root = services[0].id;
+        services[1].parents.push(root);
+        assert_eq!(
+            ServiceParents::new(&services).err(),
+            Some("body service inheritance has a cycle")
+        );
+    }
+
+    #[test]
+    fn ordered_inheritance_still_checks_every_parent() {
+        let mut services: [_; 65] = std::array::from_fn(|slot| {
+            if slot == 0 {
+                service(1, &[])
+            } else {
+                service(slot as u64 + 1, &[slot as u64])
+            }
+        });
+        let graph = ServiceParents::new(&services).unwrap();
+        let ids = services.each_ref().map(|service| service.id);
+        assert_eq!(graph.validate_row(&ids), Ok(()));
+        assert_eq!(
+            ServiceParents::new(&services[1..]).err(),
+            Some("body service row names an absent service")
+        );
+        services[64].parents.push(ids[64]);
+        assert_eq!(
+            ServiceParents::new(&services).err(),
+            Some("body service inheritance has a cycle")
+        );
+    }
+
+    #[test]
+    fn cycle_through_a_parent_with_a_pending_sibling_is_rejected() {
+        let services = [service(1, &[2, 3]), service(2, &[1]), service(3, &[])];
+        assert_eq!(
+            ServiceParents::new(&services).err(),
+            Some("body service inheritance has a cycle")
+        );
+    }
+
+    #[test]
+    fn service_reach_crosses_sixty_five_calls() {
+        let mut rows = vec![Vec::new(); 66];
+        let mut callers = ServiceCallers::new(rows.len());
+        for caller in 0..65 {
+            callers.record(caller, caller + 1);
+        }
+        let service = ServiceId::new(37).unwrap();
+        rows[65].push(service);
+        callers.propagate(&mut rows);
+        assert!(rows.iter().all(|row| row.as_slice() == [service]));
+    }
+
+    #[test]
+    fn sparse_calls_share_links_and_revisit_initially_empty_rows() {
+        let mut callers = ServiceCallers::new(1025);
+        callers.record(0, 0);
+        assert!(callers.slots.is_empty());
+        callers.record(0, 512);
+        callers.record(0, 512);
+        callers.record(512, 1024);
+        assert_eq!(callers.links.len(), 2);
+
+        let service = ServiceId::new(8).unwrap();
+        let mut rows = vec![Vec::new(); 1025];
+        rows[1024].push(service);
+        callers.propagate(&mut rows);
+        for (slot, row) in rows.iter().enumerate() {
+            if matches!(slot, 0 | 512 | 1024) {
+                assert_eq!(row.as_slice(), &[service]);
+            } else {
+                assert!(row.is_empty());
+            }
+        }
+    }
+
     #[test]
     fn revisiting_callers_reaches_all_services_on_three_machine_graphs() {
         let edges = [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)];
         let services = [1, 2, 3].map(|id| ServiceId::new(id).unwrap());
         for graph in 0u8..64 {
-            let mut predecessors = [Vec::new(), Vec::new(), Vec::new()];
-            for (bit, (caller, callee)) in edges.iter().copied().enumerate() {
-                if graph & (1 << bit) != 0 {
-                    predecessors[callee].push(caller);
-                }
-            }
             for seeds in 0u8..8 {
+                let mut callers = ServiceCallers::new(3);
+                for (bit, (caller, callee)) in edges.iter().copied().enumerate() {
+                    if graph & (1 << bit) != 0 {
+                        callers.record(caller, callee);
+                    }
+                }
                 let mut expected = [0u8; 3];
                 let mut rows = [Vec::new(), Vec::new(), Vec::new()];
                 for (slot, service) in services.iter().copied().enumerate() {
@@ -496,13 +734,13 @@ mod tests {
                 // Two hops suffice for every simple path on three machines.
                 for _ in 0..2 {
                     let previous = expected;
-                    for (callee, callers) in predecessors.iter().enumerate() {
-                        for &caller in callers {
+                    for (bit, (caller, callee)) in edges.iter().copied().enumerate() {
+                        if graph & (1 << bit) != 0 {
                             expected[caller] |= previous[callee];
                         }
                     }
                 }
-                propagate_body_service_reaches(&predecessors, &mut rows);
+                callers.propagate(&mut rows);
                 for (slot, row) in rows.iter().enumerate() {
                     let expected_row = services.iter().enumerate().filter_map(|(bit, service)| {
                         (expected[slot] & (1 << bit) != 0).then_some(service)

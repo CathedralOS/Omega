@@ -396,7 +396,36 @@ public machine partition_point_regions(
 ) -> u64
     reaches none
 {
-    bsearch(regions, target_offset, 0u64, regions.length)
+    transition regions.length == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let first: ResourceRegionSpec = regions[0u64];
+            let first_ends_le: bool = match first.length <= |af|::U64_MAX - first.offset {
+                true -> (first.offset + first.length) <= target_offset,
+                false -> false
+            };
+            transition !first_ends_le {
+                true -> 0u64,
+                _ -> {
+                    let last_index: u64 = regions.length - 1u64;
+                    let last: ResourceRegionSpec = regions[last_index];
+                    let last_ends_le: bool = match last.length <= |af|::U64_MAX - last.offset {
+                        true -> (last.offset + last.length) <= target_offset,
+                        false -> false
+                    };
+                    transition last_index == 0u64 || last_ends_le {
+                        true -> regions.length,
+                        _ -> {
+                            transition last_index == 1u64 {
+                                true -> 1u64,
+                                _ -> bsearch(regions, target_offset, 1u64, last_index - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     machine bsearch(
         regions: @[ResourceRegionSpec],

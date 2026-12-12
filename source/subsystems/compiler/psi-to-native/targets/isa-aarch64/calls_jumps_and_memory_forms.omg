@@ -392,6 +392,7 @@ machine indexed_size_bits(
 
 public machine encode_indexed_memory_form(
     is_store: bool,
+    sign_extend: bool,
     byte_size: u8,
     scale: u8,
     base: u8,
@@ -403,17 +404,22 @@ public machine encode_indexed_memory_form(
 {
     let size_ok: bool = byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8;
     let scale_ok: bool = scale == 1u8 || scale == byte_size;
-    transition size_ok && scale_ok && base <= 30u8 && idx <= 30u8 && val_or_dst <= 30u8 {
+    let extension_ok: bool = !sign_extend || (!is_store && byte_size < 8u8);
+    transition extension_ok && size_ok && scale_ok && base <= 30u8 && idx <= 30u8 && val_or_dst <= 30u8 {
         true -> {
-            let load_bit: u32 = match is_store {
-                true -> 0u32,
-                _ -> 4194304u32 // 0x0040_0000
+            let operation_bits: u32 = match sign_extend {
+                true -> 8388608u32,
+                false ->
+                    match is_store {
+                        true -> 0u32,
+                        false -> 4194304u32
+                    }
             };
             let scale_bit: u32 = match byte_size > 1u8 && scale == byte_size {
                 true -> 4096u32, // 0x0000_1000
                 _ -> 0u32
             };
-            let op: u32 = 941647872u32 | indexed_size_bits(byte_size) | load_bit | scale_bit; // 0x3820_6800
+            let op: u32 = 941647872u32 | indexed_size_bits(byte_size) | operation_bits | scale_bit; // 0x3820_6800
             push_w(out, 0u64, |sfe|::word_rrr(op, val_or_dst, base, idx))
         },
         _ -> fail_at(0u64)

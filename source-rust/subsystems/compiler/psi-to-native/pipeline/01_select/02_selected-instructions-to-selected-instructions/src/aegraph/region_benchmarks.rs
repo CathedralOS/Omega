@@ -267,8 +267,17 @@ fn a_use_beyond_the_consumer_region_keeps_the_shared_definition() {
         let original = function.blocks[0].instructions.clone();
         optimize_function_aegraph(&mut function, &environment, &keys, class, None);
         selected_instructions::verify_selected_function_invariants(&function).unwrap();
-        // Both later adds still depend on this first instruction.
-        assert_eq!(function.blocks[0].instructions, original);
+        // Both consumers keep reading the same definition across the loads.
+        // x86 can replace the untied shift with one four-byte multiply.
+        let selected = &function.blocks[0].instructions;
+        assert_eq!(&selected[1..], &original[1..]);
+        assert_eq!(selected[0].operands, original[0].operands);
+        assert_eq!(selected[0].provenance, original[0].provenance);
+        let expected = match target.architecture {
+            Architecture::X86_64 => WrappingMultiplyI64Immediate { immediate: 4 },
+            Architecture::Aarch64 | Architecture::Wasm32 | Architecture::Wasm64 => original[0].kind,
+        };
+        assert_eq!(selected[0].kind, expected);
     }
 }
 

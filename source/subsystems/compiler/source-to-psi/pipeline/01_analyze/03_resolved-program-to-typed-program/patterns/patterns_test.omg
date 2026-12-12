@@ -298,3 +298,100 @@ public machine test_equality_operands_match_dedup_and_proposition_validation()
     // Value arity mismatch rejected with PROP_ERR_VALUE_ARITY.
     require_true(|eqp|::validate_proposition_application(true, @binders[..], @args_ok[..], @sinfo[..], 2u64, 1u64) == |eqp|::PROP_ERR_VALUE_ARITY);
 }
+
+public machine test_indexed_record_and_parent_sum_variant_fast_paths()
+    satisfies Stage03PatternsTests::run
+    crashes? Trap
+{
+    let members: [|dp|::DeclaredField; 5] = [
+        |dp|::DeclaredField {
+            symbol: 10u32,
+            name_id: 1u32,
+            exact_owner: true,
+            is_variant: false
+        },
+        |dp|::DeclaredField {
+            symbol: 11u32,
+            name_id: 2u32,
+            exact_owner: true,
+            is_variant: false
+        },
+        |dp|::DeclaredField {
+            symbol: 20u32,
+            name_id: 3u32,
+            exact_owner: true,
+            is_variant: true
+        },
+        |dp|::DeclaredField {
+            symbol: 21u32,
+            name_id: 4u32,
+            exact_owner: true,
+            is_variant: true
+        },
+        |dp|::DeclaredField {
+            symbol: 20u32,
+            name_id: 3u32,
+            exact_owner: true,
+            is_variant: true
+        }
+    ];
+    let definitions: [|dp|::DataDefSummary; 3] = [
+        |dp|::DataDefSummary { symbol: 1u32, member_start: 0u32, member_len: 2u32 },
+        |dp|::DataDefSummary { symbol: 2u32, member_start: 2u32, member_len: 2u32 },
+        |dp|::DataDefSummary { symbol: 3u32, member_start: 4u32, member_len: 1u32 }
+    ];
+    let empty_slot: |dp|::DataSymbolPosition = |dp|::DataSymbolPosition { present: false, definition_index: 0u32, has_duplicate: false };
+    let positions: [|dp|::DataSymbolPosition; 5] = [
+        empty_slot,
+        |dp|::DataSymbolPosition { present: true, definition_index: 0u32, has_duplicate: false },
+        |dp|::DataSymbolPosition { present: true, definition_index: 1u32, has_duplicate: false },
+        |dp|::DataSymbolPosition { present: true, definition_index: 2u32, has_duplicate: true },
+        empty_slot
+    ];
+
+    // 1. O(1) indexed record check: unique record succeeds, sum reports SUBJECT_SUM, duplicate/missing refuse.
+    let rec_check: |dp|::DefinedRecordCheck = |dp|::check_defined_record_indexed(@positions[..], @definitions[..], @members[..], 1u32);
+    require_true(rec_check.subject_kind == |dp|::SUBJECT_RECORD && rec_check.field_count == 2u64);
+
+    let sum_check: |dp|::DefinedRecordCheck = |dp|::check_defined_record_indexed(@positions[..], @definitions[..], @members[..], 2u32);
+    require_true(sum_check.subject_kind == |dp|::SUBJECT_SUM);
+
+    let dup_check: |dp|::DefinedRecordCheck = |dp|::check_defined_record_indexed(@positions[..], @definitions[..], @members[..], 3u32);
+    require_true(dup_check.subject_kind == |dp|::SUBJECT_UNKNOWN);
+
+    let missing_check: |dp|::DefinedRecordCheck = |dp|::check_defined_record_indexed(@positions[..], @definitions[..], @members[..], 4u32);
+    require_true(missing_check.subject_kind == |dp|::SUBJECT_UNKNOWN);
+
+    // 2. O(1) parent-sum variant fast path: unique variant 21 under unique parent sum 2 hits fast path.
+    let fast_hit: |dp|::VariantLookupResult = |dp|::lookup_variant_in_owner_sum(@positions[..], @definitions[..], @members[..], 2u32, 21u32);
+    require_true(fast_hit.status == |dp|::VARIANT_LOOKUP_FOUND && fast_hit.owner_sum_symbol == 2u32 && fast_hit.variant_symbol == 21u32 && fast_hit.used_parent_fast_path);
+
+    // Duplicate parent (symbol 3 has `has_duplicate: true`) falls back to full scan and detects ambiguous variant 20 across defs 1 and 2.
+    let dup_variant: |dp|::VariantLookupResult = |dp|::lookup_variant_in_owner_sum(@positions[..], @definitions[..], @members[..], 3u32, 20u32);
+    require_true(dup_variant.status == |dp|::VARIANT_LOOKUP_AMBIGUOUS && !dup_variant.used_parent_fast_path);
+
+    // Missing variant returns VARIANT_LOOKUP_MISSING after fallback.
+    let missing_variant: |dp|::VariantLookupResult = |dp|::lookup_variant_in_owner_sum(@positions[..], @definitions[..], @members[..], 2u32, 99u32);
+    require_true(missing_variant.status == |dp|::VARIANT_LOOKUP_MISSING && !missing_variant.used_parent_fast_path);
+}
+
+public machine test_domain_membership_and_match_dispatch_fast_paths()
+    satisfies Stage03PatternsTests::run
+    crashes? Trap
+{
+    require_true(|eqp|::classify_domain_membership_lowering(false, 0u64) == |eqp|::MEMBERSHIP_LOWER_DIRECT_ATOMIC);
+    require_true(|eqp|::classify_domain_membership_lowering(false, 2u64) == |eqp|::MEMBERSHIP_LOWER_DIRECT_ATOMIC);
+    require_true(|eqp|::classify_domain_membership_lowering(true, 0u64) == |eqp|::MEMBERSHIP_LOWER_EXPAND_ALIAS);
+    require_true(|eqp|::classify_domain_membership_lowering(true, 1u64) == |eqp|::MEMBERSHIP_LOWER_REJECT_ALIAS_ARGS);
+
+    require_true(|eqp|::should_probe_pending_data_subject_parent(true, |eqp|::EQ_SYM_DATA));
+    require_true(!|eqp|::should_probe_pending_data_subject_parent(true, |eqp|::EQ_SYM_OTHER));
+    require_true(!|eqp|::should_probe_pending_data_subject_parent(false, |eqp|::EQ_SYM_DATA));
+
+    require_true(|eqp|::classify_match_arm_pattern_storage(0u64) == |eqp|::MATCH_PATTERN_STORAGE_EMPTY);
+    require_true(|eqp|::classify_match_arm_pattern_storage(1u64) == |eqp|::MATCH_PATTERN_STORAGE_INLINE_SINGLE);
+    require_true(|eqp|::classify_match_arm_pattern_storage(3u64) == |eqp|::MATCH_PATTERN_STORAGE_HEAP_MULTI);
+
+    require_true(!|eqp|::should_lower_destructure_fields(0u64));
+    require_true(|eqp|::should_lower_destructure_fields(2u64));
+}

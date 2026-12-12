@@ -12,13 +12,14 @@ const FIELD_CAPACITY: usize = 64;
 const CASE_PAYLOAD_CAPACITY: usize = 32;
 const CASE_CAPACITY: usize = 32;
 
-fn record(name: &str, fields: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
+fn record<const N: usize>(name: &str, fields: [(&'static str, Value); N]) -> Value {
+    let mut entries = Vec::with_capacity(N);
+    for (field_name, value) in fields {
+        entries.push((field_name.into(), value));
+    }
     Value::Struct {
         type_name: name.into(),
-        fields: fields
-            .into_iter()
-            .map(|(name, value)| (name.into(), value))
-            .collect(),
+        fields: entries,
     }
 }
 
@@ -85,7 +86,9 @@ fn field_list(
     }
     let mut values = Vec::with_capacity(capacity);
     values.extend(fields.iter().map(|entry| field(Some(entry))));
-    values.resize(capacity, placeholder.clone());
+    if values.len() < capacity {
+        values.resize(capacity, placeholder.clone());
+    }
     Ok(Value::Array(values))
 }
 
@@ -139,7 +142,12 @@ pub(super) fn argument(schema: &LayoutSchema) -> Result<Value, String> {
         cases.push(case_argument(Some(case), &placeholder)?);
     }
     if cases.len() < CASE_CAPACITY {
-        cases.resize(CASE_CAPACITY, case_argument(None, &placeholder)?);
+        let empty_case = case_argument(None, &placeholder)?;
+        let remaining = CASE_CAPACITY - cases.len();
+        for _ in 1..remaining {
+            cases.push(empty_case.clone());
+        }
+        cases.push(empty_case);
     }
     let field_retirements = if !schema.fields.is_empty() || schema.cases.is_empty() {
         schema.retired.as_slice()

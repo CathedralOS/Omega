@@ -408,3 +408,36 @@ public machine test_dispatch_machine_layout_single_and_multi_row()
     assert_true(single.ok && single.body_kind == |dl|::DISPATCH_BODY_DIRECT_ROW && single.arm_count == 1u64);
     assert_true(arms_out[0].field_symbol == 500u32 && arms_out[0].row_contract == 600u32);
 }
+
+public machine test_identity_record_pool_dedup_by_index()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let identities: [u64; 5] = [100u64, 200u64, 100u64, 300u64, 200u64];
+    mutable scratch: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_indices: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable scratch[..], @mutable out_indices[..]);
+    assert_true(summary.unique_records == 3u64 && summary.reused_hits == 2u64);
+    assert_true(out_indices[0u64] == 0u32 && out_indices[1u64] == 1u32 && out_indices[2u64] == 0u32);
+    assert_true(out_indices[3u64] == 2u32 && out_indices[4u64] == 1u32);
+}
+
+public machine test_dispatch_lifetime_merge_and_machine_value_eligibility()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let direct: |dl|::DispatchLifetimeMergePlan = |dl|::plan_dispatch_lifetime_merge(0u64, 3u64);
+    assert_true(direct.reuses_declared_directly && !direct.needs_dedup_scan);
+
+    let free_only: |dl|::DispatchLifetimeMergePlan = |dl|::plan_dispatch_lifetime_merge(2u64, 0u64);
+    assert_true(!free_only.reuses_declared_directly && !free_only.needs_dedup_scan);
+
+    let both: |dl|::DispatchLifetimeMergePlan = |dl|::plan_dispatch_lifetime_merge(2u64, 1u64);
+    assert_true(!both.reuses_declared_directly && both.needs_dedup_scan);
+
+    assert_true(|dl|::can_rewrite_machine_value_entry(true, true, true));
+    assert_true(!|dl|::can_rewrite_machine_value_entry(false, true, true));
+    assert_true(!|dl|::can_rewrite_machine_value_entry(true, false, true));
+    assert_true(!|dl|::can_rewrite_machine_value_entry(true, true, false));
+}

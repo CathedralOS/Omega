@@ -64,11 +64,39 @@ impl State {
             self.control = ControlState::Arbitrary(op);
             changed = true;
         }
-        let before = self.canonical_images.len();
-        self.canonical_images
-            .retain(|key| incoming.canonical_images.binary_search(key).is_ok());
-        if self.canonical_images.len() != before {
-            changed = true;
+        if !self.canonical_images.is_empty() {
+            if incoming.canonical_images.is_empty() {
+                self.canonical_images.clear();
+                changed = true;
+            } else {
+                let before = self.canonical_images.len();
+                let mut left_read = 0usize;
+                let mut left_write = 0usize;
+                let mut right_read = 0usize;
+                let right = &incoming.canonical_images;
+                while left_read < before && right_read < right.len() {
+                    match self.canonical_images[left_read].cmp(&right[right_read]) {
+                        std::cmp::Ordering::Equal => {
+                            if left_write != left_read {
+                                self.canonical_images.swap(left_write, left_read);
+                            }
+                            left_write += 1;
+                            left_read += 1;
+                            right_read += 1;
+                        }
+                        std::cmp::Ordering::Less => {
+                            left_read += 1;
+                        }
+                        std::cmp::Ordering::Greater => {
+                            right_read += 1;
+                        }
+                    }
+                }
+                if left_write != before {
+                    self.canonical_images.truncate(left_write);
+                    changed = true;
+                }
+            }
         }
         changed
     }
@@ -191,37 +219,38 @@ fn resolve_root_place(machine: &TerminalMachine, place: PlaceId) -> PlaceId {
 }
 
 fn is_exclusive_root(machine: &TerminalMachine, place: PlaceId) -> bool {
-    machine
-        .structural_places
-        .iter()
-        .find(|row| row.id == place)
-        .is_some_and(|row| match row.kind {
-            StructuralPlaceKind::OperationResult { producer, .. } => {
-                machine.operation(producer).is_some_and(|op| {
-                    matches!(
-                        op.kind,
-                        OperationKind::EstablishStructuralLocal {}
-                            | OperationKind::EstablishZeroedStructural {}
-                            | OperationKind::EstablishRecord { .. }
-                            | OperationKind::EstablishStructuralArray { .. }
-                    )
-                })
-            }
-            StructuralPlaceKind::Parameter { .. } => {
-                terminal_psi::StructuralParameterDeclaration::find_by_place(
-                    &machine.structural_parameters,
-                    place,
+    let row = usize::try_from(place.get() - 1)
+        .ok()
+        .and_then(|slot| machine.structural_places.get(slot))
+        .filter(|row| row.id == place)
+        .or_else(|| machine.structural_places.iter().find(|row| row.id == place));
+    row.is_some_and(|row| match row.kind {
+        StructuralPlaceKind::OperationResult { producer, .. } => {
+            machine.operation(producer).is_some_and(|op| {
+                matches!(
+                    op.kind,
+                    OperationKind::EstablishStructuralLocal {}
+                        | OperationKind::EstablishZeroedStructural {}
+                        | OperationKind::EstablishRecord { .. }
+                        | OperationKind::EstablishStructuralArray { .. }
                 )
-                .is_some_and(|param| {
-                    matches!(
-                        param.access,
-                        terminal_psi::StructuralAccess::Owned
-                            | terminal_psi::StructuralAccess::MutableBorrow
-                    )
-                })
-            }
-            _ => false,
-        })
+            })
+        }
+        StructuralPlaceKind::Parameter { .. } => {
+            terminal_psi::StructuralParameterDeclaration::find_by_place(
+                &machine.structural_parameters,
+                place,
+            )
+            .is_some_and(|param| {
+                matches!(
+                    param.access,
+                    terminal_psi::StructuralAccess::Owned
+                        | terminal_psi::StructuralAccess::MutableBorrow
+                )
+            })
+        }
+        _ => false,
+    })
 }
 
 fn operation_uses_floating_controls(operation: &Operation) -> bool {
@@ -290,7 +319,38 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
         return Ok(());
     }
 
-    let block_index = |id: BlockId| machine.blocks.iter().position(|b| b.id == id);
+    let dense_blocks = machine
+        .blocks
+        .iter()
+        .enumerate()
+        .all(|(block_index, block)| block.id.get() == (block_index as u64) + 1);
+    let sorted_blocks: Vec<(BlockId, usize)> = if dense_blocks || machine.blocks.len() <= 8 {
+        Vec::new()
+    } else {
+        let mut entries: Vec<_> = machine
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(block_index, block)| (block.id, block_index))
+            .collect();
+        // Stable sort preserves first-match semantics of `Iterator::position`.
+        entries.sort_by_key(|&(id, _)| id);
+        entries
+    };
+    let block_index = |id: BlockId| -> Option<usize> {
+        if dense_blocks {
+            let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
+            return (slot < machine.blocks.len()).then_some(slot);
+        }
+        if !sorted_blocks.is_empty() {
+            let pos = sorted_blocks.partition_point(|&(bid, _)| bid < id);
+            return sorted_blocks
+                .get(pos)
+                .filter(|&&(bid, _)| bid == id)
+                .map(|&(_, idx)| idx);
+        }
+        machine.blocks.iter().position(|b| b.id == id)
+    };
     let Some(entry_idx) = block_index(machine.entry) else {
         return Ok(());
     };
@@ -298,6 +358,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
     let mut entry_states: Vec<Option<State>> = vec![None; machine.blocks.len()];
     entry_states[entry_idx] = Some(State::entry());
     let mut worklist = vec![entry_idx];
+    let mut touched = Vec::new();
 
     while let Some(idx) = worklist.pop() {
         let Some(mut state) = entry_states[idx].clone() else {
@@ -311,12 +372,15 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                     operation: FxStateOperation::Save,
                     source,
                 } => {
-                    let root = resolve_root_place(machine, source.place);
-                    state.invalidate_root(source.place);
-                    state.invalidate_root(root);
-                    if let Some(key) = resolve_storage_location(machine, source.place, &source.path)
+                    if !state.canonical_images.is_empty() {
+                        let root = resolve_root_place(machine, source.place);
+                        state.invalidate_root(source.place);
+                        state.invalidate_root(root);
+                    }
+                    if state.control == ControlState::Canonical
+                        && let Some(key) =
+                            resolve_storage_location(machine, source.place, &source.path)
                         && is_exclusive_root(machine, key.0)
-                        && state.control == ControlState::Canonical
                     {
                         state.mark_canonical(key);
                     }
@@ -325,7 +389,9 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                     operation: FxStateOperation::Restore,
                     source,
                 } => {
-                    if let Some(key) = resolve_storage_location(machine, source.place, &source.path)
+                    if !state.canonical_images.is_empty()
+                        && let Some(key) =
+                            resolve_storage_location(machine, source.place, &source.path)
                         && state.is_canonical(&key)
                     {
                         state.control = ControlState::Canonical;
@@ -351,10 +417,12 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                             "fxrstor64 restored arbitrary FPU/SSE control state without re-establishing canonical controls before ordinary checked code resumes",
                         ));
                     }
-                    let mut touched = Vec::new();
-                    invalidated_roots(machine, operation, &mut touched);
-                    for place in touched {
-                        state.invalidate_root(place);
+                    if !state.canonical_images.is_empty() {
+                        touched.clear();
+                        invalidated_roots(machine, operation, &mut touched);
+                        for &place in &touched {
+                            state.invalidate_root(place);
+                        }
                     }
                 }
             }

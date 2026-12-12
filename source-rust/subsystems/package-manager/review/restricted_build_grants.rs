@@ -184,10 +184,36 @@ impl package_compilation::build_execution::RestrictedBuildGrants for OccurrenceB
                             ),
                         ]
                     })?;
-            if accepted.binary_search(&request_meaning).is_err() {
+            if !contains_accepted_request(accepted, &request_meaning) {
                 return Ok(false);
             }
         }
         Ok(!self.deployments.is_empty())
     }
+}
+
+fn contains_accepted_request(accepted: &[String], target: &str) -> bool {
+    let Some(first) = accepted.first() else {
+        return false;
+    };
+    match first.as_str().cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = accepted.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match accepted[last_index].as_str().cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    accepted[1..last_index]
+        .binary_search_by(|entry| entry.as_str().cmp(target))
+        .is_ok()
 }

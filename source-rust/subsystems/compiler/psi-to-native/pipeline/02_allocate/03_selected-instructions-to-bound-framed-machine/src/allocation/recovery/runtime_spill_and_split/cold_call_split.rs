@@ -96,53 +96,83 @@ pub(crate) fn find_conditional_cold_call_blocks(
 ) -> Vec<bool> {
     let block_count = body.blocks.len();
     let mut cold = vec![false; block_count];
-    if block_count < 2 {
+    if block_count < 2
+        || !body
+            .blocks
+            .iter()
+            .any(|block| block.instructions.iter().any(is_body_call_with_clobbers))
+    {
         return cold;
-    }
-
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-    for (src_idx, block) in body.blocks.iter().enumerate() {
-        for succ in terminator_successors(&block.terminator) {
-            if let Some(dst_idx) = body.block_index(succ.block)
-                && !adj[src_idx].contains(&dst_idx)
-            {
-                adj[src_idx].push(dst_idx);
-                preds[dst_idx].push(src_idx);
-            }
-        }
     }
 
     let mut latches: Vec<usize> = Vec::new();
-    let mut latches_by_header: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-    for (latch, succs) in adj.iter().enumerate() {
+    let mut backedges: Vec<(usize, usize)> = Vec::new();
+    let mut pred_counts = vec![0usize; block_count];
+    let mut seen_succs: Vec<usize> = Vec::new();
+    for (src_idx, block) in body.blocks.iter().enumerate() {
+        seen_succs.clear();
         let mut is_latch = false;
-        for &header in succs {
-            if dominance.dominates(header, latch) {
-                latches_by_header[header].push(latch);
-                is_latch = true;
+        for succ in terminator_successors(&block.terminator) {
+            if let Some(dst_idx) = body.block_index(succ.block)
+                && !seen_succs.contains(&dst_idx)
+            {
+                seen_succs.push(dst_idx);
+                pred_counts[dst_idx] += 1;
+                if dominance.dominates(dst_idx, src_idx) {
+                    backedges.push((dst_idx, src_idx));
+                    is_latch = true;
+                }
             }
         }
         if is_latch {
-            latches.push(latch);
+            latches.push(src_idx);
         }
     }
-    if latches.is_empty() {
+    if backedges.is_empty() {
         return cold;
+    }
+
+    // Build flat CSR predecessor list (`pred_offsets` + `pred_sources`) in 2 allocations.
+    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    let mut total_preds = 0usize;
+    for &count in &pred_counts {
+        pred_offsets.push(total_preds);
+        total_preds += count;
+    }
+    pred_offsets.push(total_preds);
+    let mut pred_write = pred_offsets[..block_count].to_vec();
+    let mut pred_sources = vec![0usize; total_preds];
+    for (src_idx, block) in body.blocks.iter().enumerate() {
+        seen_succs.clear();
+        for succ in terminator_successors(&block.terminator) {
+            if let Some(dst_idx) = body.block_index(succ.block)
+                && !seen_succs.contains(&dst_idx)
+            {
+                seen_succs.push(dst_idx);
+                let slot = pred_write[dst_idx];
+                pred_sources[slot] = src_idx;
+                pred_write[dst_idx] = slot + 1;
+            }
+        }
+    }
+
+    if backedges.len() > 1 && !backedges.is_sorted() {
+        backedges.sort_unstable();
     }
 
     let mut in_natural_loop = vec![false; block_count];
     let mut seen_stamp = vec![0u32; block_count];
     let mut stamp = 0u32;
     let mut stack: Vec<usize> = Vec::new();
-    for (header, header_latches) in latches_by_header.iter().enumerate() {
-        if header_latches.is_empty() {
-            continue;
-        }
+    let mut edge_cursor = 0usize;
+    while edge_cursor < backedges.len() {
+        let header = backedges[edge_cursor].0;
         stamp += 1;
         seen_stamp[header] = stamp;
         in_natural_loop[header] = true;
-        for &latch in header_latches {
+        while edge_cursor < backedges.len() && backedges[edge_cursor].0 == header {
+            let latch = backedges[edge_cursor].1;
+            edge_cursor += 1;
             if seen_stamp[latch] != stamp {
                 seen_stamp[latch] = stamp;
                 in_natural_loop[latch] = true;
@@ -150,7 +180,8 @@ pub(crate) fn find_conditional_cold_call_blocks(
             }
         }
         while let Some(node) = stack.pop() {
-            for &pred in &preds[node] {
+            let pred_range = pred_offsets[node]..pred_offsets[node + 1];
+            for &pred in &pred_sources[pred_range] {
                 if seen_stamp[pred] != stamp {
                     seen_stamp[pred] = stamp;
                     in_natural_loop[pred] = true;
@@ -274,8 +305,9 @@ fn direct_frame_operands(
     addr_ty: ScalarType,
     next_reg: &mut u32,
     new_vregs: &mut Vec<VirtualRegister>,
-) -> Option<Vec<VirtualRegisterId>> {
-    let mut vregs = vec![victim];
+) -> Option<([VirtualRegisterId; 2], usize)> {
+    let mut vregs = [victim, victim];
+    let mut len = 1usize;
     if let Some(scratch_op) = row.operands.get(1) {
         let scratch_id = VirtualRegisterId(*next_reg);
         *next_reg = next_reg.checked_add(1)?;
@@ -290,9 +322,10 @@ fn direct_frame_operands(
             definition_site: None,
             entry_fixed_view: None,
         });
-        vregs.push(scratch_id);
+        vregs[1] = scratch_id;
+        len = 2;
     }
-    Some(vregs)
+    Some((vregs, len))
 }
 
 fn emit_cold_store(
@@ -310,7 +343,7 @@ fn emit_cold_store(
         SpillTransferKind::GprWordDirectFrame | SpillTransferKind::GprWordIndirectLoad => {
             let store_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
-            let vregs = direct_frame_operands(
+            let (vregs, vreg_len) = direct_frame_operands(
                 store_id,
                 victim,
                 constraints.store,
@@ -325,13 +358,13 @@ fn emit_cold_store(
                     byte_offset: 0,
                 },
                 constraints.store,
-                &vregs,
+                &vregs[..vreg_len],
             ));
         }
         SpillTransferKind::FloatWordDirectFrame => {
             let store_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
-            let vregs = direct_frame_operands(
+            let (vregs, vreg_len) = direct_frame_operands(
                 store_id,
                 victim,
                 constraints.store,
@@ -346,13 +379,13 @@ fn emit_cold_store(
                     byte_offset: 0,
                 },
                 constraints.store,
-                &vregs,
+                &vregs[..vreg_len],
             ));
         }
         SpillTransferKind::Packed128DirectFrame => {
             let store_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
-            let vregs = direct_frame_operands(
+            let (vregs, vreg_len) = direct_frame_operands(
                 store_id,
                 victim,
                 constraints.store,
@@ -367,7 +400,7 @@ fn emit_cold_store(
                     byte_offset: 0,
                 },
                 constraints.store,
-                &vregs,
+                &vregs[..vreg_len],
             ));
         }
         SpillTransferKind::Packed128Indirect
@@ -439,7 +472,7 @@ fn emit_cold_reload(
         SpillTransferKind::GprWordDirectFrame => {
             let load_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
-            let vregs = direct_frame_operands(
+            let (vregs, vreg_len) = direct_frame_operands(
                 load_id,
                 victim,
                 constraints.load,
@@ -454,7 +487,7 @@ fn emit_cold_reload(
                     byte_offset: 0,
                 },
                 constraints.load,
-                &vregs,
+                &vregs[..vreg_len],
             ));
         }
         SpillTransferKind::GprWordIndirectLoad => {
@@ -494,7 +527,7 @@ fn emit_cold_reload(
         SpillTransferKind::FloatWordDirectFrame => {
             let load_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
-            let vregs = direct_frame_operands(
+            let (vregs, vreg_len) = direct_frame_operands(
                 load_id,
                 victim,
                 constraints.load,
@@ -509,13 +542,13 @@ fn emit_cold_reload(
                     byte_offset: 0,
                 },
                 constraints.load,
-                &vregs,
+                &vregs[..vreg_len],
             ));
         }
         SpillTransferKind::Packed128DirectFrame => {
             let load_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
-            let vregs = direct_frame_operands(
+            let (vregs, vreg_len) = direct_frame_operands(
                 load_id,
                 victim,
                 constraints.load,
@@ -530,7 +563,7 @@ fn emit_cold_reload(
                     byte_offset: 0,
                 },
                 constraints.load,
-                &vregs,
+                &vregs[..vreg_len],
             ));
         }
         SpillTransferKind::Packed128Indirect
@@ -604,6 +637,9 @@ pub(crate) fn try_split_cold_call_register(
     environment: &ValidatedTargetRegisterEnvironment,
     dominance: &BlockDominance,
 ) -> Option<(VirtualRegisterId, SelectedProgram)> {
+    if candidates.is_empty() {
+        return None;
+    }
     let plan = source.selected_plan();
     let func = plan.functions.get(function_index)?;
     let cold_blocks = find_conditional_cold_call_blocks(func, dominance);
@@ -688,6 +724,7 @@ pub(crate) fn try_split_cold_call_register(
         }
     }
 
+    let mut block_call_indices: Vec<usize> = Vec::new();
     for &candidate in candidates {
         let Some(vreg) = func.virtual_register(candidate) else {
             continue;
@@ -744,10 +781,12 @@ pub(crate) fn try_split_cold_call_register(
         }
         let cand_range = &ranges.virtual_registers[cand_r_idx as usize];
 
-        // Collect all cold-block calls crossed by `candidate`. Because
-        // `call_sites` is emitted in strictly ascending `(block_idx, inst_idx)`
-        // order, adjacent sites in the same block group linearly with no map.
-        let mut cold_calls_by_block: Vec<(usize, Vec<usize>)> = Vec::new();
+        // Stream cold-block calls crossed by `candidate` directly into per-block
+        // save/reload intervals (`call_sites` is strictly ascending by `(block_idx, inst_idx)`).
+        let mut intervals_by_block: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+        let mut current_block_idx: Option<usize> = None;
+        block_call_indices.clear();
+        let mut valid = true;
         for site in &call_sites {
             if site.is_cold
                 && clobbers_intersect_class(site.clobbers, units)
@@ -759,31 +798,32 @@ pub(crate) fn try_split_cold_call_register(
                     candidate,
                 )
             {
-                if let Some(last) = cold_calls_by_block.last_mut()
-                    && last.0 == site.block_idx
+                if let Some(prev_block) = current_block_idx
+                    && prev_block != site.block_idx
                 {
-                    last.1.push(site.inst_idx);
-                } else {
-                    cold_calls_by_block.push((site.block_idx, vec![site.inst_idx]));
+                    if let Some(intervals) = build_block_call_intervals(
+                        &func.blocks[prev_block],
+                        &block_call_indices,
+                        candidate,
+                    ) {
+                        intervals_by_block.push((prev_block, intervals));
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                    block_call_indices.clear();
                 }
+                current_block_idx = Some(site.block_idx);
+                block_call_indices.push(site.inst_idx);
             }
         }
-        if cold_calls_by_block.is_empty() {
-            continue;
-        }
-
-        // Group each cold block's crossed calls into safe save/reload intervals.
-        let mut intervals_by_block: Vec<(usize, Vec<(usize, usize)>)> =
-            Vec::with_capacity(cold_calls_by_block.len());
-        let mut valid = true;
-        for (block_idx, call_indices) in cold_calls_by_block {
+        if valid && let Some(last_block) = current_block_idx {
             if let Some(intervals) =
-                build_block_call_intervals(&func.blocks[block_idx], &call_indices, candidate)
+                build_block_call_intervals(&func.blocks[last_block], &block_call_indices, candidate)
             {
-                intervals_by_block.push((block_idx, intervals));
+                intervals_by_block.push((last_block, intervals));
             } else {
                 valid = false;
-                break;
             }
         }
         if !valid || intervals_by_block.is_empty() {

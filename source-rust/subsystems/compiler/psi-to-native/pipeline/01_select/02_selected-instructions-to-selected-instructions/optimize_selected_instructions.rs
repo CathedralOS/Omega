@@ -69,6 +69,8 @@ pub fn optimize_selected_instructions(
         selections,
         budget_per_pass,
     } = selected.into_parts();
+    #[cfg(feature = "dag-bytes")]
+    let census = aegraph::byte_sites::Stage::begin(&program.plan);
     crate::selected_rewrites::call_inlining::normalize_baseline_simd(
         &mut program,
         &register_environment,
@@ -141,6 +143,8 @@ pub fn optimize_selected_instructions(
         .map_err(SelectedInstructionOptimizationError::LiveRanges)?;
     let selections = ranges.selections();
     if !has_executed_selections(selections) {
+        #[cfg(feature = "dag-bytes")]
+        census.finish(&verified_input_plan);
         return Ok(SelectedInstructionOptimizationOutput::new(
             body,
             publish_live_ranges(ranges),
@@ -191,6 +195,8 @@ pub fn optimize_selected_instructions(
         &verified_input_plan,
     )
     .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
+    #[cfg(feature = "dag-bytes")]
+    census.finish(current.selected().selected_plan());
     Ok(SelectedInstructionOptimizationOutput::new(
         body,
         publish_legality(current),

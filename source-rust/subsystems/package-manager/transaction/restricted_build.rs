@@ -14,12 +14,76 @@ pub(super) const MAX_REQUESTS: usize = 4096;
 type Key = [u8; 32];
 pub(super) type Requests = Vec<(Key, String)>;
 
-fn upsert_request(rows: &mut Requests, key: Key, text: String) {
-    if rows.last().is_none_or(|(last_key, _)| *last_key < key) {
-        rows.push((key, text));
-        return;
+fn find_sorted_request(rows: &Requests, key: &Key) -> Result<usize, usize> {
+    let Some((first, _)) = rows.first() else {
+        return Err(0);
+    };
+    match first.cmp(key) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
     }
-    match rows.binary_search_by_key(&key, |(existing, _)| *existing) {
+    let last_index = rows.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match rows[last_index].0.cmp(key) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(rows.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match rows[1..last_index].binary_search_by_key(key, |(existing, _)| *existing) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
+fn contains_sorted_key(keys: &[Key], key: &Key) -> bool {
+    let Some(first) = keys.first() else {
+        return false;
+    };
+    match first.cmp(key) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = keys.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match keys[last_index].cmp(key) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    keys[1..last_index].binary_search(key).is_ok()
+}
+
+fn upsert_request(rows: &mut Requests, key: Key, text: String) {
+    match rows.last_mut() {
+        None => {
+            rows.push((key, text));
+            return;
+        }
+        Some((last_key, last_text)) => match (*last_key).cmp(&key) {
+            std::cmp::Ordering::Less => {
+                rows.push((key, text));
+                return;
+            }
+            std::cmp::Ordering::Equal => {
+                *last_text = text;
+                return;
+            }
+            std::cmp::Ordering::Greater => {}
+        },
+    }
+    match find_sorted_request(rows, &key) {
         Ok(position) => rows[position].1 = text,
         Err(position) => rows.insert(position, (key, text)),
     }
@@ -199,9 +263,7 @@ impl RestrictedBuildGrants for BuildPhaseGrants {
                 };
             let key = self.key(site, &request).map_err(error)?;
             let description = describe(site, &request).map_err(error)?;
-            let matched = self
-                .accepted
-                .binary_search_by_key(&key, |(existing, _)| *existing)
+            let matched = find_sorted_request(&self.accepted, &key)
                 .ok()
                 .is_some_and(|position| self.accepted[position].1 == description);
             if !matched {
@@ -254,7 +316,7 @@ pub(super) fn render(rows: &Requests, accepted: &[Key]) -> Result<String, Packag
         for line in row.lines() {
             writeln!(text, "  {line}").map_err(failure)?;
         }
-        let decision = if accepted.binary_search(key).is_ok() {
+        let decision = if contains_sorted_key(accepted, key) {
             "accept"
         } else {
             "pending"

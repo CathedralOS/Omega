@@ -1,0 +1,212 @@
+use policy_rows_encoding.omg as pre;
+
+public trait PolicyRowsEncodingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_schema_selection_and_row_counts()
+    satisfies PolicyRowsEncodingTests::run
+    crashes? Trap
+{
+    // 1. Restricted build request schema mapping.
+    assert_true(|pre|::restricted_request_schema(|pre|::OP_PROGRAM_LAUNCH) == |pre|::BASELINE_WITH_PATH_PROGRAM_LAUNCH);
+    assert_true(|pre|::restricted_request_schema(|pre|::OP_RECEIVE_DATAGRAM) == |pre|::BASELINE_WITH_DATAGRAM_REPLIES);
+    assert_true(|pre|::restricted_request_schema(|pre|::OP_SEND_DATAGRAM) == |pre|::BASELINE_WITH_NETWORK_AUTHORITY);
+    assert_true(|pre|::restricted_request_schema(|pre|::OP_OTHER) == |pre|::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS);
+
+    // 2. Trait, domain, and applied provider/service schema selection.
+    assert_true(|pre|::select_trait_schema(79u16, true) == |pre|::BASELINE_WITH_PROJECTED_BORROWS);
+    assert_true(|pre|::select_trait_schema(79u16, false) == |pre|::BASELINE_WITH_STRUCTURAL_PARAMETERS);
+    assert_true(|pre|::select_trait_schema(61u16, true) == 61u16);
+
+    assert_true(|pre|::select_domain_schema(70u16) == |pre|::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS);
+    assert_true(|pre|::select_domain_schema(71u16) == |pre|::BASELINE_WITH_DOMAIN_REQUIREMENTS);
+    assert_true(|pre|::select_domain_schema(74u16) == |pre|::BASELINE_WITH_DOMAIN_ACCESS_PLANS);
+    assert_true(|pre|::select_domain_schema(79u16) == |pre|::BASELINE_WITH_DOMAIN_USES);
+
+    assert_true(|pre|::promote_applied_row_schema(61u16, true, true) == |pre|::BASELINE_WITH_APPLIED_PROVIDERS);
+    assert_true(|pre|::promote_applied_row_schema(61u16, false, true) == |pre|::BASELINE_WITH_APPLIED_SERVICES);
+    assert_true(|pre|::promote_applied_row_schema(78u16, false, true) == 78u16);
+
+    // 3. Canonical vs acceptance row counts.
+    let counts: |pre|::BaselineCounts = |pre|::BaselineCounts {
+        traits: 2u64,
+        conformances: 1u64,
+        domains: 3u64,
+        restricted_issuance_domains: 1u64,
+        propositions: 1u64,
+        consts: 2u64,
+        operators: 1u64,
+        data_decls: 4u64,
+        type_aliases: 1u64,
+        mathematical_definitions: 2u64,
+        callables: 5u64,
+        acceptance_callables: 2u64,
+        terminal_services: 2u64,
+        terminal_permissions: 3u64,
+        repr_declarations: 1u64,
+        repr_producer_availability: 1u64,
+        repr_selected_availability: 1u64,
+        repr_demands: 1u64,
+        external_supplies: 1u64,
+        native_bindings: 2u64,
+        dangerous_capabilities: 1u64,
+        slack_uses: 1u64,
+        semantic_dependencies: 2u64,
+        boundary_demands: 1u64,
+        restricted_build_requests: 1u64,
+        service_audits: 1u64,
+        component_assumptions: 2u64
+    };
+    let canonical: |pre|::CountResult = |pre|::count_canonical_rows(counts);
+    assert_true(canonical.ok && canonical.total == 47u64);
+
+    let acceptance: |pre|::CountResult = |pre|::count_acceptance_rows(counts);
+    assert_true(acceptance.ok && acceptance.total == 14u64);
+}
+
+public machine test_builder_budget_acceptance_filter_and_sort()
+    satisfies PolicyRowsEncodingTests::run
+    crashes? Trap
+{
+    let limits: |pre|::RowLimits = |pre|::RowLimits {
+        maximum_rows: 8u64,
+        maximum_owned_bytes: 2048u64,
+        maximum_sequence_elements: 100u64,
+        row_slot_bytes: 64u64
+    };
+
+    // 1. Acceptance-only filtering keeps only initial=true or DomainIssuance, sorts out-of-order rows, and charges exact budgets.
+    mutable b: |pre|::RowBuilder;
+    assert_true(|pre|::builder_init(limits, 3u64, true, @mutable b) == |pre|::ERR_OK);
+    // Skipped non-acceptance row does not advance row_count or charge bytes.
+    assert_true(|pre|::builder_push_versioned(
+        @mutable b,
+        |pre|::KIND_PUBLIC_TRAIT,
+        62u16,
+        false,
+        false,
+        10u64,
+        16u64,
+        64u64,
+        64u64,
+        32u64,
+        32u64,
+        5u64,
+        false,
+        false
+    ) == |pre|::ERR_OK);
+    assert_true(b.row_count == 0u64 && b.owned_bytes == 192u64);
+
+    // Retained rows pushed out of order: DomainIssuance (26), TerminalPermission (11, key 5), TerminalPermission (11, key 2).
+    assert_true(|pre|::builder_push_versioned(
+        @mutable b,
+        |pre|::KIND_DOMAIN_ISSUANCE,
+        61u16,
+        false,
+        false,
+        1u64,
+        8u64,
+        40u64,
+        40u64,
+        20u64,
+        20u64,
+        3u64,
+        false,
+        false
+    ) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_push_versioned(
+        @mutable b,
+        |pre|::KIND_TERMINAL_PERMISSION,
+        61u16,
+        true,
+        false,
+        5u64,
+        8u64,
+        40u64,
+        40u64,
+        20u64,
+        20u64,
+        4u64,
+        true,
+        false
+    ) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_push_versioned(
+        @mutable b,
+        |pre|::KIND_TERMINAL_PERMISSION,
+        61u16,
+        true,
+        false,
+        2u64,
+        8u64,
+        40u64,
+        40u64,
+        20u64,
+        20u64,
+        2u64,
+        false,
+        true
+    ) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_finish(@mutable b) == |pre|::ERR_OK);
+    assert_true(b.rows[0u64].kind == |pre|::KIND_TERMINAL_PERMISSION && b.rows[0u64].key_id == 2u64 && b.rows[0u64].schema == |pre|::BASELINE_WITH_APPLIED_SERVICES);
+    assert_true(b.rows[1u64].kind == |pre|::KIND_TERMINAL_PERMISSION && b.rows[1u64].key_id == 5u64 && b.rows[1u64].schema == |pre|::BASELINE_WITH_APPLIED_PROVIDERS);
+    assert_true(b.rows[2u64].kind == |pre|::KIND_DOMAIN_ISSUANCE && b.rows[2u64].key_id == 1u64);
+    assert_true(b.sequence_elements == 9u64 && b.owned_bytes == 192u64 + 204u64);
+
+    // 2. Duplicate semantic coordinates fail closed on finish().
+    mutable dup: |pre|::RowBuilder;
+    assert_true(|pre|::builder_init(limits, 2u64, false, @mutable dup) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_push_versioned(
+        @mutable dup,
+        |pre|::KIND_CALLABLE,
+        61u16,
+        true,
+        false,
+        7u64,
+        4u64,
+        10u64,
+        10u64,
+        10u64,
+        10u64,
+        1u64,
+        false,
+        false
+    ) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_push_versioned(
+        @mutable dup,
+        |pre|::KIND_CALLABLE,
+        61u16,
+        true,
+        false,
+        7u64,
+        4u64,
+        10u64,
+        10u64,
+        10u64,
+        10u64,
+        1u64,
+        false,
+        false
+    ) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_finish(@mutable dup) == |pre|::ERR_DUPLICATE_COORDINATE);
+
+    // 3. Measure/emit size mismatch fails closed.
+    mutable bad: |pre|::RowBuilder;
+    assert_true(|pre|::builder_init(limits, 1u64, false, @mutable bad) == |pre|::ERR_OK);
+    assert_true(|pre|::builder_push_versioned(@mutable bad, |pre|::KIND_HEADER, 61u16, false, false, 0u64, 0u64, 32u64, 33u64, 16u64, 16u64, 1u64, false, false) == |pre|::ERR_SIZE_MISMATCH);
+}

@@ -77,6 +77,64 @@ fn merge_sorted_advisories<V: Clone>(
     target.extend(existing_iter);
 }
 
+fn merge_owned_advisories<V>(
+    target: &mut Vec<(AdvisoryIdentity, V)>,
+    mut incoming: Vec<(AdvisoryIdentity, V)>,
+    mut combine: impl FnMut(&mut V, V),
+) {
+    if incoming.is_empty() {
+        return;
+    }
+    incoming.sort_by(|(left, _), (right, _)| {
+        compare_identity(left, right.0.as_path(), right.1, right.2.as_ref())
+    });
+    let mut coalesced: Vec<(AdvisoryIdentity, V)> = Vec::with_capacity(incoming.len());
+    for (key, value) in incoming {
+        if let Some((prev_key, prev_value)) = coalesced.last_mut()
+            && compare_identity(prev_key, key.0.as_path(), key.1, key.2.as_ref()) == Ordering::Equal
+        {
+            combine(prev_value, value);
+        } else {
+            coalesced.push((key, value));
+        }
+    }
+    if target.is_empty() {
+        *target = coalesced;
+        return;
+    }
+    let existing = std::mem::take(target);
+    target.reserve(existing.len().saturating_add(coalesced.len()));
+    let mut existing_iter = existing.into_iter().peekable();
+    let mut incoming_iter = coalesced.into_iter().peekable();
+    while let Some(incoming_front) = incoming_iter.peek() {
+        let Some(existing_front) = existing_iter.peek() else {
+            target.extend(incoming_iter);
+            break;
+        };
+        match compare_identity(
+            &existing_front.0,
+            incoming_front.0.0.as_path(),
+            incoming_front.0.1,
+            incoming_front.0.2.as_ref(),
+        ) {
+            Ordering::Less => {
+                target.push(existing_iter.next().expect("peeked existing entry"));
+            }
+            Ordering::Greater => {
+                target.push(incoming_iter.next().expect("peeked incoming entry"));
+            }
+            Ordering::Equal => {
+                let mut merged = existing_iter.next().expect("peeked existing entry");
+                let (_, incoming_value) = incoming_iter.next().expect("peeked incoming entry");
+                combine(&mut merged.1, incoming_value);
+                target.push(merged);
+            }
+        }
+    }
+    target.extend(existing_iter);
+}
+
+#[cfg(test)]
 fn upsert_sorted_ref<'a, V>(
     entries: &'a mut Vec<(AdvisoryIdentity, V)>,
     path: &Path,
@@ -187,13 +245,17 @@ impl DeclarationUsageAdvisories {
         let dependencies = ComputationDependencyRows::of(program);
         let used = from_supplied_roots(program, &dependencies, all_roots, supplies.iter().copied())
             .map_err(str::to_owned)?;
+        let mut observed = Vec::with_capacity(candidates.len());
         for (symbol, kind_label, file, byte_offset) in candidates {
             let seen = used.contains(symbol);
-            upsert_sorted_ref(&mut self.0, &file.path, byte_offset, &file.source, || {
-                (kind_label, program.symbols.name(symbol).to_owned(), false)
-            })
-            .2 |= seen;
+            observed.push((
+                (file.path.clone(), byte_offset, Arc::clone(&file.source)),
+                (kind_label, program.symbols.name(symbol).to_owned(), seen),
+            ));
         }
+        merge_owned_advisories(&mut self.0, observed, |existing, incoming| {
+            existing.2 |= incoming.2;
+        });
         Ok(())
     }
 
@@ -222,6 +284,7 @@ impl DeclarationUsageAdvisories {
             .collect();
         granted_machines.sort_unstable();
         granted_machines.dedup();
+        let mut observed = Vec::new();
         for machine in program.machines() {
             if machine.supply_mode != source_declarations::MachineSupplyMode::AdmissionClaim
                 || machine.body_is_present
@@ -242,15 +305,14 @@ impl DeclarationUsageAdvisories {
             };
             let machine_key = (machine.symbol.arena_index(), machine.symbol.generation());
             let granted = granted_machines.binary_search(&machine_key).is_ok();
-            upsert_sorted_ref(
-                &mut self.1,
-                &file.path,
-                span.span.start,
-                &file.source,
-                || (machine.name.as_str().to_owned(), false),
-            )
-            .1 |= granted;
+            observed.push((
+                (file.path.clone(), span.span.start, Arc::clone(&file.source)),
+                (machine.name.as_str().to_owned(), granted),
+            ));
         }
+        merge_owned_advisories(&mut self.1, observed, |existing, incoming| {
+            existing.1 |= incoming.1;
+        });
         Ok(())
     }
 
@@ -384,5 +446,38 @@ mod tests {
         assert!(!left.0[1].1.2);
         assert!(left.0[2].1.2);
         assert!(left.0[3].1.2);
+    }
+
+    #[test]
+    fn merge_owned_advisories_sorts_coalesces_duplicates_and_merges_with_existing() {
+        let path_a = PathBuf::from("a.omg");
+        let path_b = PathBuf::from("b.omg");
+        let src: Arc<str> = Arc::from("machine x() {}");
+        let mut target = vec![(
+            (path_a.clone(), 1, Arc::clone(&src)),
+            ("machine", "a".to_owned(), false),
+        )];
+        let incoming = vec![
+            (
+                (path_b.clone(), 2, Arc::clone(&src)),
+                ("const", "b".to_owned(), false),
+            ),
+            (
+                (path_a.clone(), 1, Arc::clone(&src)),
+                ("machine", "a".to_owned(), true),
+            ),
+            (
+                (path_b.clone(), 2, Arc::clone(&src)),
+                ("const", "b".to_owned(), true),
+            ),
+        ];
+        merge_owned_advisories(&mut target, incoming, |existing, next| {
+            existing.2 |= next.2;
+        });
+        assert_eq!(target.len(), 2);
+        assert_eq!(target[0].0.0, path_a);
+        assert!(target[0].1.2);
+        assert_eq!(target[1].0.0, path_b);
+        assert!(target[1].1.2);
     }
 }

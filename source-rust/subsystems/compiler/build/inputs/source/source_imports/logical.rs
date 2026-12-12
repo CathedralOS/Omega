@@ -224,26 +224,52 @@ impl LogicalSourceInventory {
         Ok(result)
     }
 
+    fn find_path_position(&self, path: &Path) -> Option<usize> {
+        lookup_sorted_by(&self.by_path, |unit| {
+            self.units[*unit as usize].path.as_path().cmp(path)
+        })
+    }
+
     fn contains_path(&self, path: &Path) -> bool {
-        self.by_path
-            .binary_search_by(|unit| self.units[*unit as usize].path.as_path().cmp(path))
-            .is_ok()
+        self.find_path_position(path).is_some()
     }
 
     fn retained(&self, path: &Path) -> Option<&Arc<RetainedSourceParse>> {
-        let position = self
-            .by_path
-            .binary_search_by(|unit| self.units[*unit as usize].path.as_path().cmp(path))
-            .ok()?;
+        let position = self.find_path_position(path)?;
         self.units[self.by_path[position] as usize].syntax.as_ref()
     }
 
     fn take_retained(&mut self, path: &Path) -> Option<Arc<RetainedSourceParse>> {
-        let position = self
-            .by_path
-            .binary_search_by(|unit| self.units[*unit as usize].path.as_path().cmp(path))
-            .ok()?;
+        let position = self.find_path_position(path)?;
         self.units[self.by_path[position] as usize].syntax.take()
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }
 

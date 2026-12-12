@@ -103,26 +103,14 @@ pub(crate) fn direct_scalar_field_offset(
     expected_type: ScalarType,
     declarations: &StructuralLayouts<'_>,
 ) -> Result<u32, LoweringError> {
-    if declarations
-        .get(structural_type)
-        .is_some_and(|declaration| {
-            let fields = match &declaration.shape {
-                terminal_psi::record_or_mixed_shape_pattern!(fields) => fields,
-                _ => return false,
-            };
-            fields.iter().any(|candidate| {
-                candidate.id == field
-                    && matches!(
-                        candidate.storage.as_ref(),
-                        Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(_))
-                    )
-            })
-        })
-    {
-        return Err(LoweringError::UnknownStructuralType(structural_type));
-    }
-    direct_scalar_field_geometry(structural_type, field, expected_type, declarations)
-        .map(|(offset, _)| offset)
+    direct_scalar_field_geometry_with_policy(
+        structural_type,
+        field,
+        expected_type,
+        declarations,
+        false,
+    )
+    .map(|(offset, _)| offset)
 }
 
 pub(crate) fn direct_scalar_field_geometry(
@@ -130,6 +118,22 @@ pub(crate) fn direct_scalar_field_geometry(
     field: StructuralFieldId,
     expected_type: ScalarType,
     declarations: &StructuralLayouts<'_>,
+) -> Result<(u32, u32), LoweringError> {
+    direct_scalar_field_geometry_with_policy(
+        structural_type,
+        field,
+        expected_type,
+        declarations,
+        true,
+    )
+}
+
+fn direct_scalar_field_geometry_with_policy(
+    structural_type: StructuralTypeId,
+    field: StructuralFieldId,
+    expected_type: ScalarType,
+    declarations: &StructuralLayouts<'_>,
+    allow_fragmented: bool,
 ) -> Result<(u32, u32), LoweringError> {
     let declaration = declarations
         .get(structural_type)
@@ -144,7 +148,14 @@ pub(crate) fn direct_scalar_field_geometry(
             .enumerate()
             .find(|(_, candidate)| candidate.id == field)
             .ok_or(LoweringError::UnknownStructuralType(structural_type))?;
-        if candidate.field_type.scalar_type() != Some(expected_type) {
+        if (!allow_fragmented
+            && matches!(declaration.shape, StructuralTypeShape::Mixed { .. })
+            && matches!(
+                candidate.storage.as_ref(),
+                Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(_))
+            ))
+            || candidate.field_type.scalar_type() != Some(expected_type)
+        {
             return Err(LoweringError::UnknownStructuralType(structural_type));
         }
         return structural_sum_layout(structural_type, declarations)?
@@ -171,10 +182,12 @@ pub(crate) fn direct_scalar_field_geometry(
             && let Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(fragments)) =
                 candidate.storage.as_ref()
         {
-            if matches!(
-                candidate.field_type,
-                StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_)
-            ) || candidate.field_type.scalar_type() != Some(expected_type)
+            if !allow_fragmented
+                || matches!(
+                    candidate.field_type,
+                    StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_)
+                )
+                || candidate.field_type.scalar_type() != Some(expected_type)
             {
                 return Err(LoweringError::UnknownStructuralType(structural_type));
             }

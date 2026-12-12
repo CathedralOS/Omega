@@ -299,4 +299,17 @@ public machine test_finish_publication_fast_paths_and_provisional_providers()
     assert_true((!res_fail) && (mod_tables.observed_selections_during_body == 3u64));
     assert_true((mod_tables.identities_count == 10u64) && (mod_tables.service_schemas_count == 2u64));
     assert_true((mod_tables.provider_selections_count == 0u64) && (mod_tables.provider_exports_count == 0u64));
+
+    let plans_no_scalar: [|fin|::SuspensionPlanScalarCounts; 2] = [
+        |fin|::SuspensionPlanScalarCounts { scalar_live_with_identity: 0u64, other_live_values: 2u64 },
+        |fin|::SuspensionPlanScalarCounts { scalar_live_with_identity: 0u64, other_live_values: 1u64 }
+    ];
+    let plans_with_scalar: [|fin|::SuspensionPlanScalarCounts; 2] = [
+        |fin|::SuspensionPlanScalarCounts { scalar_live_with_identity: 0u64, other_live_values: 1u64 },
+        |fin|::SuspensionPlanScalarCounts { scalar_live_with_identity: 1u64, other_live_values: 0u64 }
+    ];
+    assert_true(!|fin|::needs_scalar_activation_identities(0u64, @plans_with_scalar[..]));
+    assert_true(!|fin|::needs_scalar_activation_identities(2u64, @plans_no_scalar[0u64..0u64]));
+    assert_true(!|fin|::needs_scalar_activation_identities(2u64, @plans_no_scalar[..]));
+    assert_true(|fin|::needs_scalar_activation_identities(2u64, @plans_with_scalar[..]));
 }

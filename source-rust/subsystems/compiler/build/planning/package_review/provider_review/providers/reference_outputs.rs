@@ -183,7 +183,7 @@ pub(super) fn retained(
     for (position, path) in outputs {
         let family = declared_storage_path(&path);
         let destination = (position, family.as_ref());
-        let first = stored.partition_point(|(key, _)| *key < destination);
+        let first = first_sorted_index_by(&stored, |(key, _)| *key < destination);
         let Some(&(_, region)) = stored.get(first).filter(|(key, _)| *key == destination) else {
             return false;
         };
@@ -203,10 +203,9 @@ pub(super) fn retained(
         let Some(access) = boundary_descriptor_access(types, formal, &path) else {
             return false;
         };
-        let start = collector
-            .inputs
-            .partition_point(|(other, _)| *other < region);
-        let end = start + collector.inputs[start..].partition_point(|(other, _)| *other == region);
+        let start = first_sorted_index_by(&collector.inputs, |(other, _)| *other < region);
+        let end = start
+            + first_sorted_index_by(&collector.inputs[start..], |(other, _)| *other == region);
         let Some(dependencies) = boundary_output_dependencies(
             types,
             &boundary.structural_parameters,
@@ -291,9 +290,9 @@ fn group_result_lifetimes(
         let mut sources = Vec::new();
         let append_region_sources =
             |region: Region, target: &mut Vec<BoundaryLifetimeDependency>| {
-                let start = sorted_inputs.partition_point(|(known, _)| *known < region);
-                let end =
-                    start + sorted_inputs[start..].partition_point(|(known, _)| *known == region);
+                let start = first_sorted_index_by(sorted_inputs, |(known, _)| *known < region);
+                let end = start
+                    + first_sorted_index_by(&sorted_inputs[start..], |(known, _)| *known == region);
                 target.extend(
                     sorted_inputs[start..end]
                         .iter()
@@ -665,9 +664,8 @@ impl<'a> InputCollector<'a> {
                 }
                 let child_env = self.data_lifetime_env(data, reference, env)?;
                 let records = self.accepted.source_records();
-                let owner = &records[records
-                    .binary_search_by_key(&storage, |row| row.record)
-                    .ok()?];
+                let owner =
+                    &records[lookup_sorted_by_key(records, &storage, |row| row.record).ok()?];
                 let declaration = module.structural_type(storage)?;
                 // A record whose lifetimes no stored reference carries, such
                 // as `Pending<'source> { slot: u64; }`, still retains them as
@@ -889,6 +887,59 @@ fn boundary_output_dependencies(
     dependencies.sort_unstable();
     dependencies.dedup();
     Some(dependencies)
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match key(first).cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match key(&slice[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by_key(target, key) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
