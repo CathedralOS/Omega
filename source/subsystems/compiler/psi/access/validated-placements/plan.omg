@@ -157,6 +157,33 @@ machine find_governed_field_loop(
     }
 }
 
+// O(1) dense base-offset probe with O(log N) binary-search fallback in sorted `fields`.
+machine find_governed_field(
+    fields: @[GovernedFieldRef],
+    target: u32
+) -> u64 {
+    transition fields.length > 0u64 {
+        false -> 0u64,
+        true -> {
+            let first: u32 = fields[0u64].handle;
+            match target >= first {
+                true -> {
+                    let probe: u64 = (target -first) as u64;
+                    transition probe < fields.length {
+                        true ->
+                            match fields[probe].handle == target {
+                                true -> probe,
+                                false -> find_governed_field_loop(fields, target, 0u64, fields.length)
+                            },
+                        false -> find_governed_field_loop(fields, target, 0u64, fields.length)
+                    }
+                },
+                false -> find_governed_field_loop(fields, target, 0u64, fields.length)
+            }
+        }
+    }
+}
+
 machine validate_caller_rows(
     rows: @[CallerRuleRow],
     root_handle: u32,
@@ -173,7 +200,7 @@ machine validate_caller_rows(
             let row: CallerRuleRow = rows[idx];
             let region_ok: bool = match row.region == root_handle {
                 true -> true,
-                false -> find_governed_field_loop(fields, row.region, 0u64, fields.length) < fields.length
+                false -> find_governed_field(fields, row.region) < fields.length
             };
             match !region_ok {
                 true -> PLAN_ERR_MISSING_REGION,
@@ -203,7 +230,7 @@ machine validate_observation_rows(
         true -> PLAN_OK,
         false -> {
             let row: ObservationRow = observations[idx];
-            let pos: u64 = find_governed_field_loop(fields, row.region, 0u64, fields.length);
+            let pos: u64 = find_governed_field(fields, row.region);
             match pos >= fields.length {
                 true -> PLAN_ERR_MISSING_OBS_FIELD,
                 false -> {

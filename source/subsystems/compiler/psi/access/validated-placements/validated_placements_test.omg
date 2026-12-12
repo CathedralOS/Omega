@@ -589,4 +589,89 @@ machine test_access_plan_normalization_and_placement_admission()
         && |pl|::placement_id_fingerprint(v_ok.validated.identity) != |pl|::placement_id_fingerprint(v_ok_other_reach.validated.identity) && v_bad_access.status == |vp|::VALIDATE_PLACEMENT_ERR_ACCESS
         && v_bad_zero.status == |vp|::VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY && |pl|::validate_placement_snapshot_cardinality(snap_ok) == |pl|::PLAN_OK
         && |pl|::validate_placement_snapshot_cardinality(snap_bad) == |pl|::PLAN_ERR_SNAPSHOT_CARDINALITY);
+
+    // Dense contiguous governed field lookup fast path (handles 2, 3, 4).
+    let dense_fields: [|pl|::GovernedFieldRef; 3] = [
+        |pl|::GovernedFieldRef { handle: 2u32, erased: false },
+        |pl|::GovernedFieldRef { handle: 3u32, erased: false },
+        |pl|::GovernedFieldRef { handle: 4u32, erased: true }
+    ];
+    let dense_readers: [|pl|::CallerRuleRow; 2] = [
+        |pl|::CallerRuleRow { region: 2u32, callers_start: 0u64, callers_len: 1u64 },
+        |pl|::CallerRuleRow { region: 3u32, callers_start: 1u64, callers_len: 1u64 }
+    ];
+    let dense_obs: [|pl|::ObservationRow; 1] = [|pl|::ObservationRow { region: 3u32, has_demand: true, operations_mask: 1u16, exposure: 1u8 }];
+    require_true(|pl|::validate_access_plan_rules(plan_ok, @dense_fields[..], @callers_ok[..], @dense_readers[..], @writers_empty[..], @dense_obs[..]) == |pl|::PLAN_OK);
+
+    // Dense 0-based and sparse slot-sorted FieldAccessDescriptor & FieldRegion lookups.
+    let k0: |af|::AccessFieldKey = make_key(100u64, 0u32);
+    let k1: |af|::AccessFieldKey = make_key(100u64, 1u32);
+    let k5: |af|::AccessFieldKey = make_key(100u64, 5u32);
+    let k_bad_fp: |af|::AccessFieldKey = make_key(999u64, 0u32);
+    let k_miss: |af|::AccessFieldKey = make_key(100u64, 3u32);
+    let p_ro: |af|::AccessPermissionsSpec = make_perms(true, false, false, false, 0u16);
+    let d0: |af|::FieldAccessDescriptor = |af|::FieldAccessDescriptor {
+        key: k0,
+        container_byte_offset: 0u64,
+        transfer_width_bits: 32u16,
+        fragment_start: 0u64,
+        fragment_count: 1u64,
+        effect_footprint: |af|::ByteFootprint { start: 0u64, length_bytes: 4u64 },
+        observation: |af|::OBS_STABLE,
+        permissions: p_ro,
+        exposure: |af|::EXPOSURE_BINDING_PRIVATE
+    };
+    let d1: |af|::FieldAccessDescriptor = |af|::FieldAccessDescriptor {
+        key: k1,
+        container_byte_offset: 4u64,
+        transfer_width_bits: 32u16,
+        fragment_start: 1u64,
+        fragment_count: 1u64,
+        effect_footprint: |af|::ByteFootprint { start: 4u64, length_bytes: 4u64 },
+        observation: |af|::OBS_STABLE,
+        permissions: p_ro,
+        exposure: |af|::EXPOSURE_BINDING_PRIVATE
+    };
+    let d5: |af|::FieldAccessDescriptor = |af|::FieldAccessDescriptor {
+        key: k5,
+        container_byte_offset: 8u64,
+        transfer_width_bits: 32u16,
+        fragment_start: 2u64,
+        fragment_count: 1u64,
+        effect_footprint: |af|::ByteFootprint { start: 8u64, length_bytes: 4u64 },
+        observation: |af|::OBS_STABLE,
+        permissions: p_ro,
+        exposure: |af|::EXPOSURE_BINDING_PRIVATE
+    };
+    let descs: [|af|::FieldAccessDescriptor; 3] = [d0, d1, d5];
+    require_true(|af|::find_field_descriptor_by_key(@descs[..], k0) == 0u64 && |af|::find_field_descriptor_by_key(@descs[..], k1) == 1u64 && |af|::find_field_descriptor_by_key(
+        @descs[..],
+        k5
+    ) == 2u64 && |af|::find_field_descriptor_by_key(@descs[..], k_bad_fp) == 3u64 && |af|::find_field_descriptor_by_key(@descs[..], k_miss) == 3u64);
+
+    let r0: |af|::FieldRegion = |af|::FieldRegion {
+        key: k0,
+        byte_offset: 0u64,
+        byte_length: 16u64,
+        byte_alignment: 4u64,
+        transfer_width_bits: 32u16,
+        observation: |af|::OBS_STABLE,
+        permissions: p_ro,
+        exposure: |af|::EXPOSURE_BINDING_PRIVATE
+    };
+    let r5: |af|::FieldRegion = |af|::FieldRegion {
+        key: k5,
+        byte_offset: 16u64,
+        byte_length: 16u64,
+        byte_alignment: 4u64,
+        transfer_width_bits: 32u16,
+        observation: |af|::OBS_STABLE,
+        permissions: p_ro,
+        exposure: |af|::EXPOSURE_BINDING_PRIVATE
+    };
+    let regs: [|af|::FieldRegion; 2] = [r0, r5];
+    require_true(|af|::find_field_region_by_key(@regs[..], k0) == 0u64 && |af|::find_field_region_by_key(@regs[..], k5) == 1u64 && |af|::find_field_region_by_key(
+        @regs[..],
+        k_bad_fp
+    ) == 2u64 && |af|::find_field_region_by_key(@regs[..], k_miss) == 2u64);
 }

@@ -65,6 +65,14 @@ impl BoundaryReach {
     }
 
     pub fn contains(&self, service: BoundaryServiceReachId) -> bool {
+        if let Some(slot) = service
+            .normalized_identity()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && self.services.get(slot) == Some(&service)
+        {
+            return true;
+        }
         self.services.binary_search(&service).is_ok()
     }
 

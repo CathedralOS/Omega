@@ -324,7 +324,10 @@ pub(crate) mod access_fields_validation {
             return true;
         }
         let mut fragments = logical.fragments.to_vec();
-        fragments.sort_unstable_by_key(|fragment| fragment.layout_bit_offset);
+        if fragments.len() > 1 && !fragments.is_sorted_by_key(|fragment| fragment.layout_bit_offset)
+        {
+            fragments.sort_unstable_by_key(|fragment| fragment.layout_bit_offset);
+        }
         let mut next_bit = effect_start;
         for &fragment in &fragments {
             if fragment.layout_bit_offset != next_bit {
@@ -342,7 +345,10 @@ pub(crate) mod access_fields_validation {
             return false;
         }
 
-        fragments.sort_unstable_by_key(|fragment| fragment.source_bit_offset);
+        if fragments.len() > 1 && !fragments.is_sorted_by_key(|fragment| fragment.source_bit_offset)
+        {
+            fragments.sort_unstable_by_key(|fragment| fragment.source_bit_offset);
+        }
         let mut next_source_bit = 0;
         for fragment in fragments {
             if fragment.source_bit_offset != next_source_bit {
@@ -525,7 +531,15 @@ pub(crate) mod access_fields_validation {
                 }
                 let container = container.expect("nonempty placements");
                 validate_transfer_range(field, container, transfer_bytes, layout_size)?;
-                if fragments.len() > 1 {
+                if fragments.len() > 1
+                    && !fragments.is_sorted_by_key(|fragment| {
+                        (
+                            fragment.source_bit_offset,
+                            fragment.layout_bit_offset,
+                            fragment.width_bits,
+                        )
+                    })
+                {
                     fragments.sort_unstable_by_key(|fragment| {
                         (
                             fragment.source_bit_offset,
