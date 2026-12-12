@@ -2,6 +2,7 @@ use placement.omg as pl;
 use same_home.omg as sh;
 use prepared_affinities.omg as pa;
 use preservation_preference.omg as pp;
+use prepared_conflicts.omg as pc;
 
 public trait HomeAssignmentTests {
     machine run()
@@ -289,4 +290,93 @@ public machine test_preservation_preference_tiers_aliases_and_avoid_mask()
         4u16,
         @used[..]
     ) == 2u8 && |pp|::slice_cost_for_view(model, 2u16, @used[..]) == 3u8);
+}
+
+public machine test_prepared_conflicts_csr_merge_and_physical_masks()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    let edges: [|pc|::ConflictEdgeDesc; 4] = [
+        |pc|::ConflictEdgeDesc {
+            left_domain: 0u32,
+            right_domain: 1u32,
+            pair: |pc|::DomainPair { interferes: true, left_defines: false, right_defines: false }
+        },
+        |pc|::ConflictEdgeDesc {
+            left_domain: 0u32,
+            right_domain: 1u32,
+            pair: |pc|::DomainPair { interferes: false, left_defines: true, right_defines: false }
+        },
+        |pc|::ConflictEdgeDesc {
+            left_domain: 1u32,
+            right_domain: 2u32,
+            pair: |pc|::DomainPair { interferes: false, left_defines: false, right_defines: true }
+        },
+        |pc|::ConflictEdgeDesc {
+            left_domain: 0u32,
+            right_domain: 0u32,
+            pair: |pc|::DomainPair { interferes: true, left_defines: false, right_defines: false }
+        }
+    ];
+    mutable offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable row_ends: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable entries: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    |pc|::build_domain_conflict_csr(3u64, @edges[..], @mutable offsets[..], @mutable row_ends[..], @mutable entries[..]);
+    let p01: |pc|::DomainPair = |pc|::lookup_domain_pair(@offsets[..], @row_ends[..], @entries[..], 0u64, 1u32);
+    let p10: |pc|::DomainPair = |pc|::lookup_domain_pair(@offsets[..], @row_ends[..], @entries[..], 1u64, 0u32);
+    let p21: |pc|::DomainPair = |pc|::lookup_domain_pair(@offsets[..], @row_ends[..], @entries[..], 2u64, 1u32);
+    let p02: |pc|::DomainPair = |pc|::lookup_domain_pair(@offsets[..], @row_ends[..], @entries[..], 0u64, 2u32);
+    require_ok(row_ends[0u64] >= offsets[0u64] && row_ends[0u64] - offsets[0u64] == 1u32 && p01.interferes && p01.left_defines && !p01.right_defines
+        && p10.interferes && !p10.left_defines && p10.right_defines && !p21.interferes && p21.left_defines && !p21.right_defines && !p02.interferes
+        && !p02.left_defines && !p02.right_defines);
+
+    let views: [|pc|::ViewUnitMasks; 4] = [
+        |pc|::ViewUnitMasks { read_units: 1u64, write_units: 1u64 },
+        |pc|::ViewUnitMasks { read_units: 1u64, write_units: 1u64 },
+        |pc|::ViewUnitMasks { read_units: 2u64, write_units: 2u64 },
+        |pc|::ViewUnitMasks { read_units: 4u64, write_units: 4u64 }
+    ];
+    mutable any_mask: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable flat_masks: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    |pc|::precompute_physical_conflict_tables(@views[..], @mutable any_mask[..], @mutable flat_masks[..]);
+    mutable phys_counts: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
+    let sum_nonunif: |pc|::PhysicalConflictSummary = |pc|::compute_used_physical_counts(@any_mask[..], 4u64, 7u64, @mutable phys_counts[..]);
+    let cm_v0: u64 = |pc|::query_conflict_mask(@flat_masks[..], p01, 0u16);
+    require_ok(sum_nonunif.max_any_physical_conflicts == 2u16 && !sum_nonunif.uniform_physical_conflicts && phys_counts[0u64] == 2u16 && phys_counts[1u64] == 2u16
+        && phys_counts[2u64] == 1u16 && phys_counts[3u64] == 0u16 && cm_v0 == 3u64);
+    let sum_unif: |pc|::PhysicalConflictSummary = |pc|::compute_used_physical_counts(@any_mask[..], 4u64, 5u64, @mutable phys_counts[..]);
+    require_ok(sum_unif.max_any_physical_conflicts == 1u16 && sum_unif.uniform_physical_conflicts);
 }
