@@ -15,6 +15,14 @@ machine omega_word_at_most(low: i32, high: i32, maximum: i32, cap_high: i32) -> 
     }
 }
 
+// Compare two signed 64-bit two's-complement integers given as (low, high) limbs.
+machine omega_i64_at_most(low: i32, high: i32, cap_low: i32, cap_high: i32) -> i32 {
+    transition high == cap_high {
+        true -> return (low ^ -2147483648) <= (cap_low ^ -2147483648)
+        _ -> return high < cap_high
+    }
+}
+
 machine omega_previous_limb(word: i32) -> i32 {
     transition word == -2147483648 { true -> return 2147483647 _ -> return word - 1 }
 }
@@ -131,6 +139,32 @@ machine OmegaScalarCompiler::prove_word_ceiling(
             ((self.result_bound_flags[callee] & 4) != 0) &&
             (omega_word_at_most(self.result_word_max_low[callee], self.result_word_max_high[callee], maximum, cap_high) == 1) {
             true -> return 1
+            _ -> call_param_upper(callee, self.parser.call_expressions[self.parser.expressions[expression].payload0])
+        }
+    }
+    machine call_param_upper(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < 16384) &&
+            (self.result_param_upper[callee] >= 0) && (self.result_param_upper[callee] < crow.argument_count) &&
+            (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
+            true -> call_param_arg(callee, self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
+            _ -> small()
+        }
+    }
+    machine call_param_arg(callee: i32, arg: i32) {
+        transition self.result_param_strict[callee] {
+            0 -> call_param_check(arg, maximum, cap_high)
+            _ -> call_param_strict(arg)
+        }
+    }
+    machine call_param_strict(arg: i32) {
+        transition (maximum == -1) && (cap_high == -1) {
+            true -> return 1
+            _ -> call_param_check(arg, omega_next_limb(maximum), omega_next_high(maximum, cap_high))
+        }
+    }
+    machine call_param_check(arg: i32, cap_low: i32, cap_hi: i32) {
+        transition self.prove_word_ceiling(source, state_index, before, arg, cap_low, cap_hi, guard, truth) {
+            1 -> return 1
             _ -> small()
         }
     }
@@ -815,7 +849,23 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
             (((self.is_nonneg_i64_literal(row.right) == 1) &&
                 (self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, -1, guard, truth) == 1)) ||
              ((self.signed_i32_literal_ok(row.right) == 1) && (self.signed_i32_literal_value(row.right) == 1) &&
-                (self.signed_below_i64_max(source, state_index, before, row.left, guard, truth) == 1))) {
+                (self.signed_below_i64_max(source, state_index, before, row.left, guard, truth) == 1)) ||
+             ((self.is_i64_min_literal(row.left) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 1, 0, 0, 0, guard, truth) == 1)) ||
+             ((self.is_i64_min_literal(row.right) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.left, 1, 0, 0, 0, guard, truth) == 1)) ||
+             ((self.is_i64_max_literal(row.left) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, 0, guard, truth) == 1)) ||
+             ((self.is_i64_max_literal(row.right) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, 0, guard, truth) == 1)) ||
+             ((self.prove_signed_range(source, state_index, before, row.right, 1, 0, 0, 0, guard, truth) == 1) &&
+                (self.signed_i64_binary_guard(state_index, before, 0, row.left, row.right, guard, truth) == 1)) ||
+             ((self.prove_signed_range(source, state_index, before, row.left, 1, 0, 0, 0, guard, truth) == 1) &&
+                (self.signed_i64_binary_guard(state_index, before, 0, row.right, row.left, guard, truth) == 1)) ||
+             ((self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, -1, guard, truth) == 1) &&
+                (self.signed_i64_binary_guard(state_index, before, 1, row.left, row.right, guard, truth) == 1)) ||
+             ((self.prove_signed_range(source, state_index, before, row.left, 0, 0, 1, -1, guard, truth) == 1) &&
+                (self.signed_i64_binary_guard(state_index, before, 1, row.right, row.left, guard, truth) == 1))) {
             true -> return 1
             _ -> both_small(guard, truth)
         }
@@ -838,7 +888,15 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
             (((self.is_nonneg_i64_literal(row.right) == 1) &&
                 (self.prove_signed_range(source, state_index, before, row.left, 1, 0, 0, 0, guard, truth) == 1)) ||
              ((self.signed_i32_literal_ok(row.right) == 1) && (self.signed_i32_literal_value(row.right) == 1) &&
-                (self.signed_not_i64_min(source, state_index, before, row.left, guard, truth) == 1))) {
+                (self.signed_not_i64_min(source, state_index, before, row.left, guard, truth) == 1)) ||
+             ((self.is_i64_max_literal(row.left) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 1, 0, 0, 0, guard, truth) == 1)) ||
+             ((self.is_i64_min_literal(row.left) == 1) &&
+                (self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, -1, guard, truth) == 1)) ||
+             ((self.prove_signed_range(source, state_index, before, row.right, 1, 0, 0, 0, guard, truth) == 1) &&
+                (self.signed_i64_binary_guard(state_index, before, 2, row.left, row.right, guard, truth) == 1)) ||
+             ((self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, 0, guard, truth) == 1) &&
+                (self.signed_i64_binary_guard(state_index, before, 3, row.left, row.right, guard, truth) == 1))) {
             true -> return 1
             _ -> sub_neg(guard, truth)
         }
@@ -881,12 +939,14 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
             _ -> mul_both_bounded(guard, truth)
         }
     }
-    // For i64: |a|, |b| <= 2^31 - 1 => |a * b| < 2^62 < i64::MAX.
+    // For i64: |a|, |b| <= 3_037_000_499 = floor(sqrt(i64::MAX)) => |a * b| <= i64::MAX.
     // For i32: |a|, |b| <= 46340 => |a * b| <= 2147395600 < i32::MAX.
     machine mul_both_bounded(guard: i32, truth: i32) {
         transition carrier {
-            65 -> return (self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647, 1, 2147483647, guard, truth) == 1) &&
-                (self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 1, 2147483647, guard, truth) == 1)
+            65 -> return ((self.prove_signed_range(source, state_index, before, row.left, 1, -2147483647, 1, 2147483647, guard, truth) == 1) &&
+                    (self.prove_signed_range(source, state_index, before, row.right, 1, -2147483647, 1, 2147483647, guard, truth) == 1)) ||
+                ((self.prove_signed_i64_abs_sqrt(source, state_index, before, row.left, guard, truth) == 1) &&
+                    (self.prove_signed_i64_abs_sqrt(source, state_index, before, row.right, guard, truth) == 1))
             33 -> return (self.prove_signed_range(source, state_index, before, row.left, 1, -46340, 1, 46340, guard, truth) == 1) &&
                 (self.prove_signed_range(source, state_index, before, row.right, 1, -46340, 1, 46340, guard, truth) == 1)
             _ -> return 0
@@ -895,6 +955,81 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
     machine both_small(guard: i32, truth: i32) {
         return (self.prove_signed_range(source, state_index, before, row.left, 1, -1073741823, 1, 1073741823, guard, truth) == 1) &&
             (self.prove_signed_range(source, state_index, before, row.right, 1, -1073741823, 1, 1073741823, guard, truth) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::signed_i64_binary_guard(
+    @mutable self, state_index: i32, before: i32, op: i32, left: i32, right: i32, guard: i32, truth: i32
+) -> i32 {
+    let goal: OmegaGuardGoal = OmegaGuardGoal::SignedI64FitsBinary(op, left, right);
+    transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+        (self.statement_arm_stable_goal(state_index, before, goal) == 1) {
+        true -> return 1
+        _ -> pair_arm(goal)
+    }
+    machine pair_arm(goal: OmegaGuardGoal) {
+        transition self.value_kinds[left] {
+            OmegaCheckedValueKind::Place -> pair_right(goal)
+            _ -> return 0
+        }
+    }
+    machine pair_right(goal: OmegaGuardGoal) {
+        transition self.value_kinds[right] {
+            OmegaCheckedValueKind::Place -> return self.statement_arm_place_pair_goal(state_index, before,
+                self.place_roots[left], self.place_offsets[left], self.place_fields[left], self.place_types[left],
+                self.place_roots[right], self.place_offsets[right], self.place_fields[right], self.place_types[right],
+                goal)
+            _ -> return 0
+        }
+    }
+}
+
+// Prove -3_037_000_499 <= expr <= 3_037_000_499 for an i64 expression.
+machine OmegaScalarCompiler::prove_signed_i64_abs_sqrt(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, guard: i32, truth: i32
+) -> i32 {
+    transition self.prove_signed_range(source, state_index, before, expression, 1, -2147483647, 1, 2147483647, guard, truth) {
+        1 -> return 1
+        _ -> kind()
+    }
+    machine kind() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Literal -> return 1
+            OmegaCheckedValueKind::NegativeI32Literal -> return 1
+            OmegaCheckedValueKind::WideLiteral -> return (self.cell_types[49152 + expression] == 65) &&
+                (omega_i64_at_most(1257966797, -1, self.value_payloads[expression], self.wide_literal_highs[expression]) == 1) &&
+                (omega_i64_at_most(self.value_payloads[expression], self.wide_literal_highs[expression], -1257966797, 0) == 1)
+            OmegaCheckedValueKind::Place -> place()
+            _ -> return 0
+        }
+    }
+    machine place() {
+        let root: i32 = self.place_roots[expression];
+        let offset: i32 = self.place_offsets[expression];
+        let field: i32 = self.place_fields[expression];
+        let ptype: i32 = self.place_types[expression];
+        let lo_goal: OmegaGuardGoal = OmegaGuardGoal::SignedI64Bound(root, offset, 0, 1257966797, -1);
+        let hi_goal: OmegaGuardGoal = OmegaGuardGoal::SignedI64Bound(root, offset, 1, -1257966797, 0);
+        transition (((guard >= 0) && (self.guard_implies(lo_goal, guard, truth) == 1)) ||
+                (self.statement_arm_goal(state_index, before, root, offset, field, ptype, lo_goal) == 1)) &&
+            (((guard >= 0) && (self.guard_implies(hi_goal, guard, truth) == 1)) ||
+                (self.statement_arm_goal(state_index, before, root, offset, field, ptype, hi_goal) == 1)) {
+            true -> return 1
+            _ -> local(root, offset, field)
+        }
+    }
+    machine local(root: i32, offset: i32, field: i32) {
+        transition (root >= 16384) && (root < 32768) && (field < 0) && (offset == 0) {
+            true -> init(root - 16384, self.parser.local_data_statements[root - 16384])
+            _ -> return 0
+        }
+    }
+    machine init(index: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) {
+            true -> return self.prove_signed_i64_abs_sqrt(source, state_index, self.local_befores[index],
+                lrow.initial_value, self.local_guard_conditions[index] - 1, self.local_guard_truths[index])
+            _ -> return 0
+        }
     }
 }
 

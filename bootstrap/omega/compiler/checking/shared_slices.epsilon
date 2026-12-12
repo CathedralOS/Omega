@@ -1255,11 +1255,14 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine result_field_scalar_upper() {
         transition self.value_kinds[left] {
             OmegaCheckedValueKind::Place -> rf_place(self.place_roots[left], self.place_fields[left])
+            OmegaCheckedValueKind::Call -> rf_call(-1, self.value_payloads[left],
+                self.parser.call_expressions[self.parser.expressions[left].payload0])
             _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
         }
     }
     machine rf_place(root: i32, fld: i32) {
-        transition (fld >= 0) && (self.place_indirect[left] == 0) && (root >= 16384) && (root < 32768) {
+        transition ((fld >= 0) || ((fld < 0) && (self.place_offsets[left] == 0))) &&
+            (self.place_indirect[left] == 0) && (root >= 16384) && (root < 32768) {
             true -> rf_local(fld, self.parser.local_data_statements[root - 16384])
             _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
         }

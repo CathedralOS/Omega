@@ -10902,6 +10902,215 @@ machine main() -> u8 {
     )
 
 
+def bare_result_subrange_call_param_ceiling_place_ne_u64_upper_and_signed_i64_guard_cases():
+    pos_src = b"""const LIM: u64 = 16u64;
+const BUF_MAX: u64 = 32u64;
+
+machine find_slot(s: @[u8], target: u8) -> u64
+    ensures result <= s.length
+{
+    match s.length > 0u64 && s[0u64] == target {
+        true -> 0u64,
+        _ -> s.length
+    }
+}
+
+machine accept_slot(idx: u64, count: u64) -> u64
+    requires idx <= count
+{
+    idx
+}
+
+machine check_bare_subrange(arr: @[u8; 8], count: u64, target: u8) -> u64
+    requires count <= 8u64
+{
+    let slot: u64 = find_slot(@arr[0u64..count], target);
+    accept_slot(slot, count)
+}
+
+machine clamp_walk(pos: u64, limit: u64) -> u64
+    requires pos <= limit
+    ensures result <= limit
+{
+    pos
+}
+
+machine clamp_from_const(pos: u64, raw_limit: u64) -> u64
+    ensures result <= LIM
+{
+    let limit: u64 = match raw_limit <= LIM {
+        true -> raw_limit,
+        _ -> LIM
+    };
+    let start: u64 = match pos <= limit {
+        true -> pos,
+        _ -> limit
+    };
+    clamp_walk(start, limit)
+}
+
+machine match_four(buf: @[u8; 32], s: u64) -> bool {
+    match s <= BUF_MAX - 4u64 {
+        true -> buf[s] == 65u8 && buf[s + 1u64] == 66u8 && buf[s + 2u64] == 67u8 && buf[s + 3u64] == 68u8,
+        _ -> false
+    }
+}
+
+machine check_ne_ceiling(text: @[u8; 32], len: u64, pos: u64) -> u8 {
+    let clamped: u64 = match len <= BUF_MAX {
+        true -> len,
+        _ -> BUF_MAX
+    };
+    transition pos < clamped {
+        false -> 0u8,
+        _ -> {
+            let width_start: u64 = pos + 1u64;
+            transition width_start == clamped {
+                true -> 1u8,
+                _ -> text[width_start]
+            }
+        }
+    }
+}
+
+machine checked_add_i64(a: i64, b: i64) -> i64 {
+    match b >= 0i64 {
+        true ->
+            match a <= 9223372036854775807i64 - b {
+                true -> a + b,
+                _ -> 0i64
+            },
+        _ ->
+            match a >= -9223372036854775808i64 - b {
+                true -> a + b,
+                _ -> 0i64
+            }
+    }
+}
+
+machine checked_sub_i64(a: i64, b: i64) -> i64 {
+    match b >= 0i64 {
+        true ->
+            match a >= -9223372036854775808i64 + b {
+                true -> a - b,
+                _ -> 0i64
+            },
+        _ ->
+            match a <= 9223372036854775807i64 + b {
+                true -> a - b,
+                _ -> 0i64
+            }
+    }
+}
+
+machine checked_mul_i64(a: i64, b: i64) -> i64 {
+    match a >= -3037000499i64 && a <= 3037000499i64 && b >= -3037000499i64 && b <= 3037000499i64 {
+        true -> a * b,
+        _ -> 0i64
+    }
+}
+
+machine main() -> u8 {
+    let small: [u8; 8] = [9u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8];
+    let s1: u64 = check_bare_subrange(@small, 5u64, 9u8);
+    let s2: u64 = check_bare_subrange(@small, 5u64, 99u8);
+    let c1: u64 = clamp_from_const(12u64, 20u64);
+    let buf: [u8; 32] = [
+        65u8, 66u8, 67u8, 68u8, 54u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    let m4: bool = match_four(@buf, 0u64);
+    let ne: u8 = check_ne_ceiling(@buf, 5u64, 3u64);
+    let a1: i64 = checked_add_i64(100i64, 23i64);
+    let a2: i64 = checked_add_i64(-100i64, -23i64);
+    let d1: i64 = checked_sub_i64(50i64, 8i64);
+    let d2: i64 = checked_sub_i64(-50i64, -8i64);
+    let p1: i64 = checked_mul_i64(3000000000i64, 3000000000i64);
+    transition (s1 == 0u64) && (s2 == 5u64) && (c1 == 12u64) && m4 && (ne == 54u8)
+        && (a1 == 123i64) && (a2 == -123i64) && (d1 == 42i64) && (d2 == -42i64)
+        && (p1 == 9000000000000000000i64) {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "bare-scalar-subrange-mut-refused",
+            b"machine find_slot(s: @[u8]) -> u64 ensures result <= s.length { s.length }\nmachine accept_slot(idx: u64, count: u64) -> u64 requires idx <= count { idx }\nmachine bad(arr: @[u8; 8], count: u64) -> u64 requires count <= 8u64 {\n    mutable slot: u64 = find_slot(@arr[0u64..count]);\n    slot = 9u64;\n    accept_slot(slot, count)\n}\nmachine main() -> u8 { let a: [u8; 8] = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]; let _r: u64 = bad(@a, 2u64); 42 }\n",
+            2,
+            b"accept_slot(slot, count)",
+        ),
+        neg_case(
+            "call-param-upper-exceeds-const-refused",
+            b"const LIM: u64 = 16u64;\nmachine walk(pos: u64, limit: u64) -> u64 requires pos <= limit ensures result <= limit { pos }\nmachine bad(pos: u64, raw: u64) -> u64\n    ensures result <= LIM\n{\n    let limit: u64 = match raw <= 17u64 { true -> raw, _ -> 17u64 };\n    let start: u64 = match pos <= limit { true -> pos, _ -> limit };\n    walk(start, limit)\n}\nmachine main() -> u8 { let _r: u64 = bad(0u64, 17u64); 42 }\n",
+            2,
+            b"ensures result <= LIM",
+        ),
+        neg_case(
+            "place-sub-const-off-by-one-refused",
+            b"const BUF_MAX: u64 = 32u64;\nmachine bad(buf: @[u8; 32], s: u64) -> u8 {\n    match s <= BUF_MAX - 4u64 { true -> buf[s + 4u64], _ -> 0u8 }\n}\nmachine main() -> u8 { let b: [u8; 32] = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]; bad(@b, 0u64) }\n",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "place-ne-ceiling-missing-ne-refused",
+            b"const BUF_MAX: u64 = 32u64;\nmachine bad(text: @[u8; 32], len: u64, pos: u64) -> u8 {\n    let clamped: u64 = match len <= BUF_MAX { true -> len, _ -> BUF_MAX };\n    transition pos < clamped {\n        false -> 0u8,\n        _ -> { let w: u64 = pos + 1u64; text[w] }\n    }\n}\nmachine main() -> u8 { let b: [u8; 32] = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]; bad(@b, 5u64, 3u64) }\n",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "place-ne-ceiling-mutated-peer-refused",
+            b"const BUF_MAX: u64 = 32u64;\nmachine bad(text: @[u8; 32], len: u64, pos: u64) -> u8 {\n    mutable clamped: u64 = match len <= BUF_MAX { true -> len, _ -> BUF_MAX };\n    transition pos < clamped {\n        false -> 0u8,\n        _ -> {\n            mutable w: u64 = pos + 1u64;\n            transition w == clamped {\n                true -> 1u8,\n                _ -> { w = 32u64; text[w] }\n            }\n        }\n    }\n}\nmachine main() -> u8 { let b: [u8; 32] = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]; bad(@b, 5u64, 3u64) }\n",
+            2,
+            b"machine bad(",
+        ),
+        neg_case(
+            "signed-i64-max-sub-unguarded-b-refused",
+            b"machine bad(b: i64) -> i64 { 9223372036854775807i64 - b }\nmachine main() -> u8 { let _r: i64 = bad(1i64); 42 }\n",
+            2,
+            b"- b",
+        ),
+        neg_case(
+            "signed-i64-min-sub-nonneg-b-refused",
+            b"machine bad(b: i64) -> i64 {\n    match b >= 0i64 { true -> -9223372036854775808i64 - b, _ -> 0i64 }\n}\nmachine main() -> u8 { let _r: i64 = bad(1i64); 42 }\n",
+            2,
+            b"- b",
+        ),
+        neg_case(
+            "signed-i64-add-without-max-diff-guard-refused",
+            b"machine bad(a: i64, b: i64) -> i64 {\n    match b >= 0i64 { true -> a + b, _ -> 0i64 }\n}\nmachine main() -> u8 { let _r: i64 = bad(1i64, 2i64); 42 }\n",
+            2,
+            b"+ b",
+        ),
+        neg_case(
+            "signed-i64-sub-without-min-sum-guard-refused",
+            b"machine bad(a: i64, b: i64) -> i64 {\n    match b >= 0i64 { true -> a - b, _ -> 0i64 }\n}\nmachine main() -> u8 { let _r: i64 = bad(1i64, 2i64); 42 }\n",
+            2,
+            b"- b",
+        ),
+        neg_case(
+            "signed-i64-mul-above-sqrt-refused",
+            b"machine bad(a: i64, b: i64) -> i64 {\n    match a >= -3037000500i64 && a <= 3037000500i64 && b >= -3037000500i64 && b <= 3037000500i64 {\n        true -> a * b,\n        _ -> 0i64\n    }\n}\nmachine main() -> u8 { let _r: i64 = bad(1i64, 2i64); 42 }\n",
+            2,
+            b"* b",
+        ),
+    ]
+
+    return (
+        [("bare-result-subrange-call-param-ceiling-place-ne-u64-upper-and-signed-i64-guard", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -11118,6 +11327,9 @@ if __name__ == "__main__":
     nr_pr71_pos, nr_pr71_neg = nested_readonly_match_chained_rank_ne_slice_subrange_and_split_extent_cases()
     programs.extend(nr_pr71_pos)
     refusals.extend(nr_pr71_neg)
+    br_pr72_pos, br_pr72_neg = bare_result_subrange_call_param_ceiling_place_ne_u64_upper_and_signed_i64_guard_cases()
+    programs.extend(br_pr72_pos)
+    refusals.extend(br_pr72_neg)
     run_cases(__doc__, programs, refusals)
 
 
