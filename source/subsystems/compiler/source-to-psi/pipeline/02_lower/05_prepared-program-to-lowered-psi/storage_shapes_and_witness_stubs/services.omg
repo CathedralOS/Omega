@@ -1,0 +1,408 @@
+// Stage 05 finite service reach traversal, authored invocation permissions,
+// and static callback boolean bounds.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/supply/services/services.rs
+
+public data ServiceReachRowSpec [copy] {
+    has_abstract_bound: bool;
+    abstract_bound_row: u64;
+    concrete_service_id: u64;
+}
+
+// Error codes: 0 = ok, 1 = Violation, 2 = ForeignIdentity (stale/cyclic), 3 = Unsupported (open)
+public data FiniteReachResult [copy] {
+    error_code: u64;
+    service_id: u64;
+    allocated_active_set: bool;
+}
+
+machine active_contains(
+    active: @[u64; 8],
+    len: u64,
+    row: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < len) && (idx < 8u64) {
+        false -> false,
+        true ->
+            match active[idx] == row {
+                true -> true,
+                false -> active_contains(active, len, row, idx + 1u64)
+            }
+    }
+}
+
+machine finite_reach_loop(
+    rows: @[ServiceReachRowSpec; 8],
+    row_count: u64,
+    cur_row: u64,
+    active: @mutable [u64; 8],
+    active_len: @mutable u64,
+    steps: u64
+) -> FiniteReachResult
+    terminates?
+{
+    match steps < 16u64 {
+        false -> FiniteReachResult {
+                error_code: 2u64,
+                service_id: 0u64,
+                allocated_active_set: $active_len > 0u64
+            },
+        true ->
+            match cur_row == 0u64 {
+                true -> FiniteReachResult {
+                        error_code: 3u64,
+                        service_id: 0u64,
+                        allocated_active_set: $active_len > 0u64
+                    },
+                false ->
+                    match (cur_row > row_count) || (cur_row > 8u64) {
+                        true -> FiniteReachResult {
+                                error_code: 2u64,
+                                service_id: 0u64,
+                                allocated_active_set: $active_len > 0u64
+                            },
+                        false -> {
+                            let spec: ServiceReachRowSpec = rows[cur_row - 1u64];
+                            // Fast path: concrete row returns immediately without touching active_set!
+                            match !spec.has_abstract_bound {
+                                true -> FiniteReachResult {
+                                        error_code: 0u64,
+                                        service_id: spec.concrete_service_id,
+                                        allocated_active_set: $active_len > 0u64
+                                    },
+                                false ->
+                                    match active_contains(@$active, $active_len, cur_row, 0u64) {
+                                        true -> FiniteReachResult {
+                                                error_code: 2u64,
+                                                service_id: 0u64,
+                                                allocated_active_set: true
+                                            },
+                                        false ->
+                                            match $active_len < 8u64 {
+                                                false -> FiniteReachResult {
+                                                        error_code: 2u64,
+                                                        service_id: 0u64,
+                                                        allocated_active_set: true
+                                                    },
+                                                true -> {
+                                                    let p: u64 = $active_len;
+                                                    active[p] = cur_row;
+                                                    $active_len = p + 1u64;
+                                                    finite_reach_loop(rows, row_count, spec.abstract_bound_row, active, active_len, steps + 1u64)
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine finite_reach(
+    rows: @[ServiceReachRowSpec; 8],
+    row_count: u64,
+    start_row: u64
+) -> FiniteReachResult
+    terminates?
+{
+    mutable active: [u64; 8];
+    mutable active_len: u64 = 0u64;
+    finite_reach_loop(rows, row_count, start_row, @mutable active, @mutable active_len, 0u64)
+}
+
+// AuthoredInvocationTarget kind:
+//   1 = Parameter(ordinal, symbol), 2 = AppliedService(service_id),
+//   3 = Service(symbol), 4 = Undeclared, 5 = Unresolved
+public data AuthoredInvocationSpec [copy] {
+    kind: u64;
+    ordinal_or_id: u64;
+    symbol: u64;
+}
+
+public data StateParamSpec [copy] {
+    symbol: u64;
+    is_relevant: bool;
+}
+
+public data InvocationsResult [copy] {
+    error_code: u64;
+    count: u64;
+    // Encoded target keys: param coord -> 1000 + coord, service id -> 2000 + id
+    targets: [u64; 8];
+    sorted: bool;
+}
+
+machine count_relevant_before(
+    params: @[StateParamSpec; 8],
+    limit: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match (idx < limit) && (idx < 8u64) {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match params[idx].is_relevant && (acc < 100u64) {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_relevant_before(params, limit, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine insert_target_down(
+    arr: @mutable [u64; 8],
+    key: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos > 0u64) && (pos < 8u64) {
+        false -> {
+            arr[0u64] = key;
+            true
+        },
+        true -> {
+            let prev: u64 = pos - 1u64;
+            let prev_val: u64 = arr[prev];
+            match prev_val <= key {
+                true -> {
+                    arr[pos] = key;
+                    true
+                },
+                false -> {
+                    arr[pos] = prev_val;
+                    insert_target_down(arr, key, prev)
+                }
+            }
+        }
+    }
+}
+
+machine sort_targets_8(
+    arr: @mutable [u64; 8],
+    len: u64,
+    i: u64
+) -> bool
+    terminates?
+{
+    match (i < len) && (i < 8u64) {
+        false -> true,
+        true -> {
+            let key: u64 = arr[i];
+            _ = insert_target_down(arr, key, i);
+            sort_targets_8(arr, len, i + 1u64)
+        }
+    }
+}
+
+machine dedup_targets_8(
+    arr: @mutable [u64; 8],
+    len: u64,
+    r: u64,
+    w: u64
+) -> u64
+    terminates?
+{
+    match (r < len) && (r < 8u64) && (w > 0u64) && (w <= 8u64) {
+        false -> w,
+        true -> {
+            let val: u64 = arr[r];
+            match (arr[w - 1u64] != val) && (w < 8u64) {
+                true -> {
+                    arr[w] = val;
+                    dedup_targets_8(arr, len, r + 1u64, w + 1u64)
+                },
+                false -> dedup_targets_8(arr, len, r + 1u64, w)
+            }
+        }
+    }
+}
+
+machine lower_invocations_loop(
+    authored: @[AuthoredInvocationSpec; 8],
+    authored_len: u64,
+    params: @[StateParamSpec; 8],
+    param_len: u64,
+    out: @mutable [u64; 8],
+    out_len: @mutable u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < authored_len) && (idx < 8u64) {
+        false -> 0u64,
+        true -> {
+            let inv: AuthoredInvocationSpec = authored[idx];
+            match inv.kind {
+                1u64 -> {
+                    let ord: u64 = inv.ordinal_or_id;
+                    match (inv.symbol != 0u64) && (ord < param_len) && (ord < 8u64) && (params[ord].symbol == inv.symbol) {
+                        false -> 2u64,
+                        true ->
+                            match !params[ord].is_relevant {
+                                true -> 2u64,
+                                false ->
+                                    match $out_len < 8u64 {
+                                        false -> 2u64,
+                                        true -> {
+                                            let runtime: u64 = count_relevant_before(params, ord, 0u64, 0u64);
+                                            let pos: u64 = $out_len;
+                                            out[pos] = match runtime <= 100u64 {
+                                                true -> 1000u64 + runtime,
+                                                false -> 1000u64
+                                            };
+                                            $out_len = pos + 1u64;
+                                            lower_invocations_loop(authored, authored_len, params, param_len, out, out_len, idx + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+                },
+                2u64 ->
+                    match (inv.ordinal_or_id == 0u64) || (inv.ordinal_or_id > 1000u64) || ($out_len >= 8u64) {
+                        true -> 2u64,
+                        false -> {
+                            let pos: u64 = $out_len;
+                            out[pos] = 2000u64 + inv.ordinal_or_id;
+                            $out_len = pos + 1u64;
+                            lower_invocations_loop(authored, authored_len, params, param_len, out, out_len, idx + 1u64)
+                        }
+                    },
+                3u64 ->
+                    match (inv.symbol == 0u64) || (inv.symbol > 1000u64) || ($out_len >= 8u64) {
+                        true -> 2u64,
+                        false -> {
+                            let pos: u64 = $out_len;
+                            out[pos] = 2000u64 + inv.symbol;
+                            $out_len = pos + 1u64;
+                            lower_invocations_loop(authored, authored_len, params, param_len, out, out_len, idx + 1u64)
+                        }
+                    },
+                4u64 -> 1u64,
+                5u64 -> 3u64,
+                _ -> 2u64
+            }
+        }
+    }
+}
+
+public machine lower_invocations(
+    authored: @[AuthoredInvocationSpec; 8],
+    authored_len: u64,
+    params: @[StateParamSpec; 8],
+    param_len: u64
+) -> InvocationsResult
+    terminates?
+{
+    mutable targets: [u64; 8];
+    match authored_len == 0u64 {
+        true -> InvocationsResult {
+                error_code: 0u64,
+                count: 0u64,
+                targets: targets,
+                sorted: false
+            },
+        false -> {
+            mutable out_len: u64 = 0u64;
+            let err: u64 = lower_invocations_loop(authored, authored_len, params, param_len, @mutable targets, @mutable out_len, 0u64);
+            match err != 0u64 {
+                true -> InvocationsResult {
+                        error_code: err,
+                        count: 0u64,
+                        targets: targets,
+                        sorted: false
+                    },
+                false -> {
+                    mutable sorted: bool = false;
+                    match out_len > 1u64 {
+                        true -> {
+                            _ = sort_targets_8(@mutable targets, out_len, 1u64);
+                            out_len = dedup_targets_8(@mutable targets, out_len, 1u64, 1u64);
+                            sorted = true;
+                        },
+                        false -> {
+                        }
+                    };
+                    InvocationsResult {
+                        error_code: 0u64,
+                        count: out_len,
+                        targets: targets,
+                        sorted: sorted
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Crash axis: 0 = Open, 1 = ClosedNone, 2 = ClosedRoutes
+// Contract cause entries: 0 = None, 1 = Trap, 2 = Abort
+public data CallbackBoundsResult [copy] {
+    allows_trap: bool;
+    allows_abort: bool;
+    terminates: bool;
+    contracts_scanned: u64;
+}
+
+machine scan_crash_causes_loop(
+    causes: @[u64; 8],
+    len: u64,
+    idx: u64,
+    trap: bool,
+    abort: bool,
+    scanned: u64,
+    terminates: bool
+) -> CallbackBoundsResult
+    terminates?
+{
+    // Early break once both Trap and Abort are already witnessed.
+    match (idx < len) && (idx < 8u64) && (!(trap && abort)) {
+        false -> CallbackBoundsResult {
+                allows_trap: trap,
+                allows_abort: abort,
+                terminates: terminates,
+                contracts_scanned: scanned
+            },
+        true -> {
+            let c: u64 = causes[idx];
+            let next_trap: bool = trap || (c == 1u64);
+            let next_abort: bool = abort || (c == 2u64);
+            let next_scanned: u64 = match scanned < 100u64 {
+                true -> scanned + 1u64,
+                false -> scanned
+            };
+            scan_crash_causes_loop(causes, len, idx + 1u64, next_trap, next_abort, next_scanned, terminates)
+        }
+    }
+}
+
+public machine static_callback_boolean_bounds(
+    crash_axis: u64,
+    causes: @[u64; 8],
+    cause_len: u64,
+    terminates: bool
+) -> CallbackBoundsResult
+    terminates?
+{
+    match crash_axis {
+        0u64 -> CallbackBoundsResult {
+                allows_trap: true,
+                allows_abort: true,
+                terminates: terminates,
+                contracts_scanned: 0u64
+            },
+        1u64 -> CallbackBoundsResult {
+                allows_trap: false,
+                allows_abort: false,
+                terminates: terminates,
+                contracts_scanned: 0u64
+            },
+        _ -> scan_crash_causes_loop(causes, cause_len, 0u64, false, false, 0u64, terminates)
+    }
+}

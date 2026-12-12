@@ -1,0 +1,373 @@
+// Stage 05 record roster coverage, data declaration shape checks, and lifetime validation.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/storage/places/shapes.rs
+
+machine insert_u64_down(
+    arr: @mutable [u64; 8],
+    key: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos > 0u64) && (pos < 8u64) {
+        false -> {
+            arr[0u64] = key;
+            true
+        },
+        true -> {
+            let prev: u64 = pos - 1u64;
+            let prev_val: u64 = arr[prev];
+            match prev_val <= key {
+                true -> {
+                    arr[pos] = key;
+                    true
+                },
+                false -> {
+                    arr[pos] = prev_val;
+                    insert_u64_down(arr, key, prev)
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_8(
+    arr: @mutable [u64; 8],
+    len: u64,
+    i: u64
+) -> bool
+    terminates?
+{
+    match (i < len) && (i < 8u64) {
+        false -> true,
+        true -> {
+            let key: u64 = arr[i];
+            _ = insert_u64_down(arr, key, i);
+            sort_u64_8(arr, len, i + 1u64)
+        }
+    }
+}
+
+machine copy_u64_8(
+    src: @[u64; 8],
+    dst: @mutable [u64; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < len) && (idx < 8u64) {
+        false -> true,
+        true -> {
+            dst[idx] = src[idx];
+            copy_u64_8(src, dst, len, idx + 1u64)
+        }
+    }
+}
+
+machine has_adjacent_dup_8(
+    arr: @[u64; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < 7u64) && (idx + 1u64 < len) {
+        false -> false,
+        true ->
+            match arr[idx] == arr[idx + 1u64] {
+                true -> true,
+                false -> has_adjacent_dup_8(arr, len, idx + 1u64)
+            }
+    }
+}
+
+machine bsearch_u64_pos(
+    arr: @[u64; 8],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    terminates?
+{
+    // Returns 1-indexed position if found, 0 if absent.
+    match (lo < hi) && (hi <= 8u64) {
+        false -> 0u64,
+        true -> {
+            let half: u64 = (hi - lo) / 2u64;
+            let mid: u64 = lo + half;
+            match mid < 8u64 {
+                false -> 0u64,
+                true -> {
+                    let cur: u64 = arr[mid];
+                    match cur == target {
+                        true -> mid + 1u64,
+                        false ->
+                            match cur < target {
+                                true -> bsearch_u64_pos(arr, target, mid + 1u64, hi),
+                                false -> bsearch_u64_pos(arr, target, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mark_roster_loop(
+    declared: @[u64; 8],
+    decl_len: u64,
+    roster: @[u64; 8],
+    roster_len: u64,
+    used: @mutable [bool; 8],
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < roster_len) && (idx < 8u64) {
+        false -> 0u64,
+        true -> {
+            let field_sym: u64 = roster[idx];
+            let pos1: u64 = match field_sym == 0u64 {
+                true -> 0u64,
+                false -> bsearch_u64_pos(declared, field_sym, 0u64, decl_len)
+            };
+            match (pos1 == 0u64) || (pos1 > 8u64) {
+                true -> 2u64,
+                false -> {
+                    let pos: u64 = pos1 - 1u64;
+                    match used[pos] {
+                        true -> 1u64,
+                        false -> {
+                            used[pos] = true;
+                            mark_roster_loop(declared, decl_len, roster, roster_len, used, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_unused_8(
+    used: @[bool; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < len) && (idx < 8u64) {
+        false -> false,
+        true ->
+            match !used[idx] {
+                true -> true,
+                false -> any_unused_8(used, len, idx + 1u64)
+            }
+    }
+}
+
+// Error codes: 0 = ok, 1 = Violation (repeated or omitted field), 2 = ForeignIdentity (ambiguous decl or missing field symbol)
+public machine record_roster_coverage(
+    fields: @[u64; 8],
+    field_len: u64,
+    roster: @[u64; 8],
+    roster_len: u64,
+    waives_rest: bool
+) -> u64
+    terminates?
+{
+    match (field_len == 0u64) && (roster_len == 0u64) {
+        true -> 0u64,
+        false ->
+            match (field_len > 8u64) || (roster_len > 8u64) {
+                true -> 2u64,
+                false -> {
+                    mutable declared: [u64; 8];
+                    _ = copy_u64_8(fields, @mutable declared, field_len, 0u64);
+                    match field_len > 1u64 {
+                        true -> {
+                            _ = sort_u64_8(@mutable declared, field_len, 1u64);
+                        },
+                        false -> {
+                        }
+                    };
+                    match (field_len > 1u64) && has_adjacent_dup_8(@declared, field_len, 0u64) {
+                        true -> 2u64,
+                        false ->
+                            match roster_len == 0u64 {
+                                true ->
+                                    match (!waives_rest) && (field_len > 0u64) {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    },
+                                false -> {
+                                    mutable used: [bool; 8];
+                                    let mark_err: u64 = mark_roster_loop(@declared, field_len, roster, roster_len, @mutable used, 0u64);
+                                    match mark_err != 0u64 {
+                                        true -> mark_err,
+                                        false ->
+                                            match (!waives_rest) && any_unused_8(@used, field_len, 0u64) {
+                                                true -> 1u64,
+                                                false -> 0u64
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public data DataShapeSpec [copy] {
+    is_boundary_opaque: bool;
+    has_requires_facts: bool;
+    has_type_params: bool;
+    has_generic_instance_or_bounds: bool;
+    has_application: bool;
+    has_quotient: bool;
+    field_count: u64;
+    variant_count: u64;
+    any_variant_has_requires: bool;
+}
+
+// Error codes: 0 = ok, 1 = Violation, 3 = Unsupported
+public machine record_shape_check(
+    spec: DataShapeSpec
+) -> u64 {
+    let member_total_nonzero: bool = (spec.field_count > 0u64) || (spec.variant_count > 0u64);
+    match spec.is_boundary_opaque && (member_total_nonzero || spec.has_requires_facts) {
+        true -> 1u64,
+        false ->
+            match spec.has_type_params || (spec.has_generic_instance_or_bounds && (!spec.has_application)) || spec.has_quotient {
+                true -> 3u64,
+                false ->
+                    match spec.any_variant_has_requires || ((spec.field_count > 0u64) && (spec.variant_count > 0u64)) {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            }
+    }
+}
+
+machine binder_exists_before(
+    binders: @[u64; 8],
+    limit: u64,
+    tag: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < limit) && (idx < 8u64) {
+        false -> false,
+        true ->
+            match binders[idx] == tag {
+                true -> true,
+                false -> binder_exists_before(binders, limit, tag, idx + 1u64)
+            }
+    }
+}
+
+machine check_binders_loop(
+    binders: @[u64; 8],
+    len: u64,
+    pos: u64
+) -> u64
+    terminates?
+{
+    match (pos < len) && (pos < 8u64) {
+        false -> 0u64,
+        true -> {
+            let tag: u64 = binders[pos];
+            match tag == 0u64 {
+                true -> 2u64,
+                false ->
+                    match binder_exists_before(binders, pos, tag, 0u64) {
+                        true -> 1u64,
+                        false -> check_binders_loop(binders, len, pos + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Error codes: 0 = ok, 1 = Violation (duplicate binder), 2 = ForeignIdentity (empty tag)
+public machine lifetime_binders_check(
+    binders: @[u64; 8],
+    len: u64
+) -> u64
+    terminates?
+{
+    match (len == 0u64) || (len > 8u64) {
+        true -> 0u64,
+        false -> check_binders_loop(binders, len, 0u64)
+    }
+}
+
+// RetainedLifetime kind: 0 = Open, 1 = Resolved(tag = retained_tag; 0 means None)
+public data RetainedLifetimeRow [copy] {
+    is_resolved: bool;
+    resolved_tag: u64;
+}
+
+machine check_lifetime_args_loop(
+    args: @[u64; 8],
+    arg_len: u64,
+    retained: @[RetainedLifetimeRow; 8],
+    retained_len: u64,
+    owner_binders: @[u64; 8],
+    owner_len: u64,
+    slot: u64
+) -> u64
+    terminates?
+{
+    match (slot < arg_len) && (slot < 8u64) {
+        false -> 0u64,
+        true -> {
+            let tag: u64 = args[slot];
+            match tag == 0u64 {
+                true -> 2u64,
+                false -> {
+                    let has_ret: bool = (slot < retained_len) && retained[slot].is_resolved;
+                    match has_ret {
+                        true ->
+                            match retained[slot].resolved_tag != tag {
+                                true -> 2u64,
+                                false -> check_lifetime_args_loop(args, arg_len, retained, retained_len, owner_binders, owner_len, slot + 1u64)
+                            },
+                        false ->
+                            match !binder_exists_before(owner_binders, owner_len, tag, 0u64) {
+                                true -> 1u64,
+                                false -> check_lifetime_args_loop(args, arg_len, retained, retained_len, owner_binders, owner_len, slot + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Error codes: 0 = ok, 1 = Violation (arity mismatch / undeclared tag), 2 = ForeignIdentity
+public machine lifetime_application_check(
+    declared: u64,
+    args: @[u64; 8],
+    arg_len: u64,
+    retained: @[RetainedLifetimeRow; 8],
+    retained_len: u64,
+    owner_binders: @[u64; 8],
+    owner_len: u64
+) -> u64
+    terminates?
+{
+    match arg_len != declared {
+        true -> 1u64,
+        false ->
+            match (retained_len != 0u64) && (retained_len != arg_len) {
+                true -> 2u64,
+                false ->
+                    match arg_len == 0u64 {
+                        true -> 0u64,
+                        false -> check_lifetime_args_loop(args, arg_len, retained, retained_len, owner_binders, owner_len, 0u64)
+                    }
+            }
+    }
+}
