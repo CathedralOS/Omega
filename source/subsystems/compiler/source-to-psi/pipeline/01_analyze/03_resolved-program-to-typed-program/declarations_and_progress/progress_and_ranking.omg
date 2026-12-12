@@ -262,3 +262,89 @@ public machine canonical_subject_view(
         }
     }
 }
+
+public data MachineProgressWritebackPlan [copy] {
+    skips_entire_pass: bool;
+    needs_authored_writeback: bool;
+    needs_inherited_writeback: bool;
+}
+
+public data InheritProgressEligibility [copy] {
+    check_authored_inheritance: bool;
+    check_unannotated_inheritance: bool;
+}
+
+// Mirrors `normalize_machine_progress_premises`: skips the entire pass when
+// `frontier >= machine_count`, and skips binary-search writeback loops when
+// no computed guarantee changed and no duplicate symbols were deduplicated.
+public machine plan_machine_progress_writeback(
+    machine_count: u64,
+    frontier: u64,
+    authored_count: u64,
+    any_authored_change: bool,
+    had_authored_dups: bool,
+    inherited_count: u64,
+    any_inherited_change: bool,
+    had_inherited_dups: bool
+) -> MachineProgressWritebackPlan {
+    transition frontier >= machine_count {
+        true -> MachineProgressWritebackPlan {
+                skips_entire_pass: true,
+                needs_authored_writeback: false,
+                needs_inherited_writeback: false
+            },
+        false ->
+            MachineProgressWritebackPlan {
+                skips_entire_pass: false,
+                needs_authored_writeback: (authored_count > 0u64) && (any_authored_change || had_authored_dups),
+                needs_inherited_writeback: (inherited_count > 0u64) && (any_inherited_change || had_inherited_dups)
+            }
+    }
+}
+
+// Mirrors `normalize_machine_progress_premises` satisfies gating: machines
+// with empty `satisfies` never invoke `inherited_guarantee`.
+public machine machine_may_inherit_progress(
+    has_satisfies: bool,
+    has_requires_clause: bool,
+    already_promises_termination: bool
+) -> InheritProgressEligibility {
+    InheritProgressEligibility {
+        check_authored_inheritance: has_satisfies && !has_requires_clause,
+        check_unannotated_inheritance: has_satisfies && !already_promises_termination
+    }
+}
+
+// Mirrors `progress::subject_path` root parameter lookup: checks symbol match
+// only when `path_symbol != 0`, otherwise falls straight through to name match.
+public machine resolve_subject_root_parameter(
+    param_symbols: @[u32],
+    param_names: @[u32],
+    path_symbol: u32,
+    path_name: u32
+) -> u32
+    requires param_symbols.length == param_names.length
+{
+    transition path_symbol != 0u32 {
+        true -> {
+            let by_sym: u64 = find_param_pos(param_symbols, path_symbol, 0u64);
+            transition by_sym < param_symbols.length {
+                true -> param_symbols[by_sym],
+                false -> {
+                    let by_name: u64 = find_param_pos(param_names, path_name, 0u64);
+                    transition by_name < param_symbols.length {
+                        true -> param_symbols[by_name],
+                        false -> 0u32
+                    }
+                }
+            }
+        },
+        false -> {
+            let by_name: u64 = find_param_pos(param_names, path_name, 0u64);
+            transition by_name < param_symbols.length {
+                true -> param_symbols[by_name],
+                false -> 0u32
+            }
+        }
+    }
+}

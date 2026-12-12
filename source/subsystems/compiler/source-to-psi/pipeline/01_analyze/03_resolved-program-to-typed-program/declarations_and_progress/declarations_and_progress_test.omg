@@ -378,3 +378,43 @@ public machine test_evidence_forwarding_index_and_static_shadowing()
     require_true(|cdcl|::check_static_value_shadowing_overlap(true, true, true) == |cdcl|::SHADOW_ALLOW);
     require_true(|cdcl|::check_static_value_shadowing_overlap(true, true, false) == |cdcl|::SHADOW_ERR_CONFLICT);
 }
+
+public machine test_machine_progress_writeback_and_satisfies_gating()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+{
+    let empty_frontier: |pr|::MachineProgressWritebackPlan = |pr|::plan_machine_progress_writeback(5u64, 5u64, 2u64, true, false, 1u64, true, false);
+    require_true(empty_frontier.skips_entire_pass && !empty_frontier.needs_authored_writeback && !empty_frontier.needs_inherited_writeback);
+
+    let unchanged_unique: |pr|::MachineProgressWritebackPlan = |pr|::plan_machine_progress_writeback(10u64, 4u64, 3u64, false, false, 2u64, false, false);
+    require_true(!unchanged_unique.skips_entire_pass && !unchanged_unique.needs_authored_writeback && !unchanged_unique.needs_inherited_writeback);
+
+    let dup_forces_apply: |pr|::MachineProgressWritebackPlan = |pr|::plan_machine_progress_writeback(10u64, 4u64, 3u64, false, true, 2u64, true, false);
+    require_true(!dup_forces_apply.skips_entire_pass && dup_forces_apply.needs_authored_writeback && dup_forces_apply.needs_inherited_writeback);
+
+    let no_sat: |pr|::InheritProgressEligibility = |pr|::machine_may_inherit_progress(false, false, false);
+    require_true(!no_sat.check_authored_inheritance && !no_sat.check_unannotated_inheritance);
+
+    let sat_with_req: |pr|::InheritProgressEligibility = |pr|::machine_may_inherit_progress(true, true, false);
+    require_true(!sat_with_req.check_authored_inheritance && sat_with_req.check_unannotated_inheritance);
+
+    let sat_plain: |pr|::InheritProgressEligibility = |pr|::machine_may_inherit_progress(true, false, true);
+    require_true(sat_plain.check_authored_inheritance && !sat_plain.check_unannotated_inheritance);
+}
+
+public machine test_progress_subject_root_parameter_resolution()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+{
+    let param_syms: [u32; 3] = [10u32, 20u32, 30u32];
+    let param_names: [u32; 3] = [100u32, 200u32, 300u32];
+
+    // Exact symbol hit takes precedence over name.
+    require_true(|pr|::resolve_subject_root_parameter(@param_syms[..], @param_names[..], 20u32, 300u32) == 20u32);
+    // Invalid symbol (0) skips symbol scan and resolves by name.
+    require_true(|pr|::resolve_subject_root_parameter(@param_syms[..], @param_names[..], 0u32, 300u32) == 30u32);
+    // Unmatched symbol falls back to name.
+    require_true(|pr|::resolve_subject_root_parameter(@param_syms[..], @param_names[..], 99u32, 100u32) == 10u32);
+    // Unmatched symbol and name returns 0.
+    require_true(|pr|::resolve_subject_root_parameter(@param_syms[..], @param_names[..], 0u32, 999u32) == 0u32);
+}
