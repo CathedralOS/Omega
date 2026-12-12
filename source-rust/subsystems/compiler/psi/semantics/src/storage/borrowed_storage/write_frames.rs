@@ -105,6 +105,18 @@ fn derive_write_frames(
     // write frames run in parallel while borrowing completed callee summaries
     // from earlier waves. Cyclic machines (and their callers) finish in the
     // sequential tail with the same precomputed callee summaries.
+    struct FlatCsr {
+        offsets: Vec<usize>,
+        values: Vec<usize>,
+    }
+
+    impl FlatCsr {
+        #[inline]
+        fn slice(&self, index: usize) -> &[usize] {
+            &self.values[self.offsets[index]..self.offsets[index + 1]]
+        }
+    }
+
     let mut slot_by_id = vec![None; module.machines.len() + 1];
     for (slot, body) in graph.iter().enumerate() {
         let index = body.id.get() as usize;
@@ -112,14 +124,16 @@ fn derive_write_frames(
             *entry = Some(slot);
         }
     }
-    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); graph.len()];
+    let mut callee_offsets = Vec::with_capacity(graph.len() + 1);
+    let mut callee_values = Vec::new();
+    callee_offsets.push(0);
     for (slot, body) in graph.iter().enumerate() {
-        let row_callees = &mut callees[slot];
+        let row_start = callee_values.len();
         let mut add_callee = |target: MachineId| {
             if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize)
                 && callee_slot != slot
             {
-                row_callees.push(callee_slot);
+                callee_values.push(callee_slot);
             }
         };
         for (_, call) in body.known_invocations() {
@@ -140,11 +154,26 @@ fn derive_write_frames(
                 | DescriptorInvocationTarget::PrepareWorker { .. } => {}
             }
         }
-        if row_callees.len() > 1 {
-            row_callees.sort_unstable();
-            row_callees.dedup();
+        if callee_values.len() - row_start > 1
+            && !callee_values[row_start..].is_sorted_by(|left, right| left < right)
+        {
+            callee_values[row_start..].sort_unstable();
+            let mut write_cursor = row_start + 1;
+            for read_cursor in (row_start + 1)..callee_values.len() {
+                let candidate = callee_values[read_cursor];
+                if candidate != callee_values[write_cursor - 1] {
+                    callee_values[write_cursor] = candidate;
+                    write_cursor += 1;
+                }
+            }
+            callee_values.truncate(write_cursor);
         }
+        callee_offsets.push(callee_values.len());
     }
+    let callees = FlatCsr {
+        offsets: callee_offsets,
+        values: callee_values,
+    };
 
     let mut needed = vec![false; graph.len()];
     let mut worklist = Vec::new();
@@ -156,7 +185,7 @@ fn derive_write_frames(
         }
     }
     while let Some(slot) = worklist.pop() {
-        for &callee_slot in &callees[slot] {
+        for &callee_slot in callees.slice(slot) {
             if !needed[callee_slot] {
                 needed[callee_slot] = true;
                 worklist.push(callee_slot);
@@ -175,7 +204,8 @@ fn derive_write_frames(
     let mut tarjan_stack = Vec::new();
     let mut call_stack: Vec<(usize, usize)> = Vec::new();
     let mut scc_of = vec![usize::MAX; n];
-    let mut sccs: Vec<Vec<usize>> = Vec::new();
+    let mut scc_offsets = vec![0usize];
+    let mut scc_values = Vec::with_capacity(n);
     let mut next_index = 0u32;
     for start in 0..n {
         if !needed[start] || index_of[start] != u32::MAX {
@@ -189,8 +219,9 @@ fn derive_write_frames(
         call_stack.push((start, 0));
         while let Some((v, edge_pos)) = call_stack.last_mut() {
             let v = *v;
-            if *edge_pos < callees[v].len() {
-                let w = callees[v][*edge_pos];
+            let row_callees = callees.slice(v);
+            if *edge_pos < row_callees.len() {
+                let w = row_callees[*edge_pos];
                 *edge_pos += 1;
                 if !needed[w] {
                     continue;
@@ -211,32 +242,40 @@ fn derive_write_frames(
                     lowlink[parent] = lowlink[parent].min(lowlink[v]);
                 }
                 if lowlink[v] == index_of[v] {
-                    let scc_id = sccs.len();
-                    let mut members = Vec::new();
+                    let scc_id = scc_offsets.len() - 1;
+                    let member_start = scc_values.len();
                     while let Some(member) = tarjan_stack.pop() {
                         on_stack[member] = false;
                         scc_of[member] = scc_id;
-                        members.push(member);
+                        scc_values.push(member);
                         if member == v {
                             break;
                         }
                     }
-                    if members.len() > 1 {
-                        members.sort_unstable();
+                    if scc_values.len() - member_start > 1
+                        && !scc_values[member_start..].is_sorted()
+                    {
+                        scc_values[member_start..].sort_unstable();
                     }
-                    sccs.push(members);
+                    scc_offsets.push(scc_values.len());
                 }
             }
         }
     }
+    let sccs = FlatCsr {
+        offsets: scc_offsets,
+        values: scc_values,
+    };
 
-    let scc_count = sccs.len();
-    let mut scc_callers: Vec<Vec<usize>> = vec![Vec::new(); scc_count];
+    let scc_count = sccs.offsets.len() - 1;
     let mut remaining_callees = vec![0usize; scc_count];
-    for (scc_id, members) in sccs.iter().enumerate() {
-        let mut deps = Vec::new();
-        for &slot in members {
-            for &callee_slot in &callees[slot] {
+    let mut caller_counts = vec![0usize; scc_count];
+    let mut scc_dep_edges: Vec<(usize, usize)> = Vec::new();
+    let mut deps = Vec::new();
+    for (scc_id, remaining_slot) in remaining_callees.iter_mut().enumerate() {
+        deps.clear();
+        for &slot in sccs.slice(scc_id) {
+            for &callee_slot in callees.slice(slot) {
                 if needed[callee_slot] {
                     let dep_scc = scc_of[callee_slot];
                     if dep_scc != scc_id {
@@ -245,15 +284,34 @@ fn derive_write_frames(
                 }
             }
         }
-        if deps.len() > 1 {
+        if deps.len() > 1 && !deps.is_sorted_by(|left, right| left < right) {
             deps.sort_unstable();
             deps.dedup();
         }
-        remaining_callees[scc_id] = deps.len();
-        for dep_scc in deps {
-            scc_callers[dep_scc].push(scc_id);
+        *remaining_slot = deps.len();
+        for &dep_scc in &deps {
+            caller_counts[dep_scc] += 1;
+            scc_dep_edges.push((dep_scc, scc_id));
         }
     }
+    let mut scc_caller_offsets = Vec::with_capacity(scc_count + 1);
+    let mut running_offset = 0usize;
+    scc_caller_offsets.push(0);
+    for &count in &caller_counts {
+        running_offset += count;
+        scc_caller_offsets.push(running_offset);
+    }
+    let mut scc_caller_values = vec![0usize; running_offset];
+    let mut write_cursors = scc_caller_offsets[..scc_count].to_vec();
+    for (dep_scc, caller_scc) in scc_dep_edges {
+        let cursor = write_cursors[dep_scc];
+        scc_caller_values[cursor] = caller_scc;
+        write_cursors[dep_scc] = cursor + 1;
+    }
+    let scc_callers = FlatCsr {
+        offsets: scc_caller_offsets,
+        values: scc_caller_values,
+    };
 
     let initial_ready: Vec<usize> = (0..scc_count)
         .filter(|&scc_id| remaining_callees[scc_id] == 0)
@@ -299,8 +357,8 @@ fn derive_write_frames(
         validated_graphs: &'scope [std::sync::OnceLock<
             Option<std::sync::Arc<[crate::descriptors::descriptor_results::DescriptorPosition]>>,
         >],
-        sccs: &'scope [Vec<usize>],
-        scc_callers: &'scope [Vec<usize>],
+        sccs: &'scope FlatCsr,
+        scc_callers: &'scope FlatCsr,
         remaining: &'scope [std::sync::atomic::AtomicUsize],
         scc_results: &'scope [std::sync::OnceLock<
             Result<Vec<(MachineId, Option<terminal_psi::PublishedWriteFrame>)>, WriteFrameError>,
@@ -316,7 +374,7 @@ fn derive_write_frames(
         );
         let mut current = start_scc;
         loop {
-            let members = &sccs[current];
+            let members = sccs.slice(current);
             let mut out = Vec::with_capacity(members.len());
             let mut err = None;
             for &slot in members {
@@ -357,7 +415,7 @@ fn derive_write_frames(
                 None => Ok(out),
             });
             let mut next_inline = None;
-            for &caller_scc in &scc_callers[current] {
+            for &caller_scc in scc_callers.slice(current) {
                 if remaining[caller_scc].fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
                     if next_inline.is_none() {
                         next_inline = Some(caller_scc);
@@ -394,8 +452,8 @@ fn derive_write_frames(
     let slice_rows_ref = &slice_rows;
     let completed_ref: &[_] = &completed;
     let validated_graphs_ref: &[_] = &validated_graphs;
-    let sccs_ref: &[_] = &sccs;
-    let scc_callers_ref: &[_] = &scc_callers;
+    let sccs_ref = &sccs;
+    let scc_callers_ref = &scc_callers;
     let remaining_ref: &[_] = &remaining;
     let scc_results_ref: &[_] = &scc_results;
 
@@ -565,7 +623,7 @@ fn machine_write_frame(
         }
         paths.push((position, fields));
     }
-    if paths.len() > 1 {
+    if paths.len() > 1 && !paths.is_sorted_by(|left, right| left < right) {
         paths.sort_unstable();
         paths.dedup();
     }
@@ -658,8 +716,8 @@ pub fn portable_write_frame(
     for (ordinal, fields) in written {
         paths.push(portable_write_path(module, header, *ordinal, fields)?);
     }
-    if paths.len() > 1 {
-        paths.sort();
+    if paths.len() > 1 && !paths.is_sorted_by(|left, right| left < right) {
+        paths.sort_unstable();
         paths.dedup();
     }
     Ok(Some(paths))
@@ -680,7 +738,7 @@ pub fn portable_write_frame_dependency(
         .iter()
         .map(|(formal, fields)| portable_write_path(module, header, *formal, fields))
         .collect::<Result<Vec<_>, _>>()?;
-    if concrete.len() > 1 {
+    if concrete.len() > 1 && !concrete.is_sorted_by(|left, right| left < right) {
         concrete.sort_unstable();
         concrete.dedup();
     }
@@ -719,7 +777,7 @@ pub fn portable_write_frame_dependency(
             }
         })
         .collect::<Result<Vec<_>, &'static str>>()?;
-    if parameters.len() > 1 {
+    if parameters.len() > 1 && !parameters.is_sorted_by(|left, right| left < right) {
         parameters.sort_unstable();
         parameters.dedup();
     }
@@ -985,7 +1043,7 @@ pub fn direct_write_frame_dependencies(
                             .map_err(|detail| WriteFrameError::at(request.owner, detail))?,
                     );
                 }
-                if translated.len() > 1 {
+                if translated.len() > 1 && !translated.is_sorted_by(|left, right| left < right) {
                     translated.sort_unstable();
                     translated.dedup();
                 }
