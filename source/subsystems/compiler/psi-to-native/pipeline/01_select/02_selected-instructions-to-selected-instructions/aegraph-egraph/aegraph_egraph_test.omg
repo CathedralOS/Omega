@@ -75,21 +75,21 @@ machine count_class_nodes(
 ) -> u64 {
     transition (c >= class_head.length) {
         true -> 0u64,
-        false -> count_list_loop(node_next, class_head[c], 0u64, node_next.length)
+        false -> count_list_loop(node_next, class_head[c], 0u64)
     }
 }
 
 machine count_list_loop(
     node_next: @[u64],
     nid: u64,
-    acc: u64,
-    fuel: u64
+    acc: u64
 ) -> u64
-    terminates by fuel
+    requires acc <= node_next.length
+    terminates by node_next.length - acc
 {
-    transition (nid == |en|::EMPTY_SLOT || fuel == 0u64 || nid >= node_next.length || acc >= 18446744073709551615u64) {
+    transition (nid == |en|::EMPTY_SLOT || acc >= node_next.length || nid >= node_next.length) {
         true -> acc,
-        false -> count_list_loop(node_next, node_next[nid], acc + 1u64, fuel - 1u64)
+        false -> count_list_loop(node_next, node_next[nid], acc + 1u64)
     }
 }
 
