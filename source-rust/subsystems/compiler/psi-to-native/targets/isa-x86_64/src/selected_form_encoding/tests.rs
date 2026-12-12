@@ -1878,6 +1878,81 @@ fn add_shifted_left_i64_encodes_scaled_lea_and_rejects_out_of_range() {
 }
 
 #[test]
+fn immediate_products_use_the_shortest_signed_width_and_preserve_the_binding() {
+    let physical = phys();
+    let flags = physical.model().view_named("condition_flags").unwrap();
+    let obligation = ObligationId::new(1).unwrap();
+    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([19; 32]);
+    for (immediate, registers, expected) in [
+        (
+            i32::MIN,
+            ["rax", "rcx"],
+            &[0x48, 0x69, 0xc8, 0, 0, 0, 0x80][..],
+        ),
+        (
+            -129,
+            ["rdx", "rax"],
+            &[0x48, 0x69, 0xc2, 0x7f, 0xff, 0xff, 0xff],
+        ),
+        (-128, ["r9", "r10"], &[0x4d, 0x6b, 0xd1, 0x80]),
+        (-1, ["r12", "rax"], &[0x49, 0x6b, 0xc4, 0xff]),
+        (0, ["r13", "r13"], &[0x4d, 0x6b, 0xed, 0]),
+        (17, ["rax", "r8"], &[0x4c, 0x6b, 0xc0, 17]),
+        (127, ["rcx", "rcx"], &[0x48, 0x6b, 0xc9, 127]),
+        (128, ["rax", "rcx"], &[0x48, 0x69, 0xc8, 0x80, 0, 0, 0]),
+        (
+            i32::MAX,
+            ["r8", "r15"],
+            &[0x4d, 0x69, 0xf8, 0xff, 0xff, 0xff, 0x7f],
+        ),
+    ] {
+        let operands = views(physical, &registers);
+        for (kind, family) in [
+            (
+                Kind::ExactMultiplyI64Immediate {
+                    immediate,
+                    obligation,
+                    accepted_fact,
+                },
+                Family::ExactMultiplyI64Immediate,
+            ),
+            (
+                Kind::WrappingMultiplyI64Immediate { immediate },
+                Family::WrappingMultiplyI64Immediate,
+            ),
+        ] {
+            let key = Key { family, variant: 0 };
+            let encoded = encode_x86_64_selected_form(physical, kind, key, &operands).unwrap();
+            assert_eq!(encoded.bytes(), expected);
+            let footprint = encoded.footprint();
+            assert_eq!(footprint.register_reads, [operands[0]]);
+            assert_eq!(footprint.register_writes, [operands[1]]);
+            assert_eq!(footprint.encoded.implicit_unit_clobbers, flags.units);
+            assert!(footprint.writes_rflags);
+            let validate = |bytes: &[u8]| {
+                validate_x86_64_selected_form_encoding(physical, kind, key, &operands, bytes)
+            };
+            assert_eq!(validate(expected).unwrap(), encoded);
+            for bit in 0..expected.len() * 8 {
+                let mut corrupted = expected.to_vec();
+                corrupted[bit / 8] ^= 1 << (bit % 8);
+                assert!(validate(&corrupted).is_err());
+            }
+            if expected.len() == 4 {
+                let mut overlong = vec![expected[0], 0x69, expected[2]];
+                overlong.extend(immediate.to_le_bytes());
+                assert!(validate(&overlong).is_err());
+            }
+            assert!(
+                encode_x86_64_selected_form(physical, kind, Key { family, variant: 1 }, &operands)
+                    .is_err()
+            );
+            assert!(encode_x86_64_selected_form(physical, kind, key, &operands[..1]).is_err());
+        }
+    }
+}
+
+#[test]
 fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() {
     let p = phys();
 

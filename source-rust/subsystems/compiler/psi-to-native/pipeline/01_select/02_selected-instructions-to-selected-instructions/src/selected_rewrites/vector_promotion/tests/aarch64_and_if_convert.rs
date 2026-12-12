@@ -8746,8 +8746,7 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
             );
         }
 
-        // WrappingMultiplyI64 by 48 -> AddShiftedLeftI64(1) + ShiftLeftI64Immediate(4) on AArch64;
-        // on targets with 2-address tied add_i64 (x86-64), verify it stays unchanged or produces valid ops.
+        // Arm64 uses a scaled add and a shift for 48. x86-64 has a four-byte IMUL.
         let mul_row = env.constraint(keys.multiply_i64).unwrap();
         let mut fmul48 = SelectedFunction {
             contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
@@ -8824,6 +8823,11 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
                 },
             }]),
         };
+        if target == NativeTarget::linux_x64() {
+            check_immediate_products(&fmul48, &env, &keys, gpr_class);
+        } else {
+            assert!(keys.multiply_i64_immediate.is_none());
+        }
         let mul48_changed = super::strength_reduce::strength_reduce_constant_multiplies(
             &mut fmul48,
             &env,
@@ -8835,7 +8839,7 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
             .iter()
             .map(|i| i.kind)
             .collect();
-        if target == NativeTarget::macos_arm64() || mul48_changed {
+        if target == NativeTarget::macos_arm64() {
             assert!(
                 mul48_changed
                     && mul_kinds.contains(&SelectedInstructionKind::AddShiftedLeftI64 { shift: 1 })
@@ -8845,10 +8849,115 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
             );
         } else {
             assert!(
-                mul_kinds.contains(&SelectedInstructionKind::WrappingMultiplyI64),
-                "{target:?}: expected unchanged WrappingMultiplyI64, got {mul_kinds:?}"
+                mul48_changed
+                    && mul_kinds.contains(&SelectedInstructionKind::WrappingMultiplyI64Immediate {
+                        immediate: 48
+                    }),
+                "{target:?}: expected a single immediate multiply, got {mul_kinds:?}"
             );
         }
+    }
+}
+
+fn check_immediate_products(
+    original: &SelectedFunction,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    keys: &selected_instructions::SelectedConstraintKeys,
+    class: register_model::RegisterClassId,
+) {
+    use selected_instructions::SelectedInstructionKind as Kind;
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([27; 32]);
+    let reduce = |function: &mut SelectedFunction| {
+        super::strength_reduce::strength_reduce_constant_multiplies(
+            function,
+            environment,
+            keys,
+            class,
+        )
+    };
+    for factor in [
+        -2_147_483_649i64,
+        i64::from(i32::MIN),
+        -129,
+        -128,
+        -1,
+        17,
+        127,
+        129,
+        i64::from(i32::MAX),
+        2_147_483_649,
+        4_294_967_295,
+    ] {
+        for constant_first in [false, true] {
+            for product in [
+                Kind::WrappingMultiplyI64,
+                Kind::ExactMultiplyI64 {
+                    obligation,
+                    accepted_fact,
+                },
+            ] {
+                let mut function = original.clone();
+                let instructions = &mut function.blocks[0].instructions;
+                instructions[0].kind = Kind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(u128::from(factor as u64)),
+                };
+                instructions[1].kind = product;
+                if constant_first {
+                    instructions[1].operands[0].virtual_register = VirtualRegisterId(1);
+                    instructions[1].operands[1].virtual_register = VirtualRegisterId(0);
+                }
+                // Preserve the original product through the pre-DAG constant pass.
+                super::cleanup::fold_scalar_immediates(&mut function, environment, keys, |_| false);
+                assert_eq!(function.blocks[0].instructions[1].kind, product);
+                let changed = reduce(&mut function);
+                let Ok(immediate) = i32::try_from(factor) else {
+                    assert!(!changed);
+                    assert_eq!(function.blocks[0].instructions[1].kind, product);
+                    continue;
+                };
+                assert!(changed);
+                super::run_baseline_dce(&mut function);
+                let [selected] = function.blocks[0].instructions.as_slice() else {
+                    panic!("single-use materialization survived for {factor}");
+                };
+                let expected = if product == Kind::WrappingMultiplyI64 {
+                    Kind::WrappingMultiplyI64Immediate { immediate }
+                } else {
+                    Kind::ExactMultiplyI64Immediate {
+                        immediate,
+                        obligation,
+                        accepted_fact,
+                    }
+                };
+                assert_eq!(selected.kind, expected);
+                assert_eq!(selected.constraint, keys.multiply_i64_immediate.unwrap());
+                assert_eq!(selected.operands.len(), 2);
+                assert_eq!(selected.operands[0].virtual_register, VirtualRegisterId(0));
+                assert_eq!(selected.operands[1].virtual_register, VirtualRegisterId(2));
+                assert_eq!(
+                    selected.clobbers,
+                    original.blocks[0].instructions[1].clobbers
+                );
+            }
+        }
+    }
+    for tied in [false, true] {
+        let mut function = original.clone();
+        let instructions = &mut function.blocks[0].instructions;
+        instructions[0].kind = Kind::MaterializeI64 {
+            value: IntegerValue::Unsigned(17),
+        };
+        if tied {
+            instructions[1].operands[2].tied_to = Some(0);
+        } else {
+            instructions[1].clobbers.clear();
+        }
+        assert!(!reduce(&mut function));
+        assert_eq!(
+            function.blocks[0].instructions[1].kind,
+            Kind::WrappingMultiplyI64
+        );
     }
 }
 

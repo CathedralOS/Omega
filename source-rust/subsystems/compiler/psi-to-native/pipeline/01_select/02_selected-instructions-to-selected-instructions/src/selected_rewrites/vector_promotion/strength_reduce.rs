@@ -482,6 +482,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
     let sub_row = environment
         .constraint(keys.subtract_i64)
         .filter(|row| row.operands.len() == 3);
+    let immediate_product = keys
+        .multiply_i64_immediate
+        .and_then(|key| environment.constraint(key))
+        .filter(|row| is_untied_row(row, 2));
     let mul_row = environment
         .constraint(keys.multiply_i64)
         .filter(|row| row.operands.len() == 3);
@@ -649,11 +653,53 @@ pub(crate) fn strength_reduce_constant_multiplies(
                 let rhs = inst.operands[1].virtual_register;
                 let dst = inst.operands[2].virtual_register;
                 let pair = lookup_const(rhs, &local_consts)
-                    .map(|c| (lhs, c))
-                    .or_else(|| lookup_const(lhs, &local_consts).map(|c| (rhs, c)));
-                if let Some((idx, c)) = pair
-                    && let Some(decomp) = decompose_mul_constant(c, max_add_shift, 63)
+                    .map(|factor| (lhs, factor))
+                    .or_else(|| lookup_const(lhs, &local_consts).map(|factor| (rhs, factor)));
+                let decomposition =
+                    pair.and_then(|(_, factor)| decompose_mul_constant(factor, max_add_shift, 63));
+                // Keep one-instruction shifts and scaled adds. For a remaining
+                // product, use a single IMUL when its sign-extended immediate
+                // reproduces the full 64-bit bit pattern. This runs after DAG
+                // extraction so the original product remains available there.
+                if let Some((source, factor)) = pair
+                    && !matches!(
+                        decomposition,
+                        Some(
+                            MulDecomp::Zero
+                                | MulDecomp::One
+                                | MulDecomp::Shift(_)
+                                | MulDecomp::AddShifted { b: 0, .. }
+                        )
+                    )
+                    && let Some(row) = immediate_product
+                    && !row_clobbers_beyond(row, &inst.clobbers)
+                    && let Ok(immediate) = i32::try_from(factor as i64)
                 {
+                    let kind = if let SelectedInstructionKind::ExactMultiplyI64 {
+                        obligation,
+                        accepted_fact,
+                    } = inst.kind
+                    {
+                        SelectedInstructionKind::ExactMultiplyI64Immediate {
+                            immediate,
+                            obligation,
+                            accepted_fact,
+                        }
+                    } else {
+                        SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate }
+                    };
+                    new_insts.push(SelectedInstruction {
+                        id: inst.id,
+                        kind,
+                        constraint: row.key,
+                        operands: make_operands(row, &[source, dst]),
+                        implicit_uses: row.implicit_uses.clone(),
+                        implicit_defs: row.implicit_defs.clone(),
+                        clobbers: row.clobbers.clone(),
+                        provenance: std::mem::take(&mut inst.provenance),
+                    });
+                    handled = true;
+                } else if let (Some((idx, _)), Some(decomp)) = (pair, decomposition) {
                     match decomp {
                         MulDecomp::Zero => {
                             if let Some(mrow) = mat_row
