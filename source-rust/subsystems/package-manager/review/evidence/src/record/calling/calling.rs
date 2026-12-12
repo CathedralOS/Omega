@@ -206,15 +206,53 @@ pub enum PackagePolicyMachineState {
     ExtendedState,
 }
 
+impl PackagePolicyMachineState {
+    const ALL: [Self; 9] = [
+        Self::GeneralRegisters,
+        Self::VectorRegisters,
+        Self::Flags,
+        Self::InstructionPointer,
+        Self::StackPointer,
+        Self::SegmentState,
+        Self::ControlState,
+        Self::DebugState,
+        Self::ExtendedState,
+    ];
+
+    const fn mask_bit(self) -> u16 {
+        match self {
+            Self::GeneralRegisters => 1 << 0,
+            Self::VectorRegisters => 1 << 1,
+            Self::Flags => 1 << 2,
+            Self::InstructionPointer => 1 << 3,
+            Self::StackPointer => 1 << 4,
+            Self::SegmentState => 1 << 5,
+            Self::ControlState => 1 << 6,
+            Self::DebugState => 1 << 7,
+            Self::ExtendedState => 1 << 8,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyMachineStateSet(Vec<PackagePolicyMachineState>);
 
 impl PackagePolicyMachineStateSet {
     pub fn new(states: impl IntoIterator<Item = PackagePolicyMachineState>) -> Self {
-        let mut states: Vec<_> = states.into_iter().collect();
-        states.sort_unstable();
-        states.dedup();
-        Self(states)
+        let mut mask = 0u16;
+        for state in states {
+            mask |= state.mask_bit();
+        }
+        if mask == 0 {
+            return Self(Vec::new());
+        }
+        let mut canonical = Vec::with_capacity(mask.count_ones() as usize);
+        for state in PackagePolicyMachineState::ALL {
+            if mask & state.mask_bit() != 0 {
+                canonical.push(state);
+            }
+        }
+        Self(canonical)
     }
 
     pub fn as_slice(&self) -> &[PackagePolicyMachineState] {

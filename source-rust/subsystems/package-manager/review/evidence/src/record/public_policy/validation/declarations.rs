@@ -206,7 +206,12 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
             if has_root_borrow && has_empty_projected_result {
                 return Err("projected returned borrow has an invalid or repeated result path");
             }
-            if projected_origin_count > 1 && projected_result_paths.len() > 1 {
+            if projected_origin_count > 1
+                && projected_result_paths.len() > 1
+                && !projected_result_paths
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1])
+            {
                 projected_result_paths.sort_unstable();
                 if projected_result_paths
                     .windows(2)
