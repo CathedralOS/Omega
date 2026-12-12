@@ -1,5 +1,7 @@
 //! Coverage-subject identity, declared type lookup, and type-reference comparison.
 
+use std::borrow::Cow;
+
 use arena::HandleSpan;
 use symbols::SymbolHandle;
 
@@ -54,21 +56,23 @@ pub(super) fn same_coverage_subject(
         (ExpressionNode::Float(left), ExpressionNode::Float(right)) => left == right,
         (ExpressionNode::String(left), ExpressionNode::String(right)) => left == right,
         (ExpressionNode::Name(left), ExpressionNode::Name(right)) => {
-            live_symbol(program, left.symbol)
-                && left.symbol == right.symbol
-                && left.head_symbol == right.head_symbol
-                && (left.head_symbol == left.symbol
-                    || left.members.count() == left.member_symbols.count()
-                        && right.members.count() == right.member_symbols.count()
-                        && expressions
-                            .name_path_member_symbols(left.member_symbols)
-                            .iter()
-                            .all(|symbol| live_symbol(program, *symbol)))
-                && expressions.name_path_member_symbols(left.member_symbols)
-                    == expressions.name_path_member_symbols(right.member_symbols)
-                && !left.static_application.is_valid()
-                && !right.static_application.is_valid()
-                && left.reserved_result_of == right.reserved_result_of
+            if !live_symbol(program, left.symbol)
+                || left.symbol != right.symbol
+                || left.head_symbol != right.head_symbol
+                || left.static_application.is_valid()
+                || right.static_application.is_valid()
+                || left.reserved_result_of != right.reserved_result_of
+            {
+                return false;
+            }
+            let left_members = expressions.name_path_member_symbols(left.member_symbols);
+            (left.head_symbol == left.symbol
+                || left.members.count() == left.member_symbols.count()
+                    && right.members.count() == right.member_symbols.count()
+                    && left_members
+                        .iter()
+                        .all(|symbol| live_symbol(program, *symbol)))
+                && left_members == expressions.name_path_member_symbols(right.member_symbols)
         }
         (ExpressionNode::Member(left), ExpressionNode::Member(right)) => {
             let left_symbol = coverage_member_symbol(scope, left);
@@ -132,18 +136,18 @@ pub(super) fn subject_data_index(
 ) -> Option<usize> {
     let type_reference = subject_declared_type(scope, subject);
     type_reference
-        .as_ref()
+        .as_deref()
         .and_then(|t| data_index_for_type(scope.program, t))
 }
 
-pub(super) fn subject_declared_type(
-    scope: &DispatchScope<'_>,
+pub(super) fn subject_declared_type<'program>(
+    scope: &DispatchScope<'program>,
     subject: ExpressionHandle,
-) -> Option<TypeReference> {
+) -> Option<Cow<'program, TypeReference>> {
     let expressions = &scope.program.tables.bodies.expressions;
 
     match expressions.expression(subject) {
-        ExpressionNode::Member(member) => selected_member_type(scope, member),
+        ExpressionNode::Member(member) => selected_member_type(scope, member).map(Cow::Borrowed),
         ExpressionNode::Boolean(_)
         | ExpressionNode::Membership(_)
         | ExpressionNode::Unary(resolved::expression::TableUnaryExpression {
@@ -161,32 +165,31 @@ pub(super) fn subject_declared_type(
                 | BinaryOperator::And
                 | BinaryOperator::Or,
             ..
-        }) => Some(TypeReference::Named {
+        }) => Some(Cow::Owned(TypeReference::Named {
             symbol: scope
                 .program
                 .symbols
                 .builtin_atom_symbol(symbols::BuiltinTypeAtom::Bool)?,
             name: DiagnosticName::generated("bool"),
             supplied_operand_owner: Default::default(),
-        }),
+        })),
         ExpressionNode::Unary(unary)
             if unary.operator == resolved::expression::UnaryOperator::Dereference =>
         {
-            let TypeReference::Reference(reference) = subject_declared_type(scope, unary.operand)?
-            else {
+            let operand = subject_declared_type(scope, unary.operand)?;
+            let TypeReference::Reference(reference) = operand.as_ref() else {
                 return None;
             };
-            Some(
-                scope
-                    .program
-                    .child_type_reference(reference.referee)
-                    .clone(),
-            )
+            Some(Cow::Borrowed(
+                scope.program.child_type_reference(reference.referee),
+            ))
         }
-        ExpressionNode::Indexed(indexed) => builtin_index_element_type(scope, indexed),
+        ExpressionNode::Indexed(indexed) => {
+            builtin_index_element_type(scope, indexed).map(Cow::Borrowed)
+        }
         ExpressionNode::Name(path) => name_declared_type(scope, path),
         ExpressionNode::Call(call) if call.target_symbol.is_valid() => {
-            declared_call_return(scope.program, call.target_symbol).cloned()
+            declared_call_return(scope.program, call.target_symbol).map(Cow::Borrowed)
         }
         ExpressionNode::SavedSubject(saved) => {
             subject_declared_type(scope, expressions.match_subject(saved.capture).subject)
@@ -195,12 +198,12 @@ pub(super) fn subject_declared_type(
     }
 }
 
-pub(super) fn builtin_index_element_type(
-    scope: &DispatchScope<'_>,
+pub(super) fn builtin_index_element_type<'program>(
+    scope: &DispatchScope<'program>,
     indexed: &resolved::expression::TableIndexedExpression,
-) -> Option<TypeReference> {
+) -> Option<&'program TypeReference> {
     let collection = subject_declared_type(scope, indexed.collection)?;
-    let mut reference = &collection;
+    let mut reference = collection.as_ref();
     loop {
         match reference {
             TypeReference::Reference(borrow) => {
@@ -211,13 +214,13 @@ pub(super) fn builtin_index_element_type(
                 let element = scope.program.child_type_reference(array.element_type);
                 return (element.primitive_type(&scope.program.symbols).is_some()
                     && builtin_operand(scope, indexed.index))
-                .then(|| element.clone());
+                .then_some(element);
             }
             TypeReference::Slice(slice) => {
                 let element = scope.program.child_type_reference(slice.element_type);
                 return (element.primitive_type(&scope.program.symbols).is_some()
                     && builtin_operand(scope, indexed.index))
-                .then(|| element.clone());
+                .then_some(element);
             }
             _ => return None,
         }
@@ -272,49 +275,49 @@ pub(super) fn declared_field_in<'program>(
     }
 }
 
-pub(super) fn name_declared_type(
-    scope: &DispatchScope<'_>,
+pub(super) fn name_declared_type<'program>(
+    scope: &DispatchScope<'program>,
     path: &TableNamePath,
-) -> Option<TypeReference> {
-    for symbol in [path.symbol, path.head_symbol] {
-        if !symbol.is_valid() {
+) -> Option<Cow<'program, TypeReference>> {
+    let parameters = scope.program.state_parameters(scope.state.parameters);
+    for (slot, symbol) in [path.symbol, path.head_symbol].into_iter().enumerate() {
+        if !symbol.is_valid() || (slot == 1 && symbol == path.symbol) {
             continue;
         }
-        let parameters = scope.program.state_parameters(scope.state.parameters);
         if let Some(position) =
             crate::source_resolved::lookup_indexes::parameter_position(parameters, symbol)
             && let Some(parameter) = parameters.get(position as usize)
             && parameter.symbol == symbol
         {
-            return Some(parameter.type_reference.clone());
+            return Some(Cow::Borrowed(&parameter.type_reference));
         }
         if let Some((local, declared_type)) = scope.program.state_local(scope.state, symbol) {
             if local.is_operand_capture || local.type_is_inferred {
                 return subject_declared_type(scope, local.initial_value)
-                    .or_else(|| Some(declared_type.clone()));
+                    .or(Some(Cow::Borrowed(declared_type)));
             }
-            return Some(declared_type.clone());
+            return Some(Cow::Borrowed(declared_type));
         }
         if let Some(declaration) = scope.program.const_declaration(symbol) {
-            return declaration.declared_type.clone();
+            return declaration.declared_type.as_ref().map(Cow::Borrowed);
         }
         if let Some(type_reference) = field_declared_type(scope, symbol) {
-            return Some(type_reference);
+            return Some(Cow::Borrowed(type_reference));
         }
     }
     None
 }
 
-pub(super) fn field_declared_type(
-    scope: &DispatchScope<'_>,
+pub(super) fn field_declared_type<'program>(
+    scope: &DispatchScope<'program>,
     symbol: SymbolHandle,
-) -> Option<TypeReference> {
+) -> Option<&'program TypeReference> {
     if !symbol.is_valid() {
         return None;
     }
     for owned in scope.program.machine_owned_data(scope.machine.owned_data) {
         if owned.symbol == symbol {
-            return Some(owned.type_reference.clone());
+            return Some(&owned.type_reference);
         }
     }
     if !live_symbol(scope.program, symbol) {
@@ -336,7 +339,7 @@ pub(super) fn field_declared_type(
     for member in scope.program.data_members(definition.members) {
         match member {
             DataMember::Field(field) if field.symbol == symbol && parent == owner => {
-                return Some(field.type_reference.clone());
+                return Some(&field.type_reference);
             }
             DataMember::Variant(variant) if variant.symbol == parent => {
                 return scope
@@ -344,7 +347,7 @@ pub(super) fn field_declared_type(
                     .data_payload_fields(variant.payload)
                     .iter()
                     .find(|field| field.symbol == symbol)
-                    .map(|field| field.type_reference.clone());
+                    .map(|field| &field.type_reference);
             }
             _ => {}
         }

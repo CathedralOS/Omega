@@ -1,0 +1,317 @@
+// Stage 03 exhaustiveness subject typing and storage-stability classification:
+// shared-read path safety, scalar snapshot type peeling, builtin index element
+// resolution, in-place unique coverage-binding compaction, and guard storage
+// mutation checking.
+// Mirrors `patterns/equality_and_exhaustiveness/exhaustiveness/{subjects.rs, storage_stability.rs}`.
+
+public const SUBJ_ABSENT: u32 = 4294967295u32;
+
+public const TYPE_KIND_OTHER: u32 = 0u32;
+public const TYPE_KIND_REFERENCE_SHARED: u32 = 1u32;
+public const TYPE_KIND_REFERENCE_EXCLUSIVE: u32 = 2u32;
+public const TYPE_KIND_CONSTRAINED: u32 = 3u32;
+public const TYPE_KIND_ALIAS_USE: u32 = 4u32;
+public const TYPE_KIND_NAMED_PRIMITIVE: u32 = 5u32;
+public const TYPE_KIND_NAMED_ORDINARY_DATA: u32 = 6u32;
+public const TYPE_KIND_GENERIC_ORDINARY_DATA: u32 = 7u32;
+public const TYPE_KIND_FIXED_ARRAY: u32 = 8u32;
+public const TYPE_KIND_SLICE: u32 = 9u32;
+
+public const GUARD_EXPR_PURE_LEAF: u32 = 0u32;
+public const GUARD_EXPR_MAY_MUTATE: u32 = 1u32;
+public const GUARD_EXPR_UNARY: u32 = 2u32;
+public const GUARD_EXPR_BINARY_BUILTIN: u32 = 3u32;
+public const GUARD_EXPR_CAST_BUILTIN: u32 = 4u32;
+public const GUARD_EXPR_MEMBER_LIVE: u32 = 5u32;
+public const GUARD_EXPR_INDEXED_BUILTIN: u32 = 6u32;
+
+public data SubjectTypeNode [copy] {
+    node_kind: u32;
+    inner_type_index: u32;
+}
+
+public data CoverageBindingRow [copy] {
+    symbol_key: u64;
+    is_primitive: bool;
+    is_snapshot: bool;
+    is_shared: bool;
+}
+
+public data GuardExprNode [copy] {
+    node_kind: u32;
+    first_child: u32;
+    second_child: u32;
+}
+
+// Mirrors `shared_read_type`: preserves a shared path through ordinary inline
+// storage and shared references, rejecting exclusive references and opaque or
+// non-ordinary data carriers.
+public machine classify_shared_read_type(
+    types: @[SubjectTypeNode],
+    start_index: u32,
+    initially_shared: bool
+) -> bool
+    requires types.length <= 1048576u64
+{
+    walk(types, start_index, initially_shared, 0u64)
+
+    machine walk(
+        types: @[SubjectTypeNode],
+        current: u32,
+        shared: bool,
+        steps: u64
+    ) -> bool
+        requires types.length <= 1048576u64
+        requires steps <= types.length
+        terminates by types.length - steps
+    {
+        transition steps >= types.length || (current as u64) >= types.length {
+            true -> false,
+            false -> {
+                let node: SubjectTypeNode = types[current as u64];
+                match node.node_kind == TYPE_KIND_REFERENCE_EXCLUSIVE {
+                    true -> false,
+                    false ->
+                        match node.node_kind == TYPE_KIND_REFERENCE_SHARED {
+                            true -> walk(types, node.inner_type_index, true, steps + 1u64),
+                            false ->
+                                match node.node_kind == TYPE_KIND_CONSTRAINED || node.node_kind == TYPE_KIND_ALIAS_USE {
+                                    true -> walk(types, node.inner_type_index, shared, steps + 1u64),
+                                    false ->
+                                        match node.node_kind == TYPE_KIND_NAMED_PRIMITIVE || node.node_kind == TYPE_KIND_NAMED_ORDINARY_DATA || node.node_kind == TYPE_KIND_GENERIC_ORDINARY_DATA
+                                                || node.node_kind == TYPE_KIND_FIXED_ARRAY || node.node_kind == TYPE_KIND_SLICE {
+                                            true -> shared,
+                                            false -> false
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_value_type`: peels `Constrained` and `AliasUse` (never
+// `Reference`) to determine whether a value is a primitive scalar snapshot.
+public machine classify_scalar_value_type(
+    types: @[SubjectTypeNode],
+    start_index: u32
+) -> bool
+    requires types.length <= 1048576u64
+{
+    walk(types, start_index, 0u64)
+
+    machine walk(
+        types: @[SubjectTypeNode],
+        current: u32,
+        steps: u64
+    ) -> bool
+        requires types.length <= 1048576u64
+        requires steps <= types.length
+        terminates by types.length - steps
+    {
+        transition steps >= types.length || (current as u64) >= types.length {
+            true -> false,
+            false -> {
+                let node: SubjectTypeNode = types[current as u64];
+                match node.node_kind == TYPE_KIND_CONSTRAINED || node.node_kind == TYPE_KIND_ALIAS_USE {
+                    true -> walk(types, node.inner_type_index, steps + 1u64),
+                    false -> node.node_kind == TYPE_KIND_NAMED_PRIMITIVE
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `builtin_index_element_type`: peels `Reference` and `AliasUse` around
+// a collection type to locate a `FixedArray` or `Slice` with a primitive element.
+public machine resolve_builtin_index_element_type(
+    types: @[SubjectTypeNode],
+    collection_type_index: u32,
+    index_is_builtin_operand: bool
+) -> u32
+    requires types.length <= 1048576u64
+{
+    match !index_is_builtin_operand {
+        true -> SUBJ_ABSENT,
+        false -> walk(types, collection_type_index, 0u64)
+    }
+
+    machine walk(
+        types: @[SubjectTypeNode],
+        current: u32,
+        steps: u64
+    ) -> u32
+        requires types.length <= 1048576u64
+        requires steps <= types.length
+        terminates by types.length - steps
+    {
+        transition steps >= types.length || (current as u64) >= types.length {
+            true -> SUBJ_ABSENT,
+            false -> {
+                let node: SubjectTypeNode = types[current as u64];
+                let peelable: bool = node.node_kind == TYPE_KIND_REFERENCE_SHARED || node.node_kind == TYPE_KIND_REFERENCE_EXCLUSIVE || node.node_kind == TYPE_KIND_ALIAS_USE;
+                match peelable {
+                    true -> walk(types, node.inner_type_index, steps + 1u64),
+                    false ->
+                        match node.node_kind == TYPE_KIND_FIXED_ARRAY || node.node_kind == TYPE_KIND_SLICE {
+                            false -> SUBJ_ABSENT,
+                            true -> {
+                                let elem: u32 = node.inner_type_index;
+                                transition (elem as u64) >= types.length {
+                                    true -> SUBJ_ABSENT,
+                                    false ->
+                                        match types[elem as u64].node_kind == TYPE_KIND_NAMED_PRIMITIVE {
+                                            true -> elem,
+                                            false -> SUBJ_ABSENT
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors in-place unique compaction in `coverage_bindings`: given bindings
+// sorted by `symbol_key`, retains only entries whose `symbol_key` appears
+// exactly once (dropping every duplicated symbol group) without allocating.
+public machine compact_unique_coverage_bindings_in_place(
+    bindings: @mutable [CoverageBindingRow]
+) -> u64
+    requires bindings.length <= 1048576u64
+{
+    transition bindings.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: CoverageBindingRow = bindings[0u64];
+            scan(bindings, 1u64, 0u64, first, 1u64)
+        }
+    }
+
+    machine scan(
+        bindings: @mutable [CoverageBindingRow],
+        cursor: u64,
+        write_pos: u64,
+        pending_row: CoverageBindingRow,
+        pending_count: u64
+    ) -> u64
+        requires bindings.length <= 1048576u64
+        requires cursor <= bindings.length
+        requires write_pos < cursor
+        requires pending_count >= 1u64 && pending_count <= 1048576u64
+        terminates by bindings.length - cursor
+    {
+        transition cursor >= bindings.length {
+            true ->
+                match pending_count == 1u64 {
+                    true -> {
+                        bindings[write_pos] = pending_row;
+                        write_pos + 1u64
+                    },
+                    false -> write_pos
+                },
+            false -> {
+                let row: CoverageBindingRow = bindings[cursor];
+                match row.symbol_key == pending_row.symbol_key {
+                    true -> {
+                        let next_count: u64 = match pending_count < 1048576u64 {
+                            true -> pending_count + 1u64,
+                            false -> pending_count
+                        };
+                        scan(bindings, cursor + 1u64, write_pos, pending_row, next_count)
+                    },
+                    false ->
+                        match pending_count == 1u64 {
+                            true -> {
+                                bindings[write_pos] = pending_row;
+                                scan(bindings, cursor + 1u64, write_pos + 1u64, row, 1u64)
+                            },
+                            false -> scan(bindings, cursor + 1u64, write_pos, row, 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `guard_may_change_storage`: iteratively walks a guard expression
+// using caller-supplied worklist storage, returning true if any reachable
+// node may mutate storage or fails builtin/live-member purity checks.
+public machine check_guard_storage_mutation_risk(
+    exprs: @[GuardExprNode],
+    root_index: u32,
+    worklist: @mutable [u32],
+    step_budget: u64
+) -> bool
+    requires exprs.length <= 1048576u64
+    requires worklist.length >= 1u64 && worklist.length <= 1048576u64
+    requires step_budget <= 1048576u64
+{
+    worklist[0u64] = root_index;
+    walk(exprs, worklist, 1u64, step_budget)
+
+    machine walk(
+        exprs: @[GuardExprNode],
+        worklist: @mutable [u32],
+        top: u64,
+        remaining: u64
+    ) -> bool
+        requires exprs.length <= 1048576u64
+        requires worklist.length >= 1u64 && worklist.length <= 1048576u64
+        requires top <= worklist.length
+        requires remaining <= 1048576u64
+        terminates by remaining
+    {
+        transition top == 0u64 {
+            true -> false,
+            false -> {
+                transition remaining == 0u64 {
+                    true -> true,
+                    false -> {
+                        let next_top: u64 = top - 1u64;
+                        let current: u32 = worklist[next_top];
+                        transition (current as u64) >= exprs.length {
+                            true -> true,
+                            false -> {
+                                let node: GuardExprNode = exprs[current as u64];
+                                match node.node_kind == GUARD_EXPR_PURE_LEAF {
+                                    true -> walk(exprs, worklist, next_top, remaining - 1u64),
+                                    false ->
+                                        match node.node_kind == GUARD_EXPR_MAY_MUTATE {
+                                            true -> true,
+                                            false -> {
+                                                let single_child: bool = node.node_kind == GUARD_EXPR_UNARY || node.node_kind == GUARD_EXPR_CAST_BUILTIN
+                                                    || node.node_kind == GUARD_EXPR_MEMBER_LIVE;
+                                                match single_child {
+                                                    true -> {
+                                                        worklist[next_top] = node.first_child;
+                                                        walk(exprs, worklist, next_top + 1u64, remaining - 1u64)
+                                                    },
+                                                    false ->
+                                                        match node.node_kind == GUARD_EXPR_BINARY_BUILTIN || node.node_kind == GUARD_EXPR_INDEXED_BUILTIN {
+                                                            false -> true,
+                                                            true -> {
+                                                                transition next_top + 2u64 > worklist.length {
+                                                                    true -> true,
+                                                                    false -> {
+                                                                        worklist[next_top] = node.first_child;
+                                                                        worklist[next_top + 1u64] = node.second_child;
+                                                                        walk(exprs, worklist, next_top + 2u64, remaining - 1u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

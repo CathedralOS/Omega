@@ -253,7 +253,7 @@ fn subject_type_bindings(
     let Some(declared) = subject_declared_type(scope, subject) else {
         return Vec::new();
     };
-    let mut current = &declared;
+    let mut current = declared.as_ref();
     loop {
         match current {
             TypeReference::Reference(reference) => {

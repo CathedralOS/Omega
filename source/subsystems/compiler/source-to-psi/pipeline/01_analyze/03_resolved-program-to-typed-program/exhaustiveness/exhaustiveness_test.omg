@@ -1,5 +1,6 @@
 use matrix_search.omg as ms;
 use arm_dispatch.omg as ad;
+use subjects_and_stability.omg as ss;
 
 public trait ExhaustivenessTests {
     machine run()
@@ -302,4 +303,147 @@ public machine test_arm_dispatch_default_fast_path_compare_pair_and_storage_epoc
     let v_miss: |ad|::DispatchVerdict = |ad|::check_single_subject_dispatch(@partial_cases[..], 7u64, @mutable scratch[..]);
     require_true(v_miss.status == 1u8);
     require_true(v_miss.missing_mask == 4u64);
+}
+
+public machine test_shared_read_scalar_and_index_element_types()
+    satisfies ExhaustivenessTests::run
+    crashes? Trap
+{
+    // 0: SharedRef -> 1 (Constrained -> 2: NamedOrdinaryData)
+    // 3: ExclusiveRef -> 2 (NamedOrdinaryData)
+    // 4: Constrained -> 5 (NamedPrimitive)
+    // 6: SharedRef -> 7 (Slice -> 5: NamedPrimitive)
+    // 8: FixedArray -> 2 (NamedOrdinaryData - non-primitive!)
+    let types: [|ss|::SubjectTypeNode; 9] = [
+        |ss|::SubjectTypeNode {
+            node_kind: |ss|::TYPE_KIND_REFERENCE_SHARED,
+            inner_type_index: 1u32
+        },
+        |ss|::SubjectTypeNode {
+            node_kind: |ss|::TYPE_KIND_CONSTRAINED,
+            inner_type_index: 2u32
+        },
+        |ss|::SubjectTypeNode {
+            node_kind: |ss|::TYPE_KIND_NAMED_ORDINARY_DATA,
+            inner_type_index: 0u32
+        },
+        |ss|::SubjectTypeNode {
+            node_kind: |ss|::TYPE_KIND_REFERENCE_EXCLUSIVE,
+            inner_type_index: 2u32
+        },
+        |ss|::SubjectTypeNode {
+            node_kind: |ss|::TYPE_KIND_CONSTRAINED,
+            inner_type_index: 5u32
+        },
+        |ss|::SubjectTypeNode {
+            node_kind: |ss|::TYPE_KIND_NAMED_PRIMITIVE,
+            inner_type_index: 0u32
+        },
+        |ss|::SubjectTypeNode {
+            node_kind: |ss|::TYPE_KIND_REFERENCE_SHARED,
+            inner_type_index: 7u32
+        },
+        |ss|::SubjectTypeNode { node_kind: |ss|::TYPE_KIND_SLICE, inner_type_index: 5u32 },
+        |ss|::SubjectTypeNode {
+            node_kind: |ss|::TYPE_KIND_FIXED_ARRAY,
+            inner_type_index: 2u32
+        }
+    ];
+
+    require_true(|ss|::classify_shared_read_type(@types[..], 0u32, false));
+    require_true(!|ss|::classify_shared_read_type(@types[..], 3u32, true));
+    require_true(!|ss|::classify_shared_read_type(@types[..], 2u32, false));
+    require_true(|ss|::classify_shared_read_type(@types[..], 2u32, true));
+
+    require_true(|ss|::classify_scalar_value_type(@types[..], 4u32));
+    require_true(!|ss|::classify_scalar_value_type(@types[..], 0u32));
+
+    require_true(|ss|::resolve_builtin_index_element_type(@types[..], 6u32, true) == 5u32);
+    require_true(|ss|::resolve_builtin_index_element_type(@types[..], 6u32, false) == |ss|::SUBJ_ABSENT);
+    require_true(|ss|::resolve_builtin_index_element_type(@types[..], 8u32, true) == |ss|::SUBJ_ABSENT);
+}
+
+public machine test_unique_coverage_compaction_and_guard_mutation_risk()
+    satisfies ExhaustivenessTests::run
+    crashes? Trap
+{
+    mutable rows: [|ss|::CoverageBindingRow; 5] = [
+        |ss|::CoverageBindingRow {
+            symbol_key: 10u64,
+            is_primitive: true,
+            is_snapshot: true,
+            is_shared: false
+        },
+        |ss|::CoverageBindingRow {
+            symbol_key: 20u64,
+            is_primitive: false,
+            is_snapshot: false,
+            is_shared: true
+        },
+        |ss|::CoverageBindingRow {
+            symbol_key: 20u64,
+            is_primitive: true,
+            is_snapshot: false,
+            is_shared: false
+        },
+        |ss|::CoverageBindingRow {
+            symbol_key: 30u64,
+            is_primitive: true,
+            is_snapshot: false,
+            is_shared: true
+        },
+        |ss|::CoverageBindingRow {
+            symbol_key: 40u64,
+            is_primitive: false,
+            is_snapshot: false,
+            is_shared: false
+        }
+    ];
+    let kept: u64 = |ss|::compact_unique_coverage_bindings_in_place(@mutable rows[..]);
+    require_true(kept == 3u64);
+    require_true(rows[0u64].symbol_key == 10u64);
+    require_true(rows[1u64].symbol_key == 30u64);
+    require_true(rows[2u64].symbol_key == 40u64);
+
+    // Guard expression tree:
+    // 0: Binary(1, 2) -> pure
+    // 1: MemberLive(3) -> pure
+    // 2: PureLeaf
+    // 3: PureLeaf
+    // 4: Binary(1, 5) where 5 is MayMutate -> mutates!
+    let exprs: [|ss|::GuardExprNode; 6] = [
+        |ss|::GuardExprNode {
+            node_kind: |ss|::GUARD_EXPR_BINARY_BUILTIN,
+            first_child: 1u32,
+            second_child: 2u32
+        },
+        |ss|::GuardExprNode {
+            node_kind: |ss|::GUARD_EXPR_MEMBER_LIVE,
+            first_child: 3u32,
+            second_child: 0u32
+        },
+        |ss|::GuardExprNode {
+            node_kind: |ss|::GUARD_EXPR_PURE_LEAF,
+            first_child: 0u32,
+            second_child: 0u32
+        },
+        |ss|::GuardExprNode {
+            node_kind: |ss|::GUARD_EXPR_PURE_LEAF,
+            first_child: 0u32,
+            second_child: 0u32
+        },
+        |ss|::GuardExprNode {
+            node_kind: |ss|::GUARD_EXPR_BINARY_BUILTIN,
+            first_child: 1u32,
+            second_child: 5u32
+        },
+        |ss|::GuardExprNode {
+            node_kind: |ss|::GUARD_EXPR_MAY_MUTATE,
+            first_child: 0u32,
+            second_child: 0u32
+        }
+    ];
+    mutable worklist: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    require_true(!|ss|::check_guard_storage_mutation_risk(@exprs[..], 0u32, @mutable worklist[..], 64u64));
+    require_true(|ss|::check_guard_storage_mutation_risk(@exprs[..], 4u32, @mutable worklist[..], 64u64));
 }
