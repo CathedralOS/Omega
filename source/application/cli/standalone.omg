@@ -2912,7 +2912,18 @@ machine cli_find_next_needed(
     }
 }
 
-// Lower, check, optionally optimize (`psi_opt` with per-pass disable mask), and encode `.psi` wire bytes for an already-indexed `ProgramArena` under `prov`.
+public data PsiDestination [copy] {
+    case Execution;
+    case ExecutionWithLayouts;
+    case Artifact;
+}
+
+public data PsiPublication {
+    bytes: |pw_cod|::PsiBuffer;
+    canonical: |pub_canon|::CanonicalStage03Module;
+    layouts: NativeLayoutRetention;
+}
+
 public data NativeLayoutRetention {
     enabled: bool;
     needed: bool;
@@ -2932,7 +2943,9 @@ machine has_code_layout_query(
         _ -> has_code_layout_query(body, instruction + 1)
     }
 }
-public machine cli_emit_loaded_prog_canonical_psiart_v4(
+
+public machine cli_publish_loaded_psi(
+    destination: PsiDestination,
     src: @[u8],
     entry_fid: u64,
     entry_name_s: u64,
@@ -2945,215 +2958,28 @@ public machine cli_emit_loaded_prog_canonical_psiart_v4(
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
-    psi_buf: @mutable |pw_cod|::PsiBuffer
-) -> bool
-    terminates?
-{
-    let ok_base: bool = cli_emit_loaded_prog_psi_mask_prov_excl(
-        src,
-        entry_fid,
-        entry_name_s,
-        entry_name_l,
-        disable_opt_mask,
-        ts,
-        prog,
-        prov,
-        ef,
-        ir,
-        cs,
-        psi_mod,
-        psi_buf
-    );
-    transition !ok_base {
-        true -> false,
-        _ -> try_publish_canonical(src, disable_opt_mask, ts, prog, prov, ef, ir, cs, psi_mod, psi_buf)
-    }
-
-    machine try_publish_canonical(
-        src: @[u8],
-        disable_opt_mask: u64,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        psi_mod: @|pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer
-    ) -> bool
-        terminates?
-    {
-        mutable canonical_mod: |pub_canon|::CanonicalStage03Module;
-        |pub_canon|::canonical_stage03_init(@mutable canonical_mod);
-        register_emitted(psi_mod, @mutable canonical_mod, 1u64);
-        mutable mt: |mcor|::MonoTable;
-        |mono|::reset_mono(@mutable mt);
-        cs.ret_sum_dcount = |arena|::MAX_DECLS;
-        let populated: bool = append_emitted(src, disable_opt_mask, ts, prog, prov, ef, @mutable mt, psi_mod, ir, cs, @mutable canonical_mod, 1u64);
-        transition !populated {
-            true -> true,
-            _ -> {
-                mutable scratch: |codec_canon|::CanonicalPublishScratch;
-                mutable out_buf: [u8; 131072];
-                let res: |codec_canon|::CanonicalPublishResult = |pub_canon|::canonical_stage03_encode_psiart_v4(
-                    @mutable canonical_mod,
-                    psi_mod.entry_machine_id,
-                    @mutable scratch,
-                    @mutable out_buf[..]
-                );
-                transition res.ok && res.written <= |pw_cod|::PSI_MAX_BYTES {
-                    true -> {
-                        copy_encoded(@mutable psi_buf.bytes[..], @out_buf[..], res.written, 0u64);
-                        psi_buf.len = res.written;
-                        psi_buf.pos = 0u64;
-                        psi_buf.ok = true;
-                        true
-                    },
-                    _ -> true
-                }
-            }
-        }
-    }
-
-    machine register_emitted(
-        psi_mod: @|pw_cod|::PsiModule,
-        canonical_mod: @mutable |pub_canon|::CanonicalStage03Module,
-        slot_index: u64
-    )
-        requires slot_index <= |pw_cod|::PSI_MAX_MACHINES
-        terminates by |pw_cod|::PSI_MAX_MACHINES - slot_index
-    {
-        transition slot_index <= psi_mod.machine_count && slot_index < |pw_cod|::PSI_MAX_MACHINES {
-            true -> {
-                _ = |pub_canon|::canonical_stage03_register_decl(canonical_mod, psi_mod.machine_ids[slot_index]);
-                register_emitted(psi_mod, canonical_mod, slot_index + 1u64)
-            },
-            _ -> {
-            }
-        }
-    }
-
-    machine append_emitted(
-        src: @[u8],
-        disable_opt_mask: u64,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts,
-        mt: @mutable |mcor|::MonoTable,
-        psi_mod: @|pw_cod|::PsiModule,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        canonical_mod: @mutable |pub_canon|::CanonicalStage03Module,
-        slot_index: u64
-    ) -> bool
-        terminates?
-    {
-        transition slot_index <= psi_mod.machine_count && slot_index < |pw_cod|::PSI_MAX_MACHINES {
-            true -> {
-                let decl_id: u64 = psi_mod.machine_ids[slot_index];
-                let ok_one: bool = decl_id > 0u64 && decl_id < |arena|::MAX_DECLS && optimize_body_with_mask_prov_excl(
-                    src,
-                    prog,
-                    mt,
-                    prov,
-                    ef,
-                    decl_id,
-                    ts,
-                    ir,
-                    cs,
-                    disable_opt_mask
-                ) && |pub_canon|::canonical_stage03_append_checked(canonical_mod, src, prog, prov, ir, cs);
-                transition ok_one {
-                    true -> append_emitted(src, disable_opt_mask, ts, prog, prov, ef, mt, psi_mod, ir, cs, canonical_mod, slot_index + 1u64),
-                    _ -> false
-                }
-            },
-            _ -> (psi_mod.machine_count > 0u64)
-        }
-    }
-
-    machine copy_encoded(
-        dest: @mutable [u8],
-        src_buf: @[u8],
-        count: u64,
-        byte_index: u64
-    )
-        requires byte_index <= count, count <= dest.length, count <= src_buf.length
-        terminates by count - byte_index
-    {
-        transition byte_index < count {
-            true -> {
-                dest[byte_index] = src_buf[byte_index];
-                copy_encoded(dest, src_buf, count, byte_index + 1u64)
-            },
-            _ -> {
-            }
-        }
-    }
-}
-
-public machine cli_emit_loaded_prog_psi_mask_prov_excl(
-    src: @[u8],
-    entry_fid: u64,
-    entry_name_s: u64,
-    entry_name_l: u64,
-    disable_opt_mask: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    prov: @|ptab|::ProviderTable,
-    ef: @mutable |sa_cor|::ExclFacts,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |pw_cod|::PsiModule,
-    psi_buf: @mutable |pw_cod|::PsiBuffer
-) -> bool
-    terminates?
-{
-    mutable disabled: NativeLayoutRetention;
-    cli_emit_loaded_prog_psi_with_layouts(
-        src,
-        entry_fid,
-        entry_name_s,
-        entry_name_l,
-        disable_opt_mask,
-        ts,
-        prog,
-        prov,
-        ef,
-        ir,
-        cs,
-        psi_mod,
-        psi_buf,
-        @mutable disabled
-    )
-}
-
-public machine cli_emit_loaded_prog_psi_with_layouts(
-    src: @[u8],
-    entry_fid: u64,
-    entry_name_s: u64,
-    entry_name_l: u64,
-    disable_opt_mask: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    prov: @|ptab|::ProviderTable,
-    ef: @mutable |sa_cor|::ExclFacts,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |pw_cod|::PsiModule,
-    psi_buf: @mutable |pw_cod|::PsiBuffer,
-    retention: @mutable NativeLayoutRetention
+    publication: @mutable PsiPublication
 ) -> bool
     terminates?
 {
     |sa_cor|::reset_excl_facts(ef);
     |psi_wire|::reset_psi_module(psi_mod);
-    match retention.enabled {
+    |pw_cod|::reset_psi_buffer(@mutable publication.bytes);
+    publication.layouts.enabled = match destination {
+        PsiDestination::ExecutionWithLayouts -> true,
+        _ -> false
+    };
+    match destination {
+        PsiDestination::Artifact -> |pub_canon|::canonical_stage03_init(@mutable publication.canonical),
+        _ -> {
+            publication.canonical.ok = false;
+        }
+    };
+    match publication.layouts.enabled {
         true -> {
-            retention.needed = false;
-            retention.incomplete = false;
-            |emit|::reset_output(@mutable retention.output);
+            publication.layouts.needed = false;
+            publication.layouts.incomplete = false;
+            |emit|::reset_output(@mutable publication.layouts.output);
         },
         _ -> {
         }
@@ -3197,8 +3023,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
                 ir,
                 cs,
                 psi_mod,
-                psi_buf,
-                retention
+                publication
             ),
         _ -> {
             match !prov.ok {
@@ -3236,35 +3061,12 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable NativeLayoutRetention
+        publication: @mutable PsiPublication
     ) -> bool
         terminates?
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true ->
-                step(
-                    src,
-                    efid,
-                    ens,
-                    enl,
-                    disable_opt_mask,
-                    ts,
-                    prog,
-                    prov,
-                    check_prov,
-                    ef,
-                    mt,
-                    emitted,
-                    needed,
-                    did,
-                    main_id,
-                    ir,
-                    cs,
-                    psi_mod,
-                    psi_buf,
-                    retention
-                ),
+            true -> step(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, did, main_id, ir, cs, psi_mod, publication),
             _ ->
                 drain_needed(
                     src,
@@ -3284,8 +3086,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
                     ir,
                     cs,
                     psi_mod,
-                    psi_buf,
-                    retention,
+                    publication,
                     0
                 )
         }
@@ -3308,8 +3109,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable NativeLayoutRetention,
+        publication: @mutable PsiPublication,
         steps: u64
     ) -> bool
         terminates?
@@ -3317,10 +3117,12 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         let nd: u64 = cli_find_next_needed(prog, emitted, needed, 1);
         transition {
             nd == 0 -> {
+                // Assign identities before visiting any body, including forward calls.
+                select_publication(emitted, ef, prog.decl_count, @mutable publication.canonical, 1);
                 // Replay the checks in declaration order with the same initial
                 // return-summary state as --check.
                 cs.ret_sum_dcount = |arena|::MAX_DECLS;
-                emit_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, 1, main_id, ir, cs, psi_mod, psi_buf, retention)
+                emit_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, 1, main_id, ir, cs, psi_mod, publication)
             },
             nd < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS ->
                 step_need(
@@ -3342,11 +3144,36 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
                     ir,
                     cs,
                     psi_mod,
-                    psi_buf,
-                    retention,
+                    publication,
                     steps
                 ),
             _ -> false
+        }
+    }
+    machine select_publication(
+        selected: @mutable [bool; 4096],
+        exclusions: @|sa_cor|::ExclFacts,
+        declaration_count: u64,
+        canonical: @mutable |pub_canon|::CanonicalStage03Module,
+        declaration: u64
+    )
+        requires declaration <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - declaration
+    {
+        transition declaration <= declaration_count && declaration < |arena|::MAX_DECLS {
+            true -> {
+                selected[declaration] = selected[declaration] && !exclusions.unbound_reach[declaration];
+                match selected[declaration] && canonical.ok {
+                    true -> {
+                        _ = |pub_canon|::canonical_stage03_register_decl(canonical, declaration);
+                    },
+                    _ -> {
+                    }
+                };
+                select_publication(selected, exclusions, declaration_count, canonical, declaration + 1)
+            },
+            _ -> {
+            }
         }
     }
     machine emit_sorted(
@@ -3367,35 +3194,13 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable NativeLayoutRetention
+        publication: @mutable PsiPublication
     ) -> bool
         terminates?
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true ->
-                step_sorted(
-                    src,
-                    efid,
-                    ens,
-                    enl,
-                    disable_opt_mask,
-                    ts,
-                    prog,
-                    prov,
-                    check_prov,
-                    ef,
-                    mt,
-                    emitted,
-                    did,
-                    main_id,
-                    ir,
-                    cs,
-                    psi_mod,
-                    psi_buf,
-                    retention
-                ),
-            _ -> finish_check_encode(src, efid, ens, enl, prog, prov, ef, main_id, cs, psi_mod, psi_buf)
+            true -> step_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did, main_id, ir, cs, psi_mod, publication),
+            _ -> finish_check_encode(src, efid, ens, enl, prog, prov, ef, main_id, cs, psi_mod, publication)
         }
     }
     machine step_sorted(
@@ -3416,13 +3221,12 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable NativeLayoutRetention
+        publication: @mutable PsiPublication
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let do_emit: bool = emitted[did] && !ef.unbound_reach[did];
+        let do_emit: bool = emitted[did];
         let ok: bool = match do_emit {
             true ->
                 optimize_body_with_mask_prov_excl(src, prog, mt, check_prov, ef, did, ts, ir, cs, disable_opt_mask) && |psi_wire|::append_checked_ir_to_psi(
@@ -3433,37 +3237,27 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
                 ),
             _ -> true
         };
-        match ok && do_emit && retention.enabled && retention.needed && !retention.incomplete {
+        // Both representations consume exactly this checked, optimized body.
+        // Keep the execution module available for bodies outside the artifact codec.
+        match ok && do_emit && publication.canonical.ok {
             true -> {
-                let emitted_body: bool = |native|::emit_body(|sa_cor|::TGT_LINUX_X86_64, prog, ir, cs, @mutable retention.output);
-                retention.incomplete = !emitted_body;
+                let supported: bool = |pub_canon|::canonical_stage03_append_checked(@mutable publication.canonical, src, prog, prov, ir, cs);
+                publication.canonical.ok = supported;
+            },
+            _ -> {
+            }
+        };
+        match ok && do_emit && publication.layouts.enabled && publication.layouts.needed && !publication.layouts.incomplete {
+            true -> {
+                let emitted_body: bool = |native|::emit_body(|sa_cor|::TGT_LINUX_X86_64, prog, ir, cs, @mutable publication.layouts.output);
+                publication.layouts.incomplete = !emitted_body;
             },
             _ -> {
             }
         };
         transition ok {
             true ->
-                emit_sorted(
-                    src,
-                    efid,
-                    ens,
-                    enl,
-                    disable_opt_mask,
-                    ts,
-                    prog,
-                    prov,
-                    check_prov,
-                    ef,
-                    mt,
-                    emitted,
-                    did + 1,
-                    main_id,
-                    ir,
-                    cs,
-                    psi_mod,
-                    psi_buf,
-                    retention
-                ),
+                emit_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did + 1, main_id, ir, cs, psi_mod, publication),
             _ -> false
         }
     }
@@ -3486,15 +3280,14 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable NativeLayoutRetention,
+        publication: @mutable PsiPublication,
         steps: u64
     ) -> bool
         requires nd < |arena|::MAX_DECLS, steps < |arena|::MAX_DECLS
         terminates?
     {
         emitted[nd] = true;
-        let ok: bool = check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs, retention);
+        let ok: bool = check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs, @mutable publication.layouts);
         transition ok {
             true ->
                 drain_needed(
@@ -3515,8 +3308,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
                     ir,
                     cs,
                     psi_mod,
-                    psi_buf,
-                    retention,
+                    publication,
                     steps + 1
                 ),
             _ -> false
@@ -3533,7 +3325,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         main_id: u64,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer
+        publication: @mutable PsiPublication
     ) -> bool
         terminates?
     {
@@ -3551,7 +3343,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
             }
         };
         transition term_ok && unb_rc == 0 {
-            true -> finish_encode(prog, main_id, psi_mod, psi_buf),
+            true -> finish_encode(prog, main_id, psi_mod, publication),
             _ -> false
         }
     }
@@ -3574,8 +3366,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable NativeLayoutRetention
+        publication: @mutable PsiPublication
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
@@ -3594,7 +3385,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
             }
         };
         let ok: bool = match is_m {
-            true -> check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, retention),
+            true -> check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, @mutable publication.layouts),
             _ -> true
         };
         transition ok {
@@ -3618,8 +3409,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
                     ir,
                     cs,
                     psi_mod,
-                    psi_buf,
-                    retention
+                    publication
                 ),
             _ -> false
         }
@@ -3662,79 +3452,47 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         ok
     }
     machine finish_encode(
-        prog: @|pops|::ProgramArena,
-        main_id: u64,
-        psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer
+        program: @|pops|::ProgramArena,
+        entry: u64,
+        module: @mutable |pw_cod|::PsiModule,
+        publication: @mutable PsiPublication
     ) -> bool
         terminates?
     {
-        psi_mod.entry_machine_id = main_id;
-        main_id > 0 && |psi_wire|::encode_psi_module(prog, psi_mod, psi_buf) && psi_buf.ok
+        module.entry_machine_id = entry;
+        transition {
+            entry == 0 -> false,
+            publication.canonical.ok && publication.canonical.input.machine_count == module.machine_count -> {
+                let error: u8 = |psi_wire|::publication_error(program, module);
+                transition error == |pw_cod|::PSI_ERR_NONE {
+                    true -> encode_artifact(@mutable publication.canonical, entry, @mutable publication.bytes),
+                    _ -> {
+                        publication.bytes.err_code = error;
+                        false
+                    }
+                }
+            },
+            _ -> |psi_wire|::encode_psi_module(program, module, @mutable publication.bytes)
+        }
     }
-}
-
-public machine cli_emit_loaded_prog_psi_mask_prov(
-    src: @[u8],
-    entry_fid: u64,
-    entry_name_s: u64,
-    entry_name_l: u64,
-    disable_opt_mask: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    prov: @|ptab|::ProviderTable,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |pw_cod|::PsiModule,
-    psi_buf: @mutable |pw_cod|::PsiBuffer
-) -> bool
-    terminates?
-{
-    mutable ef: |sa_cor|::ExclFacts;
-    ef.dirty = 0;
-    cli_emit_loaded_prog_psi_mask_prov_excl(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, prov, @mutable ef, ir, cs, psi_mod, psi_buf)
-}
-
-public machine cli_emit_loaded_prog_psi_mask(
-    src: @[u8],
-    entry_fid: u64,
-    entry_name_s: u64,
-    entry_name_l: u64,
-    disable_opt_mask: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |pw_cod|::PsiModule,
-    psi_buf: @mutable |pw_cod|::PsiBuffer
-) -> bool
-    terminates?
-{
-    mutable prov: |ptab|::ProviderTable;
-    |arena|::reset_providers(@mutable prov, 0);
-    cli_emit_loaded_prog_psi_mask_prov(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, @prov, ir, cs, psi_mod, psi_buf)
-}
-
-public machine cli_emit_loaded_prog_psi(
-    src: @[u8],
-    entry_fid: u64,
-    entry_name_s: u64,
-    entry_name_l: u64,
-    disable_opt: bool,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |pw_cod|::PsiModule,
-    psi_buf: @mutable |pw_cod|::PsiBuffer
-) -> bool
-    terminates?
-{
-    let dmask: u64 = match disable_opt {
-        true -> |popt|::OPT_ALL_MASK,
-        _ -> 0
-    };
-    cli_emit_loaded_prog_psi_mask(src, entry_fid, entry_name_s, entry_name_l, dmask, ts, prog, ir, cs, psi_mod, psi_buf)
+    machine encode_artifact(
+        canonical: @mutable |pub_canon|::CanonicalStage03Module,
+        entry: u64,
+        bytes: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+        terminates?
+    {
+        mutable scratch: |codec_canon|::CanonicalPublishScratch;
+        let result: |codec_canon|::CanonicalPublishResult = |pub_canon|::canonical_stage03_encode_psiart_v4(
+            canonical,
+            entry,
+            @mutable scratch,
+            @mutable bytes.bytes[..]
+        );
+        bytes.ok = result.ok && result.written <= |pw_cod|::PSI_MAX_BYTES;
+        bytes.len = result.written;
+        bytes.ok
+    }
 }
 
 // Lower, check, optionally optimize (`psi_opt` with per-pass disable mask), and emit native code for an already-indexed multi-file `ProgramArena` under `prov`.
