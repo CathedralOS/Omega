@@ -397,9 +397,8 @@ impl Permissions<'_, '_> {
             })
     }
 
-    /// A closed provider can reach its numeric cells and byte views through
-    /// their declared access modes. Replay each displayed argument
-    /// against its actual backing and the caller's active permissions.
+    /// Check a closed provider's argument accesses against their backing
+    /// storage and the caller's active permissions.
     pub(super) fn closed_argument_accesses(
         &self,
         operation: &Operation,
@@ -551,7 +550,37 @@ impl Permissions<'_, '_> {
             {
                 return None;
             }
-            let shape = &types.find(formal.structural_type)?.shape;
+            let parameter_type = types.find(formal.structural_type)?;
+            let shape = &parameter_type.shape;
+            // A shared slice lends its elements. The provider can choose any
+            // index, so charge a read of the full view at the call site. An
+            // element containing other loans needs separate backing checks.
+            if let StructuralTypeShape::ElementView { element, .. } = shape
+                && crate::descriptor_results::descriptor_value_access_declaration(
+                    parameter_type,
+                    formal.multiplicity,
+                ) == Some(terminal_psi::StructuralAccess::SharedBorrow)
+                && matches!(
+                    formal.access,
+                    terminal_psi::StructuralAccess::Owned
+                        | terminal_psi::StructuralAccess::SharedBorrow
+                )
+                && inline_data(types, *element)
+                && crate::shared_mutation_indexed(types, *element, &[])
+                    == crate::SharedMutation::None
+            {
+                let mut elements = query.clone()?;
+                elements.steps.push(DescriptorContentsStep::Element {
+                    element: *element,
+                    selector: None,
+                });
+                accesses.push(BoundaryAccess {
+                    operation: AccessOperation::Read,
+                    query: elements,
+                    bytes: None,
+                });
+                continue;
+            }
             // A byte-view operand is a descriptor. Its data access must also
             // follow the loan back to the storage that produced this view.
             let (shared_can_write, bytes) = match shape {
