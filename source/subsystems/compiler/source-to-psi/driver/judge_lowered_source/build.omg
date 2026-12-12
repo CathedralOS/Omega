@@ -1,0 +1,8 @@
+use judge_lowered_source_test.omg as judge_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_judge_lowered_source" };
+    _ = builder.tests.group::<|judge_tests|::CompilerDriverJudgeLoweredSourceTests::run>();
+}

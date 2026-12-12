@@ -1,0 +1,78 @@
+use judge_lowered_source.omg as judge_mod;
+
+public trait CompilerDriverJudgeLoweredSourceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_specialized_demand_gate_and_frozen_provider_plan()
+    satisfies CompilerDriverJudgeLoweredSourceTests::run
+    crashes? Trap
+{
+    let no_demand: |judge_mod|::SpecializedDemandGate = |judge_mod|::SpecializedDemandGate {
+        has_demand: false,
+        original_machine_count: 10u64,
+        current_machine_count: 12u64,
+        original_type_count: 50u64,
+        current_type_count: 60u64
+    };
+    let unchanged: |judge_mod|::SpecializedDemandGate = |judge_mod|::SpecializedDemandGate {
+        has_demand: true,
+        original_machine_count: 10u64,
+        current_machine_count: 10u64,
+        original_type_count: 50u64,
+        current_type_count: 50u64
+    };
+    let grew_types: |judge_mod|::SpecializedDemandGate = |judge_mod|::SpecializedDemandGate {
+        has_demand: true,
+        original_machine_count: 10u64,
+        current_machine_count: 10u64,
+        original_type_count: 50u64,
+        current_type_count: 54u64
+    };
+    require_true(!|judge_mod|::should_evaluate_specialized_demand(no_demand));
+    require_true(!|judge_mod|::should_evaluate_specialized_demand(unchanged));
+    require_true(|judge_mod|::should_evaluate_specialized_demand(grew_types));
+
+    let empty_plan: |judge_mod|::FrozenJudgmentPlan = |judge_mod|::plan_frozen_judgment_providers(0u64, 0u64);
+    let active_plan: |judge_mod|::FrozenJudgmentPlan = |judge_mod|::plan_frozen_judgment_providers(1u64, 0u64);
+    require_true(!empty_plan.prepare_provider_choices && !empty_plan.attach_provider_selections);
+    require_true(active_plan.prepare_provider_choices && active_plan.use_provider_declaration_roots && active_plan.attach_calling_selections && active_plan.attach_provider_selections);
+}
+
+public machine test_witness_retry_decision_and_completion_delta()
+    satisfies CompilerDriverJudgeLoweredSourceTests::run
+    crashes? Trap
+{
+    let witnesses: [u64; 2] = [3u64, 7u64];
+    mutable decision: |judge_mod|::WitnessRetryDecision;
+
+    require_true(|judge_mod|::decide_witness_retry_action(true, true, true, false, witnesses[0u64..0u64], @mutable decision) == |judge_mod|::WITNESS_ACTION_ACCEPT);
+
+    // Non-stub or non-witness failure propagates rejection immediately
+    require_true(|judge_mod|::decide_witness_retry_action(false, false, true, true, witnesses[0u64..2u64], @mutable decision) == |judge_mod|::WITNESS_ACTION_PROPAGATE_REJECTION);
+    require_true(|judge_mod|::decide_witness_retry_action(false, true, true, false, witnesses[0u64..0u64], @mutable decision) == |judge_mod|::WITNESS_ACTION_PROPAGATE_REJECTION);
+
+    // Mutable-stub witness failure retries only the failing witness indices
+    require_true(|judge_mod|::decide_witness_retry_action(false, true, true, true, witnesses[0u64..2u64], @mutable decision) == |judge_mod|::WITNESS_ACTION_RETRY_CONCRETE);
+    require_true(decision.retry_witness_count == 2u64);
+    require_true(decision.retry_witness_indices[0u64] == 3u64 && decision.retry_witness_indices[1u64] == 7u64);
+
+    require_true(|judge_mod|::compute_closure_completion_delta(120u64, 175u64) == 55u64);
+    require_true(|judge_mod|::compute_closure_completion_delta(120u64, 100u64) == 0u64);
+}

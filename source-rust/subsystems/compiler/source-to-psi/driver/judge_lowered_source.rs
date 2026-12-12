@@ -119,15 +119,17 @@ impl SettledSource {
                 )
             }
         }
-        let mut complete = DemandCompletion {
+        let mut complete = demand.map(|demand| DemandCompletion {
             original_machines,
             original_types,
-            demand,
+            demand: Some(demand),
             accounting: &mut self.accounting,
-        };
+        });
         let values = preparation::PreparationValues {
             materialized: &self.values,
-            specialized: Some(&mut complete),
+            specialized: complete
+                .as_mut()
+                .map(|completion| completion as &mut dyn preparation::SpecializedDemand),
             demanded: self.demanded.as_ref(),
         };
         match preparation::prepare_typed_trees(self.program, values, &self.selected_declarations)
@@ -190,37 +192,39 @@ impl FrozenSource {
             accounting,
         } = self;
         let judgment = (|| {
-            let frozen = std::sync::Arc::clone(program.trees());
-            let choices = if providers.overrides.is_empty() && providers.defaults.is_empty() {
-                None
-            } else {
-                Some(crate::compile_product::provider_choices::prepare_in_scope(
-                    &frozen,
-                    providers.targets,
-                    providers.overrides,
-                    providers.defaults,
-                    &[],
-                    compilation.purpose,
-                )?)
+            let (frozen, choices) =
+                if providers.overrides.is_empty() && providers.defaults.is_empty() {
+                    (None, None)
+                } else {
+                    let frozen = std::sync::Arc::clone(program.trees());
+                    let prepared = crate::compile_product::provider_choices::prepare_in_scope(
+                        &frozen,
+                        providers.targets,
+                        providers.overrides,
+                        providers.defaults,
+                        &[],
+                        compilation.purpose,
+                    )?;
+                    (Some(frozen), Some(prepared))
+                };
+            let compilation = match (&frozen, &choices) {
+                (Some(frozen), Some(choices)) => TerminalSourceCompilation {
+                    selected: &choices.declaration_roots,
+                    calling: Some(lowered_source_publication::CallingPolicySelections {
+                        source: frozen,
+                        applications: &choices.calling_applications,
+                        entries: &[],
+                    }),
+                    providers: Some(
+                        lowered_source_publication::provider_selections::ProviderSelections {
+                            source: frozen,
+                            choices: &choices.selections,
+                        },
+                    ),
+                    ..compilation
+                },
+                _ => compilation,
             };
-            let compilation =
-                choices
-                    .as_ref()
-                    .map_or(compilation, |choices| TerminalSourceCompilation {
-                        selected: &choices.declaration_roots,
-                        calling: Some(lowered_source_publication::CallingPolicySelections {
-                            source: &frozen,
-                            applications: &choices.calling_applications,
-                            entries: &[],
-                        }),
-                        providers: Some(
-                            lowered_source_publication::provider_selections::ProviderSelections {
-                                source: &frozen,
-                                choices: &choices.selections,
-                            },
-                        ),
-                        ..compilation
-                    });
             judge_terminal_source_with_timings(program, compilation, publication, timings)
         })();
         match judgment {
