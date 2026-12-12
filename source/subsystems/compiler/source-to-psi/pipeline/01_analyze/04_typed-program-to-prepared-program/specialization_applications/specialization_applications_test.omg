@@ -1,5 +1,6 @@
 use width_and_value_substitution.omg;
 use provider_method_dispatch.omg;
+use declaration_copy.omg;
 
 public trait Stage04SpecializationApplicationsTests {
     machine run()
@@ -209,4 +210,150 @@ public machine test_prepared_member_requirement_fast_skip()
     assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 80u32, 10u32), true);
     assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 50u32, 15u32), false);
     assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 90u32, 10u32), false);
+}
+
+// 5. Template tree validation enforces root binder uniqueness, nested Type-only child binders,
+//    interface/witness eligibility, and early-stopping embedded type-expression checks.
+public machine test_template_tree_validation_and_early_refusals()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let root_binders: [u32; 2] = [10u32, 20u32];
+    let child_binders: [|declaration_copy|::TemplateBinderSpec; 2] = [
+        |declaration_copy|::TemplateBinderSpec { symbol: 10u32, kind: |declaration_copy|::COPY_PARAM_CONST },
+        |declaration_copy|::TemplateBinderSpec { symbol: 30u32, kind: |declaration_copy|::COPY_PARAM_TYPE }
+    ];
+    let ok_embedded: [|declaration_copy|::EmbeddedTypeExpr; 2] = [
+        |declaration_copy|::EmbeddedTypeExpr { contract_expression: true, has_static_operand: false },
+        |declaration_copy|::EmbeddedTypeExpr { contract_expression: false, has_static_operand: true }
+    ];
+    let parts_ok: [|declaration_copy|::TemplatePartSpec; 2] = [
+        |declaration_copy|::TemplatePartSpec {
+            machine_symbol: 1u32,
+            is_root: true,
+            plain_interface: true,
+            witness_custody_matches: true,
+            binder_start: 0u32,
+            binder_len: 0u32,
+            embedded_start: 0u32,
+            embedded_len: 1u32
+        },
+        |declaration_copy|::TemplatePartSpec {
+            machine_symbol: 2u32,
+            is_root: false,
+            plain_interface: true,
+            witness_custody_matches: true,
+            binder_start: 0u32,
+            binder_len: 2u32,
+            embedded_start: 1u32,
+            embedded_len: 1u32
+        }
+    ];
+    let r_ok: |declaration_copy|::TemplateValidationResult = |declaration_copy|::validate_template_tree(
+        @root_binders[..],
+        @parts_ok[..],
+        @child_binders[..],
+        @ok_embedded[..]
+    );
+    assert_equal_u32(r_ok.err_kind as u32, |declaration_copy|::COPY_ERR_NONE as u32);
+    assert_equal_u64(r_ok.checked_parts, 2u64);
+
+    // Duplicate root binder rejected before inspecting parts.
+    let dup_root: [u32; 2] = [10u32, 10u32];
+    let r_dup: |declaration_copy|::TemplateValidationResult = |declaration_copy|::validate_template_tree(
+        @dup_root[..],
+        @parts_ok[..],
+        @child_binders[..],
+        @ok_embedded[..]
+    );
+    assert_equal_u32(r_dup.err_kind as u32, |declaration_copy|::COPY_ERR_REPEATED_BINDER as u32);
+
+    // Nested child with its own Const binder (not in root) rejected.
+    let bad_child_binders: [|declaration_copy|::TemplateBinderSpec; 2] = [
+        |declaration_copy|::TemplateBinderSpec { symbol: 10u32, kind: |declaration_copy|::COPY_PARAM_CONST },
+        |declaration_copy|::TemplateBinderSpec { symbol: 30u32, kind: |declaration_copy|::COPY_PARAM_CONST }
+    ];
+    let r_child: |declaration_copy|::TemplateValidationResult = |declaration_copy|::validate_template_tree(
+        @root_binders[..],
+        @parts_ok[..],
+        @bad_child_binders[..],
+        @ok_embedded[..]
+    );
+    assert_equal_u32(r_child.err_kind as u32, |declaration_copy|::COPY_ERR_CHILD_NON_TYPE_BINDER as u32);
+    assert_equal_u64(r_child.failed_part_index, 1u64);
+
+    // Non-contract embedded type expression without retained static operand fails fast.
+    let bad_embedded: [|declaration_copy|::EmbeddedTypeExpr; 2] = [
+        |declaration_copy|::EmbeddedTypeExpr { contract_expression: false, has_static_operand: false },
+        |declaration_copy|::EmbeddedTypeExpr { contract_expression: false, has_static_operand: true }
+    ];
+    let r_emb: |declaration_copy|::TemplateValidationResult = |declaration_copy|::validate_template_tree(
+        @root_binders[..],
+        @parts_ok[..],
+        @child_binders[..],
+        @bad_embedded[..]
+    );
+    assert_equal_u32(r_emb.err_kind as u32, |declaration_copy|::COPY_ERR_UNSERVED_TYPE_EXPR as u32);
+    assert_equal_u64(r_emb.failed_part_index, 0u64);
+}
+
+// 6. Symbol rebinding filters remaining unbound type parameters, partitions runtime-value /
+//    conformance / machine operands once, and rejects duplicate source coordinates.
+public machine test_copied_symbol_rebinding_and_operand_partition()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let bound: [u32; 2] = [10u32, 30u32];
+    let src_type_params: [u32; 3] = [10u32, 20u32, 30u32];
+    let operands: [|declaration_copy|::CopyOperandSpec; 3] = [
+        |declaration_copy|::CopyOperandSpec {
+            parameter_symbol: 10u32,
+            kind: |declaration_copy|::OPERAND_KIND_RUNTIME_VALUE,
+            declaration_symbol: 0u32,
+            has_declaration: false
+        },
+        |declaration_copy|::CopyOperandSpec {
+            parameter_symbol: 30u32,
+            kind: |declaration_copy|::OPERAND_KIND_CONFORMANCE,
+            declaration_symbol: 500u32,
+            has_declaration: true
+        },
+        |declaration_copy|::CopyOperandSpec {
+            parameter_symbol: 40u32,
+            kind: |declaration_copy|::OPERAND_KIND_TYPE,
+            declaration_symbol: 0u32,
+            has_declaration: false
+        }
+    ];
+    let coords_ok: [u32; 3] = [100u32, 101u32, 102u32];
+    mutable rem_out: [u32; 4];
+    mutable seen_out: [u32; 4];
+
+    let plan: |declaration_copy|::RebindingPlanResult = |declaration_copy|::plan_copied_symbol_rebinding(
+        @bound[..],
+        @src_type_params[..],
+        @operands[..],
+        @coords_ok[..],
+        @mutable rem_out[..],
+        @mutable seen_out[..]
+    );
+    assert_equal_u32(plan.err_kind as u32, |declaration_copy|::COPY_ERR_NONE as u32);
+    assert_equal_u64(plan.remaining_param_count, 1u64);
+    assert_equal_u32(rem_out[0u64], 20u32);
+    assert_equal_u64(plan.promoted_runtime_count, 1u64);
+    assert_equal_u64(plan.conformance_arg_count, 1u64);
+    assert_equal_bool(plan.has_machine_operand, false);
+    assert_equal_u64(plan.unique_coord_count, 3u64);
+
+    // Repeated source coordinate triggers COPY_ERR_DUPLICATE_COORD.
+    let coords_dup: [u32; 3] = [100u32, 101u32, 100u32];
+    let plan_dup: |declaration_copy|::RebindingPlanResult = |declaration_copy|::plan_copied_symbol_rebinding(
+        @bound[..],
+        @src_type_params[..],
+        @operands[..],
+        @coords_dup[..],
+        @mutable rem_out[..],
+        @mutable seen_out[..]
+    );
+    assert_equal_u32(plan_dup.err_kind as u32, |declaration_copy|::COPY_ERR_DUPLICATE_COORD as u32);
 }

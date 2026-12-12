@@ -356,17 +356,24 @@ fn copy_expression(
 /// Returns true if any non-contract embedded type expression lacks a valid
 /// static operand for the copier to carry over.
 fn has_unserved_type_expression(program: &TypedTrees, references: &[TypeReferenceHandle]) -> bool {
+    if !references.iter().any(|reference| reference.is_valid()) {
+        return false;
+    }
     let mut staging = TypedTreeTables::default();
     let mut embedded = Vec::new();
     for reference in references.iter().filter(|reference| reference.is_valid()) {
+        let start = embedded.len();
         staging.copy_type_reference_with_expressions(&program.tables, *reference, &mut embedded);
+        if embedded[start..].iter().any(|copied| {
+            !copied.contract_expression
+                && program
+                    .static_operand_from_type_reference(copied.source)
+                    .is_err()
+        }) {
+            return true;
+        }
     }
-    embedded.iter().any(|copied| {
-        !copied.contract_expression
-            && program
-                .static_operand_from_type_reference(copied.source)
-                .is_err()
-    })
+    false
 }
 
 /// Fresh symbols and originals produced by copying a declaration tree.
@@ -567,6 +574,8 @@ fn copy_declarations_with_region_binders(
     let mut renamed = PreparedSymbolRebinding::default();
     record_symbol(&mut renamed, template_symbol, machine_symbol, false)?;
     // Allocate all copied symbols before rebinding bodies so sibling and recursive calls resolve.
+    let mut machine_children: Vec<(SymbolHandle, SymbolKind, Identifier)> = Vec::new();
+    let mut state_children: Vec<(SymbolHandle, SymbolKind, Identifier)> = Vec::new();
     for (source, source_state) in &parts {
         let owner = renamed.execution_symbol(source.symbol).ok_or(Stop::Defect(
             "a copied nested declaration lost its lexical owner",
@@ -590,11 +599,12 @@ fn copy_declarations_with_region_binders(
                     )
                 })
         };
-        let mut machine_children = vec![(
+        machine_children.clear();
+        machine_children.push((
             source_state.symbol,
             SymbolKind::State,
             source_state.name.clone(),
-        )];
+        ));
         machine_children.extend(nested(source.symbol));
         machine_children.extend(
             program
@@ -614,7 +624,7 @@ fn copy_declarations_with_region_binders(
         );
         // Promote runtime-value generic parameters to leading ordinary parameters
         // so later parameter and return types can reference them.
-        let mut state_children = Vec::new();
+        state_children.clear();
         if source.symbol == template_symbol {
             for &(parameter, _) in &runtime_value_operands {
                 state_children.push((
@@ -655,7 +665,7 @@ fn copy_declarations_with_region_binders(
     let symbols = renamed.rebinding();
     let mut substitutions = Vec::with_capacity(operands.len());
     let mut lifetimes = parts[0].0.lifetime_parameters.clone();
-    let (generalized_refs, operand_region_formals) =
+    let (generalized_refs, mut operand_region_formals) =
         if let Some(application) = specialization_application {
             let supplier = program
                 .expression_table
@@ -753,36 +763,47 @@ fn copy_declarations_with_region_binders(
         };
         substitutions.push((operand.parameter, reference));
     }
+    let mut root_name = Some(root_name);
     let mut copied = Vec::with_capacity(parts.len());
     for ((source, source_state), staged) in parts.iter().zip(staged) {
         let first_expression = program.expression_table.expression_count() + 1;
         let mut machine = source.clone();
         machine.symbol = copied_symbol(&renamed, source.symbol)?;
         if source.symbol == template_symbol {
-            machine.name = Identifier::generated(root_name.clone());
-            machine.lifetime_parameters = lifetimes.clone();
+            machine.name = Identifier::generated(
+                root_name
+                    .take()
+                    .expect("template root appears once in parts"),
+            );
+            machine.lifetime_parameters = std::mem::take(&mut lifetimes);
         }
         machine.is_public = false;
         copy_progress(program, source, &mut machine, symbols)?;
-        let remaining = program
-            .machine_type_parameters(source)
-            .iter()
-            .filter(|parameter| !is_bound(parameter.symbol))
-            .cloned()
-            .map(|mut parameter| {
-                parameter.symbol = copied_symbol(&renamed, parameter.symbol)?;
-                Ok(parameter)
-            })
-            .collect::<Served<Vec<_>>>()?;
-        machine.type_parameters = program.tables.data_type_parameters.insert_many(remaining);
+        machine.type_parameters = if source.type_parameters.is_empty() {
+            HandleSpan::empty()
+        } else {
+            let remaining = program
+                .machine_type_parameters(source)
+                .iter()
+                .filter(|parameter| !is_bound(parameter.symbol))
+                .cloned()
+                .map(|mut parameter| {
+                    parameter.symbol = copied_symbol(&renamed, parameter.symbol)?;
+                    Ok(parameter)
+                })
+                .collect::<Served<Vec<_>>>()?;
+            program.tables.data_type_parameters.insert_many(remaining)
+        };
         machine.conformance_bounds.clear();
         machine.contracts = HandleSpan::empty();
         machine.states = HandleSpan::empty();
-        for contract in program.machine_contracts(source).to_vec() {
-            let contract = program
-                .copy_callable_contract(&contract, symbols, &substitutions, source.symbol)
-                .map_err(unserved)?;
-            program.push_machine_contract(&mut machine, contract);
+        if !source.contracts.is_empty() {
+            for contract in program.machine_contracts(source).to_vec() {
+                let contract = program
+                    .copy_callable_contract(&contract, symbols, &substitutions, source.symbol)
+                    .map_err(unserved)?;
+                program.push_machine_contract(&mut machine, contract);
+            }
         }
         let mut state = source_state.clone();
         state.symbol = copied_symbol(&renamed, source_state.symbol)?;
@@ -813,15 +834,19 @@ fn copy_declarations_with_region_binders(
                 );
             }
         }
-        for mut parameter in program.state_parameters(source_state).to_vec() {
-            parameter.symbol = copied_symbol(&renamed, parameter.symbol)?;
-            program.push_state_parameter(&mut state, parameter);
+        if !source_state.parameters.is_empty() {
+            for mut parameter in program.state_parameters(source_state).to_vec() {
+                parameter.symbol = copied_symbol(&renamed, parameter.symbol)?;
+                program.push_state_parameter(&mut state, parameter);
+            }
         }
-        for contract in program.state_contracts(source_state).to_vec() {
-            let contract = program
-                .copy_callable_contract(&contract, symbols, &substitutions, source.symbol)
-                .map_err(unserved)?;
-            program.push_state_contract(&mut state, contract);
+        if !source_state.contracts.is_empty() {
+            for contract in program.state_contracts(source_state).to_vec() {
+                let contract = program
+                    .copy_callable_contract(&contract, symbols, &substitutions, source.symbol)
+                    .map_err(unserved)?;
+                program.push_state_contract(&mut state, contract);
+            }
         }
         let expression_count = program.expression_table.expression_count() + 1 - first_expression;
         let body = CopiedCallableBody {
@@ -864,7 +889,12 @@ fn copy_declarations_with_region_binders(
     if let Some(application) = specialization_application {
         // Record the enclosing application's specialization entry for each nested child.
         let bound_count = parts[0].0.type_parameters.count();
-        for (source, state) in &parts {
+        let mut conformance_arguments: Vec<SymbolHandle> = operands
+            .iter()
+            .filter(|operand| matches!(operand.value, StaticMachineBindingValue::Conformance(_)))
+            .filter_map(Operand::declaration)
+            .collect();
+        for (index, (source, state)) in parts.iter().enumerate() {
             // Keep the child's own prefix of enclosing parameter handles so
             // downstream correspondence checks see the child's signature references.
             if source.type_parameters.count() < bound_count {
@@ -872,6 +902,7 @@ fn copy_declarations_with_region_binders(
             }
             let template_parameters =
                 HandleSpan::from_parts_or_empty(source.type_parameters.start(), bound_count);
+            let is_last = index + 1 == parts.len();
             program.machine_specializations.push(MachineSpecialization {
                 template: source.symbol,
                 instance: copied_symbol(&renamed, source.symbol)?,
@@ -883,15 +914,13 @@ fn copy_declarations_with_region_binders(
                         instance: copied_symbol(&renamed, state.symbol)?,
                     },
                 ]),
-                conformance_arguments: operands
-                    .iter()
-                    .filter(|operand| {
-                        matches!(operand.value, StaticMachineBindingValue::Conformance(_))
-                    })
-                    .filter_map(Operand::declaration)
-                    .collect(),
+                conformance_arguments: if is_last {
+                    std::mem::take(&mut conformance_arguments)
+                } else {
+                    conformance_arguments.clone()
+                },
                 operand_region_formals: if source.symbol == template_symbol {
-                    operand_region_formals.clone()
+                    std::mem::take(&mut operand_region_formals)
                 } else {
                     Vec::new()
                 },
@@ -929,44 +958,49 @@ pub(super) fn generate(
     application: StaticMachineApplicationHandle,
     operands: &[Operand],
 ) -> Served<Generated> {
-    let bound = operands
+    if operands
         .iter()
-        .filter_map(|operand| match operand.value {
-            StaticMachineBindingValue::Type(reference)
-            | StaticMachineBindingValue::Const(reference) => {
-                Some((operand.parameter, callable_binder::Bound::Type(reference)))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    for operand in operands {
-        let StaticMachineBindingValue::Machine(argument) = &operand.value else {
-            continue;
-        };
-        let binder = program
-            .retained_static_machine_contract(operand.parameter)
-            .ok_or(Stop::Defect("a callable operand lost its published binder"))?
-            .signature();
-        let machine = program
-            .machine_by_symbol(argument.symbol)
-            .or_else(|| {
-                program
-                    .unique_machine_by_entry_state_symbol(argument.symbol)
-                    .map(|(machine, _)| machine)
+        .any(|operand| matches!(operand.value, StaticMachineBindingValue::Machine(_)))
+    {
+        let bound = operands
+            .iter()
+            .filter_map(|operand| match operand.value {
+                StaticMachineBindingValue::Type(reference)
+                | StaticMachineBindingValue::Const(reference) => {
+                    Some((operand.parameter, callable_binder::Bound::Type(reference)))
+                }
+                _ => None,
             })
-            .ok_or(unserved("a static callable argument has no machine entry"))?;
-        callable_binder::binder_shape(
-            program,
-            binder,
-            machine,
-            &format!(
-                "`{}::{}`",
-                program.symbols.name(template_symbol),
-                program.symbols.name(operand.parameter)
-            ),
-            &bound,
-            None,
-        )?;
+            .collect::<Vec<_>>();
+        for operand in operands {
+            let StaticMachineBindingValue::Machine(argument) = &operand.value else {
+                continue;
+            };
+            let binder = program
+                .retained_static_machine_contract(operand.parameter)
+                .ok_or(Stop::Defect("a callable operand lost its published binder"))?
+                .signature();
+            let machine = program
+                .machine_by_symbol(argument.symbol)
+                .or_else(|| {
+                    program
+                        .unique_machine_by_entry_state_symbol(argument.symbol)
+                        .map(|(machine, _)| machine)
+                })
+                .ok_or(unserved("a static callable argument has no machine entry"))?;
+            callable_binder::binder_shape(
+                program,
+                binder,
+                machine,
+                &format!(
+                    "`{}::{}`",
+                    program.symbols.name(template_symbol),
+                    program.symbols.name(operand.parameter)
+                ),
+                &bound,
+                None,
+            )?;
+        }
     }
     let copied = copy_declarations_with_region_binders(
         program,
