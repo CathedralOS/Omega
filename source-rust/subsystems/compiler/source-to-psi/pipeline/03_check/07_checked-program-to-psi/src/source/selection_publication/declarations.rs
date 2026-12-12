@@ -1,7 +1,5 @@
 //! Declaration identities, callable scopes, and core-operator tables for selection publication.
 
-use std::fmt::Write as _;
-
 use super::SelectionSourceView;
 use crate::source_state::TypedTrees;
 use crate::source_state::callable_values::RuntimeCallableContractHandle;
@@ -22,14 +20,22 @@ use terminal_psi::TerminalModule;
 use super::package_callables;
 use super::{SymbolRows, refused, selection_context};
 
+const LOWER_HEX_DIGITS: [u8; 16] = *b"0123456789abcdef";
+
+fn append_lower_hex_bytes(destination: &mut String, payload: &[u8]) {
+    destination.reserve(payload.len() * 2);
+    for &byte in payload {
+        destination.push(LOWER_HEX_DIGITS[(byte >> 4) as usize] as char);
+        destination.push(LOWER_HEX_DIGITS[(byte & 0x0f) as usize] as char);
+    }
+}
+
 pub(super) fn intrinsic_identity(value: &impl Record, domain: &str) -> Result<String, Diagnostic> {
     let encoded = record_storage::encode(value, Default::default())
         .map_err(|error| refused(format!("intrinsic identity cannot be retained: {error}")))?;
     let mut identity = String::with_capacity(domain.len() + encoded.len() * 2);
     identity.push_str(domain);
-    for byte in encoded {
-        write!(identity, "{byte:02x}").expect("writing an owned string cannot fail");
-    }
+    append_lower_hex_bytes(&mut identity, &encoded);
     Ok(identity)
 }
 
@@ -195,7 +201,9 @@ impl<'source> Declarations<'source> {
             }
             fields.clear();
             fields.extend(record.shape.fields());
-            fields.sort_unstable_by_key(|field| field.id);
+            if fields.len() > 1 && !fields.is_sorted_by_key(|field| field.id) {
+                fields.sort_unstable_by_key(|field| field.id);
+            }
             for field in &source_record.fields {
                 let position = fields
                     .binary_search_by_key(&field.field, |field| field.id)
@@ -832,5 +840,42 @@ impl<'source> Declarations<'source> {
                 self.declaration(output, symbol)?,
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{append_lower_hex_bytes, intrinsic_identity};
+    use std::fmt::Write as _;
+
+    #[test]
+    fn append_lower_hex_bytes_matches_format_for_all_byte_values() {
+        let all_bytes: Vec<u8> = (0u8..=255u8).collect();
+        let mut actual = String::from("domain:");
+        append_lower_hex_bytes(&mut actual, &all_bytes);
+
+        let mut expected = String::from("domain:");
+        for byte in &all_bytes {
+            write!(expected, "{byte:02x}").expect("writing to String cannot fail");
+        }
+        assert_eq!(actual, expected);
+
+        let mut empty = String::from("prefix:");
+        append_lower_hex_bytes(&mut empty, &[]);
+        assert_eq!(empty, "prefix:");
+    }
+
+    #[test]
+    fn intrinsic_identity_prefixes_domain_and_encodes_lower_hex() {
+        let value: u8 = 0xab;
+        let encoded = record_storage::encode(&value, Default::default()).unwrap();
+        let mut expected = String::from("test-domain-v1:");
+        for byte in encoded {
+            write!(expected, "{byte:02x}").expect("writing to String cannot fail");
+        }
+        assert_eq!(
+            intrinsic_identity(&value, "test-domain-v1:").unwrap(),
+            expected
+        );
     }
 }

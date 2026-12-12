@@ -1,0 +1,800 @@
+// Stage 07 (`07_checked-program-to-psi`) selection declaration identities, witness scopes,
+// written declaration lineage, source span probing, and guarded record field sorting.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/selection_publication/declarations.rs`.
+
+public data SymbolHandle [copy] {
+    arena_index: u64;
+    generation: u64;
+}
+
+public data DeclarationIdentityRow [copy] {
+    symbol: SymbolHandle;
+    identity_digest: u64;
+    emitted: bool;
+}
+
+public data DeclarationIdentityOutcome [copy] {
+    refusal_code: u64;
+    row_count: u64;
+}
+
+public data PackageOpeningRecord [copy] {
+    owner: SymbolHandle;
+    state: SymbolHandle;
+    step_count: u64;
+    is_binding_root: bool;
+    witness_start: u64;
+    witness_count: u64;
+}
+
+public data WitnessTypeRecord [copy] {
+    is_named: bool;
+    named_symbol: SymbolHandle;
+}
+
+public data WitnessScopeKey [copy] {
+    owner: SymbolHandle;
+    witness: SymbolHandle;
+    state: SymbolHandle;
+}
+
+public data SymbolLineageRow [copy] {
+    valid: bool;
+    symbol_kind: u64;
+    generated_from: SymbolHandle;
+}
+
+public data WrittenDeclarationOutcome [copy] {
+    refusal_code: u64;
+    resolved: SymbolHandle;
+}
+
+public data SourceSpanEntry [copy] {
+    declaration_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data SourceSpanLookup [copy] {
+    found: bool;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data RecordFieldIdentity [copy] {
+    field_id: u64;
+    identity_digest: u64;
+}
+
+public data RecordFieldLookup [copy] {
+    found: bool;
+    identity_digest: u64;
+}
+
+public machine symbol_is_valid(
+    symbol: SymbolHandle
+) -> bool {
+    symbol.arena_index > 0u64 && symbol.generation > 0u64
+}
+
+public machine symbol_equals(
+    left: SymbolHandle,
+    right: SymbolHandle
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine symbol_less_than(
+    left: SymbolHandle,
+    right: SymbolHandle
+) -> bool {
+    match left.arena_index < right.arena_index {
+        true -> true,
+        false ->
+            match left.arena_index > right.arena_index {
+                true -> false,
+                false -> left.generation < right.generation
+            }
+    }
+}
+
+public machine witness_scope_equals(
+    left: WitnessScopeKey,
+    right: WitnessScopeKey
+) -> bool {
+    symbol_equals(left.owner, right.owner) && symbol_equals(left.witness, right.witness) && symbol_equals(left.state, right.state)
+}
+
+public machine witness_scope_less_than(
+    left: WitnessScopeKey,
+    right: WitnessScopeKey
+) -> bool {
+    match symbol_less_than(left.owner, right.owner) {
+        true -> true,
+        false ->
+            match symbol_equals(left.owner, right.owner) {
+                false -> false,
+                true ->
+                    match symbol_less_than(left.witness, right.witness) {
+                        true -> true,
+                        false ->
+                            match symbol_equals(left.witness, right.witness) {
+                                false -> false,
+                                true -> symbol_less_than(left.state, right.state)
+                            }
+                    }
+            }
+    }
+}
+
+public machine retain_declaration_identity(
+    positions: @mutable [u64],
+    rows: @mutable [DeclarationIdentityRow],
+    row_count: u64,
+    arena_limit: u64,
+    symbol: SymbolHandle,
+    identity_digest: u64,
+    emitted: bool
+) -> DeclarationIdentityOutcome
+    requires arena_limit < positions.length
+    requires row_count <= rows.length
+    ensures result.row_count <= rows.length
+{
+    match !symbol_is_valid(symbol) || symbol.arena_index > arena_limit {
+        true -> DeclarationIdentityOutcome { refusal_code: 1u64, row_count: row_count },
+        false -> {
+            let slot_position: u64 = positions[symbol.arena_index];
+            match slot_position == 0u64 {
+                true ->
+                    match row_count >= rows.length {
+                        true -> DeclarationIdentityOutcome { refusal_code: 4u64, row_count: row_count },
+                        false -> {
+                            rows[row_count] = DeclarationIdentityRow {
+                                symbol: symbol,
+                                identity_digest: identity_digest,
+                                emitted: emitted
+                            };
+                            let updated_count: u64 = row_count + 1u64;
+                            positions[symbol.arena_index] = updated_count;
+                            DeclarationIdentityOutcome { refusal_code: 0u64, row_count: updated_count }
+                        }
+                    },
+                false -> {
+                    let row_index: u64 = slot_position - 1u64;
+                    match row_index >= row_count {
+                        true -> DeclarationIdentityOutcome { refusal_code: 4u64, row_count: row_count },
+                        false -> {
+                            let existing: DeclarationIdentityRow = rows[row_index];
+                            match !symbol_equals(existing.symbol, symbol) {
+                                true -> DeclarationIdentityOutcome { refusal_code: 2u64, row_count: row_count },
+                                false ->
+                                    match existing.identity_digest != identity_digest {
+                                        true -> DeclarationIdentityOutcome { refusal_code: 3u64, row_count: row_count },
+                                        false -> {
+                                            rows[row_index] = DeclarationIdentityRow {
+                                                symbol: existing.symbol,
+                                                identity_digest: existing.identity_digest,
+                                                emitted: existing.emitted || emitted
+                                            };
+                                            DeclarationIdentityOutcome { refusal_code: 0u64, row_count: row_count }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine declaration_identity_is_emitted(
+    positions: @[u64],
+    rows: @[DeclarationIdentityRow],
+    row_count: u64,
+    arena_limit: u64,
+    symbol: SymbolHandle
+) -> bool
+    requires arena_limit < positions.length
+    requires row_count <= rows.length
+{
+    match !symbol_is_valid(symbol) || symbol.arena_index > arena_limit {
+        true -> false,
+        false -> {
+            let slot_position: u64 = positions[symbol.arena_index];
+            match slot_position == 0u64 {
+                true -> false,
+                false -> {
+                    let row_index: u64 = slot_position - 1u64;
+                    match row_index < row_count && row_index < rows.length {
+                        false -> false,
+                        true -> {
+                            let existing: DeclarationIdentityRow = rows[row_index];
+                            symbol_equals(existing.symbol, symbol) && existing.emitted
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lower_hex_nibble(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+{
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        false -> 87u8 + nibble
+    }
+}
+
+machine copy_domain_bytes_loop(
+    domain: @[u8],
+    domain_length: u64,
+    byte_index: u64,
+    output: @mutable [u8]
+)
+    requires domain_length <= domain.length
+    requires domain_length <= output.length
+    requires byte_index <= domain_length
+    terminates by domain_length - byte_index
+{
+    match byte_index == domain_length {
+        true -> {
+        },
+        false -> {
+            output[byte_index] = domain[byte_index];
+            copy_domain_bytes_loop(domain, domain_length, byte_index + 1u64, output)
+        }
+    }
+}
+
+machine append_hex_bytes_loop(
+    payload: @[u8],
+    payload_length: u64,
+    byte_index: u64,
+    write_offset: u64,
+    output: @mutable [u8]
+) -> u64
+    requires payload_length <= payload.length
+    requires byte_index <= payload_length
+    requires write_offset <= output.length
+    ensures result <= output.length
+    terminates by payload_length - byte_index
+{
+    match byte_index < payload_length {
+        false -> write_offset,
+        true ->
+            match write_offset < output.length {
+                false -> write_offset,
+                true -> {
+                    let next_offset: u64 = write_offset + 1u64;
+                    match next_offset < output.length {
+                        false -> write_offset,
+                        true -> {
+                            let value: u8 = payload[byte_index];
+                            let high_nibble: u8 = value / 16u8;
+                            let low_nibble: u8 = value % 16u8;
+                            output[write_offset] = lower_hex_nibble(high_nibble);
+                            output[next_offset] = lower_hex_nibble(low_nibble);
+                            append_hex_bytes_loop(payload, payload_length, byte_index + 1u64, next_offset + 1u64, output)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine encode_intrinsic_identity(
+    domain: @[u8],
+    domain_length: u64,
+    payload: @[u8],
+    payload_length: u64,
+    output: @mutable [u8]
+) -> u64
+    requires domain_length <= domain.length
+    requires payload_length <= payload.length
+    requires domain_length <= output.length
+    ensures result <= output.length
+{
+    copy_domain_bytes_loop(domain, domain_length, 0u64, output);
+    append_hex_bytes_loop(payload, payload_length, 0u64, domain_length, output)
+}
+
+machine collect_opening_witnesses_loop(
+    owner: SymbolHandle,
+    state: SymbolHandle,
+    witnesses: @[WitnessTypeRecord],
+    witness_end: u64,
+    witness_index: u64,
+    out_scopes: @mutable [WitnessScopeKey],
+    out_count: u64
+) -> u64
+    requires witness_end <= witnesses.length
+    requires witness_index <= witness_end
+    requires out_count <= out_scopes.length
+    ensures result <= out_scopes.length
+    terminates by witness_end - witness_index
+{
+    match witness_index == witness_end {
+        true -> out_count,
+        false -> {
+            let record: WitnessTypeRecord = witnesses[witness_index];
+            match record.is_named && out_count < out_scopes.length {
+                true -> {
+                    out_scopes[out_count] = WitnessScopeKey { owner: owner, witness: record.named_symbol, state: state };
+                    collect_opening_witnesses_loop(owner, state, witnesses, witness_end, witness_index + 1u64, out_scopes, out_count + 1u64)
+                },
+                false -> collect_opening_witnesses_loop(owner, state, witnesses, witness_end, witness_index + 1u64, out_scopes, out_count)
+            }
+        }
+    }
+}
+
+machine collect_openings_loop(
+    openings: @[PackageOpeningRecord],
+    opening_count: u64,
+    opening_index: u64,
+    witnesses: @[WitnessTypeRecord],
+    out_scopes: @mutable [WitnessScopeKey],
+    out_count: u64
+) -> u64
+    requires opening_count <= openings.length
+    requires opening_index <= opening_count
+    requires out_count <= out_scopes.length
+    ensures result <= out_scopes.length
+    terminates by opening_count - opening_index
+{
+    match opening_index == opening_count {
+        true -> out_count,
+        false -> {
+            let opening: PackageOpeningRecord = openings[opening_index];
+            let next_count: u64 = match opening.step_count == 0u64 && opening.is_binding_root {
+                true ->
+                    match opening.witness_start <= witnesses.length && opening.witness_count <= witnesses.length - opening.witness_start {
+                        true ->
+                            collect_opening_witnesses_loop(
+                                opening.owner,
+                                opening.state,
+                                witnesses,
+                                opening.witness_start + opening.witness_count,
+                                opening.witness_start,
+                                out_scopes,
+                                out_count
+                            ),
+                        false -> out_count
+                    },
+                false -> out_count
+            };
+            collect_openings_loop(openings, opening_count, opening_index + 1u64, witnesses, out_scopes, next_count)
+        }
+    }
+}
+
+machine witness_scopes_are_sorted_loop(
+    scopes: @[WitnessScopeKey],
+    scope_count: u64,
+    current_index: u64
+) -> bool
+    requires scope_count <= scopes.length
+    requires current_index > 0u64
+    requires current_index <= scope_count
+    terminates by scope_count - current_index
+{
+    match current_index == scope_count {
+        true -> true,
+        false ->
+            match witness_scope_less_than(scopes[current_index], scopes[current_index - 1u64]) {
+                true -> false,
+                false -> witness_scopes_are_sorted_loop(scopes, scope_count, current_index + 1u64)
+            }
+    }
+}
+
+machine insert_witness_scope_loop(
+    scopes: @mutable [WitnessScopeKey],
+    value: WitnessScopeKey,
+    scan_index: u64
+)
+    requires scan_index < scopes.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            scopes[0u64] = value;
+        },
+        false -> {
+            let previous: WitnessScopeKey = scopes[scan_index - 1u64];
+            match witness_scope_less_than(value, previous) {
+                true -> {
+                    scopes[scan_index] = previous;
+                    insert_witness_scope_loop(scopes, value, scan_index - 1u64)
+                },
+                false -> {
+                    scopes[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_witness_scopes_loop(
+    scopes: @mutable [WitnessScopeKey],
+    scope_count: u64,
+    current_index: u64
+)
+    requires scope_count <= scopes.length
+    requires current_index <= scope_count
+    terminates by scope_count - current_index
+{
+    match current_index == scope_count {
+        true -> {
+        },
+        false -> {
+            let value: WitnessScopeKey = scopes[current_index];
+            insert_witness_scope_loop(scopes, value, current_index);
+            sort_witness_scopes_loop(scopes, scope_count, current_index + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_witness_scopes_loop(
+    scopes: @mutable [WitnessScopeKey],
+    scope_count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires scope_count <= scopes.length
+    requires read_index <= scope_count
+    requires write_count <= read_index
+    requires write_count > 0u64
+    ensures result <= scope_count
+    terminates by scope_count - read_index
+{
+    match read_index < scope_count {
+        false -> write_count,
+        true -> {
+            let candidate: WitnessScopeKey = scopes[read_index];
+            let last_written: WitnessScopeKey = scopes[write_count - 1u64];
+            match witness_scope_equals(candidate, last_written) {
+                true -> dedup_sorted_witness_scopes_loop(scopes, scope_count, read_index + 1u64, write_count),
+                false -> {
+                    scopes[write_count] = candidate;
+                    dedup_sorted_witness_scopes_loop(scopes, scope_count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine collect_package_witness_scopes(
+    openings: @[PackageOpeningRecord],
+    opening_count: u64,
+    witnesses: @[WitnessTypeRecord],
+    out_scopes: @mutable [WitnessScopeKey]
+) -> u64
+    requires opening_count <= openings.length
+    ensures result <= out_scopes.length
+{
+    match opening_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let scope_count: u64 = collect_openings_loop(openings, opening_count, 0u64, witnesses, out_scopes, 0u64);
+            match scope_count <= 1u64 {
+                true -> scope_count,
+                false -> {
+                    match witness_scopes_are_sorted_loop(out_scopes, scope_count, 1u64) {
+                        true -> {
+                        },
+                        false -> {
+                            sort_witness_scopes_loop(out_scopes, scope_count, 1u64);
+                        }
+                    };
+                    dedup_sorted_witness_scopes_loop(out_scopes, scope_count, 1u64, 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine witness_scope_binary_search_loop(
+    scopes: @[WitnessScopeKey],
+    low_index: u64,
+    remaining_span: u64,
+    target: WitnessScopeKey
+) -> bool
+    requires low_index <= scopes.length
+    requires remaining_span <= scopes.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> false,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < scopes.length - low_index {
+                false -> false,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let current: WitnessScopeKey = scopes[mid_index];
+                    match witness_scope_equals(current, target) {
+                        true -> true,
+                        false ->
+                            match witness_scope_less_than(current, target) {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= scopes.length && right_span <= scopes.length - next_low {
+                                        true -> witness_scope_binary_search_loop(scopes, next_low, right_span, target),
+                                        false -> false
+                                    }
+                                },
+                                false -> witness_scope_binary_search_loop(scopes, low_index, half_span, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine has_package_witness_scope(
+    scopes: @[WitnessScopeKey],
+    scope_count: u64,
+    target: WitnessScopeKey
+) -> bool
+    requires scope_count <= scopes.length
+{
+    witness_scope_binary_search_loop(scopes, 0u64, scope_count, target)
+}
+
+machine resolve_written_declaration_loop(
+    lineage: @[SymbolLineageRow],
+    arena_limit: u64,
+    current: SymbolHandle,
+    expected_kind: u64
+) -> WrittenDeclarationOutcome
+    requires arena_limit < lineage.length
+    requires current.arena_index <= arena_limit
+    terminates by current.arena_index
+{
+    let origin: SymbolHandle = lineage[current.arena_index].generated_from;
+    match !symbol_is_valid(origin) {
+        true -> WrittenDeclarationOutcome { refusal_code: 0u64, resolved: current },
+        false ->
+            match origin.arena_index > arena_limit || !lineage[origin.arena_index].valid {
+                true -> WrittenDeclarationOutcome { refusal_code: 1u64, resolved: current },
+                false ->
+                    match origin.arena_index >= current.arena_index {
+                        true -> WrittenDeclarationOutcome { refusal_code: 2u64, resolved: current },
+                        false ->
+                            match lineage[origin.arena_index].symbol_kind != expected_kind {
+                                true -> WrittenDeclarationOutcome { refusal_code: 0u64, resolved: current },
+                                false -> resolve_written_declaration_loop(lineage, arena_limit, origin, expected_kind)
+                            }
+                    }
+            }
+    }
+}
+
+public machine resolve_written_declaration(
+    lineage: @[SymbolLineageRow],
+    arena_limit: u64,
+    symbol: SymbolHandle,
+    expected_kind: u64
+) -> WrittenDeclarationOutcome
+    requires arena_limit < lineage.length
+{
+    match !symbol_is_valid(symbol) || symbol.arena_index > arena_limit || !lineage[symbol.arena_index].valid {
+        true -> WrittenDeclarationOutcome { refusal_code: 1u64, resolved: symbol },
+        false -> resolve_written_declaration_loop(lineage, arena_limit, symbol, expected_kind)
+    }
+}
+
+machine source_span_binary_search_loop(
+    sources: @[SourceSpanEntry],
+    low_index: u64,
+    remaining_span: u64,
+    declaration_id: u64
+) -> SourceSpanLookup
+    requires low_index <= sources.length
+    requires remaining_span <= sources.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> SourceSpanLookup { found: false, span_start: 0u64, span_end: 0u64 },
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < sources.length - low_index {
+                false -> SourceSpanLookup { found: false, span_start: 0u64, span_end: 0u64 },
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let entry: SourceSpanEntry = sources[mid_index];
+                    match entry.declaration_id == declaration_id {
+                        true -> SourceSpanLookup {
+                                found: true,
+                                span_start: entry.span_start,
+                                span_end: entry.span_end
+                            },
+                        false ->
+                            match entry.declaration_id < declaration_id {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= sources.length && right_span <= sources.length - next_low {
+                                        true -> source_span_binary_search_loop(sources, next_low, right_span, declaration_id),
+                                        false -> SourceSpanLookup { found: false, span_start: 0u64, span_end: 0u64 }
+                                    }
+                                },
+                                false -> source_span_binary_search_loop(sources, low_index, half_span, declaration_id)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_source_span(
+    sources: @[SourceSpanEntry],
+    source_count: u64,
+    declaration_id: u64
+) -> SourceSpanLookup
+    requires source_count <= sources.length
+{
+    match declaration_id > 0u64 && declaration_id - 1u64 < source_count {
+        true -> {
+            let probe_index: u64 = declaration_id - 1u64;
+            let entry: SourceSpanEntry = sources[probe_index];
+            match entry.declaration_id == declaration_id {
+                true -> SourceSpanLookup {
+                        found: true,
+                        span_start: entry.span_start,
+                        span_end: entry.span_end
+                    },
+                false -> source_span_binary_search_loop(sources, 0u64, source_count, declaration_id)
+            }
+        },
+        false -> source_span_binary_search_loop(sources, 0u64, source_count, declaration_id)
+    }
+}
+
+machine record_fields_are_sorted_loop(
+    fields: @[RecordFieldIdentity],
+    field_count: u64,
+    current_index: u64
+) -> bool
+    requires field_count <= fields.length
+    requires current_index > 0u64
+    requires current_index <= field_count
+    terminates by field_count - current_index
+{
+    match current_index == field_count {
+        true -> true,
+        false ->
+            match fields[current_index].field_id < fields[current_index - 1u64].field_id {
+                true -> false,
+                false -> record_fields_are_sorted_loop(fields, field_count, current_index + 1u64)
+            }
+    }
+}
+
+machine insert_record_field_loop(
+    fields: @mutable [RecordFieldIdentity],
+    value: RecordFieldIdentity,
+    scan_index: u64
+)
+    requires scan_index < fields.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            fields[0u64] = value;
+        },
+        false -> {
+            let previous: RecordFieldIdentity = fields[scan_index - 1u64];
+            match value.field_id < previous.field_id {
+                true -> {
+                    fields[scan_index] = previous;
+                    insert_record_field_loop(fields, value, scan_index - 1u64)
+                },
+                false -> {
+                    fields[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_record_fields_loop(
+    fields: @mutable [RecordFieldIdentity],
+    field_count: u64,
+    current_index: u64
+)
+    requires field_count <= fields.length
+    requires current_index <= field_count
+    terminates by field_count - current_index
+{
+    match current_index == field_count {
+        true -> {
+        },
+        false -> {
+            let value: RecordFieldIdentity = fields[current_index];
+            insert_record_field_loop(fields, value, current_index);
+            sort_record_fields_loop(fields, field_count, current_index + 1u64)
+        }
+    }
+}
+
+public machine sort_record_fields_guarded(
+    fields: @mutable [RecordFieldIdentity],
+    field_count: u64
+) -> bool
+    requires field_count <= fields.length
+{
+    match field_count <= 1u64 {
+        true -> false,
+        false ->
+            match record_fields_are_sorted_loop(fields, field_count, 1u64) {
+                true -> false,
+                false -> {
+                    sort_record_fields_loop(fields, field_count, 1u64);
+                    true
+                }
+            }
+    }
+}
+
+machine find_record_field_loop(
+    fields: @[RecordFieldIdentity],
+    low_index: u64,
+    remaining_span: u64,
+    target_field_id: u64
+) -> RecordFieldLookup
+    requires low_index <= fields.length
+    requires remaining_span <= fields.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> RecordFieldLookup { found: false, identity_digest: 0u64 },
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < fields.length - low_index {
+                false -> RecordFieldLookup { found: false, identity_digest: 0u64 },
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let entry: RecordFieldIdentity = fields[mid_index];
+                    match entry.field_id == target_field_id {
+                        true -> RecordFieldLookup { found: true, identity_digest: entry.identity_digest },
+                        false ->
+                            match entry.field_id < target_field_id {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= fields.length && right_span <= fields.length - next_low {
+                                        true -> find_record_field_loop(fields, next_low, right_span, target_field_id),
+                                        false -> RecordFieldLookup { found: false, identity_digest: 0u64 }
+                                    }
+                                },
+                                false -> find_record_field_loop(fields, low_index, half_span, target_field_id)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_record_field_identity(
+    fields: @[RecordFieldIdentity],
+    field_count: u64,
+    target_field_id: u64
+) -> RecordFieldLookup
+    requires field_count <= fields.length
+{
+    find_record_field_loop(fields, 0u64, field_count, target_field_id)
+}
