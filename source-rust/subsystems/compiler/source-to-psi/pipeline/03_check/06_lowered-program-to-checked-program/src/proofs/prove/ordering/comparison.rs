@@ -401,7 +401,6 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        let mut visited = self.definitions.like([false; 2]);
         let mut recorded: Vec<RelationNode> = Vec::new();
         let mut queue: std::collections::VecDeque<(ScalarTerm, usize, bool)> =
             std::collections::VecDeque::new();
@@ -409,10 +408,29 @@ impl<'a> Prover<'a> {
             if !step.is_order() {
                 continue;
             }
+            if &next == to {
+                if (step_strict || !strict)
+                    && let Some(proof) = step.materialize(&self.facts)
+                {
+                    return Some(if step_strict && !strict {
+                        weaken(proof).ok()?
+                    } else {
+                        proof
+                    });
+                }
+                continue;
+            }
+            if !matches!(next, ScalarTerm::Value { .. }) {
+                continue;
+            }
             let index = recorded.len();
             recorded.push(RelationNode { step, parent: None });
             queue.push_back((next, index, step_strict));
         }
+        if queue.is_empty() {
+            return None;
+        }
+        let mut visited = self.definitions.like([false; 2]);
         while let Some((at, node_index, at_strict)) = queue.pop_front() {
             if let ScalarTerm::Value { id, .. } = &at {
                 let seen = visited.get_mut(*id)?;
