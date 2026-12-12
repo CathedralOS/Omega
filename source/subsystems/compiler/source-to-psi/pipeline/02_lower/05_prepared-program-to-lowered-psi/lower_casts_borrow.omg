@@ -640,8 +640,7 @@ machine retire_owned_place(
         true -> {
             ir.place_consumed[pid] = 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 }
@@ -697,12 +696,10 @@ public machine defer_literal_owner(
                 true -> {
                     ir.place_flags[owner] = ir.place_flags[owner] | CALL_TEMP_ARRAY;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -716,8 +713,7 @@ public machine mark_call_result_projection(
         true -> {
             ir.place_flags[owner] = ir.place_flags[owner] | CALL_TEMP_RESIDUAL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -813,8 +809,7 @@ public machine borrow_call_temporary(
                 let iid: u64 = ir.inst_count;
                 |lcor|::stamp_inst_field(ir, iid, field, |psi|::ACC_OP_VIEW_BORROW);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition borrow > 0 && borrow < |psi|::MAX_VALS && owner < |psi|::MAX_PLACES {
             true -> {
@@ -1030,8 +1025,7 @@ machine retire_call_result_residual(
                 true -> {
                     ir.place_consumed[owner] = 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             ok
         },
@@ -2441,8 +2435,7 @@ public machine emit_elem_dispatch(
             true -> {
                 ir.val_elem_types[bv] = elem_ty;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let st_i: u64 = match bv > 0 {
             true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: bty, dst: res_p, arg0: bv, arg1: 0, imm: 0, src_tok: pos }, pos),
@@ -2948,8 +2941,7 @@ public machine lower_borrow_expr(
                 true -> {
                     ir.val_elem_types[bvid] = |psi|::TY_U8;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let tmp_p: u64 = match bvid > 0 {
                 true ->
@@ -3022,8 +3014,7 @@ public machine lower_borrow_expr(
                 true -> {
                     ir.field_borrows[ir.vals[bvid].def_inst].carrier = carrier;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let ready: bool = hdr_p > 0 && (!input || assume_array_field(src, prog, fp, carrier, tmp_p, anchor, pos, ir));
             transition ready && rp_i < 4090 {
@@ -3312,8 +3303,7 @@ public machine lower_borrow_expr(
                     true -> {
                         ir.val_elem_types[res.val_id] = ir.places[pid].elem_type;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 res
             },
@@ -3336,7 +3326,7 @@ public machine lower_borrow_expr(
     {
         let pid: u64 = |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, var_i, base), |lcor|::tok_len(ts, var_i));
         transition pid > 0 && pid < |psi|::MAX_PLACES {
-            true -> resolve_fb(src, prog, ts, var_i + 1, pid, access, bty, pos, base, ir),
+            true -> resolve_fb(src, prog, ts, var_i + 1, pid, false, access, bty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 125, pos)
         }
     }
@@ -3346,6 +3336,7 @@ public machine lower_borrow_expr(
         ts: @|lex|::TokenStream,
         dot_i: u64,
         pid: u64,
+        indexed: bool,
         access: u64,
         bty: u16,
         pos: u64,
@@ -3448,7 +3439,7 @@ public machine lower_borrow_expr(
         };
         transition {
             is_bitfield_borrow -> fail_bf_borrow(ir, pos),
-            !case_ok -> |lcor|::err_expr_d(ir, 125, pos),
+            !case_ok || (indexed && (array || is_sl_full || is_sl_rng)) -> |lcor|::err_expr_d(ir, 125, pos),
             is_sl_rng && fp.next_tok < 4090 && borrowed_array_type_index > 0 && borrowed_array_type_index < |arena|::MAX_TYPES && prog.types[borrowed_array_type_index].kind == |arena|::TYK_ARRAY && access == |psi|::ACCESS_SHARED ->
                 emit_shared_borrowed_array_element(src, prog, ts, fp, pid, is_rb, fidx, borrowed_array_type_index, pos, base, ir),
             fp.next_tok < 4092 && is_sl_full && fp.type_id == |psi|::TY_SLICE && access == |psi|::ACCESS_SHARED ->
@@ -3458,13 +3449,18 @@ public machine lower_borrow_expr(
             fp.next_tok < 4090 && is_sl_rng && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
                 emit_fb_subslice(src, prog, ts, fp.next_tok + 1, op, pid, fp, access, pos, base, ir),
             fp.ok && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 -> {
-                let loan: |lcor|::ExprResult = emit_op(fp.next_tok, op, bty, projected, pid, fp.leaf_slot, (access << 32) | fp.byte_off, cur_ic + 1, pos, ir);
+                // The selector is relative to one element. Its field number is
+                // not a root slot. Keep the array loan's entire footprint.
+                let coverage: u64 = match indexed {
+                    true -> |psi|::FIELD_WHOLE,
+                    _ -> fp.leaf_slot
+                };
+                let loan: |lcor|::ExprResult = emit_op(fp.next_tok, op, bty, projected, pid, coverage, (access << 32) | fp.byte_off, cur_ic + 1, pos, ir);
                 match array && arr_mask != 0 && loan.val_id > 0 && loan.val_id < |psi|::MAX_VALS {
                     true -> {
                         ir.val_elem_types[loan.val_id] = arr_qual;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let siid: u64 = ir.inst_count;
                 |lcor|::stamp_val_accessor(ir, loan.val_id, dom_bit, fidx, plan_id);
@@ -3473,8 +3469,7 @@ public machine lower_borrow_expr(
                     true -> {
                         ir.place_has_field_recast[pid] = true;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match array && loan.val_id > 0 && array_type_entry < |arena|::MAX_TYPES && prog.types[array_type_entry].elem_ty == |psi|::TY_U8 {
                     true -> bind_field_array(src, prog, loan, cur_ic + 1, arr_mask, prog.types[array_type_entry].array_len, pos, ir),
@@ -3839,8 +3834,7 @@ public machine lower_borrow_expr(
             true -> {
                 ir.val_elem_types[bvid] = elem;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let tmp_p: u64 = match bvid > 0 {
             true ->
@@ -3916,7 +3910,59 @@ public machine lower_borrow_expr(
                 finish_fb_sub(src, prog, ts, lo_r.next_tok + 1, tmp_p, hdr_p, lo_r.val_id, arr_len, pos, base, ir),
             !is_to && hdr_p > 0 && lo_r.val_id > 0 && lo_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, lo_r.next_tok) == |lex|::TOK_RBRACKET -> {
                 let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(lo_r, pos, ir);
-                |llfp|::lower_subslice_element_loan(prog, tmp_p, index.val_id, lo_r.next_tok + 1, access, bty, elem, hdr_p, pos, ir)
+                let loan: |lcor|::ExprResult = |llfp|::lower_subslice_element_loan(
+                    prog,
+                    tmp_p,
+                    index.val_id,
+                    lo_r.next_tok + 1,
+                    access,
+                    bty,
+                    elem,
+                    hdr_p,
+                    pos,
+                    ir
+                );
+                match loan.val_id > 0 && loan.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, loan.next_tok) == |lex|::TOK_DOT {
+                    true -> {
+                        // OP_REBORROW needs an addressable parent. Store just the
+                        // checked shared reference, leaving the element in place.
+                        let parent: u64 = match access == |psi|::ACCESS_SHARED && |psi|::is_data_type(elem) {
+                            true ->
+                                |psi|::push_place_sized_anon(
+                                    ir,
+                                    |psi|::Place {
+                                        kind: |psi|::PLACE_LOCAL,
+                                        copy_kind: |arena|::COPY_COPY,
+                                        type_id: bty,
+                                        elem_type: elem,
+                                        field_count: 1,
+                                        ..
+                                    },
+                                    8,
+                                    8,
+                                    pos
+                                ),
+                            _ -> 0
+                        };
+                        match parent > 0 && parent < |psi|::MAX_PLACES && |psi|::push_inst(
+                                ir,
+                                |psi|::Inst {
+                                    op: |psi|::OP_STORE,
+                                    type_id: bty,
+                                    dst: parent,
+                                    arg0: loan.val_id,
+                                    arg1: 0,
+                                    imm: 0,
+                                    src_tok: pos
+                                },
+                                pos
+                            ) > 0 {
+                            true -> resolve_fb(src, prog, ts, loan.next_tok, parent, true, access, bty, pos, base, ir),
+                            _ -> |lcor|::err_expr_d(ir, 125, pos)
+                        }
+                    },
+                    _ -> loan
+                }
             },
             _ -> |lcor|::err_expr_d(ir, 125, pos)
         }
@@ -4012,8 +4058,7 @@ public machine lower_borrow_expr(
             true -> {
                 ir.val_elem_types[bvid] = elem;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let tmp_p: u64 = match bvid > 0 {
             true ->
@@ -4114,8 +4159,7 @@ public machine lower_borrow_expr(
                     true -> {
                         ir.val_elem_types[res.val_id] = ir.places[pid].type_id;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 res
             },
@@ -4148,8 +4192,7 @@ public machine lower_borrow_expr(
                     true -> {
                         ir.val_elem_types[vid] = field_ty;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: next_i }
             },
@@ -4406,8 +4449,7 @@ public machine lower_borrow_arg(
             true -> {
                 ir.val_elem_types[vid] = ir.places[pid].elem_type;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition vid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: rb_ty, next_tok: next_i },
@@ -4511,8 +4553,7 @@ machine restore_field_args(
                 true -> {
                     ir.field_borrows[di].restored_at = ir.inst_count as u16;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match ok {
                 true -> restore_field_args(src, prog, cur + 1, left - 1, pos, ir),
@@ -4599,15 +4640,13 @@ public machine emit_call_val_inst_sub(
         true -> {
             ir.val_elem_types[vid] = r_elem;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match r_elem != |psi|::TY_NONE && iid > 0 && iid < |psi|::MAX_INSTS {
         true -> {
             ir.call_ret_expected_elem[iid] = r_elem;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     |lcor|::set_inst_contract(ir, iid, contract_id);
     let ens_ok: bool = iid > 0 && |lcon|::emit_decl_contracts_imm_sub(
@@ -5383,8 +5422,7 @@ machine lower_field_read_mode(
                 true -> {
                     ir.val_elem_types[res.val_id] = f_elem;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let siid: u64 = ir.inst_count;
             |lcor|::stamp_inst_field(ir, siid, fidx, |psi|::ACC_OP_READ);
@@ -6024,8 +6062,7 @@ public machine apply_cast(
             true -> {
                 ir.val_elem_types[vid] = |psi|::TY_ARRAY;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition vid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: next_i },
@@ -6160,8 +6197,7 @@ public machine apply_cast(
             true -> {
                 ir.val_elem_types[vid] = |lcor|::resolve_type_entry_to_psi(prog, destination_type_index);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition vid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: next_i },
@@ -6750,8 +6786,7 @@ public machine apply_cast(
             true -> {
                 ir.val_elem_types[v2] = dst_ref_ty;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let has_next_as: bool = next_i < 4093 && |lcor|::tok_kind(ts, next_i) == |lex|::TOK_AS;
         transition {
@@ -7918,8 +7953,7 @@ public machine capture_ensures_old_snaps(
         );
         match has_old && c.start <= src.length && c.len <= src.length - c.start {
             true -> scan_contract(src, prog, c, subst_did, subst_ca, ir),
-            _ -> {
-            }
+            _ -> {}
         };
         walk_c(src, prog, fc, cc, k + 1, subst_did, subst_ca, ir)
     }
@@ -7955,8 +7989,7 @@ public machine capture_ensures_old_snaps(
         let lex_ok: bool = |lex|::lex_slice_small(@src[c.start..c.start + c.len], @mutable cts);
         match lex_ok && cts.count > 0 && cts.count < 128 {
             true -> scan_toks(src, prog, @mutable cts, 1, c.start, subst_did, subst_ca, ir),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine scan_toks(
@@ -7974,8 +8007,7 @@ public machine capture_ensures_old_snaps(
         let lim: u64 = cts.count;
         transition t <= lim && t < 125 && lim < 128 && ir.old_snap_count < 16 {
             true -> check_t(src, prog, cts, t, lim, base, subst_did, subst_ca, ir),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine check_t(
