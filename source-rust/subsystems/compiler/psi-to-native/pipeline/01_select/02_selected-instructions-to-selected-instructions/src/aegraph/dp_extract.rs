@@ -297,24 +297,8 @@ impl TargetCostModel {
     const fn const_materialize_cost(&self, c: u64) -> u32 {
         match self.arch {
             Architecture::Aarch64 => {
-                if c == 0 {
-                    return 1;
-                }
-                let inv = !c;
-                let chunks = (((c & 0xffff) != 0) as u32)
-                    + ((((c >> 16) & 0xffff) != 0) as u32)
-                    + ((((c >> 32) & 0xffff) != 0) as u32)
-                    + ((((c >> 48) & 0xffff) != 0) as u32);
-                let inv_chunks = (((inv & 0xffff) != 0) as u32)
-                    + ((((inv >> 16) & 0xffff) != 0) as u32)
-                    + ((((inv >> 32) & 0xffff) != 0) as u32)
-                    + ((((inv >> 48) & 0xffff) != 0) as u32);
-                let min_chunks = if chunks < inv_chunks {
-                    chunks
-                } else {
-                    inv_chunks
-                };
-                if min_chunks > 1 { min_chunks } else { 1 }
+                selected_instructions::instructions::aarch64_materialization(c, 0).word_count()
+                    as u32
             }
             Architecture::X86_64 => {
                 if c <= u32::MAX as u64

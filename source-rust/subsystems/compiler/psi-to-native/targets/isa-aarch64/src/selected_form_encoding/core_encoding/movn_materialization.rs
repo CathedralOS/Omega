@@ -1,45 +1,49 @@
 use super::super::enc;
+use selected_instructions::instructions::{Aarch64Materialization, aarch64_materialization};
 
 pub(crate) fn canonical_materialization_words(register: u8, value: u64) -> ([u32; 4], usize) {
-    let mut out = [0u32; 4];
-    if value == 0 {
-        out[0] = enc::movz(register, 0, 0);
-        return (out, 1);
-    }
-    let chunks = [
-        value as u16,
-        (value >> 16) as u16,
-        (value >> 32) as u16,
-        (value >> 48) as u16,
-    ];
-    let nonzero_chunks = chunks.iter().filter(|&&chunk| chunk != 0).count();
-    let non_ones_chunks = chunks.iter().filter(|&&chunk| chunk != u16::MAX).count();
-    let mut len = 0usize;
-    if non_ones_chunks < nonzero_chunks {
-        let first = chunks
-            .iter()
-            .position(|&chunk| chunk != u16::MAX)
-            .unwrap_or(0);
-        out[len] = enc::movn(register, !chunks[first], first as u8);
-        len += 1;
-        for (shift, &chunk) in chunks.iter().enumerate().skip(first + 1) {
-            if chunk != u16::MAX {
-                out[len] = enc::movk(register, chunk, shift as u8);
-                len += 1;
-            }
+    let mut output = [0u32; 4];
+    let recipe = aarch64_materialization(value, register);
+    match recipe {
+        Aarch64Materialization::Logical { field, is_32_bit } => {
+            let opcode = if is_32_bit { 0x3200_03e0 } else { 0xb200_03e0 };
+            output[0] = opcode | (field << 10) | u32::from(register);
         }
-    } else {
-        let first = chunks.iter().position(|&chunk| chunk != 0).unwrap_or(0);
-        out[len] = enc::movz(register, chunks[first], first as u8);
-        len += 1;
-        for (shift, &chunk) in chunks.iter().enumerate().skip(first + 1) {
-            if chunk != 0 {
-                out[len] = enc::movk(register, chunk, shift as u8);
-                len += 1;
+        Aarch64Materialization::Invert32 {
+            immediate,
+            halfword,
+        } => {
+            output[0] = enc::movn(register, immediate, halfword) & !(1 << 31);
+        }
+        Aarch64Materialization::Wide { inverted, words } => {
+            let default = if inverted { u16::MAX } else { 0 };
+            let mut emitted = 0;
+            for halfword in 0..4 {
+                let chunk = (value >> (16 * halfword)) as u16;
+                if chunk == default {
+                    continue;
+                }
+                output[emitted] = if emitted > 0 {
+                    enc::movk(register, chunk, halfword)
+                } else if inverted {
+                    enc::movn(register, !chunk, halfword)
+                } else {
+                    enc::movz(register, chunk, halfword)
+                };
+                emitted += 1;
             }
+            if emitted == 0 {
+                output[0] = if inverted {
+                    enc::movn(register, 0, 0)
+                } else {
+                    enc::movz(register, 0, 0)
+                };
+                emitted = 1;
+            }
+            debug_assert_eq!(emitted, usize::from(words));
         }
     }
-    (out, len)
+    (output, usize::from(recipe.word_count()))
 }
 
 pub(crate) fn append_canonical_materialization(words: &mut Vec<u32>, register: u8, value: u64) {

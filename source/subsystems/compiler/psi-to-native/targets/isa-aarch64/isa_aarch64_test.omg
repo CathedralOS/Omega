@@ -523,10 +523,22 @@ machine test_scalar_and_materialization_forms(
     // All ones: 0 non-ones chunks < 4 nonzero chunks -> single movn x2, #0, lsl #0.
     assert_true(m_neg1.ok && m_neg1.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfs|::word_movn(2u8, 0u16, 0u8));
 
-    let m_mix: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 1u8, 18446744069414584320u64);
-    // 0xffff_ffff_0000_0000 -> 2 nonzero vs 2 non-ones -> movz shift 2 + movk shift 3 (8B).
-    assert_true(m_mix.ok && m_mix.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == |sfe|::word_movz(1u8, 65535u16, 2u8));
-    assert_true(word_at(@bufs.buf_a[0u64..8u64], 4u64) == |sfs|::word_movk(1u8, 65535u16, 3u8));
+    let shortcut_0: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 1u8, 0xffffffff00000000u64);
+    assert_true(shortcut_0.ok && shortcut_0.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xB2607FE1u32);
+    let shortcut_1: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 1u8, 0x5555555555555555u64);
+    assert_true(shortcut_1.ok && shortcut_1.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xB200F3E1u32);
+    let shortcut_2: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 1u8, 0x55555555u64);
+    assert_true(shortcut_2.ok && shortcut_2.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x3200F3E1u32);
+    let shortcut_3: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 1u8, 0xffff1234u64);
+    assert_true(shortcut_3.ok && shortcut_3.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x129DB961u32);
+    let shortcut_4: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 1u8, 0x1234ffffu64);
+    assert_true(shortcut_4.ok && shortcut_4.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x12BDB961u32);
+    let upper_live: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 1u8, 0x155555555u64);
+    assert_true(upper_live.ok && upper_live.next_len == 12u64);
+    let reg31: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 31u8, 0x55555555u64);
+    assert_true(reg31.ok && reg31.next_len == 8u64);
+    let short_buf: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[0u64..3u64], 0u64, 1u8, 0x55555555u64);
+    assert_true(!short_buf.ok && short_buf.next_len == 0u64);
 
     let m_full: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 4u8, 81985529216486895u64);
     // 0x0123_4567_89ab_cdef -> 4 words (16B).

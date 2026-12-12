@@ -3309,6 +3309,8 @@ fn materialize_i64_uses_minimal_movz_and_movn_sequences() {
         (0xffff_1234_ffff_5678_u64, 2), // movn + 1 movk
         (0x1234_0000_5678_0000_u64, 2), // shifted movz + 1 movk
         (0x1234_0000_5678_9abc_u64, 3), // movz + 2 movk
+        (0x0000_0001_5555_5555_u64, 3), // W writes would discard bit 32
+        (0x0000_0001_ffff_1234_u64, 3), // MOVN W would discard bit 32
         (0x0123_4567_89ab_cdef_u64, 4), // full 4-chunk constant
     ] {
         let kind = Kind::MaterializeI64 {
@@ -3348,6 +3350,131 @@ fn materialize_i64_uses_minimal_movz_and_movn_sequences() {
     )
     .unwrap();
     assert_eq!(neg_one.bytes(), le(&[0x9280_0005])); // movn x5, #0
+}
+
+#[test]
+fn arm64_materialization_covers_all_logical_masks_and_zero_extended_movn() {
+    use super::movn_materialization::canonical_materialization_words;
+
+    // Generate every element width, run length and right rotation. Logical W
+    // constants with a single nonwrapping run are already in the X set.
+    let mut candidates = Vec::new();
+    for width in [64u32, 32] {
+        for size in [2u32, 4, 8, 16, 32, 64] {
+            if size > width {
+                break;
+            }
+            for ones in 1..size {
+                for rotation in 0..size {
+                    let mut value = 0u64;
+                    for bit in 0..width {
+                        if (bit + rotation) % size < ones {
+                            value |= 1u64 << bit;
+                        }
+                    }
+                    if width == 32
+                        && (value >> value.trailing_zeros()).trailing_ones() == value.count_ones()
+                    {
+                        continue;
+                    }
+                    let opcode = if width == 64 {
+                        0xb200_03e2
+                    } else {
+                        0x3200_03e2
+                    };
+                    let size_bit = u32::from(size == 64);
+                    let length = (128 - 2 * size + ones - 1) % 64;
+                    candidates.push((
+                        value,
+                        opcode | size_bit << 22 | rotation << 16 | length << 10,
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(candidates.len(), 6109);
+    for halfword in 0..=1 {
+        let first = if halfword == 0 { 0 } else { 1 };
+        for immediate in first..0xffffu32 {
+            let value = u64::from(!(immediate << (16 * halfword)));
+            candidates.push((value, 0x1280_0002 | halfword << 21 | immediate << 5));
+        }
+    }
+    assert_eq!(candidates.len(), 6109 + 131_069);
+    // Optional GNU as replay in the same order. Check every alternative,
+    // including masks which tie the existing MOVZ or MOVN forms.
+    let generated: Vec<u8> = candidates
+        .iter()
+        .flat_map(|(_, word)| word.to_le_bytes())
+        .collect();
+    if let Some(path) = std::env::var_os("OMEGA_AARCH64_GNU_MATERIALIZATION") {
+        let reference = std::fs::read(path).unwrap();
+        assert_eq!(reference.len(), generated.len());
+        for (index, (actual, expected)) in generated
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(reference.as_chunks::<4>().0)
+            .enumerate()
+        {
+            assert_eq!(actual, expected, "GNU as word {index}");
+        }
+    }
+    let checksum = generated
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+        });
+    assert_eq!(checksum, 0x19c9_5da4_74c4_0c98);
+    // On ties retain X logical over W logical, and logical over W MOVN.
+    candidates.sort_by_key(|&(value, _)| value);
+    candidates.dedup_by_key(|entry| entry.0);
+    assert_eq!(candidates.len(), 6109 + 131_069 - 271);
+    let mut reduced = 0;
+    for (value, word) in candidates {
+        let (actual, count) = canonical_materialization_words(2, value);
+        assert_eq!(count, 1, "value {value:#018x}");
+        let wide = (0..4).find_map(|halfword| {
+            let shift = 16 * halfword;
+            let mask = !(0xffffu64 << shift);
+            let chunk = (value >> shift) as u16;
+            if value & mask == 0 {
+                Some(0xd280_0002 | halfword << 21 | u32::from(chunk) << 5)
+            } else if value & mask == mask {
+                Some(0x9280_0002 | halfword << 21 | u32::from(!chunk) << 5)
+            } else {
+                None
+            }
+        });
+        if wide.is_none() {
+            reduced += 1;
+        }
+        assert_eq!(actual[0], wide.unwrap_or(word), "value {value:#018x}");
+    }
+    assert_eq!(reduced, 135_819);
+    // A logical-immediate Rd of 31 would write SP. Never substitute it for ZR.
+    assert_eq!(
+        canonical_materialization_words(31, 0x5555_5555_5555_5555).1,
+        4
+    );
+}
+
+#[test]
+fn arm64_move_wide_one_word_ties_keep_their_original_encoding() {
+    use super::movn_materialization::canonical_materialization_words;
+
+    for halfword in 0..4 {
+        for immediate in 0..=u16::MAX {
+            let shifted = u64::from(immediate) << (16 * halfword);
+            let canonical = if immediate == 0 { 0 } else { halfword };
+            let fields = canonical << 21 | u32::from(immediate) << 5 | 2;
+            for (value, opcode) in [(shifted, 0xd280_0000), (!shifted, 0x9280_0000)] {
+                let (actual, count) = canonical_materialization_words(2, value);
+                assert_eq!(count, 1);
+                assert_eq!(actual[0], opcode | fields);
+            }
+        }
+    }
 }
 
 #[test]
