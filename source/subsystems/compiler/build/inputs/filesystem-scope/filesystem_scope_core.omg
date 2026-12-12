@@ -1,0 +1,1033 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/compiler/build/inputs/build_execution/filesystem_scope/filesystem_scope.rs`
+// and `preparation.rs`.
+
+public const BUILD_SOURCE_ROOT_IDENTITY: u64 = 1u64;
+public const BUILD_OUTPUT_ROOT_IDENTITY: u64 = 2u64;
+public const REQUIRED_BUILD_OUTPUT_LIMIT: u64 = 4096u64;
+
+public const ACCESS_VIRTUAL: u8 = 0u8;
+public const ACCESS_REAL_UNSCOPED: u8 = 1u8;
+public const ACCESS_REAL_SCOPED: u8 = 2u8;
+public const ACCESS_REAL_SCOPED_SPONSORED: u8 = 3u8;
+public const ACCESS_CAPTURED_SCOPED: u8 = 4u8;
+
+public const MODE_PURE: u8 = 0u8;
+public const MODE_GRANTED: u8 = 1u8;
+
+public const SNAPSHOT_CAPTURE_PACKAGE_INVENTORY: u8 = 0u8;
+public const SNAPSHOT_CAPTURE_INFERRED: u8 = 1u8;
+public const SNAPSHOT_CAPTURE_SCOPED: u8 = 2u8;
+
+public const STAGED_TREE_EMPTY_UNREACHABLE: u8 = 0u8;
+public const STAGED_TREE_NONE_UNSPONSORED: u8 = 1u8;
+public const STAGED_TREE_CAPTURE_SPONSORED: u8 = 2u8;
+
+public const SCOPE_OK: u8 = 0u8;
+public const SCOPE_ERR_LIMIT_EXCEEDED: u8 = 1u8;
+public const SCOPE_ERR_NON_CANONICAL_NAME: u8 = 2u8;
+public const SCOPE_ERR_DUPLICATE_OR_COLLISION: u8 = 3u8;
+public const SCOPE_ERR_MISSING_REQUIRED_OUTPUT: u8 = 4u8;
+public const SCOPE_ERR_WRITE_COVERS_SOURCE: u8 = 5u8;
+public const SCOPE_ERR_WRITE_KEY_DRIFTED: u8 = 6u8;
+public const SCOPE_ERR_MISSING_CANONICAL_METADATA: u8 = 7u8;
+public const SCOPE_ERR_METADATA_MISMATCH: u8 = 8u8;
+public const SCOPE_ERR_SCOPED_SUBSET_MISMATCH: u8 = 9u8;
+public const SCOPE_ERR_PROGRAM_NEEDS_PRIVATE_STAGING: u8 = 10u8;
+public const SCOPE_ERR_PROGRAM_READ_OUTSIDE_SOURCE: u8 = 11u8;
+public const SCOPE_ERR_COMBINED_CUSTODY: u8 = 12u8;
+public const SCOPE_ERR_RETAINED_NEEDS_SNAPSHOT: u8 = 13u8;
+public const SCOPE_ERR_INVENTORY_NEEDS_PACKAGE: u8 = 14u8;
+public const SCOPE_ERR_INVENTORY_NEEDS_METADATA: u8 = 15u8;
+public const SCOPE_ERR_CAPACITY: u8 = 16u8;
+
+public data TextSpan [copy] {
+    offset: u64;
+    len: u64;
+}
+
+public data ScopeCustodyState [copy] {
+    has_live_source: bool;
+    has_canonical_metadata: bool;
+    canonical_metadata_required: bool;
+    canonical_metadata_commitment: u64;
+    has_sponsor: bool;
+    sponsor_owns_private_staging: bool;
+    has_captured_source: bool;
+    has_root_package: bool;
+    root_package_id: u64;
+    root_role: u8;
+    has_execution_profile: bool;
+    execution_profile: u16;
+}
+
+public data ScopeAccessSummary [copy] {
+    access_kind: u8;
+    read_root_count: u64;
+    write_root_count: u64;
+    has_sponsor: bool;
+    sponsor_owns_private_staging: bool;
+}
+
+public data PrepareScopeDecision [copy] {
+    status: u8;
+    uses_admitted_root: bool;
+    provisions_private_sponsor: bool;
+    validates_scoped_subset: bool;
+}
+
+public data RequiredOutputsOutcome [copy] {
+    status: u8;
+    count: u64;
+    conflict_index: u64;
+}
+
+public machine span_valid(
+    span: TextSpan,
+    pool_len: u64
+) -> bool {
+    transition span.offset <= pool_len {
+        true -> {
+            span.len <= pool_len - span.offset
+        },
+        false -> false
+    }
+}
+
+public machine spans_equal(
+    pool: @[u8],
+    a: TextSpan,
+    b: TextSpan
+) -> bool {
+    transition a.len == b.len && a.offset <= pool.length && b.offset <= pool.length {
+        false -> false,
+        true -> {
+            let a_avail: u64 = pool.length - a.offset;
+            let b_avail: u64 = pool.length - b.offset;
+            transition a.len <= a_avail && b.len <= b_avail {
+                true -> spans_equal_loop(pool, a.offset, b.offset, a.len, 0u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine spans_equal_loop(
+    pool: @[u8],
+    a_off: u64,
+    b_off: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires a_off <= pool.length
+    requires len <= pool.length - a_off
+    requires b_off <= pool.length
+    requires len <= pool.length - b_off
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            transition pool[a_off + idx] == pool[b_off + idx] {
+                true -> spans_equal_loop(pool, a_off, b_off, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Returns 0 if a == b, 1 if a < b, 2 if a > b.
+public machine compare_spans(
+    pool: @[u8],
+    a: TextSpan,
+    b: TextSpan
+) -> u8 {
+    transition a.offset <= pool.length && b.offset <= pool.length {
+        false -> 0u8,
+        true -> {
+            let a_avail: u64 = pool.length - a.offset;
+            let b_avail: u64 = pool.length - b.offset;
+            transition a.len <= a_avail && b.len <= b_avail {
+                false -> 0u8,
+                true -> {
+                    let limit: u64 = match a.len < b.len {
+                        true -> a.len,
+                        _ -> b.len
+                    };
+                    transition limit <= a_avail && limit <= b_avail {
+                        true -> compare_spans_loop(pool, a.offset, b.offset, a.len, b.len, limit, 0u64),
+                        false -> 0u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_spans_loop(
+    pool: @[u8],
+    a_off: u64,
+    b_off: u64,
+    a_len: u64,
+    b_len: u64,
+    min_len: u64,
+    idx: u64
+) -> u8
+    requires a_off <= pool.length
+    requires min_len <= pool.length - a_off
+    requires b_off <= pool.length
+    requires min_len <= pool.length - b_off
+    requires idx <= min_len
+    terminates by min_len - idx
+{
+    transition idx == min_len {
+        true -> {
+            transition a_len < b_len {
+                true -> 1u8,
+                false -> {
+                    transition a_len > b_len {
+                        true -> 2u8,
+                        false -> 0u8
+                    }
+                }
+            }
+        },
+        false -> {
+            let ab: u8 = pool[a_off + idx];
+            let bb: u8 = pool[b_off + idx];
+            transition ab < bb {
+                true -> 1u8,
+                false -> {
+                    transition ab > bb {
+                        true -> 2u8,
+                        false -> compare_spans_loop(pool, a_off, b_off, a_len, b_len, min_len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine span_starts_with(
+    pool: @[u8],
+    full: TextSpan,
+    prefix: TextSpan
+) -> bool {
+    transition full.offset <= pool.length && prefix.offset <= pool.length {
+        false -> false,
+        true -> {
+            let f_avail: u64 = pool.length - full.offset;
+            let p_avail: u64 = pool.length - prefix.offset;
+            transition full.len <= f_avail && prefix.len <= p_avail && prefix.len <= full.len && prefix.len <= f_avail {
+                true -> spans_equal_loop(pool, full.offset, prefix.offset, prefix.len, 0u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Component-aligned prefix check: `full == prefix` or `full` begins with `prefix + '/'`.
+public machine span_covers_or_equals_dir(
+    pool: @[u8],
+    full: TextSpan,
+    prefix: TextSpan
+) -> bool {
+    transition full.offset <= pool.length && prefix.offset <= pool.length {
+        false -> false,
+        true -> {
+            let f_avail: u64 = pool.length - full.offset;
+            let p_avail: u64 = pool.length - prefix.offset;
+            transition full.len <= f_avail && prefix.len <= p_avail {
+                false -> false,
+                true -> {
+                    transition prefix.len == 0u64 {
+                        true -> true,
+                        false -> {
+                            transition prefix.len <= full.len && prefix.len <= f_avail {
+                                false -> false,
+                                true -> {
+                                    transition spans_equal_loop(pool, full.offset, prefix.offset, prefix.len, 0u64) {
+                                        false -> false,
+                                        true -> {
+                                            transition full.len == prefix.len {
+                                                true -> true,
+                                                false -> {
+                                                    let prefix_end: u64 = prefix.offset + prefix.len;
+                                                    let last_idx: u64 = prefix_end - 1u64;
+                                                    transition last_idx < pool.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            let last_prefix: u8 = pool[last_idx];
+                                                            transition last_prefix == 47u8 {
+                                                                true -> true,
+                                                                false -> {
+                                                                    transition prefix.len < f_avail {
+                                                                        true -> {
+                                                                            pool[full.offset + prefix.len] == 47u8
+                                                                        },
+                                                                        false -> false
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `canonical_filesystem_metadata_path_is_canonical` / `filesystem_root_relative_path_is_canonical`.
+// Rejects empty (when `!allow_empty`), leading/trailing '/', "//", ".", "..", NUL, and '\\'.
+public machine relative_name_is_canonical(
+    pool: @[u8],
+    span: TextSpan,
+    allow_empty: bool
+) -> bool {
+    transition span.offset <= pool.length {
+        false -> false,
+        true -> {
+            transition span.len <= pool.length - span.offset {
+                false -> false,
+                true -> {
+                    transition span.len == 0u64 {
+                        true -> allow_empty,
+                        false -> {
+                            let end_pos: u64 = span.offset + span.len;
+                            check_segments(pool, span.offset, end_pos, span.offset)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_segments(
+    pool: @[u8],
+    seg_start: u64,
+    end_pos: u64,
+    cursor: u64
+) -> bool
+    requires end_pos <= pool.length
+    requires seg_start <= cursor
+    requires cursor <= end_pos
+    terminates by end_pos - cursor
+{
+    transition cursor == end_pos {
+        true -> segment_valid(pool, seg_start, end_pos),
+        false -> {
+            let b: u8 = pool[cursor];
+            transition b == 0u8 || b == 92u8 {
+                true -> false,
+                false -> {
+                    transition b == 47u8 {
+                        true -> {
+                            transition segment_valid(pool, seg_start, cursor) {
+                                false -> false,
+                                true -> {
+                                    let next: u64 = cursor + 1u64;
+                                    transition next == end_pos {
+                                        true -> false,
+                                        false -> check_segments(pool, next, end_pos, next)
+                                    }
+                                }
+                            }
+                        },
+                        false -> check_segments(pool, seg_start, end_pos, cursor + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine segment_valid(
+    pool: @[u8],
+    start: u64,
+    end_pos: u64
+) -> bool
+    requires start <= end_pos
+    requires end_pos <= pool.length
+{
+    let len: u64 = end_pos - start;
+    transition len == 0u64 {
+        true -> false,
+        false -> {
+            transition len == 1u64 {
+                true -> {
+                    pool[end_pos - 1u64] != 46u8
+                },
+                false -> {
+                    transition len == 2u64 {
+                        true -> {
+                            let b0: u8 = pool[end_pos - 2u64];
+                            let b1: u8 = pool[end_pos - 1u64];
+                            !(b0 == 46u8 && b1 == 46u8)
+                        },
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scope_for_root(
+    has_sponsor: bool,
+    sponsor_owns_private_staging: bool
+) -> ScopeCustodyState {
+    ScopeCustodyState {
+        has_live_source: false,
+        has_canonical_metadata: false,
+        canonical_metadata_required: false,
+        canonical_metadata_commitment: 0u64,
+        has_sponsor: has_sponsor,
+        sponsor_owns_private_staging: sponsor_owns_private_staging,
+        has_captured_source: false,
+        has_root_package: false,
+        root_package_id: 0u64,
+        root_role: 0u8,
+        has_execution_profile: false,
+        execution_profile: 0u16
+    }
+}
+
+public machine scope_for_admitted_root(
+    has_sponsor: bool,
+    sponsor_owns_private_staging: bool,
+    has_canonical_metadata: bool,
+    canonical_metadata_commitment: u64
+) -> ScopeCustodyState {
+    ScopeCustodyState {
+        has_live_source: false,
+        has_canonical_metadata: has_canonical_metadata,
+        canonical_metadata_required: true,
+        canonical_metadata_commitment: canonical_metadata_commitment,
+        has_sponsor: has_sponsor,
+        sponsor_owns_private_staging: sponsor_owns_private_staging,
+        has_captured_source: false,
+        has_root_package: false,
+        root_package_id: 0u64,
+        root_role: 0u8,
+        has_execution_profile: false,
+        execution_profile: 0u16
+    }
+}
+
+public machine scope_with_package_activation(
+    state: ScopeCustodyState,
+    root_package_id: u64,
+    root_role: u8
+) -> ScopeCustodyState {
+    ScopeCustodyState {
+        has_live_source: state.has_live_source,
+        has_canonical_metadata: state.has_canonical_metadata,
+        canonical_metadata_required: state.canonical_metadata_required,
+        canonical_metadata_commitment: state.canonical_metadata_commitment,
+        has_sponsor: state.has_sponsor,
+        sponsor_owns_private_staging: state.sponsor_owns_private_staging,
+        has_captured_source: state.has_captured_source,
+        has_root_package: true,
+        root_package_id: root_package_id,
+        root_role: root_role,
+        has_execution_profile: state.has_execution_profile,
+        execution_profile: state.execution_profile
+    }
+}
+
+public machine scope_with_execution_profile(
+    state: ScopeCustodyState,
+    has_profile: bool,
+    profile: u16
+) -> ScopeCustodyState {
+    ScopeCustodyState {
+        has_live_source: state.has_live_source,
+        has_canonical_metadata: state.has_canonical_metadata,
+        canonical_metadata_required: state.canonical_metadata_required,
+        canonical_metadata_commitment: state.canonical_metadata_commitment,
+        has_sponsor: state.has_sponsor,
+        sponsor_owns_private_staging: state.sponsor_owns_private_staging,
+        has_captured_source: state.has_captured_source,
+        has_root_package: state.has_root_package,
+        root_package_id: state.root_package_id,
+        root_role: state.root_role,
+        has_execution_profile: has_profile,
+        execution_profile: profile
+    }
+}
+
+public machine scope_ensure_canonical_source_metadata(
+    state: ScopeCustodyState
+) -> u8 {
+    match state.canonical_metadata_required && !state.has_canonical_metadata {
+        true -> SCOPE_ERR_MISSING_CANONICAL_METADATA,
+        _ -> SCOPE_OK
+    }
+}
+
+public machine scope_validate_captured_source_metadata(
+    state: ScopeCustodyState,
+    input_metadata_commitment: u64
+) -> u8 {
+    match state.has_canonical_metadata && state.canonical_metadata_commitment != input_metadata_commitment {
+        true -> SCOPE_ERR_METADATA_MISMATCH,
+        _ -> SCOPE_OK
+    }
+}
+
+public machine scope_validate_scoped_package_input(
+    state: ScopeCustodyState,
+    complete_metadata_commitment: u64,
+    is_subset_of_complete: bool
+) -> u8 {
+    match !state.has_canonical_metadata || state.canonical_metadata_commitment != complete_metadata_commitment || !is_subset_of_complete {
+        true -> SCOPE_ERR_SCOPED_SUBSET_MISMATCH,
+        _ -> SCOPE_OK
+    }
+}
+
+public machine scope_bind_captured_source(
+    state: ScopeCustodyState,
+    input_metadata_commitment: u64
+) -> ScopeCustodyState {
+    ScopeCustodyState {
+        has_live_source: false,
+        has_canonical_metadata: true,
+        canonical_metadata_required: state.canonical_metadata_required,
+        canonical_metadata_commitment: input_metadata_commitment,
+        has_sponsor: state.has_sponsor,
+        sponsor_owns_private_staging: state.sponsor_owns_private_staging,
+        has_captured_source: true,
+        has_root_package: state.has_root_package,
+        root_package_id: state.root_package_id,
+        root_role: state.root_role,
+        has_execution_profile: state.has_execution_profile,
+        execution_profile: state.execution_profile
+    }
+}
+
+public machine scope_filesystem_access(
+    state: ScopeCustodyState
+) -> ScopeAccessSummary {
+    transition state.has_captured_source {
+        true ->
+            ScopeAccessSummary {
+                access_kind: ACCESS_CAPTURED_SCOPED,
+                read_root_count: 0u64,
+                write_root_count: 1u64,
+                has_sponsor: state.has_sponsor,
+                sponsor_owns_private_staging: state.sponsor_owns_private_staging
+            },
+        false -> {
+            transition state.has_sponsor {
+                true ->
+                    ScopeAccessSummary {
+                        access_kind: ACCESS_REAL_SCOPED_SPONSORED,
+                        read_root_count: 1u64,
+                        write_root_count: 1u64,
+                        has_sponsor: true,
+                        sponsor_owns_private_staging: state.sponsor_owns_private_staging
+                    },
+                false ->
+                    ScopeAccessSummary {
+                        access_kind: ACCESS_REAL_SCOPED,
+                        read_root_count: 1u64,
+                        write_root_count: 1u64,
+                        has_sponsor: false,
+                        sponsor_owns_private_staging: false
+                    }
+            }
+        }
+    }
+}
+
+public machine scope_is_private_snapshot_execution(
+    state: ScopeCustodyState,
+    access: ScopeAccessSummary
+) -> bool {
+    transition access.access_kind == ACCESS_CAPTURED_SCOPED && access.has_sponsor && access.sponsor_owns_private_staging && state.has_captured_source
+            && access.read_root_count == 0u64 {
+        false -> false,
+        true -> {
+            let expected: ScopeAccessSummary = scope_filesystem_access(state);
+            access.access_kind == expected.access_kind && access.read_root_count == expected.read_root_count && access.write_root_count == expected.write_root_count
+                && access.has_sponsor == expected.has_sponsor && access.sponsor_owns_private_staging == expected.sponsor_owns_private_staging
+        }
+    }
+}
+
+public machine scope_admit_program_files(
+    state: ScopeCustodyState,
+    read_count: u64,
+    write_count: u64,
+    all_reads_present_in_source: bool
+) -> u8 {
+    transition read_count == 0u64 && write_count == 0u64 {
+        true -> SCOPE_OK,
+        false -> {
+            transition state.has_sponsor && state.sponsor_owns_private_staging {
+                false -> SCOPE_ERR_PROGRAM_NEEDS_PRIVATE_STAGING,
+                true -> {
+                    match read_count > 0u64 && !all_reads_present_in_source {
+                        true -> SCOPE_ERR_PROGRAM_READ_OUTSIDE_SOURCE,
+                        _ -> SCOPE_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scope_staged_output_tree_mode(
+    state: ScopeCustodyState,
+    filesystem_reachable: bool
+) -> u8 {
+    transition !filesystem_reachable {
+        true -> STAGED_TREE_EMPTY_UNREACHABLE,
+        false -> {
+            match state.has_sponsor {
+                true -> STAGED_TREE_CAPTURE_SPONSORED,
+                _ -> STAGED_TREE_NONE_UNSPONSORED
+            }
+        }
+    }
+}
+
+// Mirrors `admit_write_roots` + `verify_materialized_write_root` key checks.
+public machine admit_write_root_keys(
+    pool: @[u8],
+    source_root_key: TextSpan,
+    admitted_build_dir_key: TextSpan,
+    current_build_dir_key: TextSpan,
+    materialized_write_root: TextSpan
+) -> u8 {
+    transition span_covers_or_equals_dir(pool, source_root_key, admitted_build_dir_key) {
+        true -> SCOPE_ERR_WRITE_COVERS_SOURCE,
+        false -> {
+            transition spans_equal(pool, current_build_dir_key, admitted_build_dir_key) {
+                false -> SCOPE_ERR_WRITE_KEY_DRIFTED,
+                true -> {
+                    match span_covers_or_equals_dir(pool, source_root_key, materialized_write_root) {
+                        true -> SCOPE_ERR_WRITE_COVERS_SOURCE,
+                        _ -> SCOPE_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `BuildMachineFilesystemScope::with_required_outputs`:
+// 1. Validates count <= REQUIRED_BUILD_OUTPUT_LIMIT and every entry is a canonical non-empty relative name.
+// 2. Copies into `out_roster` in canonical ascending byte order.
+// 3. Uses an explicit ancestor stack (`ancestors_scratch`) to reject duplicates and
+//    ancestor/descendant collisions even across ASCII siblings (`'-'`, `'.'`, `'/'`, `'0'`).
+public machine canonicalize_required_outputs(
+    pool: @[u8],
+    inputs: @[TextSpan],
+    input_len: u64,
+    out_roster: @mutable [TextSpan],
+    ancestors_scratch: @mutable [TextSpan]
+) -> RequiredOutputsOutcome
+    requires input_len <= inputs.length
+{
+    transition input_len > REQUIRED_BUILD_OUTPUT_LIMIT {
+        true -> RequiredOutputsOutcome {
+                status: SCOPE_ERR_LIMIT_EXCEEDED,
+                count: 0u64,
+                conflict_index: REQUIRED_BUILD_OUTPUT_LIMIT
+            },
+        false -> {
+            transition input_len <= out_roster.length && input_len <= ancestors_scratch.length {
+                false -> RequiredOutputsOutcome {
+                        status: SCOPE_ERR_CAPACITY,
+                        count: 0u64,
+                        conflict_index: 0u64
+                    },
+                true -> {
+                    let bad_idx: u64 = copy_and_validate_outputs(pool, inputs, input_len, out_roster, 0u64);
+                    transition bad_idx < input_len {
+                        true -> RequiredOutputsOutcome {
+                                status: SCOPE_ERR_NON_CANONICAL_NAME,
+                                count: 0u64,
+                                conflict_index: bad_idx
+                            },
+                        false -> {
+                            sort_spans_if_needed(pool, out_roster, input_len);
+                            let collision_idx: u64 = check_required_output_collisions(pool, out_roster, input_len, ancestors_scratch, 0u64, 0u64);
+                            transition collision_idx < input_len {
+                                true -> RequiredOutputsOutcome {
+                                        status: SCOPE_ERR_DUPLICATE_OR_COLLISION,
+                                        count: 0u64,
+                                        conflict_index: collision_idx
+                                    },
+                                false -> RequiredOutputsOutcome {
+                                        status: SCOPE_OK,
+                                        count: input_len,
+                                        conflict_index: input_len
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_and_validate_outputs(
+    pool: @[u8],
+    inputs: @[TextSpan],
+    input_len: u64,
+    out_roster: @mutable [TextSpan],
+    idx: u64
+) -> u64
+    requires input_len <= inputs.length
+    requires input_len <= out_roster.length
+    requires idx <= input_len
+    terminates by input_len - idx
+{
+    transition idx == input_len {
+        true -> input_len,
+        false -> {
+            let item: TextSpan = inputs[idx];
+            transition relative_name_is_canonical(pool, item, false) {
+                false -> idx,
+                true -> {
+                    out_roster[idx] = item;
+                    copy_and_validate_outputs(pool, inputs, input_len, out_roster, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_spans_if_needed(
+    pool: @[u8],
+    items: @mutable [TextSpan],
+    len: u64
+)
+    requires len <= items.length
+{
+    transition len > 1u64 {
+        true -> sort_spans_insertion(pool, items, len, 1u64),
+        false -> {
+        }
+    }
+}
+
+machine sort_spans_insertion(
+    pool: @[u8],
+    items: @mutable [TextSpan],
+    len: u64,
+    idx: u64
+)
+    requires len <= items.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> {
+        },
+        false -> {
+            let key: TextSpan = items[idx];
+            sift_span_left(pool, items, idx, key);
+            sort_spans_insertion(pool, items, len, idx + 1u64)
+        }
+    }
+}
+
+machine sift_span_left(
+    pool: @[u8],
+    items: @mutable [TextSpan],
+    pos: u64,
+    key: TextSpan
+)
+    requires pos < items.length
+    terminates by pos
+{
+    transition pos == 0u64 {
+        true -> {
+            items[0u64] = key;
+        },
+        false -> {
+            let prev: TextSpan = items[pos - 1u64];
+            transition compare_spans(pool, prev, key) == 2u8 {
+                true -> {
+                    items[pos] = prev;
+                    sift_span_left(pool, items, pos - 1u64, key)
+                },
+                false -> {
+                    items[pos] = key;
+                }
+            }
+        }
+    }
+}
+
+machine pop_non_prefixes(
+    pool: @[u8],
+    ancestors: @[TextSpan],
+    depth: u64,
+    current: TextSpan
+) -> u64
+    requires depth <= ancestors.length
+    ensures result <= depth
+    terminates by depth
+{
+    transition depth == 0u64 {
+        true -> 0u64,
+        false -> {
+            let top: TextSpan = ancestors[depth - 1u64];
+            transition span_starts_with(pool, current, top) {
+                true -> depth,
+                false -> pop_non_prefixes(pool, ancestors, depth - 1u64, current)
+            }
+        }
+    }
+}
+
+machine check_required_output_collisions(
+    pool: @[u8],
+    roster: @[TextSpan],
+    len: u64,
+    ancestors: @mutable [TextSpan],
+    idx: u64,
+    depth: u64
+) -> u64
+    requires len <= roster.length
+    requires len <= ancestors.length
+    requires idx <= len
+    requires depth <= idx
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> len,
+        true -> {
+            let current: TextSpan = roster[idx];
+            let kept_depth: u64 = pop_non_prefixes(pool, ancestors, depth, current);
+            transition kept_depth > 0u64 {
+                true -> {
+                    let existing: TextSpan = ancestors[kept_depth - 1u64];
+                    transition span_covers_or_equals_dir(pool, current, existing) {
+                        true -> idx,
+                        false -> {
+                            transition kept_depth < ancestors.length && kept_depth <= idx {
+                                true -> {
+                                    ancestors[kept_depth] = current;
+                                    check_required_output_collisions(pool, roster, len, ancestors, idx + 1u64, kept_depth + 1u64)
+                                },
+                                false -> idx
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition ancestors.length > 0u64 {
+                        true -> {
+                            ancestors[0u64] = current;
+                            check_required_output_collisions(pool, roster, len, ancestors, idx + 1u64, 1u64)
+                        },
+                        false -> idx
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `lookup_sorted` + `verify_required_outputs` over sorted required and completed slices.
+public machine verify_required_outputs_sorted(
+    pool: @[u8],
+    required: @[TextSpan],
+    required_len: u64,
+    completed_sorted: @[TextSpan],
+    completed_len: u64
+) -> u8
+    requires required_len <= required.length
+    requires completed_len <= completed_sorted.length
+{
+    verify_required_loop(pool, required, required_len, 0u64, completed_sorted, completed_len, 0u64)
+}
+
+machine verify_required_loop(
+    pool: @[u8],
+    required: @[TextSpan],
+    required_len: u64,
+    req_idx: u64,
+    completed: @[TextSpan],
+    completed_len: u64,
+    comp_lo: u64
+) -> u8
+    requires required_len <= required.length
+    requires completed_len <= completed.length
+    requires req_idx <= required_len
+    requires comp_lo <= completed_len
+    terminates by required_len - req_idx
+{
+    transition req_idx == required_len {
+        true -> SCOPE_OK,
+        false -> {
+            let target: TextSpan = required[req_idx];
+            let found: u64 = binary_search_span(pool, completed, comp_lo, completed_len, target);
+            transition found == completed_len {
+                true -> SCOPE_ERR_MISSING_REQUIRED_OUTPUT,
+                false -> verify_required_loop(pool, required, required_len, req_idx + 1u64, completed, completed_len, found + 1u64)
+            }
+        }
+    }
+}
+
+public machine binary_search_span(
+    pool: @[u8],
+    items: @[TextSpan],
+    lo: u64,
+    hi: u64,
+    target: TextSpan
+) -> u64
+    requires lo <= hi
+    requires hi <= items.length
+    ensures result <= hi
+{
+    binary_search_span_loop(pool, items, lo, hi, hi, target)
+}
+
+machine binary_search_span_loop(
+    pool: @[u8],
+    items: @[TextSpan],
+    lo: u64,
+    hi: u64,
+    not_found: u64,
+    target: TextSpan
+) -> u64
+    requires lo <= hi
+    requires hi <= not_found
+    requires not_found <= items.length
+    ensures result <= not_found
+    terminates by hi - lo
+{
+    transition lo < hi {
+        false -> not_found,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cmp: u8 = compare_spans(pool, items[mid], target);
+            transition cmp == 0u8 {
+                true -> mid,
+                false -> {
+                    transition cmp == 1u8 {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            transition hi - next_lo < hi - lo {
+                                true -> binary_search_span_loop(pool, items, next_lo, hi, not_found, target),
+                                _ -> not_found
+                            }
+                        },
+                        false -> {
+                            transition mid - lo < hi - lo {
+                                true -> binary_search_span_loop(pool, items, lo, mid, not_found, target),
+                                _ -> not_found
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `preparation::prepare_filesystem_scope` custody/snapshot policy matrix.
+public machine prepare_filesystem_scope_policy(
+    has_package_inputs: bool,
+    has_anonymous_source: bool,
+    has_retained_input: bool,
+    has_package_canonical_metadata: bool,
+    has_caller_sponsor: bool,
+    has_build_snapshot: bool,
+    snapshot_capture_kind: u8
+) -> PrepareScopeDecision {
+    transition has_package_inputs && has_anonymous_source {
+        true ->
+            PrepareScopeDecision {
+                status: SCOPE_ERR_COMBINED_CUSTODY,
+                uses_admitted_root: false,
+                provisions_private_sponsor: false,
+                validates_scoped_subset: false
+            },
+        false -> {
+            let uses_admitted_root: bool = has_package_inputs || has_anonymous_source;
+            transition has_retained_input && !has_build_snapshot {
+                true ->
+                    PrepareScopeDecision {
+                        status: SCOPE_ERR_RETAINED_NEEDS_SNAPSHOT,
+                        uses_admitted_root: uses_admitted_root,
+                        provisions_private_sponsor: false,
+                        validates_scoped_subset: false
+                    },
+                false -> {
+                    transition !has_build_snapshot {
+                        true ->
+                            PrepareScopeDecision {
+                                status: SCOPE_OK,
+                                uses_admitted_root: uses_admitted_root,
+                                provisions_private_sponsor: false,
+                                validates_scoped_subset: false
+                            },
+                        false -> {
+                            let needs_private_sponsor: bool = !has_caller_sponsor;
+                            transition snapshot_capture_kind == SNAPSHOT_CAPTURE_PACKAGE_INVENTORY && !has_retained_input {
+                                true -> {
+                                    transition !has_package_inputs {
+                                        true ->
+                                            PrepareScopeDecision {
+                                                status: SCOPE_ERR_INVENTORY_NEEDS_PACKAGE,
+                                                uses_admitted_root: uses_admitted_root,
+                                                provisions_private_sponsor: needs_private_sponsor,
+                                                validates_scoped_subset: false
+                                            },
+                                        false -> {
+                                            transition !has_package_canonical_metadata {
+                                                true ->
+                                                    PrepareScopeDecision {
+                                                        status: SCOPE_ERR_INVENTORY_NEEDS_METADATA,
+                                                        uses_admitted_root: uses_admitted_root,
+                                                        provisions_private_sponsor: needs_private_sponsor,
+                                                        validates_scoped_subset: false
+                                                    },
+                                                false ->
+                                                    PrepareScopeDecision {
+                                                        status: SCOPE_OK,
+                                                        uses_admitted_root: uses_admitted_root,
+                                                        provisions_private_sponsor: needs_private_sponsor,
+                                                        validates_scoped_subset: false
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let validates_scoped_subset: bool = uses_admitted_root && snapshot_capture_kind != SNAPSHOT_CAPTURE_PACKAGE_INVENTORY;
+                                    PrepareScopeDecision {
+                                        status: SCOPE_OK,
+                                        uses_admitted_root: uses_admitted_root,
+                                        provisions_private_sponsor: needs_private_sponsor,
+                                        validates_scoped_subset: validates_scoped_subset
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
