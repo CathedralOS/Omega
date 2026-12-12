@@ -181,7 +181,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     victim: &VirtualRegister,
     definitions: &[StorageDefinition],
     definition_anchors: &[Option<usize>],
-    dedicated_tie_uses: &[Vec<(usize, u16)>],
+    dedicated_tie_uses: &super::SparseBlockLists<(usize, u16)>,
     dominance: &BlockDominance,
     use_positions: &mut [slot::BlockUsePositions],
     retained_uses: &mut Vec<(SelectedInstructionId, u16)>,
@@ -435,7 +435,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                     break;
                 }
                 let block = &function.blocks[b];
-                let dedicated = &dedicated_tie_uses[b];
+                let dedicated = dedicated_tie_uses.block_slice(b);
                 retained_indices.clear();
                 for &inst_idx in &use_positions[b].unpinned {
                     if remaining <= 1 {

@@ -9,6 +9,7 @@ public const SPILL_WIDTH_NONE: u8 = 0u8;
 public const SPILL_WIDTH_WORD: u8 = 1u8;
 public const SPILL_WIDTH_PACKED128: u8 = 2u8;
 public const SPILL_WIDTH_PACKED256: u8 = 3u8;
+public const SPILL_WIDTH_PACKED512: u8 = 4u8;
 
 public const ROLE_OTHER: u8 = 0u8;
 public const ROLE_ADDRESS_LOCAL: u8 = 1u8;
@@ -45,7 +46,11 @@ public machine classify_spill_width(
                                 _ ->
                                     match integer_bits == 256u16 {
                                         true -> SPILL_WIDTH_PACKED256,
-                                        _ -> SPILL_WIDTH_NONE
+                                        _ ->
+                                            match integer_bits == 512u16 {
+                                                true -> SPILL_WIDTH_PACKED512,
+                                                _ -> SPILL_WIDTH_NONE
+                                            }
                                     }
                             }
                     },

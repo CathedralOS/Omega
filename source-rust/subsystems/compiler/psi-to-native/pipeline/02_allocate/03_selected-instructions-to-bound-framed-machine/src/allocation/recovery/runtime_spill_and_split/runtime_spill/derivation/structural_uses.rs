@@ -1,6 +1,7 @@
 //! Structural edge-transfer chunk-load matching for spilled address carriers.
 
 use super::super::{RuntimeSpillError, StructuralArgumentUse, next_chunk, slot, snapshot_copy};
+use super::SparseBlockLists;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedFunction, SelectedInstructionKind, SelectedMemoryAccessOrigin,
@@ -18,7 +19,7 @@ pub(super) fn resolve_structural_uses(
     structural_uses: &mut [StructuralArgumentUse],
     use_positions: &mut [slot::BlockUsePositions],
     shared_reload: &[bool],
-    span_closes: &[Vec<usize>],
+    span_closes: &SparseBlockLists<usize>,
 ) -> Result<(), RuntimeSpillError> {
     let charged =
         |count: usize| u64::try_from(count).map_err(|_| RuntimeSpillError::IdentityOverflow);
@@ -173,7 +174,8 @@ pub(super) fn resolve_structural_uses(
                 return Err(RuntimeSpillError::UnsupportedUse);
             }
             let first = *positions.iter().min().unwrap();
-            pending.dedicated_reload = span_closes[pending.block]
+            pending.dedicated_reload = span_closes
+                .block_slice(pending.block)
                 .last()
                 .is_some_and(|&last| last >= first)
                 || (pending.loads.len() > 1 && (!shared_reload[pending.block] || pinned));

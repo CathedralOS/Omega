@@ -273,7 +273,7 @@ pub(crate) fn assign(
     definitions: &[StorageDefinition],
     uses: &[BlockUsePositions],
     shared_reload: &[bool],
-    span_closes: &[Vec<usize>],
+    span_closes: &super::derivation::SparseBlockLists<usize>,
     reuse_slots: bool,
     excluded_slots: &[LocalStorageSlotId],
 ) -> Assignment {
@@ -1383,7 +1383,7 @@ fn shareable(
 fn loads_before(
     uses: &[BlockUsePositions],
     shared_reload: &[bool],
-    span_closes: &[Vec<usize>],
+    span_closes: &super::derivation::SparseBlockLists<usize>,
     block_index: usize,
     index: usize,
 ) -> bool {
@@ -1405,7 +1405,7 @@ fn loads_before(
     else {
         return true;
     };
-    let closes = &span_closes[block_index];
+    let closes = span_closes.block_slice(block_index);
     closes[closes.partition_point(|&c| c < previous)..]
         .first()
         .is_some_and(|&c| c < index)
@@ -2108,7 +2108,7 @@ fn plan_same_slot_elisions(
     definitions: &[StorageDefinition],
     anchored: &[Vec<(usize, usize)>],
     shared_reload: &[bool],
-    span_closes: &[Vec<usize>],
+    span_closes: &super::derivation::SparseBlockLists<usize>,
     window_of_position: &[(usize, usize, Option<usize>, bool)],
     classified: &mut RawCandidateSlots,
     assignment: &mut Assignment,
@@ -2134,7 +2134,7 @@ fn plan_same_slot_elisions(
             continue;
         }
         if shared_reload[block_index] && is_emitted {
-            let closes = &span_closes[block_index];
+            let closes = span_closes.block_slice(block_index);
             let next_close = closes[closes.partition_point(|&c| c < use_pos)..]
                 .first()
                 .copied();

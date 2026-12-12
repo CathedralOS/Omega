@@ -268,7 +268,7 @@ pub(crate) fn apply_runtime_spills_batch(
                             after_defs.push((anchor_idx, s_idx, def_idx));
                         }
                     }
-                    for &close_idx in &admitted.span_closes[block_index] {
+                    for &close_idx in admitted.span_closes.block_slice(block_index) {
                         span_close_events.push((close_idx, s_idx));
                     }
                 }
@@ -303,8 +303,10 @@ pub(crate) fn apply_runtime_spills_batch(
                         {
                             continue;
                         }
-                        let dedicated = !admitted.dedicated_tie_uses[block_index].is_empty()
-                            && admitted.dedicated_tie_uses[block_index]
+                        let block_dedicated_ties =
+                            admitted.dedicated_tie_uses.block_slice(block_index);
+                        let dedicated = !block_dedicated_ties.is_empty()
+                            && block_dedicated_ties
                                 .binary_search(&(instruction_index, operand.operand))
                                 .is_ok();
                         let reloaded = reload_for_use(
@@ -685,9 +687,10 @@ pub(crate) fn apply_runtime_spill(
                             instructions.extend(old_iter.by_ref().take(active_start));
                         }
                         let has_retained_uses = !admitted.retained_uses.is_empty();
-                        let block_dedicated_ties = &admitted.dedicated_tie_uses[block_index];
+                        let block_dedicated_ties =
+                            admitted.dedicated_tie_uses.block_slice(block_index);
                         let has_dedicated_ties = !block_dedicated_ties.is_empty();
-                        let block_span_closes = &admitted.span_closes[block_index];
+                        let block_span_closes = admitted.span_closes.block_slice(block_index);
                         let has_span_closes = !block_span_closes.is_empty();
                         let mut span_close_cursor = 0usize;
                         let block_after_defs: Vec<(
