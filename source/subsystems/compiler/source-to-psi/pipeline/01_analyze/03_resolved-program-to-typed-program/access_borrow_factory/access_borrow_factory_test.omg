@@ -218,3 +218,48 @@ public machine test_resident_backing_single_pass_domains_and_constraints()
     );
     assert_true(short_result.outcome == |abf|::FACTORY_OUTCOME_INVALID);
 }
+
+public machine test_target_lookup_gates_short_circuit_non_intrinsic_symbols()
+    satisfies Stage03AccessBorrowFactoryTests::run
+    crashes? Trap
+{
+    let non_intrinsic_operator: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
+        symbol_kind: |abf|::SYMBOL_KIND_OPERATOR,
+        target_is_sealed_resident_view: false,
+        direct_parent_contains_state: false,
+        direct_parent_is_sealed_resident_view: false
+    };
+    assert_true(|abf|::plan_access_borrow_target_lookup(non_intrinsic_operator) == |abf|::TARGET_LOOKUP_SKIP);
+
+    let sealed_operator: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
+        symbol_kind: |abf|::SYMBOL_KIND_OPERATOR,
+        target_is_sealed_resident_view: true,
+        direct_parent_contains_state: false,
+        direct_parent_is_sealed_resident_view: false
+    };
+    assert_true(|abf|::plan_access_borrow_target_lookup(sealed_operator) == |abf|::TARGET_LOOKUP_DIRECT);
+
+    let ordinary_state: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
+        symbol_kind: |abf|::SYMBOL_KIND_STATE,
+        target_is_sealed_resident_view: false,
+        direct_parent_contains_state: true,
+        direct_parent_is_sealed_resident_view: false
+    };
+    assert_true(|abf|::plan_access_borrow_target_lookup(ordinary_state) == |abf|::TARGET_LOOKUP_SKIP);
+
+    let sealed_state: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
+        symbol_kind: |abf|::SYMBOL_KIND_STATE,
+        target_is_sealed_resident_view: false,
+        direct_parent_contains_state: true,
+        direct_parent_is_sealed_resident_view: true
+    };
+    assert_true(|abf|::plan_access_borrow_target_lookup(sealed_state) == |abf|::TARGET_LOOKUP_DIRECT);
+
+    let orphan_state: |abf|::TargetLookupGateInput = |abf|::TargetLookupGateInput {
+        symbol_kind: |abf|::SYMBOL_KIND_STATE,
+        target_is_sealed_resident_view: false,
+        direct_parent_contains_state: false,
+        direct_parent_is_sealed_resident_view: false
+    };
+    assert_true(|abf|::plan_access_borrow_target_lookup(orphan_state) == |abf|::TARGET_LOOKUP_SEALED_FALLBACK);
+}

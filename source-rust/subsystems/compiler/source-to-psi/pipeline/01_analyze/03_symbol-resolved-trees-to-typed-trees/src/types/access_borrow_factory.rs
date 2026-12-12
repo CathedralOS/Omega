@@ -12,6 +12,11 @@ pub(crate) fn access_borrow_factory(
 ) -> Result<Option<typed::expression::AccessBorrowOperationRequest>, Diagnostic> {
     use language_core::sealed_intrinsics::{PlacementContent, PlacementOperation, SealedIntrinsic};
 
+    const RESIDENT_VIEW_INTRINSIC: SealedIntrinsic = SealedIntrinsic::PlacementLifecycle {
+        operation: PlacementOperation::View,
+        content: PlacementContent::Resident,
+    };
+
     if !target_symbol.is_valid() {
         return Ok(None);
     }
@@ -23,13 +28,8 @@ pub(crate) fn access_borrow_factory(
     }
     let symbol_entry = program.symbols.get(target_symbol);
     let found = match symbol_entry.kind {
-        symbols::SymbolKind::Machine => {
-            if program.symbols.sealed_intrinsic(target_symbol)
-                != Some(SealedIntrinsic::PlacementLifecycle {
-                    operation: PlacementOperation::View,
-                    content: PlacementContent::Resident,
-                })
-            {
+        symbols::SymbolKind::Machine | symbols::SymbolKind::Operator => {
+            if program.symbols.sealed_intrinsic(target_symbol) != Some(RESIDENT_VIEW_INTRINSIC) {
                 return Ok(None);
             }
             program.machines.by_symbol(target_symbol)
@@ -46,17 +46,24 @@ pub(crate) fn access_borrow_factory(
                         .iter()
                         .any(|state| program.machine_state(*state).symbol == target_symbol)
                 });
-            direct.or_else(|| {
+            if let Some(machine) = direct {
+                if program.symbols.sealed_intrinsic(machine.symbol) != Some(RESIDENT_VIEW_INTRINSIC)
+                {
+                    return Ok(None);
+                }
+                Some(machine)
+            } else {
                 program.machines.iter().find(|machine| {
-                    machine.symbol == target_symbol
-                        || program
-                            .machine_state_handles(machine.states)
-                            .iter()
-                            .any(|state| program.machine_state(*state).symbol == target_symbol)
+                    program.symbols.sealed_intrinsic(machine.symbol)
+                        == Some(RESIDENT_VIEW_INTRINSIC)
+                        && (machine.symbol == target_symbol
+                            || program
+                                .machine_state_handles(machine.states)
+                                .iter()
+                                .any(|state| program.machine_state(*state).symbol == target_symbol))
                 })
-            })
+            }
         }
-        symbols::SymbolKind::Operator => program.machines.by_symbol(target_symbol),
         _ => return Ok(None),
     };
     let Some(machine) = found else {
@@ -240,13 +247,13 @@ fn resident_backing(
     let mut granted: Option<&resolved::domain::DomainDefinition> = None;
     let mut resident: Option<&resolved::domain::DomainDefinition> = None;
     for definition in program.domain_definitions.iter() {
-        let Some(vocabulary) = program.symbols.core_vocabulary(definition.symbol) else {
-            continue;
-        };
         if !matches!(&definition.target_type, TypeReference::Named { symbol, .. } if symbol == extent)
         {
             continue;
         }
+        let Some(vocabulary) = program.symbols.core_vocabulary(definition.symbol) else {
+            continue;
+        };
         if vocabulary.is_extent_domain_named("Granted") {
             if granted.is_some() {
                 return None;
