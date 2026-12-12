@@ -1107,15 +1107,28 @@ fn check_published_branch_bytes(
     let checked = published(&bytes).unwrap();
     assert!(checked.contains(original.instruction));
     assert!(!checked.contains(SelectedInstructionId(u32::MAX)));
+    assert!(published(&bytes[..bytes.len() - 1]).is_err());
+    let body_length = bytes.len();
+    if fragments.target.architecture == target::Architecture::X86_64 {
+        let padding = body_length.next_multiple_of(16) - body_length;
+        crate::text_placement::append_x86_64_nop_padding(&mut bytes, padding);
+    }
     checked.verify_bytes(&bytes).unwrap();
     assert!(checked.verify_bytes(&bytes[..bytes.len() - 1]).is_err());
-    assert!(published(&bytes[..bytes.len() - 1]).is_err());
+    bytes.push(0x90);
+    assert!(checked.verify_bytes(&bytes).is_err());
+    bytes.pop();
+    for index in body_length..bytes.len() {
+        bytes[index] ^= 1;
+        assert!(checked.verify_bytes(&bytes).is_err());
+        bytes[index] ^= 1;
+    }
     let offset = usize::try_from(original.offset).unwrap();
     for index in offset..offset + original.bytes.len() {
         for bit in 0..8 {
             bytes[index] ^= 1 << bit;
             assert!(
-                published(&bytes).is_err() && checked.verify_bytes(&bytes).is_err(),
+                published(&bytes[..body_length]).is_err() && checked.verify_bytes(&bytes).is_err(),
                 "published byte {index}, bit {bit}"
             );
             bytes[index] ^= 1 << bit;
