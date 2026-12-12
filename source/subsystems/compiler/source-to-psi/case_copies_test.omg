@@ -3,6 +3,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as checker;
+use pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as optimizer;
 use {compiler_foundation}/check_state.omg as cst;
 
 const ORIGINAL: u64 = 1;
@@ -318,6 +319,57 @@ machine check_copied_case_guards(
     terminates?
 {
     require_true(copied_case_guards(prog, ir, cs));
+}
+
+// The same immutable input drives three different branches. Its value is
+// unknown at entry and opposite on the two paths. Only control-flow cleanup
+// runs here, so a constant propagation pass cannot supply the decision.
+machine checked_branch_outcomes(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let parameter: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            copy_kind: |arena|::COPY_COPY,
+            type_id: |psi|::TY_BOOL,
+            field_count: 1,
+            ..
+        },
+        0
+    );
+    let flag: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_BOOL, parameter, 0, 0);
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_UNIT, 0, flag, 2, 3, 0);
+    block(ir, 1, 2);
+    _ = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 7);
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_UNIT, 0, flag, 4, 5, 0);
+    block(ir, 3, 4);
+    _ = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U64, 0, 0, 8);
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_UNIT, 0, flag, 4, 5, 0);
+    block(ir, 5, 6);
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    block(ir, 7, 7);
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    block(ir, 8, 8);
+    ir.ok = ir.place_count == 1 && ir.inst_count == 8 && ir.block_count == 5 && ir.val_count == 3;
+    require_true(ir.ok && |checker|::check_machine(prog, ir, state));
+    require_true(state.cfg.dead_branch_edges[1] == 0 && state.cfg.dead_branch_edges[2] == 2 && state.cfg.dead_branch_edges[3] == 1);
+    let disabled: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, state, |optimizer|::OPT_CFG_CLEANUP, |optimizer|::OPT_ALL_MASK);
+    require_true(disabled.ok && disabled.rolled_back && ir.insts[4].op == |psi|::OP_BRANCH && ir.insts[6].op == |psi|::OP_BRANCH);
+    let enabled: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(prog, ir, state, |optimizer|::OPT_CFG_CLEANUP, 0);
+    require_true(enabled.ok && enabled.cfg_cleaned == 2 && ir.insts[2].op == |psi|::OP_BRANCH);
+    require_true(ir.insts[4].op == |psi|::OP_JUMP && ir.insts[4].arg0 == 4 && ir.insts[6].op == |psi|::OP_JUMP && ir.insts[6].arg0 == 5);
+    require_true(|checker|::check_machine(prog, ir, state));
+    require_true(state.cfg.dead_branch_edges[2] == 0 && state.cfg.dead_branch_edges[3] == 0);
 }
 
 machine run_backedge_ir(

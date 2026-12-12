@@ -2870,13 +2870,7 @@ machine optimize_body_with_mask_prov_excl(
         let simd_disabled: bool = (disable_opt_mask & |popt|::OPT_SIMD_FUSION) != 0;
         match (eff_mask & |popt|::OPT_CFG_CLEANUP) != 0 {
             true -> {
-                |popt|::opt_pass_cfg_cleanup_buf(
-                    ir,
-                    @mutable st,
-                    @mutable cs.work_scratch.opt_is_const[..],
-                    @mutable cs.work_scratch.opt_cval[..],
-                    @mutable cs.work_scratch.reached[..]
-                );
+                |popt|::opt_pass_cfg_cleanup_buf(ir, @mutable st, @cs.cfg.dead_branch_edges[..], @mutable cs.work_scratch.reached[..]);
             },
             _ -> {
             }
@@ -4581,13 +4575,7 @@ public machine cli_stream_opt_and_check_prov(
         let did16: u16 = (ir.decl_id & 65535) as u16;
         let _slot: u64 = |arena|::push_preopt_summary(prog, did16, pre_crashes, pre_reaches, 0, eff_mask, 1);
         mutable st: |popt|::PsiOptStats = |popt|::empty_opt_stats();
-        |popt|::opt_pass_cfg_cleanup_buf(
-            ir,
-            @mutable st,
-            @mutable cs.work_scratch.opt_is_const[..],
-            @mutable cs.work_scratch.opt_cval[..],
-            @mutable cs.work_scratch.reached[..]
-        );
+        |popt|::opt_pass_cfg_cleanup_buf(ir, @mutable st, @cs.cfg.dead_branch_edges[..], @mutable cs.work_scratch.reached[..]);
         |popt|::opt_pass_sccp_buf(ir, @mutable st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..]);
         |popt|::opt_pass_copy_prop_buf(ir, @mutable st, @mutable cs.nll_uses.val_last_use[..], @mutable cs.nll_uses.place_last_use[..]);
         |popt|::opt_pass_gvn_buf(ir, @mutable st, @mutable cs.nll_uses.val_last_use[..]);
