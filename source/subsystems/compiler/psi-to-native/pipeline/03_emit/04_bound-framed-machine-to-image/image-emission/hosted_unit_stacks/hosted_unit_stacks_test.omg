@@ -1,0 +1,349 @@
+use hosted_unit_stacks.omg as unit_stacks;
+
+public trait HostedUnitStacksTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_loader_entry_matching_all_targets()
+    satisfies HostedUnitStacksTests::run
+    crashes? Trap
+{
+    // Linux x86-64: start = 32, entry = 16 -> rel32 = 16 - (32 + 5) = -21 = 0xFFFFFFEB
+    let linux_x64_bytes: [u8; 19] = [
+        232u8,
+        235u8,
+        255u8,
+        255u8,
+        255u8,
+        191u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        184u8,
+        231u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        5u8,
+        15u8,
+        11u8
+    ];
+    assert_true(|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_LINUX_X64, 32u64, 16u64, @linux_x64_bytes[..]));
+    assert_true(!|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_LINUX_X64, 32u64, 20u64, @linux_x64_bytes[..]));
+
+    // Windows x86-64: start = 16, entry = 64 -> rel32 = 64 - (16 + 9) = 39 = 0x27
+    let win_x64_bytes: [u8; 16] = [
+        72u8,
+        131u8,
+        236u8,
+        40u8,
+        232u8,
+        39u8,
+        0u8,
+        0u8,
+        0u8,
+        72u8,
+        131u8,
+        196u8,
+        40u8,
+        49u8,
+        192u8,
+        195u8
+    ];
+    assert_true(|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_WINDOWS_X64, 16u64, 64u64, @win_x64_bytes[..]));
+
+    // macOS x86-64: start = 16, entry = 64 -> rel32 = 64 - (16 + 9) = 39 = 0x27
+    let macos_x64_bytes: [u8; 16] = [
+        72u8,
+        131u8,
+        236u8,
+        8u8,
+        232u8,
+        39u8,
+        0u8,
+        0u8,
+        0u8,
+        72u8,
+        131u8,
+        196u8,
+        8u8,
+        49u8,
+        192u8,
+        195u8
+    ];
+    assert_true(|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_MACOS_X64, 16u64, 64u64, @macos_x64_bytes[..]));
+
+    // Linux AArch64: start = 32, entry = 16 -> imm26 = -4 -> word = 0x97FFFFFC = [0xFC, 0xFF, 0xFF, 0x97]
+    // suffix: 0xd2800000, 0xd2800bc8, 0xd4000001, 0xd4200000
+    let linux_arm64_bytes: [u8; 20] = [
+        252u8,
+        255u8,
+        255u8,
+        151u8,
+        0u8,
+        0u8,
+        128u8,
+        210u8,
+        200u8,
+        11u8,
+        128u8,
+        210u8,
+        1u8,
+        0u8,
+        0u8,
+        212u8,
+        0u8,
+        0u8,
+        32u8,
+        212u8
+    ];
+    assert_true(|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_LINUX_ARM64, 32u64, 16u64, @linux_arm64_bytes[..]));
+    assert_true(!|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_LINUX_ARM64, 30u64, 16u64, @linux_arm64_bytes[..]));
+
+    // macOS AArch64: start = 16, branch_pc = 24, entry = 40 -> imm26 = +4 -> word = 0x94000004 = [4, 0, 0, 148]
+    // prefix: 0xa9bf7bfd, 0x910003fd
+    // suffix: 0xa8c17bfd, 0x52800000, 0xd65f03c0
+    let macos_arm64_bytes: [u8; 24] = [
+        253u8,
+        123u8,
+        191u8,
+        169u8,
+        253u8,
+        3u8,
+        0u8,
+        145u8,
+        4u8,
+        0u8,
+        0u8,
+        148u8,
+        253u8,
+        123u8,
+        193u8,
+        168u8,
+        0u8,
+        0u8,
+        128u8,
+        82u8,
+        192u8,
+        3u8,
+        95u8,
+        214u8
+    ];
+    assert_true(|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_MACOS_ARM64, 16u64, 40u64, @macos_arm64_bytes[..]));
+    assert_true(|unit_stacks|::matches_hosted_loader_entry(|unit_stacks|::TARGET_WINDOWS_ARM64, 16u64, 40u64, @macos_arm64_bytes[..]));
+
+    let check_ok: |unit_stacks|::LoaderStackEntryCheck = |unit_stacks|::LoaderStackEntryCheck {
+        target_kind: |unit_stacks|::TARGET_LINUX_X64,
+        has_profile: true,
+        entry_schema: |unit_stacks|::ENTRY_SCHEMA_HOSTED_APPLICATION,
+        has_physical_binding: false,
+        has_hosted_receiver_binding: false,
+        has_free_unit_entry: true,
+        demand_requires_host_stack: true,
+        demand_has_ceiling: false,
+        artifact_text_len: 32u64,
+        entry_function_text_offset: 16u64,
+        shim_matches: true,
+        object_matches: true,
+        prefix_text_matches: true,
+        relocations_match: true,
+        unique_region_valid: true,
+        final_text_matches: true,
+        header_check_valid: true
+    };
+    assert_true(|unit_stacks|::validate_loader_stack_entry(check_ok, @linux_x64_bytes[..]) == |unit_stacks|::STATUS_OK);
+
+    let check_with_ceiling: |unit_stacks|::LoaderStackEntryCheck = |unit_stacks|::LoaderStackEntryCheck {
+        target_kind: |unit_stacks|::TARGET_LINUX_X64,
+        has_profile: true,
+        entry_schema: |unit_stacks|::ENTRY_SCHEMA_HOSTED_APPLICATION,
+        has_physical_binding: false,
+        has_hosted_receiver_binding: false,
+        has_free_unit_entry: true,
+        demand_requires_host_stack: true,
+        demand_has_ceiling: true,
+        artifact_text_len: 32u64,
+        entry_function_text_offset: 16u64,
+        shim_matches: true,
+        object_matches: true,
+        prefix_text_matches: true,
+        relocations_match: true,
+        unique_region_valid: true,
+        final_text_matches: true,
+        header_check_valid: true
+    };
+    assert_true(|unit_stacks|::validate_loader_stack_entry(check_with_ceiling, @linux_x64_bytes[..]) == |unit_stacks|::STATUS_INVALID_FOREIGN_STACK_DEMAND);
+}
+
+public machine test_owned_stack_partitions_and_x64_validation()
+    satisfies HostedUnitStacksTests::run
+    crashes? Trap
+{
+    // Check call overhead and 16-byte stack sizing across targets
+    let linux_stack: |unit_stacks|::CheckedU64 = |unit_stacks|::expected_owned_stack_bytes(|unit_stacks|::TARGET_LINUX_X64, 40u64);
+    assert_true(linux_stack.ok && linux_stack.value == 48u64);
+
+    let win_stack: |unit_stacks|::CheckedU64 = |unit_stacks|::expected_owned_stack_bytes(|unit_stacks|::TARGET_WINDOWS_X64, 40u64);
+    assert_true(win_stack.ok && win_stack.value == 80u64);
+
+    let arm_stack: |unit_stacks|::CheckedU64 = |unit_stacks|::expected_owned_stack_bytes(|unit_stacks|::TARGET_LINUX_ARM64, 8u64);
+    assert_true(arm_stack.ok && arm_stack.value == 16u64);
+
+    // Place partitions with existing_bss = 8, stack = 48, 1 private RAM extent (align 32, 64 bytes + 16 header)
+    let extents: [|unit_stacks|::PrivateRamExtent; 1] = [|unit_stacks|::PrivateRamExtent { alignment: 32u64, contents_bytes: 64u64, observation_header_bytes: 16u64 }];
+    let placed: |unit_stacks|::PartitionPlacementResult = |unit_stacks|::compute_hosted_entry_partitions(8u64, 48u64, @extents[..]);
+    assert_true(placed.ok);
+    assert_true(placed.partitions.saved_continuation_offset == 16u64);
+    assert_true(placed.partitions.stack_offset == 32u64);
+    assert_true(placed.partitions.allocation_offset == 80u64);
+    // aligned up to 32 from 80 -> 96; +64 = 160; +16 = 176
+    assert_true(placed.partitions.end_offset == 176u64);
+
+    // Construct exact Linux x86-64 owned-stack shim bytes:
+    // text_address = 0x4000, shim_offset = 64 -> shim_address = 0x4040 (16448)
+    // entry_function_text_offset = 0 -> entry_address = 0x4000 (16384)
+    // bss_address = 0x6000 (24576)
+    // continuation = 0x6000 + 16 = 0x6010 (24592)
+    // stack_top    = 0x6000 + 32 + 48 = 0x6050 (24656)
+    // step 1 (cursor 0..7): next_pc = 0x4047 (16455), disp = 24592 - 16455 = 8137 = 0x00001FC9 = [201, 31, 0, 0]
+    // step 2 (cursor 7..14): next_pc = 0x404E (16462), disp = 24656 - 16462 = 8194 = 0x00002002 = [2, 32, 0, 0]
+    // step 4 (cursor 14..19): next_pc = 0x4053 (16467), disp = 16384 - 16467 = -83 = 0xFFFFFFAD = [173, 255, 255, 255]
+    // step 5 (cursor 19..26): next_pc = 0x405A (16474), disp = 24592 - 16474 = 8118 = 0x00001FB6 = [182, 31, 0, 0]
+    // tail (cursor 26..40): LINUX_X64_EXIT_ZERO
+    let linux_owned_shim: [u8; 40] = [
+        72u8,
+        137u8,
+        37u8,
+        201u8,
+        31u8,
+        0u8,
+        0u8,
+        72u8,
+        141u8,
+        37u8,
+        2u8,
+        32u8,
+        0u8,
+        0u8,
+        232u8,
+        173u8,
+        255u8,
+        255u8,
+        255u8,
+        72u8,
+        139u8,
+        37u8,
+        182u8,
+        31u8,
+        0u8,
+        0u8,
+        191u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        184u8,
+        231u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        5u8,
+        15u8,
+        11u8
+    ];
+
+    let owned_check: |unit_stacks|::OwnedStackEntryCheck = |unit_stacks|::OwnedStackEntryCheck {
+        target_kind: |unit_stacks|::TARGET_LINUX_X64,
+        has_stack_plan: true,
+        demand_psi_matches: true,
+        demand_target_matches: true,
+        demand_entry_matches: true,
+        has_physical_binding: false,
+        has_hosted_receiver_binding: false,
+        shim_offset: 64u64,
+        artifact_text_len: 64u64,
+        total_text_len: 104u64,
+        entry_symbol_matches: true,
+        unique_region_valid: true,
+        header_check_valid: true,
+        has_owned_backing: true,
+        demand_has_ceiling: true,
+        demand_ceiling_bytes: 40u64,
+        original_bss_bytes: 8u64,
+        output_bss_bytes: 176u64,
+        text_address: 16384u64,
+        entry_function_text_offset: 0u64,
+        bss_address: 24576u64,
+        plan_partitions: placed.partitions,
+        layout_stack_byte_count: 48u64,
+        aarch64_entry_bytes_valid: false
+    };
+    assert_true(|unit_stacks|::validate_owned_stack_entry(owned_check, @extents[..], @linux_owned_shim[..]) == |unit_stacks|::STATUS_OK);
+
+    // Mutated continuation displacement must fail closed
+    let bad_owned_shim: [u8; 40] = [
+        72u8,
+        137u8,
+        37u8,
+        202u8,
+        31u8,
+        0u8,
+        0u8,
+        72u8,
+        141u8,
+        37u8,
+        2u8,
+        32u8,
+        0u8,
+        0u8,
+        232u8,
+        173u8,
+        255u8,
+        255u8,
+        255u8,
+        72u8,
+        139u8,
+        37u8,
+        182u8,
+        31u8,
+        0u8,
+        0u8,
+        191u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        184u8,
+        231u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        5u8,
+        15u8,
+        11u8
+    ];
+    assert_true(|unit_stacks|::validate_owned_stack_entry(owned_check, @extents[..], @bad_owned_shim[..]) == |unit_stacks|::STATUS_X64_OWNED_BYTES_MISMATCH);
+
+    // Non-power-of-two private RAM alignment must fail closed
+    let bad_extents: [|unit_stacks|::PrivateRamExtent; 1] = [|unit_stacks|::PrivateRamExtent { alignment: 24u64, contents_bytes: 64u64, observation_header_bytes: 16u64 }];
+    assert_true(!|unit_stacks|::compute_hosted_entry_partitions(8u64, 48u64, @bad_extents[..]).ok);
+}

@@ -69,6 +69,85 @@ pub enum ObligationEvidence {
     RetainedShared(std::sync::Arc<terminal_codec::EvidenceSeals>),
 }
 
+struct FlatUniqueMachines {
+    entries: Vec<semantic_vocabulary::MachineId>,
+    buckets: Vec<usize>,
+}
+
+impl FlatUniqueMachines {
+    const EMPTY: usize = usize::MAX;
+
+    fn with_capacity(expected_len: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(expected_len),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn hash_machine(machine: semantic_vocabulary::MachineId) -> usize {
+        let mut mixed = machine.get().wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+
+    fn rebuild_buckets(&mut self, min_buckets: usize) {
+        let bucket_count = min_buckets.next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, Self::EMPTY);
+        for (entry_index, &machine) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_machine(machine) & mask;
+            while self.buckets[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, machine: semantic_vocabulary::MachineId) -> bool {
+        if self.buckets.is_empty() {
+            match self.entries.last() {
+                None => {
+                    self.entries.push(machine);
+                    return true;
+                }
+                Some(&last) if last < machine => {
+                    self.entries.push(machine);
+                    return true;
+                }
+                Some(&last) if last == machine => return false,
+                Some(_) => {
+                    let target_buckets = self
+                        .entries
+                        .capacity()
+                        .max(self.entries.len() + 1)
+                        .saturating_mul(2);
+                    self.rebuild_buckets(target_buckets);
+                }
+            }
+        } else if (self.entries.len() + 1).saturating_mul(2) > self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len().saturating_mul(2));
+        }
+
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_machine(machine) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == Self::EMPTY {
+                let entry_index = self.entries.len();
+                self.entries.push(machine);
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            if self.entries[existing_index] == machine {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
 // The authorization belongs to the original module, not to a plan that merely
 // repeats its fingerprint. Preserve every original cleanup requirement and
 // exact subject at the first native boundary, before optimization may prune edges.
@@ -77,16 +156,15 @@ fn validate_cleanup_source(
     module: &terminal_psi::TerminalModule,
 ) -> Result<(), &'static str> {
     use terminal_psi::TerminalAffineCleanupAction::InvokeOwned;
-    let mut functions =
-        (plan.functions.len() > 1).then(|| Vec::with_capacity(plan.functions.len()));
+    let mut seen_machines =
+        (plan.functions.len() > 1).then(|| FlatUniqueMachines::with_capacity(plan.functions.len()));
     let mut actual = Vec::new();
     let mut expected = Vec::new();
     for function in &plan.functions {
-        if let Some(seen) = &mut functions {
-            match seen.binary_search(&function.machine) {
-                Ok(_) => return Err("lowered cleanup custody repeats a machine"),
-                Err(insert_pos) => seen.insert(insert_pos, function.machine),
-            }
+        if let Some(seen) = &mut seen_machines
+            && !seen.insert(function.machine)
+        {
+            return Err("lowered cleanup custody repeats a machine");
         }
         let source = module
             .machine(function.machine)
@@ -104,7 +182,9 @@ fn validate_cleanup_source(
                 }
             }
         }
-        expected.sort_unstable_by_key(|(key, _)| *key);
+        if expected.len() > 1 && !expected.is_sorted_by_key(|(key, _)| *key) {
+            expected.sort_unstable_by_key(|(key, _)| *key);
+        }
         if expected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err("source cleanup custody repeats an action owner");
         }
@@ -121,7 +201,9 @@ fn validate_cleanup_source(
                 }
             }
         }
-        actual.sort_unstable_by_key(|(key, _)| *key);
+        if actual.len() > 1 && !actual.is_sorted_by_key(|(key, _)| *key) {
+            actual.sort_unstable_by_key(|(key, _)| *key);
+        }
         if actual.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err("lowered cleanup custody repeats an action owner");
         }
