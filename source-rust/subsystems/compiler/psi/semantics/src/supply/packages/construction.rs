@@ -31,7 +31,7 @@ pub(super) fn construction(
     let mut repacked = Vec::new();
     if !abstract_types.is_empty() {
         for (&public, &actual) in schema.witnesses.iter().zip(witnesses) {
-            if abstract_types.binary_search(&actual).is_ok() {
+            if contains_type_id(abstract_types, actual) {
                 if !module
                     .execution
                     .packages

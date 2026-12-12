@@ -213,9 +213,7 @@ impl CheckedPackageSites {
             return false;
         }
         let sites = &module.execution.packages.sites;
-        let Ok(index) = sites.binary_search_by_key(&(machine, operation.id), |site| {
-            (site.machine, site.operation)
-        }) else {
+        let Some(index) = find_package_site_index(sites, (machine, operation.id)) else {
             return false;
         };
         let (record, witnesses) = match &sites[index].event {
@@ -440,9 +438,7 @@ pub fn projects_stored_callable(
         return false;
     }
     let sites = &module.execution.packages.sites;
-    let Ok(i) = sites.binary_search_by_key(&(machine.id, operation.id), |site| {
-        (site.machine, site.operation)
-    }) else {
+    let Some(i) = find_package_site_index(sites, (machine.id, operation.id)) else {
         return false;
     };
     let TerminalPackageEvent::Project {
@@ -641,15 +637,109 @@ fn fields_indexed<'m>(
     }
 }
 
+fn find_package_site_index(
+    sites: &[terminal_psi::TerminalPackageSite],
+    target: (MachineId, OperationId),
+) -> Option<usize> {
+    let first = sites.first()?;
+    let first_key = (first.machine, first.operation);
+    if target <= first_key {
+        return (target == first_key).then_some(0);
+    }
+    let last_index = sites.len() - 1;
+    let last = &sites[last_index];
+    let last_key = (last.machine, last.operation);
+    if target >= last_key {
+        return (target == last_key).then_some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    sites[1..last_index]
+        .binary_search_by_key(&target, |site| (site.machine, site.operation))
+        .ok()
+        .map(|slot| 1 + slot)
+}
+
+pub(super) fn contains_type_id(sorted: &[StructuralTypeId], target: StructuralTypeId) -> bool {
+    let Some(&first) = sorted.first() else {
+        return false;
+    };
+    if target <= first {
+        return target == first;
+    }
+    let last_index = sorted.len() - 1;
+    let last = sorted[last_index];
+    if target >= last {
+        return target == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted.get(slot) == Some(&target)
+    {
+        return true;
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    sorted[1..last_index].binary_search(&target).is_ok()
+}
+
 pub(crate) fn schema(
     module: &TerminalModule,
     record: StructuralTypeId,
 ) -> Result<&TerminalPackageSchema, &'static str> {
     let schemas = &module.execution.packages.schemas;
-    schemas
+    let Some(first) = schemas.first() else {
+        return Err("operation names an undeclared package");
+    };
+    if record <= first.record {
+        return (record == first.record)
+            .then_some(first)
+            .ok_or("operation names an undeclared package");
+    }
+    let last_index = schemas.len() - 1;
+    let last = &schemas[last_index];
+    if record >= last.record {
+        return (record == last.record)
+            .then_some(last)
+            .ok_or("operation names an undeclared package");
+    }
+    if last_index <= 1 {
+        return Err("operation names an undeclared package");
+    }
+    if let Some(slot) = record
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(candidate) = schemas.get(slot)
+        && candidate.record == record
+    {
+        return Ok(candidate);
+    }
+    if let Some(offset) = record
+        .get()
+        .checked_sub(first.record.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(candidate) = schemas.get(offset)
+        && candidate.record == record
+    {
+        return Ok(candidate);
+    }
+    schemas[1..last_index]
         .binary_search_by_key(&record, |row| row.record)
         .ok()
-        .map(|i| &schemas[i])
+        .map(|i| &schemas[1 + i])
         .ok_or("operation names an undeclared package")
 }
 
@@ -842,9 +932,7 @@ pub(crate) fn check_package_sites_indexed(
                         })
                         .is_some_and(|contract| {
                             contract.structural_parameters.iter().any(|formal| {
-                                abstract_types
-                                    .binary_search(&formal.structural_type)
-                                    .is_ok()
+                                contains_type_id(abstract_types, formal.structural_type)
                                     || abstract_types.iter().any(|&witness| {
                                         fields::nominal_uses(
                                             module,

@@ -183,11 +183,31 @@ impl MachineSlots {
                 .checked_sub(1)
                 .map(|slot| slot as usize);
         }
-        let index = self
-            .by_id
+        let &(first_id, first_slot) = self.by_id.first()?;
+        if machine <= first_id {
+            return (machine == first_id).then_some(first_slot);
+        }
+        let last_index = self.by_id.len() - 1;
+        let (last_id, last_slot) = self.by_id[last_index];
+        if machine >= last_id {
+            return (machine == last_id).then_some(last_slot);
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        if let Some(offset) = machine
+            .get()
+            .checked_sub(first_id.get())
+            .and_then(|slot| usize::try_from(slot).ok())
+            && let Some(&(candidate_id, candidate_slot)) = self.by_id.get(offset)
+            && candidate_id == machine
+        {
+            return Some(candidate_slot);
+        }
+        let index = self.by_id[1..last_index]
             .binary_search_by_key(&machine, |(id, _)| *id)
             .ok()?;
-        Some(self.by_id[index].1)
+        Some(self.by_id[1 + index].1)
     }
 
     pub fn len(&self) -> usize {
@@ -607,7 +627,28 @@ impl<'a> DescriptorRowView<'a> {
 
 #[inline]
 fn members_contains(members: &[usize], slot: usize) -> bool {
-    members.get(slot) == Some(&slot) || members.binary_search(&slot).is_ok()
+    let Some(&first) = members.first() else {
+        return false;
+    };
+    if slot <= first {
+        return slot == first;
+    }
+    let last_index = members.len() - 1;
+    let last = members[last_index];
+    if slot >= last {
+        return slot == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if members.get(slot) == Some(&slot) {
+        return true;
+    }
+    let offset = slot - first;
+    if members.get(offset) == Some(&slot) {
+        return true;
+    }
+    members[1..last_index].binary_search(&slot).is_ok()
 }
 
 impl<'a> From<&'a [DescriptorMachine]> for DescriptorRowView<'a> {
@@ -957,7 +998,7 @@ impl<'m> ModuleAnalyses<'m> {
         let dynamic_slots = self.dynamic_slots();
         if !dynamic_slots.is_empty()
             && reached.slots.iter().any(|slot| {
-                family.adapted(*slot).is_some() && dynamic_slots.binary_search(slot).is_ok()
+                family.adapted(*slot).is_some() && members_contains(dynamic_slots, *slot)
             })
         {
             return self
@@ -1423,10 +1464,7 @@ impl<'m> ModuleAnalyses<'m> {
             .enumerate()
             .filter_map(|(index, row)| {
                 let slot = self.machine_slots.slot(row.id)?;
-                dynamic_slots
-                    .binary_search(&slot)
-                    .is_ok()
-                    .then_some((index, slot))
+                members_contains(dynamic_slots, slot).then_some((index, slot))
             })
             .collect();
         if callers.is_empty() {
