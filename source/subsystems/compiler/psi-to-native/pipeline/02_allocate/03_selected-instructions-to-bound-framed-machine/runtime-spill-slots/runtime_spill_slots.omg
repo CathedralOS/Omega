@@ -366,3 +366,146 @@ public machine check_block_slot_interference(
 ) -> BlockSlotStepResult {
     step_block_slot_events_loop(events, 0u64, entry_state)
 }
+
+public data WindowPositionEntry [copy] {
+    block_index: u32;
+    inst_index: u32;
+    window_index: u32;
+    is_emitted: bool;
+}
+
+// 1:1 port of flat CSR window-position bucketing in `slot/slot.rs::assign`:
+// groups `(block_index, inst_index, is_emitted)` positions by `window_index`
+// in O(W + U) so each window iterates only its own positions.
+public machine bucket_window_positions(
+    window_count: u64,
+    positions: @[WindowPositionEntry],
+    offsets_out: @mutable [u64],
+    cursors: @mutable [u64],
+    bucketed_out: @mutable [WindowPositionEntry]
+) -> u64
+    requires window_count <= 256u64
+        && window_count < offsets_out.length
+        && window_count <= cursors.length
+        && positions.length <= bucketed_out.length
+        && positions.length <= 1048576u64
+{
+    zero_counts(window_count, cursors, 0u64);
+    let total_valid: u64 = count_positions(window_count, positions, cursors, 0u64, 0u64);
+    prefix_sum_offsets(window_count, cursors, offsets_out, 0u64, 0u64);
+    scatter_positions(window_count, positions, cursors, bucketed_out, 0u64);
+    total_valid
+
+    machine zero_counts(
+        window_count: u64,
+        counts: @mutable [u64],
+        window_index: u64
+    )
+        requires window_count <= counts.length && window_index <= window_count
+        terminates by window_count - window_index
+    {
+        transition window_index < window_count {
+            false -> {
+            },
+            true -> {
+                counts[window_index] = 0u64;
+                zero_counts(window_count, counts, window_index + 1u64)
+            }
+        }
+    }
+
+    machine count_positions(
+        window_count: u64,
+        positions: @[WindowPositionEntry],
+        counts: @mutable [u64],
+        pos_index: u64,
+        valid_count: u64
+    ) -> u64
+        requires window_count <= counts.length && pos_index <= positions.length && positions.length <= 1048576u64 && valid_count <= pos_index
+        terminates by positions.length - pos_index
+    {
+        transition pos_index < positions.length {
+            false -> valid_count,
+            true -> {
+                let entry: WindowPositionEntry = positions[pos_index];
+                let member: u64 = entry.window_index as u64;
+                match member < window_count {
+                    false -> count_positions(window_count, positions, counts, pos_index + 1u64, valid_count),
+                    true -> {
+                        match counts[member] < 1048576u64 {
+                            true -> {
+                                counts[member] = counts[member] + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                        count_positions(window_count, positions, counts, pos_index + 1u64, valid_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        window_count: u64,
+        cursors: @mutable [u64],
+        offsets_out: @mutable [u64],
+        window_index: u64,
+        running_offset: u64
+    )
+        requires window_count < offsets_out.length && window_count <= cursors.length && window_index <= window_count && running_offset <= 1048576u64
+        terminates by window_count - window_index
+    {
+        transition window_index < window_count {
+            false -> {
+                offsets_out[window_count] = running_offset;
+            },
+            true -> {
+                let bucket_len: u64 = cursors[window_index];
+                offsets_out[window_index] = running_offset;
+                cursors[window_index] = running_offset;
+                let next_offset: u64 = match bucket_len <= 1048576u64 - running_offset {
+                    true -> running_offset + bucket_len,
+                    false -> 1048576u64
+                };
+                prefix_sum_offsets(window_count, cursors, offsets_out, window_index + 1u64, next_offset)
+            }
+        }
+    }
+
+    machine scatter_positions(
+        window_count: u64,
+        positions: @[WindowPositionEntry],
+        cursors: @mutable [u64],
+        bucketed_out: @mutable [WindowPositionEntry],
+        pos_index: u64
+    )
+        requires window_count <= cursors.length && pos_index <= positions.length
+        terminates by positions.length - pos_index
+    {
+        transition pos_index < positions.length {
+            false -> {
+            },
+            true -> {
+                let entry: WindowPositionEntry = positions[pos_index];
+                let member: u64 = entry.window_index as u64;
+                match member < window_count {
+                    false -> {
+                    },
+                    true -> {
+                        let write_slot: u64 = cursors[member];
+                        match write_slot < bucketed_out.length {
+                            true -> {
+                                bucketed_out[write_slot] = entry;
+                                cursors[member] = write_slot + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    }
+                };
+                scatter_positions(window_count, positions, cursors, bucketed_out, pos_index + 1u64)
+            }
+        }
+    }
+}
