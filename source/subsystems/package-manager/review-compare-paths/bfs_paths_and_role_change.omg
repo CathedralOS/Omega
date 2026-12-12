@@ -69,12 +69,13 @@ machine bsearch_key(
     pkg_keys: @[u64; 16],
     lo: u64,
     hi: u64,
-    needle: u64,
-    rem: u64
+    needle: u64
 ) -> u64
-    terminates by rem
+    requires lo <= hi
+    requires hi <= 16u64
+    terminates by hi - lo
 {
-    transition (rem > 0u64 && lo < hi && hi <= 16u64) {
+    transition lo < hi {
         true -> {
             let span: u64 = hi - lo;
             let mid: u64 = lo + (span / 2u64);
@@ -86,10 +87,16 @@ machine bsearch_key(
                 false -> {
                     transition (val < needle) {
                         true -> {
-                            bsearch_key(pkg_keys, mid + 1u64, hi, needle, rem - 1u64)
+                            transition (mid < hi && hi - (mid + 1u64) < hi - lo) {
+                                true -> bsearch_key(pkg_keys, mid + 1u64, hi, needle),
+                                false -> NONE_IDX
+                            }
                         },
                         false -> {
-                            bsearch_key(pkg_keys, lo, mid, needle, rem - 1u64)
+                            transition (mid >= lo && mid - lo < hi - lo) {
+                                true -> bsearch_key(pkg_keys, lo, mid, needle),
+                                false -> NONE_IDX
+                            }
                         }
                     }
                 }
@@ -105,21 +112,29 @@ machine partition_edges_by_requester(
     edges: @[EdgeRow; 32],
     lo: u64,
     hi: u64,
-    requester_key: u64,
-    rem: u64
+    requester_key: u64
 ) -> u64
-    terminates by rem
+    requires lo <= hi
+    requires hi <= 32u64
+    ensures result <= 32u64
+    terminates by hi - lo
 {
-    transition (rem > 0u64 && lo < hi && hi <= 32u64) {
+    transition lo < hi {
         true -> {
             let span: u64 = hi - lo;
             let mid: u64 = lo + (span / 2u64);
             transition (edges[mid].requester_key < requester_key) {
                 true -> {
-                    partition_edges_by_requester(edges, mid + 1u64, hi, requester_key, rem - 1u64)
+                    transition (mid < hi && hi - (mid + 1u64) < hi - lo) {
+                        true -> partition_edges_by_requester(edges, mid + 1u64, hi, requester_key),
+                        false -> lo
+                    }
                 },
                 false -> {
-                    partition_edges_by_requester(edges, lo, mid, requester_key, rem - 1u64)
+                    transition (mid >= lo && mid - lo < hi - lo) {
+                        true -> partition_edges_by_requester(edges, lo, mid, requester_key),
+                        false -> lo
+                    }
                 }
             }
         },
@@ -145,17 +160,18 @@ machine relax_requester_edges_loop(
     root_idx: u64,
     parents: @mutable [ParentLink; 16],
     queue: @mutable [u64; 16],
-    q_tail: u64,
-    rem: u64
+    q_tail: u64
 ) -> RelaxOutcome
-    terminates by rem
+    requires pkg_count <= 16u64
+    requires edge_idx <= 32u64
+    terminates by 32u64 - edge_idx
 {
-    transition (rem > 0u64 && edge_idx < edge_count && edge_idx < 32u64) {
+    transition (edge_idx < edge_count && edge_idx < 32u64) {
         true -> {
             let e: EdgeRow = edges[edge_idx];
             transition (e.requester_key == req_key) {
                 true -> {
-                    let sel: u64 = bsearch_key(pkg_keys, 0u64, pkg_count, e.selected_key, 6u64);
+                    let sel: u64 = bsearch_key(pkg_keys, 0u64, pkg_count, e.selected_key);
                     transition (sel >= pkg_count || sel >= 16u64) {
                         true -> {
                             RelaxOutcome { status: ERR_INVALID_SOURCE_PATH, q_tail: q_tail }
@@ -176,8 +192,7 @@ machine relax_requester_edges_loop(
                                         root_idx,
                                         parents,
                                         queue,
-                                        q_tail + 1u64,
-                                        rem - 1u64
+                                        q_tail + 1u64
                                     )
                                 },
                                 false -> {
@@ -192,8 +207,7 @@ machine relax_requester_edges_loop(
                                         root_idx,
                                         parents,
                                         queue,
-                                        q_tail,
-                                        rem - 1u64
+                                        q_tail
                                     )
                                 }
                             }
@@ -225,18 +239,20 @@ machine bfs_loop(
     parents: @mutable [ParentLink; 16],
     queue: @mutable [u64; 16],
     q_head: u64,
-    q_tail: u64,
-    rem: u64
+    q_tail: u64
 ) -> BfsLoopOutcome
-    terminates by rem
+    requires pkg_count <= 16u64
+    requires edge_count <= 32u64
+    requires q_head <= 16u64
+    terminates by 16u64 - q_head
 {
-    transition (rem > 0u64 && q_head < q_tail && q_head < 16u64) {
+    transition (q_head < q_tail && q_head < 16u64) {
         true -> {
             let req_idx: u64 = queue[q_head];
             transition (req_idx < pkg_count && req_idx < 16u64) {
                 true -> {
                     let req_key: u64 = pkg_keys[req_idx];
-                    let first: u64 = partition_edges_by_requester(edges, 0u64, edge_count, req_key, 6u64);
+                    let first: u64 = partition_edges_by_requester(edges, 0u64, edge_count, req_key);
                     let rx: RelaxOutcome = relax_requester_edges_loop(
                         pkg_keys,
                         pkg_count,
@@ -248,15 +264,14 @@ machine bfs_loop(
                         root_idx,
                         parents,
                         queue,
-                        q_tail,
-                        32u64
+                        q_tail
                     );
                     transition (rx.status != PATH_OK) {
                         true -> {
                             BfsLoopOutcome { status: rx.status, pops: q_head + 1u64 }
                         },
                         false -> {
-                            bfs_loop(pkg_keys, pkg_count, edges, edge_count, root_idx, parents, queue, q_head + 1u64, rx.q_tail, rem - 1u64)
+                            bfs_loop(pkg_keys, pkg_count, edges, edge_count, root_idx, parents, queue, q_head + 1u64, rx.q_tail)
                         }
                     }
                 },
@@ -309,15 +324,15 @@ machine fill_package_identities_loop(
     pkg_keys: @[u64; 16],
     pkg_count: u64,
     package_index: u64,
-    identities: @mutable [u64; 16],
-    rem: u64
+    identities: @mutable [u64; 16]
 ) -> u64
-    terminates by rem
+    requires package_index <= 16u64
+    terminates by 16u64 - package_index
 {
-    transition (rem > 0u64 && package_index < pkg_count && package_index < 16u64) {
+    transition (package_index < pkg_count && package_index < 16u64) {
         true -> {
             identities[package_index] = key_identity(pkg_keys[package_index]);
-            fill_package_identities_loop(pkg_keys, pkg_count, package_index + 1u64, identities, rem - 1u64)
+            fill_package_identities_loop(pkg_keys, pkg_count, package_index + 1u64, identities)
         },
         false -> {
             package_index
@@ -347,7 +362,7 @@ public machine build_bfs_parents(
             }
         },
         false -> {
-            let root: u64 = bsearch_key(pkg_keys, 0u64, pkg_count, root_key, 6u64);
+            let root: u64 = bsearch_key(pkg_keys, 0u64, pkg_count, root_key);
             transition (root >= pkg_count || root >= 16u64) {
                 true -> {
                     BfsTable {
@@ -361,7 +376,7 @@ public machine build_bfs_parents(
                     }
                 },
                 false -> {
-                    _ = fill_package_identities_loop(pkg_keys, pkg_count, 0u64, @mutable identities, 16u64);
+                    _ = fill_package_identities_loop(pkg_keys, pkg_count, 0u64, @mutable identities);
                     let root_id: u64 = identities[root];
                     transition (edge_count == 0u64) {
                         true -> {
@@ -394,18 +409,7 @@ public machine build_bfs_parents(
                                 0u64,
                                 0u64
                             ];
-                            let bres: BfsLoopOutcome = bfs_loop(
-                                pkg_keys,
-                                pkg_count,
-                                edges,
-                                edge_count,
-                                root,
-                                @mutable parents,
-                                @mutable queue,
-                                0u64,
-                                1u64,
-                                16u64
-                            );
+                            let bres: BfsLoopOutcome = bfs_loop(pkg_keys, pkg_count, edges, edge_count, root, @mutable parents, @mutable queue, 0u64, 1u64);
                             BfsTable {
                                 status: bres.status,
                                 root_idx: root,
@@ -445,42 +449,35 @@ machine measure_depth_loop(
     edge_count: u64,
     cur: u64,
     depth: u64,
-    max_steps: u64,
-    rem: u64
+    max_steps: u64
 ) -> WalkDepthOutcome
-    terminates by rem
+    requires depth <= 16u64
+    terminates by 16u64 - depth
 {
-    transition (rem > 0u64 && cur != table.root_idx) {
+    transition (cur != table.root_idx && depth < 16u64) {
         true -> {
-            transition (depth < 16u64) {
+            let next_depth: u64 = depth + 1u64;
+            transition (next_depth > max_steps) {
                 true -> {
-                    let next_depth: u64 = depth + 1u64;
-                    transition (next_depth > max_steps) {
+                    WalkDepthOutcome { status: ERR_STEP_LIMIT_EXCEEDED, depth: next_depth }
+                },
+                false -> {
+                    transition (next_depth > table.pkg_count || cur >= 16u64) {
                         true -> {
-                            WalkDepthOutcome { status: ERR_STEP_LIMIT_EXCEEDED, depth: next_depth }
+                            WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: next_depth }
                         },
                         false -> {
-                            transition (next_depth > table.pkg_count || cur >= 16u64) {
+                            let link: ParentLink = table.parents[cur];
+                            transition (link.edge_idx >= edge_count || link.edge_idx >= 32u64) {
                                 true -> {
                                     WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: next_depth }
                                 },
                                 false -> {
-                                    let link: ParentLink = table.parents[cur];
-                                    transition (link.edge_idx >= edge_count || link.edge_idx >= 32u64) {
-                                        true -> {
-                                            WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: next_depth }
-                                        },
-                                        false -> {
-                                            measure_depth_loop(table, edge_count, link.requester_idx, next_depth, max_steps, rem - 1u64)
-                                        }
-                                    }
+                                    measure_depth_loop(table, edge_count, link.requester_idx, next_depth, max_steps)
                                 }
                             }
                         }
                     }
-                },
-                false -> {
-                    WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth }
                 }
             }
         },
@@ -497,12 +494,12 @@ machine collect_steps_loop(
     target_id: u64,
     steps: @mutable [PathStep; 16],
     step_idx: u64,
-    hashes: u64,
-    rem: u64
+    hashes: u64
 ) -> u64
-    terminates by rem
+    requires step_idx <= 16u64
+    terminates by 16u64 - step_idx
 {
-    transition (rem > 0u64 && cur != table.root_idx && cur < 16u64 && step_idx < 16u64 && hashes < 32u64) {
+    transition (cur != table.root_idx && cur < 16u64 && step_idx < 16u64 && hashes < 32u64) {
         true -> {
             let link: ParentLink = table.parents[cur];
             let e_idx: u64 = link.edge_idx;
@@ -529,7 +526,7 @@ machine collect_steps_loop(
                                 alias_id: e.alias_id,
                                 target_identity: target_id
                             };
-                            collect_steps_loop(table, edges, link.requester_idx, req_id, steps, step_idx + 1u64, hashes + 1u64, rem - 1u64)
+                            collect_steps_loop(table, edges, link.requester_idx, req_id, steps, step_idx + 1u64, hashes + 1u64)
                         }
                     }
                 },
@@ -547,17 +544,21 @@ machine collect_steps_loop(
 machine reverse_steps_loop(
     steps: @mutable [PathStep; 16],
     lo: u64,
-    hi: u64,
-    rem: u64
+    hi: u64
 ) -> u64
-    terminates by rem
+    requires lo <= hi
+    requires hi < 16u64
+    terminates by hi - lo
 {
-    transition (rem > 0u64 && lo < hi && hi < 16u64) {
+    transition lo < hi {
         true -> {
             let tmp: PathStep = steps[lo];
             steps[lo] = steps[hi];
             steps[hi] = tmp;
-            reverse_steps_loop(steps, lo + 1u64, hi - 1u64, rem - 1u64)
+            transition lo + 1u64 < hi - 1u64 {
+                true -> reverse_steps_loop(steps, lo + 1u64, hi - 1u64),
+                false -> 0u64
+            }
         },
         false -> {
             0u64
@@ -574,7 +575,10 @@ public machine reconstruct_shortest_path(
     max_steps: u64
 ) -> ReconstructedPath {
     mutable steps: [PathStep; 16] = empty_steps();
-    let idx: u64 = bsearch_key(pkg_keys, 0u64, table.pkg_count, target_key, 6u64);
+    let idx: u64 = match table.pkg_count <= 16u64 {
+        true -> bsearch_key(pkg_keys, 0u64, table.pkg_count, target_key),
+        false -> NONE_IDX
+    };
     transition (idx >= table.pkg_count || idx >= 16u64) {
         true -> {
             ReconstructedPath {
@@ -597,7 +601,7 @@ public machine reconstruct_shortest_path(
                     }
                 },
                 false -> {
-                    let md: WalkDepthOutcome = measure_depth_loop(table, edge_count, idx, 0u64, max_steps, 16u64);
+                    let md: WalkDepthOutcome = measure_depth_loop(table, edge_count, idx, 0u64, max_steps);
                     transition (md.status != PATH_OK) {
                         true -> {
                             ReconstructedPath {
@@ -610,10 +614,10 @@ public machine reconstruct_shortest_path(
                         },
                         false -> {
                             let start_id: u64 = key_identity(pkg_keys[idx]);
-                            let total_hashes: u64 = collect_steps_loop(table, edges, idx, start_id, @mutable steps, 0u64, 1u64, 16u64);
+                            let total_hashes: u64 = collect_steps_loop(table, edges, idx, start_id, @mutable steps, 0u64, 1u64);
                             transition (md.depth > 1u64 && md.depth <= 16u64) {
                                 true -> {
-                                    _ = reverse_steps_loop(@mutable steps, 0u64, md.depth - 1u64, 8u64);
+                                    _ = reverse_steps_loop(@mutable steps, 0u64, md.depth - 1u64);
                                     ReconstructedPath {
                                         status: PATH_OK,
                                         root_identity: table.root_identity,
@@ -646,12 +650,12 @@ machine collect_steps_precomputed_loop(
     current_package_index: u64,
     target_identity: u64,
     steps: @mutable [PathStep; 16],
-    step_index: u64,
-    rem: u64
+    step_index: u64
 ) -> u64
-    terminates by rem
+    requires step_index <= 16u64
+    terminates by 16u64 - step_index
 {
-    transition (rem > 0u64 && current_package_index != table.root_idx && current_package_index < 16u64 && step_index < 16u64) {
+    transition (current_package_index != table.root_idx && current_package_index < 16u64 && step_index < 16u64) {
         true -> {
             let link: ParentLink = table.parents[current_package_index];
             let edge_index: u64 = link.edge_idx;
@@ -666,7 +670,7 @@ machine collect_steps_precomputed_loop(
                         alias_id: edge_row.alias_id,
                         target_identity: target_identity
                     };
-                    collect_steps_precomputed_loop(table, edges, link.requester_idx, requester_identity, steps, step_index + 1u64, rem - 1u64)
+                    collect_steps_precomputed_loop(table, edges, link.requester_idx, requester_identity, steps, step_index + 1u64)
                 },
                 false -> {
                     step_index
@@ -690,7 +694,10 @@ public machine reconstruct_shortest_path_precomputed(
     max_steps: u64
 ) -> ReconstructedPath {
     mutable steps: [PathStep; 16] = empty_steps();
-    let package_index: u64 = bsearch_key(pkg_keys, 0u64, table.pkg_count, target_key, 6u64);
+    let package_index: u64 = match table.pkg_count <= 16u64 {
+        true -> bsearch_key(pkg_keys, 0u64, table.pkg_count, target_key),
+        false -> NONE_IDX
+    };
     transition (package_index >= table.pkg_count || package_index >= 16u64) {
         true -> {
             ReconstructedPath {
@@ -713,7 +720,7 @@ public machine reconstruct_shortest_path_precomputed(
                     }
                 },
                 false -> {
-                    let measured: WalkDepthOutcome = measure_depth_loop(table, edge_count, package_index, 0u64, max_steps, 16u64);
+                    let measured: WalkDepthOutcome = measure_depth_loop(table, edge_count, package_index, 0u64, max_steps);
                     transition (measured.status != PATH_OK) {
                         true -> {
                             ReconstructedPath {
@@ -726,10 +733,10 @@ public machine reconstruct_shortest_path_precomputed(
                         },
                         false -> {
                             let start_identity: u64 = table.package_identities[package_index];
-                            _ = collect_steps_precomputed_loop(table, edges, package_index, start_identity, @mutable steps, 0u64, 16u64);
+                            _ = collect_steps_precomputed_loop(table, edges, package_index, start_identity, @mutable steps, 0u64);
                             transition (measured.depth > 1u64 && measured.depth <= 16u64) {
                                 true -> {
-                                    _ = reverse_steps_loop(@mutable steps, 0u64, measured.depth - 1u64, 8u64);
+                                    _ = reverse_steps_loop(@mutable steps, 0u64, measured.depth - 1u64);
                                     ReconstructedPath {
                                         status: PATH_OK,
                                         root_identity: table.root_identity,

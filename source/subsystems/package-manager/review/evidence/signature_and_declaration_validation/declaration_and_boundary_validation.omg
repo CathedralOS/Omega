@@ -100,21 +100,20 @@ public machine validate_boundary_realization(
         requires base <= rows.length
         requires count <= rows.length - base
     {
-        search(rows, base, base + count, target_owner, target_path, count)
+        search(rows, base, base + count, target_owner, target_path)
 
         machine search(
             rows: @[ProviderRowKey],
             lo: u64,
             hi: u64,
             target_owner: u32,
-            target_path: u32,
-            budget: u64
+            target_path: u32
         ) -> u64
             requires lo <= hi
             requires hi <= rows.length
-            terminates by budget
+            terminates by hi - lo
         {
-            transition lo < hi && budget > 0u64 {
+            transition lo < hi {
                 false -> rows.length,
                 true -> {
                     let mid: u64 = lo + (hi - lo) / 2u64;
@@ -125,8 +124,16 @@ public machine validate_boundary_realization(
                         true -> mid,
                         false ->
                             match less {
-                                true -> search(rows, mid + 1u64, hi, target_owner, target_path, budget - 1u64),
-                                false -> search(rows, lo, mid, target_owner, target_path, budget - 1u64)
+                                true ->
+                                    match mid < hi && hi - (mid + 1u64) < hi - lo {
+                                        true -> search(rows, mid + 1u64, hi, target_owner, target_path),
+                                        false -> rows.length
+                                    },
+                                false ->
+                                    match mid >= lo && mid - lo < hi - lo {
+                                        true -> search(rows, lo, mid, target_owner, target_path),
+                                        false -> rows.length
+                                    }
                             }
                     }
                 }
@@ -156,7 +163,7 @@ public machine validate_projected_returned_borrows(
     has_return_type: bool,
     scratch: @mutable [u32]
 ) -> u8 {
-    walk(origins, result_path_ids, structural_param_count, has_return_type, scratch, 0u64, false, false, false, false, origins.length)
+    walk(origins, result_path_ids, structural_param_count, has_return_type, scratch, 0u64, false, false, false, false, 0u64)
 
     machine walk(
         origins: @[BorrowOriginEntry],
@@ -169,13 +176,13 @@ public machine validate_projected_returned_borrows(
         has_empty_proj: bool,
         seen_proj: bool,
         multi_proj: bool,
-        remaining: u64
+        idx: u64
     ) -> u8
-        requires remaining <= origins.length
+        requires idx <= origins.length
         requires scratch_len <= scratch.length
-        terminates by remaining
+        terminates by origins.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < origins.length {
             false ->
                 match scratch_len == 0u64 {
                     true -> 0u8,
@@ -194,7 +201,6 @@ public machine validate_projected_returned_borrows(
                         }
                 },
             true -> {
-                let idx: u64 = origins.length - remaining;
                 let o: BorrowOriginEntry = origins[idx];
                 match o.kind == 0u8 {
                     true ->
@@ -212,7 +218,7 @@ public machine validate_projected_returned_borrows(
                                     has_empty_proj,
                                     seen_proj,
                                     multi_proj,
-                                    remaining - 1u64
+                                    idx + 1u64
                                 )
                         },
                     false ->
@@ -248,7 +254,7 @@ public machine validate_projected_returned_borrows(
                                                             next_empty,
                                                             true,
                                                             multi_proj || seen_proj,
-                                                            remaining - 1u64
+                                                            idx + 1u64
                                                         )
                                                 }
                                             }
@@ -267,29 +273,36 @@ public machine validate_projected_returned_borrows(
         count: u64,
         dst: @mutable [u32],
         dst_start: u64
-    ) -> u8 {
-        step(src, start, dst, dst_start, false, 0u32, false, count)
+    ) -> u8
+        requires start <= src.length
+        requires count <= src.length - start
+        requires dst_start <= dst.length
+        requires count <= dst.length - dst_start
+    {
+        step(src, start, start + count, dst, dst_start, false, 0u32, false)
 
         machine step(
             src: @[u32],
             src_idx: u64,
+            src_end: u64,
             dst: @mutable [u32],
             dst_idx: u64,
             has_prev: bool,
             prev: u32,
-            saw_empty: bool,
-            remaining: u64
+            saw_empty: bool
         ) -> u8
-            terminates by remaining
+            requires src_idx <= src_end
+            requires src_end <= src.length
+            terminates by src_end - src_idx
         {
-            transition remaining > 0u64 {
+            transition src_idx < src_end {
                 false ->
                     match saw_empty {
                         true -> 1u8,
                         false -> 0u8
                     },
                 true ->
-                    match src_idx < src.length && dst_idx < dst.length {
+                    match dst_idx < dst.length {
                         false -> 2u8,
                         true -> {
                             let val: u32 = src[src_idx];
@@ -297,7 +310,7 @@ public machine validate_projected_returned_borrows(
                                 true -> 2u8,
                                 false -> {
                                     dst[dst_idx] = val;
-                                    step(src, src_idx + 1u64, dst, dst_idx + 1u64, true, val, saw_empty || (val == 0u32), remaining - 1u64)
+                                    step(src, src_idx + 1u64, src_end, dst, dst_idx + 1u64, true, val, saw_empty || (val == 0u32))
                                 }
                             }
                         }
@@ -315,7 +328,7 @@ public machine validate_projected_returned_borrows(
         match len <= 1u64 {
             true -> true,
             false -> {
-                sort_pass(buf, len, len - 1u64);
+                sort_pass(buf, len, 1u64);
                 check_unique(buf, len - 1u64)
             }
         }
@@ -323,20 +336,19 @@ public machine validate_projected_returned_borrows(
         machine sort_pass(
             buf: @mutable [u32],
             len: u64,
-            remaining: u64
+            i: u64
         )
             requires len <= buf.length
-            requires remaining <= len
-            terminates by remaining
+            requires i <= len
+            terminates by len - i
         {
-            transition remaining > 0u64 {
+            transition i < len {
                 false -> {
                 },
                 true -> {
-                    let i: u64 = len - remaining;
                     let key: u32 = buf[i];
                     insert_down(buf, i, key);
-                    sort_pass(buf, len, remaining - 1u64)
+                    sort_pass(buf, len, i + 1u64)
                 }
             }
         }
@@ -404,7 +416,7 @@ public machine validate_data_members(
 ) -> u8 {
     match !is_strictly_ordered_u64(retired_identities) {
         true -> 1u8,
-        false -> walk(members, retired_identities, members.length)
+        false -> walk(members, retired_identities, 0u64)
     }
 
     machine is_strictly_ordered_u64(
@@ -439,20 +451,19 @@ public machine validate_data_members(
         values: @[u64],
         needle: u64
     ) -> bool {
-        search(values, 0u64, values.length, needle, values.length)
+        search(values, 0u64, values.length, needle)
 
         machine search(
             values: @[u64],
             lo: u64,
             hi: u64,
-            needle: u64,
-            budget: u64
+            needle: u64
         ) -> bool
             requires lo <= hi
             requires hi <= values.length
-            terminates by budget
+            terminates by hi - lo
         {
-            transition lo < hi && budget > 0u64 {
+            transition lo < hi {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + (hi - lo) / 2u64;
@@ -461,8 +472,16 @@ public machine validate_data_members(
                         true -> true,
                         false ->
                             match cur < needle {
-                                true -> search(values, mid + 1u64, hi, needle, budget - 1u64),
-                                false -> search(values, lo, mid, needle, budget - 1u64)
+                                true ->
+                                    match mid < hi && hi - (mid + 1u64) < hi - lo {
+                                        true -> search(values, mid + 1u64, hi, needle),
+                                        false -> false
+                                    },
+                                false ->
+                                    match mid >= lo && mid - lo < hi - lo {
+                                        true -> search(values, lo, mid, needle),
+                                        false -> false
+                                    }
                             }
                     }
                 }
@@ -473,15 +492,14 @@ public machine validate_data_members(
     machine walk(
         members: @[DataMemberCoordinate],
         retired: @[u64],
-        remaining: u64
+        idx: u64
     ) -> u8
-        requires remaining <= members.length
-        terminates by remaining
+        requires idx <= members.length
+        terminates by members.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < members.length {
             false -> 0u8,
             true -> {
-                let idx: u64 = members.length - remaining;
                 let m: DataMemberCoordinate = members[idx];
                 match m.name_id == 0u32 {
                     true -> 2u8,
@@ -491,7 +509,7 @@ public machine validate_data_members(
                             false ->
                                 match m.has_identity && binary_contains_u64(retired, m.identity) {
                                     true -> 4u8,
-                                    false -> walk(members, retired, remaining - 1u64)
+                                    false -> walk(members, retired, idx + 1u64)
                                 }
                         }
                 }

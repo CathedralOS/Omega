@@ -70,7 +70,7 @@ public machine matches_normalized_lifetime_partition(
                 0u32,
                 0u32
             ];
-            walk(arguments, partition, @mutable first_seen, 0u64, arguments.length)
+            walk(arguments, partition, @mutable first_seen, 0u64, 0u64)
         }
     }
 
@@ -79,16 +79,15 @@ public machine matches_normalized_lifetime_partition(
         partition: @[u32],
         first_seen: @mutable [u32; 32],
         next_fresh: u64,
-        remaining: u64
+        idx: u64
     ) -> bool
         requires arguments.length == partition.length
-        requires remaining <= arguments.length
-        terminates by remaining
+        requires idx <= arguments.length
+        terminates by arguments.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < arguments.length {
             false -> true,
             true -> {
-                let idx: u64 = arguments.length - remaining;
                 let arg: u32 = arguments[idx];
                 let class: u64 = partition[idx] as u64;
                 match class == next_fresh {
@@ -109,7 +108,7 @@ public machine matches_normalized_lifetime_partition(
                                 };
                                 match next_fresh == 18446744073709551615u64 {
                                     true -> false,
-                                    false -> walk(arguments, partition, first_seen, next_fresh + 1u64, remaining - 1u64)
+                                    false -> walk(arguments, partition, first_seen, next_fresh + 1u64, idx + 1u64)
                                 }
                             }
                         }
@@ -122,12 +121,12 @@ public machine matches_normalized_lifetime_partition(
                                     true ->
                                         match first_seen[class] != arg {
                                             true -> false,
-                                            false -> walk(arguments, partition, first_seen, next_fresh, remaining - 1u64)
+                                            false -> walk(arguments, partition, first_seen, next_fresh, idx + 1u64)
                                         },
                                     false ->
                                         match matches_earlier_class(arguments, partition, class, arg, idx) {
                                             false -> false,
-                                            true -> walk(arguments, partition, first_seen, next_fresh, remaining - 1u64)
+                                            true -> walk(arguments, partition, first_seen, next_fresh, idx + 1u64)
                                         }
                                 }
                         }
@@ -186,7 +185,7 @@ public machine matches_normalized_lifetime_partition(
         requires arguments.length == partition.length
         requires prefix_len <= arguments.length
     {
-        scan(arguments, partition, class, arg, prefix_len, prefix_len)
+        scan(arguments, partition, class, arg, prefix_len, 0u64)
 
         machine scan(
             arguments: @[u32],
@@ -194,22 +193,20 @@ public machine matches_normalized_lifetime_partition(
             class: u64,
             arg: u32,
             prefix_len: u64,
-            remaining: u64
+            pos: u64
         ) -> bool
             requires arguments.length == partition.length
             requires prefix_len <= arguments.length
-            requires remaining <= prefix_len
-            terminates by remaining
+            requires pos <= prefix_len
+            terminates by prefix_len - pos
         {
-            transition remaining > 0u64 {
+            transition pos < prefix_len {
                 false -> false,
-                true -> {
-                    let pos: u64 = prefix_len - remaining;
+                true ->
                     match (partition[pos] as u64) == class {
                         true -> arguments[pos] == arg,
-                        false -> scan(arguments, partition, class, arg, prefix_len, remaining - 1u64)
+                        false -> scan(arguments, partition, class, arg, prefix_len, pos + 1u64)
                     }
-                }
             }
         }
     }
@@ -225,36 +222,31 @@ public machine lookup_static_kind(
 ) -> u8 {
     match scope_idx >= scopes.length {
         true -> 0u8,
-        false -> walk(scopes, binders, scope_idx, ordinal, 128u64)
+        false -> walk(scopes, binders, scope_idx, ordinal)
     }
 
     machine walk(
         scopes: @[ScopeFrame],
         binders: @[u8],
         cur_idx: u64,
-        ordinal: u64,
-        budget: u64
+        ordinal: u64
     ) -> u8
         requires cur_idx < scopes.length
-        terminates by budget
+        terminates by cur_idx
     {
-        transition budget > 0u64 {
-            false -> 0u8,
+        let sc: ScopeFrame = scopes[cur_idx];
+        match ordinal < sc.static_offset {
             true -> {
-                let sc: ScopeFrame = scopes[cur_idx];
-                match ordinal < sc.static_offset {
-                    true ->
-                        match !sc.has_outer || sc.outer_idx >= scopes.length {
-                            true -> 0u8,
-                            false -> walk(scopes, binders, sc.outer_idx, ordinal, budget - 1u64)
-                        },
-                    false -> {
-                        let local: u64 = ordinal - sc.static_offset;
-                        match local < sc.binder_count {
-                            false -> 0u8,
-                            true -> read_binder(binders, sc.first_binder, local)
-                        }
-                    }
+                transition sc.has_outer && sc.outer_idx < cur_idx {
+                    false -> 0u8,
+                    true -> walk(scopes, binders, sc.outer_idx, ordinal)
+                }
+            },
+            false -> {
+                let local: u64 = ordinal - sc.static_offset;
+                match local < sc.binder_count {
+                    false -> 0u8,
+                    true -> read_binder(binders, sc.first_binder, local)
                 }
             }
         }
@@ -282,25 +274,23 @@ public machine validate_lifetimes(
     ordinals: @[u32],
     scope_lifetimes: u64
 ) -> bool {
-    walk(ordinals, scope_lifetimes, ordinals.length)
+    walk(ordinals, scope_lifetimes, 0u64)
 
     machine walk(
         ordinals: @[u32],
         scope_lifetimes: u64,
-        remaining: u64
+        pos: u64
     ) -> bool
-        requires remaining <= ordinals.length
-        terminates by remaining
+        requires pos <= ordinals.length
+        terminates by ordinals.length - pos
     {
-        transition remaining > 0u64 {
+        transition pos < ordinals.length {
             false -> true,
-            true -> {
-                let pos: u64 = ordinals.length - remaining;
+            true ->
                 match (ordinals[pos] as u64) >= scope_lifetimes {
                     true -> false,
-                    false -> walk(ordinals, scope_lifetimes, remaining - 1u64)
+                    false -> walk(ordinals, scope_lifetimes, pos + 1u64)
                 }
-            }
         }
     }
 }
@@ -322,7 +312,7 @@ public machine validate_native_callback_parameters(
                         true -> 3u8,
                         false -> {
                             let total: u64 = formal_name_ids.length + callbacks.length;
-                            walk(formal_name_ids, callbacks, total, callbacks.length)
+                            walk(formal_name_ids, callbacks, total, 0u64)
                         }
                     }
             }
@@ -332,15 +322,14 @@ public machine validate_native_callback_parameters(
         formal_name_ids: @[u32],
         callbacks: @[NativeCallbackParam],
         total: u64,
-        remaining: u64
+        idx: u64
     ) -> u8
-        requires remaining <= callbacks.length
-        terminates by remaining
+        requires idx <= callbacks.length
+        terminates by callbacks.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < callbacks.length {
             false -> 0u8,
             true -> {
-                let idx: u64 = callbacks.length - remaining;
                 let cb: NativeCallbackParam = callbacks[idx];
                 match cb.name_id == 0u32 || cb.binder_id == 0u32 {
                     true -> 2u8,
@@ -355,7 +344,7 @@ public machine validate_native_callback_parameters(
                                         idx
                                     ) {
                                     true -> 4u8,
-                                    false -> walk(formal_name_ids, callbacks, total, remaining - 1u64)
+                                    false -> walk(formal_name_ids, callbacks, total, idx + 1u64)
                                 }
                         }
                 }
@@ -414,29 +403,28 @@ public machine validate_evidence_parameters(
     lifetime_pool: @[u32],
     scope_lifetimes: u64
 ) -> u8 {
-    let impl_count: u64 = count_impl_slots(binder_kinds, 0u64, binder_kinds.length);
+    let impl_count: u64 = count_impl_slots(binder_kinds, 0u64, 0u64);
     match impl_count != bounds.length {
         true -> 1u8,
-        false -> walk_bounds(bounds, lifetime_pool, scope_lifetimes, bounds.length)
+        false -> walk_bounds(bounds, lifetime_pool, scope_lifetimes, 0u64)
     }
 
     machine count_impl_slots(
         binder_kinds: @[u8],
         acc: u64,
-        remaining: u64
+        pos: u64
     ) -> u64
-        requires remaining <= binder_kinds.length
-        terminates by remaining
+        requires pos <= binder_kinds.length
+        terminates by binder_kinds.length - pos
     {
-        transition remaining > 0u64 {
+        transition pos < binder_kinds.length {
             false -> acc,
             true -> {
-                let pos: u64 = binder_kinds.length - remaining;
                 let next_acc: u64 = match binder_kinds[pos] == 2u8 && acc < 18446744073709551615u64 {
                     true -> acc + 1u64,
                     false -> acc
                 };
-                count_impl_slots(binder_kinds, next_acc, remaining - 1u64)
+                count_impl_slots(binder_kinds, next_acc, pos + 1u64)
             }
         }
     }
@@ -445,15 +433,14 @@ public machine validate_evidence_parameters(
         bounds: @[ConformanceBoundRow],
         lifetime_pool: @[u32],
         scope_lifetimes: u64,
-        remaining: u64
+        idx: u64
     ) -> u8
-        requires remaining <= bounds.length
-        terminates by remaining
+        requires idx <= bounds.length
+        terminates by bounds.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < bounds.length {
             false -> 0u8,
             true -> {
-                let idx: u64 = bounds.length - remaining;
                 let row: ConformanceBoundRow = bounds[idx];
                 match (row.binder_ordinal as u64) != idx {
                     true -> 2u8,
@@ -463,7 +450,7 @@ public machine validate_evidence_parameters(
                             false ->
                                 match check_lifetime_slice(lifetime_pool, row.first_lifetime, row.lifetime_count, scope_lifetimes) {
                                     false -> 4u8,
-                                    true -> walk_bounds(bounds, lifetime_pool, scope_lifetimes, remaining - 1u64)
+                                    true -> walk_bounds(bounds, lifetime_pool, scope_lifetimes, idx + 1u64)
                                 }
                         }
                 }
@@ -479,27 +466,25 @@ public machine validate_evidence_parameters(
     ) -> bool {
         match start > pool.length || pool.length - start < count {
             true -> false,
-            false -> scan(pool, start, scope_lifetimes, count)
+            false -> scan(pool, start, start + count, scope_lifetimes)
         }
 
         machine scan(
             pool: @[u32],
             cur: u64,
-            scope_lifetimes: u64,
-            remaining: u64
+            end: u64,
+            scope_lifetimes: u64
         ) -> bool
-            terminates by remaining
+            requires cur <= end
+            requires end <= pool.length
+            terminates by end - cur
         {
-            transition remaining > 0u64 {
+            transition cur < end {
                 false -> true,
                 true ->
-                    match cur < pool.length {
-                        false -> false,
-                        true ->
-                            match (pool[cur] as u64) >= scope_lifetimes {
-                                true -> false,
-                                false -> scan(pool, cur + 1u64, scope_lifetimes, remaining - 1u64)
-                            }
+                    match (pool[cur] as u64) >= scope_lifetimes {
+                        true -> false,
+                        false -> scan(pool, cur + 1u64, end, scope_lifetimes)
                     }
             }
         }
