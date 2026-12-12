@@ -4112,6 +4112,25 @@ public machine contract_type_args_lparen(
     }
 }
 
+public machine slice_bracket_has_dot2(
+    ts: @|lex|::TokenStream,
+    j: u64,
+    depth: u64
+) -> bool
+    terminates?
+{
+    let tk: u16 = |lcor|::tok_kind(ts, j);
+    transition {
+        j >= 4094 || j > ts.count || tk == |lex|::TOK_EOF || tk == |lex|::TOK_SEMI -> false,
+        depth == 1 && tk == |lex|::TOK_DOT2 -> true,
+        tk == |lex|::TOK_LBRACKET && depth < 16 -> slice_bracket_has_dot2(ts, j + 1, depth + 1),
+        tk == |lex|::TOK_LBRACKET -> false,
+        tk == |lex|::TOK_RBRACKET && depth == 1 -> false,
+        tk == |lex|::TOK_RBRACKET && depth > 1 -> slice_bracket_has_dot2(ts, j + 1, depth - 1),
+        _ -> slice_bracket_has_dot2(ts, j + 1, depth)
+    }
+}
+
 public machine lower_slice_arg(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -4220,23 +4239,6 @@ public machine lower_slice_arg(
         transition pid > 0 && pid < 128 && (ir.places[pid].type_id == |psi|::TY_SLICE || ir.places[pid].type_id == |psi|::TY_ARRAY) {
             true -> dispatch_range(src, prog, ts, i, want_elem, want_mut, pos, base, ir),
             _ -> pass_through_slice(src, prog, ts, i, want_mut, pos, base, ir)
-        }
-    }
-    machine slice_bracket_has_dot2(
-        ts: @|lex|::TokenStream,
-        j: u64,
-        depth: u64
-    ) -> bool
-        terminates?
-    {
-        let tk: u16 = |lcor|::tok_kind(ts, j);
-        transition {
-            j >= 4094 || j > ts.count || tk == |lex|::TOK_EOF || tk == |lex|::TOK_SEMI -> false,
-            depth == 1 && tk == |lex|::TOK_DOT2 -> true,
-            tk == |lex|::TOK_LBRACKET && depth < 16 -> slice_bracket_has_dot2(ts, j + 1, depth + 1),
-            tk == |lex|::TOK_RBRACKET && depth == 1 -> false,
-            tk == |lex|::TOK_RBRACKET && depth > 1 -> slice_bracket_has_dot2(ts, j + 1, depth - 1),
-            _ -> slice_bracket_has_dot2(ts, j + 1, depth)
         }
     }
     machine pass_through_slice(
@@ -6031,8 +6033,10 @@ public machine lower_index_read(
     let a_pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let a_len: u64 = |lcor|::tok_len(ts, i);
     let pid: u64 = |lcor|::lookup_place(src, ir, a_pos, a_len);
-    transition pid > 0 && pid < |psi|::MAX_PLACES {
-        true -> eval_idx(src, prog, ts, i + 2, a_pos, pid, expected_ty, base, ir),
+    transition {
+        pid > 0 && pid < |psi|::MAX_PLACES && i < 4090 && ir.places[pid].type_id == |psi|::TY_SLICE && (expected_ty == |psi|::TY_SLICE || expected_ty == |psi|::TY_NONE) && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET && slice_bracket_has_dot2(ts, i + 2, 1) ->
+            lower_slice_arg(src, prog, ts, i, |psi|::TY_NONE, false, base, ir),
+        pid > 0 && pid < |psi|::MAX_PLACES -> eval_idx(src, prog, ts, i + 2, a_pos, pid, expected_ty, base, ir),
         _ -> try_const_arr_idx(src, prog, ts, i, a_pos, a_len, expected_ty, base, ir)
     }
     machine try_const_arr_idx(

@@ -3367,15 +3367,20 @@ public machine check_cmp_inst(
                     _ -> false
                 }
         };
+        let known: u64 = match !always_t && !always_f && op >= |psi|::OP_CMP_LT && op <= |psi|::OP_CMP_NEQ && ir.vals[a0].type_id == ir.vals[a1].type_id
+                && |psi|::int_bit_width(ir.vals[a0].type_id) > 1 && !is_flt && !is_sl {
+            true -> |crel|::known_comparison_guard(ir, cs, ins, idx, ir.block_count),
+            _ -> 2
+        };
         transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1 {
             true ->
                 record_bool(
                     dst,
-                    match always_t {
+                    match always_t || known == 1 {
                         true -> 1,
                         _ -> 0
                     },
-                    match always_f {
+                    match always_f || known == 0 {
                         true -> 0,
                         _ -> 1
                     },
@@ -5043,7 +5048,7 @@ public machine check_shift_inst(
             tight_ok -> |cint|::sm_clamp(|cint|::sm_max(sm_shr_bound(hi0, sh_lo), sm_shr_bound(hi0, sh_hi)), cmin, cmax),
             _ -> cmax
         };
-        transition {
+        let ok: bool = match {
             cs.val_known[a0] != 1 || cs.val_known[a1] != 1 -> |cint|::reject(cs, |cst|::CHK_SHIFT_RANGE, idx, ins.src_tok),
             ins.imm == |psi|::ARITH_WRAP && tight_ok -> |cint|::set_val_bounds(dst, rlo, rhi, cs),
             ins.imm == |psi|::ARITH_WRAP -> |cint|::set_val_bounds(dst, cmin, cmax, cs),
@@ -5052,7 +5057,17 @@ public machine check_shift_inst(
             exact_ok -> |cint|::set_val_bounds(dst, rlo, rhi, cs),
             is_shl && cnt_ok -> |cint|::reject(cs, |cst|::CHK_SHIFT_RESULT_RANGE, idx, ins.src_tok),
             _ -> |cint|::reject(cs, |cst|::CHK_SHIFT_RANGE, idx, ins.src_tok)
-        }
+        };
+        // For a nonnegative value, a right shift by an in-range count
+        // divides by a positive power of two. Both value and count must
+        // be positive for the result to be strictly smaller.
+        match {
+            ok && ins.op == |psi|::OP_SHR && tight_ok && lo0.neg == 0 && lo0.mag > 0 && sh_lo > 0 -> |crel|::record_rel_lt(dst, a0, cs),
+            ok && ins.op == |psi|::OP_SHR && tight_ok && lo0.neg == 0 -> |crel|::record_rel_le(dst, a0, cs),
+            _ -> {
+            }
+        };
+        ok
     }
     machine do_sat(
         dst: u64,

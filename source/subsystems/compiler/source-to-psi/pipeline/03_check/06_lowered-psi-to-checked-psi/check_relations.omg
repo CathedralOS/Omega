@@ -2137,7 +2137,7 @@ public machine float_meanings_equal(
 // A branch already narrowed its Boolean to a singleton. At a join the
 // normal CFG merge widens it again. Consume only still-live decisions on
 // identical value versions. IEEE < and >= are not complements on NaNs.
-public machine known_float_guard(
+public machine known_comparison_guard(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     comparison: |psi|::Inst,
@@ -2160,7 +2160,7 @@ public machine known_float_guard(
             };
             transition result < 2 {
                 true -> result,
-                _ -> known_float_guard(ir, cs, comparison, before, block - 1)
+                _ -> known_comparison_guard(ir, cs, comparison, before, block - 1)
             }
         },
         _ -> 2
@@ -2172,8 +2172,25 @@ public machine known_float_guard(
         definition: u64,
         decision: u64
     ) -> u64 {
-        transition definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_FCMP {
-            true -> {
+        // A comparison may be inverted after branching on it. Integer
+        // equality and inequality are complements on the exact same
+        // values. Reversed integer order comparisons are complements too.
+        let integer: bool = comparison.op >= |psi|::OP_CMP_LT && comparison.op <= |psi|::OP_CMP_NEQ;
+        transition {
+            integer && definition > 0 && definition < |psi|::MAX_INSTS -> {
+                let earlier: |psi|::Inst = ir.insts[definition];
+                let unchanged: bool = earlier.arg0 == comparison.arg0 && earlier.arg1 == comparison.arg1;
+                let reversed: bool = earlier.arg0 == comparison.arg1 && earlier.arg1 == comparison.arg0;
+                let equality: bool = (earlier.op == |psi|::OP_CMP_EQ && comparison.op == |psi|::OP_CMP_NEQ) || (earlier.op == |psi|::OP_CMP_NEQ
+                    && comparison.op == |psi|::OP_CMP_EQ);
+                let order: bool = (earlier.op == |psi|::OP_CMP_LT && comparison.op == |psi|::OP_CMP_LE) || (earlier.op == |psi|::OP_CMP_LE && comparison.op == |psi|::OP_CMP_LT);
+                match {
+                    unchanged && earlier.op == comparison.op -> decision,
+                    (equality && unchanged) || (order && reversed) -> decision ^ 1,
+                    _ -> 2
+                }
+            },
+            definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_FCMP && comparison.op == |psi|::OP_FCMP -> {
                 let previous: |psi|::Inst = ir.insts[definition];
                 let complement: bool = (previous.imm == |psi|::FCMP_EQ && comparison.imm == |psi|::FCMP_NEQ) || (previous.imm == |psi|::FCMP_NEQ
                     && comparison.imm == |psi|::FCMP_EQ);
@@ -3326,7 +3343,12 @@ machine val_reads_place_field(
         requires di < |psi|::MAX_INSTS
     {
         let ins: |psi|::Inst = ir.insts[di];
-        let is_whole: bool = (ins.op == |psi|::OP_READ || ins.op == |psi|::OP_SLICE_LEN) && ins.arg0 == pid;
+        // A projected element write affects a slice's contents but cannot
+        // rebind the parameter's descriptor. A whole-place replacement
+        // still invalidates length observations in val_reads_place.
+        let length: bool = ins.op == |psi|::OP_SLICE_LEN && pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM
+            && ir.places[pid].type_id == |psi|::TY_SLICE;
+        let is_whole: bool = (ins.op == |psi|::OP_READ || (ins.op == |psi|::OP_SLICE_LEN && !length)) && ins.arg0 == pid;
         let is_same_f: bool = (ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ) && ins.arg0 == pid && ins.arg1 == f_idx;
         is_whole || is_same_f
     }

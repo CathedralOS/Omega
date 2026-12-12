@@ -2287,7 +2287,7 @@ public machine check_fcmp_inst(
         };
         let guard: u64 = match always_t || always_f {
             true -> 2,
-            _ -> |crel|::known_float_guard(ir, cs, ins, idx, ir.block_count)
+            _ -> |crel|::known_comparison_guard(ir, cs, ins, idx, ir.block_count)
         };
         let blo: u64 = match always_t || guard == 1 {
             true -> 1,

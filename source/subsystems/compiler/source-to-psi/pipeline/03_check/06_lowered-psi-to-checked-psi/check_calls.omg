@@ -664,7 +664,7 @@ machine release_one_call_loan(
     )
         requires vid < |psi|::MAX_VALS
     {
-        let di: u64 = argument_def(prog, ir, vid, |psi|::MAX_INSTS);
+        let di: u64 = |psi|::domain_source_inst(prog, ir, vid, |psi|::MAX_INSTS);
         let consumed_record: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_MOVE && ir.insts[di].arg1 == |psi|::FIELD_WHOLE
             && |psi|::is_data_type(|psi|::strip_domains(prog, ir.insts[di].type_id));
         let lid: u64 = match {
@@ -825,27 +825,6 @@ machine release_one_call_loan(
         transition loan > 0 && loan < 32 && cs.loan_carrier[loan] == 0 && cs.loan_active[loan] == |cst|::LOAN_ACTIVE && ((cs.loan_val[loan] as u64) == source
                 || (cs.loan_val[loan] as u64) == argument) {
             true -> loan,
-            _ -> 0
-        }
-    }
-    machine argument_def(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        vid: u64,
-        before: u64
-    ) -> u64
-        terminates by before
-    {
-        let di: u64 = |psi|::defining_inst(ir, vid, before);
-        transition di > 0 && di < before && di < |psi|::MAX_INSTS {
-            true -> {
-                let ins: |psi|::Inst = ir.insts[di];
-                transition (ins.op == |psi|::OP_ADMIT_DOMAIN || ins.op == |psi|::OP_STRIP_DOMAIN) && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS
-                        && |psi|::strip_domains(prog, ir.vals[ins.arg0].type_id) == |psi|::strip_domains(prog, ins.type_id) {
-                    true -> argument_def(prog, ir, ins.arg0, di),
-                    _ -> di
-                }
-            },
             _ -> 0
         }
     }
@@ -2116,7 +2095,7 @@ public machine check_call_inst(
                             && |psi|::type_domain_mask(prog, exp_ty) != 0 && |psi|::type_domain_mask(prog, got_ty) == |psi|::type_domain_mask(prog, exp_ty);
                         // For borrowed array parameters (`ir.borrowed_array_params[pid]`), `elem_type` holds the
                         // array's element type (e.g. `i32 in Wrapping`), not a domain on the array itself.
-                        let di_a: u64 = ir.vals[avid].def_inst;
+                        let di_a: u64 = |psi|::domain_source_inst(prog, ir, avid, |psi|::MAX_INSTS);
                         let dp_a: u64 = match di_a > 0 && di_a < |psi|::MAX_INSTS && (ir.insts[di_a].op == |psi|::OP_READ || ir.insts[di_a].op == |psi|::OP_REBORROW) {
                             true -> ir.insts[di_a].arg0,
                             _ -> 0

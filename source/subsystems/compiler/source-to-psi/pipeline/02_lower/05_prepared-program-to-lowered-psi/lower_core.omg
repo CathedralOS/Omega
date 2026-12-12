@@ -2523,10 +2523,7 @@ public machine arg_domain_matches(
     // For borrowed array parameters (`ir.borrowed_array_params[pid]`), `elem_type` holds the
     // array's element type (e.g. `i32 in Wrapping`), not a domain on the array itself; element
     // domain compatibility is checked separately by `arr_elem_domain_matches`.
-    let di: u64 = match res.val_id > 0 && res.val_id < |psi|::MAX_VALS {
-        true -> ir.vals[res.val_id].def_inst,
-        _ -> 0
-    };
+    let di: u64 = |psi|::domain_source_inst(prog, ir, res.val_id, |psi|::MAX_INSTS);
     let dp: u64 = match di > 0 && di < |psi|::MAX_INSTS && (ir.insts[di].op == |psi|::OP_READ || ir.insts[di].op == |psi|::OP_REBORROW) {
         true -> ir.insts[di].arg0,
         _ -> 0
@@ -2596,7 +2593,7 @@ public machine arr_elem_domain_matches(
     {
         let p: |ptab|::Param = prog.params[p_slot];
         let exp_m: u64 = parse_arr_elem_dom_mask(src, prog, p.type_start, p.type_len, callee_fid);
-        let di: u64 = ir.vals[vid].def_inst;
+        let di: u64 = |psi|::domain_source_inst(prog, ir, vid, |psi|::MAX_INSTS);
         let got_m: u64 = match di > 0 && di < |psi|::MAX_INSTS {
             true -> read_arg_elem_mask(prog, di, ir),
             _ -> 0

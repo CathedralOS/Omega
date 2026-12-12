@@ -2733,9 +2733,17 @@ machine transferred_scalar(
                         field && (offset < start || offset - start >= layout.byte_size) -> transferred_scalar(prog, body, place, before - 1, offset, scalar),
                         offset >= start && offset - start < layout.byte_size && |psi|::is_data_type(instruction.type_id) && definition > 0 && definition < before - 1 && definition < before && definition < |psi|::MAX_INSTS -> {
                             let capture: |psi|::Inst = body.insts[definition];
-                            transition capture.type_id == instruction.type_id && (capture.op == |psi|::OP_READ || (capture.op == |psi|::OP_MOVE
-                                    && capture.arg1 == |psi|::FIELD_WHOLE)) {
-                                true -> transferred_scalar(prog, body, capture.arg0, definition, offset - start, scalar),
+                            // Match emit_record_zero_init's complete typed constant/store
+                            // pair. The scalar must fit wholly within this record's layout.
+                            let zero: bool = !field && instruction.type_id == body.places[place].type_id && instruction.arg1 == 0 && instruction.imm == 0
+                                && definition == before - 2 && body.vals[value].kind == |psi|::VAL_CONST_INT && body.vals[value].type_id == |psi|::TY_U64
+                                && capture.op == |psi|::OP_CONST_INT && capture.type_id == |psi|::TY_U64 && capture.dst == value && capture.arg0 == 0
+                                && capture.arg1 == 0 && capture.imm == 0 && |cint|::is_interval_int_ty(scalar) && |psi|::scalar_byte_size(scalar) > 0
+                                && |psi|::scalar_byte_size(scalar) <= layout.byte_size - (offset - start);
+                            transition {
+                                zero -> value,
+                                capture.type_id == instruction.type_id && (capture.op == |psi|::OP_READ || (capture.op == |psi|::OP_MOVE && capture.arg1 == |psi|::FIELD_WHOLE)) ->
+                                    transferred_scalar(prog, body, capture.arg0, definition, offset - start, scalar),
                                 _ -> 0
                             }
                         },

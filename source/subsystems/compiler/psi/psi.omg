@@ -4091,6 +4091,34 @@ public machine local_view_binding(
     }
 }
 
+// Domain admission and stripping preserve the carrier. Stop at the
+// defining instruction of the same underlying value, always walking
+// to an earlier definition and never across an ordinary conversion.
+public machine domain_source_inst(
+    program: @|program_ops|::ProgramArena,
+    body: @TerminalMachine,
+    value: u64,
+    before: u64
+) -> u64
+    terminates by before
+{
+    let definition: u64 = defining_inst(body, value, before);
+    transition definition > 0 && definition < before && definition < MAX_INSTS {
+        true -> {
+            let instruction: Inst = body.insts[definition];
+            let source: u64 = instruction.arg0;
+            transition (instruction.op == OP_ADMIT_DOMAIN || instruction.op == OP_STRIP_DOMAIN) && source > 0 && source < MAX_VALS && strip_domains(
+                    program,
+                    body.vals[source].type_id
+                ) == strip_domains(program, instruction.type_id) {
+                true -> domain_source_inst(program, body, source, definition),
+                _ -> definition
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine view_producer(
     body: @TerminalMachine,
     value_id: u64,

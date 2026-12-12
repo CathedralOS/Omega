@@ -2552,8 +2552,7 @@ machine lower_acyclic_leaf_call(
         transition {
             k == pc && |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST -> {
                 let out: |lcor|::ExprResult = emit_specialized_call_after_args(src, prog, mono, cur + 1, cid, cid, vals, pc, rty, |psi|::TY_NONE, pos, ir);
-                |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out.val_id, ir);
-                out
+                |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out, ir)
             },
             k < pc && k < 32 && cur < 4094 -> step_la(src, prog, mono, ts, cur, cid, fp, pc, k, vals, rty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 131, pos)
@@ -3429,8 +3428,7 @@ machine lower_acyclic_call_body(
                     pos,
                     ir
                 );
-                |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out.val_id, ir);
-                out
+                |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out, ir)
             },
             k < pc && k < 32 && cur < 4094 -> step_a(src, prog, mono, ts, cur, cid, contract_id, fp, pc, k, vals, subst, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)
@@ -3989,8 +3987,7 @@ public machine lower_acyclic_call(
                     pos,
                     ir
                 );
-                |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out.val_id, ir);
-                out
+                |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out, ir)
             },
             k < pc && k < 32 && cur < 4094 -> step_a(src, prog, mono, ts, cur, cid, fp, pc, k, vals, subst, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)
@@ -6314,7 +6311,7 @@ public machine lower_index_read_mono(
     let a_pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let a_len: u64 = |lcor|::tok_len(ts, i);
     let pid: u64 = |lcor|::lookup_place(src, ir, a_pos, a_len);
-    transition pid > 0 && pid < |psi|::MAX_PLACES {
+    transition pid > 0 && pid < |psi|::MAX_PLACES && !(ir.places[pid].type_id == |psi|::TY_SLICE && i < 4090 && |lidx|::slice_bracket_has_dot2(ts, i + 2, 1)) {
         true -> eval_idx_m(src, prog, mono, ts, i, a_pos, pid, expected_ty, base, ir),
         _ -> |lidx|::lower_index_read(src, prog, ts, i, base, expected_ty, ir)
     }
