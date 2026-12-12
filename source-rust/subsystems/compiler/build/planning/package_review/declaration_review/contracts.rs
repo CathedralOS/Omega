@@ -601,6 +601,48 @@ impl PolicySource<'_> {
                     })
                     .collect::<Result<_, _>>()?,
             ),
+            ExpressionNode::StructLiteral(literal) => {
+                let case_symbol = literal.case_symbol.filter(|symbol| symbol.is_valid());
+                let plain_application = !literal.application_type.is_valid()
+                    || (self
+                        .typed()
+                        .type_reference_table
+                        .contains_type_reference(literal.application_type)
+                        && matches!(
+                            self.typed()
+                                .type_reference_table
+                                .type_reference(literal.application_type),
+                            TypeReferenceNode::Named { symbol, .. }
+                                if *symbol == literal.type_symbol
+                        ));
+                if literal.package.is_some()
+                    || literal.zero_omitted_fields
+                    || !plain_application
+                    || !literal.type_symbol.is_valid()
+                    || (literal.case_name.is_some() && case_symbol.is_none())
+                {
+                    return Err(unavailable("a contract constructor expression"));
+                }
+                let data = self.nominal(literal.type_symbol)?;
+                let case = case_symbol.map(|symbol| self.nominal(symbol)).transpose()?;
+                let mut fields = Vec::with_capacity(literal.fields.len());
+                for field in self.typed().expression_table.struct_fields(literal.fields) {
+                    if !field.field_symbol.is_valid() {
+                        return Err(unavailable("an unresolved contract constructor field"));
+                    }
+                    fields.push(review_evidence::record::PackageReviewConstructorField {
+                        field: self.nominal(field.field_symbol)?,
+                        value: self.scoped_expression_in(
+                            field.value,
+                            scope,
+                            exposure,
+                            match_subjects,
+                            depth + 1,
+                        )?,
+                    });
+                }
+                Expression::Constructor { data, case, fields }
+            }
             ExpressionNode::Range(range) => {
                 let endpoint = |value: ExpressionHandle| {
                     value
