@@ -585,38 +585,20 @@ public machine field_needs_opening(
 machine find_field_by_identity(
     fields: @[FieldDecl; 32],
     start: u64,
-    len: u64,
+    length: u64,
     identity: u64,
-    skip_erased: bool,
-    step: u64
+    index: u64
 ) -> u64
-    requires step <= 32u64
-    terminates by 32u64 - step
+    requires index <= 32u64
+    terminates by 32u64 - index
 {
-    transition (step < len && start <= 32u64 && step < 32u64) {
-        false -> {
-            NO_ID
+    transition {
+        index >= length || start > 32u64 -> NO_ID,
+        index >= 32u64 - start -> NO_ID,
+        fields[start + index].identity == identity -> {
+            start + index
         },
-        true -> {
-            transition (step < 32u64 - start) {
-                false -> {
-                    NO_ID
-                },
-                true -> {
-                    let idx: u64 = start + step;
-                    let f: FieldDecl = fields[idx];
-                    let ok: bool = f.identity == identity && (!skip_erased || !f.erased);
-                    transition (ok) {
-                        true -> {
-                            idx
-                        },
-                        false -> {
-                            find_field_by_identity(fields, start, len, identity, skip_erased, step + 1u64)
-                        }
-                    }
-                }
-            }
-        }
+        _ -> find_field_by_identity(fields, start, length, identity, index + 1u64)
     }
 }
 
@@ -648,88 +630,6 @@ machine find_field_by_id(
                         },
                         false -> {
                             find_field_by_id(fields, start, len, field_id, step + 1u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine walk_runtime_tip(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    path: @[PathStep; 16],
-    cur_type: u64,
-    start: u64,
-    count: u64,
-    step: u64
-) -> u64
-    requires step <= 16u64
-    terminates by 16u64 - step
-{
-    transition (step < count) {
-        false -> {
-            cur_type
-        },
-        true -> {
-            transition (cur_type < 32u64 && start <= 16u64 && step < 16u64) {
-                false -> {
-                    NO_ID
-                },
-                true -> {
-                    transition (step < 16u64 - start) {
-                        false -> {
-                            NO_ID
-                        },
-                        true -> {
-                            let row: TypeRow = types[cur_type];
-                            transition (!row.present) {
-                                true -> {
-                                    NO_ID
-                                },
-                                false -> {
-                                    let seg: PathStep = path[start + step];
-                                    transition (seg.kind == SEG_FIELD) {
-                                        true -> {
-                                            let fidx: u64 = find_field_by_identity(fields, row.field_start, row.field_len, seg.id, false, 0u64);
-                                            transition (fidx < 32u64) {
-                                                false -> {
-                                                    NO_ID
-                                                },
-                                                true -> {
-                                                    let f: FieldDecl = fields[fidx];
-                                                    transition (f.field_kind == FIELD_KIND_STRUCTURAL) {
-                                                        true -> {
-                                                            walk_runtime_tip(types, fields, path, f.target_id, start, count, step + 1u64)
-                                                        },
-                                                        false -> {
-                                                            NO_ID
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            transition (seg.kind == SEG_FIXED_INDEX || seg.kind == SEG_RUNTIME_INDEX) {
-                                                true -> {
-                                                    transition (row.shape == SHAPE_FIXED_ARRAY) {
-                                                        true -> {
-                                                            walk_runtime_tip(types, fields, path, row.referent_or_element, start, count, step + 1u64)
-                                                        },
-                                                        false -> {
-                                                            NO_ID
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    NO_ID
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -832,100 +732,29 @@ machine no_hidden_ref(
     }
 }
 
-machine hidden_ref_scan(
-    types: @[TypeRow; 32],
-    fields: @[FieldDecl; 32],
-    contracts: @[CallableContractRow; 16],
-    root: u64,
-    path: @[PathStep; 16],
-    path_start: u64,
-    path_len: u64,
-    ref_access: u64,
-    referent: u64,
-    pos: u64
-) -> HiddenRefMatch
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+// A protected field consumes one step, so a zero tail offset means the
+// walk has not crossed an opening yet. Record zero is a valid table index.
+data LoanOwner [copy] {
+    record: u64;
+    field_id: u64;
+    tail_start: u64;
+}
+
+// As in live_field, both identity and declared ID must be unique within
+// this record. An erased field cannot carry the stored reference.
+machine unique_field(
+    fields: @[FieldDecl],
+    selected: u64,
+    index: u64
+) -> bool
+    requires selected < fields.length && index <= fields.length
+    terminates by fields.length - index
 {
-    transition (pos < path_len && path_start <= 16u64 && pos < 16u64) {
-        false -> {
-            no_hidden_ref()
-        },
-        true -> {
-            transition (pos < 16u64 - path_start) {
-                false -> {
-                    no_hidden_ref()
-                },
-                true -> {
-                    let seg: PathStep = path[path_start + pos];
-                    transition (seg.kind == SEG_FIELD) {
-                        false -> {
-                            hidden_ref_scan(types, fields, contracts, root, path, path_start, path_len, ref_access, referent, pos + 1u64)
-                        },
-                        true -> {
-                            let record: u64 = walk_runtime_tip(types, fields, path, root, path_start, pos, 0u64);
-                            transition (record < 32u64) {
-                                false -> {
-                                    no_hidden_ref()
-                                },
-                                true -> {
-                                    let rec_row: TypeRow = types[record];
-                                    transition (!rec_row.present || !rec_row.is_package_schema) {
-                                        true -> {
-                                            hidden_ref_scan(types, fields, contracts, root, path, path_start, path_len, ref_access, referent, pos + 1u64)
-                                        },
-                                        false -> {
-                                            let fidx: u64 = find_field_by_identity(fields, rec_row.field_start, rec_row.field_len, seg.id, true, 0u64);
-                                            transition (fidx < 32u64) {
-                                                false -> {
-                                                    no_hidden_ref()
-                                                },
-                                                true -> {
-                                                    let f: FieldDecl = fields[fidx];
-                                                    transition (field_needs_opening(types, fields, contracts, record, f)) {
-                                                        true -> {
-                                                            transition (mask_has(rec_row.schema_witness_mask, referent)) {
-                                                                true -> {
-                                                                    HiddenRefMatch {
-                                                                        found: true,
-                                                                        record: record,
-                                                                        field_id: f.field_id,
-                                                                        tail_start: path_start + pos + 1u64,
-                                                                        access: ref_access,
-                                                                        referent: referent
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    no_hidden_ref()
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            hidden_ref_scan(
-                                                                types,
-                                                                fields,
-                                                                contracts,
-                                                                root,
-                                                                path,
-                                                                path_start,
-                                                                path_len,
-                                                                ref_access,
-                                                                referent,
-                                                                pos + 1u64
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition {
+        index == fields.length -> true,
+        index != selected && fields[index].identity == fields[selected].identity -> false,
+        index != selected && fields[index].field_id == fields[selected].field_id -> false,
+        _ -> unique_field(fields, selected, index + 1u64)
     }
 }
 
@@ -938,28 +767,85 @@ public machine hidden_reference_field(
     path_start: u64,
     path_len: u64
 ) -> HiddenRefMatch {
-    transition (path_len == 0u64) {
-        true -> {
-            no_hidden_ref()
-        },
-        false -> {
-            let tip: u64 = walk_runtime_tip(types, fields, path, root, path_start, path_len, 0u64);
-            transition (tip < 32u64) {
-                false -> {
-                    no_hidden_ref()
-                },
-                true -> {
-                    let tip_row: TypeRow = types[tip];
-                    transition (tip_row.present && tip_row.shape == SHAPE_REFERENCE) {
-                        false -> {
-                            no_hidden_ref()
-                        },
-                        true -> {
-                            hidden_ref_scan(types, fields, contracts, root, path, path_start, path_len, tip_row.ref_access, tip_row.referent_or_element, 0u64)
+    transition {
+        path_len == 0u64 || path_start > 16u64 -> no_hidden_ref(),
+        path_len > 16u64 - path_start -> no_hidden_ref(),
+        _ -> {
+            let empty: LoanOwner = LoanOwner { record: 0u64, field_id: 0u64, tail_start: 0u64 };
+            scan(types, fields, contracts, root, path, path_start, path_start + path_len, empty)
+        }
+    }
+
+    machine scan(
+        types: @[TypeRow; 32],
+        fields: @[FieldDecl; 32],
+        contracts: @[CallableContractRow; 16],
+        current: u64,
+        path: @[PathStep; 16],
+        index: u64,
+        end: u64,
+        owner: LoanOwner
+    ) -> HiddenRefMatch
+        requires index <= end && end <= 16u64
+        terminates by end - index
+    {
+        transition {
+            current >= 32u64 || !types[current].present -> no_hidden_ref(),
+            index == end -> finish(types, types[current], owner),
+            _ -> {
+                let row: TypeRow = types[current];
+                let segment: PathStep = path[index];
+                transition {
+                    row.shape == SHAPE_FIXED_ARRAY && (segment.kind == SEG_FIXED_INDEX || segment.kind == SEG_RUNTIME_INDEX) ->
+                        scan(types, fields, contracts, row.referent_or_element, path, index + 1u64, end, owner),
+                    segment.kind != SEG_FIELD || row.shape != SHAPE_AGGREGATE -> no_hidden_ref(),
+                    row.field_start > 32u64 -> no_hidden_ref(),
+                    row.field_len > 32u64 - row.field_start -> no_hidden_ref(),
+                    _ -> {
+                        let selected: u64 = find_field_by_identity(fields, row.field_start, row.field_len, segment.id, 0u64);
+                        let members: @[FieldDecl] = @fields[row.field_start..row.field_start + row.field_len];
+                        transition {
+                            selected >= 32u64 || selected < row.field_start -> no_hidden_ref(),
+                            selected - row.field_start >= members.length -> no_hidden_ref(),
+                            fields[selected].erased || fields[selected].field_kind != FIELD_KIND_STRUCTURAL -> no_hidden_ref(),
+                            !unique_field(members, selected - row.field_start, 0u64) -> no_hidden_ref(),
+                            _ -> {
+                                let field: FieldDecl = fields[selected];
+                                let next: LoanOwner = match owner.tail_start == 0u64 && field_needs_opening(types, fields, contracts, current, field) {
+                                    true -> LoanOwner {
+                                            record: current,
+                                            field_id: field.field_id,
+                                            tail_start: index + 1u64
+                                        },
+                                    false -> owner
+                                };
+                                scan(types, fields, contracts, field.target_id, path, index + 1u64, end, next)
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    machine finish(
+        types: @[TypeRow; 32],
+        tip: TypeRow,
+        owner: LoanOwner
+    ) -> HiddenRefMatch {
+        transition {
+            owner.tail_start == 0u64 || owner.record >= 32u64 -> no_hidden_ref(),
+            tip.shape != SHAPE_REFERENCE -> no_hidden_ref(),
+            !mask_has(types[owner.record].schema_witness_mask, tip.referent_or_element) -> no_hidden_ref(),
+            _ ->
+                HiddenRefMatch {
+                    found: true,
+                    record: owner.record,
+                    field_id: owner.field_id,
+                    tail_start: owner.tail_start,
+                    access: tip.ref_access,
+                    referent: tip.referent_or_element
+                }
         }
     }
 }
@@ -1010,7 +896,7 @@ public machine enters_package(
                         let segment: PathStep = path[start + index];
                         transition {
                             segment.kind == SEG_FIELD -> {
-                                let selected: u64 = find_field_by_identity(fields, row.field_start, row.field_len, segment.id, false, 0u64);
+                                let selected: u64 = find_field_by_identity(fields, row.field_start, row.field_len, segment.id, 0u64);
                                 transition {
                                     selected >= 32u64 -> false,
                                     field_needs_opening(types, fields, contracts, owner, fields[selected]) -> true,
