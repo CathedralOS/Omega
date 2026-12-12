@@ -1,0 +1,325 @@
+// Stage 05 machine declaration identity remapping, callback bound admission,
+// binary-searched service identity resolution, and declaration pass fast paths.
+// Mirrors `declare/declare.rs`.
+
+public machine bounds_ok(
+) -> u64 {
+    0u64
+}
+
+public machine bounds_err_reach(
+) -> u64 {
+    1u64
+}
+
+public machine bounds_err_operational(
+) -> u64 {
+    2u64
+}
+
+public machine bounds_err_crash(
+) -> u64 {
+    3u64
+}
+
+public machine bounds_err_terminates(
+) -> u64 {
+    4u64
+}
+
+public data CallbackBounds [copy] {
+    has_reach_limit: bool;
+    reach_limit_len: u64;
+    may_suspend: bool;
+    may_block: bool;
+    crashes_0: bool;
+    crashes_1: bool;
+    terminates: bool;
+}
+
+public data BinarySearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine binary_search_u64(
+    sorted: @[u64; 16],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> BinarySearchResult
+    terminates?
+{
+    match (lo < hi) && (hi <= 16u64) {
+        false -> BinarySearchResult { found: false, index: lo },
+        true -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            let mid: u64 = lo + half;
+            match mid < 16u64 {
+                false -> BinarySearchResult { found: false, index: lo },
+                true -> {
+                    let val: u64 = sorted[mid];
+                    match val == target {
+                        true -> BinarySearchResult { found: true, index: mid },
+                        false ->
+                            match val < target {
+                                true -> binary_search_u64(sorted, mid + 1u64, hi, target),
+                                false -> binary_search_u64(sorted, lo, mid, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reach_within_limit_loop(
+    reach: @[u64; 16],
+    reach_len: u64,
+    upper_sorted: @[u64; 16],
+    upper_len: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos < reach_len) && (pos < 16u64) {
+        false -> true,
+        true ->
+            match binary_search_u64(upper_sorted, 0u64, upper_len, reach[pos]).found {
+                false -> false,
+                true -> reach_within_limit_loop(reach, reach_len, upper_sorted, upper_len, pos + 1u64)
+            }
+    }
+}
+
+public machine callback_bounds_admits(
+    bounds: CallbackBounds,
+    upper_sorted: @[u64; 16],
+    reach: @[u64; 16],
+    reach_len: u64,
+    may_suspend: bool,
+    may_block: bool,
+    crashes_0: bool,
+    crashes_1: bool,
+    terminates: bool
+) -> u64
+    terminates?
+{
+    let reach_ok: bool = match bounds.has_reach_limit {
+        false -> true,
+        true -> reach_within_limit_loop(reach, reach_len, upper_sorted, bounds.reach_limit_len, 0u64)
+    };
+    match !reach_ok {
+        true -> bounds_err_reach(),
+        false ->
+            match (may_suspend && !bounds.may_suspend) || (may_block && !bounds.may_block) {
+                true -> bounds_err_operational(),
+                false ->
+                    match (crashes_0 && !bounds.crashes_0) || (crashes_1 && !bounds.crashes_1) {
+                        true -> bounds_err_crash(),
+                        false ->
+                            match !terminates && bounds.terminates {
+                                true -> bounds_err_terminates(),
+                                false -> bounds_ok()
+                            }
+                    }
+            }
+    }
+}
+
+// Service identity resolution via binary search on sorted ServiceId table.
+public data ServiceResolveResult [copy] {
+    ok: bool;
+    resolved_count: u64;
+    lookup_steps: u64;
+    identity_sum: u64;
+}
+
+machine resolve_services_loop(
+    service_ids_sorted: @[u64; 16],
+    service_identities: @[u64; 16],
+    service_count: u64,
+    row: @[u64; 16],
+    row_len: u64,
+    pos: u64,
+    id_sum: u64
+) -> ServiceResolveResult
+    terminates?
+{
+    match (pos < row_len) && (pos < 16u64) {
+        false -> ServiceResolveResult {
+                ok: true,
+                resolved_count: pos,
+                lookup_steps: pos,
+                identity_sum: id_sum
+            },
+        true -> {
+            let hit: BinarySearchResult = binary_search_u64(service_ids_sorted, 0u64, service_count, row[pos]);
+            match hit.found && (hit.index < 16u64) {
+                false -> ServiceResolveResult {
+                        ok: false,
+                        resolved_count: pos,
+                        lookup_steps: pos + 1u64,
+                        identity_sum: id_sum
+                    },
+                true -> {
+                    let ident: u64 = service_identities[hit.index];
+                    match ident == 0u64 {
+                        true -> ServiceResolveResult {
+                                ok: false,
+                                resolved_count: pos,
+                                lookup_steps: pos + 1u64,
+                                identity_sum: id_sum
+                            },
+                        false -> {
+                            let next_sum: u64 = match (id_sum < 1000000u64) && (ident <= (1000000u64 - id_sum)) {
+                                true -> id_sum + ident,
+                                false -> 1000000u64
+                            };
+                            resolve_services_loop(service_ids_sorted, service_identities, service_count, row, row_len, pos + 1u64, next_sum)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_service_identities(
+    service_ids_sorted: @[u64; 16],
+    service_identities: @[u64; 16],
+    service_count: u64,
+    row: @[u64; 16],
+    row_len: u64
+) -> ServiceResolveResult
+    terminates?
+{
+    // Empty row fast path (most machines have no service reach or sync entries).
+    match row_len == 0u64 {
+        true -> ServiceResolveResult {
+                ok: true,
+                resolved_count: 0u64,
+                lookup_steps: 0u64,
+                identity_sum: 0u64
+            },
+        false -> resolve_services_loop(service_ids_sorted, service_identities, service_count, row, row_len, 0u64, 0u64)
+    }
+}
+
+// Per-machine local identity table remapping into the module identity table.
+public data MachineDeclarationIndices [copy] {
+    machine_idx: u64;
+    state_idx: u64;
+    semantic_idx: u64;
+    callable_idx: u64;
+    result_idx: u64;
+    has_spec: bool;
+    spec_template_idx: u64;
+    spec_callable_idx: u64;
+}
+
+public machine remap_index(
+    remap: @[u64; 16],
+    remap_len: u64,
+    index: u64
+) -> u64 {
+    match (index < remap_len) && (index < 16u64) {
+        true -> remap[index],
+        false -> index
+    }
+}
+
+public machine remap_machine_declaration(
+    remap: @[u64; 16],
+    remap_len: u64,
+    decl: MachineDeclarationIndices
+) -> MachineDeclarationIndices {
+    MachineDeclarationIndices {
+        machine_idx: remap_index(remap, remap_len, decl.machine_idx),
+        state_idx: remap_index(remap, remap_len, decl.state_idx),
+        semantic_idx: remap_index(remap, remap_len, decl.semantic_idx),
+        callable_idx: remap_index(remap, remap_len, decl.callable_idx),
+        result_idx: remap_index(remap, remap_len, decl.result_idx),
+        has_spec: decl.has_spec,
+        spec_template_idx: match decl.has_spec {
+            true -> remap_index(remap, remap_len, decl.spec_template_idx),
+            false -> decl.spec_template_idx
+        },
+        spec_callable_idx: match decl.has_spec {
+            true -> remap_index(remap, remap_len, decl.spec_callable_idx),
+            false -> decl.spec_callable_idx
+        }
+    }
+}
+
+// Declaration pass orchestration & early-exit / sort-elision planning.
+public data DeclarePassPlan [copy] {
+    declared_machines: u64;
+    skipped_requirements: u64;
+    req_binary_searches: u64;
+    sorted_predicates: bool;
+    sorted_conformances: bool;
+    early_exit_no_contracts: bool;
+}
+
+machine count_non_req_loop(
+    machine_ids: @[u64; 16],
+    machine_count: u64,
+    reqs_sorted: @[u64; 16],
+    req_count: u64,
+    pos: u64,
+    declared: u64,
+    skipped: u64,
+    searches: u64
+) -> DeclarePassPlan
+    terminates?
+{
+    match (pos < machine_count) && (pos < 16u64) && (declared < 1000u64) && (skipped < 1000u64) && (searches < 1000u64) {
+        false ->
+            DeclarePassPlan {
+                declared_machines: declared,
+                skipped_requirements: skipped,
+                req_binary_searches: searches,
+                sorted_predicates: false,
+                sorted_conformances: false,
+                early_exit_no_contracts: false
+            },
+        true ->
+            match req_count == 0u64 {
+                true -> count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, pos + 1u64, declared + 1u64, skipped, searches),
+                false -> {
+                    let is_req: bool = binary_search_u64(reqs_sorted, 0u64, req_count, machine_ids[pos]).found;
+                    match is_req {
+                        true -> count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, pos + 1u64, declared, skipped + 1u64, searches + 1u64),
+                        false -> count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, pos + 1u64, declared + 1u64, skipped, searches + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine plan_declaration_pass(
+    machine_ids: @[u64; 16],
+    machine_count: u64,
+    reqs_sorted: @[u64; 16],
+    req_count: u64,
+    pred_def_count: u64,
+    conformance_count: u64,
+    has_decl_contracts: bool,
+    all_applied_self: bool,
+    has_direct_conformers: bool
+) -> DeclarePassPlan
+    terminates?
+{
+    let counts: DeclarePassPlan = count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, 0u64, 0u64, 0u64, 0u64);
+    let early_exit: bool = !has_decl_contracts && all_applied_self && !has_direct_conformers;
+    DeclarePassPlan {
+        declared_machines: counts.declared_machines,
+        skipped_requirements: counts.skipped_requirements,
+        req_binary_searches: counts.req_binary_searches,
+        sorted_predicates: pred_def_count > 1u64,
+        sorted_conformances: !early_exit && (conformance_count > 1u64),
+        early_exit_no_contracts: early_exit
+    }
+}

@@ -1,0 +1,259 @@
+use declare.omg as d;
+use logical.omg as l;
+
+public trait Stage05LogicalClausesAndDeclarationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_arithmetic_policy_validation_and_access()
+    satisfies Stage05LogicalClausesAndDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Reference access merge and mutability.
+    assert_true(|l|::merge_reference_access(|l|::access_mutable(), |l|::access_shared()) == |l|::access_mutable());
+    assert_true(|l|::merge_reference_access(|l|::access_shared(), |l|::access_mutable()) == |l|::access_mutable());
+    assert_true(|l|::merge_reference_access(|l|::access_shared(), |l|::access_shared()) == |l|::access_shared());
+    assert_true(|l|::is_mutable_reference(|l|::access_mutable()));
+    assert_true(!|l|::is_mutable_reference(|l|::access_shared()));
+
+    mutable nodes: [|l|::LogicalTypeNode; 16];
+    // 0: fixed int u64
+    nodes[0u64] = |l|::LogicalTypeNode {
+        kind: |l|::tnode_builtin_fixed_int(),
+        symbol_id: 10u64,
+        next_type: 0u64,
+        extra_non_exact: 0u64
+    };
+    // 1: layout storage wrapping 0
+    nodes[1u64] = |l|::LogicalTypeNode {
+        kind: |l|::tnode_layout_storage(),
+        symbol_id: 11u64,
+        next_type: 0u64,
+        extra_non_exact: 0u64
+    };
+    // 2: type alias -> 1
+    nodes[2u64] = |l|::LogicalTypeNode {
+        kind: |l|::tnode_type_alias(),
+        symbol_id: 12u64,
+        next_type: 1u64,
+        extra_non_exact: 0u64
+    };
+    // 3: unbounded int `i`
+    nodes[3u64] = |l|::LogicalTypeNode {
+        kind: |l|::tnode_builtin_unbounded_int(),
+        symbol_id: 13u64,
+        next_type: 0u64,
+        extra_non_exact: 0u64
+    };
+    // 4: nested constrained adding another non-exact policy over 0
+    nodes[4u64] = |l|::LogicalTypeNode {
+        kind: |l|::tnode_constrained(),
+        symbol_id: 14u64,
+        next_type: 0u64,
+        extra_non_exact: 1u64
+    };
+    // 5 -> 6 -> 5 alias cycle
+    nodes[5u64] = |l|::LogicalTypeNode {
+        kind: |l|::tnode_type_alias(),
+        symbol_id: 15u64,
+        next_type: 6u64,
+        extra_non_exact: 0u64
+    };
+    nodes[6u64] = |l|::LogicalTypeNode {
+        kind: |l|::tnode_type_alias(),
+        symbol_id: 16u64,
+        next_type: 5u64,
+        extra_non_exact: 0u64
+    };
+
+    mutable policies: [u64; 8];
+    // Exact only -> short-circuits even on unbounded int.
+    policies[0u64] = |l|::policy_exact();
+    assert_true(|l|::validate_arithmetic_policies(@policies, 1u64, @nodes, 7u64, 3u64) == |l|::policy_ok());
+
+    // Single wrapping policy through alias + layout storage to fixed int -> ok.
+    policies[0u64] = |l|::policy_wrapping();
+    assert_true(|l|::validate_arithmetic_policies(@policies, 1u64, @nodes, 7u64, 2u64) == |l|::policy_ok());
+
+    // Wrapping policy on unbounded integer -> rejected.
+    assert_true(|l|::validate_arithmetic_policies(@policies, 1u64, @nodes, 7u64, 3u64) == |l|::policy_err_unbounded());
+
+    // Stacked non-exact policies -> rejected.
+    assert_true(|l|::validate_arithmetic_policies(@policies, 1u64, @nodes, 7u64, 4u64) == |l|::policy_err_multiple());
+
+    // Alias cycle -> rejected.
+    assert_true(|l|::validate_arithmetic_policies(@policies, 1u64, @nodes, 7u64, 5u64) == |l|::policy_err_alias_cycle());
+}
+
+public machine test_address_context_and_logical_observation()
+    satisfies Stage05LogicalClausesAndDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ord: |l|::AddressCarrierResult = |l|::resolve_address_carrier(|l|::addr_ctx_ordinary(), 32u64, false, false, 0u64);
+    assert_true((ord.status == |l|::addr_ok()) && (ord.carrier_bits == 64u64));
+
+    let tgt: |l|::AddressCarrierResult = |l|::resolve_address_carrier(|l|::addr_ctx_target(), 32u64, false, false, 0u64);
+    assert_true((tgt.status == |l|::addr_ok()) && (tgt.carrier_bits == 32u64));
+
+    let b_ok: |l|::AddressCarrierResult = |l|::resolve_address_carrier(|l|::addr_ctx_binding(), 0u64, true, true, 48u64);
+    assert_true((b_ok.status == |l|::addr_ok()) && (b_ok.carrier_bits == 48u64));
+
+    let b_id: |l|::AddressCarrierResult = |l|::resolve_address_carrier(|l|::addr_ctx_binding(), 0u64, true, false, 48u64);
+    assert_true(b_id.status == |l|::addr_err_identity());
+
+    let b_un: |l|::AddressCarrierResult = |l|::resolve_address_carrier(|l|::addr_ctx_binding(), 0u64, false, false, 0u64);
+    assert_true(b_un.status == |l|::addr_err_unserved());
+
+    // Logical input lookup & post-state mutable reference guard.
+    mutable leaves: [|l|::LogicalLeaf; 16];
+    leaves[0u64] = |l|::LogicalLeaf {
+        root_sym: 100u64,
+        field_sym: 1u64,
+        scalar_type: 64u64,
+        mutable_reference: false
+    };
+    leaves[1u64] = |l|::LogicalLeaf {
+        root_sym: 101u64,
+        field_sym: 2u64,
+        scalar_type: 32u64,
+        mutable_reference: true
+    };
+
+    let r_entry: |l|::LogicalInputLookup = |l|::resolve_logical_input(@leaves, 2u64, |l|::obs_entry(), false, 101u64, 2u64);
+    assert_true((r_entry.status == |l|::input_found()) && (r_entry.value_id == 2u64) && (r_entry.scalar_type == 32u64));
+
+    let r_cur_mut: |l|::LogicalInputLookup = |l|::resolve_logical_input(@leaves, 2u64, |l|::obs_current(), false, 101u64, 2u64);
+    assert_true(r_cur_mut.status == |l|::input_refuse_mutable_poststate());
+
+    let r_old_mut: |l|::LogicalInputLookup = |l|::resolve_logical_input(@leaves, 2u64, |l|::obs_current(), true, 101u64, 2u64);
+    assert_true((r_old_mut.status == |l|::input_found()) && (r_old_mut.value_id == 2u64));
+
+    // Duplicate formal detection across type args, abstract vals, and leaves.
+    mutable t_args: [u64; 16];
+    mutable a_vals: [u64; 16];
+    mutable l_roots: [u64; 16];
+    t_args[0u64] = 1u64;
+    a_vals[0u64] = 2u64;
+    l_roots[0u64] = 3u64;
+    assert_true(!|l|::formals_have_duplicate(@t_args, 1u64, @a_vals, 1u64, @l_roots, 1u64));
+    l_roots[1u64] = 1u64;
+    assert_true(|l|::formals_have_duplicate(@t_args, 1u64, @a_vals, 1u64, @l_roots, 2u64));
+}
+
+public machine test_callback_bounds_and_service_binary_search()
+    satisfies Stage05LogicalClausesAndDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable upper: [u64; 16];
+    upper[0u64] = 10u64;
+    upper[1u64] = 20u64;
+    upper[2u64] = 30u64;
+
+    let bounds: |d|::CallbackBounds = |d|::CallbackBounds {
+        has_reach_limit: true,
+        reach_limit_len: 3u64,
+        may_suspend: false,
+        may_block: true,
+        crashes_0: true,
+        crashes_1: false,
+        terminates: true
+    };
+
+    mutable reach: [u64; 16];
+    reach[0u64] = 10u64;
+    reach[1u64] = 30u64;
+    assert_true(|d|::callback_bounds_admits(bounds, @upper, @reach, 2u64, false, true, true, false, true) == |d|::bounds_ok());
+    assert_true(|d|::callback_bounds_admits(bounds, @upper, @reach, 2u64, true, true, true, false, true) == |d|::bounds_err_operational());
+    assert_true(|d|::callback_bounds_admits(bounds, @upper, @reach, 2u64, false, true, true, true, true) == |d|::bounds_err_crash());
+    assert_true(|d|::callback_bounds_admits(bounds, @upper, @reach, 2u64, false, true, true, false, false) == |d|::bounds_err_terminates());
+    reach[1u64] = 25u64;
+    assert_true(|d|::callback_bounds_admits(bounds, @upper, @reach, 2u64, false, true, true, false, true) == |d|::bounds_err_reach());
+
+    // Service identity resolution via binary search + empty fast path.
+    mutable svc_ids: [u64; 16];
+    mutable svc_idents: [u64; 16];
+    svc_ids[0u64] = 5u64;
+    svc_idents[0u64] = 500u64;
+    svc_ids[1u64] = 12u64;
+    svc_idents[1u64] = 1200u64;
+    svc_ids[2u64] = 19u64;
+    svc_idents[2u64] = 1900u64;
+
+    mutable row: [u64; 16];
+    let empty_res: |d|::ServiceResolveResult = |d|::resolve_service_identities(@svc_ids, @svc_idents, 3u64, @row, 0u64);
+    assert_true(empty_res.ok && (empty_res.lookup_steps == 0u64));
+
+    row[0u64] = 19u64;
+    row[1u64] = 5u64;
+    let found_res: |d|::ServiceResolveResult = |d|::resolve_service_identities(@svc_ids, @svc_idents, 3u64, @row, 2u64);
+    assert_true(found_res.ok && (found_res.resolved_count == 2u64) && (found_res.identity_sum == 2400u64));
+
+    row[1u64] = 99u64;
+    let miss_res: |d|::ServiceResolveResult = |d|::resolve_service_identities(@svc_ids, @svc_idents, 3u64, @row, 2u64);
+    assert_true(!miss_res.ok);
+}
+
+public machine test_identity_remap_and_declaration_pass_fast_paths()
+    satisfies Stage05LogicalClausesAndDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable remap: [u64; 16];
+    remap[0u64] = 0u64;
+    remap[1u64] = 101u64;
+    remap[2u64] = 102u64;
+    remap[3u64] = 103u64;
+    remap[4u64] = 104u64;
+    remap[5u64] = 105u64;
+
+    let orig: |d|::MachineDeclarationIndices = |d|::MachineDeclarationIndices {
+        machine_idx: 1u64,
+        state_idx: 2u64,
+        semantic_idx: 3u64,
+        callable_idx: 4u64,
+        result_idx: 5u64,
+        has_spec: true,
+        spec_template_idx: 2u64,
+        spec_callable_idx: 4u64
+    };
+    let remapped: |d|::MachineDeclarationIndices = |d|::remap_machine_declaration(@remap, 6u64, orig);
+    assert_true((remapped.machine_idx == 101u64) && (remapped.state_idx == 102u64) && (remapped.semantic_idx == 103u64));
+    assert_true((remapped.callable_idx == 104u64) && (remapped.result_idx == 105u64));
+    assert_true((remapped.spec_template_idx == 102u64) && (remapped.spec_callable_idx == 104u64));
+
+    // Declaration pass planning: no requirements -> 0 binary searches; <= 1 predicates -> no sort; early exit.
+    mutable machines: [u64; 16];
+    machines[0u64] = 1u64;
+    machines[1u64] = 2u64;
+    machines[2u64] = 3u64;
+    mutable reqs: [u64; 16];
+
+    let p0: |d|::DeclarePassPlan = |d|::plan_declaration_pass(@machines, 3u64, @reqs, 0u64, 1u64, 0u64, false, true, false);
+    assert_true((p0.declared_machines == 3u64) && (p0.skipped_requirements == 0u64) && (p0.req_binary_searches == 0u64));
+    assert_true(!p0.sorted_predicates && !p0.sorted_conformances && p0.early_exit_no_contracts);
+
+    // With sorted requirements [2] + 2 predicates + 2 conformances + contracts -> binary search skips 2, sorts both.
+    reqs[0u64] = 2u64;
+    let p1: |d|::DeclarePassPlan = |d|::plan_declaration_pass(@machines, 3u64, @reqs, 1u64, 2u64, 2u64, true, true, false);
+    assert_true((p1.declared_machines == 2u64) && (p1.skipped_requirements == 1u64) && (p1.req_binary_searches == 3u64));
+    assert_true(p1.sorted_predicates && p1.sorted_conformances && !p1.early_exit_no_contracts);
+}
