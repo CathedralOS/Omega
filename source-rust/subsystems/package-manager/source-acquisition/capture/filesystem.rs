@@ -320,24 +320,25 @@ impl SourceFileSystem {
         }
     }
 
-    pub fn file_bytes_eq(&self, path: &Path, expected: &[u8]) -> bool {
-        match self.route(path) {
-            Ok(SourcePath::Captured { tree, relative, .. }) => tree
-                .file_bytes(&relative)
-                .is_ok_and(|bytes| bytes == expected),
-            Ok(SourcePath::Physical(path)) => match std::fs::read(path.as_ref()) {
-                Ok(bytes) => {
-                    super::read_accounting::record_source_file_read(
-                        "frontend_load",
-                        path.as_ref(),
-                        bytes.len() as u64,
-                    );
-                    bytes.as_slice() == expected
-                }
-                Err(_) => false,
-            },
-            Err(_) => false,
+    pub fn check_file_bytes(&self, path: &Path, expected: &[u8]) -> io::Result<bool> {
+        match self.route(path)? {
+            SourcePath::Captured { tree, relative, .. } => {
+                Ok(tree.file_bytes(&relative)? == expected)
+            }
+            SourcePath::Physical(path) => {
+                let bytes = std::fs::read(path.as_ref())?;
+                super::read_accounting::record_source_file_read(
+                    "frontend_load",
+                    path.as_ref(),
+                    bytes.len() as u64,
+                );
+                Ok(bytes.as_slice() == expected)
+            }
         }
+    }
+
+    pub fn file_bytes_eq(&self, path: &Path, expected: &[u8]) -> bool {
+        self.check_file_bytes(path, expected).unwrap_or(false)
     }
 
     pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {

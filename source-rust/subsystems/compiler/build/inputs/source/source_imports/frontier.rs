@@ -221,8 +221,7 @@ impl SourceStorage {
             })?;
             if file.origin != core_source_origin(&root, &file.path)
                 || file.package_identity.is_some()
-                || capture.tree().read_to_string(relative).ok().as_deref()
-                    != Some(file.source.as_ref())
+                || capture.tree().file_bytes(relative).ok() != Some(file.source.as_bytes())
             {
                 return Err(vec![
                     Diagnostic::error(

@@ -443,15 +443,15 @@ impl PackageCompilationInputs {
                     .into(),
             ));
         }
-        let current = self
+        let matches = self
             .source_filesystem()
-            .read_to_string(&root.join(relative))
+            .check_file_bytes(&root.join(relative), source.source.as_bytes())
             .map_err(|error| {
                 refuse(format!(
                     "cannot admit original package provider activation: {error}"
                 ))
             })?;
-        if current != source.source {
+        if !matches {
             return Err(refuse(
                 "package provider activation differs from its immutable source supplier".into(),
             ));
@@ -576,16 +576,16 @@ impl PackageCompilationInputs {
         };
         let admitted_stratum = match original.resolution_stratum {
             SourceResolutionStratum::Base => {
-                let current = self
+                let matches = self
                     .source_filesystem()
-                    .read_to_string(&admitted_path)
+                    .check_file_bytes(&admitted_path, original.source.as_bytes())
                     .map_err(|error| {
                         refuse(format!(
                             "cannot load provider source {}: {error}",
                             admitted_path.display()
                         ))
                     })?;
-                if current != original.source {
+                if !matches {
                     return Err(refuse(
                         "retained provider source differs from immutable supplier custody".into(),
                     ));

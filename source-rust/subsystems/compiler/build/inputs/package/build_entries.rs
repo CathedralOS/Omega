@@ -95,11 +95,11 @@ impl PackageBuildEntries {
     pub(crate) fn require_capture(&self, tree: &CapturedSourceTree) -> Result<(), String> {
         for (name, (digest, span)) in &self.files {
             let path = Path::new(name);
-            let source = tree
-                .read_to_string(path)
-                .map_err(|error| error.to_string())?;
+            let bytes = tree.file_bytes(path).map_err(|error| error.to_string())?;
+            let source = std::str::from_utf8(bytes)
+                .map_err(|_| "stream did not contain valid UTF-8".to_owned())?;
             if tree.canonicalize(path).map_err(|error| error.to_string())? != path
-                || crate::digest_encoder::content_identity(source.as_bytes()) != *digest
+                || crate::digest_encoder::content_identity(bytes) != *digest
                 || source.get(span.start..span.end) != Some("build")
             {
                 return Err(format!(
