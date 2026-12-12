@@ -1,4 +1,4 @@
-// Tests for `backend_x86_64_encoding` immediate port write and SSE/VEX packed instruction codec.
+// Tests for `backend_x86_64_encoding` immediate port write and SSE/VEX/EVEX packed instruction codec.
 
 use {backend_target_x86_64}/inspection.omg as insp;
 use port_write.omg as pw;
@@ -376,4 +376,222 @@ machine test_avx2_f16c_vnni_and_nontemporal_round_trips()
     assert_true(!|pi|::encode_instruction(|pt|::insn_rrri(|pt|::OP_VCMPPS_YMM, 0u8, 1u8, 2u8, 32u8)).ok);
     assert_true(!|pi|::encode_instruction(|pt|::insn_rri(|pt|::OP_VPSLLW_IMM_YMM, 0u8, 1u8, 16u8)).ok);
     assert_true(!|pi|::encode_instruction(|pt|::insn_rri(|pt|::OP_VPSLLD_IMM_YMM, 0u8, 1u8, 32u8)).ok);
+}
+
+machine check_evex_exact(
+    instruction: |pt|::PackedInstruction,
+    expected_bytes: @[u8]
+)
+    requires expected_bytes.length > 0u64, expected_bytes.length <= 15u64
+    crashes? Trap
+{
+    let encoded: |pt|::EncodedInsn = |pi|::encode_instruction(instruction);
+    let encoded_length: u64 = encoded.len as u64;
+    assert_true(encoded.ok && encoded_length == expected_bytes.length);
+    verify_encoded_bytes(@encoded.bytes, expected_bytes, 0u64);
+
+    let decoded: |pt|::DecodedInsn = |pi|::decode_instruction(expected_bytes);
+    assert_true(decoded.ok && decoded.consumed == expected_bytes.length && |pt|::packed_insn_eq(decoded.insn, instruction));
+
+    // Verify trailing sentinel byte (0xcc) is preserved.
+    mutable with_trailing: [u8; 16];
+    copy_into_trailing(@mutable with_trailing, expected_bytes, 0u64);
+    with_trailing[expected_bytes.length] = 204u8;
+    let decoded_with_trailing: |pt|::DecodedInsn = |pi|::decode_instruction(@with_trailing[0u64..expected_bytes.length + 1u64]);
+    assert_true(decoded_with_trailing.ok && decoded_with_trailing.consumed == expected_bytes.length && |pt|::packed_insn_eq(
+        decoded_with_trailing.insn,
+        instruction
+    ));
+
+    // Verify every truncated prefix 0..expected_bytes.length fails to decode.
+    verify_truncated_prefixes(expected_bytes, 0u64);
+
+    machine verify_encoded_bytes(
+        actual_bytes: @[u8; 15],
+        expected_slice: @[u8],
+        byte_index: u64
+    )
+        requires expected_slice.length <= 15u64, byte_index <= expected_slice.length
+        crashes? Trap
+        terminates by expected_slice.length - byte_index
+    {
+        transition byte_index < expected_slice.length {
+            true -> {
+                assert_true(actual_bytes[byte_index] == expected_slice[byte_index]);
+                verify_encoded_bytes(actual_bytes, expected_slice, byte_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_into_trailing(
+        destination: @mutable [u8; 16],
+        source: @[u8],
+        byte_index: u64
+    )
+        requires source.length <= 15u64, byte_index <= source.length
+        terminates by source.length - byte_index
+    {
+        transition byte_index < source.length {
+            true -> {
+                destination[byte_index] = source[byte_index];
+                copy_into_trailing(destination, source, byte_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine verify_truncated_prefixes(
+        source: @[u8],
+        prefix_length: u64
+    )
+        requires prefix_length <= source.length
+        crashes? Trap
+        terminates by source.length - prefix_length
+    {
+        transition prefix_length < source.length {
+            true -> {
+                assert_true(!|pi|::decode_instruction(@source[0u64..prefix_length]).ok);
+                verify_truncated_prefixes(source, prefix_length + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine check_evex_bit_mutation_rejected(
+    canonical_bytes: @[u8; 6],
+    byte_index: u64,
+    bit_mask: u8
+)
+    requires byte_index < 6u64
+    crashes? Trap
+{
+    mutable mutated_bytes: [u8; 6] = [
+        canonical_bytes[0u64],
+        canonical_bytes[1u64],
+        canonical_bytes[2u64],
+        canonical_bytes[3u64],
+        canonical_bytes[4u64],
+        canonical_bytes[5u64]
+    ];
+    mutated_bytes[byte_index] = mutated_bytes[byte_index] ^ bit_mask;
+    assert_true(!|pi|::decode_instruction(@mutated_bytes[..]).ok);
+}
+
+machine test_evex_ymm_and_zmm_encodings()
+    satisfies X86EncodingTests::run
+    crashes? Trap
+{
+    // 5 GNU objdump-verified OP_EVEX_VPDPBUSD_YMM vectors.
+    let ymm_vec_1: [u8; 6] = [98u8, 242u8, 109u8, 40u8, 80u8, 203u8];
+    let ymm_vec_2: [u8; 6] = [98u8, 114u8, 109u8, 40u8, 80u8, 227u8];
+    let ymm_vec_3: [u8; 6] = [98u8, 242u8, 21u8, 40u8, 80u8, 203u8];
+    let ymm_vec_4: [u8; 6] = [98u8, 210u8, 109u8, 40u8, 80u8, 206u8];
+    let ymm_vec_5: [u8; 6] = [98u8, 82u8, 53u8, 40u8, 80u8, 199u8];
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_EVEX_VPDPBUSD_YMM, 1u8, 2u8, 3u8), @ymm_vec_1[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_EVEX_VPDPBUSD_YMM, 12u8, 2u8, 3u8), @ymm_vec_2[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_EVEX_VPDPBUSD_YMM, 1u8, 13u8, 3u8), @ymm_vec_3[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_EVEX_VPDPBUSD_YMM, 1u8, 2u8, 14u8), @ymm_vec_4[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_EVEX_VPDPBUSD_YMM, 8u8, 9u8, 15u8), @ymm_vec_5[..]);
+
+    // 16 GNU objdump-verified ZMM EVEX vectors.
+    let zmm_vec_1: [u8; 6] = [98u8, 114u8, 117u8, 72u8, 184u8, 210u8];
+    let zmm_vec_2: [u8; 6] = [98u8, 242u8, 37u8, 72u8, 80u8, 220u8];
+    let zmm_vec_3: [u8; 6] = [98u8, 209u8, 76u8, 72u8, 88u8, 236u8];
+    let zmm_vec_4: [u8; 6] = [98u8, 113u8, 12u8, 72u8, 89u8, 232u8];
+    let zmm_vec_5: [u8; 6] = [98u8, 2u8, 53u8, 64u8, 184u8, 199u8];
+    let zmm_vec_6: [u8; 6] = [98u8, 2u8, 53u8, 64u8, 80u8, 199u8];
+    let zmm_vec_7: [u8; 6] = [98u8, 129u8, 124u8, 72u8, 16u8, 199u8];
+    let zmm_vec_8: [u8; 11] = [
+        98u8,
+        193u8,
+        124u8,
+        72u8,
+        16u8,
+        132u8,
+        36u8,
+        192u8,
+        255u8,
+        255u8,
+        255u8
+    ];
+    let zmm_vec_9: [u8; 6] = [98u8, 241u8, 124u8, 72u8, 16u8, 8u8];
+    let zmm_vec_10: [u8; 7] = [98u8, 241u8, 124u8, 72u8, 17u8, 85u8, 0u8];
+    let zmm_vec_11: [u8; 6] = [98u8, 82u8, 53u8, 72u8, 184u8, 199u8];
+    let zmm_vec_12: [u8; 6] = [98u8, 82u8, 53u8, 72u8, 80u8, 199u8];
+    let zmm_vec_13: [u8; 6] = [98u8, 81u8, 52u8, 72u8, 88u8, 199u8];
+    let zmm_vec_14: [u8; 6] = [98u8, 81u8, 52u8, 72u8, 89u8, 199u8];
+    let zmm_vec_15: [u8; 7] = [98u8, 81u8, 124u8, 72u8, 16u8, 4u8, 36u8];
+    let zmm_vec_16: [u8; 7] = [98u8, 81u8, 124u8, 72u8, 17u8, 125u8, 0u8];
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_VFMADD231PS_ZMM, 10u8, 1u8, 2u8), @zmm_vec_1[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_VPDPBUSD_ZMM, 3u8, 11u8, 4u8), @zmm_vec_2[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_VADDPS_ZMM, 5u8, 6u8, 12u8), @zmm_vec_3[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_VMULPS_ZMM, 13u8, 14u8, 0u8), @zmm_vec_4[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_VFMADD231PS_ZMM, 24u8, 25u8, 31u8), @zmm_vec_5[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_VPDPBUSD_ZMM, 24u8, 25u8, 31u8), @zmm_vec_6[..]);
+    check_evex_exact(|pt|::insn_rr(|pt|::OP_VMOVUPS_ZMM, 16u8, 31u8), @zmm_vec_7[..]);
+    check_evex_exact(|pt|::insn_mem(|pt|::OP_VMOVUPS_LOAD_ZMM, 16u8, 12u8, -64i32), @zmm_vec_8[..]);
+    check_evex_exact(|pt|::insn_mem(|pt|::OP_VMOVUPS_LOAD_ZMM, 1u8, 0u8, 0i32), @zmm_vec_9[..]);
+    check_evex_exact(|pt|::insn_mem(|pt|::OP_VMOVUPS_STORE_ZMM, 2u8, 5u8, 0i32), @zmm_vec_10[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_VFMADD231PS_ZMM, 8u8, 9u8, 15u8), @zmm_vec_11[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_VPDPBUSD_ZMM, 8u8, 9u8, 15u8), @zmm_vec_12[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_VADDPS_ZMM, 8u8, 9u8, 15u8), @zmm_vec_13[..]);
+    check_evex_exact(|pt|::insn_rrr(|pt|::OP_VMULPS_ZMM, 8u8, 9u8, 15u8), @zmm_vec_14[..]);
+    check_evex_exact(|pt|::insn_mem(|pt|::OP_VMOVUPS_LOAD_ZMM, 8u8, 12u8, 0i32), @zmm_vec_15[..]);
+    check_evex_exact(|pt|::insn_mem(|pt|::OP_VMOVUPS_STORE_ZMM, 15u8, 13u8, 0i32), @zmm_vec_16[..]);
+
+    // Additional positive displacement boundary coverage (10-byte non-SIB disp32 and 11-byte SIB i32::MIN).
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVUPS_STORE_ZMM, 31u8, 5u8, 128i32));
+    let store_disp32: |pt|::EncodedInsn = |pi|::encode_instruction(|pt|::insn_mem(|pt|::OP_VMOVUPS_STORE_ZMM, 31u8, 5u8, 128i32));
+    assert_true(store_disp32.ok && store_disp32.len == 10u8);
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVUPS_LOAD_ZMM, 31u8, 4u8, -2147483648i32));
+    let load_min_disp: |pt|::EncodedInsn = |pi|::encode_instruction(|pt|::insn_mem(|pt|::OP_VMOVUPS_LOAD_ZMM, 31u8, 4u8, -2147483648i32));
+    assert_true(load_min_disp.ok && load_min_disp.len == 11u8);
+
+    // All 13 single-bit non-canonical mutations of canonical OP_EVEX_VPDPBUSD_YMM (1, 2, 3) MUST fail decode.
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 1u64, 1u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 1u64, 16u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 1u64, 64u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 2u64, 1u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 2u64, 128u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 1u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 8u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 16u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 32u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 64u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 128u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 4u64, 1u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1, 5u64, 64u8);
+
+    // Out-of-range register encode rejections.
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rrr(|pt|::OP_EVEX_VPDPBUSD_YMM, 16u8, 0u8, 0u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rrr(|pt|::OP_EVEX_VPDPBUSD_YMM, 0u8, 16u8, 0u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rrr(|pt|::OP_EVEX_VPDPBUSD_YMM, 0u8, 0u8, 16u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rrr(|pt|::OP_VFMADD231PS_ZMM, 32u8, 0u8, 0u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rrr(|pt|::OP_VFMADD231PS_ZMM, 0u8, 32u8, 0u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rrr(|pt|::OP_VFMADD231PS_ZMM, 0u8, 0u8, 32u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rr(|pt|::OP_VMOVUPS_ZMM, 32u8, 0u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rr(|pt|::OP_VMOVUPS_ZMM, 0u8, 32u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_mem(|pt|::OP_VMOVUPS_LOAD_ZMM, 32u8, 0u8, 0i32)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_mem(|pt|::OP_VMOVUPS_LOAD_ZMM, 0u8, 16u8, 0i32)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_mem(|pt|::OP_VMOVUPS_STORE_ZMM, 32u8, 0u8, 0i32)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_mem(|pt|::OP_VMOVUPS_STORE_ZMM, 0u8, 16u8, 0i32)).ok);
+
+    // Non-canonical memory ModR/M, displacement, SIB, and vvvv decode rejections.
+    let bad_disp32_zero: [u8; 10] = [98u8, 241u8, 124u8, 72u8, 16u8, 136u8, 0u8, 0u8, 0u8, 0u8];
+    let bad_rbp_disp8_nonzero: [u8; 7] = [98u8, 241u8, 124u8, 72u8, 17u8, 85u8, 1u8];
+    let bad_mem_base_high: [u8; 6] = [98u8, 177u8, 124u8, 72u8, 16u8, 8u8];
+    let bad_vmovups_vvvv: [u8; 6] = [98u8, 129u8, 116u8, 72u8, 16u8, 199u8];
+    let bad_store_mod11: [u8; 6] = [98u8, 241u8, 124u8, 72u8, 17u8, 192u8];
+    let bad_sib_byte: [u8; 7] = [98u8, 81u8, 124u8, 72u8, 16u8, 4u8, 37u8];
+    assert_true(!|pi|::decode_instruction(@bad_disp32_zero[..]).ok);
+    assert_true(!|pi|::decode_instruction(@bad_rbp_disp8_nonzero[..]).ok);
+    assert_true(!|pi|::decode_instruction(@bad_mem_base_high[..]).ok);
+    assert_true(!|pi|::decode_instruction(@bad_vmovups_vvvv[..]).ok);
+    assert_true(!|pi|::decode_instruction(@bad_store_mod11[..]).ok);
+    assert_true(!|pi|::decode_instruction(@bad_sib_byte[..]).ok);
 }

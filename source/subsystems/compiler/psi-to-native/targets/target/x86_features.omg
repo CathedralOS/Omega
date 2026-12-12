@@ -23,9 +23,15 @@ public const X86_FEAT_AVX512DQ: u8 = 12u8;
 public const X86_FEAT_AVX512VL: u8 = 13u8;
 
 public const X86_FEAT_F16C: u8 = 14u8;
+public const X86_FEAT_AVX_VNNI: u8 = 15u8;
+public const X86_FEAT_AES_NI: u8 = 16u8;
+public const X86_FEAT_SHA_NI: u8 = 17u8;
+public const X86_FEAT_COMPARE_EXCHANGE_16_BYTES: u8 = 18u8;
+public const X86_FEAT_AVX512_VNNI: u8 = 19u8;
+public const X86_FEATURE_COUNT: u64 = 19u64;
 
 // Canonical iteration order matching `X86TargetFeature::ALL`.
-public const X86_ALL_FEATURES: [u8; 14] = [
+public const X86_ALL_FEATURES: [u8; 19] = [
     3u8,
     4u8,
     5u8,
@@ -39,7 +45,12 @@ public const X86_ALL_FEATURES: [u8; 14] = [
     11u8,
     12u8,
     13u8,
-    14u8
+    14u8,
+    15u8,
+    16u8,
+    17u8,
+    18u8,
+    19u8
 ];
 
 public const X86_SET_EMPTY_BITS: u32 = 0u32;
@@ -112,14 +123,71 @@ public machine x86_feature_name(
         12u8 -> "avx512dq",
         13u8 -> "avx512vl",
         14u8 -> "f16c",
+        15u8 -> "avx_vnni",
+        16u8 -> "aes_ni",
+        17u8 -> "sha_ni",
+        18u8 -> "cmpxchg16b",
+        19u8 -> "avx512_vnni",
         _ -> ""
+    }
+}
+
+public machine x86_feature_source_case(
+    tag: u8
+) -> @[u8] {
+    match tag {
+        3u8 -> "Sse2",
+        4u8 -> "Sse3",
+        5u8 -> "Ssse3",
+        6u8 -> "Sse4_1",
+        7u8 -> "Sse4_2",
+        1u8 -> "Avx",
+        8u8 -> "Avx2",
+        2u8 -> "Fma",
+        9u8 -> "Pclmulqdq",
+        10u8 -> "Avx512f",
+        11u8 -> "Avx512bw",
+        12u8 -> "Avx512dq",
+        13u8 -> "Avx512vl",
+        14u8 -> "F16c",
+        15u8 -> "AvxVnni",
+        16u8 -> "AesNi",
+        17u8 -> "ShaNi",
+        18u8 -> "CompareExchange16Bytes",
+        19u8 -> "Avx512Vnni",
+        _ -> ""
+    }
+}
+
+public machine x86_feature_from_source_case(
+    case_name: @[u8]
+) -> u8 {
+    scan_features(case_name, 0u64)
+
+    machine scan_features(
+        target_name: @[u8],
+        feature_index: u64
+    ) -> u8
+        requires feature_index <= X86_FEATURE_COUNT
+        terminates by X86_FEATURE_COUNT - feature_index
+    {
+        transition feature_index < X86_FEATURE_COUNT {
+            true -> {
+                let feature_tag: u8 = X86_ALL_FEATURES[feature_index];
+                transition |tp|::bytes_eq(target_name, x86_feature_source_case(feature_tag)) {
+                    true -> feature_tag,
+                    _ -> scan_features(target_name, feature_index + 1u64)
+                }
+            },
+            _ -> 0u8
+        }
     }
 }
 
 public machine x86_feature_bit(
     tag: u8
 ) -> u32 {
-    match tag >= 1u8 && tag <= 14u8 {
+    match tag >= 1u8 && tag <= 19u8 {
         true -> 1u32 << ((tag - 1u8) as u32),
         _ -> 0u32
     }
@@ -164,7 +232,7 @@ public machine x86_set_from_slice(
 public machine x86_set_is_empty(
     set: X86FeatureSet
 ) -> bool {
-    set.bits == 0u32
+    (set.bits & 524287u32) == 0u32
 }
 
 public machine x86_set_with(
@@ -172,6 +240,13 @@ public machine x86_set_with(
     feature: u8
 ) -> X86FeatureSet {
     X86FeatureSet { bits: set.bits | x86_feature_bit(feature) }
+}
+
+public machine x86_set_without(
+    set: X86FeatureSet,
+    feature: u8
+) -> X86FeatureSet {
+    X86FeatureSet { bits: set.bits & (~x86_feature_bit(feature)) }
 }
 
 public machine x86_set_union(
@@ -192,52 +267,58 @@ public machine x86_set_contains(
 public machine x86_set_with_implied(
     set: X86FeatureSet
 ) -> X86FeatureSet {
-    let b_avx512_sub: u32 = x86_feature_bit(X86_FEAT_AVX512BW) | x86_feature_bit(X86_FEAT_AVX512DQ) | x86_feature_bit(X86_FEAT_AVX512VL);
-    let b_avx512f: u32 = x86_feature_bit(X86_FEAT_AVX512F);
-    let b_avx2: u32 = x86_feature_bit(X86_FEAT_AVX2);
-    let b_f16c: u32 = x86_feature_bit(X86_FEAT_F16C);
-    let b_fma3: u32 = x86_feature_bit(X86_FEAT_FMA3);
-    let b_avx: u32 = x86_feature_bit(X86_FEAT_AVX);
-    let b_sse42: u32 = x86_feature_bit(X86_FEAT_SSE4_2);
-    let b_sse41: u32 = x86_feature_bit(X86_FEAT_SSE4_1);
-    let b_ssse3: u32 = x86_feature_bit(X86_FEAT_SSSE3);
-    let b_sse3: u32 = x86_feature_bit(X86_FEAT_SSE3);
-    let b_pclmul: u32 = x86_feature_bit(X86_FEAT_PCLMULQDQ);
-    let b_sse2: u32 = x86_feature_bit(X86_FEAT_SSE2);
+    let avx512_sub_bits: u32 = x86_feature_bit(X86_FEAT_AVX512BW) | x86_feature_bit(X86_FEAT_AVX512DQ) | x86_feature_bit(X86_FEAT_AVX512_VNNI) | x86_feature_bit(X86_FEAT_AVX512VL);
+    let avx512f_bit: u32 = x86_feature_bit(X86_FEAT_AVX512F);
+    let avx_vnni_bit: u32 = x86_feature_bit(X86_FEAT_AVX_VNNI);
+    let avx2_bit: u32 = x86_feature_bit(X86_FEAT_AVX2);
+    let f16c_bit: u32 = x86_feature_bit(X86_FEAT_F16C);
+    let fma3_bit: u32 = x86_feature_bit(X86_FEAT_FMA3);
+    let avx_bit: u32 = x86_feature_bit(X86_FEAT_AVX);
+    let sse42_bit: u32 = x86_feature_bit(X86_FEAT_SSE4_2);
+    let sse41_bit: u32 = x86_feature_bit(X86_FEAT_SSE4_1);
+    let ssse3_bit: u32 = x86_feature_bit(X86_FEAT_SSSE3);
+    let sse3_bit: u32 = x86_feature_bit(X86_FEAT_SSE3);
+    let pclmul_bit: u32 = x86_feature_bit(X86_FEAT_PCLMULQDQ);
+    let sse2_bit: u32 = x86_feature_bit(X86_FEAT_SSE2);
 
-    let s1: u32 = match (set.bits & b_avx512_sub) != 0u32 {
-        true -> set.bits | b_avx512f,
-        _ -> set.bits
+    let valid_bits: u32 = set.bits & 524287u32;
+    let after_avx512_sub: u32 = match (valid_bits & avx512_sub_bits) != 0u32 {
+        true -> valid_bits | avx512f_bit,
+        _ -> valid_bits
     };
-    let s2: u32 = match (s1 & b_avx512f) != 0u32 {
-        true -> s1 | b_avx2 | b_fma3,
-        _ -> s1
+    let after_avx_vnni: u32 = match (after_avx512_sub & avx_vnni_bit) != 0u32 {
+        true -> after_avx512_sub | avx2_bit,
+        _ -> after_avx512_sub
     };
-    let s3: u32 = match (s2 & (b_avx2 | b_fma3 | b_f16c)) != 0u32 {
-        true -> s2 | b_avx,
-        _ -> s2
+    let after_avx512f: u32 = match (after_avx_vnni & avx512f_bit) != 0u32 {
+        true -> after_avx_vnni | avx2_bit | fma3_bit,
+        _ -> after_avx_vnni
     };
-    let s4: u32 = match (s3 & b_avx) != 0u32 {
-        true -> s3 | b_sse42,
-        _ -> s3
+    let after_avx2_family: u32 = match (after_avx512f & (avx2_bit | fma3_bit | f16c_bit)) != 0u32 {
+        true -> after_avx512f | avx_bit,
+        _ -> after_avx512f
     };
-    let s5: u32 = match (s4 & b_sse42) != 0u32 {
-        true -> s4 | b_sse41,
-        _ -> s4
+    let after_avx: u32 = match (after_avx2_family & avx_bit) != 0u32 {
+        true -> after_avx2_family | sse42_bit,
+        _ -> after_avx2_family
     };
-    let s6: u32 = match (s5 & b_sse41) != 0u32 {
-        true -> s5 | b_ssse3,
-        _ -> s5
+    let after_sse42: u32 = match (after_avx & sse42_bit) != 0u32 {
+        true -> after_avx | sse41_bit,
+        _ -> after_avx
     };
-    let s7: u32 = match (s6 & b_ssse3) != 0u32 {
-        true -> s6 | b_sse3,
-        _ -> s6
+    let after_sse41: u32 = match (after_sse42 & sse41_bit) != 0u32 {
+        true -> after_sse42 | ssse3_bit,
+        _ -> after_sse42
     };
-    let s8: u32 = match (s7 & (b_sse3 | b_pclmul)) != 0u32 {
-        true -> s7 | b_sse2,
-        _ -> s7
+    let after_ssse3: u32 = match (after_sse41 & ssse3_bit) != 0u32 {
+        true -> after_sse41 | sse3_bit,
+        _ -> after_sse41
     };
-    X86FeatureSet { bits: s8 }
+    let after_sse3: u32 = match (after_ssse3 & (sse3_bit | pclmul_bit)) != 0u32 {
+        true -> after_ssse3 | sse2_bit,
+        _ -> after_ssse3
+    };
+    X86FeatureSet { bits: after_sse3 }
 }
 
 public machine x86_set_satisfies(
@@ -326,7 +407,7 @@ public machine x86_requirement_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     req: @X86FeatureRequirement
 ) -> bool {
-    transition req.valid && req.features[0u64] == X86_FEAT_AVX && req.features[1u64] == X86_FEAT_FMA3 {
+    transition req.valid && profile_is_x86_64(req.profile) && req.features[0u64] == X86_FEAT_AVX && req.features[1u64] == X86_FEAT_FMA3 {
         true -> {
             let expected: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-feature-requirement.v1", req.profile, req.features[0u64], req.features[1u64]);
             |af|::digest32_eq(@req.identity, @expected)
@@ -374,7 +455,7 @@ public machine x86_deployment_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     dep: @X86DeploymentFeatures
 ) -> bool {
-    transition dep.error == X86_FMA_OK && dep.features[0u64] == X86_FEAT_AVX && dep.features[1u64] == X86_FEAT_FMA3 {
+    transition dep.error == X86_FMA_OK && profile_is_x86_64(dep.profile) && dep.features[0u64] == X86_FEAT_AVX && dep.features[1u64] == X86_FEAT_FMA3 {
         true -> {
             let expected: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-deployment-features.v1", dep.profile, dep.features[0u64], dep.features[1u64]);
             |af|::digest32_eq(@dep.identity, @expected)
@@ -596,7 +677,7 @@ public machine x86_fma_provider_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     provider: @AdmittedX86ScalarFmaProvider
 ) -> bool {
-    transition provider.error == X86_FMA_OK {
+    transition provider.error == X86_FMA_OK && provider.error_slot == 0u8 {
         true -> {
             let expected: AdmittedX86ScalarFmaProvider = x86_fma_provider_admit(
                 enc,

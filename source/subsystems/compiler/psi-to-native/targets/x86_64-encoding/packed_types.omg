@@ -1,4 +1,4 @@
-// Flat data-oriented representation of all 234 x86-64 packed integer/float SSE & VEX instructions.
+// Flat data-oriented representation of all 285 x86-64 packed integer/float SSE, VEX, and EVEX instructions.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/x86_64-encoding/src/packed_integer.rs` 1:1.
 
 public const OP_LOAD_UNALIGNED: u16 = 1u16;
@@ -278,6 +278,14 @@ public const OP_VPCMPEQD_YMM: u16 = 274u16;
 public const OP_VPSLLD_IMM_YMM: u16 = 275u16;
 public const OP_VCVTDQ2PS_YMM: u16 = 276u16;
 public const OP_VCVTTPS2DQ_YMM: u16 = 277u16;
+public const OP_VFMADD231PS_ZMM: u16 = 278u16;
+public const OP_VPDPBUSD_ZMM: u16 = 279u16;
+public const OP_VADDPS_ZMM: u16 = 280u16;
+public const OP_VMULPS_ZMM: u16 = 281u16;
+public const OP_VMOVUPS_ZMM: u16 = 282u16;
+public const OP_VMOVUPS_LOAD_ZMM: u16 = 283u16;
+public const OP_VMOVUPS_STORE_ZMM: u16 = 284u16;
+public const OP_EVEX_VPDPBUSD_YMM: u16 = 285u16;
 
 public data PackedInstruction [copy] {
     op: u16;

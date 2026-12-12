@@ -1,7 +1,7 @@
 use x86_features.omg as xf;
 use aarch64_features.omg as af;
 
-public const PACKED_PRIMITIVE_COUNT: u64 = 294u64;
+public const PACKED_PRIMITIVE_COUNT: u64 = 312u64;
 
 // Key primitive indices matching `PackedIntegerPrimitive::ALL`.
 public const PRIM_WRAPPING_ADD_I16X8: u64 = 0u64;
@@ -17,24 +17,24 @@ public const PRIM_WRAPPING_MUL_I32X4: u64 = 33u64;
 public const PRIM_WIDEN_I16X4_TO_I32X4: u64 = 35u64;
 public const PRIM_WIDEN_DUP_U8X4_TO_I16X8: u64 = 46u64;
 public const PRIM_ADD_F32X8: u64 = 71u64;
-public const PRIM_SUB_F32X8: u64 = 72u64;
-public const PRIM_MUL_F32X8: u64 = 73u64;
-public const PRIM_FMA_F32X8: u64 = 74u64;
-public const PRIM_SPLAT_F32X8: u64 = 75u64;
-public const PRIM_HSUM_F32X8: u64 = 76u64;
-public const PRIM_MUL_HIGH_ROUND_SCALE_I16X8: u64 = 88u64;
-public const PRIM_CMP_EQ_U64X2: u64 = 115u64;
-public const PRIM_CMP_GT_I64X2: u64 = 116u64;
-public const PRIM_FMA_F64X2: u64 = 129u64;
-public const PRIM_ABS_I8X16: u64 = 130u64;
-public const PRIM_ABS_I32X4: u64 = 131u64;
-public const PRIM_ALIGN_RIGHT_BYTES_U8X16: u64 = 140u64;
-public const PRIM_TABLE_LOOKUP2_U8X16: u64 = 146u64;
-public const PRIM_WIDEN_ADD_U8X8_TO_I16X8: u64 = 169u64;
-public const PRIM_WIDEN_ADD_LOW_U8X16_TO_I16X8: u64 = 170u64;
-public const PRIM_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u64 = 171u64;
+public const PRIM_SUB_F32X8: u64 = 73u64;
+public const PRIM_MUL_F32X8: u64 = 74u64;
+public const PRIM_FMA_F32X8: u64 = 76u64;
+public const PRIM_SPLAT_F32X8: u64 = 78u64;
+public const PRIM_HSUM_F32X8: u64 = 79u64;
+public const PRIM_MUL_HIGH_ROUND_SCALE_I16X8: u64 = 91u64;
+public const PRIM_CMP_EQ_U64X2: u64 = 118u64;
+public const PRIM_CMP_GT_I64X2: u64 = 119u64;
+public const PRIM_FMA_F64X2: u64 = 132u64;
+public const PRIM_ABS_I8X16: u64 = 133u64;
+public const PRIM_ABS_I32X4: u64 = 134u64;
+public const PRIM_ALIGN_RIGHT_BYTES_U8X16: u64 = 143u64;
+public const PRIM_TABLE_LOOKUP2_U8X16: u64 = 149u64;
+public const PRIM_WIDEN_ADD_U8X8_TO_I16X8: u64 = 172u64;
+public const PRIM_WIDEN_ADD_LOW_U8X16_TO_I16X8: u64 = 173u64;
+public const PRIM_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u64 = 174u64;
 
-public const PRIM_LOW_HALF_U8X32: u64 = 213u64;
+public const PRIM_LOW_HALF_U8X32: u64 = 217u64;
 
 // Exact x86-64 and AArch64 feature masks in PackedIntegerPrimitive::ALL order.
 const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
@@ -110,9 +110,12 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
     [4u32, 1u32], // vpunpcklqdq_i32x4
     [4u32, 1u32], // vpunpckhqdq_i32x4
     [1u32, 1u32], // add_f32x8
+    [1u32, 1u32], // add_f32x16
     [1u32, 1u32], // sub_f32x8
     [1u32, 1u32], // mul_f32x8
+    [1u32, 1u32], // mul_f32x16
     [130u32, 1u32], // fma_f32x8
+    [130u32, 1u32], // fma_f32x16
     [1u32, 1u32], // splat_f32x8
     [1u32, 1u32], // hsum_f32x8
     [4u32, 1u32], // vpsubb
@@ -242,6 +245,7 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
     [128u32, 1u32], // vsdot_add_i8x32
     [1u32, 1u32], // vusdot_add
     [128u32, 1u32], // vusdot_add_u8_i8_x32
+    [128u32, 1u32], // vusdot_add_u8_i8_x64
     [128u32, 1u32], // vpunpckldq_i16x16
     [128u32, 1u32], // vpunpckhdq_i16x16
     [128u32, 1u32], // vpunpcklqdq_i16x16
@@ -253,6 +257,10 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
     [128u32, 1u32], // vpunpckhbw_zero_u8x32
     [128u32, 1u32], // vextracti128_low_u8x32
     [128u32, 1u32], // vextracti128_high_u8x32
+    [128u32, 1u32], // vextracti128_low_i16x16
+    [128u32, 1u32], // vextracti128_high_i16x16
+    [128u32, 1u32], // vextracti128_low_i32x8
+    [128u32, 1u32], // vextracti128_high_i32x8
     [4u32, 1u32], // vpcmpgeuw
     [4u32, 1u32], // vpcmpgtuw
     [4u32, 1u32], // vuhsubw
@@ -331,7 +339,17 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
     [128u32, 1u32], // vpmaddubsw_i16x16
     [128u32, 1u32], // vpalignr_u8x32
     [128u32, 1u32], // vperm2i128_i16x16
-    [128u32, 1u32] // vload_le_i32x8
+    [128u32, 1u32], // vload_le_i32x8
+    [4u32, 1u32], // vcast_u64x2_to_u8x16
+    [4u32, 1u32], // vcast_u8x16_to_u64x2
+    [4u32, 1u32], // vpunpcklbw_u8x16
+    [4u32, 1u32], // vpunpckhbw_u8x16
+    [4u32, 1u32], // vpunpcklwd_u8x16
+    [4u32, 1u32], // vpunpckhwd_u8x16
+    [4u32, 1u32], // vpunpckldq_u8x16
+    [4u32, 1u32], // vpunpckhdq_u8x16
+    [4u32, 1u32], // vpunpcklqdq_u8x16
+    [4u32, 1u32] // vpunpckhqdq_u8x16
 ];
 
 // TargetBaselineFeatures tags.
@@ -349,6 +367,18 @@ public data TargetBaselineFeatures [copy] {
     kind: u8;
     x86_64: |xf|::X86FeatureSet;
     aarch64: |af|::Aarch64FeatureSet;
+}
+
+public data X86PackedPrimitiveCheckResult [copy] {
+    ok: bool;
+    valid_primitive: bool;
+    missing: |xf|::X86FeatureSet;
+}
+
+public data Aarch64PackedPrimitiveCheckResult [copy] {
+    ok: bool;
+    valid_primitive: bool;
+    missing: |af|::Aarch64FeatureSet;
 }
 
 public machine target_profile_baseline_features(
@@ -425,7 +455,10 @@ public machine check_packed_primitive_missing_x86(
     available: |xf|::X86FeatureSet
 ) -> |xf|::X86FeatureSet {
     let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
-    |xf|::x86_set_missing_for(available, req.x86_64)
+    transition req.valid {
+        true -> |xf|::x86_set_missing_for(available, req.x86_64),
+        _ -> |xf|::X86FeatureSet { bits: 524287u32 }
+    }
 }
 
 public machine check_packed_primitive_missing_aarch64(
@@ -433,7 +466,54 @@ public machine check_packed_primitive_missing_aarch64(
     available: |af|::Aarch64FeatureSet
 ) -> |af|::Aarch64FeatureSet {
     let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
-    |af|::aarch64_set_missing_for(available, req.aarch64)
+    transition req.valid {
+        true -> |af|::aarch64_set_missing_for(available, req.aarch64),
+        _ -> |af|::Aarch64FeatureSet { bits: 31u32 }
+    }
+}
+
+public machine check_packed_primitive_for_x86(
+    prim_index: u64,
+    available: |xf|::X86FeatureSet
+) -> X86PackedPrimitiveCheckResult {
+    let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
+    transition req.valid {
+        true -> {
+            let missing: |xf|::X86FeatureSet = |xf|::x86_set_missing_for(available, req.x86_64);
+            X86PackedPrimitiveCheckResult {
+                ok: |xf|::x86_set_is_empty(missing),
+                valid_primitive: true,
+                missing: missing
+            }
+        },
+        _ -> X86PackedPrimitiveCheckResult {
+                ok: false,
+                valid_primitive: false,
+                missing: |xf|::x86_set_empty()
+            }
+    }
+}
+
+public machine check_packed_primitive_for_aarch64(
+    prim_index: u64,
+    available: |af|::Aarch64FeatureSet
+) -> Aarch64PackedPrimitiveCheckResult {
+    let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
+    transition req.valid {
+        true -> {
+            let missing: |af|::Aarch64FeatureSet = |af|::aarch64_set_missing_for(available, req.aarch64);
+            Aarch64PackedPrimitiveCheckResult {
+                ok: |af|::aarch64_set_is_empty(missing),
+                valid_primitive: true,
+                missing: missing
+            }
+        },
+        _ -> Aarch64PackedPrimitiveCheckResult {
+                ok: false,
+                valid_primitive: false,
+                missing: |af|::aarch64_set_empty()
+            }
+    }
 }
 
 public machine check_packed_primitive_for_profile_baseline(
@@ -441,9 +521,9 @@ public machine check_packed_primitive_for_profile_baseline(
     prim_index: u64
 ) -> bool {
     let base: TargetBaselineFeatures = target_profile_baseline_features(profile);
-    prim_index < PACKED_PRIMITIVE_COUNT && match base.kind {
-        1u8 -> |xf|::x86_set_is_empty(check_packed_primitive_missing_x86(prim_index, base.x86_64)),
-        2u8 -> |af|::aarch64_set_is_empty(check_packed_primitive_missing_aarch64(prim_index, base.aarch64)),
+    match base.kind {
+        1u8 -> check_packed_primitive_for_x86(prim_index, base.x86_64).ok,
+        2u8 -> check_packed_primitive_for_aarch64(prim_index, base.aarch64).ok,
         _ -> false
     }
 }
