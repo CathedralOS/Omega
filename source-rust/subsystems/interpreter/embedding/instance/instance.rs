@@ -58,11 +58,7 @@ impl TerminalProcessExitAdmission {
         {
             return Err(TerminalBindingRejection::DomainDeathCrossingAdmissionMissing { boundary });
         }
-        let demand = execution
-            .external_demands
-            .binary_search_by_key(&boundary, |demand| demand.boundary)
-            .ok()
-            .map(|demand_index| execution.external_demands[demand_index])
+        let demand = lookup_external_demand(&execution.external_demands, boundary)
             .ok_or(TerminalBindingRejection::NotRequiredImport { boundary })?;
         match demand.kind {
             semantic_vocabulary::ExternalCompletionKind::ProcessExit => {}
@@ -178,7 +174,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         &self,
         slot: BoundaryMachineId,
     ) -> Option<&terminal_psi::BoundaryMachineDeclaration> {
-        if self.closed || self.required_imports.binary_search(&slot).is_err() {
+        if self.closed || !contains_sorted_boundary_id(&self.required_imports, slot) {
             return None;
         }
         self.program.program.boundary_machines().get(&slot)
@@ -268,7 +264,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         }
         if self.closed
             || selected.receiver() != self.program.execution_identity()
-            || self.required_imports.binary_search(&boundary).is_err()
+            || !contains_sorted_boundary_id(&self.required_imports, boundary)
             || self.bindings.contains_key(&boundary)
             || self.components.contains_key(&boundary)
         {
@@ -322,11 +318,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             .execution
             .as_mut()
             .ok_or(TerminalBindingRejection::InstanceClosed)?;
-        let demand = execution
-            .external_demands
-            .binary_search_by_key(&boundary, |demand| demand.boundary)
-            .ok()
-            .map(|demand_index| execution.external_demands[demand_index])
+        let demand = lookup_external_demand(&execution.external_demands, boundary)
             .ok_or(TerminalBindingRejection::NotRequiredImport { boundary })?;
         if !admission.answers(
             self.program.terminal_psi(),
@@ -813,6 +805,63 @@ impl TerminalEffectHandler for ImportDispatch<'_, '_> {
     }
 }
 
+fn contains_sorted_boundary_id(ids: &[BoundaryMachineId], target: BoundaryMachineId) -> bool {
+    let Some(&first) = ids.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    if target == first {
+        return true;
+    }
+    let Some(&last) = ids.last() else {
+        return false;
+    };
+    if target > last {
+        return false;
+    }
+    if target == last {
+        return true;
+    }
+    if let Ok(offset) = usize::try_from(target.get() - first.get())
+        && ids.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    ids.binary_search(&target).is_ok()
+}
+
+fn lookup_external_demand(
+    demands: &[crate::engine::capabilities::TerminalExternalCompletionDemand],
+    boundary: BoundaryMachineId,
+) -> Option<crate::engine::capabilities::TerminalExternalCompletionDemand> {
+    let first = demands.first()?;
+    if boundary < first.boundary {
+        return None;
+    }
+    if boundary == first.boundary {
+        return Some(*first);
+    }
+    let last = demands.last()?;
+    if boundary > last.boundary {
+        return None;
+    }
+    if boundary == last.boundary {
+        return Some(*last);
+    }
+    if let Ok(offset) = usize::try_from(boundary.get() - first.boundary.get())
+        && let Some(candidate) = demands.get(offset)
+        && candidate.boundary == boundary
+    {
+        return Some(*candidate);
+    }
+    demands
+        .binary_search_by_key(&boundary, |demand| demand.boundary)
+        .ok()
+        .map(|demand_index| demands[demand_index])
+}
+
 /// Compact sorted slot table keyed by `BoundaryMachineId`.
 ///
 /// An instance binds only the boundary imports required by its module, so a
@@ -831,22 +880,41 @@ impl<T> BoundarySlots<T> {
         Self(Vec::new())
     }
 
+    fn position(&self, key: &BoundaryMachineId) -> Option<usize> {
+        let first = self.0.first()?;
+        if *key < first.0 {
+            return None;
+        }
+        if *key == first.0 {
+            return Some(0);
+        }
+        let last_index = self.0.len() - 1;
+        let last = &self.0[last_index];
+        if *key > last.0 {
+            return None;
+        }
+        if *key == last.0 {
+            return Some(last_index);
+        }
+        if let Ok(offset) = usize::try_from(key.get() - first.0.get())
+            && let Some((candidate, _)) = self.0.get(offset)
+            && candidate == key
+        {
+            return Some(offset);
+        }
+        self.0.binary_search_by_key(key, |(id, _)| *id).ok()
+    }
+
     pub(crate) fn contains_key(&self, key: &BoundaryMachineId) -> bool {
-        self.0.binary_search_by_key(key, |(id, _)| *id).is_ok()
+        self.position(key).is_some()
     }
 
     pub(crate) fn get(&self, key: &BoundaryMachineId) -> Option<&T> {
-        self.0
-            .binary_search_by_key(key, |(id, _)| *id)
-            .ok()
-            .map(|index| &self.0[index].1)
+        self.position(key).map(|index| &self.0[index].1)
     }
 
     pub(crate) fn get_mut(&mut self, key: &BoundaryMachineId) -> Option<&mut T> {
-        self.0
-            .binary_search_by_key(key, |(id, _)| *id)
-            .ok()
-            .map(|index| &mut self.0[index].1)
+        self.position(key).map(|index| &mut self.0[index].1)
     }
 
     pub(crate) fn insert(&mut self, key: BoundaryMachineId, value: T) -> Option<T> {
@@ -873,5 +941,47 @@ impl<T> BoundarySlots<T> {
 
     pub(crate) fn clear(&mut self) {
         self.0.clear();
+    }
+}
+
+#[cfg(test)]
+mod boundary_slots_tests {
+    use super::*;
+
+    fn boundary(id: u64) -> BoundaryMachineId {
+        BoundaryMachineId::new(id).unwrap()
+    }
+
+    #[test]
+    fn boundary_slots_lookup_handles_empty_dense_sparse_and_bounds() {
+        let mut slots = BoundarySlots::new();
+        assert!(!slots.contains_key(&boundary(1)));
+        assert_eq!(slots.get(&boundary(1)), None);
+
+        assert_eq!(slots.insert(boundary(2), "two"), None);
+        assert_eq!(slots.insert(boundary(3), "three"), None);
+        assert_eq!(slots.insert(boundary(4), "four"), None);
+        assert_eq!(slots.insert(boundary(9), "nine"), None);
+        assert_eq!(slots.insert(boundary(3), "three-updated"), Some("three"));
+
+        assert_eq!(slots.get(&boundary(1)), None);
+        assert_eq!(slots.get(&boundary(2)), Some(&"two"));
+        assert_eq!(slots.get(&boundary(3)), Some(&"three-updated"));
+        assert_eq!(slots.get(&boundary(4)), Some(&"four"));
+        assert_eq!(slots.get(&boundary(6)), None);
+        assert_eq!(slots.get(&boundary(9)), Some(&"nine"));
+        assert_eq!(slots.get(&boundary(10)), None);
+
+        *slots.get_mut(&boundary(4)).unwrap() = "four-mut";
+        assert_eq!(slots.get(&boundary(4)), Some(&"four-mut"));
+
+        let ids = [boundary(2), boundary(3), boundary(4), boundary(9)];
+        assert!(!contains_sorted_boundary_id(&[], boundary(2)));
+        assert!(!contains_sorted_boundary_id(&ids, boundary(1)));
+        assert!(contains_sorted_boundary_id(&ids, boundary(2)));
+        assert!(contains_sorted_boundary_id(&ids, boundary(3)));
+        assert!(!contains_sorted_boundary_id(&ids, boundary(7)));
+        assert!(contains_sorted_boundary_id(&ids, boundary(9)));
+        assert!(!contains_sorted_boundary_id(&ids, boundary(10)));
     }
 }

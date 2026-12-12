@@ -62,6 +62,34 @@ struct PreparedPrimitiveStore {
     plan: Option<crate::storage::primitive_storage::PrimitiveStorePlan>,
 }
 
+fn lookup_prepared_primitive_store(
+    stores: &[PreparedPrimitiveStore],
+    machine: MachineId,
+    operation: semantic_vocabulary::OperationId,
+) -> Option<&PreparedPrimitiveStore> {
+    let key = (machine, operation);
+    let first = stores.first()?;
+    let first_key = (first.machine, first.operation);
+    if key < first_key {
+        return None;
+    }
+    if key == first_key {
+        return Some(first);
+    }
+    let last = stores.last()?;
+    let last_key = (last.machine, last.operation);
+    if key > last_key {
+        return None;
+    }
+    if key == last_key {
+        return Some(last);
+    }
+    stores
+        .binary_search_by_key(&key, |store| (store.machine, store.operation))
+        .ok()
+        .map(|position| &stores[position])
+}
+
 pub(crate) enum ProgramStorage<'artifact> {
     Borrowed(terminal_codec::TerminalExecutionView<'artifact>),
     // Existing engine fixtures intentionally edit unsealed rows. They
@@ -262,12 +290,11 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
             let stores = self
                 .primitive_stores
                 .get_or_init(|| self.prepare_primitive_stores());
-            if let Ok(position) = stores.binary_search_by_key(&(machine, operation.id), |store| {
-                (store.machine, store.operation)
-            }) && stores[position].destination == destination
-                && stores[position].path == path
+            if let Some(store) = lookup_prepared_primitive_store(stores, machine, operation.id)
+                && store.destination == destination
+                && store.path == path
             {
-                return stores[position]
+                return store
                     .plan
                     .as_ref()
                     .map(std::borrow::Cow::Borrowed)
@@ -446,9 +473,32 @@ impl AdmittedTerminalProgram<'_> {
     }
 
     pub(crate) fn has_provider(&self, boundary: &BoundaryMachineId) -> bool {
-        self.catalogs
-            .interfaces
-            .provider_candidates
+        let candidates = &self.catalogs.interfaces.provider_candidates;
+        let Some(first) = candidates.first() else {
+            return false;
+        };
+        if *boundary < first.boundary {
+            return false;
+        }
+        if *boundary == first.boundary {
+            return true;
+        }
+        let Some(last) = candidates.last() else {
+            return false;
+        };
+        if *boundary > last.boundary {
+            return false;
+        }
+        if *boundary == last.boundary {
+            return true;
+        }
+        if let Ok(offset) = usize::try_from(boundary.get() - first.boundary.get())
+            && let Some(candidate) = candidates.get(offset)
+            && candidate.boundary == *boundary
+        {
+            return true;
+        }
+        candidates
             .binary_search_by_key(boundary, |candidate| candidate.boundary)
             .is_ok()
     }

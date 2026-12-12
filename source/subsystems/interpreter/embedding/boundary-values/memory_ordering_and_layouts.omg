@@ -259,7 +259,42 @@ public machine lookup_native_code_layout(
 ) -> LayoutLookupResult
     requires layout_count <= sorted_layouts.length
 {
-    binary_search_layout_loop(sorted_layouts, layout_count, target_machine_id, 0u64, layout_count)
+    let missing: LayoutLookupResult = LayoutLookupResult { found: false, layout_index: 0u64 };
+    match layout_count == 0u64 {
+        true -> missing,
+        false -> {
+            let first_id: u32 = sorted_layouts[0u64].machine_id;
+            match target_machine_id < first_id {
+                true -> missing,
+                false ->
+                    match target_machine_id == first_id {
+                        true -> LayoutLookupResult { found: true, layout_index: 0u64 },
+                        false -> {
+                            let last_index: u64 = layout_count - 1u64;
+                            let last_id: u32 = sorted_layouts[last_index].machine_id;
+                            match target_machine_id > last_id {
+                                true -> missing,
+                                false ->
+                                    match target_machine_id == last_id {
+                                        true -> LayoutLookupResult { found: true, layout_index: last_index },
+                                        false -> {
+                                            let dense_index: u64 = (target_machine_id - 1u32) as u64;
+                                            match dense_index < layout_count {
+                                                true ->
+                                                    match sorted_layouts[dense_index].machine_id == target_machine_id {
+                                                        true -> LayoutLookupResult { found: true, layout_index: dense_index },
+                                                        false -> binary_search_layout_loop(sorted_layouts, layout_count, target_machine_id, 0u64, layout_count)
+                                                    },
+                                                false -> binary_search_layout_loop(sorted_layouts, layout_count, target_machine_id, 0u64, layout_count)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 public machine native_code_environment_accepts(
@@ -308,6 +343,39 @@ machine binary_search_u64_loop(
     }
 }
 
+machine contains_sorted_u64(
+    sorted_values: @[u64],
+    count: u64,
+    target_value: u64
+) -> bool
+    requires count <= sorted_values.length
+{
+    match count == 0u64 {
+        true -> false,
+        false -> {
+            let first: u64 = sorted_values[0u64];
+            match target_value < first {
+                true -> false,
+                false ->
+                    match target_value == first {
+                        true -> true,
+                        false -> {
+                            let last: u64 = sorted_values[count - 1u64];
+                            match target_value > last {
+                                true -> false,
+                                false ->
+                                    match target_value == last {
+                                        true -> true,
+                                        false -> binary_search_u64_loop(sorted_values, count, target_value, 0u64, count)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine validate_layout_target_snapshot_request(
     is_boundary_call: bool,
     structural_argument_count: u64,
@@ -323,7 +391,7 @@ public machine validate_layout_target_snapshot_request(
             match structural_argument_count == 1u64 {
                 false -> SNAPSHOT_VALIDATION_REQUIRES_SINGLE_RECEIVER,
                 true ->
-                    match binary_search_u64_loop(sorted_issued_receivers, issued_receiver_count, receiver_identity, 0u64, issued_receiver_count) {
+                    match contains_sorted_u64(sorted_issued_receivers, issued_receiver_count, receiver_identity) {
                         true -> SNAPSHOT_VALIDATION_ACCEPTED,
                         false -> SNAPSHOT_VALIDATION_RECEIVER_NOT_ISSUED
                     }

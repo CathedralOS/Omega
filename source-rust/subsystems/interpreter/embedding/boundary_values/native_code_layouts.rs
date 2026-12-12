@@ -85,6 +85,26 @@ impl TerminalNativeCodeLayoutEnvironment {
     }
 
     pub(crate) fn layout(&self, machine: MachineId) -> Option<&TerminalNativeCodeLayout> {
+        let first = self.layouts.first()?;
+        if machine < first.machine {
+            return None;
+        }
+        if machine == first.machine {
+            return Some(first);
+        }
+        let last = self.layouts.last()?;
+        if machine > last.machine {
+            return None;
+        }
+        if machine == last.machine {
+            return Some(last);
+        }
+        if let Ok(dense_index) = usize::try_from(machine.get() - 1)
+            && let Some(candidate) = self.layouts.get(dense_index)
+            && candidate.machine == machine
+        {
+            return Some(candidate);
+        }
         self.layouts
             .binary_search_by_key(&machine, |layout| layout.machine)
             .ok()
@@ -137,7 +157,33 @@ mod tests {
                 .entry,
             8208
         );
+        assert!(environment.layout(MachineId::new(1).unwrap()).is_none());
         assert!(environment.layout(MachineId::new(3).unwrap()).is_none());
+        assert!(environment.layout(MachineId::new(9).unwrap()).is_none());
+
+        let dense_environment = TerminalNativeCodeLayoutEnvironment::linked_image(
+            identity,
+            "aarch64-apple-darwin",
+            [1; 32],
+            vec![
+                valid_layout(1, 4096),
+                valid_layout(2, 8192),
+                valid_layout(3, 12288),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            dense_environment
+                .layout(MachineId::new(2).unwrap())
+                .unwrap()
+                .entry,
+            8208
+        );
+        assert!(
+            dense_environment
+                .layout(MachineId::new(4).unwrap())
+                .is_none()
+        );
 
         assert!(
             TerminalNativeCodeLayoutEnvironment::linked_image(

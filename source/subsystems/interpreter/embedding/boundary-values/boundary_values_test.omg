@@ -73,10 +73,41 @@ public machine test_memory_ordering_and_native_code_layouts()
     require_true(|mol|::validate_native_code_layout_environment(0u64, nonzero_digest, @valid_layouts[..], 2u64, @valid_regions[..]) == |mol|::LAYOUT_STATUS_EMPTY_TARGET_NAME);
     require_true(|mol|::validate_native_code_layout_environment(11u64, zero_digest, @valid_layouts[..], 2u64, @valid_regions[..]) == |mol|::LAYOUT_STATUS_ZERO_ARTIFACT_DIGEST);
 
+    let first_hit: |mol|::LayoutLookupResult = |mol|::lookup_native_code_layout(@valid_layouts[..], 2u64, 2u32);
+    require_true(first_hit.found && first_hit.layout_index == 0u64);
     let hit: |mol|::LayoutLookupResult = |mol|::lookup_native_code_layout(@valid_layouts[..], 2u64, 7u32);
     require_true(hit.found && hit.layout_index == 1u64);
+    let below_miss: |mol|::LayoutLookupResult = |mol|::lookup_native_code_layout(@valid_layouts[..], 2u64, 1u32);
+    require_true(!below_miss.found);
     let miss: |mol|::LayoutLookupResult = |mol|::lookup_native_code_layout(@valid_layouts[..], 2u64, 5u32);
     require_true(!miss.found);
+    let above_miss: |mol|::LayoutLookupResult = |mol|::lookup_native_code_layout(@valid_layouts[..], 2u64, 9u32);
+    require_true(!above_miss.found);
+
+    let dense_layouts: [|mol|::NativeCodeLayoutDescriptor; 3] = [
+        |mol|::NativeCodeLayoutDescriptor {
+            machine_id: 1u32,
+            entry_address: 4100u64,
+            region_start_index: 0u64,
+            region_count: 1u64
+        },
+        |mol|::NativeCodeLayoutDescriptor {
+            machine_id: 2u32,
+            entry_address: 4240u64,
+            region_start_index: 1u64,
+            region_count: 1u64
+        },
+        |mol|::NativeCodeLayoutDescriptor {
+            machine_id: 3u32,
+            entry_address: 8192u64,
+            region_start_index: 2u64,
+            region_count: 1u64
+        }
+    ];
+    let dense_mid: |mol|::LayoutLookupResult = |mol|::lookup_native_code_layout(@dense_layouts[..], 3u64, 2u32);
+    require_true(dense_mid.found && dense_mid.layout_index == 1u64);
+    let dense_empty: |mol|::LayoutLookupResult = |mol|::lookup_native_code_layout(@dense_layouts[..], 0u64, 1u32);
+    require_true(!dense_empty.found);
 
     let adjacent_regions: [|mol|::NativeCodeRegion; 2] = [
         |mol|::NativeCodeRegion { base_address: 4096u64, byte_length: 128u64 },
