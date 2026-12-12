@@ -360,6 +360,69 @@ public machine machine_does_no_work(
     }
 }
 
+machine blocks_strictly_sorted_loop(
+    blocks: @[BlockSpec],
+    idx: u64
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> blocks_strictly_sorted_loop(blocks, idx + 1u64),
+                false ->
+                    match blocks[idx - 1u64].id < blocks[idx].id {
+                        true -> blocks_strictly_sorted_loop(blocks, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine bsearch_block_position_loop(
+    blocks: @[BlockSpec],
+    target_id: u64,
+    lo: u64,
+    span: u64
+) -> LookupResult
+    requires lo <=
+    blocks.length
+    requires span <=
+    blocks.length - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> LookupResult { status: 1u32, value: 0u64 },
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < blocks.length - lo {
+                false -> LookupResult { status: 1u32, value: 0u64 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    let mid_id: u64 = blocks[mid].id;
+                    match mid_id == target_id {
+                        true -> LookupResult { status: 0u32, value: mid },
+                        false ->
+                            match mid_id < target_id {
+                                true ->
+                                    match rem >= 1u64 && mid + 1u64 <= blocks.length && rem - 1u64 <= blocks.length - (mid + 1u64) {
+                                        true -> bsearch_block_position_loop(blocks, target_id, mid + 1u64, rem - 1u64),
+                                        false -> LookupResult { status: 1u32, value: 0u64 }
+                                    },
+                                false -> bsearch_block_position_loop(blocks, target_id, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_block_position_loop(
     blocks: @[BlockSpec],
     target_id: u64,
@@ -377,6 +440,29 @@ machine find_block_position_loop(
                 true -> LookupResult { status: 0u32, value: idx },
                 false -> find_block_position_loop(blocks, target_id, idx + 1u64)
             }
+    }
+}
+
+// O(1) dense 1-based probe + binary search when strictly sorted, linear scan otherwise
+// (mirrors `returns_with_operations` in `theorems.rs`).
+machine find_block_position(
+    blocks: @[BlockSpec],
+    target_id: u64,
+    blocks_sorted: bool
+) -> LookupResult {
+    match blocks_sorted {
+        true ->
+            match target_id > 0u64 && target_id - 1u64 < blocks.length {
+                true -> {
+                    let slot: u64 = target_id - 1u64;
+                    match blocks[slot].id == target_id {
+                        true -> LookupResult { status: 0u32, value: slot },
+                        false -> bsearch_block_position_loop(blocks, target_id, 0u64, blocks.length)
+                    }
+                },
+                false -> bsearch_block_position_loop(blocks, target_id, 0u64, blocks.length)
+            },
+        false -> find_block_position_loop(blocks, target_id, 0u64)
     }
 }
 
@@ -414,6 +500,7 @@ machine check_blocks_return_loop(
     blocks: @[BlockSpec],
     ops: @[u8],
     allow_logical_calls: bool,
+    blocks_sorted: bool,
     idx: u64
 ) -> bool
     requires idx <=
@@ -433,9 +520,9 @@ machine check_blocks_return_loop(
                             match b.cleanup_invokes_owned {
                                 true -> false,
                                 false -> {
-                                    let pos: LookupResult = find_block_position_loop(blocks, b.jump_target, 0u64);
+                                    let pos: LookupResult = find_block_position(blocks, b.jump_target, blocks_sorted);
                                     match pos.status == 0u32 && pos.value > idx {
-                                        true -> check_blocks_return_loop(blocks, ops, allow_logical_calls, idx + 1u64),
+                                        true -> check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, idx + 1u64),
                                         false -> false
                                     }
                                 }
@@ -443,7 +530,7 @@ machine check_blocks_return_loop(
                         1u8 ->
                             match b.cleanup_invokes_owned {
                                 true -> false,
-                                false -> check_blocks_return_loop(blocks, ops, allow_logical_calls, idx + 1u64)
+                                false -> check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, idx + 1u64)
                             },
                         _ -> false
                     }
@@ -463,7 +550,10 @@ public machine machine_returns_with_operations(
         true ->
             match blocks[0u64].id == entry {
                 false -> false,
-                true -> check_blocks_return_loop(blocks, ops, allow_logical_calls, 0u64)
+                true -> {
+                    let blocks_sorted: bool = blocks_strictly_sorted_loop(blocks, 0u64);
+                    check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, 0u64)
+                }
             }
     }
 }
@@ -526,6 +616,23 @@ machine find_place_type_loop(
     }
 }
 
+machine find_place_type(
+    places: @[MachinePlaceSpec],
+    place: u64,
+    want_kind: u8
+) -> LookupResult {
+    match place > 0u64 && place - 1u64 < places.length {
+        true -> {
+            let p: MachinePlaceSpec = places[place - 1u64];
+            match p.place == place && p.kind == want_kind {
+                true -> LookupResult { status: 0u32, value: p.structural_type as u64 },
+                false -> find_place_type_loop(places, place, want_kind, 0u64)
+            }
+        },
+        false -> find_place_type_loop(places, place, want_kind, 0u64)
+    }
+}
+
 machine check_app_data_args_loop(
     data_args: @[u64],
     data_subjects: @[DataSubjectSpec],
@@ -541,10 +648,10 @@ machine check_app_data_args_loop(
         true -> {
             let place: u64 = data_args[idx];
             let expected_ty: u64 = data_subjects[idx].structural_type as u64;
-            let formal: LookupResult = find_place_type_loop(machine_places, place, PLACE_PARAM, 0u64);
+            let formal: LookupResult = find_place_type(machine_places, place, PLACE_PARAM);
             let actual: LookupResult = match formal.status == 0u32 {
                 true -> formal,
-                false -> find_place_type_loop(machine_places, place, PLACE_OP_RESULT, 0u64)
+                false -> find_place_type(machine_places, place, PLACE_OP_RESULT)
             };
             match actual.status == 0u32 && actual.value == expected_ty {
                 true -> check_app_data_args_loop(data_args, data_subjects, machine_places, idx + 1u64),

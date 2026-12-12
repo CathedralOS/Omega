@@ -245,51 +245,73 @@ fn returns_with_operations(
     allowed: impl Fn(&terminal_psi::Operation) -> bool,
 ) -> bool {
     use terminal_psi::TerminalAffineCleanupAction as Cleanup;
+    if !machine
+        .blocks
+        .first()
+        .is_some_and(|block| block.id == machine.entry)
+    {
+        return false;
+    }
     let passive = |actions: &[Cleanup]| {
         actions
             .iter()
             .all(|action| !matches!(action, Cleanup::InvokeOwned(_)))
     };
-    let sorted_block_positions = if machine.blocks.len() > 8 {
-        let mut entries: Vec<_> = machine
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(at, block)| (block.id, at))
-            .collect();
-        entries.sort_unstable_by_key(|(id, _)| *id);
-        Some(entries)
-    } else {
-        None
-    };
-    let position = |id| match sorted_block_positions.as_deref() {
-        Some(entries) => entries
-            .binary_search_by_key(&id, |(entry_id, _)| *entry_id)
-            .ok()
-            .map(|index| entries[index].1),
-        None => machine.blocks.iter().position(|block| block.id == id),
-    };
-    machine
+    let blocks_sorted = machine
         .blocks
-        .first()
-        .is_some_and(|block| block.id == machine.entry)
-        && machine.blocks.iter().enumerate().all(|(at, block)| {
-            block.operations.iter().all(&allowed)
-                && match &block.terminator {
-                    Terminator::Jump {
-                        target,
-                        cleanup_actions,
-                        ..
-                    } => {
-                        passive(cleanup_actions)
-                            && position(*target).is_some_and(|target| target > at)
-                    }
-                    Terminator::ReturnUnit {
-                        cleanup_actions, ..
-                    } => passive(cleanup_actions),
-                    _ => false,
+        .windows(2)
+        .all(|pair| pair[0].id < pair[1].id);
+    let mut sorted_block_positions: Option<Vec<(semantic_vocabulary::BlockId, usize)>> = None;
+    let mut position = |id: semantic_vocabulary::BlockId| {
+        if blocks_sorted {
+            if let Some(slot) = id
+                .get()
+                .checked_sub(1)
+                .and_then(|slot| usize::try_from(slot).ok())
+                && machine.blocks.get(slot).is_some_and(|block| block.id == id)
+            {
+                return Some(slot);
+            }
+            return machine
+                .blocks
+                .binary_search_by_key(&id, |block| block.id)
+                .ok();
+        }
+        if machine.blocks.len() > 8 {
+            let entries = sorted_block_positions.get_or_insert_with(|| {
+                let mut entries: Vec<_> = machine
+                    .blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(at, block)| (block.id, at))
+                    .collect();
+                entries.sort_unstable_by_key(|(id, _)| *id);
+                entries
+            });
+            entries
+                .binary_search_by_key(&id, |(entry_id, _)| *entry_id)
+                .ok()
+                .map(|index| entries[index].1)
+        } else {
+            machine.blocks.iter().position(|block| block.id == id)
+        }
+    };
+    machine.blocks.iter().enumerate().all(|(at, block)| {
+        block.operations.iter().all(&allowed)
+            && match &block.terminator {
+                Terminator::Jump {
+                    target,
+                    cleanup_actions,
+                    ..
+                } => {
+                    passive(cleanup_actions) && position(*target).is_some_and(|target| target > at)
                 }
-        })
+                Terminator::ReturnUnit {
+                    cleanup_actions, ..
+                } => passive(cleanup_actions),
+                _ => false,
+            }
+    })
 }
 
 /// A theorem may compute total scalar operands for calls to elementary
@@ -472,9 +494,7 @@ pub fn application<'a>(
         .map(|declared| declared.structural_type);
         let established = || {
             machine
-                .structural_places
-                .iter()
-                .find(|declared| declared.id == *place)
+                .structural_place(*place)
                 .and_then(|declared| match declared.kind {
                     semantic_vocabulary::StructuralPlaceKind::OperationResult {
                         structural_type,
