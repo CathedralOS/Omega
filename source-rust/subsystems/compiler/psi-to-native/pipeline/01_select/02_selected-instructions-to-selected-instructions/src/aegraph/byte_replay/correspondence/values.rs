@@ -118,9 +118,26 @@ impl Algebra {
                 let limit = 1i128 << (width - 1);
                 Some((-limit, limit - 1))
             }
-            Symbol::Unary("arithmetic", count, _) => {
-                Some((i128::from(i64::MIN >> count), i128::from(i64::MAX >> count)))
+            Symbol::Unary("arithmetic", count, inner) => {
+                // Signed shifts can exploit the immediately preceding sign
+                // extension without recursively expanding an expression.
+                let width = match inner.0.as_slice() {
+                    [(terms, 1)] if terms.len() == 1 => match &self.0[terms[0]] {
+                        Symbol::Unary("sign", width, _) => *width,
+                        Symbol::Input(_)
+                        | Symbol::Select(..)
+                        | Symbol::Unary(..)
+                        | Symbol::Binary(..) => 64,
+                    },
+                    _ => 64,
+                };
+                let limit = 1i128 << (width - 1);
+                Some((-limit >> count, (limit - 1) >> count))
             }
+            Symbol::Binary("and", left, right) => left
+                .constant()
+                .or_else(|| right.constant())
+                .map(|mask| (0, i128::from(mask))),
             Symbol::Unary("logical", count, inner) => {
                 Some((0, i128::from(self.unsigned_limit(inner) >> count)))
             }
@@ -132,25 +149,46 @@ impl Algebra {
     // Signed representatives of the coefficients give the same low word.
     // Any wide arithmetic overflow leaves the proof open.
     fn bounds(&self, value: &Value) -> Option<(i128, i128)> {
+        // Distribution loses the dependence between 255*a and -a*b.
+        // Factor one common symbol before bounding the remaining sum.
+        if value.0.len() > 1
+            && let Some(&common) = value.0[0]
+                .0
+                .iter()
+                .find(|symbol| value.0.iter().all(|(terms, _)| terms.contains(symbol)))
+        {
+            let mut rest = value.clone();
+            for (symbols, _) in &mut rest.0 {
+                symbols.remove(symbols.iter().position(|&term| term == common)?);
+            }
+            let factor = self.symbol_bounds(&self.0[common])?;
+            return Self::interval_product(factor, self.bounds(&rest)?);
+        }
         let (mut minimum, mut maximum) = (0i128, 0i128);
         for (symbols, bits) in &value.0 {
             let coefficient = i128::from(*bits as i64);
             let (mut low, mut high) = (coefficient, coefficient);
             for &index in symbols {
                 let (min, max) = self.symbol_bounds(&self.0[index])?;
-                let products = [
-                    low.checked_mul(min)?,
-                    low.checked_mul(max)?,
-                    high.checked_mul(min)?,
-                    high.checked_mul(max)?,
-                ];
-                low = *products.iter().min()?;
-                high = *products.iter().max()?;
+                (low, high) = Self::interval_product((low, high), (min, max))?;
             }
             minimum = minimum.checked_add(low)?;
             maximum = maximum.checked_add(high)?;
         }
         Some((minimum, maximum))
+    }
+
+    fn interval_product(
+        (low, high): (i128, i128),
+        (minimum, maximum): (i128, i128),
+    ) -> Option<(i128, i128)> {
+        let products = [
+            low.checked_mul(minimum)?,
+            low.checked_mul(maximum)?,
+            high.checked_mul(minimum)?,
+            high.checked_mul(maximum)?,
+        ];
+        Some((*products.iter().min()?, *products.iter().max()?))
     }
 
     fn intern(&mut self, symbol: Symbol) -> Value {
@@ -360,6 +398,17 @@ impl Algebra {
                     });
                 }
                 if operation == "and"
+                    && let Some(mask) = first.constant()
+                {
+                    let support = self.possible_bits(second);
+                    if mask & support == 0 {
+                        return Ok(literal(0));
+                    }
+                    if !mask & support == 0 {
+                        return Ok(second.clone());
+                    }
+                }
+                if operation == "and"
                     && let Some(bits) = first.constant()
                     && bits & bits.wrapping_add(1) == 0
                 {
@@ -385,16 +434,48 @@ impl Algebra {
         }
     }
 
-    // A sum can carry beyond either operand. Only narrow a single term
-    // with a power-of-two coefficient, which shifts without a carry.
+    // A sum can carry beyond either operand. Combine support masks only
+    // when every shifted term occupies disjoint bits.
     fn possible_bits(&self, value: &Value) -> u64 {
         if let Some(bits) = value.constant() {
             return bits;
         }
+        if value.0.len() > 1 {
+            let mut union = 0;
+            for term in &value.0 {
+                let support = self.possible_bits(&Value(vec![term.clone()]));
+                if support & union != 0 {
+                    return u64::MAX;
+                }
+                union |= support;
+            }
+            return union;
+        }
         if let [(symbols, coefficient)] = value.0.as_slice()
-            && coefficient.is_power_of_two()
             && let [index] = symbols.as_slice()
         {
+            // Reduction may combine two shifts of the same symbol into
+            // one coefficient. Expand its set bits without distributing
+            // through the symbol. Reject the first possible carry.
+            if !coefficient.is_power_of_two() {
+                let unit = self.possible_bits(&Value(vec![(symbols.clone(), 1)]));
+                let mut remaining = *coefficient;
+                let mut union = 0;
+                while remaining != 0 {
+                    let shifted = unit << remaining.trailing_zeros();
+                    if shifted & union != 0 {
+                        return u64::MAX;
+                    }
+                    union |= shifted;
+                    remaining &= remaining - 1;
+                }
+                return union;
+            }
+            if let Symbol::Binary("and", left, right) = &self.0[*index]
+                && let Some(mask) = left.constant().or_else(|| right.constant())
+            {
+                return mask << coefficient.trailing_zeros();
+            }
             let bits = match self.symbol_bounds(&self.0[*index]) {
                 Some((0, 0)) => 0,
                 Some((minimum, maximum))
