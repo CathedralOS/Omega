@@ -133,6 +133,9 @@ fn lower_trait_requirements(
     parents: HandleSpan<syntax::types::TypeReferenceHandle>,
     requires: HandleSpan<syntax::identifier::Identifier>,
 ) -> Result<HandleSpan<TraitRequirement>, Diagnostic> {
+    if parents.is_empty() && requires.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let mut span = HandleSpan::empty();
 
     for parent_handle in syntax_trees.type_references.type_reference_handles(parents) {
@@ -209,6 +212,10 @@ fn lower_trait_machine_signatures(
     trait_name: &syntax::identifier::Identifier,
     machines: HandleSpan<syntax::item::StateSignatureHandle>,
 ) -> Result<HandleSpan<StateSignature>, Diagnostic> {
+    if machines.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
+    let lowered_trait_name = crate::lowering::name::lower_name(syntax_trees, trait_name);
     let mut span = HandleSpan::empty();
 
     for signature in syntax_trees.items.state_signatures(machines) {
@@ -233,7 +240,7 @@ fn lower_trait_machine_signatures(
             crate::lowering::lowerer::PendingSignatureServiceReach {
                 location: crate::lowering::lowerer::PendingSignatureLocation::Trait(handle),
                 owner: crate::lowering::lowerer::PendingSignatureOwner::Trait(
-                    crate::lowering::name::lower_name(syntax_trees, trait_name),
+                    lowered_trait_name.clone(),
                 ),
                 reaches:
                     crate::selections::service_reaches::PendingAuthoredServiceReach::Authored {

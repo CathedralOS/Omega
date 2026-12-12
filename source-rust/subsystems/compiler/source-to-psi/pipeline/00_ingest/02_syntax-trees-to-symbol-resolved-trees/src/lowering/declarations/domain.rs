@@ -33,25 +33,7 @@ pub(crate) fn lower_domain_definition(
         .map(|alias| lower_domain_alias(lowerer, syntax_trees, alias));
     let facts = lower_proof_facts(lowerer, syntax_trees, domain.facts)?;
 
-    let mut semantic_identity = lowerer
-        .sources
-        .as_deref()
-        .and_then(|sources| sources.get(domain.name.source_span().source_id))
-        .filter(|file| {
-            !(file.origin == source_admission::SourceOrigin::Toolchain
-                && file.package_identity.is_none()
-                && !source_admission::source_identity::is_build_prelude_path(&file.path))
-        })
-        .map(|file| file.directory_namespace())
-        .transpose()
-        .map_err(|reason| {
-            Diagnostic::error(reason)
-                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidImport)
-        })?
-        .filter(|parts| !parts.is_empty())
-        .map(|parts| parts.join("::"))
-        .map(|module| format!("{module}::{}", domain.name.as_str(syntax_trees)))
-        .unwrap_or_else(|| domain.name.as_str(syntax_trees).to_owned());
+    let domain_name = domain.name.as_str(syntax_trees);
     let owner = lowerer
         .sources
         .as_deref()
@@ -63,39 +45,63 @@ pub(crate) fn lower_domain_definition(
             })
         })
         .transpose()?;
-    if let Some(owner) = owner {
+    let semantic_identity = if let Some(owner) = owner {
         let scope = match owner.dependency_scope {
             source_provenance::DependencyScope::Product => "product",
             source_provenance::DependencyScope::Build => "build",
         };
-        if let Some(package) = owner.package_identity {
-            let hexadecimal = b"0123456789abcdef";
-            let digest = package
-                .digest()
-                .into_iter()
-                .flat_map(|byte| {
-                    [
-                        char::from(hexadecimal[usize::from(byte >> 4)]),
-                        char::from(hexadecimal[usize::from(byte & 15)]),
-                    ]
-                })
-                .collect::<String>();
-            semantic_identity = format!("package:{digest}:{scope}::{semantic_identity}");
-        } else if owner.origin == source_admission::SourceOrigin::Toolchain {
-            semantic_identity = format!("toolchain:{scope}::{semantic_identity}");
-        } else if owner.origin == source_admission::SourceOrigin::ToolchainLibrary {
+        if owner.package_identity.is_none()
+            && owner.origin == source_admission::SourceOrigin::ToolchainLibrary
+        {
             let filename = owner.logical_filename().map_err(|reason| {
                 Diagnostic::error(reason)
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidImport)
             })?;
-            let name = domain.name.as_str(syntax_trees);
-            semantic_identity = format!("toolchain-library:{scope}:{filename}::{name}");
-        } else if owner.origin == source_admission::SourceOrigin::ToolchainContract {
-            semantic_identity = format!("toolchain-contract:{scope}::{semantic_identity}");
+            format!("toolchain-library:{scope}:{filename}::{domain_name}")
         } else {
-            semantic_identity = format!("unmanaged:{scope}::{semantic_identity}");
+            let uses_namespace = !(owner.origin == source_admission::SourceOrigin::Toolchain
+                && owner.package_identity.is_none()
+                && !source_admission::source_identity::is_build_prelude_path(&owner.path));
+            let qualified = if uses_namespace {
+                let parts = owner.directory_namespace().map_err(|reason| {
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidImport)
+                })?;
+                if parts.is_empty() {
+                    std::borrow::Cow::Borrowed(domain_name)
+                } else {
+                    std::borrow::Cow::Owned(format!("{}::{domain_name}", parts.join("::")))
+                }
+            } else {
+                std::borrow::Cow::Borrowed(domain_name)
+            };
+            if let Some(package) = owner.package_identity {
+                let hexadecimal = b"0123456789abcdef";
+                let raw_digest = package.digest();
+                let mut identity = String::with_capacity(
+                    "package:".len() + raw_digest.len() * 2 + 1 + scope.len() + 2 + qualified.len(),
+                );
+                identity.push_str("package:");
+                for byte in raw_digest {
+                    identity.push(char::from(hexadecimal[usize::from(byte >> 4)]));
+                    identity.push(char::from(hexadecimal[usize::from(byte & 15)]));
+                }
+                identity.push(':');
+                identity.push_str(scope);
+                identity.push_str("::");
+                identity.push_str(&qualified);
+                identity
+            } else if owner.origin == source_admission::SourceOrigin::Toolchain {
+                format!("toolchain:{scope}::{qualified}")
+            } else if owner.origin == source_admission::SourceOrigin::ToolchainContract {
+                format!("toolchain-contract:{scope}::{qualified}")
+            } else {
+                format!("unmanaged:{scope}::{qualified}")
+            }
         }
-    }
+    } else {
+        domain_name.to_owned()
+    };
     let semantic_id = lowerer
         .symbol_resolved_trees
         .semantic_domains
@@ -183,6 +189,9 @@ pub(crate) fn lower_proof_facts_excluding(
     facts: arena::HandleSpan<syntax::item::ProofFact>,
     instantiation_obligation_offsets: &[usize],
 ) -> Result<arena::HandleSpan<ProofFact>, Diagnostic> {
+    if facts.is_empty() {
+        return Ok(arena::HandleSpan::empty());
+    }
     let mut lowered = arena::HandleSpan::empty();
 
     for (offset, fact) in syntax_trees.items.proof_facts(facts).iter().enumerate() {
@@ -205,9 +214,9 @@ pub(crate) fn lower_proof_facts_excluding(
             }
             syntax::item::ProofFact::Membership(membership) => {
                 let value = lower_expression_into_table(lowerer, syntax_trees, membership.value)?;
+                let members = syntax_items(syntax_trees).identifier_path_members(membership.domain);
                 let mut domain = arena::HandleSpan::empty();
-                for member in syntax_items(syntax_trees).identifier_path_members(membership.domain)
-                {
+                for member in members {
                     lowerer
                         .symbol_resolved_trees
                         .tables
@@ -216,9 +225,7 @@ pub(crate) fn lower_proof_facts_excluding(
                         .append_to_span(&mut domain, lower_name(syntax_trees, member));
                 }
                 let domain_name = crate::source_resolved::name::DiagnosticName::from_str(
-                    &syntax_items(syntax_trees)
-                        .identifier_path_members(membership.domain)
-                        .joined_path_in(syntax_trees),
+                    &members.joined_path_in(syntax_trees),
                     source_span.unwrap_or_default(),
                 );
                 let (domain_arguments, receiving_application) =
