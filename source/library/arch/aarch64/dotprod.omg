@@ -1,0 +1,46 @@
+use {omega}/language/core/hardware/aarch64.omg;
+use aarch64/aarch64.omg as reg;
+
+// Layer 1 AArch64 DotProd (FEAT_DotProd) 4-way 8-bit dot-product instructions.
+// Every wrapper requires `|aarch64|::cpu_supports(|aarch64|::Feature::DotProd)` with zero `Unsafe`.
+
+// Unsigned 4-way 8-bit dot-product with zero accumulator (`udot.4s` with zeroed accumulator):
+// `out[lane] = sum_{k=0..4} (left[4 * lane + k] as u32) * (right[4 * lane + k] as u32)`.
+public machine vdotq_zero_u32(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint32x4
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
+{
+    mutable output: [u32; 4];
+    asm { vudot output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+// Unsigned 4-way 8-bit dot-product accumulate (`udot.4s`):
+// `out[lane] = accumulator[lane] +% sum_{k=0..4} (left[4 * lane + k] as u32) * (right[4 * lane + k] as u32)`.
+public machine vdotq_u32(
+    accumulator: @|reg|::Uint32x4,
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint32x4
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
+{
+    mutable output: [u32; 4];
+    asm { vudot_add output, left.lanes, right.lanes, accumulator.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+// Signed 4-way 8-bit dot-product accumulate (`sdot.4s`):
+// `out[lane] = accumulator[lane] +% sum_{k=0..4} (left[4 * lane + k] as i32) * (right[4 * lane + k] as i32)`.
+public machine vdotq_s32(
+    accumulator: @|reg|::Int32x4,
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
+) -> |reg|::Int32x4
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
+{
+    mutable output: [i32; 4];
+    asm { vsdot_add output, left.lanes, right.lanes, accumulator.lanes }
+    |reg|::Int32x4 { lanes: output }
+}

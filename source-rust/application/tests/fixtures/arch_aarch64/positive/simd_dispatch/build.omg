@@ -1,0 +1,30 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "arch_aarch64_simd_dispatch" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "arch" }));
+    builder.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::DotProd,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    builder.cpu_features.linux_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Pmull,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    builder.cpu_features.windows_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::DotProd,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    builder.cpu_features.windows_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Pmull,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::ArchAarch64SimdTests::check>();
+}

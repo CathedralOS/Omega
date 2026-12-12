@@ -1,0 +1,18 @@
+use {omega}/language/core/hardware/aarch64.omg;
+use aarch64/aarch64.omg as reg;
+
+// Layer 1 AArch64 PMULL (FEAT_PMULL) carryless polynomial multiplication instructions.
+// Every wrapper requires `|aarch64|::cpu_supports(|aarch64|::Feature::Pmull)` with zero `Unsafe`.
+
+// Carryless 64x64->128 polynomial multiply fold across both 64-bit halves (`pmull.1q`/`pmull2.1q` + `eor.16b`):
+// `clmul(accumulator_lo64, constants_lo64) ^ clmul(accumulator_hi64, constants_hi64)`.
+public machine vmull_p64_fold(
+    accumulator: @|reg|::Uint8x16,
+    constants: @|reg|::Uint8x16
+) -> |reg|::Uint8x16
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::Pmull)
+{
+    mutable output: [u8; 16];
+    asm { vclmul_step output, accumulator.lanes, constants.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
