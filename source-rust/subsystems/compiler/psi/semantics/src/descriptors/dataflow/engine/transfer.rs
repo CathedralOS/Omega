@@ -1,5 +1,6 @@
 //! Initial state setup, operation/edge transfers, invocations, and cleanup effects.
 
+use super::super::contents_queries::{PayloadTargetSet, has_frozen_target, merge_replacement};
 use super::super::location_map::{merge_sorted_owned, sort_and_dedup_last_wins};
 use super::state::RootStorage;
 use super::*;
@@ -610,14 +611,21 @@ impl<'a> DescriptorDataflow<'a> {
         }
     }
 
-    fn extend_payload_targets(
-        targets: &[DescriptorPayloadTarget],
+    fn project_payload_targets(
+        targets: &mut PayloadTargetSet,
         relative: &[DescriptorPathSegment],
-    ) -> super::super::contents_queries::PayloadTargetSet {
+        remaining_slots: usize,
+    ) -> PayloadTargetSet {
+        // The final projection owns the original paths, including the
+        // common case of a single write at the root.
+        let mut extended = if remaining_slots == 0 {
+            std::mem::take(targets)
+        } else {
+            targets.clone()
+        };
         if relative.is_empty() {
-            return targets.to_vec();
+            return extended;
         }
-        let mut extended = targets.to_vec();
         for target in &mut extended {
             match target {
                 DescriptorPayloadTarget::Storage { location, .. } => {
@@ -633,8 +641,8 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
         }
-        if extended.len() > 1 && extended.windows(2).any(|pair| pair[0] >= pair[1]) {
-            extended.sort();
+        if !extended.is_sorted_by(|left, right| left < right) {
+            extended.sort_unstable();
             extended.dedup();
         }
         extended
@@ -843,26 +851,33 @@ impl<'a> DescriptorDataflow<'a> {
                 } else {
                     (None, false, None)
                 };
-            if let Some((targets, relative_slots)) = family_targets {
-                for relative in relative_slots {
-                    let mut src = source.clone();
-                    src.path.extend_from_slice(&relative);
-                    let value = if relative.is_empty() && is_storage_derivation {
+            if let Some((mut targets, relative_slots)) = family_targets {
+                let mut relative_slots = relative_slots.into_iter();
+                while let Some(relative) = relative_slots.next() {
+                    let value = if !relative.is_empty() {
+                        let projected = DescriptorLocation {
+                            root: source.root,
+                            path: [source.path.as_slice(), relative.as_slice()].concat(),
+                        };
+                        self.read_with_depth(machine, before, &projected, reads)
+                    } else if is_storage_derivation {
                         self.capture_storage(machine, before, source, reads)
-                    } else if relative.is_empty()
-                        && let Some(query) = contents_query
-                    {
+                    } else if let Some(query) = contents_query {
                         self.read_contents_with_depth(machine, before, query, reads)
                     } else {
-                        self.read_with_depth(machine, before, &src, reads)
+                        self.read_with_depth(machine, before, source, reads)
                     };
                     let value = self.project(machine, value, projection);
-                    let extended = Self::extend_payload_targets(&targets, &relative);
+                    let extended = Self::project_payload_targets(
+                        &mut targets,
+                        &relative,
+                        relative_slots.len(),
+                    );
                     if self
                         .apply_target_replacements(
                             machine,
                             before,
-                            &extended,
+                            extended,
                             value,
                             &mut target_replacements,
                             reads,
@@ -871,10 +886,13 @@ impl<'a> DescriptorDataflow<'a> {
                     {
                         invalidate_contents = true;
                     }
-                    if let Err(index) = assigned_target_slots.binary_search_by(|(loc, rel)| {
-                        loc.cmp(destination)
-                            .then_with(|| rel.as_slice().cmp(relative.as_slice()))
-                    }) {
+                    if let Err(index) =
+                        assigned_target_slots.binary_search_by(|(assigned, path)| {
+                            assigned
+                                .cmp(destination)
+                                .then_with(|| path.as_slice().cmp(relative.as_slice()))
+                        })
+                    {
                         assigned_target_slots.insert(index, (destination.clone(), relative));
                     }
                 }
@@ -938,23 +956,26 @@ impl<'a> DescriptorDataflow<'a> {
             }
         }
         sort_and_merge_assigned(&mut assigned);
-        for (definition, targets, relative_slots) in target_definitions {
-            for relative in relative_slots {
+        for (definition, mut targets, relative_slots) in target_definitions {
+            let mut relative_slots = relative_slots.into_iter();
+            while let Some(relative) = relative_slots.next() {
                 if assigned_target_slots
-                    .binary_search_by(|(loc, rel)| {
-                        loc.cmp(&definition)
-                            .then_with(|| rel.as_slice().cmp(relative.as_slice()))
+                    .binary_search_by(|(assigned, path)| {
+                        assigned
+                            .cmp(&definition)
+                            .then_with(|| path.as_slice().cmp(relative.as_slice()))
                     })
                     .is_ok()
                 {
                     continue;
                 }
-                let extended = Self::extend_payload_targets(&targets, &relative);
+                let extended =
+                    Self::project_payload_targets(&mut targets, &relative, relative_slots.len());
                 if self
                     .apply_target_replacements(
                         machine,
                         before,
-                        &extended,
+                        extended,
                         None,
                         &mut target_replacements,
                         reads,
@@ -1391,31 +1412,12 @@ impl<'a> DescriptorDataflow<'a> {
                 .contents_targets_with_depth(machine, before, &destination, reads)
                 .ok_or("cannot locate the storage a borrowed call argument writes")?;
             super::super::case_flow::retire_targets(after, &targets, case_storage);
-            if targets.iter().any(|target| {
-                matches!(
-                    target,
-                    DescriptorPayloadTarget::Storage {
-                        completed: Some(_),
-                        ..
-                    }
-                )
-            }) {
+            if has_frozen_target(&targets) {
                 return Err("a call write targets an earlier result");
             }
-            let strong = targets.len() == 1
-                && matches!(
-                    targets.first(),
-                    Some(DescriptorPayloadTarget::Storage {
-                        completed: None,
-                        ..
-                    })
-                );
+            let strong = targets.len() == 1;
             for target in &targets {
-                if let DescriptorPayloadTarget::Storage {
-                    location,
-                    completed: None,
-                } = target
-                {
+                if let DescriptorPayloadTarget::Storage { location, .. } = target {
                     destinations.check_and_insert(location, strong, effect.parameter)?;
                 }
             }
@@ -1455,7 +1457,7 @@ impl<'a> DescriptorDataflow<'a> {
             self.apply_target_replacements(
                 machine,
                 before,
-                &targets,
+                targets,
                 Some(origins),
                 &mut replacements,
                 reads,
@@ -1565,7 +1567,7 @@ impl<'a> DescriptorDataflow<'a> {
                         if use_direct_vec {
                             slot_updates.push((destination, incoming));
                         } else {
-                            super::super::contents_queries::merge_replacement_owned(
+                            merge_replacement(
                                 &mut replacements,
                                 DescriptorPayloadTarget::current(destination),
                                 incoming,
@@ -2156,6 +2158,17 @@ mod transfer_tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn payload_projections_restore_prefix_order_and_keep_the_root_for_last() {
+        let target = |fields: &[u64]| DescriptorPayloadTarget::current(loc(1, fields));
+        let mut targets = vec![target(&[]), target(&[1])];
+        let projected =
+            DescriptorDataflow::project_payload_targets(&mut targets, &loc(1, &[2]).path, 1);
+        assert_eq!(projected, [target(&[1, 2]), target(&[2])]);
+        let root = DescriptorDataflow::project_payload_targets(&mut targets, &[], 0);
+        assert_eq!(root, [target(&[]), target(&[1])]);
     }
 
     #[test]

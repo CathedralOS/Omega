@@ -1,75 +1,39 @@
-// 1:1 Omega port of replacement target strength (`apply_target_replacements`),
-// contents read dispatch (`read_contents_with_depth`), and roster origin
-// validation (`has_roster_source` / `returned_roster_origins`) from
-// `descriptors/dataflow/contents_queries.rs`.
-// Target kinds: 0 = Storage, 1 = Incoming
-public data PayloadTargetMeta [copy] {
-    kind: u64;
-    has_completed: bool;
-    is_symbolic_location: bool;
-}
-
-public machine storage_target(
-    has_completed: bool
-) -> PayloadTargetMeta {
-    PayloadTargetMeta {
-        kind: 0u64,
-        has_completed: has_completed,
-        is_symbolic_location: false
-    }
-}
-
-public machine incoming_target(
-    is_symbolic: bool
-) -> PayloadTargetMeta {
-    PayloadTargetMeta {
-        kind: 1u64,
-        has_completed: false,
-        is_symbolic_location: is_symbolic
-    }
-}
+use flat_payload_targets_and_replacements.omg as payload;
 
 public data ReplacementDecision [copy] {
-    valid: bool;
-    is_strong: bool;
+    case Invalid;
+    case Weak;
+    case Strong;
 }
 
-machine any_completed_storage_loop(
-    targets: [PayloadTargetMeta; 8],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= 8u64
-    requires idx <= len
-    terminates by len - idx
-{
-    transition (idx < len) {
-        false -> false,
-        true -> {
-            let t: PayloadTargetMeta = targets[idx];
-            transition (t.kind == 0u64 && t.has_completed) {
-                true -> true,
-                false -> any_completed_storage_loop(targets, len, idx + 1u64)
-            }
-        }
-    }
-}
-
+// Only a single incoming query needs its selector classification.
+// Validate the entire occupied slice before permitting any writes.
 public machine evaluate_replacement_targets(
-    targets: [PayloadTargetMeta; 8],
-    len: u64
-) -> ReplacementDecision
-    requires len <= 8u64
-{
-    transition (len == 0u64) {
-        true -> ReplacementDecision { valid: false, is_strong: false },
-        false -> {
-            transition (any_completed_storage_loop(targets, len, 0u64)) {
-                true -> ReplacementDecision { valid: false, is_strong: false },
-                false -> {
-                    let first: PayloadTargetMeta = targets[0u64];
-                    let single_strong: bool = (len == 1u64) && ((first.kind == 0u64 && !first.has_completed) || (first.kind == 1u64 && first.is_symbolic_location));
-                    ReplacementDecision { valid: true, is_strong: single_strong }
+    targets: @[|payload|::PayloadTargetKey],
+    incoming_is_symbolic: bool
+) -> ReplacementDecision {
+    transition {
+        targets.length == 0u64 -> ReplacementDecision::Invalid,
+        !writable(targets, 0u64) -> ReplacementDecision::Invalid,
+        targets.length > 1u64 -> ReplacementDecision::Weak,
+        targets[0u64].kind == 0u64 || incoming_is_symbolic -> ReplacementDecision::Strong,
+        _ -> ReplacementDecision::Weak
+    }
+
+    machine writable(
+        targets: @[|payload|::PayloadTargetKey],
+        index: u64
+    ) -> bool
+        requires index <= targets.length
+        terminates by targets.length - index
+    {
+        transition {
+            index == targets.length -> true,
+            _ -> {
+                let target: |payload|::PayloadTargetKey = targets[index];
+                transition {
+                    target.location_id == 0u64 || target.kind > 1u64 || target.completed_cut != 0u64 -> false,
+                    _ -> writable(targets, index + 1u64)
                 }
             }
         }
