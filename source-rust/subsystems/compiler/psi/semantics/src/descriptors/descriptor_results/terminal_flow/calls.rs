@@ -457,7 +457,7 @@ impl FlowAdapter<'_> {
                 ready.fields.first()?.id,
             )?;
             let destination = self.location(result.place, &path, None)?;
-            self.graph.originations.entry(position).or_default().push((
+            self.graph.originations.entry_or_default(position).push((
                 destination,
                 DescriptorCallOrigin::AccessFormation {
                     machine: self.machine.id,
@@ -627,7 +627,7 @@ impl FlowAdapter<'_> {
                         .find(result.structural_type)
                         .map(|ty| &ty.shape)
                 {
-                    self.graph.originations.entry(position).or_default().push((
+                    self.graph.originations.entry_or_default(position).push((
                         DescriptorLocation::whole(result.place),
                         DescriptorCallOrigin::AccessFormation {
                             machine: self.machine.id,

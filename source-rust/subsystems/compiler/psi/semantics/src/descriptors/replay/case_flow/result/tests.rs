@@ -47,13 +47,13 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
                 )
             })
             .collect(),
-        case_constructors: BTreeMap::new(),
+        case_constructors: Default::default(),
         zeroed_case_roots: Default::default(),
-        case_successors: BTreeMap::new(),
-        originations: BTreeMap::new(),
-        projections: BTreeMap::new(),
-        contents_queries: BTreeMap::new(),
-        contents_transfers: BTreeMap::new(),
+        case_successors: Default::default(),
+        originations: Default::default(),
+        projections: Default::default(),
+        contents_queries: Default::default(),
+        contents_transfers: Default::default(),
         payload_producers: Default::default(),
         payload_entry_predicates: None,
         unsigned_index_literals: Vec::new(),
@@ -68,7 +68,7 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
         private_storage: Default::default(),
         unresolved_contents_writes: Default::default(),
         storage_derivations: Default::default(),
-        calls: BTreeMap::new(),
+        calls: Default::default(),
         normal_exits: vec![position((successors.len() - 1) as u32)],
     }
 }

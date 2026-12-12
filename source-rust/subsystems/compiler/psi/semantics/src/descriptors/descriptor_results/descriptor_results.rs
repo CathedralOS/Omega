@@ -387,8 +387,10 @@ pub fn result_access<'types>(
         .filter(|access| matches!(access, terminal_psi::reading_borrow_pair_pattern!()))
 }
 
-pub(crate) type DescriptorReadQueries =
-    BTreeMap<(DescriptorPosition, DescriptorLocation, DescriptorLocation), DescriptorContentsQuery>;
+pub(crate) type DescriptorReadQueries = FlatIdMap<
+    (DescriptorPosition, DescriptorLocation, DescriptorLocation),
+    DescriptorContentsQuery,
+>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlatIdMap<K, V>(Vec<(K, V)>);
@@ -455,32 +457,36 @@ impl<K: Ord, V> FlatIdMap<K, V> {
         self.0.clear();
     }
 
-    pub fn entry_or_default(&mut self, key: K) -> &mut V
-    where
-        V: Default,
-    {
+    pub fn entry_or_insert_with(&mut self, key: K, make: impl FnOnce() -> V) -> &mut V {
         if let Some((last_key, _)) = self.0.last() {
             match last_key.cmp(&key) {
                 std::cmp::Ordering::Equal => {
                     return &mut self.0.last_mut().expect("non-empty").1;
                 }
                 std::cmp::Ordering::Less => {
-                    self.0.push((key, V::default()));
+                    self.0.push((key, make()));
                     return &mut self.0.last_mut().expect("non-empty").1;
                 }
                 std::cmp::Ordering::Greater => {}
             }
         } else {
-            self.0.push((key, V::default()));
+            self.0.push((key, make()));
             return &mut self.0.last_mut().expect("non-empty").1;
         }
         match self.0.binary_search_by(|(entry, _)| entry.cmp(&key)) {
             Ok(index) => &mut self.0[index].1,
             Err(index) => {
-                self.0.insert(index, (key, V::default()));
+                self.0.insert(index, (key, make()));
                 &mut self.0[index].1
             }
         }
+    }
+
+    pub fn entry_or_default(&mut self, key: K) -> &mut V
+    where
+        V: Default,
+    {
+        self.entry_or_insert_with(key, V::default)
     }
 
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
@@ -570,6 +576,14 @@ impl<K: Ord, V> FromIterator<(K, V)> for FlatIdMap<K, V> {
 impl<K: Ord, V, const N: usize> From<[(K, V); N]> for FlatIdMap<K, V> {
     fn from(rows: [(K, V); N]) -> Self {
         rows.into_iter().collect()
+    }
+}
+
+impl<K: Ord, V> Extend<(K, V)> for FlatIdMap<K, V> {
+    fn extend<T: IntoIterator<Item = (K, V)>>(&mut self, iter: T) {
+        for (key, value) in iter {
+            self.insert(key, value);
+        }
     }
 }
 
@@ -710,17 +724,18 @@ pub struct DescriptorMachine {
     pub place_types: FlatIdMap<PlaceId, StructuralTypeId>,
     pub entry: DescriptorPosition,
     pub flow: BTreeMap<DescriptorPosition, DescriptorFlowStep>,
-    pub case_constructors: BTreeMap<DescriptorPosition, Vec<DescriptorCasePredicate>>,
+    pub case_constructors: FlatIdMap<DescriptorPosition, Vec<DescriptorCasePredicate>>,
     /// `EstablishZeroedStructural` operations whose result type contains at
     /// least one zero-initialized sum. Kept symbolically as `(place, type)`
     /// rather than expanding every fixed-array element into `case_constructors`.
     pub zeroed_case_roots: FlatIdMap<DescriptorPosition, (PlaceId, StructuralTypeId)>,
-    pub case_successors: BTreeMap<DescriptorPosition, Vec<(DescriptorCasePredicate, bool)>>,
-    pub originations: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, DescriptorCallOrigin)>>,
+    pub case_successors: FlatIdMap<DescriptorPosition, Vec<(DescriptorCasePredicate, bool)>>,
+    pub originations:
+        FlatIdMap<DescriptorPosition, Vec<(DescriptorLocation, DescriptorCallOrigin)>>,
     pub projections:
-        BTreeMap<(DescriptorPosition, DescriptorLocation, DescriptorLocation), Projection>,
+        FlatIdMap<(DescriptorPosition, DescriptorLocation, DescriptorLocation), Projection>,
     pub contents_queries: DescriptorReadQueries,
-    pub contents_transfers: BTreeMap<DescriptorPosition, Vec<DescriptorContentsTransfer>>,
+    pub contents_transfers: FlatIdMap<DescriptorPosition, Vec<DescriptorContentsTransfer>>,
     pub payload_producers: FlatIdMap<DescriptorPosition, PlaceId>,
     pub payload_entry_predicates: Option<(PropositionContext, Vec<Proposition>)>,
     /// Only literal definitions have rows. Their value IDs are sorted and
@@ -741,18 +756,17 @@ pub struct DescriptorMachine {
         FlatIdSet<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>,
     /// Missing is not a call; None is a real invocation whose effects
     /// cannot be represented. Known rows retain their exact ordered owners.
-    pub calls: BTreeMap<DescriptorPosition, Option<Vec<DescriptorInvocation>>>,
+    pub calls: FlatIdMap<DescriptorPosition, Option<Vec<DescriptorInvocation>>>,
     pub normal_exits: Vec<DescriptorPosition>,
 }
 
 pub fn insert_invocation(
-    calls: &mut BTreeMap<DescriptorPosition, Option<Vec<DescriptorInvocation>>>,
+    calls: &mut FlatIdMap<DescriptorPosition, Option<Vec<DescriptorInvocation>>>,
     position: DescriptorPosition,
     call: DescriptorInvocation,
 ) -> Option<()> {
     let calls = calls
-        .entry(position)
-        .or_insert_with(|| Some(Vec::new()))
+        .entry_or_insert_with(position, || Some(Vec::new()))
         .as_mut()?;
     if !calls.is_empty()
         && (matches!(

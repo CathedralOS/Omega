@@ -224,7 +224,7 @@ where
             }) && let Some((path, carrier)) =
                 terminal_semantics::access_view_reference_slot(self.types, result.structural_type)
             {
-                self.graph.originations.entry(position).or_default().push((
+                self.graph.originations.entry_or_default(position).push((
                     descriptor_location(
                         self.types,
                         result.place,
@@ -257,7 +257,7 @@ where
                 .find(|row| row.id == result.structural_type)
                 .map(|row| &row.shape)
             {
-                self.graph.originations.entry(position).or_default().push((
+                self.graph.originations.entry_or_default(position).push((
                     DescriptorLocation::whole(result.place),
                     kernel::DescriptorCallOrigin::AccessFormation {
                         machine: self.function.machine,
