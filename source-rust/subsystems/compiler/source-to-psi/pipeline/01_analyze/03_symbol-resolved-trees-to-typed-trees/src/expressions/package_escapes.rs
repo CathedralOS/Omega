@@ -36,14 +36,19 @@ pub(crate) fn check_cohort(
             named_by_state.push((state, opening.symbol, subject));
         }
     }
-    named_by_state.sort_by_key(|&(state, _, _)| sym_key(state));
+    if named_by_state.len() > 1 && !named_by_state.is_sorted_by_key(|&(state, _, _)| sym_key(state))
+    {
+        named_by_state.sort_by_key(|&(state, _, _)| sym_key(state));
+    }
 
     let mut typed_by_state: Vec<(SymbolHandle, &typed::package_openings::PackageOpening)> =
         Vec::with_capacity(program.package_openings.len());
     for (_, opening) in program.package_openings.iter() {
         typed_by_state.push((opening.state, opening));
     }
-    typed_by_state.sort_by_key(|&(state, _)| sym_key(state));
+    if typed_by_state.len() > 1 && !typed_by_state.is_sorted_by_key(|&(state, _)| sym_key(state)) {
+        typed_by_state.sort_by_key(|&(state, _)| sym_key(state));
+    }
 
     if named_by_state.is_empty() && typed_by_state.is_empty() {
         return Ok(());
@@ -56,8 +61,16 @@ pub(crate) fn check_cohort(
         }
         for state in program.machine_states(machine) {
             let state_key = sym_key(state.symbol);
-            let named_start = named_by_state.partition_point(|&(s, _, _)| sym_key(s) < state_key);
-            let typed_start = typed_by_state.partition_point(|&(s, _)| sym_key(s) < state_key);
+            let named_start = if named_by_state.is_empty() {
+                0
+            } else {
+                named_by_state.partition_point(|&(s, _, _)| sym_key(s) < state_key)
+            };
+            let typed_start = if typed_by_state.is_empty() {
+                0
+            } else {
+                typed_by_state.partition_point(|&(s, _)| sym_key(s) < state_key)
+            };
             let has_named = named_by_state
                 .get(named_start)
                 .is_some_and(|&(s, _, _)| s == state.symbol);
@@ -161,11 +174,14 @@ struct WitnessBinding {
 }
 
 impl WitnessBindings {
+    fn key(symbol: SymbolHandle) -> (u32, u32) {
+        (symbol.arena_index(), symbol.generation())
+    }
+
     fn position(&self, symbol: SymbolHandle) -> Result<usize, usize> {
+        let target = Self::key(symbol);
         self.0
-            .binary_search_by_key(&(symbol.arena_index(), symbol.generation()), |row| {
-                (row.symbol.arena_index(), row.symbol.generation())
-            })
+            .binary_search_by_key(&target, |row| Self::key(row.symbol))
     }
 
     fn get(&self, symbol: SymbolHandle) -> Option<&WitnessBinding> {
@@ -173,6 +189,22 @@ impl WitnessBindings {
     }
 
     fn record(&mut self, symbol: SymbolHandle, stale: bool) {
+        let target = Self::key(symbol);
+        match self.0.last_mut() {
+            Some(last) if Self::key(last.symbol) == target => {
+                last.stale |= stale;
+                return;
+            }
+            Some(last) if Self::key(last.symbol) < target => {
+                self.0.push(WitnessBinding { symbol, stale });
+                return;
+            }
+            None => {
+                self.0.push(WitnessBinding { symbol, stale });
+                return;
+            }
+            Some(_) => {}
+        }
         match self.position(symbol) {
             Ok(index) => self.0[index].stale |= stale,
             Err(index) => self.0.insert(index, WitnessBinding { symbol, stale }),
@@ -186,9 +218,44 @@ impl WitnessBindings {
     }
 
     fn merge(&mut self, other: Self) {
-        for binding in other.0 {
-            self.record(binding.symbol, binding.stale);
+        if other.0.is_empty() {
+            return;
         }
+        if self.0.is_empty() {
+            self.0 = other.0;
+            return;
+        }
+        if other.0.len() == 1 {
+            let binding = other.0[0];
+            self.record(binding.symbol, binding.stale);
+            return;
+        }
+        let mut merged = Vec::with_capacity(self.0.len() + other.0.len());
+        let mut left = self.0.iter().copied().peekable();
+        let mut right = other.0.into_iter().peekable();
+        while let (Some(&l), Some(&r)) = (left.peek(), right.peek()) {
+            match Self::key(l.symbol).cmp(&Self::key(r.symbol)) {
+                std::cmp::Ordering::Less => {
+                    merged.push(l);
+                    left.next();
+                }
+                std::cmp::Ordering::Greater => {
+                    merged.push(r);
+                    right.next();
+                }
+                std::cmp::Ordering::Equal => {
+                    merged.push(WitnessBinding {
+                        symbol: l.symbol,
+                        stale: l.stale || r.stale,
+                    });
+                    left.next();
+                    right.next();
+                }
+            }
+        }
+        merged.extend(left);
+        merged.extend(right);
+        self.0 = merged;
     }
 }
 
@@ -482,11 +549,13 @@ mod tests {
             }}"
         );
         let program = checked(&[("main.omg", &source)]).unwrap();
-        let versions: std::collections::HashSet<_> = program
+        let mut versions: Vec<_> = program
             .package_openings
             .iter()
             .map(|(_, opening)| opening.storage_version)
             .collect();
+        versions.sort_unstable();
+        versions.dedup();
         assert_eq!(versions.len(), 3);
         let wrong = source.replace("p.second;", "let stale: @T = held;");
         let error = checked_diagnostic(&[("main.omg", &wrong)]).unwrap_err();
@@ -645,5 +714,45 @@ mod tests {
             .replace("second: p.second", "second: q.second");
         let error = checked(&[("main.omg", &wrong)]).unwrap_err();
         assert!(error.contains("conflicting generic arguments"), "{error}");
+    }
+
+    #[test]
+    fn witness_bindings_record_and_merge_preserve_order_and_stale_flags() {
+        use super::WitnessBindings;
+        use symbols::SymbolHandle;
+
+        let s1 = SymbolHandle::from_parts(1, 1);
+        let s2 = SymbolHandle::from_parts(2, 1);
+        let s3 = SymbolHandle::from_parts(3, 1);
+        let s4 = SymbolHandle::from_parts(4, 1);
+        let s5 = SymbolHandle::from_parts(5, 1);
+
+        let mut left = WitnessBindings::default();
+        left.record(s2, false);
+        left.record(s4, false);
+        left.record(s4, true);
+        left.record(s1, false);
+
+        assert_eq!(left.get(s1).map(|b| b.stale), Some(false));
+        assert_eq!(left.get(s2).map(|b| b.stale), Some(false));
+        assert_eq!(left.get(s4).map(|b| b.stale), Some(true));
+        assert!(left.get(s3).is_none());
+
+        let mut right = WitnessBindings::default();
+        right.record(s2, true);
+        right.record(s3, false);
+        right.record(s5, true);
+
+        left.merge(right);
+        assert_eq!(left.0.len(), 5);
+        assert_eq!(left.get(s1).map(|b| b.stale), Some(false));
+        assert_eq!(left.get(s2).map(|b| b.stale), Some(true));
+        assert_eq!(left.get(s3).map(|b| b.stale), Some(false));
+        assert_eq!(left.get(s4).map(|b| b.stale), Some(true));
+        assert_eq!(left.get(s5).map(|b| b.stale), Some(true));
+
+        let mut empty = WitnessBindings::default();
+        empty.merge(left.clone());
+        assert_eq!(empty.0.len(), 5);
     }
 }

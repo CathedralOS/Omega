@@ -137,8 +137,15 @@ fn prepare_selections(
             selection,
         });
     }
-    family.sort_unstable_by_key(|entry| entry.identity);
-    realizations.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+    if family.len() > 1 && !family.is_sorted_by_key(|entry| entry.identity) {
+        family.sort_unstable_by_key(|entry| entry.identity);
+    }
+    if realizations.len() > 1
+        && !realizations.is_sorted_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()))
+    {
+        realizations
+            .sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+    }
     Ok((family, realizations))
 }
 
@@ -532,10 +539,11 @@ impl Preparation<'_> {
         let first = self
             .family
             .partition_point(|entry| entry.identity < identity);
-        let last = self
-            .family
-            .partition_point(|entry| entry.identity <= identity);
-        let declared = &self.family[first..last];
+        let declared_len = self.family[first..]
+            .iter()
+            .take_while(|entry| entry.identity == identity)
+            .count();
+        let declared = &self.family[first..first + declared_len];
         let mut visible = declared.iter().filter(|entry| self.is_visible(entry, site));
         let Some(entry) = visible.next() else {
             if !declared.is_empty() {

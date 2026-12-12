@@ -24,12 +24,6 @@ pub(crate) fn validate_computed_arguments(
     {
         return Ok(());
     }
-    let mut definitions = source
-        .data_definitions
-        .iter()
-        .inspect(|_| {})
-        .collect::<Vec<_>>();
-    definitions.sort_by_key(|definition| symbol_key(definition.symbol));
     let mut origins = Vec::new();
     let mut malformed_origin = false;
     for (_, origin) in source.tables.types.generic_application_origins.iter() {
@@ -72,32 +66,48 @@ pub(crate) fn validate_computed_arguments(
                 .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect),
         );
     }
+    let unique_definition = |name: &DiagnosticName, symbol: SymbolHandle| {
+        let Some((position, duplicate)) = source.data_definitions.symbol_position(symbol) else {
+            return Err(mismatch(name));
+        };
+        if duplicate {
+            return Err(mismatch(name));
+        }
+        Ok(&source.data_definitions[position as usize])
+    };
+    if let [(name, symbol, origin)] = origins.as_slice() {
+        let definition = unique_definition(name, *symbol)?;
+        let _ = validate_origin(
+            source,
+            EqualityPhase::Completed,
+            name,
+            origin,
+            definition,
+            None,
+        )?;
+        if malformed_origin {
+            return Err(mismatch(name));
+        }
+        return Ok(());
+    }
     let mut uses = origins.iter().collect::<Vec<_>>();
-    uses.sort_by_key(|(name, symbol, _)| use_key(name, *symbol));
+    if uses.len() > 1 && !uses.is_sorted_by_key(|(name, symbol, _)| use_key(name, *symbol)) {
+        uses.sort_by_key(|(name, symbol, _)| use_key(name, *symbol));
+    }
     for (name, symbol, origin) in &origins {
+        let target_key = use_key(name, *symbol);
         let first = uses.partition_point(|(other_name, other_symbol, _)| {
-            use_key(other_name, *other_symbol) < use_key(name, *symbol)
+            use_key(other_name, *other_symbol) < target_key
         });
         if !std::ptr::eq(uses[first].2, *origin) {
             continue;
         }
-        let definition_start = definitions
-            .partition_point(|definition| symbol_key(definition.symbol) < symbol_key(*symbol));
-        let definition = definitions
-            .get(definition_start)
-            .filter(|definition| definition.symbol == *symbol)
-            .ok_or_else(|| mismatch(name))?;
-        if definitions
-            .get(definition_start + 1)
-            .is_some_and(|next| next.symbol == *symbol)
-        {
-            return Err(mismatch(name));
-        }
+        let definition = unique_definition(name, *symbol)?;
         let mut previous = None;
         for (_, _, member) in uses[first..]
             .iter()
             .take_while(|(other_name, other_symbol, _)| {
-                use_key(other_name, *other_symbol) == use_key(name, *symbol)
+                use_key(other_name, *other_symbol) == target_key
             })
         {
             previous = Some(validate_origin(
@@ -163,7 +173,10 @@ impl GenericOriginIndex {
             };
             index.entries.push((instance_symbol, handle));
         }
-        if !index.malformed && index.entries.len() > 1 {
+        if !index.malformed
+            && index.entries.len() > 1
+            && !index.entries.is_sorted_by_key(|(sym, _)| symbol_key(*sym))
+        {
             // Stable sort preserves arena iteration order within each symbol's run.
             index.entries.sort_by_key(|(sym, _)| symbol_key(*sym));
         }

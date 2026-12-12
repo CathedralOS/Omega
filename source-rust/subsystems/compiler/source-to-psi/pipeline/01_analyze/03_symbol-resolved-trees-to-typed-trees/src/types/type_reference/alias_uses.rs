@@ -114,7 +114,9 @@ pub(crate) fn check_applications(
                 )
             })
             .collect();
-        entries.sort_unstable_by_key(|(key, _)| *key);
+        if !entries.is_sorted_by_key(|(key, _)| *key) {
+            entries.sort_unstable_by_key(|(key, _)| *key);
+        }
         Some(entries)
     } else {
         None
