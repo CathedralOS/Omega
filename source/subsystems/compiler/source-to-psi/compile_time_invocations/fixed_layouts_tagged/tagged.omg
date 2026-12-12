@@ -1,0 +1,944 @@
+// Resolve returned tagged-sum layout keys against the invocation's target-resolved schema.
+// Non-overlap and tag uniqueness are checked after restoring semantic declaration order.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/tagged.rs` 1:1.
+
+use {compiler_psi}/layouts/geometry/geometry.omg as geom;
+use {compiler_psi}/layouts/geometry/tagged.omg as tagged_geom;
+
+public const MAX_PLAN_ENTRIES: u64 = 64u64;
+public const MAX_SCHEMA_FIELDS: u64 = 64u64;
+public const MAX_SCHEMA_CASES: u64 = 32u64;
+public const MAX_CASE_PAYLOAD_FIELDS: u64 = 128u64;
+
+public const ENTRY_CASE_TAG: u8 = 0u8;
+public const ENTRY_AT: u8 = 1u8;
+public const ENTRY_OTHER: u8 = 2u8;
+
+public const FIXED_TAGGED_ERR_NONE: u8 = 0u8;
+// Codes 1..=9 mirror `|tagged_geom|::TAGGED_ERR_*` returned by `tagged_sum_layout_validate`.
+public const FIXED_TAGGED_ERR_INVALID_REPRESENTATION: u8 = 10u8;
+public const FIXED_TAGGED_ERR_INVALID_TAG_WIDTH: u8 = 11u8;
+public const FIXED_TAGGED_ERR_MISMATCHED_TAG_LOCATION: u8 = 12u8;
+public const FIXED_TAGGED_ERR_DUPLICATE_CASE_TAG: u8 = 13u8;
+public const FIXED_TAGGED_ERR_DUPLICATE_FIELD_KEY: u8 = 14u8;
+public const FIXED_TAGGED_ERR_MISSING_TAG: u8 = 15u8;
+public const FIXED_TAGGED_ERR_MISSING_FIELD_KEY: u8 = 16u8;
+public const FIXED_TAGGED_ERR_MISSING_CASE_KEY: u8 = 17u8;
+public const FIXED_TAGGED_ERR_UNKNOWN_TAG_KEY: u8 = 18u8;
+public const FIXED_TAGGED_ERR_UNKNOWN_FIELD_KEY: u8 = 19u8;
+public const FIXED_TAGGED_ERR_CAPACITY: u8 = 20u8;
+
+public data ReturnedPlanEntry [copy] {
+    key: u64;
+    kind: u8;
+    offset: u64;
+    tag_width_bits: u64;
+    tag_value: u64;
+}
+
+public data ReturnedPlanHeader [copy] {
+    size: u64;
+    align: u64;
+    entry_count: u64;
+}
+
+public data SchemaFieldSpec [copy] {
+    key: u64;
+    declaration_position: u64;
+    byte_size: u64;
+    byte_alignment: u64;
+}
+
+public data SchemaCaseSpec [copy] {
+    key: u64;
+    ordinal: u64;
+    payload_start: u64;
+    payload_len: u64;
+}
+
+public data TaggedSumOutcome [copy] {
+    error: u8;
+    offending_key: u64;
+    storage: |geom|::StorageGeometry;
+    tag: |tagged_geom|::FieldRegion;
+    common_count: u64;
+    case_count: u64;
+    payload_count: u64;
+}
+
+data KeyValuePair [copy] {
+    key: u64;
+    value: u64;
+}
+
+data CollectState [copy] {
+    error: u8;
+    tag_count: u64;
+    offset_count: u64;
+    has_tag_location: bool;
+    tag_offset: u64;
+    tag_bytes: u64;
+}
+
+data DupCheck [copy] {
+    found: bool;
+    dup_key: u64;
+}
+
+data UnusedCheck [copy] {
+    found: bool;
+    unused_key: u64;
+}
+
+data LookupResult [copy] {
+    found: bool;
+    slot: u64;
+}
+
+data FieldsOutcome [copy] {
+    error: u8;
+    offending_key: u64;
+    written: u64;
+}
+
+data CasesOutcome [copy] {
+    error: u8;
+    offending_key: u64;
+    case_count: u64;
+    payload_count: u64;
+}
+
+public machine returned_case_tag_entry(
+    key: u64,
+    offset: u64,
+    tag_width_bits: u64,
+    tag_value: u64
+) -> ReturnedPlanEntry {
+    ReturnedPlanEntry {
+        key: key,
+        kind: ENTRY_CASE_TAG,
+        offset: offset,
+        tag_width_bits: tag_width_bits,
+        tag_value: tag_value
+    }
+}
+
+public machine returned_at_entry(
+    key: u64,
+    offset: u64
+) -> ReturnedPlanEntry {
+    ReturnedPlanEntry {
+        key: key,
+        kind: ENTRY_AT,
+        offset: offset,
+        tag_width_bits: 0u64,
+        tag_value: 0u64
+    }
+}
+
+public machine returned_other_entry(
+    key: u64
+) -> ReturnedPlanEntry {
+    ReturnedPlanEntry {
+        key: key,
+        kind: ENTRY_OTHER,
+        offset: 0u64,
+        tag_width_bits: 0u64,
+        tag_value: 0u64
+    }
+}
+
+public machine schema_field_spec(
+    key: u64,
+    declaration_position: u64,
+    byte_size: u64,
+    byte_alignment: u64
+) -> SchemaFieldSpec {
+    SchemaFieldSpec {
+        key: key,
+        declaration_position: declaration_position,
+        byte_size: byte_size,
+        byte_alignment: byte_alignment
+    }
+}
+
+public machine schema_case_spec(
+    key: u64,
+    ordinal: u64,
+    payload_start: u64,
+    payload_len: u64
+) -> SchemaCaseSpec {
+    SchemaCaseSpec {
+        key: key,
+        ordinal: ordinal,
+        payload_start: payload_start,
+        payload_len: payload_len
+    }
+}
+
+machine fail_outcome(
+    error: u8,
+    offending_key: u64
+) -> TaggedSumOutcome {
+    TaggedSumOutcome {
+        error: error,
+        offending_key: offending_key,
+        storage: |geom|::storage_geometry(0u64, 1u64),
+        tag: |tagged_geom|::field_region(0u64, 0u64, 1u64),
+        common_count: 0u64,
+        case_count: 0u64,
+        payload_count: 0u64
+    }
+}
+
+machine collect_entries_loop(
+    entries: @[ReturnedPlanEntry],
+    entry_count: u64,
+    idx: u64,
+    tags: @mutable [KeyValuePair],
+    tag_count: u64,
+    offsets: @mutable [KeyValuePair],
+    offset_count: u64,
+    has_tag_location: bool,
+    tag_offset: u64,
+    tag_bytes: u64
+) -> CollectState
+    requires entry_count <= entries.length
+        && idx <= entry_count
+        && tags.length == MAX_PLAN_ENTRIES
+        && offsets.length == MAX_PLAN_ENTRIES
+        && tag_count <= MAX_PLAN_ENTRIES
+        && offset_count <= MAX_PLAN_ENTRIES
+    ensures result.tag_count <= MAX_PLAN_ENTRIES && result.offset_count <= MAX_PLAN_ENTRIES
+    reaches none
+    terminates by entry_count - idx
+{
+    match idx == entry_count {
+        true ->
+            CollectState {
+                error: FIXED_TAGGED_ERR_NONE,
+                tag_count: tag_count,
+                offset_count: offset_count,
+                has_tag_location: has_tag_location,
+                tag_offset: tag_offset,
+                tag_bytes: tag_bytes
+            },
+        false -> {
+            let entry: ReturnedPlanEntry = entries[idx];
+            match entry.kind {
+                0u8 -> {
+                    let bits: u64 = entry.tag_width_bits;
+                    match bits < 8u64 || bits > 64u64 || (bits % 8u64) != 0u64 {
+                        true ->
+                            CollectState {
+                                error: FIXED_TAGGED_ERR_INVALID_TAG_WIDTH,
+                                tag_count: tag_count,
+                                offset_count: offset_count,
+                                has_tag_location: has_tag_location,
+                                tag_offset: tag_offset,
+                                tag_bytes: tag_bytes
+                            },
+                        false -> {
+                            let loc_offset: u64 = entry.offset;
+                            let loc_bytes: u64 = bits / 8u64;
+                            match has_tag_location && (tag_offset != loc_offset || tag_bytes != loc_bytes) {
+                                true ->
+                                    CollectState {
+                                        error: FIXED_TAGGED_ERR_MISMATCHED_TAG_LOCATION,
+                                        tag_count: tag_count,
+                                        offset_count: offset_count,
+                                        has_tag_location: has_tag_location,
+                                        tag_offset: tag_offset,
+                                        tag_bytes: tag_bytes
+                                    },
+                                false ->
+                                    match tag_count < MAX_PLAN_ENTRIES {
+                                        false ->
+                                            CollectState {
+                                                error: FIXED_TAGGED_ERR_CAPACITY,
+                                                tag_count: tag_count,
+                                                offset_count: offset_count,
+                                                has_tag_location: has_tag_location,
+                                                tag_offset: tag_offset,
+                                                tag_bytes: tag_bytes
+                                            },
+                                        true -> {
+                                            tags[tag_count] = KeyValuePair { key: entry.key, value: entry.tag_value };
+                                            collect_entries_loop(
+                                                entries,
+                                                entry_count,
+                                                idx + 1u64,
+                                                tags,
+                                                tag_count + 1u64,
+                                                offsets,
+                                                offset_count,
+                                                true,
+                                                loc_offset,
+                                                loc_bytes
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                1u8 ->
+                    match offset_count < MAX_PLAN_ENTRIES {
+                        false ->
+                            CollectState {
+                                error: FIXED_TAGGED_ERR_CAPACITY,
+                                tag_count: tag_count,
+                                offset_count: offset_count,
+                                has_tag_location: has_tag_location,
+                                tag_offset: tag_offset,
+                                tag_bytes: tag_bytes
+                            },
+                        true -> {
+                            offsets[offset_count] = KeyValuePair { key: entry.key, value: entry.offset };
+                            collect_entries_loop(
+                                entries,
+                                entry_count,
+                                idx + 1u64,
+                                tags,
+                                tag_count,
+                                offsets,
+                                offset_count + 1u64,
+                                has_tag_location,
+                                tag_offset,
+                                tag_bytes
+                            )
+                        }
+                    },
+                _ ->
+                    CollectState {
+                        error: FIXED_TAGGED_ERR_INVALID_REPRESENTATION,
+                        tag_count: tag_count,
+                        offset_count: offset_count,
+                        has_tag_location: has_tag_location,
+                        tag_offset: tag_offset,
+                        tag_bytes: tag_bytes
+                    }
+            }
+        }
+    }
+}
+
+machine insert_kv_sorted(
+    arr: @mutable [KeyValuePair],
+    pos: u64,
+    item: KeyValuePair
+)
+    requires pos < arr.length
+    reaches none
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            arr[0u64] = item;
+        },
+        false -> {
+            let prev: KeyValuePair = arr[pos - 1u64];
+            match item.key < prev.key {
+                true -> {
+                    arr[pos] = prev;
+                    insert_kv_sorted(arr, pos - 1u64, item)
+                },
+                false -> {
+                    arr[pos] = item;
+                }
+            }
+        }
+    }
+}
+
+machine sort_kv_loop(
+    arr: @mutable [KeyValuePair],
+    idx: u64,
+    len: u64
+)
+    requires len <= arr.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            let item: KeyValuePair = arr[idx];
+            insert_kv_sorted(arr, idx, item);
+            sort_kv_loop(arr, idx + 1u64, len)
+        }
+    }
+}
+
+machine find_duplicate_key_loop(
+    arr: @[KeyValuePair],
+    idx: u64,
+    len: u64
+) -> DupCheck
+    requires len <= arr.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx < len {
+        false -> DupCheck { found: false, dup_key: 0u64 },
+        true -> {
+            let next: u64 = idx + 1u64;
+            match next < len {
+                false -> DupCheck { found: false, dup_key: 0u64 },
+                true ->
+                    match arr[idx].key == arr[next].key {
+                        true -> DupCheck { found: true, dup_key: arr[idx].key },
+                        false -> find_duplicate_key_loop(arr, next, len)
+                    }
+            }
+        }
+    }
+}
+
+machine kv_binary_search(
+    arr: @[KeyValuePair],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> LookupResult
+    requires lo <= arr.length && span <= arr.length - lo
+    ensures result.slot < arr.length || !result.found
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> LookupResult { found: false, slot: 0u64 },
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < arr.length - lo {
+                false -> LookupResult { found: false, slot: 0u64 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_key: u64 = arr[mid].key;
+                    match mid_key == target {
+                        true -> LookupResult { found: true, slot: mid },
+                        false ->
+                            match mid_key < target {
+                                true -> kv_binary_search(arr, mid + 1u64, span_m1 - half, target),
+                                false -> kv_binary_search(arr, lo, half, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_first_unused_loop(
+    arr: @[KeyValuePair],
+    used: @[bool],
+    idx: u64,
+    len: u64
+) -> UnusedCheck
+    requires len <= arr.length && len <= used.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> UnusedCheck { found: false, unused_key: 0u64 },
+        false ->
+            match !used[idx] {
+                true -> UnusedCheck { found: true, unused_key: arr[idx].key },
+                false -> find_first_unused_loop(arr, used, idx + 1u64, len)
+            }
+    }
+}
+
+machine init_order_loop(
+    order: @mutable [u64],
+    idx: u64,
+    len: u64
+)
+    requires len <= order.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            order[idx] = idx;
+            init_order_loop(order, idx + 1u64, len)
+        }
+    }
+}
+
+machine insert_field_order(
+    fields: @[SchemaFieldSpec],
+    base: u64,
+    order: @mutable [u64],
+    pos: u64,
+    item_rel: u64,
+    item_decl_pos: u64
+)
+    requires pos < order.length && base <= fields.length
+    reaches none
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            order[0u64] = item_rel;
+        },
+        false -> {
+            let prev_rel: u64 = order[pos - 1u64];
+            let prev_decl_pos: u64 = match prev_rel < fields.length - base {
+                true -> fields[base + prev_rel].declaration_position,
+                false -> 0u64
+            };
+            match item_decl_pos < prev_decl_pos {
+                true -> {
+                    order[pos] = prev_rel;
+                    insert_field_order(fields, base, order, pos - 1u64, item_rel, item_decl_pos)
+                },
+                false -> {
+                    order[pos] = item_rel;
+                }
+            }
+        }
+    }
+}
+
+machine sort_field_order_loop(
+    fields: @[SchemaFieldSpec],
+    base: u64,
+    len: u64,
+    order: @mutable [u64],
+    idx: u64
+)
+    requires base <= fields.length && len <= fields.length - base && len <= order.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            let item_rel: u64 = order[idx];
+            let item_decl_pos: u64 = match item_rel < fields.length - base {
+                true -> fields[base + item_rel].declaration_position,
+                false -> 0u64
+            };
+            insert_field_order(fields, base, order, idx, item_rel, item_decl_pos);
+            sort_field_order_loop(fields, base, len, order, idx + 1u64)
+        }
+    }
+}
+
+machine resolve_ordered_fields_loop(
+    fields: @[SchemaFieldSpec],
+    base: u64,
+    order: @[u64],
+    len: u64,
+    idx: u64,
+    offsets: @[KeyValuePair],
+    offset_count: u64,
+    used_offsets: @mutable [bool],
+    out_regions: @mutable [|tagged_geom|::FieldRegion],
+    out_cursor: u64
+) -> FieldsOutcome
+    requires base <= fields.length
+        && len <= fields.length - base
+        && len <= order.length
+        && idx <= len
+        && offset_count <= offsets.length
+        && offset_count <= used_offsets.length
+        && out_cursor <= out_regions.length
+    ensures result.written <= out_regions.length
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> FieldsOutcome {
+                error: FIXED_TAGGED_ERR_NONE,
+                offending_key: 0u64,
+                written: out_cursor
+            },
+        false -> {
+            let rel: u64 = order[idx];
+            let abs_idx: u64 = base +% rel;
+            match rel < len && abs_idx < fields.length && out_cursor < out_regions.length {
+                false -> FieldsOutcome {
+                        error: FIXED_TAGGED_ERR_CAPACITY,
+                        offending_key: 0u64,
+                        written: out_cursor
+                    },
+                true -> {
+                    let field: SchemaFieldSpec = fields[abs_idx];
+                    let found: LookupResult = kv_binary_search(offsets, 0u64, offset_count, field.key);
+                    match !found.found {
+                        true -> FieldsOutcome {
+                                error: FIXED_TAGGED_ERR_MISSING_FIELD_KEY,
+                                offending_key: field.key,
+                                written: out_cursor
+                            },
+                        false ->
+                            match found.slot < offset_count && !used_offsets[found.slot] {
+                                false -> FieldsOutcome {
+                                        error: FIXED_TAGGED_ERR_MISSING_FIELD_KEY,
+                                        offending_key: field.key,
+                                        written: out_cursor
+                                    },
+                                true -> {
+                                    used_offsets[found.slot] = true;
+                                    let offset: u64 = offsets[found.slot].value;
+                                    out_regions[out_cursor] = |tagged_geom|::field_region(offset, field.byte_size, field.byte_alignment);
+                                    resolve_ordered_fields_loop(
+                                        fields,
+                                        base,
+                                        order,
+                                        len,
+                                        idx + 1u64,
+                                        offsets,
+                                        offset_count,
+                                        used_offsets,
+                                        out_regions,
+                                        out_cursor + 1u64
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_case_order(
+    cases: @[SchemaCaseSpec],
+    order: @mutable [u64],
+    pos: u64,
+    item_idx: u64,
+    item_ordinal: u64
+)
+    requires pos < order.length
+    reaches none
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            order[0u64] = item_idx;
+        },
+        false -> {
+            let prev_idx: u64 = order[pos - 1u64];
+            let prev_ordinal: u64 = match prev_idx < cases.length {
+                true -> cases[prev_idx].ordinal,
+                false -> 0u64
+            };
+            match item_ordinal < prev_ordinal {
+                true -> {
+                    order[pos] = prev_idx;
+                    insert_case_order(cases, order, pos - 1u64, item_idx, item_ordinal)
+                },
+                false -> {
+                    order[pos] = item_idx;
+                }
+            }
+        }
+    }
+}
+
+machine sort_case_order_loop(
+    cases: @[SchemaCaseSpec],
+    len: u64,
+    order: @mutable [u64],
+    idx: u64
+)
+    requires len <= cases.length && len <= order.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            let item_idx: u64 = order[idx];
+            let item_ordinal: u64 = match item_idx < cases.length {
+                true -> cases[item_idx].ordinal,
+                false -> 0u64
+            };
+            insert_case_order(cases, order, idx, item_idx, item_ordinal);
+            sort_case_order_loop(cases, len, order, idx + 1u64)
+        }
+    }
+}
+
+machine resolve_cases_loop(
+    cases: @[SchemaCaseSpec],
+    case_order: @[u64],
+    case_count: u64,
+    idx: u64,
+    case_payload_fields: @[SchemaFieldSpec],
+    tags: @[KeyValuePair],
+    tag_count: u64,
+    used_tags: @mutable [bool],
+    offsets: @[KeyValuePair],
+    offset_count: u64,
+    used_offsets: @mutable [bool],
+    field_order: @mutable [u64],
+    out_cases: @mutable [|tagged_geom|::CaseLayoutSlice],
+    out_payloads: @mutable [|tagged_geom|::FieldRegion],
+    payload_cursor: u64
+) -> CasesOutcome
+    requires case_count <= cases.length
+        && case_count <= case_order.length
+        && case_count <= out_cases.length
+        && idx <= case_count
+        && tag_count <= tags.length
+        && tag_count <= used_tags.length
+        && offset_count <= offsets.length
+        && offset_count <= used_offsets.length
+        && field_order.length == MAX_SCHEMA_FIELDS
+        && payload_cursor <= out_payloads.length
+    ensures result.case_count <= out_cases.length && result.payload_count <= out_payloads.length
+    reaches none
+    terminates by case_count - idx
+{
+    match idx == case_count {
+        true -> CasesOutcome {
+                error: FIXED_TAGGED_ERR_NONE,
+                offending_key: 0u64,
+                case_count: case_count,
+                payload_count: payload_cursor
+            },
+        false -> {
+            let cidx: u64 = case_order[idx];
+            match cidx < cases.length {
+                false -> CasesOutcome {
+                        error: FIXED_TAGGED_ERR_CAPACITY,
+                        offending_key: 0u64,
+                        case_count: idx,
+                        payload_count: payload_cursor
+                    },
+                true -> {
+                    let c: SchemaCaseSpec = cases[cidx];
+                    let found_tag: LookupResult = kv_binary_search(tags, 0u64, tag_count, c.key);
+                    match !found_tag.found {
+                        true -> CasesOutcome {
+                                error: FIXED_TAGGED_ERR_MISSING_CASE_KEY,
+                                offending_key: c.key,
+                                case_count: idx,
+                                payload_count: payload_cursor
+                            },
+                        false ->
+                            match found_tag.slot < tag_count && !used_tags[found_tag.slot] {
+                                false ->
+                                    CasesOutcome {
+                                        error: FIXED_TAGGED_ERR_MISSING_CASE_KEY,
+                                        offending_key: c.key,
+                                        case_count: idx,
+                                        payload_count: payload_cursor
+                                    },
+                                true -> {
+                                    used_tags[found_tag.slot] = true;
+                                    let tag_val: u64 = tags[found_tag.slot].value;
+                                    match c.payload_start <= case_payload_fields.length && c.payload_len <= case_payload_fields.length - c.payload_start
+                                            && c.payload_len <= MAX_SCHEMA_FIELDS {
+                                        false ->
+                                            CasesOutcome {
+                                                error: FIXED_TAGGED_ERR_CAPACITY,
+                                                offending_key: c.key,
+                                                case_count: idx,
+                                                payload_count: payload_cursor
+                                            },
+                                        true -> {
+                                            init_order_loop(field_order, 0u64, c.payload_len);
+                                            sort_field_order_loop(case_payload_fields, c.payload_start, c.payload_len, field_order, 0u64);
+                                            let pf: FieldsOutcome = resolve_ordered_fields_loop(
+                                                case_payload_fields,
+                                                c.payload_start,
+                                                @field_order[..],
+                                                c.payload_len,
+                                                0u64,
+                                                offsets,
+                                                offset_count,
+                                                used_offsets,
+                                                out_payloads,
+                                                payload_cursor
+                                            );
+                                            match pf.error != FIXED_TAGGED_ERR_NONE {
+                                                true ->
+                                                    CasesOutcome {
+                                                        error: pf.error,
+                                                        offending_key: pf.offending_key,
+                                                        case_count: idx,
+                                                        payload_count: payload_cursor
+                                                    },
+                                                false -> {
+                                                    out_cases[idx] = |tagged_geom|::case_layout_slice(tag_val, payload_cursor, c.payload_len);
+                                                    resolve_cases_loop(
+                                                        cases,
+                                                        case_order,
+                                                        case_count,
+                                                        idx + 1u64,
+                                                        case_payload_fields,
+                                                        tags,
+                                                        tag_count,
+                                                        used_tags,
+                                                        offsets,
+                                                        offset_count,
+                                                        used_offsets,
+                                                        field_order,
+                                                        out_cases,
+                                                        out_payloads,
+                                                        pf.written
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_tagged_sum_layout(
+    plan: ReturnedPlanHeader,
+    entries: @[ReturnedPlanEntry],
+    common_fields: @[SchemaFieldSpec],
+    cases: @[SchemaCaseSpec],
+    case_payload_fields: @[SchemaFieldSpec],
+    out_common: @mutable [|tagged_geom|::FieldRegion],
+    out_cases: @mutable [|tagged_geom|::CaseLayoutSlice],
+    out_payloads: @mutable [|tagged_geom|::FieldRegion]
+) -> TaggedSumOutcome
+    requires plan.entry_count <= entries.length
+        && plan.entry_count <= MAX_PLAN_ENTRIES
+        && common_fields.length <= MAX_SCHEMA_FIELDS
+        && cases.length <= MAX_SCHEMA_CASES
+        && common_fields.length <= out_common.length
+        && cases.length <= out_cases.length
+        && out_payloads.length <= MAX_CASE_PAYLOAD_FIELDS
+{
+    mutable tags: [KeyValuePair; 64];
+    mutable offsets: [KeyValuePair; 64];
+    let collected: CollectState = collect_entries_loop(entries, plan.entry_count, 0u64, @mutable tags[..], 0u64, @mutable offsets[..], 0u64, false, 0u64, 0u64);
+    match collected.error != FIXED_TAGGED_ERR_NONE {
+        true -> fail_outcome(collected.error, 0u64),
+        false ->
+            match !collected.has_tag_location {
+                true -> fail_outcome(FIXED_TAGGED_ERR_MISSING_TAG, 0u64),
+                false -> {
+                    sort_kv_loop(@mutable tags[..], 0u64, collected.tag_count);
+                    let dup_tag: DupCheck = find_duplicate_key_loop(@tags[..], 0u64, collected.tag_count);
+                    match dup_tag.found {
+                        true -> fail_outcome(FIXED_TAGGED_ERR_DUPLICATE_CASE_TAG, dup_tag.dup_key),
+                        false -> {
+                            sort_kv_loop(@mutable offsets[..], 0u64, collected.offset_count);
+                            let dup_off: DupCheck = find_duplicate_key_loop(@offsets[..], 0u64, collected.offset_count);
+                            match dup_off.found {
+                                true -> fail_outcome(FIXED_TAGGED_ERR_DUPLICATE_FIELD_KEY, dup_off.dup_key),
+                                false -> {
+                                    mutable used_tags: [bool; 64];
+                                    mutable used_offsets: [bool; 64];
+                                    mutable field_order: [u64; 64];
+                                    mutable case_order: [u64; 32];
+
+                                    init_order_loop(@mutable field_order[..], 0u64, common_fields.length);
+                                    sort_field_order_loop(common_fields, 0u64, common_fields.length, @mutable field_order[..], 0u64);
+                                    let common_res: FieldsOutcome = resolve_ordered_fields_loop(
+                                        common_fields,
+                                        0u64,
+                                        @field_order[..],
+                                        common_fields.length,
+                                        0u64,
+                                        @offsets[..],
+                                        collected.offset_count,
+                                        @mutable used_offsets[..],
+                                        out_common,
+                                        0u64
+                                    );
+                                    match common_res.error != FIXED_TAGGED_ERR_NONE {
+                                        true -> fail_outcome(common_res.error, common_res.offending_key),
+                                        false -> {
+                                            init_order_loop(@mutable case_order[..], 0u64, cases.length);
+                                            sort_case_order_loop(cases, cases.length, @mutable case_order[..], 0u64);
+                                            let cases_res: CasesOutcome = resolve_cases_loop(
+                                                cases,
+                                                @case_order[..],
+                                                cases.length,
+                                                0u64,
+                                                case_payload_fields,
+                                                @tags[..],
+                                                collected.tag_count,
+                                                @mutable used_tags[..],
+                                                @offsets[..],
+                                                collected.offset_count,
+                                                @mutable used_offsets[..],
+                                                @mutable field_order[..],
+                                                out_cases,
+                                                out_payloads,
+                                                0u64
+                                            );
+                                            match cases_res.error != FIXED_TAGGED_ERR_NONE {
+                                                true -> fail_outcome(cases_res.error, cases_res.offending_key),
+                                                false -> {
+                                                    let unused_tag: UnusedCheck = find_first_unused_loop(@tags[..], @used_tags[..], 0u64, collected.tag_count);
+                                                    match unused_tag.found {
+                                                        true -> fail_outcome(FIXED_TAGGED_ERR_UNKNOWN_TAG_KEY, unused_tag.unused_key),
+                                                        false -> {
+                                                            let unused_off: UnusedCheck = find_first_unused_loop(
+                                                                @offsets[..],
+                                                                @used_offsets[..],
+                                                                0u64,
+                                                                collected.offset_count
+                                                            );
+                                                            match unused_off.found {
+                                                                true -> fail_outcome(FIXED_TAGGED_ERR_UNKNOWN_FIELD_KEY, unused_off.unused_key),
+                                                                false -> {
+                                                                    let storage: |geom|::StorageGeometry = |geom|::storage_geometry(plan.size, plan.align);
+                                                                    let tag_region: |tagged_geom|::FieldRegion = |tagged_geom|::field_region(
+                                                                        collected.tag_offset,
+                                                                        collected.tag_bytes,
+                                                                        1u64
+                                                                    );
+                                                                    mutable live_scratch: [|tagged_geom|::ByteRange; 128];
+                                                                    mutable tag_scratch: [u64; 32];
+                                                                    let valid_err: u8 = |tagged_geom|::tagged_sum_layout_validate(
+                                                                        storage,
+                                                                        tag_region,
+                                                                        @out_common[0u64..common_res.written],
+                                                                        @out_cases[0u64..cases_res.case_count],
+                                                                        @out_payloads[0u64..cases_res.payload_count],
+                                                                        @mutable live_scratch[..],
+                                                                        @mutable tag_scratch[..]
+                                                                    );
+                                                                    match valid_err != |tagged_geom|::TAGGED_ERR_NONE {
+                                                                        true -> fail_outcome(valid_err, 0u64),
+                                                                        false ->
+                                                                            TaggedSumOutcome {
+                                                                                error: FIXED_TAGGED_ERR_NONE,
+                                                                                offending_key: 0u64,
+                                                                                storage: storage,
+                                                                                tag: tag_region,
+                                                                                common_count: common_res.written,
+                                                                                case_count: cases_res.case_count,
+                                                                                payload_count: cases_res.payload_count
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

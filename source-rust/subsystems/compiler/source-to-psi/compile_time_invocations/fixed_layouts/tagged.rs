@@ -11,8 +11,10 @@ pub(super) fn placement(
     schema: &LayoutSchema,
     plan: &ReturnedPlan<'_>,
 ) -> Result<TaggedSumLayout, String> {
-    let mut offsets: Vec<(u64, u64)> = Vec::new();
-    let mut tags: Vec<(u64, u64)> = Vec::new();
+    let mut offsets: Vec<(u64, u64)> = Vec::with_capacity(plan.entries.len());
+    let mut tags: Vec<(u64, u64)> = Vec::with_capacity(schema.cases.len());
+    let mut offsets_sorted = true;
+    let mut tags_sorted = true;
     let mut tag_location = None;
     for cell in plan.entries {
         let key = count(field(cell, "key")?, "layout key")?;
@@ -37,53 +39,28 @@ pub(super) fn placement(
                 }
                 let tag_value = count(tag, "tag value")?;
                 if let Some(&(last_key, _)) = tags.last() {
-                    match last_key.cmp(&key) {
-                        std::cmp::Ordering::Less => tags.push((key, tag_value)),
-                        std::cmp::Ordering::Equal => {
-                            return Err(format!(
-                                "layout specifies more than one tag for case key {key}"
-                            ));
-                        }
-                        std::cmp::Ordering::Greater => {
-                            match tags.binary_search_by_key(&key, |&(existing_key, _)| existing_key)
-                            {
-                                Ok(_) => {
-                                    return Err(format!(
-                                        "layout specifies more than one tag for case key {key}"
-                                    ));
-                                }
-                                Err(slot) => tags.insert(slot, (key, tag_value)),
-                            }
-                        }
+                    if last_key == key {
+                        return Err(format!(
+                            "layout specifies more than one tag for case key {key}"
+                        ));
                     }
-                } else {
-                    tags.push((key, tag_value));
+                    if last_key > key {
+                        tags_sorted = false;
+                    }
                 }
+                tags.push((key, tag_value));
             }
             ("At", [(name, offset)]) if name == "offset" => {
                 let offset_value = count(offset, "field offset")?;
                 if let Some(&(last_key, _)) = offsets.last() {
-                    match last_key.cmp(&key) {
-                        std::cmp::Ordering::Less => offsets.push((key, offset_value)),
-                        std::cmp::Ordering::Equal => {
-                            return Err(format!("layout places field key {key} more than once"));
-                        }
-                        std::cmp::Ordering::Greater => {
-                            match offsets
-                                .binary_search_by_key(&key, |&(existing_key, _)| existing_key)
-                            {
-                                Ok(_) => {
-                                    return Err(format!(
-                                        "layout places field key {key} more than once"
-                                    ));
-                                }
-                                Err(slot) => offsets.insert(slot, (key, offset_value)),
-                            }
-                        }
+                    if last_key == key {
+                        return Err(format!("layout places field key {key} more than once"));
                     }
-                } else {
-                    offsets.push((key, offset_value));
+                    if last_key > key {
+                        offsets_sorted = false;
+                    }
                 }
+                offsets.push((key, offset_value));
             }
             _ => {
                 return Err(format!(
@@ -92,7 +69,25 @@ pub(super) fn placement(
             }
         }
     }
+    if !tags_sorted {
+        tags.sort_unstable_by_key(|&(key, _)| key);
+        if let Some(pair) = tags.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            let key = pair[0].0;
+            return Err(format!(
+                "layout specifies more than one tag for case key {key}"
+            ));
+        }
+    }
+    if !offsets_sorted {
+        offsets.sort_unstable_by_key(|&(key, _)| key);
+        if let Some(pair) = offsets.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            let key = pair[0].0;
+            return Err(format!("layout places field key {key} more than once"));
+        }
+    }
     let (tag_offset, tag_bytes) = tag_location.ok_or("layout omits the case tag")?;
+    let mut used_offsets = vec![false; offsets.len()];
+    let mut used_tags = vec![false; tags.len()];
     let mut placed_fields = |fields: &[PlanLaidSchemaField]| -> Result<Vec<FieldRegion>, String> {
         // Geometry follows the semantic declaration order even when schema
         // enumeration follows stable numbers.
@@ -101,11 +96,13 @@ pub(super) fn placement(
         ordered
             .into_iter()
             .map(|field| {
-                let offset = offsets
+                let slot = offsets
                     .binary_search_by_key(&field.key, |&(existing_key, _)| existing_key)
                     .ok()
-                    .map(|slot| offsets.remove(slot).1)
+                    .filter(|&slot| !used_offsets[slot])
                     .ok_or_else(|| format!("layout omits field key {}", field.key))?;
+                used_offsets[slot] = true;
+                let offset = offsets[slot].1;
                 Ok(FieldRegion {
                     offset,
                     geometry: StorageGeometry {
@@ -122,23 +119,33 @@ pub(super) fn placement(
     let cases = cases
         .into_iter()
         .map(|case| {
-            let tag = tags
+            let slot = tags
                 .binary_search_by_key(&case.key, |&(existing_key, _)| existing_key)
                 .ok()
-                .map(|slot| tags.remove(slot).1)
+                .filter(|&slot| !used_tags[slot])
                 .ok_or_else(|| format!("layout omits tag for case key {}", case.key))?;
+            used_tags[slot] = true;
+            let tag = tags[slot].1;
             Ok::<_, String>(CaseLayout {
                 tag,
                 payload: placed_fields(&case.fields)?,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if let Some(&(key, _)) = tags.first() {
+    if let Some(&(key, _)) = tags
+        .iter()
+        .zip(&used_tags)
+        .find_map(|(entry, &used)| (!used).then_some(entry))
+    {
         return Err(format!(
             "layout tag key {key} does not name a case of this schema"
         ));
     }
-    if let Some(&(key, _)) = offsets.first() {
+    if let Some(&(key, _)) = offsets
+        .iter()
+        .zip(&used_offsets)
+        .find_map(|(entry, &used)| (!used).then_some(entry))
+    {
         return Err(format!(
             "layout field key {key} does not name a field of this schema"
         ));

@@ -25,7 +25,7 @@ pub(super) fn executed_sites<'s>(
     module: &TerminalModule,
 ) -> Result<Vec<Site<'s>>, String> {
     let typed = accepted.source();
-    let placements: Vec<_> = accepted
+    let mut placements: Vec<_> = accepted
         .closure()
         .elaboration()
         .machines
@@ -39,6 +39,7 @@ pub(super) fn executed_sites<'s>(
     if placements.is_empty() {
         return Ok(Vec::new());
     }
+    placements.sort_unstable();
     // Match both directions: missing correspondence would make a private slot
     // look like padding. Index only the calls to the sealed placement helpers.
     let mut emitted: Vec<_> = module
@@ -49,7 +50,7 @@ pub(super) fn executed_sites<'s>(
                 .module_invocations()
                 .map(move |call| ((machine.id, call.site), call.inputs.callee))
         })
-        .filter(|(_, callee)| placements.contains(callee))
+        .filter(|(_, callee)| placements.binary_search(callee).is_ok())
         .collect();
     emitted.sort_unstable_by_key(|(site, _)| *site);
     let mut sites = Vec::with_capacity(emitted.len());
@@ -325,11 +326,12 @@ pub(super) fn validate(
         let storage = field.record_storage(layout, typed.symbols.name(field.schema_field))?;
         occupied.extend(storage.occupied_bits(field.byte_size, target.little_endian)?);
     }
+    let mut physical = Vec::new();
     for demand in &geometry.private_callback_demands {
-        let mut physical = Vec::new();
         let placements = if target.little_endian {
             demand.placements.as_slice()
         } else {
+            physical.clear();
             for placement in &demand.placements {
                 let LayoutPlacementReport::Bits {
                     container,

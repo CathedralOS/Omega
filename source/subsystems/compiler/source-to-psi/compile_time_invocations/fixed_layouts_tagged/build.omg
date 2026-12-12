@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use tagged_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_compile_time_fixed_layouts_tagged" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi" }));
+    _ = builder.tests.group::<|test|::CompileTimeFixedLayoutsTaggedTests::run>();
+}
