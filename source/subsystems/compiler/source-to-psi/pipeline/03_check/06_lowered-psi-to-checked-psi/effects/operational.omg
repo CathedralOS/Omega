@@ -144,13 +144,39 @@ public machine has_reachable_normal_return(
     requires block_count <= reachable.length
     requires stack.length > 0u64
 {
-    _ = clear_bools(block_count, 0u64, reachable);
     match entry_idx < block_count && entry_idx < reachable.length && entry_idx <= 4294967295u64 {
         false -> false,
-        true -> {
-            reachable[entry_idx] = true;
-            stack[0u64] = entry_idx as u32;
-            dfs_normal_return(1024u64, 1u64, block_count, blocks, succs, reachable, stack)
+        true ->
+            match blocks[entry_idx].is_return {
+                true -> true,
+                false -> {
+                    _ = clear_bools(block_count, 0u64, reachable);
+                    reachable[entry_idx] = true;
+                    stack[0u64] = entry_idx as u32;
+                    dfs_normal_return(1024u64, 1u64, block_count, blocks, succs, reachable, stack)
+                }
+            }
+    }
+}
+
+machine any_block_has_must_effect(
+    block_index: u64,
+    block_count: u64,
+    blocks: @[OpEffectBlock]
+) -> bool
+    requires block_index <= block_count
+    requires block_count <=
+    blocks.length
+    terminates by block_count - block_index
+{
+    transition block_index == block_count {
+        true -> false,
+        false -> {
+            let block: OpEffectBlock = blocks[block_index];
+            match block.body_must_mask != 0u8 || block.edge_must_mask != 0u8 {
+                true -> true,
+                false -> any_block_has_must_effect(block_index + 1u64, block_count, blocks)
+            }
         }
     }
 }
@@ -338,19 +364,30 @@ public machine compute_machine_must(
     requires block_count <= reachable.length
     requires block_count <= in_must.length
 {
-    _ = init_must_arrays(block_count, 0u64, reachable, in_must);
     match entry_idx < block_count && entry_idx < reachable.length && entry_idx < in_must.length {
         false -> 0u8,
-        true -> {
-            reachable[entry_idx] = true;
-            in_must[entry_idx] = 0u8;
-            _ = must_fixpoint_loop(128u64, block_count, blocks, succs, reachable, in_must);
-            let res: ReturnMustAcc = intersect_returns_step(0u64, block_count, blocks, reachable, in_must, ReturnMustAcc { saw_return: false, ret_must: 3u8 });
-            match res.saw_return {
-                true -> res.ret_must,
-                false -> 0u8
+        true ->
+            match any_block_has_must_effect(0u64, block_count, blocks) {
+                false -> 0u8,
+                true -> {
+                    _ = init_must_arrays(block_count, 0u64, reachable, in_must);
+                    reachable[entry_idx] = true;
+                    in_must[entry_idx] = 0u8;
+                    _ = must_fixpoint_loop(128u64, block_count, blocks, succs, reachable, in_must);
+                    let res: ReturnMustAcc = intersect_returns_step(
+                        0u64,
+                        block_count,
+                        blocks,
+                        reachable,
+                        in_must,
+                        ReturnMustAcc { saw_return: false, ret_must: 3u8 }
+                    );
+                    match res.saw_return {
+                        true -> res.ret_must,
+                        false -> 0u8
+                    }
+                }
             }
-        }
     }
 }
 
@@ -359,27 +396,31 @@ machine bsearch_u64(
     count: u64,
     target: u64,
     lo: u64,
-    hi: u64,
-    budget: u64
+    hi: u64
 ) -> bool
     requires count <= arr.length
     requires lo <= hi
     requires hi <= count
-    terminates by budget
+    terminates by hi - lo
 {
-    transition lo == hi || budget == 0u64 {
+    transition lo >= hi {
         true -> false,
         false -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            let v: u64 = arr[mid];
-            match v == target {
-                true -> true,
-                false ->
-                    match v < target {
-                        true -> bsearch_u64(arr, count, target, mid + 1u64, hi, budget - 1u64),
-                        false -> bsearch_u64(arr, count, target, lo, mid, budget - 1u64)
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
+                false -> false,
+                true -> {
+                    let v: u64 = arr[mid];
+                    match v == target {
+                        true -> true,
+                        false ->
+                            match v < target {
+                                true -> bsearch_u64(arr, count, target, mid + 1u64, hi),
+                                false -> bsearch_u64(arr, count, target, lo, mid)
+                            }
                     }
+                }
             }
         }
     }
@@ -421,7 +462,7 @@ machine check_parents_present(
     transition p_idx == p_end {
         true -> true,
         false ->
-            match bsearch_u64(row, row_len, parent_ids[p_idx], 0u64, row_len, 64u64) {
+            match bsearch_u64(row, row_len, parent_ids[p_idx], 0u64, row_len) {
                 false -> false,
                 true -> check_parents_present(p_idx + 1u64, p_end, parent_ids, row, row_len)
             }
