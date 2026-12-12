@@ -242,7 +242,6 @@ mod tests {
     use super::super::observation::{NativeTermination, PsiTermination};
     use super::*;
     use crate::observations::ProcessExitObservation;
-    use std::collections::BTreeMap;
     use std::sync::Arc;
 
     fn psi_run(
@@ -317,7 +316,7 @@ mod tests {
         let expected = TestExpectations {
             stdout: Some(Arc::from(&b"42"[..])),
             stderr: None,
-            files: BTreeMap::new(),
+            files: Vec::new(),
         };
         let psi = psi_run(PsiTermination::Returned, b"99", b"", []);
         let native = native_run(ProcessExitObservation::Exited(0), false, b"99", b"", []);
@@ -343,7 +342,7 @@ mod tests {
         let observe = TestExpectations {
             stdout: None,
             stderr: None,
-            files: BTreeMap::from([(path.to_vec(), TestFileExpectation::Observe)]),
+            files: vec![(path.to_vec(), TestFileExpectation::Observe)],
         };
         let psi_missing = psi_run(
             PsiTermination::Returned,
@@ -406,7 +405,7 @@ mod tests {
         let expect_missing = TestExpectations {
             stdout: None,
             stderr: None,
-            files: BTreeMap::from([(path.to_vec(), TestFileExpectation::Missing)]),
+            files: vec![(path.to_vec(), TestFileExpectation::Missing)],
         };
         let native_empty = native_run(
             ProcessExitObservation::Exited(0),
