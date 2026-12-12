@@ -154,21 +154,21 @@ pub fn plan_import_program(
     imports: impl IntoIterator<Item = NormalizedImportLocator>,
 ) -> Result<PhysicalImportProgram, &'static str> {
     let mut retained = Vec::<NormalizedImportLocator>::new();
-    let mut retained_indices_by_digest =
-        std::collections::BTreeMap::<target::ImportLocatorIdentityDigest, Vec<usize>>::new();
+    let mut retained_indices_by_digest = Vec::<(target::ImportLocatorIdentityDigest, usize)>::new();
     for import in imports {
         if import.target().native_target() != target {
             return Err("physical import locator belongs to another target");
         }
         let digest = import.identity_digest();
-        let bucket = retained_indices_by_digest.entry(digest).or_default();
-        let duplicate = bucket
+        let first = retained_indices_by_digest.partition_point(|&(existing, _)| existing < digest);
+        let duplicate = retained_indices_by_digest[first..]
             .iter()
-            .any(|&retained_index| retained[retained_index] == import);
+            .take_while(|&&(existing, _)| existing == digest)
+            .any(|&(_, retained_index)| retained[retained_index] == import);
         if !duplicate {
             let retained_index = retained.len();
             retained.push(import);
-            bucket.push(retained_index);
+            retained_indices_by_digest.insert(first, (digest, retained_index));
         }
     }
     let recipe = if retained.is_empty() {
