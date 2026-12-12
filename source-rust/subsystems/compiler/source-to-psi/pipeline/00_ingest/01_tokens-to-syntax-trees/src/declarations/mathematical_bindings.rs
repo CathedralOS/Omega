@@ -53,7 +53,6 @@ pub(crate) fn parse_let_definition<'tokens, 'source>(
         }
     }
     let input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
-    let parameters = parameters;
 
     let input = input.take_punctuation(PunctuationKind::Colon, ":")?;
     let (result, input) = parse_mathematical_type(syntax_trees, input)?;
@@ -119,21 +118,34 @@ fn try_parse_dependent_arrow_binder<'tokens, 'source>(
     if !input.at_punctuation(PunctuationKind::LeftParen) {
         return None;
     }
+    let after_paren = input
+        .take_punctuation(PunctuationKind::LeftParen, "(")
+        .ok()?;
+    if !after_paren.at_identifier() {
+        return None;
+    }
+    let (name, after_name) = after_paren.take_identifier().ok()?;
+    let (relevance, after_relevance) =
+        parse_binding_relevance_brackets(after_name, "parameter").ok()?;
+    if !after_relevance.at_punctuation(PunctuationKind::Colon) {
+        return None;
+    }
+    let after_colon = after_relevance
+        .take_punctuation(PunctuationKind::Colon, ":")
+        .ok()?;
+
     let checkpoint = syntax_trees.append_checkpoint();
     let parsed = (|| {
-        let after_paren = input
-            .take_punctuation(PunctuationKind::LeftParen, "(")
-            .ok()?;
-        let (name, after_name) = after_paren.take_identifier().ok()?;
-        let (relevance, after_relevance) =
-            parse_binding_relevance_brackets(after_name, "parameter").ok()?;
-        let after_colon = after_relevance
-            .take_punctuation(PunctuationKind::Colon, ":")
-            .ok()?;
         let (ty, after_ty) = parse_mathematical_type(syntax_trees, after_colon).ok()?;
+        if !after_ty.at_punctuation(PunctuationKind::RightParen) {
+            return None;
+        }
         let after_rparen = after_ty
             .take_punctuation(PunctuationKind::RightParen, ")")
             .ok()?;
+        if !after_rparen.at_punctuation(PunctuationKind::Arrow) {
+            return None;
+        }
         let rest = after_rparen
             .take_punctuation(PunctuationKind::Arrow, "->")
             .ok()?;
@@ -218,7 +230,8 @@ fn parse_arrow_domain<'tokens, 'source>(
 
     let after_paren = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
     if after_paren.at_punctuation(PunctuationKind::RightParen) {
-        let (type_reference, rest) = parse_type_reference_handle(syntax_trees, input)?;
+        let rest = after_paren.take_punctuation(PunctuationKind::RightParen, ")")?;
+        let type_reference = syntax_trees.type_references.insert_unit();
         let handle = syntax_trees
             .items
             .insert_mathematical_type(MathematicalTypeNode::Ordinary(type_reference));
@@ -226,19 +239,20 @@ fn parse_arrow_domain<'tokens, 'source>(
         return Ok(((None, domain), rest));
     }
 
-    if let Ok((binder, after_name)) = after_paren.take_identifier()
-        && after_name.at_punctuation(PunctuationKind::Colon)
-    {
-        let after_colon = after_name.take_punctuation(PunctuationKind::Colon, ":")?;
-        let (domain, after_domain) = parse_mathematical_type(syntax_trees, after_colon)?;
-        if after_domain.at_punctuation(PunctuationKind::Comma) {
-            return Err(after_domain.error_here(
-                "a dependent binder names one domain type; curry further parameters \
-                 through nested `->` domains, not a comma list",
-            ));
+    if after_paren.at_identifier() {
+        let (binder, after_name) = after_paren.take_identifier()?;
+        if after_name.at_punctuation(PunctuationKind::Colon) {
+            let after_colon = after_name.take_punctuation(PunctuationKind::Colon, ":")?;
+            let (domain, after_domain) = parse_mathematical_type(syntax_trees, after_colon)?;
+            if after_domain.at_punctuation(PunctuationKind::Comma) {
+                return Err(after_domain.error_here(
+                    "a dependent binder names one domain type; curry further parameters \
+                     through nested `->` domains, not a comma list",
+                ));
+            }
+            let rest = after_domain.take_punctuation(PunctuationKind::RightParen, ")")?;
+            return Ok(((Some(binder), domain), rest));
         }
-        let rest = after_domain.take_punctuation(PunctuationKind::RightParen, ")")?;
-        return Ok(((Some(binder), domain), rest));
     }
 
     let (inner, after_inner) = parse_mathematical_type(syntax_trees, after_paren)?;
