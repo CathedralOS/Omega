@@ -218,8 +218,11 @@ machine build(builder: @mutable BuildPlan) {{
             String::from_utf8_lossy(&psi.stderr),
         );
         assert!(psi.status.success(), "{variant}: {psi_console}");
+        assert_eq!(psi.status.code(), native.status.code(), "{variant}");
+        assert_eq!(psi.stdout, native.stdout, "{variant}: stdout");
+        assert_eq!(psi.stderr, native.stderr, "{variant}: stderr");
         assert!(
-            psi_console.contains("Psi exit 0"),
+            psi.stdout.is_empty() && psi.stderr.is_empty(),
             "{variant}: {psi_console}"
         );
 
@@ -264,19 +267,7 @@ fn every_validator_reports_what_ran_and_what_was_inapplicable() {
         report
             .lines()
             .any(|line| line.starts_with("stage validator roster (omega ")
-                && line.ends_with(&format!(
-                    "): {NAME}, FixedFrameCorrespondence, SelectedInstructionRewriteReplay"
-                ))),
-        "{report}"
-    );
-    // This program selects no selected-instruction rewrite rule, so the
-    // determinism check has no run to check and says so instead of passing.
-    assert!(
-        report.lines().any(|line| line.starts_with(
-            "stage validator SelectedInstructionRewriteReplay (target "
-        ) && line.ends_with(
-            "stage selected-instruction rewrite determinism): inapplicable: no selected-instruction rewrite rule ran"
-        )),
+                && line.ends_with(&format!("): {NAME}, FixedFrameCorrespondence"))),
         "{report}"
     );
     let (success, console, report) = compile(
@@ -290,46 +281,28 @@ fn every_validator_reports_what_ran_and_what_was_inapplicable() {
     assert!(!report.contains("passed"), "{report}");
 }
 
-/// Call inlining is an opt-in Stage 06 rewrite: a default build runs no
-/// selected-instruction rewrite, and a build that selects it keeps the run for
-/// the replay validator, which re-executes it and checks its postconditions.
 #[test]
-fn selected_call_inlining_is_replayed_and_a_default_build_runs_no_rewrite() {
-    let name = "SelectedInstructionRewriteReplay";
-    let host = target::TargetProfile::from_omega_target_name(None)
-        .unwrap()
-        .target_name();
-    let row = |result: &str| {
-        format!(
-            "stage validator {name} (target {host}, stage selected-instruction rewrite determinism): {result}"
-        )
-    };
-    for (test, optimizations, expected) in [
-        (
-            "rewrite-default",
-            "",
-            row("inapplicable: no selected-instruction rewrite rule ran"),
-        ),
-        (
-            "rewrite-inlining",
-            "    Optimizations::enable(@mutable plan.optimizations, Optimization::SelectedAcyclicCallInlining);\n",
-            row(
-                "passed (producer repeatability only; independent rewrite validation not performed)",
-            ),
-        ),
-    ] {
-        let directory = project(test, "tests/fixtures/calls/run/inlined_multiple_returns");
-        let build = std::fs::read_to_string(directory.join("build.omg")).unwrap();
-        let bind = build.find("    Build::bind(").unwrap();
-        std::fs::write(
-            directory.join("build.omg"),
-            format!("{}{optimizations}{}", &build[..bind], &build[bind..]),
-        )
-        .unwrap();
-        let report = directory.join("report.txt");
-        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(["--every-validator", "--report-file"])
-            .arg(&report)
+fn selected_call_inlining_produces_identical_executables_across_processes() {
+    let directory = project(
+        "inlining",
+        "tests/fixtures/calls/run/inlined_multiple_returns",
+    );
+    let build = directory.join("build.omg");
+    let mut plan = std::fs::read_to_string(&build).unwrap();
+    plan.insert_str(
+        plan.find("    Build::bind(").unwrap(),
+        "    Optimizations::enable(@mutable plan.optimizations, Optimization::SelectedAcyclicCallInlining);\n",
+    );
+    std::fs::write(build, plan).unwrap();
+
+    // Use two fresh outputs so the second process cannot reuse the first executable.
+    let compile = || {
+        let output =
+            platform_custody::temporary_directory::TemporaryDirectory::create("inlining", false)
+                .unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(["--target", "linux_x86_64", "--build-dir"])
+            .arg(output.path())
             .args([
                 "--build-input",
                 "build.omg",
@@ -341,14 +314,20 @@ fn selected_call_inlining_is_replayed_and_a_default_build_runs_no_rewrite() {
             .stdin(Stdio::null())
             .output()
             .unwrap();
-        let report = std::fs::read_to_string(report).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&directory);
-        assert!(output.status.success(), "{test}: {report}");
-        assert!(
-            report.lines().any(|line| line == expected),
-            "{test}: {report}"
-        );
-    }
+        assert!(run.status.success(), "compiler failed: {run:?}");
+        let bytes = std::fs::read(output.path().join("omega-program")).unwrap();
+        assert!(!bytes.is_empty());
+        bytes
+    };
+    let first = compile();
+    let second = compile();
+    let _ = std::fs::remove_dir_all(&directory);
+    assert_eq!(first.len(), second.len());
+    assert_eq!(
+        first.iter().zip(&second).position(|(a, b)| a != b),
+        None,
+        "first differing executable byte"
+    );
 }
 
 #[test]
@@ -559,11 +538,7 @@ fn multi_target_multi_root_project_passes_stage_validators_and_agrees_with_psi_o
             "unexpected native stderr: {}",
             String::from_utf8_lossy(&native.stderr)
         );
-        assert_eq!(
-            String::from_utf8_lossy(&psi.stderr).trim(),
-            "Psi exit 0",
-            "expected Psi exit 0 summary"
-        );
+        assert_eq!(native.stderr, psi.stderr, "native/Psi stderr mismatch");
     }
 
     std::fs::remove_dir_all(directory).unwrap();

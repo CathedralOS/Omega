@@ -4,9 +4,9 @@
 //! contract of the source place says what the place held when it was
 //! introduced, but a call or store before the transfer can take a domain
 //! away: a boundary call with external reach clears the grants of a
-//! caller-owned record. Ingress therefore replays the transfer's machine up
+//! caller-owned record. Ingress therefore analyzes the transfer's machine up
 //! to the transfer and requires the result's domains to follow from what the
-//! source holds there. A domain the replayed source lacks may only appear on
+//! source holds there. A domain the source at that point lacks may only appear on
 //! the result when no prerequisite it is missing has establishment routes,
 //! because only those routes may establish such a prerequisite.
 

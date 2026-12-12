@@ -35,6 +35,15 @@ fn a_folded_call_requires_its_own_nominal_type_correspondence() {
         .position(|row| matches!(row.site, terminal_psi::CallSite::Edge(_)))
         .expect("generic loop has a folded call");
     let removed = form.nominal_calls.remove(position);
+    let expected_site = Some((removed.caller, removed.site.into()));
+    let direct = crate::discharge(&mut form, &mut Default::default())
+        .err()
+        .unwrap();
+    assert_eq!(direct.site.in_machine(), expected_site);
+    let checking = crate::prepare_contract_checking(&mut form, &mut Default::default())
+        .err()
+        .unwrap();
+    assert_eq!(checking.site.in_machine(), expected_site);
     let refusal = crate::nominal_calls::validate(&form).unwrap_err();
     assert_eq!(
         refusal.site.in_machine(),

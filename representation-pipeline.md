@@ -657,7 +657,7 @@ The Windows CLI admission test saves and reopens the program with the host's pin
 
 **Evidence still needed.** Native planning's two-entry test checks callback selection and boundary demand, but still needs an emitted image when the unsupported callback is dormant and the exact refusal when reached. Instruction rewriting's test covers one scalar rewrite and still needs threshold and register-preservation tests. Placement's test covers one call field; integrated review must also carry program and producer identity through object and image construction.
 
-The CLI supports three validators: `TargetOperationCorrespondence` (compares target ops to optimized input), `FixedFrameCorrespondence` (checks fixed-frame output against allocation, encoding, and layout inputs), and `SelectedInstructionRewriteReplay` (checks rewrite repeatability). Pass `--validator <name>` for one or `--every-validator` for all applicable checks; the report separates passing checks from inapplicable ones with reasons. [Registry](omega-rust/omega/build-system/orchestration/src/project/stage_validators.rs#L29)
+The CLI supports two validators. `TargetOperationCorrespondence` compares target operations to optimized input. `FixedFrameCorrespondence` checks fixed-frame output against allocation, encoding, and layout inputs. Pass `--validator <name>` for one or `--every-validator` for both. The report separates passing checks from inapplicable ones and explains why a check could not run. [Registry](source-rust/subsystems/compiler/psi-to-native/verification/stage_validators.rs)
 
 ### Account for each proposed transformation
 

@@ -3,7 +3,7 @@
 //     fast paths for <= 1 node and empty dependency lists)
 //   - `scalar_storage_origins` (DFS from root node 0 collecting scalar widths and
 //     storage origins, skipping `scalar_width_edges`, and rejecting unknown storage)
-//   - `replay_memory_origins` (replayable role classification & zero-alloc skip check)
+//   - `resolve_memory_origins` (role classification & zero-alloc skip check)
 //   - `contains_borrowed_storage` shape classification
 
 public const ROLE_OTHER: u8 = 0u8;
@@ -34,13 +34,13 @@ public data OriginNodeFacts [copy] {
     scalar_width_bytes: u64;
 }
 
-public machine is_replayable_memory_role(
+public machine memory_role_needs_resolution(
     role: u8
 ) -> bool {
     role == ROLE_READ_BYTE_SEQUENCE || role == ROLE_READ_BYTE_SPAN || role == ROLE_READ_ELEMENT_VIEW || role == ROLE_READ_INDEXED_PRIMITIVE
 }
 
-public machine any_memory_access_needs_replay(
+public machine any_memory_access_needs_resolution(
     roles: @[u8]
 ) -> bool {
     scan_roles(roles, 0u64)
@@ -55,7 +55,7 @@ public machine any_memory_access_needs_replay(
         transition (role_index < items.length) {
             false -> false,
             true -> {
-                transition (is_replayable_memory_role(items[role_index])) {
+                transition (memory_role_needs_resolution(items[role_index])) {
                     true -> true,
                     false -> scan_roles(items, role_index + 1u64)
                 }

@@ -77,7 +77,7 @@ pub(super) fn examine_with_retention(
                 reason,
             ))
         })?;
-    // Diagnose a bad reference recast before descriptor replay reports a downstream use.
+    // Diagnose a bad reference recast before descriptor analysis reports a downstream use.
     let has_target_sum = elaboration.module.types.structural_types.iter().any(|row| {
         matches!(
             row.shape,
@@ -173,13 +173,13 @@ pub(super) fn examine_with_retention(
         let _phase = monitor.handle().phase("owned_cleanup");
         crate::owned_cleanup::materialize(&mut elaboration).map_err(fall_back_or_defect)?;
     }
-    let mut replay_extra = Vec::new();
+    let mut formation_refusals = Vec::new();
     let mut prepared = match crate::prepare_discharge_collecting(
         &mut elaboration,
         laws,
         identities,
         activity,
-        &mut replay_extra,
+        &mut formation_refusals,
         monitor.handle(),
     ) {
         Ok(prepared) => prepared,
@@ -197,7 +197,7 @@ pub(super) fn examine_with_retention(
             return Err(discharge_refusal(
                 &elaboration,
                 refused,
-                replay_extra,
+                formation_refusals,
                 unavailable,
                 further,
             ));
@@ -259,7 +259,7 @@ pub(super) fn examine_with_retention(
 
 /// Proof checking can stop at a cast whose operand was already consumed.
 /// Preserve the ownership check's located errors alongside the proof refusal,
-/// and fold any additional independent replay refusals into the same verdict.
+/// and fold any additional contract formation refusals into the same verdict.
 fn discharge_refusal(
     elaboration: &Elaboration,
     refused: Refusal,

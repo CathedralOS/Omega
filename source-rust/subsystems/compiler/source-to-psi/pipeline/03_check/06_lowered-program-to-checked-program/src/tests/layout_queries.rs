@@ -175,7 +175,8 @@ fn alignment_floors_are_replayed_from_the_consumers_formed_observations() {
         tables.knowledge = Default::default();
     }
     let mut activity = crate::ProofSearchActivity::default();
-    let mut consumer = crate::prepare_replay(&mut accepted.elaboration, &mut activity).unwrap();
+    let mut consumer =
+        crate::prepare_contract_checking(&mut accepted.elaboration, &mut activity).unwrap();
     crate::reverify(&mut consumer, machine, *first, first_proof, &mut activity).unwrap();
     crate::reverify(&mut consumer, machine, *second, second_proof, &mut activity).unwrap();
     let mut wrong = second_proof.clone();

@@ -7,9 +7,9 @@ runs the requested rewrite phase, and publishes a
 register allocation. An identity run still publishes completed liveness and
 live ranges; a rewrite can also publish its allocation-legality facts.
 
-The stage returns that representation and optional `SelectedOptimizationReplay`
-evidence separately. Only the native driver and requested verification use the
-evidence. Neither this stage nor allocation links its preceding stage implementation.
+The driver passes the published body directly to register allocation.
+Only tests capture intermediate plans to check rewrite repeatability and
+postconditions.
 
 Start at [`optimize_selected_instructions.rs`](optimize_selected_instructions.rs).
 The shared [`selected-instructions/analyses`](../../../representations/selected-instructions/analyses)

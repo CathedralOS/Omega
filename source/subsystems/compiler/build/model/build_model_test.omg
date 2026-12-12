@@ -185,7 +185,7 @@ public machine test_lease_grow_shrink_absorb_truncate_and_sibling_mismatch(
     require_true(bufs.sponsor_a.live_storage_cells == 0u64 && bufs.sponsor_a.live_payload_bytes == 0u64);
 }
 
-public machine test_cached_pure_usage_replay_peaks_refusal_and_overflow(
+public machine test_cached_pure_usage_charge_peaks_refusal_and_overflow(
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
@@ -200,9 +200,9 @@ public machine test_cached_pure_usage_replay_peaks_refusal_and_overflow(
     mutable existing: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
     require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_b, @mutable bufs.inv_b, 0u64, 11u64, @mutable existing).error == |c|::ACC_OK);
 
-    // Replay refreshes session peak (11 + 6 = 17) while keeping live bytes at 11.
-    let rep: |acc|::ReplayResult = |acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, usage);
-    require_true(rep.error == |acc|::REPLAY_OK);
+    // Charging refreshes session peak (11 + 6 = 17) while keeping live bytes at 11.
+    let rep: |acc|::UsageChargeResult = |acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, usage);
+    require_true(rep.error == |acc|::CHARGE_OK);
     require_true(bufs.sponsor_b.work_units == 7u64);
     require_true(bufs.sponsor_b.result_storage_cells == 2u64 && bufs.sponsor_b.result_payload_bytes == 4u64);
     require_true(bufs.sponsor_b.live_payload_bytes == 11u64);
@@ -210,17 +210,17 @@ public machine test_cached_pure_usage_replay_peaks_refusal_and_overflow(
     require_true(rep.usage.peak_live_payload_bytes == 6u64);
     |acc|::lease_release(@mutable bufs.sponsor_b, @mutable bufs.inv_b, @mutable existing);
 
-    // Effectful usage cannot be replayed as pure.
+    // Effectful usage cannot be charged as pure.
     mutable effectful: |c|::BuildEvaluationUsage = usage;
     effectful.filesystem_operation_attempts = 1u64;
-    require_true(|acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, effectful).error == |acc|::REPLAY_ERR_EFFECTFUL_USAGE);
+    require_true(|acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, effectful).error == |acc|::CHARGE_ERR_EFFECTFUL_USAGE);
 
-    // Overflowing replay does not change any other axis.
+    // An overflowing charge does not change any other axis.
     let max_lim: |c|::BuildEvaluationSponsorLimits = make_limits(|acc|::U64_MAX, 100u64, 100u64, 100u64, 100u64, 100u64);
     require_true(|acc|::sponsor_new(3u64, max_lim, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_b, 3u64, |c|::measurement_current(), |acc|::U64_MAX, @mutable bufs.inv_b) == |c|::ACC_OK);
     require_true(|acc|::invocation_charge_work(@mutable bufs.sponsor_b, @mutable bufs.inv_b, |acc|::U64_MAX).error == |c|::ACC_OK);
-    require_true(|acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, usage).error == |acc|::REPLAY_ERR_OVERFLOW);
+    require_true(|acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, usage).error == |acc|::CHARGE_ERR_OVERFLOW);
     require_true(bufs.sponsor_b.result_storage_cells == 0u64);
 }
 

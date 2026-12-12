@@ -1,0 +1,28 @@
+use pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as validators;
+
+public trait ValidatorNameTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_stage_validator_names()
+    satisfies ValidatorNameTests::run
+    crashes? Trap
+{
+    let retired: [u8; 23] = "RewriteDeterminismCheck";
+    let legacy: [u8; 32] = "SelectedInstructionRewriteReplay";
+    let target: [u8; 29] = "TargetOperationCorrespondence";
+    let frame: [u8; 24] = "FixedFrameCorrespondence";
+    let roster: u64 = |validators|::parse_validator_name(@target [..]) | |validators|::parse_validator_name(@frame[..]);
+    transition roster == |validators|::VAL_STAGE_ROSTER_ALL && roster == 48 && |validators|::VAL_ALL_BACKEND == 63 && |validators|::parse_validator_name(@retired[..]) == 0
+            && |validators|::parse_validator_name(@legacy[..]) == 0 && |validators|::parse_validator_name(@target [0..28]) == 0 {
+        true -> {
+        },
+        _ -> fail()
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}

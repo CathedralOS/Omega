@@ -129,12 +129,13 @@ fn validate_selected_program(
         optimization_core::Optimization::SelectedPackedVectorPromotion,
     ])
     .unwrap();
-    let run = crate::selected_rewrites::structural_rewrites::run_structural_rewrites(
+    let run = crate::selected_rewrites::structural_rewrites::checks::run_structural_rewrites(
         &program, custody, env, &selected,
     )
     .unwrap()
     .unwrap();
-    crate::selected_rewrites::structural_rewrites::validate_structural_rewrites(&run).unwrap();
+    crate::selected_rewrites::structural_rewrites::checks::validate_structural_rewrites(&run)
+        .unwrap();
     let rewritten = run.output_program(&program);
     let live = selected_instruction_analyses::liveness::analyze_liveness(&rewritten).unwrap();
     selected_instruction_analyses::live_ranges::analyze_live_ranges(&rewritten, &live).unwrap();

@@ -27,16 +27,12 @@ use semantic_vocabulary::MachineId;
 use std::sync::Arc;
 use target::Architecture;
 
-/// Replay both the issued preservation requirements and the auditor's reconstruction.
-pub fn verify_frame_requirements(
+/// The text section check already verified the issued requirements. Compare
+/// the same layout and exits with the auditor's independently derived set.
+pub fn verify_reconstructed_frame_requirements(
     retained: &RetainedFrameApplication,
     requirements: &register_homes::AllocatedCalleeSavedRequirements,
 ) -> Result<(), FunctionRelativeOptimizationRealizationError> {
-    function_realization::verify_frame_requirements(
-        retained.relaxed_layout(),
-        retained.exits(),
-        &retained.program().context.preservation,
-    )?;
     function_realization::verify_frame_requirements(
         retained.relaxed_layout(),
         retained.exits(),

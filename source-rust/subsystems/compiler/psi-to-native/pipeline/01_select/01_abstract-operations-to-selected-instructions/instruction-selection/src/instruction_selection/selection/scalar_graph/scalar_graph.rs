@@ -1225,7 +1225,7 @@ pub(crate) fn select_function(
         blocks.append(&mut builder.implementation_blocks);
         blocks.sort_unstable_by_key(|block| block.id);
     }
-    crate::instruction_selection::selection::storage_origin_input::replay_memory_origins(
+    crate::instruction_selection::selection::storage_origin_input::resolve_memory_origins(
         source,
         &mut builder.transport.memory,
     )?;

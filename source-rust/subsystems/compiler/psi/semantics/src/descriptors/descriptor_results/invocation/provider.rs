@@ -443,7 +443,7 @@ pub fn owned_activation_prepare_invocation(
             path: Vec::new(),
         });
     }
-    let activation_backing = (!stack_sources.is_empty()).then_some(replay::ActivationBacking {
+    let activation_backing = (!stack_sources.is_empty()).then_some(dataflow::ActivationBacking {
         preparation: declaration.id,
         sources: stack_sources,
         worker_result: Vec::new(),
@@ -453,12 +453,15 @@ pub fn owned_activation_prepare_invocation(
         DescriptorPathSegment::Field(owner_field),
         DescriptorPathSegment::UnknownContents,
     ];
-    let packet = replay::ProducedContents {
+    let packet = dataflow::ProducedContents {
         producer: DescriptorInvocationSite { machine, owner },
         path: hidden.clone(),
         structural_type: owner_type,
         activation_backing,
-        lifetime_dependencies: replay::retained_parameter_debts(types, formals.iter().enumerate())?,
+        lifetime_dependencies: dataflow::retained_parameter_debts(
+            types,
+            formals.iter().enumerate(),
+        )?,
     };
     contents.push(DescriptorResultSlot {
         path: hidden,

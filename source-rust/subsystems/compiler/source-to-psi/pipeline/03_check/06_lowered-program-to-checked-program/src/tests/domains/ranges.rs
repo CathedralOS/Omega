@@ -74,13 +74,13 @@ fn an_exact_cast_transports_the_guard_for_the_same_byte_slice() {
     };
     let mut source = checked.elaboration.clone();
     let mut activity = crate::ProofSearchActivity::default();
-    let mut replay = crate::prepare_replay(&mut source, &mut activity).unwrap();
+    let mut checking = crate::prepare_contract_checking(&mut source, &mut activity).unwrap();
     let mut proofs = 0;
     for (machine, discharge) in checked.discharge.machines.iter() {
         for (obligation, result) in discharge.verdicts.iter() {
             if let Ok(Discharged::ProofEvidence(evidence)) = result {
                 crate::reverify(
-                    &mut replay,
+                    &mut checking,
                     machine,
                     obligation,
                     &evidence.proof_evidence,
@@ -798,13 +798,13 @@ fn a_positive_gap_and_quotient_certify_an_interior_probe() {
     };
     let mut source = checked.elaboration.clone();
     let mut activity = crate::ProofSearchActivity::default();
-    let mut replay = crate::prepare_replay(&mut source, &mut activity).unwrap();
+    let mut checking = crate::prepare_contract_checking(&mut source, &mut activity).unwrap();
     let mut proofs = 0;
     for (machine, discharge) in checked.discharge.machines.iter() {
         for (id, verdict) in discharge.verdicts.iter() {
             if let Ok(Discharged::ProofEvidence(evidence)) = verdict {
                 crate::reverify(
-                    &mut replay,
+                    &mut checking,
                     machine,
                     id,
                     &evidence.proof_evidence,
@@ -857,12 +857,12 @@ requires index < items.length
     };
     let mut source = checked.elaboration.clone();
     let mut activity = crate::ProofSearchActivity::default();
-    let mut replay = crate::prepare_replay(&mut source, &mut activity).unwrap();
+    let mut checking = crate::prepare_contract_checking(&mut source, &mut activity).unwrap();
     for (machine, discharge) in checked.discharge.machines.iter() {
         for (id, verdict) in discharge.verdicts.iter() {
             if let Ok(Discharged::ProofEvidence(evidence)) = verdict {
                 crate::reverify(
-                    &mut replay,
+                    &mut checking,
                     machine,
                     id,
                     &evidence.proof_evidence,

@@ -11,11 +11,11 @@ use native_artifact::{
     publish_cohort_fragment_object, publish_fragment_object,
 };
 use provider_admission::realization_error;
-use published_object_verification::NativeStageReplay;
+use published_object_verification::RetainedStageInputs;
 use target_bound_proposal::ValidatedNativeProgramEntrySettlement;
 
 pub(crate) struct EmittedRealizationObject {
-    pub stage_replay: NativeStageReplay,
+    pub stage_inputs: RetainedStageInputs,
     pub physical_originals: native_artifact::NativePhysicalOriginals,
     pub object: PublishedFragmentObject,
 }
@@ -284,10 +284,10 @@ pub(crate) fn emit_realization_object(
     )?;
     let mut private_functions = Vec::with_capacity(objects.private.len());
     let mut private_originals = Vec::with_capacity(objects.private.len());
-    let mut private_replays = Vec::new();
+    let mut private_inputs = Vec::new();
     for body in objects.private {
         if let Some(inputs) = body.stage_originals {
-            private_replays.push((body.object.identity, inputs));
+            private_inputs.push((body.object.identity, inputs));
         }
         private_originals.push((body.object.identity, body.physical_original));
         private_functions.push(body.object);
@@ -321,10 +321,10 @@ pub(crate) fn emit_realization_object(
             }
         },
     )?;
-    let stage_replay = NativeStageReplay::from_bodies(objects.root.originals, private_replays)
+    let stage_inputs = RetainedStageInputs::from_bodies(objects.root.originals, private_inputs)
         .map_err(|error| vec![error])?;
     Ok(EmittedRealizationObject {
-        stage_replay,
+        stage_inputs,
         physical_originals,
         object,
     })

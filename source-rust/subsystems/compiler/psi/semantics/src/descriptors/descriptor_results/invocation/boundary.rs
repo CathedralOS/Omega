@@ -91,7 +91,7 @@ pub fn boundary_call_preserves_descriptor_storage(
 ///   without native write reach mutate no caller storage.
 /// - Generated `AccessView` write accessors mutate only external/resident
 ///   memory when their carrier originates from an `AccessView` provider
-///   (resolved during replay in `write_frames.rs`); RAM views stay opaque.
+///   (resolved during dataflow analysis in `write_frames.rs`); RAM views stay opaque.
 pub fn boundary_call_write_effect(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -109,7 +109,7 @@ pub fn boundary_call_write_effect(
 /// and `module.interfaces.provider_candidates`. Skipping `selected_checked_provider_body`
 /// for write-frame rows keeps wire-decode `validate_write_frames` identical to
 /// Stage 05/06 while `RowPurpose::Analysis(_)` retains `CheckedProvider` for
-/// post-discharge descriptor replay.
+/// post-discharge descriptor dataflow.
 pub(crate) fn boundary_call_write_effect_for_row(
     module: &TerminalModule,
     machine: &TerminalMachine,

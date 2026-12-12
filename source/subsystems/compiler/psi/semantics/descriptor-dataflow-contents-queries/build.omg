@@ -1,0 +1,8 @@
+use descriptor_dataflow_contents_queries_test.omg as rcqtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_descriptor_dataflow_contents_queries" };
+    _ = builder.tests.group::<|rcqtest|::DescriptorDataflowContentsQueriesTests::run>();
+}

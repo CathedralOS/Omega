@@ -18,7 +18,6 @@ isa-aarch64 = { path = "../../../targets/isa-aarch64" }
 worker-budget = { path = "../../../../foundation/worker-budget" }
 selected-body = { path = "../../../representations/selected-instructions/published" }
 operation-evidence = { path = "../../../representations/operation-evidence" }
-physical-program = { path = "../../../representations/post-allocation-machine/body-facts" }
 selected-instruction-body = { path = "../../../representations/selected-instructions/selection" }
 optimization-core = { path = "../../../representations/optimization-records" }
 register-environment = { path = "../../../targets/register-environment" }

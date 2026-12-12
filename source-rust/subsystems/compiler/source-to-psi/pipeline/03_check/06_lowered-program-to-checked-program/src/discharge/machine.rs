@@ -4,7 +4,7 @@ use super::goals::{
     decide_case_goal, decide_identity, decide_indexed, goal, unproved_conservation,
 };
 use super::knowledge_index::KnowledgeIndex;
-use super::preparation::{ModuleReplays, PreparedMachine, with_prepared_machine};
+use super::preparation::{ModuleCheckContext, PreparedMachine, with_prepared_machine};
 use super::substitution::{
     ErasedTerms, entry_snapshot_conjuncts, erased_actuals, position, published, push_knowledge,
     result_equation, returned_guarantee, semantics_refusal, substitute,
@@ -48,7 +48,7 @@ pub(super) fn machine(
     law_instances: equality::LawScope<'_>,
     proved: &[(MachineId, &laws::LawJudgment)],
     empty_contracts: &terminal_semantics::inhabitation::TerminalContracts<'_>,
-    summaries: &ModuleReplays<'_, '_>,
+    summaries: &ModuleCheckContext<'_, '_>,
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     retention: DischargeRetention,
     allow_nested_parallel: bool,

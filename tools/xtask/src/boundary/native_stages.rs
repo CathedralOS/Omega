@@ -65,10 +65,9 @@ pub(super) fn scoped_readers() -> Vec<Allowance> {
         (PRODUCT_PUBLICATION, NATIVE_ARTIFACT),
         (super::RUNTIME_ROOT, NATIVE_ARTIFACT),
     ];
-    // Published-object replay reconstructs precisely these witnesses.
+    // Object verification checks target operations and fixed-frame machine code.
     for dependency in [
         TARGET_LOWERING,
-        stages[2],
         stages[3],
         ENCODING_AND_LAYOUT,
         IMAGE_EMISSION,
@@ -262,6 +261,7 @@ mod tests {
             (NATIVE_STAGES[3], SELECTED_BODY, true),
             (NATIVE_STAGES[3], ANALYSES, true),
             (NATIVE_STAGES[3], NATIVE_STAGES[2], false),
+            (OBJECT_REPLAY, NATIVE_STAGES[2], false),
             (NATIVE_STAGES[3], stage_06_nested, false),
             (ANALYSES, SELECTED_BODY, false),
             (ANALYSES, SELECTED_FACTS, true),

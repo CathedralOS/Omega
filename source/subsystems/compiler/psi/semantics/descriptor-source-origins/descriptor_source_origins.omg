@@ -1,4 +1,4 @@
-// 1:1 Omega port of `descriptors/replay/analysis/source_origins.rs`:
+// 1:1 Omega port of `descriptors/dataflow/analysis/source_origins.rs`:
 // - `classify_try_symbolic_read_stage` (`try_symbolic_read_at`)
 // - `can_recover_unchanged_selected_input_ref` (`unchanged_selected_input_reference`)
 // - `check_unchanged_incoming_origins` (`unchanged_incoming_source_origins`)

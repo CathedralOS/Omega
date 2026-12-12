@@ -1,8 +1,0 @@
-use installation_replay_test.omg as irtest;
-
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "provider_admission_installation_replay" };
-    _ = builder.tests.group::<|irtest|::InstallationReplayTests::run>();
-}

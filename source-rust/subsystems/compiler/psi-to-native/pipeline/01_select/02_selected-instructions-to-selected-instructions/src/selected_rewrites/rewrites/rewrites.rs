@@ -96,7 +96,7 @@ pub use literal_folds::{
 pub(crate) use literal_folds::{
     StagedOptimizedLiteralFoldAttempt, StagedOptimizedLiteralFoldAttemptReceipt,
     StagedOptimizedLiteralFoldIterationReceipt, StagedOptimizedLiteralFoldStep,
-    run_selected_lowering_optimizations, validate_selected_lowering_optimization_custody,
+    run_selected_lowering_optimizations,
 };
 pub use pre_allocation::{
     OptimizedPreAllocationCustodyError, StagedPreAllocationOptimizationCustodyReceipt,
@@ -106,8 +106,7 @@ pub(crate) use pre_allocation::{
     PRE_ALLOCATION_RULE_CATALOG, PreAllocationPolicy, PreAllocationRuleCatalogEntry,
     StagedOptimizedPreAllocationAttempt, StagedOptimizedPreAllocationAttemptReceipt,
     StagedOptimizedPreAllocationIterationReceipt, StagedOptimizedPreAllocationStep,
-    ValidatedPreAllocationTransformation, resolve_pre_allocation_rules,
-    run_pre_allocation_optimizations, validate_pre_allocation_optimization_custody,
+    ValidatedPreAllocationTransformation, run_pre_allocation_optimizations,
 };
 pub(crate) use redundant_extension::{RedundantExtensionError, ValidatedRedundantExtension};
 pub(crate) use redundant_extension::{

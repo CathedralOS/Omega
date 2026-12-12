@@ -11,7 +11,6 @@ use crate::selected_rewrites::StagedOptimizedAllocationLegality;
 pub(crate) use catalog::{
     PRE_ALLOCATION_RULE_CATALOG, PreAllocationRuleCatalogEntry, PreAllocationRuleCatalogError,
 };
-pub(crate) use execution::validate_pre_allocation_optimization_custody;
 pub use model::{
     OptimizedPreAllocationCustodyError, StagedPreAllocationOptimizationCustodyReceipt,
     StagedPreAllocationOptimizationRun,

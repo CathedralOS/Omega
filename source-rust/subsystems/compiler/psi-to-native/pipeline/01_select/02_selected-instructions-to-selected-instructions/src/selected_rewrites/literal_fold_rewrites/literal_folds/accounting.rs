@@ -1,6 +1,6 @@
 use super::{OptimizationSelections, OptimizationWorkBudget, OptimizationWorkUsage};
 use crate::selected_rewrites::{
-    LiteralFoldPolicy, OptimizedLiteralFoldCustodyError, StagedOptimizedAllocationLegality,
+    OptimizedLiteralFoldCustodyError, StagedOptimizedAllocationLegality,
     StagedOptimizedAllocationLegalityCustodyReceipt, StagedOptimizedLiteralFoldAttempt,
     StagedOptimizedLiteralFoldAttemptReceipt, StagedOptimizedLiteralFoldIterationReceipt,
     StagedOptimizedLiteralFoldStep, StagedSelectedLoweringOptimizationCustodyReceipt,
@@ -53,10 +53,6 @@ pub(crate) fn selected_lowering_custody_receipt(
     }
 }
 
-pub(crate) fn step_usage(step: &StagedOptimizedLiteralFoldStep) -> OptimizationWorkUsage {
-    step.fold.receipt().usage()
-}
-
 pub(crate) fn applied_action_count(
     steps: &[StagedOptimizedLiteralFoldStep],
 ) -> Result<usize, OptimizedLiteralFoldCustodyError> {
@@ -86,15 +82,4 @@ pub(crate) fn ensure_selected_lowering_budget(
     crate::selected_rewrites::work_accounting::admit(usage, budget, |required, budget| {
         OptimizedLiteralFoldCustodyError::SelectedLoweringBudgetExceeded { required, budget }
     })
-}
-
-pub(crate) fn validate_selected_lowering_policies(
-    fold: &ValidatedLiteralFold,
-    budget: OptimizationWorkBudget,
-    fold_policy: LiteralFoldPolicy,
-) -> Result<(), OptimizedLiteralFoldCustodyError> {
-    if fold.receipt().policy() != fold_policy || fold.plan().budget != budget {
-        return Err(OptimizedLiteralFoldCustodyError::SelectionProjectionMismatch);
-    }
-    Ok(())
 }

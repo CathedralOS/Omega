@@ -34,7 +34,7 @@ use machine::machine;
 pub(crate) use preparation::prepare;
 pub(crate) use preparation::{
     BranchWarningInputs, FormedMachine, InferenceAnalyses, MachineStructure, MachineStructures,
-    ModuleReplays, prepare_inhabitation, with_prepared_machine,
+    ModuleCheckContext, prepare_inhabitation, with_prepared_machine,
 };
 #[cfg(test)]
 pub(crate) use substitution::published;
@@ -53,7 +53,7 @@ use crate::calls::static_contracts;
 use crate::control_flow::rankings;
 use crate::control_flow::rankings::FiniteIntegerRanking;
 use crate::effects::operational;
-use crate::obligations::formation::{ReplayScope, prepare_replay_collecting};
+use crate::obligations::formation::{ContractCheckingScope, prepare_contract_checking_collecting};
 use crate::obligations::{formation, machine_batch, machine_inputs, minted};
 use crate::proofs::{equality, laws, prove};
 use crate::reports::branch_warnings;
@@ -486,7 +486,11 @@ impl Discharge {
             let mut axioms = resolve(&evidence.axioms)?;
             // The published proof has its own premise ordinals. Compact after
             // projection so a collection proof carries only its terminal bound.
-            verification::compact_premises(&mut sealed_proof_evidence, &mut assumptions, &mut axioms);
+            verification::compact_premises(
+                &mut sealed_proof_evidence,
+                &mut assumptions,
+                &mut axioms,
+            );
             let axioms = formed_observation_axioms(&sealed_goal, axioms).into_owned();
             ObligationEvidenceSeal::seal(
                 machine,
@@ -837,7 +841,7 @@ impl PreparedDischarge<'_> {
         module: &'m TerminalModule,
         nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
     ) -> InferenceAnalyses<'m> {
-        ReplayScope::build_analyses(module, nominal_calls)
+        ContractCheckingScope::build_analyses(module, nominal_calls)
     }
 }
 
@@ -847,6 +851,8 @@ pub(crate) fn prepare_discharge<'l>(
     identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
     activity: &mut ProofSearchActivity,
 ) -> Checked<PreparedDischarge<'l>> {
+    // Direct discharge bypasses the checks in examine_with_retention.
+    crate::nominal_calls::validate(elaboration)?;
     prepare_discharge_collecting(
         elaboration,
         laws,
@@ -857,6 +863,8 @@ pub(crate) fn prepare_discharge<'l>(
     )
 }
 
+/// Both entry points have validated the nominal call table. Cleanup only adds
+/// cleanup invocations and their requirements, leaving nominal calls intact.
 pub(crate) fn prepare_discharge_collecting<'l>(
     elaboration: &mut Elaboration,
     laws: &'l [laws::LawJudgment],
@@ -913,7 +921,7 @@ pub(crate) fn prepare_discharge_collecting<'l>(
                 detail,
             )
         })?;
-    let mut scope = prepare_replay_collecting(elaboration, activity, further, monitor)?;
+    let mut scope = prepare_contract_checking_collecting(elaboration, activity, further, monitor)?;
     let elaboration = scope.source();
     minted::width_questions_are_minted(elaboration)?;
     {
@@ -1063,7 +1071,7 @@ pub(crate) fn finish_discharge<'m>(
             "the machine checks received the analyses of another module",
         ));
     }
-    let summaries = ModuleReplays {
+    let summaries = ModuleCheckContext {
         analyses,
         borrowed_storage: terminal_semantics::descriptor_results::ModuleSummaries::borrowed_storage(
             module,

@@ -66,7 +66,7 @@ use provider_admission::ExecutionEngine;
 use provider_realization::abstract_lowering::{
     AdmittedNativeRealization, RetainedNativeProviderInputs,
 };
-use published_object_verification::NativeStageReplay;
+use published_object_verification::RetainedStageInputs;
 use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::{
     RetainedTerminalArtifact, TerminalNativeRealizationProposal,
@@ -120,7 +120,7 @@ pub(crate) fn compile(
     retained: &RetainedTerminalArtifact,
     request: NativeCompileRequest<'_>,
     clock: &observations::NativeTimings,
-) -> Result<(FinishedNativeImage, NativeStageReplay), Vec<Diagnostic>> {
+) -> Result<(FinishedNativeImage, RetainedStageInputs), Vec<Diagnostic>> {
     let psi_ops = clock.is_enabled().then(|| {
         retained
             .shared_artifact()
@@ -139,7 +139,7 @@ pub(crate) fn compile(
         },
     )?;
     match produce_inner(prepared, ExecutionEngine::Native, None, clock)? {
-        Produced::Image(image, replay) => Ok((image, replay)),
+        Produced::Image(image, retained_inputs) => Ok((image, retained_inputs)),
         Produced::Runtime(..) | Produced::Cohort(..) => {
             unreachable!("image production returned runtime or cohort")
         }
@@ -168,7 +168,7 @@ pub(crate) fn admit_runtime(
 }
 
 enum Produced {
-    Image(FinishedNativeImage, NativeStageReplay),
+    Image(FinishedNativeImage, RetainedStageInputs),
     Cohort(
         std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
         Option<native_artifact::TerminalRuntimeProvisions>,
@@ -403,7 +403,7 @@ fn produce_inner(
         observation.complete();
         return Ok(Produced::Cohort(terminal, runtime));
     }
-    let (mut image, stage_replay) = image::prepare_program_image(
+    let (mut image, stage_inputs) = image::prepare_program_image(
         std::sync::Arc::clone(artifact),
         realization,
         &planning,
@@ -412,7 +412,7 @@ fn produce_inner(
     )?;
     observation.enter(NativePipelineStage::ImageEmission);
     image.components = components.products;
-    let stage_replay = stage_replay
+    let stage_inputs = stage_inputs
         .with_components(components.originals)
         .map_err(|why| vec![why])?;
     let object_count = (1 + image.components.len()) as u64;
@@ -430,7 +430,7 @@ fn produce_inner(
         },
     )?;
     observation.complete();
-    Ok(Produced::Image(image, stage_replay))
+    Ok(Produced::Image(image, stage_inputs))
 }
 
 fn produce_wasm(
@@ -503,10 +503,11 @@ fn produce_wasm(
         })
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
 
-    let replay = NativeStageReplay::from_bodies(None, Vec::new()).map_err(|d| vec![d])?;
+    let retained_inputs =
+        RetainedStageInputs::from_bodies(None, Vec::new()).map_err(|d| vec![d])?;
     Ok(Produced::Image(
         native_artifact::FinishedNativeImage::from_wasm(wasm_artifact, runtime_provisions),
-        replay,
+        retained_inputs,
     ))
 }
 

@@ -415,7 +415,7 @@ fn coverage_of_bucket(bucket: &CrashRouteBucket) -> Proposition {
 /// `Falsehood` while callers retain a `CrashCoverage` obligation) before final
 /// kernel-certified discharge.
 pub(crate) fn eliminate_impossible_undeclared_routes(
-    scope: &mut crate::formation::ReplayScope<'_>,
+    scope: &mut crate::formation::ContractCheckingScope<'_>,
     unreached: &crate::discharge::Unreached,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     activity: &mut crate::ProofSearchActivity,
@@ -630,7 +630,7 @@ impl IncomingCalls {
 
 #[allow(clippy::too_many_arguments)]
 fn narrow_undeclared_machine<'module>(
-    scope: &'module crate::formation::ReplayScope<'_>,
+    scope: &'module crate::formation::ContractCheckingScope<'_>,
     analyses: &std::sync::OnceLock<crate::InferenceAnalyses<'module>>,
     id: MachineId,
     incoming: &IncomingCalls,
@@ -655,7 +655,10 @@ fn narrow_undeclared_machine<'module>(
         scope.formed(),
         None,
         Some(analyses.get_or_init(|| {
-            crate::formation::ReplayScope::build_analyses(module, &elaboration.nominal_calls)
+            crate::formation::ContractCheckingScope::build_analyses(
+                module,
+                &elaboration.nominal_calls,
+            )
         })),
         id,
         &mut scratch,

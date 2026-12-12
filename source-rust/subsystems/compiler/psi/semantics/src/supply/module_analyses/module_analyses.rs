@@ -23,10 +23,10 @@
 //! calls and no generic-call types. Rows for other inputs are adapted for the
 //! one closure that asks, as before.
 //!
-//! The bundle also keeps the borrowed-storage replay summaries of its
+//! The bundle also keeps the borrowed-storage dataflow summaries of its
 //! machines (`ModuleSummaries`). An analysis the bundle builds over rows its
 //! borrowed-storage family shares takes callee summaries other analyses of
-//! the bundle completed, under the adoption rules of `Replay::adopted_summary`.
+//! the bundle completed, under the adoption rules of `DescriptorDataflow::adopted_summary`.
 //! The affine walks from `ModuleAnalyses::affine` and the reference-end
 //! candidates from `reference_ends::candidates_in` build their analyses here,
 //! so every walk over one bundle shares that one table.
@@ -347,7 +347,7 @@ impl<'m> ZeroedCases<'m> {
     }
 }
 
-/// Names one row family for the life of the process, so a replay summary
+/// Names one row family for the life of the process, so a dataflow summary
 /// table can tell rows of its own family from rows built anywhere else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RowFamilyIdentity(u64);
@@ -362,7 +362,7 @@ impl RowFamilyIdentity {
 struct SharedRow {
     machine: DescriptorMachine,
     callees: Box<[MachineId]>,
-    entry_state: OnceLock<Option<crate::descriptors::replay::engine::State>>,
+    entry_state: OnceLock<Option<crate::descriptors::dataflow::engine::State>>,
 }
 
 // Reverse calls are needed only during a reference-end invalidation walk.
@@ -581,14 +581,14 @@ impl<'a> DescriptorRowView<'a> {
         }
     }
 
-    /// The shared initial replay state cell for `machine` when this view reads
+    /// The shared initial dataflow state cell for `machine` when this view reads
     /// from a bundle row family whose slot kind and type table match.
     pub(crate) fn entry_state_cell(
         self,
         machine: &DescriptorMachine,
         slot_kind: DescriptorSlotKind,
         types_len: usize,
-    ) -> Option<&'a OnceLock<Option<crate::descriptors::replay::engine::State>>> {
+    ) -> Option<&'a OnceLock<Option<crate::descriptors::dataflow::engine::State>>> {
         let ViewRows::Shared {
             family,
             machine_slots,
@@ -713,10 +713,10 @@ pub struct ModuleAnalyses<'m> {
     dynamic_slots: OnceLock<Box<[usize]>>,
     clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
-    /// Borrowed-storage replay summaries, shared by the analyses this bundle
+    /// Borrowed-storage dataflow summaries, shared by the analyses this bundle
     /// builds over its borrowed-storage family. Built on the first such
     /// analysis.
-    replays: OnceLock<ModuleSummaries<'m>>,
+    descriptor_summaries: OnceLock<ModuleSummaries<'m>>,
     /// Which calls may run while an owned value is out of borrowed storage,
     /// shared by every affine walk over the module. The tables fill on the
     /// first call inside an open window.
@@ -740,7 +740,7 @@ pub struct ReusableModuleAnalyses {
     zeroed_cases: ReusableZeroedCases,
     dynamic_slots: OnceLock<Box<[usize]>>,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
-    replays: Option<crate::descriptors::replay::module_summaries::ReusableSummaries>,
+    descriptor_summaries: Option<crate::descriptors::dataflow::module_summaries::ReusableSummaries>,
     fences: crate::plain_affine::ReusableCallFences,
     type_permissions: crate::plain_affine::TypePermissions,
     clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
@@ -773,7 +773,7 @@ impl<'m> ModuleAnalyses<'m> {
             dynamic_slots: OnceLock::new(),
             clause_operations: OnceLock::new(),
             rows: Default::default(),
-            replays: OnceLock::new(),
+            descriptor_summaries: OnceLock::new(),
             fences: crate::plain_affine::CallFences::new(module),
             type_permissions: crate::plain_affine::TypePermissions::new(),
             callable_values: OnceLock::new(),
@@ -797,8 +797,8 @@ impl<'m> ModuleAnalyses<'m> {
             zeroed_cases: self.zeroed_cases.into_reusable(),
             dynamic_slots: self.dynamic_slots,
             rows: self.rows,
-            replays: self
-                .replays
+            descriptor_summaries: self
+                .descriptor_summaries
                 .into_inner()
                 .map(ModuleSummaries::into_reusable),
             fences: self.fences.into_reusable(),
@@ -828,15 +828,15 @@ impl<'m> ModuleAnalyses<'m> {
                 family.invalidate_slots(mutated_slots);
             }
         }
-        let replays = OnceLock::new();
-        if let Some(reusable_replays) = carried.replays
+        let descriptor_summaries = OnceLock::new();
+        if let Some(reusable_summaries) = carried.descriptor_summaries
             && let Some(family) =
                 carried.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get()
         {
-            let _ = replays.set(ModuleSummaries::from_reusable(
+            let _ = descriptor_summaries.set(ModuleSummaries::from_reusable(
                 module,
                 family.identity,
-                reusable_replays,
+                reusable_summaries,
                 mutated_slots,
             ));
         }
@@ -864,7 +864,7 @@ impl<'m> ModuleAnalyses<'m> {
             dynamic_slots,
             clause_operations: carried.clause_operations,
             rows: carried.rows,
-            replays,
+            descriptor_summaries,
             fences: crate::plain_affine::CallFences::from_reusable(
                 module,
                 carried.fences,
@@ -925,9 +925,9 @@ impl<'m> ModuleAnalyses<'m> {
     /// `machine`'s borrowed-storage summary. Tests read it to show which
     /// callees later walks take from the bundle instead of replaying.
     pub fn holds_summary(&self, machine: MachineId) -> bool {
-        self.replays
+        self.descriptor_summaries
             .get()
-            .is_some_and(|replays| replays.get(machine).is_some())
+            .is_some_and(|descriptor_summaries| descriptor_summaries.get(machine).is_some())
     }
 
     /// The module's callable values, built on first use, with a failure's
@@ -1166,10 +1166,10 @@ impl<'m> ModuleAnalyses<'m> {
     ) -> DescriptorAnalysis<'s> {
         let mut analysis = DescriptorAnalysis::with_type_index(self, rows.view(), kind);
         if kind == DescriptorSlotKind::BorrowedStorage {
-            let replays = self.replays.get_or_init(|| {
+            let descriptor_summaries = self.descriptor_summaries.get_or_init(|| {
                 ModuleSummaries::for_family(self.module, self.family(kind).identity)
             });
-            analysis.share_summaries(replays, &[]);
+            analysis.share_summaries(descriptor_summaries, &[]);
         }
         analysis
     }

@@ -364,7 +364,8 @@ fn shared_array_inputs_bind_one_consistent_extent_for_structural_specialization(
         "machine entry<const N: u64>(first: @[u8; N], second: @[u8; N], value: u64) -> u64 requires value <= N ensures result <= N { value }",
     );
     let found = discharge(&mut generic, &mut Default::default()).unwrap();
-    let generic_scope = crate::prepare_replay(&mut generic, &mut Default::default()).unwrap();
+    let generic_scope =
+        crate::prepare_contract_checking(&mut generic, &mut Default::default()).unwrap();
     for (first, second, element, admitted) in [
         (0, 0, "u8", true),
         (3, 3, "u8", true),
@@ -374,7 +375,8 @@ fn shared_array_inputs_bind_one_consistent_extent_for_structural_specialization(
         let mut actual = concrete_array_form(&format!(
             "machine entry(first: @[u8; {first}], second: @[{element}; {second}], value: u64) -> u64 requires value <= {first}u64 ensures result <= {first}u64 {{ value }}"
         ));
-        let mut actual_scope = crate::prepare_replay(&mut actual, &mut Default::default()).unwrap();
+        let mut actual_scope =
+            crate::prepare_contract_checking(&mut actual, &mut Default::default()).unwrap();
         let result = crate::reverify_specialization(
             &generic_scope,
             &found,

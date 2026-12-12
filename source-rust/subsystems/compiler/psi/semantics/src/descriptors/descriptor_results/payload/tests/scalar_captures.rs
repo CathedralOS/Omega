@@ -890,19 +890,19 @@ fn constructing_with_fresh_permission_uses_its_retained_custody() {
 // sequence. Its two elements keep distinct sources at construction.
 #[test]
 fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
-    use crate::descriptors::replay::engine::{Origin, Replay};
+    use crate::descriptors::dataflow::engine::{DescriptorDataflow, Origin};
     let module = sequence_capture_module();
     let id = module.machines[0].id;
     let block = module.machines[0].entry;
     let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(&module, [id], &[])
         .unwrap();
     let row = &graph[0];
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &module.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
-    let states = replay.states(id, 0).unwrap();
+    let states = dataflow.states(id, 0).unwrap();
     let current = states.get(&(block, 4)).unwrap();
     let origin = |source| {
         Origin::Backing(DescriptorCallOrigin::Argument {
@@ -916,16 +916,16 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
             StructuralTypeId::new(1).unwrap(),
         )],
     };
-    use crate::descriptors::replay::engine::OriginSet;
+    use crate::descriptors::dataflow::engine::OriginSet;
     assert_eq!(
-        replay.read_contents(row, current, &query(4)),
+        dataflow.read_contents(row, current, &query(4)),
         Some(OriginSet::from([origin(1), origin(2)]))
     );
     assert_eq!(
-        replay.read_contents(row, current, &query(3)),
+        dataflow.read_contents(row, current, &query(3)),
         Some(OriginSet::from([origin(2)]))
     );
-    let targets = replay.contents_targets(row, current, &query(4)).unwrap();
+    let targets = dataflow.contents_targets(row, current, &query(4)).unwrap();
     assert_eq!(
         targets,
         (0..2)
@@ -946,7 +946,7 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
             )],
         };
         assert_eq!(
-            replay.read_contents(row, current, &ordinal),
+            dataflow.read_contents(row, current, &ordinal),
             Some(OriginSet::from([origin(source)]))
         );
     }
@@ -956,7 +956,7 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
             DescriptorPathSegment::FixedIndex(2),
         )],
     };
-    assert!(replay.read_contents(row, current, &outside).is_none());
+    assert!(dataflow.read_contents(row, current, &outside).is_none());
     assert!(
         crate::descriptor_lifetimes::descriptor_location(
             &module.types.structural_types,
@@ -970,7 +970,7 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
     );
     let mut replacements = Vec::new();
     assert!(
-        replay
+        dataflow
             .contents_replacements(
                 row,
                 current,
@@ -994,19 +994,19 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
     let foreign_graph =
         crate::descriptor_results::terminal_borrowed_storage_graph_from(&foreign, [id], &[])
             .unwrap();
-    let mut other = Replay::with_slot_kind(
+    let mut other = DescriptorDataflow::with_slot_kind(
         &foreign.types.structural_types,
         &foreign_graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
     let other_states = other.states(id, 0).unwrap();
-    let wrong = crate::descriptors::replay::engine::DescriptorReadDepth::at(
+    let wrong = crate::descriptors::dataflow::engine::DescriptorReadDepth::at(
         &foreign_graph[0],
         current,
         Some(&other_states),
     );
     assert!(
-        replay
+        dataflow
             .read_contents_with_depth(row, current, &query(4), &wrong)
             .is_none()
     );
@@ -1014,7 +1014,7 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
     // Local owned construction is not permission to publish a
     // result borrowing that local backing without its public join.
     assert!(
-        replay
+        dataflow
             .exported(
                 row,
                 &Origin::Storage(DescriptorLocation::whole(PlaceId::new(3).unwrap()))
@@ -1027,7 +1027,7 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
 // observes current contents under the already-held mutable loan.
 #[test]
 fn stored_sequence_reference_capture_keeps_the_referent_live() {
-    use crate::descriptors::replay::engine::{Origin, Replay};
+    use crate::descriptors::dataflow::engine::{DescriptorDataflow, Origin};
     let mut module = sequence_capture_module();
     let bytes = StructuralTypeId::new(1).unwrap();
     let sequence = StructuralTypeId::new(2).unwrap();
@@ -1078,20 +1078,20 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
     let block = body.entry;
     let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(&module, [id], &[])
         .unwrap();
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &module.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
-    let states = replay.states(id, 0).unwrap();
+    let states = dataflow.states(id, 0).unwrap();
     let current = states.get(&(block, 2)).unwrap();
     let pointer = DescriptorContentsQuery {
         root: PlaceId::new(3).unwrap(),
         steps: vec![DescriptorContentsStep::any_element(reference)],
     };
-    use crate::descriptors::replay::engine::OriginSet;
+    use crate::descriptors::dataflow::engine::OriginSet;
     assert_eq!(
-        replay.read_contents(&graph[0], current, &pointer),
+        dataflow.read_contents(&graph[0], current, &pointer),
         Some(OriginSet::from([Origin::Incoming(
             DescriptorLocation::whole(PlaceId::new(1).unwrap())
         )]))
@@ -1110,10 +1110,10 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
         source: PlaceId::new(2).unwrap(),
         projection: Projection::new(&[]),
     });
-    let direct = replay.read_contents(&graph[0], current, &direct_query);
-    let through_sequence = replay.read_contents(&graph[0], current, &pointee);
+    let direct = dataflow.read_contents(&graph[0], current, &direct_query);
+    let through_sequence = dataflow.read_contents(&graph[0], current, &pointee);
     let constructor =
-        replay.read_contents(&graph[0], states.get(&(block, 1)).unwrap(), &direct_query);
+        dataflow.read_contents(&graph[0], states.get(&(block, 1)).unwrap(), &direct_query);
     assert_eq!(
         direct,
         Some(OriginSet::from([replacement.clone()])),
@@ -1128,7 +1128,7 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
         "a captured pointer must use the same live read, not its old pointee snapshot"
     );
     assert!(
-        replay
+        dataflow
             .contents_targets(&graph[0], current, &pointee)
             .unwrap()
             .iter()
@@ -1189,21 +1189,23 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
     let graph =
         crate::descriptor_results::terminal_borrowed_storage_graph_from(&redirected, [id], &[])
             .unwrap();
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &redirected.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
-    let states = replay.states(id, 0).unwrap();
+    let states = dataflow.states(id, 0).unwrap();
     let current = states.get(&(block, 4)).unwrap();
     let next = Origin::Backing(DescriptorCallOrigin::Argument {
         source: PlaceId::new(5).unwrap(),
         projection: Projection::new(&[]),
     });
-    let direct = replay
+    let direct = dataflow
         .read_contents(&graph[0], current, &direct_query)
         .unwrap();
-    let retained = replay.read_contents(&graph[0], current, &pointee).unwrap();
+    let retained = dataflow
+        .read_contents(&graph[0], current, &pointee)
+        .unwrap();
     assert!(
         direct.contains(&next),
         "the current variable now names the replacement pointer's referent"
@@ -1238,7 +1240,7 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
 // block and operation numbers in the callee do not name that cut.
 #[test]
 fn stored_sequence_call_inputs_keep_the_callers_capture() {
-    use crate::descriptors::replay::engine::{Origin, Replay};
+    use crate::descriptors::dataflow::engine::{DescriptorDataflow, Origin};
     let mut module = sequence_capture_module();
     let bytes = StructuralTypeId::new(1).unwrap();
     let sequence = StructuralTypeId::new(2).unwrap();
@@ -1382,12 +1384,12 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         expected,
         "captured constructor operands preserve order and duplicate elements"
     );
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &module.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
-    let states = replay.states(caller, 0).unwrap();
+    let states = dataflow.states(caller, 0).unwrap();
     let row = graph.iter().find(|row| row.id == caller).unwrap();
     // This owner conservatively tracks every possible indexed
     // origin; the separate bounds owner still owes its proof.
@@ -1400,7 +1402,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         })
         .collect();
     assert_eq!(
-        replay.read(
+        dataflow.read(
             row,
             states.get(&(block, 5)).unwrap(),
             &DescriptorLocation::whole(PlaceId::new(6).unwrap())
@@ -1429,12 +1431,12 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     let graph =
         crate::descriptor_results::terminal_borrowed_storage_graph_from(&escaping, [caller], &[])
             .unwrap();
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &escaping.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
-    assert!(replay.summary(caller, 0).is_none());
+    assert!(dataflow.summary(caller, 0).is_none());
 
     // Moving the roster carries its own storage, while each
     // ordinal must retain the distinct caller view it contains.
@@ -1460,17 +1462,17 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     let graph =
         crate::descriptor_results::terminal_borrowed_storage_graph_from(&moved, [caller], &[])
             .unwrap();
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &moved.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
-    let result = replay
+    let result = dataflow
         .summary(caller, 0)
         .and_then(|summary| summary.result.slots_without_contents().cloned())
         .unwrap();
     assert_eq!(result.len(), 1);
-    let [crate::descriptors::replay::DescriptorStoredOrigin::Carried { element, elements }] =
+    let [crate::descriptors::dataflow::DescriptorStoredOrigin::Carried { element, elements }] =
         result[0].origins.as_slice()
     else {
         panic!("the returned roster needs its complete element account");
@@ -1481,7 +1483,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         assert_eq!(slots.len(), 1);
         assert!(slots[0].path.is_empty());
         assert!(matches!(slots[0].origins.as_slice(),
-            [crate::descriptors::replay::DescriptorStoredOrigin::Parameter { position, projection }]
+            [crate::descriptors::dataflow::DescriptorStoredOrigin::Parameter { position, projection }]
             if *position == ordinal && *projection == Projection::new(&[])));
     }
 
@@ -1527,12 +1529,12 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         &[],
     )
     .unwrap();
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &returned.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
-    let states = replay.states(receiver_id, 0).unwrap();
+    let states = dataflow.states(receiver_id, 0).unwrap();
     let receiver = graph.iter().find(|row| row.id == receiver_id).unwrap();
     let current = states.get(&(receiver_entry, 4)).unwrap();
     for (ordinal, source) in [(0, 1), (1, 2)] {
@@ -1543,8 +1545,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
             )],
         };
         assert_eq!(
-            replay.read_contents(receiver, current, &query),
-            Some(crate::descriptors::replay::engine::OriginSet::singleton(
+            dataflow.read_contents(receiver, current, &query),
+            Some(crate::descriptors::dataflow::engine::OriginSet::singleton(
                 Origin::Backing(DescriptorCallOrigin::Argument {
                     source: PlaceId::new(source).unwrap(),
                     projection: Projection::new(&[]),
@@ -1558,14 +1560,14 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     };
     let after_call = states.get(&(receiver_entry, 1)).unwrap();
     let constructor = graph.iter().find(|row| row.id == caller).unwrap();
-    let constructor_states = replay.states(caller, 0).unwrap();
-    let wrong = crate::descriptors::replay::engine::DescriptorReadDepth::at(
+    let constructor_states = dataflow.states(caller, 0).unwrap();
+    let wrong = crate::descriptors::dataflow::engine::DescriptorReadDepth::at(
         constructor,
         after_call,
         Some(&constructor_states),
     );
     assert!(
-        replay
+        dataflow
             .read_contents_with_depth(receiver, after_call, &query, &wrong)
             .is_none(),
         "callee instruction numbers cannot supply caller capture history"
@@ -1673,20 +1675,20 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         &[],
     )
     .unwrap();
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &borrowed_leaf.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
     assert!(
-        replay
+        dataflow
             .summary(reader_id, 0)
             .and_then(|summary| summary.result.slots_without_contents().cloned())
             .is_some(),
         "the helper can carry a view borrowed from its caller"
     );
     assert!(
-        replay.summary(caller, 0).is_none(),
+        dataflow.summary(caller, 0).is_none(),
         "re-export must not turn a borrowed local leaf into owned storage"
     );
 
@@ -1778,12 +1780,12 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         &[],
     )
     .unwrap();
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &alternatives.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
-    let result = replay
+    let result = dataflow
         .summary(caller, 0)
         .and_then(|summary| summary.result.slots_without_contents().cloned())
         .unwrap();
@@ -1791,7 +1793,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         .origins
         .iter()
         .map(|origin| {
-            let crate::descriptors::replay::DescriptorStoredOrigin::Carried { elements, .. } =
+            let crate::descriptors::dataflow::DescriptorStoredOrigin::Carried { elements, .. } =
                 origin
             else {
                 panic!("each alternative must retain its actual roster");
@@ -1802,7 +1804,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
                     .flatten()
                     .all(|slot| slot.origins.iter().all(|origin| matches!(
                         origin,
-                        crate::descriptors::replay::DescriptorStoredOrigin::Literal { .. }
+                        crate::descriptors::dataflow::DescriptorStoredOrigin::Literal { .. }
                     )))
             );
             elements.len()
@@ -1847,12 +1849,12 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         &[],
     )
     .unwrap();
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &alternatives.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
-    let states = replay.states(receiver_id, 0).unwrap();
+    let states = dataflow.states(receiver_id, 0).unwrap();
     let receiver = graph.iter().find(|row| row.id == receiver_id).unwrap();
     let current = states.get(&(receiver_entry, 1)).unwrap();
     let query = DescriptorContentsQuery {
@@ -1860,7 +1862,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         steps: vec![DescriptorContentsStep::any_element(bytes)],
     };
     assert_eq!(
-        replay.read_contents(receiver, current, &query),
+        dataflow.read_contents(receiver, current, &query),
         Some(
             (1..=2)
                 .map(|source| Origin::Backing(DescriptorCallOrigin::Literal {
@@ -1878,7 +1880,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         )],
     };
     assert!(
-        replay.read_contents(receiver, current, &query).is_none(),
+        dataflow.read_contents(receiver, current, &query).is_none(),
         "the shorter return cannot supply ordinal one"
     );
 
@@ -1960,12 +1962,12 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         &[],
     )
     .unwrap();
-    let mut replay = Replay::with_slot_kind(
+    let mut dataflow = DescriptorDataflow::with_slot_kind(
         &nested.types.structural_types,
         &graph,
         crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
     );
-    let states = replay.states(receiver_id, 0).unwrap();
+    let states = dataflow.states(receiver_id, 0).unwrap();
     let receiver = graph.iter().find(|row| row.id == receiver_id).unwrap();
     let current = states.get(&(receiver_entry, 1)).unwrap();
     let mut query = DescriptorContentsQuery {
@@ -1976,7 +1978,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         ],
     };
     assert_eq!(
-        replay.read_contents(receiver, current, &query),
+        dataflow.read_contents(receiver, current, &query),
         Some(
             (1..=2)
                 .map(|source| Origin::Backing(DescriptorCallOrigin::Literal {
@@ -1989,7 +1991,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     );
     query.steps[0] = DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(1));
     assert!(
-        replay.read_contents(receiver, current, &query).is_none(),
+        dataflow.read_contents(receiver, current, &query).is_none(),
         "nested traversal cannot make ordinal one exist in the shorter return"
     );
 }
@@ -2056,7 +2058,7 @@ fn cleanup_calls_keep_exact_edges_action_order_and_unique_owners() {
     calls.swap(0, 1);
     assert!(
         graph.validate_invocation_owners().is_none(),
-        "an unsorted raw roster cannot enter prepared replay"
+        "an unsorted raw roster cannot enter prepared dataflow"
     );
 }
 
@@ -2702,7 +2704,7 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
 
 #[test]
 fn scalar_process_exit_external_completion_keeps_access_frame_resolved() {
-    use crate::descriptors::replay::DescriptorAnalysis;
+    use crate::descriptors::dataflow::DescriptorAnalysis;
     let boundary_id = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
     let i32_type = ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)

@@ -2,7 +2,7 @@
 
 use diagnostics::Diagnostic;
 use native_artifact::{FinishedNativeImage, RequestedNativeArtifact};
-use published_object_verification::{self as verify, NativeStageReplay};
+use published_object_verification::{self as verify, RetainedStageInputs};
 
 /// One registered stage-output check, with its reported scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -12,8 +12,6 @@ pub enum StageValidator {
     /// Compare fixed-frame machine output with its original allocation,
     /// encoding and baseline layout inputs.
     FixedFrameCorrespondence,
-    /// Replay the selected-instruction rewrites and match their recorded results.
-    SelectedInstructionRewriteReplay,
 }
 
 impl StageValidator {
@@ -21,14 +19,12 @@ impl StageValidator {
     pub const ROSTER: &'static [Self] = &[
         Self::TargetOperationCorrespondence,
         Self::FixedFrameCorrespondence,
-        Self::SelectedInstructionRewriteReplay,
     ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::TargetOperationCorrespondence => "TargetOperationCorrespondence",
             Self::FixedFrameCorrespondence => "FixedFrameCorrespondence",
-            Self::SelectedInstructionRewriteReplay => "SelectedInstructionRewriteReplay",
         }
     }
 
@@ -37,7 +33,6 @@ impl StageValidator {
         match self {
             Self::TargetOperationCorrespondence => "target operations",
             Self::FixedFrameCorrespondence => "fixed-frame machine code",
-            Self::SelectedInstructionRewriteReplay => "selected-instruction rewrite determinism",
         }
     }
 
@@ -51,7 +46,7 @@ impl StageValidator {
     fn check(
         self,
         image: &FinishedNativeImage,
-        replay: &NativeStageReplay,
+        retained_inputs: &RetainedStageInputs,
     ) -> Result<bool, Diagnostic> {
         let (artifact, runtime) = image.parts();
         let object = match artifact {
@@ -59,47 +54,37 @@ impl StageValidator {
             RequestedNativeArtifact::DynamicElf(native) => native.object(),
             RequestedNativeArtifact::Wasm(_) => return Ok(false),
         };
-        let mut applicable = match self {
+        match self {
             Self::TargetOperationCorrespondence => {
-                verify::verify_retained_target_operations(object, replay).map(|()| true)?
+                verify::verify_retained_target_operations(object, retained_inputs)?
             }
             Self::FixedFrameCorrespondence => {
-                verify::verify_retained_fixed_frame(object, replay).map(|()| true)?
+                verify::verify_retained_fixed_frame(object, retained_inputs)?
             }
-            Self::SelectedInstructionRewriteReplay => {
-                verify::verify_retained_selected_optimization(object, replay)?
-            }
-        };
+        }
         for product in runtime
             .into_iter()
             .flat_map(|runtime| runtime.component_products())
         {
             let component = product.image();
-            let originals = || {
-                replay
-                    .component(component.slot_commitment(), component.body())
-                    .ok_or_else(|| {
-                        Diagnostic::error(
-                            "component audit requires retained originals (ReplayUnavailable)",
-                        )
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed)
-                    })
-            };
-            applicable |= match self {
+            let originals = retained_inputs
+                .component(component.slot_commitment(), component.body())
+                .ok_or_else(|| {
+                    Diagnostic::error(
+                        "component audit requires retained originals (ReplayUnavailable)",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed)
+                })?;
+            match self {
                 Self::TargetOperationCorrespondence => {
-                    verify::verify_body_target_operations(component.body(), originals()?)
-                        .map(|()| true)?
+                    verify::verify_body_target_operations(component.body(), originals)?
                 }
                 Self::FixedFrameCorrespondence => {
-                    verify::verify_body_fixed_frame(component.body(), originals()?)
-                        .map(|()| true)?
+                    verify::verify_body_fixed_frame(component.body(), originals)?
                 }
-                Self::SelectedInstructionRewriteReplay => {
-                    verify::verify_body_selected_optimization(component.body(), originals()?)?
-                }
-            };
+            }
         }
-        Ok(applicable)
+        Ok(true)
     }
 }
 
@@ -184,18 +169,18 @@ impl StageValidatorRequest {
         &self,
         target: target::TargetProfile,
         image: &FinishedNativeImage,
-        replay: &NativeStageReplay,
+        retained_inputs: &RetainedStageInputs,
     ) -> Result<Vec<StageValidationRow>, NativeValidationError> {
         let mut rows = Vec::new();
         for &validator in StageValidator::ROSTER {
             if !self.every && !self.named.contains(&validator) {
                 continue;
             }
-            let result = match validator.check(image, replay) {
+            let result = match validator.check(image, retained_inputs) {
                 Ok(true) => StageValidationResult::Passed,
-                Ok(false) => {
-                    StageValidationResult::Inapplicable("no selected-instruction rewrite rule ran")
-                }
+                Ok(false) => StageValidationResult::Inapplicable(
+                    "WebAssembly does not produce native machine code",
+                ),
                 Err(diagnostic) => StageValidationResult::Failed(diagnostic.to_string()),
             };
             rows.push(StageValidationRow {
@@ -285,16 +270,7 @@ impl std::fmt::Display for StageValidationRow {
         }
         write!(formatter, "stage {}): ", self.validator.stage())?;
         match &self.result {
-            StageValidationResult::Passed => {
-                write!(formatter, "passed")?;
-                if self.validator == StageValidator::SelectedInstructionRewriteReplay {
-                    write!(
-                        formatter,
-                        " (producer repeatability only; independent rewrite validation not performed)"
-                    )?;
-                }
-                Ok(())
-            }
+            StageValidationResult::Passed => write!(formatter, "passed"),
             StageValidationResult::Failed(reason) => write!(formatter, "failed: {reason}"),
             StageValidationResult::Inapplicable(reason) => {
                 write!(formatter, "inapplicable: {reason}")

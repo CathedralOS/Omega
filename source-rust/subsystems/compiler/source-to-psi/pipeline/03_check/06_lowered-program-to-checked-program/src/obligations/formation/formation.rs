@@ -7,7 +7,7 @@ mod checking;
 mod clause_applications;
 mod clauses;
 mod content_projections;
-mod replay;
+mod contract_checking;
 mod scope;
 
 use semantic_vocabulary::{ContentPlaceVersion as Version, MachineId, PlaceId, Proposition};
@@ -22,10 +22,11 @@ use scope::{BindingError, Facts, Scope};
 #[cfg(test)]
 pub(crate) use checking::module;
 use checking::{add_contract_root_defaults, crash_clauses, owes};
-pub(crate) use replay::FormedModule;
+pub use contract_checking::ContractCheckingScope;
+pub(crate) use contract_checking::FormedModule;
 #[cfg(any(test, feature = "test-support"))]
-pub use replay::prepare_replay;
-pub use replay::{ReplayScope, prepare_replay_collecting};
+pub use contract_checking::prepare_contract_checking;
+pub(crate) use contract_checking::prepare_contract_checking_collecting;
 
 pub(crate) fn contract(
     module: &TerminalModule,

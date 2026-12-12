@@ -3,7 +3,7 @@
 //! Shared judgments over Terminal Psi. Source checking, native lowering and the
 //! interpreter use these rules for operation meaning, storage, calls and references.
 //! The operation catalog is in `operations.rs`. Descriptor result and lifetime
-//! queries share the replay engine under `descriptors/replay/`.
+//! queries share the dataflow engine under `descriptors/dataflow/`.
 
 pub(crate) mod access;
 pub(crate) mod descriptors;

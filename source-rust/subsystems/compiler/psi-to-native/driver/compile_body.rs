@@ -1,6 +1,6 @@
 //! Run stages 04 through 15 for application entries and private callables.
 //! Callers bind measured handlers between frame planning and instruction encoding.
-//! Validators can request the original stage inputs for independent replay.
+//! Validators can request the original stage inputs for verification.
 
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
@@ -58,7 +58,6 @@ pub fn plan_native_body(
 
 struct PhysicalPlanningOriginals {
     target_operations: RetainedTargetOperations,
-    selected_optimization: Option<selected_rewrites::SelectedOptimizationReplay>,
     allocation: allocation::RetainedAllocation,
     machine: allocation::RetainedPostAllocationMachine,
 }
@@ -246,7 +245,7 @@ pub(crate) fn prepare_physical_body(
                     Ok(optimized) => BoundaryCounts::new(
                         input,
                         "machine_instructions",
-                        optimized.program.instruction_count(),
+                        optimized.instruction_count(),
                         "machine_instructions",
                     ),
                     Err(_) => BoundaryCounts::input(input, "machine_instructions"),
@@ -255,16 +254,15 @@ pub(crate) fn prepare_physical_body(
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
     observation.enter(NativePipelineStage::RegisterAllocation);
-    let selected_optimization = optimized.replay;
     let optimized_instructions = observation
         .timings
         .is_enabled()
-        .then(|| optimized.program.instruction_count());
+        .then(|| optimized.instruction_count());
     let allocation = observation
         .timings
         .measure_counted(
             StageMeta::new("Native 07", "OptimizedInstructions", "FramedBody"),
-            || allocation::stage_register_allocation(optimized.program),
+            || allocation::stage_register_allocation(optimized),
             |result| {
                 let input = optimized_instructions.unwrap_or(0);
                 match result {
@@ -302,7 +300,6 @@ pub(crate) fn prepare_physical_body(
         (Some(target_operations), Some(machine), Some(allocation)) => {
             Some(PhysicalPlanningOriginals {
                 target_operations,
-                selected_optimization,
                 allocation,
                 machine,
             })
@@ -459,7 +456,6 @@ pub(crate) fn publish_encoded_body(
                 machine: earlier.machine,
                 encoding,
                 baseline_layout,
-                selected_optimization: earlier.selected_optimization,
             },
         )),
         (None, None) => None,

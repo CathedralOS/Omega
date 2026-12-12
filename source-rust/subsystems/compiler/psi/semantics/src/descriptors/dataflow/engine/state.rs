@@ -1,0 +1,1837 @@
+//! Dataflow state snapshots, slot maps, storage resolution records, and state merges.
+
+use super::*;
+
+/// A saved operation keeps the origin sets for unchanged slots, including
+/// neighbors on the same map page as a later write.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Slots {
+    pub(super) values: LocationMap<Arc<Value>>,
+    pub(super) alias_index: Option<AliasIndex>,
+    /// Conservative sorted set of roots that may hold a non-empty projected
+    /// slot with value `None`, letting `State::unknown_prefixes` skip roots
+    /// with no unknown projections in O(1).
+    pub(super) unknown_projected_roots: Arc<Vec<PlaceId>>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct AliasIndex {
+    // Sorted independent roots. The flag includes direct projections when
+    // the root itself cannot redirect them through a reference or view.
+    pub(super) independent: Arc<[(PlaceId, bool)]>,
+    pub(super) indirect: Arc<Vec<DescriptorLocation>>,
+}
+
+impl AliasIndex {
+    #[inline]
+    pub(super) fn root_indep(&self, root: PlaceId) -> Option<bool> {
+        self.independent
+            .binary_search_by_key(&root, |row| row.0)
+            .ok()
+            .map(|index| self.independent[index].1)
+    }
+
+    #[inline]
+    pub(super) fn may_redirect_for_root(
+        root_indep: Option<bool>,
+        location: &DescriptorLocation,
+    ) -> bool {
+        let Some(direct_fields) = root_indep else {
+            return true;
+        };
+        !location.path.is_empty()
+            && (!direct_fields
+                || location
+                    .path
+                    .iter()
+                    .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
+                || matches!(
+                    location.path.last(),
+                    Some(DescriptorPathSegment::UnknownContents)
+                ))
+    }
+
+    pub(super) fn may_redirect(&self, location: &DescriptorLocation) -> bool {
+        Self::may_redirect_for_root(self.root_indep(location.root), location)
+    }
+
+    fn insert_indirect(&mut self, location: &DescriptorLocation) {
+        if self.indirect.last().is_none_or(|last| last < location) {
+            Arc::make_mut(&mut self.indirect).push(location.clone());
+            return;
+        }
+        if let Err(pos) = self.indirect.binary_search(location) {
+            Arc::make_mut(&mut self.indirect).insert(pos, location.clone());
+        }
+    }
+
+    /// Merge all redirecting keys from a strictly sorted batch into `self.indirect`
+    /// in a single O(M + N) pass, leaving `self.indirect` untouched without cloning
+    /// when every redirecting key is already present.
+    fn insert_indirect_sorted<V>(&mut self, entries: &[(DescriptorLocation, V)]) {
+        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
+        let existing = self.indirect.as_slice();
+        let mut cursor = 0usize;
+        let mut missing: Vec<&DescriptorLocation> = Vec::new();
+        for (location, _) in entries {
+            let root_indep = match last_root {
+                Some((prev_root, indep)) if prev_root == location.root => indep,
+                _ => {
+                    let indep = self.root_indep(location.root);
+                    last_root = Some((location.root, indep));
+                    indep
+                }
+            };
+            if !Self::may_redirect_for_root(root_indep, location) {
+                continue;
+            }
+            if cursor < existing.len() && existing[cursor] < *location {
+                cursor += existing[cursor..].partition_point(|key| key < location);
+            }
+            if existing.get(cursor) == Some(location) {
+                cursor += 1;
+            } else {
+                missing.push(location);
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        if let Some(owned) = Arc::get_mut(&mut self.indirect) {
+            let old = std::mem::take(owned);
+            let mut merged = Vec::with_capacity(old.len() + missing.len());
+            let mut left = old.into_iter().peekable();
+            let mut right = missing.into_iter().peekable();
+            while let (Some(lk), Some(&rk)) = (left.peek(), right.peek()) {
+                if lk < rk {
+                    merged.push(left.next().expect("peeked"));
+                } else {
+                    merged.push(right.next().expect("peeked").clone());
+                }
+            }
+            merged.extend(left);
+            merged.extend(right.cloned());
+            *owned = merged;
+        } else {
+            let existing = self.indirect.as_slice();
+            let mut merged = Vec::with_capacity(existing.len() + missing.len());
+            let (mut li, mut ri) = (0usize, 0usize);
+            while li < existing.len() && ri < missing.len() {
+                if existing[li] < *missing[ri] {
+                    merged.push(existing[li].clone());
+                    li += 1;
+                } else {
+                    merged.push(missing[ri].clone());
+                    ri += 1;
+                }
+            }
+            merged.extend(existing[li..].iter().cloned());
+            merged.extend(missing[ri..].iter().map(|loc| (*loc).clone()));
+            self.indirect = Arc::new(merged);
+        }
+    }
+
+    /// Update `self.indirect` for a strictly sorted batch of subtree replacements
+    /// identically to sequential `remove_descendants_strict` + conditional
+    /// `insert_indirect`, in a single O(M + N) pass without cloning when unchanged.
+    fn replace_subtrees_sorted<V>(&mut self, entries: &[(DescriptorLocation, V)]) {
+        if self.indirect.is_empty() {
+            self.insert_indirect_sorted(entries);
+            return;
+        }
+        let existing = self.indirect.as_slice();
+        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
+        let mut root_may_redirect = |location: &DescriptorLocation| {
+            let root_indep = match last_root {
+                Some((prev_root, indep)) if prev_root == location.root => indep,
+                _ => {
+                    let indep = self.root_indep(location.root);
+                    last_root = Some((location.root, indep));
+                    indep
+                }
+            };
+            Self::may_redirect_for_root(root_indep, location)
+        };
+        // Fast read-only check: most call returns update existing slots without
+        // removing or adding any indirect key.
+        let mut changed = false;
+        {
+            let mut active_prefixes: Vec<&DescriptorLocation> = Vec::new();
+            let (mut ei, mut ri) = (0usize, 0usize);
+            while ei < existing.len() && ri < entries.len() {
+                let ek = &existing[ei];
+                let rk = &entries[ri].0;
+                match ek.cmp(rk) {
+                    std::cmp::Ordering::Less => {
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(ek))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if !active_prefixes.is_empty() {
+                            changed = true;
+                            break;
+                        }
+                        ei += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        if root_may_redirect(rk) {
+                            changed = true;
+                            break;
+                        }
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        active_prefixes.push(rk);
+                        ri += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if !active_prefixes.is_empty() && !root_may_redirect(rk) {
+                            changed = true;
+                            break;
+                        }
+                        active_prefixes.push(rk);
+                        ei += 1;
+                        ri += 1;
+                    }
+                }
+            }
+            if !changed && ei < existing.len() && !active_prefixes.is_empty() {
+                for ek in &existing[ei..] {
+                    while active_prefixes
+                        .last()
+                        .is_some_and(|prefix| !prefix.contains(ek))
+                    {
+                        active_prefixes.pop();
+                    }
+                    if !active_prefixes.is_empty() {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if !changed {
+                for (rk, _) in &entries[ri..] {
+                    if root_may_redirect(rk) {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
+        // Rebuild the sorted indirect key vector in one O(M + N) merge.
+        let mut active_prefixes: Vec<&DescriptorLocation> = Vec::new();
+        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
+        let independent = &self.independent;
+        let mut may_redirect = |location: &DescriptorLocation| {
+            let root_indep = match last_root {
+                Some((prev_root, indep)) if prev_root == location.root => indep,
+                _ => {
+                    let indep = independent
+                        .binary_search_by_key(&location.root, |row| row.0)
+                        .ok()
+                        .map(|index| independent[index].1);
+                    last_root = Some((location.root, indep));
+                    indep
+                }
+            };
+            Self::may_redirect_for_root(root_indep, location)
+        };
+        let mut merged = Vec::with_capacity(self.indirect.len());
+        if let Some(owned) = Arc::get_mut(&mut self.indirect) {
+            let old = std::mem::take(owned);
+            let mut left = old.into_iter().peekable();
+            let mut ri = 0usize;
+            while let Some(lk) = left.peek() {
+                if ri >= entries.len() {
+                    break;
+                }
+                let rk = &entries[ri].0;
+                match lk.cmp(rk) {
+                    std::cmp::Ordering::Less => {
+                        let lk = left.next().expect("peeked");
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(&lk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if active_prefixes.is_empty() {
+                            merged.push(lk);
+                        }
+                    }
+                    std::cmp::Ordering::Greater => {
+                        if may_redirect(rk) {
+                            merged.push(rk.clone());
+                        }
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        active_prefixes.push(rk);
+                        ri += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        let lk = left.next().expect("peeked");
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if active_prefixes.is_empty() || may_redirect(rk) {
+                            merged.push(lk);
+                        }
+                        active_prefixes.push(rk);
+                        ri += 1;
+                    }
+                }
+            }
+            for lk in left {
+                while active_prefixes
+                    .last()
+                    .is_some_and(|prefix| !prefix.contains(&lk))
+                {
+                    active_prefixes.pop();
+                }
+                if active_prefixes.is_empty() {
+                    merged.push(lk);
+                }
+            }
+            for (rk, _) in &entries[ri..] {
+                if may_redirect(rk) {
+                    merged.push(rk.clone());
+                }
+            }
+            *owned = merged;
+        } else {
+            let existing = self.indirect.as_slice();
+            let (mut ei, mut ri) = (0usize, 0usize);
+            while ei < existing.len() && ri < entries.len() {
+                let ek = &existing[ei];
+                let rk = &entries[ri].0;
+                match ek.cmp(rk) {
+                    std::cmp::Ordering::Less => {
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(ek))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if active_prefixes.is_empty() {
+                            merged.push(ek.clone());
+                        }
+                        ei += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        if may_redirect(rk) {
+                            merged.push(rk.clone());
+                        }
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        active_prefixes.push(rk);
+                        ri += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if active_prefixes.is_empty() || may_redirect(rk) {
+                            merged.push(ek.clone());
+                        }
+                        active_prefixes.push(rk);
+                        ei += 1;
+                        ri += 1;
+                    }
+                }
+            }
+            for ek in &existing[ei..] {
+                while active_prefixes
+                    .last()
+                    .is_some_and(|prefix| !prefix.contains(ek))
+                {
+                    active_prefixes.pop();
+                }
+                if active_prefixes.is_empty() {
+                    merged.push(ek.clone());
+                }
+            }
+            for (rk, _) in &entries[ri..] {
+                if may_redirect(rk) {
+                    merged.push(rk.clone());
+                }
+            }
+            self.indirect = Arc::new(merged);
+        }
+    }
+
+    fn remove_descendants_strict(&mut self, root: &DescriptorLocation) {
+        if self.indirect.is_empty() {
+            return;
+        }
+        let start = self.indirect.partition_point(|key| key < root);
+        let desc_start = start + usize::from(self.indirect.get(start) == Some(root));
+        let mut desc_end = desc_start;
+        while desc_end < self.indirect.len() && root.contains(&self.indirect[desc_end]) {
+            desc_end += 1;
+        }
+        if desc_end > desc_start {
+            Arc::make_mut(&mut self.indirect).drain(desc_start..desc_end);
+        }
+    }
+}
+
+impl PartialEq for Slots {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl Eq for Slots {}
+
+pub(super) fn shared_none_value() -> Arc<Value> {
+    static NONE: std::sync::OnceLock<Arc<Value>> = std::sync::OnceLock::new();
+    Arc::clone(NONE.get_or_init(|| Arc::new(None)))
+}
+
+impl Slots {
+    pub(in crate::descriptors::dataflow) fn get(
+        &self,
+        location: &DescriptorLocation,
+    ) -> Option<&Value> {
+        self.values.get(location).map(Arc::as_ref)
+    }
+
+    #[inline]
+    pub(in crate::descriptors::dataflow) fn get_by_parts(
+        &self,
+        root: PlaceId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<&Value> {
+        self.values.get_by_parts(root, path).map(Arc::as_ref)
+    }
+
+    pub(in crate::descriptors::dataflow) fn get_whole(&self, root: PlaceId) -> Option<&Value> {
+        self.values.get_whole(root).map(Arc::as_ref)
+    }
+
+    pub(in crate::descriptors::dataflow) fn has_singleton(
+        &self,
+        location: &DescriptorLocation,
+        origin: &Origin,
+    ) -> bool {
+        matches!(
+            self.get(location),
+            Some(Some(existing)) if existing.len() == 1 && existing.contains(origin)
+        )
+    }
+
+    pub(in crate::descriptors::dataflow) fn has_origins(
+        &self,
+        location: &DescriptorLocation,
+        origins: &OriginSet,
+    ) -> bool {
+        matches!(self.get(location), Some(Some(existing)) if existing == origins)
+    }
+
+    pub(in crate::descriptors::dataflow) fn insert(
+        &mut self,
+        location: DescriptorLocation,
+        value: Value,
+    ) {
+        if !location.path.is_empty() && value.is_none() {
+            self.record_unknown_projected(location.root);
+        }
+        let Slots {
+            values,
+            alias_index,
+            ..
+        } = self;
+        values.insert_value_tracking_new(
+            location,
+            value,
+            |value| {
+                if value.is_none() {
+                    shared_none_value()
+                } else {
+                    Arc::new(value)
+                }
+            },
+            |inserted| {
+                if let Some(index) = alias_index
+                    && index.may_redirect(inserted)
+                {
+                    index.insert_indirect(inserted);
+                }
+            },
+        );
+    }
+
+    /// Insert a strictly sorted, deduplicated batch of slot updates in O(N + M)
+    /// per touched page, maintaining `unknown_projected_roots` and `alias_index`
+    /// identically to sequential `insert`.
+    pub(in crate::descriptors::dataflow) fn insert_sorted_batch(
+        &mut self,
+        entries: Vec<(DescriptorLocation, Value)>,
+    ) {
+        if entries.len() <= 4 {
+            for (location, value) in entries {
+                self.insert(location, value);
+            }
+            return;
+        }
+        let none = shared_none_value();
+        let mut last_unknown_root: Option<PlaceId> = None;
+        let mut arc_entries = Vec::with_capacity(entries.len());
+        for (location, value) in entries {
+            if !location.path.is_empty()
+                && value.is_none()
+                && last_unknown_root != Some(location.root)
+            {
+                self.record_unknown_projected(location.root);
+                last_unknown_root = Some(location.root);
+            }
+            let wrapped = if value.is_none() {
+                Arc::clone(&none)
+            } else {
+                Arc::new(value)
+            };
+            arc_entries.push((location, wrapped));
+        }
+        if let Some(index) = &mut self.alias_index {
+            index.insert_indirect_sorted(&arc_entries);
+        }
+        self.values.extend_sorted(arc_entries);
+    }
+
+    fn record_unknown_projected(&mut self, root: PlaceId) {
+        if self
+            .unknown_projected_roots
+            .last()
+            .is_none_or(|last| *last < root)
+        {
+            Arc::make_mut(&mut self.unknown_projected_roots).push(root);
+            return;
+        }
+        if let Err(pos) = self.unknown_projected_roots.binary_search(&root) {
+            Arc::make_mut(&mut self.unknown_projected_roots).insert(pos, root);
+        }
+    }
+
+    pub(super) fn may_have_unknown_projected(&self, root: PlaceId) -> bool {
+        !self.unknown_projected_roots.is_empty()
+            && self.unknown_projected_roots.binary_search(&root).is_ok()
+    }
+
+    fn insert_shared(&mut self, location: DescriptorLocation, value: Arc<Value>) {
+        if !location.path.is_empty() && value.is_none() {
+            self.record_unknown_projected(location.root);
+        }
+        let Slots {
+            values,
+            alias_index,
+            ..
+        } = self;
+        values.insert_shared_tracking_new(location, value, |inserted| {
+            if let Some(index) = alias_index
+                && index.may_redirect(inserted)
+            {
+                index.insert_indirect(inserted);
+            }
+        });
+    }
+
+    /// Whether `location` is an independent non-redirecting storage path whose
+    /// canonical storage coordinate is guaranteed to be itself.
+    pub(in crate::descriptors::dataflow) fn is_direct_storage(
+        &self,
+        location: &DescriptorLocation,
+    ) -> bool {
+        self.alias_index
+            .as_ref()
+            .is_some_and(|index| !index.may_redirect(location))
+    }
+
+    pub(in crate::descriptors::dataflow) fn indirect_keys(&self) -> Option<&[DescriptorLocation]> {
+        self.alias_index
+            .as_ref()
+            .map(|index| index.indirect.as_slice())
+    }
+
+    /// Append aliases of `definitions` using pre-resolved `(key, coordinate)`
+    /// entries for `alias_index.indirect`, avoiding redundant storage
+    /// resolution on independent descendants and unchanged states.
+    pub(in crate::descriptors::dataflow) fn push_direct_and_cached_aliases(
+        &self,
+        definitions: &[DescriptorLocation],
+        cached_indirect: &[(&DescriptorLocation, DescriptorLocation)],
+        out: &mut Vec<DescriptorLocation>,
+    ) {
+        let Some(index) = &self.alias_index else {
+            return;
+        };
+        if definitions.is_empty() {
+            return;
+        }
+        if let [single] = definitions {
+            for (key, _) in self.values.descendants(single) {
+                if key != single && !index.may_redirect(key) {
+                    out.push(key.clone());
+                }
+            }
+            for (key, coordinate) in cached_indirect {
+                if single.contains(coordinate) {
+                    out.push((*key).clone());
+                }
+            }
+            return;
+        }
+        let mut ordered: Vec<_> = definitions.iter().collect();
+        if ordered.len() > 1 && !ordered.is_sorted() {
+            ordered.sort_unstable();
+        }
+        let mut prefixes: Vec<&DescriptorLocation> = Vec::with_capacity(ordered.len());
+        for definition in ordered {
+            if prefixes
+                .last()
+                .is_none_or(|parent| !parent.contains(definition))
+            {
+                prefixes.push(definition);
+            }
+        }
+        for &prefix in &prefixes {
+            for (key, _) in self.values.descendants(prefix) {
+                if key != prefix && !index.may_redirect(key) {
+                    out.push(key.clone());
+                }
+            }
+        }
+        for (key, coordinate) in cached_indirect {
+            let end = prefixes.partition_point(|prefix| *prefix <= coordinate);
+            if prefixes[..end]
+                .last()
+                .is_some_and(|prefix| prefix.contains(coordinate))
+            {
+                out.push((*key).clone());
+            }
+        }
+    }
+
+    /// Independent storage can match only below a written prefix. Every
+    /// indirect slot still goes through the snapshot's normal resolution.
+    pub(in crate::descriptors::dataflow) fn aliases(
+        &self,
+        definitions: &[DescriptorLocation],
+        mut resolve: impl FnMut(&DescriptorLocation) -> Option<DescriptorLocation>,
+    ) -> Vec<DescriptorLocation> {
+        if definitions.is_empty() {
+            return Vec::new();
+        }
+        let single;
+        let ordered_prefixes: Vec<&DescriptorLocation>;
+        let prefixes: &[&DescriptorLocation] = if let [only] = definitions {
+            single = [only];
+            &single
+        } else {
+            let mut ordered: Vec<_> = definitions.iter().collect();
+            if ordered.len() > 1 && !ordered.is_sorted() {
+                ordered.sort_unstable();
+            }
+            let mut disjoint: Vec<&DescriptorLocation> = Vec::with_capacity(ordered.len());
+            for definition in ordered {
+                if disjoint
+                    .last()
+                    .is_none_or(|parent| !parent.contains(definition))
+                {
+                    disjoint.push(definition);
+                }
+            }
+            ordered_prefixes = disjoint;
+            &ordered_prefixes
+        };
+        let mut candidates: Vec<_> = if let Some(index) = &self.alias_index {
+            let mut keys: Vec<_> = index.indirect.iter().collect();
+            for &prefix in prefixes {
+                keys.extend(self.values.descendants(prefix).map(|(key, _)| key));
+            }
+            keys
+        } else {
+            self.keys().collect()
+        };
+        if candidates.len() > 1 && candidates.windows(2).any(|pair| pair[0] >= pair[1]) {
+            candidates.sort_unstable();
+            candidates.dedup();
+        }
+        candidates
+            .into_iter()
+            .filter_map(|key| {
+                let coordinate = resolve(key)?;
+                // The prefixes are disjoint. Only the last one at or below the
+                // coordinate can contain it in lexicographic path order.
+                let end = prefixes.partition_point(|prefix| *prefix <= &coordinate);
+                prefixes[..end]
+                    .last()?
+                    .contains(&coordinate)
+                    .then(|| key.clone())
+            })
+            .collect()
+    }
+
+    pub(super) fn has_unknown_ancestor(&self, location: &DescriptorLocation) -> bool {
+        if location.path.is_empty() || !self.may_have_unknown_projected(location.root) {
+            return false;
+        }
+        let Some(page) = self.values.page_data_for_root(location.root) else {
+            return false;
+        };
+        (1..=location.path.len()).any(|len| {
+            page.get_by_parts(location.root, &location.path[..len])
+                .is_some_and(|value| value.is_none())
+        })
+    }
+
+    pub(in crate::descriptors::dataflow) fn keys(
+        &self,
+    ) -> impl Iterator<Item = &DescriptorLocation> {
+        self.values.keys()
+    }
+
+    pub(in crate::descriptors::dataflow) fn replace_subtree(
+        &mut self,
+        root: DescriptorLocation,
+        value: Value,
+    ) {
+        if !root.path.is_empty() && value.is_none() {
+            self.record_unknown_projected(root.root);
+        }
+        let Slots {
+            values,
+            alias_index,
+            ..
+        } = self;
+        let root_for_indirect = alias_index
+            .as_ref()
+            .is_some_and(|index| !index.indirect.is_empty())
+            .then(|| root.clone());
+        let had_descendants = values.replace_subtree_value(
+            root,
+            value,
+            |value| {
+                if value.is_none() {
+                    shared_none_value()
+                } else {
+                    Arc::new(value)
+                }
+            },
+            |inserted| {
+                if let Some(index) = alias_index
+                    && index.may_redirect(inserted)
+                {
+                    index.insert_indirect(inserted);
+                }
+            },
+        );
+        if had_descendants && let (Some(index), Some(root_key)) = (alias_index, root_for_indirect) {
+            index.remove_descendants_strict(&root_key);
+        }
+    }
+
+    pub(in crate::descriptors::dataflow) fn replace_subtrees_sorted(
+        &mut self,
+        entries: Vec<(DescriptorLocation, Value)>,
+    ) {
+        if entries.len() <= 4 {
+            for (root, value) in entries {
+                self.replace_subtree(root, value);
+            }
+            return;
+        }
+        let none = shared_none_value();
+        let mut last_unknown_root: Option<PlaceId> = None;
+        let mut arc_entries = Vec::with_capacity(entries.len());
+        for (root, value) in entries {
+            if !root.path.is_empty() && value.is_none() && last_unknown_root != Some(root.root) {
+                self.record_unknown_projected(root.root);
+                last_unknown_root = Some(root.root);
+            }
+            let wrapped = if value.is_none() {
+                Arc::clone(&none)
+            } else {
+                Arc::new(value)
+            };
+            arc_entries.push((root, wrapped));
+        }
+        if let Some(index) = &mut self.alias_index {
+            index.replace_subtrees_sorted(&arc_entries);
+        }
+        self.values.replace_subtrees_sorted(arc_entries);
+    }
+}
+
+/// Contiguous sorted unique-key map replacing `BTreeMap` for dataflow state
+/// snapshots (`States`, `InvocationStates`, and `State::contents`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FlatSortedMap<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K, V> Default for FlatSortedMap<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<K: Ord, V> FlatSortedMap<K, V> {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn from_unsorted(mut entries: Vec<(K, V)>) -> Self {
+        if entries.len() > 1 && !entries.is_sorted_by(|left, right| left.0 <= right.0) {
+            entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
+        Self { entries }
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[(K, V)] {
+        &self.entries
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+        let index = self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .ok()?;
+        Some(&self.entries[index].1)
+    }
+
+    #[inline]
+    pub(crate) fn contains_key(&self, key: &K) -> bool {
+        self.entries
+            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .is_ok()
+    }
+
+    pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.entries.last().is_none_or(|(last, _)| *last < key) {
+            self.entries.push((key, value));
+            return None;
+        }
+        match self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
+        {
+            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, value)),
+            Err(index) => {
+                self.entries.insert(index, (key, value));
+                None
+            }
+        }
+    }
+
+    /// Inserts `value` when `key` is absent, or runs `merge` on the existing
+    /// entry in a single binary search. Returns `true` when inserted or when
+    /// `merge` reports a change.
+    pub(crate) fn insert_or_merge(
+        &mut self,
+        key: K,
+        value: V,
+        merge: impl FnOnce(&mut V, &V) -> bool,
+    ) -> bool {
+        if self.entries.last().is_none_or(|(last, _)| *last < key) {
+            self.entries.push((key, value));
+            return true;
+        }
+        match self
+            .entries
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
+        {
+            Ok(index) => merge(&mut self.entries[index].1, &value),
+            Err(index) => {
+                self.entries.insert(index, (key, value));
+                true
+            }
+        }
+    }
+
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
+        self.entries.retain_mut(|(key, value)| keep(key, value));
+    }
+
+    #[inline]
+    pub(crate) fn keys(&self) -> std::iter::Map<std::slice::Iter<'_, (K, V)>, fn(&(K, V)) -> &K> {
+        self.entries.iter().map(|(key, _)| key)
+    }
+
+    #[inline]
+    pub(crate) fn values(&self) -> std::iter::Map<std::slice::Iter<'_, (K, V)>, fn(&(K, V)) -> &V> {
+        self.entries.iter().map(|(_, value)| value)
+    }
+}
+
+impl<K: Ord, V> std::ops::Index<&K> for FlatSortedMap<K, V> {
+    type Output = V;
+
+    #[inline]
+    fn index(&self, key: &K) -> &Self::Output {
+        self.get(key).expect("no entry found for key")
+    }
+}
+
+impl<K: Ord, V, const N: usize> From<[(K, V); N]> for FlatSortedMap<K, V> {
+    fn from(items: [(K, V); N]) -> Self {
+        let mut map = Self {
+            entries: Vec::with_capacity(N),
+        };
+        for (key, value) in items {
+            map.insert(key, value);
+        }
+        map
+    }
+}
+
+impl<'a, K: Ord, V> IntoIterator for &'a FlatSortedMap<K, V> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = std::iter::Map<std::slice::Iter<'a, (K, V)>, fn(&'a (K, V)) -> (&'a K, &'a V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
+}
+
+pub(crate) type ContentsMap = FlatSortedMap<DescriptorContentsQuery, Value>;
+
+#[derive(Clone, Default, Eq)]
+pub(crate) struct State {
+    pub(crate) cases: Arc<super::super::case_flow::CurrentCases>,
+    pub(crate) slots: Arc<Slots>,
+    /// Borrowed non-descriptor headers hold addresses independently of
+    /// the values stored through them. Replacing a referent must not
+    /// replace the header's captured backing with the replacement value.
+    pub(crate) arrival_backing: Arc<Slots>,
+    pub(crate) contents: Arc<ContentsMap>,
+    pub(crate) contents_invalidated: bool,
+}
+
+impl PartialEq for State {
+    fn eq(&self, other: &Self) -> bool {
+        self.contents_invalidated == other.contents_invalidated
+            && (Arc::ptr_eq(&self.cases, &other.cases) || self.cases == other.cases)
+            && (Arc::ptr_eq(&self.slots, &other.slots) || self.slots == other.slots)
+            && (Arc::ptr_eq(&self.arrival_backing, &other.arrival_backing)
+                || self.arrival_backing == other.arrival_backing)
+            && (Arc::ptr_eq(&self.contents, &other.contents) || self.contents == other.contents)
+    }
+}
+pub(crate) type States = FlatSortedMap<DescriptorPosition, State>;
+pub(crate) type InvocationStates =
+    FlatSortedMap<(DescriptorPosition, DescriptorInvocationOwner), State>;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum StorageResolution {
+    Unique(DescriptorLocation),
+    CapturedEntry {
+        location: DescriptorLocation,
+        entry: DescriptorLocation,
+    },
+    Projected(DescriptorCallOrigin),
+    Alternatives(Vec<DescriptorCallOrigin>),
+    /// These preserve the logical-coordinate query without claiming
+    /// that its current/opaque pointer is a complete captured address.
+    OpaqueLocation(DescriptorLocation, &'static str),
+    OpaqueProjection(DescriptorCallOrigin, &'static str),
+    OpaqueAlternatives(Vec<DescriptorCallOrigin>, &'static str),
+}
+
+pub(super) enum TransferDestination {
+    /// Exact local or parameter storage slot.
+    Slot(DescriptorLocation),
+    /// Singular projected address carrying tracked slots whose underlying
+    /// storage targets were resolved (for example an indexed element of a
+    /// caller view or local array).
+    ProjectedSlot {
+        slot: DescriptorLocation,
+        targets: super::super::contents_queries::PayloadTargetSet,
+        relative_slots: Vec<Vec<DescriptorPathSegment>>,
+    },
+    /// Singular projected address carrying tracked slots whose underlying
+    /// targets could not be resolved; keeps local slot tracking and marks
+    /// `contents_invalidated` so stored effects stay conservative.
+    UnresolvedProjectedSlot(DescriptorLocation),
+    /// Multiple captured addresses carrying tracked slots.
+    TargetFamily {
+        targets: super::super::contents_queries::PayloadTargetSet,
+        relative_slots: Vec<Vec<DescriptorPathSegment>>,
+    },
+    /// A write to one of several captured addresses, whose value has no
+    /// descriptor slots. It can change a case, but cannot replace a loan.
+    UntrackedFamily,
+}
+
+/// The singular coordinate visible to logical storage and origin queries.
+/// Capture authority stays on the resolution and is checked by checked_storage_family.
+pub(in crate::descriptors::dataflow) enum StorageCoordinate<'a> {
+    Local(&'a DescriptorLocation),
+    Projected(&'a DescriptorCallOrigin),
+}
+
+impl StorageCoordinate<'_> {
+    pub(in crate::descriptors::dataflow) fn origin(self) -> Origin {
+        match self {
+            Self::Local(location) => Origin::Storage(location.clone()),
+            Self::Projected(origin) => Origin::Backing(origin.clone()),
+        }
+    }
+
+    pub(super) fn projection(
+        self,
+        dataflow: &DescriptorDataflow<'_>,
+        machine: &DescriptorMachine,
+    ) -> Option<DescriptorCallOrigin> {
+        match self {
+            Self::Local(location) => dataflow.storage_projection(machine, location),
+            Self::Projected(origin) => Some(origin.clone()),
+        }
+    }
+}
+
+impl StorageResolution {
+    pub(in crate::descriptors::dataflow) fn singular_coordinate(
+        &self,
+    ) -> Option<StorageCoordinate<'_>> {
+        match self {
+            Self::Unique(location)
+            | Self::CapturedEntry { location, .. }
+            | Self::OpaqueLocation(location, _) => Some(StorageCoordinate::Local(location)),
+            Self::Projected(origin) | Self::OpaqueProjection(origin, _) => {
+                Some(StorageCoordinate::Projected(origin))
+            }
+            Self::Alternatives(_) | Self::OpaqueAlternatives(..) => None,
+        }
+    }
+
+    pub(in crate::descriptors::dataflow) fn local_coordinate(&self) -> Option<&DescriptorLocation> {
+        match self.singular_coordinate()? {
+            StorageCoordinate::Local(location) => Some(location),
+            StorageCoordinate::Projected(_) => None,
+        }
+    }
+
+    /// Slot transfers and unknown-contents packets use the original carrier
+    /// for a singular projected address. A family has no single carrier.
+    pub(in crate::descriptors::dataflow) fn slot_coordinate(
+        &self,
+        carrier: &DescriptorLocation,
+    ) -> Option<DescriptorLocation> {
+        match self.singular_coordinate()? {
+            StorageCoordinate::Local(location) => Some(location.clone()),
+            StorageCoordinate::Projected(_) => Some(carrier.clone()),
+        }
+    }
+
+    pub(super) fn unavailable(&self) -> Option<&'static str> {
+        match self {
+            Self::OpaqueLocation(_, reason)
+            | Self::OpaqueProjection(_, reason)
+            | Self::OpaqueAlternatives(_, reason) => Some(*reason),
+            _ => None,
+        }
+    }
+}
+
+/// Invalidation and semantic accesses are requested independently. A
+/// missing component has not been prepared; a prepared None is unknown.
+/// Sharing the prepared vectors keeps ordinary Summary clones cheap.
+#[derive(Clone, Default)]
+pub(crate) struct StorageFrame {
+    pub(crate) writes: Option<Arc<Option<Vec<StorageWriteTarget>>>>,
+    pub(crate) accesses: Option<Arc<Option<Vec<(DescriptorPosition, usize)>>>>,
+}
+
+impl StorageFrame {
+    pub(super) fn unknown_writes() -> Arc<Option<Vec<StorageWriteTarget>>> {
+        static UNKNOWN: std::sync::OnceLock<Arc<Option<Vec<StorageWriteTarget>>>> =
+            std::sync::OnceLock::new();
+        Arc::clone(UNKNOWN.get_or_init(|| Arc::new(None)))
+    }
+
+    pub(super) fn unknown_accesses() -> Arc<Option<Vec<(DescriptorPosition, usize)>>> {
+        static UNKNOWN: std::sync::OnceLock<Arc<Option<Vec<(DescriptorPosition, usize)>>>> =
+            std::sync::OnceLock::new();
+        Arc::clone(UNKNOWN.get_or_init(|| Arc::new(None)))
+    }
+
+    pub(crate) fn unknown() -> Self {
+        Self {
+            writes: Some(Self::unknown_writes()),
+            accesses: Some(Self::unknown_accesses()),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum ResultObservations {
+    Observed {
+        slots: Option<Vec<DescriptorResultSlot>>,
+        /// Whole unknown values retain their entry contents identity.
+        /// These are value packets, never captured reference addresses.
+        contents: Vec<DescriptorResultSlot>,
+        /// These paths have no established spatial origin. Their flow
+        /// conservatively retains every possible actual input loan;
+        /// retaining a loan does not establish one input as the backing.
+        unknown: Vec<Vec<DescriptorPathSegment>>,
+    },
+    /// Complete body analysis observed no normal exit. This does not change
+    /// the source-visible outcome or remove the caller's continuation.
+    NoNormalBodyObservation,
+}
+
+impl ResultObservations {
+    pub(crate) fn contents(&self) -> &[DescriptorResultSlot] {
+        match self {
+            Self::Observed { contents, .. } => contents,
+            Self::NoNormalBodyObservation => &[],
+        }
+    }
+    pub(crate) fn slots(&self) -> Option<&Vec<DescriptorResultSlot>> {
+        match self {
+            Self::Observed { slots, .. } => slots.as_ref(),
+            Self::NoNormalBodyObservation => None,
+        }
+    }
+    /// The result slots when the result carries no contents.
+    pub(crate) fn slots_without_contents(&self) -> Option<&Vec<DescriptorResultSlot>> {
+        match self {
+            Self::Observed {
+                slots, contents, ..
+            } => contents.is_empty().then_some(slots.as_ref())?,
+            Self::NoNormalBodyObservation => None,
+        }
+    }
+    pub(crate) fn unknown(&self) -> &[Vec<DescriptorPathSegment>] {
+        match self {
+            Self::Observed { unknown, .. } => unknown,
+            Self::NoNormalBodyObservation => &[],
+        }
+    }
+    pub(crate) fn is_unobserved(&self) -> bool {
+        matches!(self, Self::NoNormalBodyObservation)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct UnobservedWrite {
+    pub(crate) parameter: usize,
+    pub(crate) steps: Vec<DescriptorContentsStep>,
+}
+
+#[derive(Clone)]
+pub(crate) enum EffectObservations {
+    Observed(Vec<DescriptorStoredEffect>),
+    Incomplete {
+        observed: Vec<DescriptorStoredEffect>,
+        /// None means the writable ceiling cannot be located.
+        unobserved: Option<Vec<UnobservedWrite>>,
+    },
+}
+
+impl EffectObservations {
+    pub(in crate::descriptors::dataflow) fn known_writes(&self) -> &[DescriptorStoredEffect] {
+        match self {
+            Self::Observed(effects)
+            | Self::Incomplete {
+                observed: effects, ..
+            } => effects,
+        }
+    }
+
+    pub(crate) fn observed(&self) -> Option<&Vec<DescriptorStoredEffect>> {
+        match self {
+            Self::Observed(effects) => Some(effects),
+            Self::Incomplete { .. } => None,
+        }
+    }
+}
+
+/// Sort `assigned` by `DescriptorLocation` and merge duplicate keys
+/// (joining `Some` origin sets, widening to `None` if either is unknown)
+/// in O(N log N) instead of O(N^2).
+pub(super) fn sort_and_merge_assigned(assigned: &mut Vec<(DescriptorLocation, Value)>) {
+    if assigned.len() <= 1 {
+        return;
+    }
+    if !assigned.windows(2).all(|w| w[0].0 < w[1].0) {
+        if !assigned.is_sorted_by(|(a, _), (b, _)| a <= b) {
+            assigned.sort_by(|(a, _), (b, _)| a.cmp(b));
+        }
+        let mut write_cursor = 1usize;
+        for read_cursor in 1..assigned.len() {
+            if assigned[write_cursor - 1].0 == assigned[read_cursor].0 {
+                let incoming = assigned[read_cursor].1.take();
+                match (assigned[write_cursor - 1].1.as_mut(), incoming) {
+                    (Some(existing), Some(incoming)) => existing.extend(incoming),
+                    _ => assigned[write_cursor - 1].1 = None,
+                }
+            } else {
+                if write_cursor != read_cursor {
+                    assigned.swap(write_cursor, read_cursor);
+                }
+                write_cursor += 1;
+            }
+        }
+        assigned.truncate(write_cursor);
+    }
+}
+
+pub(super) fn merge_state<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    existing: &mut State,
+    incoming: &State,
+) -> bool {
+    if Arc::ptr_eq(&existing.slots, &incoming.slots)
+        && Arc::ptr_eq(&existing.arrival_backing, &incoming.arrival_backing)
+        && Arc::ptr_eq(&existing.cases, &incoming.cases)
+        && existing.contents_invalidated == incoming.contents_invalidated
+        && existing.contents.is_empty()
+        && incoming.contents.is_empty()
+    {
+        return false;
+    }
+    let mut changed = !existing.contents_invalidated && incoming.contents_invalidated;
+    let prior_cases =
+        (!Arc::ptr_eq(&existing.slots, &incoming.slots)).then(|| Arc::clone(&existing.cases));
+    if !existing.cases.is_empty() && !Arc::ptr_eq(&existing.cases, &incoming.cases) {
+        let cases = super::super::case_flow::join(types.clone(), &existing.cases, &incoming.cases);
+        if cases != *existing.cases {
+            existing.cases = Arc::new(cases);
+            changed = true;
+        }
+    }
+    existing.contents_invalidated |= incoming.contents_invalidated;
+    if !(existing.contents.is_empty() && incoming.contents.is_empty()) {
+        // Both maps are sorted by `DescriptorContentsQuery`. Walk their union
+        // in lockstep and collect only changed entries so we neither allocate
+        // a temporary `BTreeSet` nor clone `existing` across `contents_mut()`.
+        let mut updates = Vec::new();
+        let mut left_iter = existing.contents.keys().peekable();
+        let mut right_iter = incoming.contents.keys().peekable();
+        loop {
+            let query = match (left_iter.peek().copied(), right_iter.peek().copied()) {
+                (Some(left), Some(right)) => match left.cmp(right) {
+                    std::cmp::Ordering::Less => {
+                        left_iter.next();
+                        left
+                    }
+                    std::cmp::Ordering::Greater => {
+                        right_iter.next();
+                        right
+                    }
+                    std::cmp::Ordering::Equal => {
+                        left_iter.next();
+                        right_iter.next();
+                        left
+                    }
+                },
+                (Some(left), None) => {
+                    left_iter.next();
+                    left
+                }
+                (None, Some(right)) => {
+                    right_iter.next();
+                    right
+                }
+                (None, None) => break,
+            };
+            let value = match (
+                existing.effect_contents(query),
+                incoming.effect_contents(query),
+            ) {
+                (Some(left), Some(right)) => Some(left.into_union(right)),
+                _ => None,
+            };
+            if existing.contents.get(query) != Some(&value) {
+                updates.push((query.clone(), value));
+            }
+        }
+        if !updates.is_empty() {
+            let contents = existing.contents_mut();
+            for (query, value) in updates {
+                contents.insert(query, value);
+            }
+            changed = true;
+        }
+    }
+    if let Some(prior_cases) = prior_cases {
+        changed |= merge_slots(
+            types.clone(),
+            &mut existing.slots,
+            &incoming.slots,
+            Some((&prior_cases, &incoming.cases)),
+        );
+    }
+    changed |= merge_slots(
+        types,
+        &mut existing.arrival_backing,
+        &incoming.arrival_backing,
+        None,
+    );
+    changed
+}
+pub(super) fn is_empty_case_slot(origins: &OriginSet) -> bool {
+    origins.len() == 1
+        && matches!(
+            origins.first(),
+            Some(Origin::Backing(DescriptorCallOrigin::Empty))
+        )
+}
+
+pub(super) fn merge_slots<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    existing: &mut Arc<Slots>,
+    incoming: &Arc<Slots>,
+    cases: Option<(
+        &super::super::case_flow::CurrentCases,
+        &super::super::case_flow::CurrentCases,
+    )>,
+) -> bool {
+    if Arc::ptr_eq(existing, incoming) {
+        return false;
+    }
+    let mut updates = Vec::new();
+    existing
+        .values
+        .for_each_difference_shared(&incoming.values, |location, previous, arriving| {
+            // Unknown is absorbing, but an absent key must acquire an explicit unknown.
+            if previous.is_some_and(|value| value.is_none()) {
+                return;
+            }
+            let joined = match (
+                previous.and_then(|value| value.as_ref().as_ref()),
+                arriving.map(|value| (value, value.as_ref())),
+            ) {
+                (_, Some((value, None))) => Arc::clone(value),
+                (Some(left), Some((value, Some(right)))) => {
+                    if is_empty_case_slot(left)
+                        && cases.is_some_and(|(before, _)| {
+                            before.excludes_payload(types.clone(), location)
+                        })
+                    {
+                        Arc::clone(value)
+                    } else if (is_empty_case_slot(right)
+                        && cases.is_some_and(|(_, incoming)| {
+                            incoming.excludes_payload(types.clone(), location)
+                        }))
+                        || right.is_subset(left)
+                    {
+                        return;
+                    } else if left.is_subset(right) {
+                        Arc::clone(value)
+                    } else {
+                        Arc::new(Some(left.union_with(right)))
+                    }
+                }
+                _ => shared_none_value(),
+            };
+            updates.push((location.clone(), joined));
+        });
+    if updates.is_empty() {
+        return false;
+    }
+    let slots = Arc::make_mut(existing);
+    for (location, value) in updates {
+        slots.insert_shared(location, value);
+    }
+    true
+}
+
+const INLINE_QUERY_PATH_CAP: usize = 8;
+
+#[inline]
+fn with_exact_prefix_path<R>(
+    steps: &[DescriptorContentsStep],
+    f: impl FnOnce(&[DescriptorPathSegment]) -> R,
+) -> Option<R> {
+    if steps.len() <= INLINE_QUERY_PATH_CAP {
+        let mut buf = [DescriptorPathSegment::Referent; INLINE_QUERY_PATH_CAP];
+        for (dst, step) in buf.iter_mut().zip(steps) {
+            let DescriptorContentsStep::Address(segment) = *step else {
+                return None;
+            };
+            *dst = segment;
+        }
+        Some(f(&buf[..steps.len()]))
+    } else {
+        let mut path = Vec::with_capacity(steps.len());
+        for step in steps {
+            let DescriptorContentsStep::Address(segment) = *step else {
+                return None;
+            };
+            path.push(segment);
+        }
+        Some(f(&path))
+    }
+}
+
+impl State {
+    /// Identity key for the state fields that affect storage resolution
+    /// (`slots`, `arrival_backing`, `contents`, `contents_invalidated`),
+    /// allowing `prepare_flow` to reuse resolved indirect-slot coordinates
+    /// across operations that share the same descriptor snapshot.
+    pub(in crate::descriptors::dataflow) fn alias_cache_key(&self) -> (usize, usize, usize, bool) {
+        (
+            Arc::as_ptr(&self.slots) as usize,
+            Arc::as_ptr(&self.arrival_backing) as usize,
+            Arc::as_ptr(&self.contents) as usize,
+            self.contents_invalidated,
+        )
+    }
+
+    /// Whether a read of `query` must be unknown: the leaf has no known
+    /// value and the leaf or one of its ancestors is recorded as unknown.
+    pub(crate) fn contents_path_invalidated(&self, query: &DescriptorContentsQuery) -> bool {
+        if query.steps.is_empty() {
+            return false;
+        }
+        if let Some(invalidated) = with_exact_prefix_path(&query.steps, |full_path| {
+            let Some(page) = self.slots.values.page_data_for_root(query.root) else {
+                return false;
+            };
+            if let Some(leaf) = page.get_by_parts(query.root, full_path) {
+                return leaf.is_none();
+            }
+            if !self.slots.may_have_unknown_projected(query.root) {
+                return false;
+            }
+            (1..full_path.len()).any(|len| {
+                page.get_by_parts(query.root, &full_path[..len])
+                    .is_some_and(|value| value.is_none())
+            })
+        }) {
+            return invalidated;
+        }
+        self.any_unknown_prefix(query, query.steps.len(), |_, _| true)
+    }
+
+    pub(crate) fn leaf_known(&self, query: &DescriptorContentsQuery) -> bool {
+        with_exact_prefix_path(&query.steps, |path| {
+            self.slots
+                .get_by_parts(query.root, path)
+                .is_some_and(Option::is_some)
+        })
+        .unwrap_or(false)
+    }
+
+    /// Whether any non-empty prefix of `query` up to `depth` steps is recorded
+    /// as unknown and satisfies `predicate(prefix_len, ends_with_referent)`.
+    ///
+    /// When `query.steps[..depth]` contains only exact `Address` steps, probes
+    /// those `depth` prefixes directly on the root's page instead of scanning
+    /// every projected slot under `query.root`.
+    pub(crate) fn any_unknown_prefix(
+        &self,
+        query: &DescriptorContentsQuery,
+        depth: usize,
+        mut predicate: impl FnMut(usize, bool) -> bool,
+    ) -> bool {
+        let depth = depth.min(query.steps.len());
+        if depth == 0 || !self.slots.may_have_unknown_projected(query.root) {
+            return false;
+        }
+        if let Some(matched) = with_exact_prefix_path(&query.steps[..depth], |path| {
+            let Some(page) = self.slots.values.page_data_for_root(query.root) else {
+                return false;
+            };
+            for len in 1..=depth {
+                if page
+                    .get_by_parts(query.root, &path[..len])
+                    .is_some_and(|value| value.is_none())
+                    && predicate(len, path[len - 1] == DescriptorPathSegment::Referent)
+                {
+                    return true;
+                }
+            }
+            false
+        }) {
+            return matched;
+        }
+        self.unknown_prefixes(query, depth).any(|prefix| {
+            predicate(
+                prefix.path.len(),
+                prefix.path.last() == Some(&DescriptorPathSegment::Referent),
+            )
+        })
+    }
+
+    /// Locations at most `depth` steps along `query` whose value is
+    /// recorded as unknown.
+    fn unknown_prefixes<'state>(
+        &'state self,
+        query: &'state DescriptorContentsQuery,
+        depth: usize,
+    ) -> impl Iterator<Item = &'state DescriptorLocation> {
+        let active = depth > 0 && self.slots.may_have_unknown_projected(query.root);
+        let first_seg = match query.steps.first() {
+            Some(DescriptorContentsStep::Address(actual)) => Some(*actual),
+            _ => None,
+        };
+        let rows = active
+            .then(|| {
+                self.slots
+                    .values
+                    .projected_rows_starting_with(query.root, first_seg)
+            })
+            .into_iter()
+            .flatten();
+        rows.filter_map(move |(prefix, value)| {
+            (value.is_none()
+                && prefix.path.len() <= depth
+                && prefix.path.iter().zip(&query.steps).all(|(segment, step)| {
+                    matches!(step, DescriptorContentsStep::Address(actual) if actual == segment)
+                        || matches!(
+                            (segment, step),
+                            (
+                                DescriptorPathSegment::FixedIndex(_),
+                                DescriptorContentsStep::Element { .. }
+                            )
+                        )
+                }))
+            .then_some(prefix)
+        })
+    }
+
+    pub(crate) fn slots_mut(&mut self) -> &mut Slots {
+        Arc::make_mut(&mut self.slots)
+    }
+
+    pub(crate) fn contents_mut(&mut self) -> &mut ContentsMap {
+        Arc::make_mut(&mut self.contents)
+    }
+
+    pub(super) fn selected_inline_updates<'a>(
+        &'a self,
+        location: &'a DescriptorLocation,
+    ) -> impl Iterator<Item = &'a Value> {
+        self.contents_for(location.root)
+            .filter_map(|(written, value)| written.selects_inline_slot(location).then_some(value))
+    }
+
+    pub(crate) fn has_selected_inline_contents(&self, location: &DescriptorLocation) -> bool {
+        self.selected_inline_updates(location).next().is_some()
+    }
+
+    pub(super) fn selected_inline_contents(
+        &self,
+        location: &DescriptorLocation,
+        value: Value,
+    ) -> Value {
+        let mut origins = value?;
+        for selected in self.selected_inline_updates(location) {
+            origins.extend(selected.as_ref()?.iter().cloned());
+        }
+        Some(origins)
+    }
+
+    pub(super) fn contents_for(
+        &self,
+        root: PlaceId,
+    ) -> impl Iterator<Item = (&DescriptorContentsQuery, &Value)> {
+        let entries = self.contents.as_slice();
+        let start = entries.partition_point(|(query, _)| query.root < root);
+        entries[start..]
+            .iter()
+            .take_while(move |(query, _)| query.root == root)
+            .map(|(query, value)| (query, value))
+    }
+
+    pub(super) fn incoming_effect(query: &DescriptorContentsQuery) -> OriginSet {
+        OriginSet::singleton(Origin::IncomingContents(
+            query.clone(),
+            Projection::new(&[]),
+        ))
+    }
+
+    pub(super) fn effect_contents(&self, query: &DescriptorContentsQuery) -> Value {
+        // Publish each logical selected write once. Possible overlap is
+        // accounted for at a local read or after actual arguments are
+        // substituted, so it does not become a second fixed-slot write.
+        if query.is_symbolic_location() {
+            return self
+                .contents
+                .get(query)
+                .cloned()
+                .unwrap_or_else(|| Some(Self::incoming_effect(query)));
+        }
+        self.incoming_contents(query)
+    }
+
+    pub(crate) fn incoming_contents(&self, query: &DescriptorContentsQuery) -> Value {
+        let selected = query.is_symbolic_location();
+        let mut origins = if selected {
+            self.effect_contents(query)?
+        } else {
+            Self::incoming_effect(query)
+        };
+        for (written, value) in self.contents_for(query.root) {
+            if selected && written == query {
+                continue;
+            }
+            if !written
+                .steps
+                .iter()
+                .zip(&query.steps)
+                .all(|(left, right)| left.may_match(right))
+            {
+                continue;
+            }
+            if written.steps.len() != query.steps.len() {
+                return None;
+            }
+            origins.extend(value.as_ref()?.iter().cloned());
+        }
+        Some(origins)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::StructuralFieldId;
+
+    fn loc(root: u64, path: &[DescriptorPathSegment]) -> DescriptorLocation {
+        DescriptorLocation {
+            root: PlaceId::new(root).expect("non-zero place"),
+            path: path.to_vec(),
+        }
+    }
+
+    fn field(id: u64) -> DescriptorPathSegment {
+        DescriptorPathSegment::Field(StructuralFieldId::new(id).expect("non-zero field"))
+    }
+
+    fn make_alias_index(initial: Vec<DescriptorLocation>) -> AliasIndex {
+        let mut indirect = initial;
+        indirect.sort();
+        indirect.dedup();
+        AliasIndex {
+            independent: Arc::from([
+                // Place 1: independent with direct fields (only Referent/UnknownContents redirect)
+                (PlaceId::new(1).expect("p1"), true),
+                // Place 2: independent without direct fields (all non-empty paths redirect)
+                (PlaceId::new(2).expect("p2"), false),
+                // Place 3: not in independent -> whole + all paths redirect
+            ]),
+            indirect: Arc::new(indirect),
+        }
+    }
+
+    fn assert_insert_sorted_matches_sequential(
+        initial: Vec<DescriptorLocation>,
+        batch: Vec<DescriptorLocation>,
+        shared: bool,
+    ) {
+        let mut seq = make_alias_index(initial.clone());
+        let mut fast = make_alias_index(initial);
+        let _keep_shared = shared.then(|| Arc::clone(&fast.indirect));
+        let ptr_before = Arc::as_ptr(&fast.indirect);
+
+        for location in &batch {
+            if seq.may_redirect(location) {
+                seq.insert_indirect(location);
+            }
+        }
+        let entries: Vec<_> = batch.into_iter().map(|k| (k, ())).collect();
+        fast.insert_indirect_sorted(&entries);
+
+        assert_eq!(fast.indirect.as_slice(), seq.indirect.as_slice());
+        if shared && fast.indirect.as_slice() == make_alias_index(vec![]).indirect.as_slice() {
+            let _ = ptr_before;
+        }
+    }
+
+    fn assert_replace_sorted_matches_sequential(
+        initial: Vec<DescriptorLocation>,
+        batch: Vec<DescriptorLocation>,
+        shared: bool,
+    ) {
+        let mut seq = make_alias_index(initial.clone());
+        let mut fast = make_alias_index(initial);
+        let _keep_shared = shared.then(|| Arc::clone(&fast.indirect));
+        let ptr_before = Arc::as_ptr(&fast.indirect);
+        let unchanged = {
+            let mut probe = seq.clone();
+            for root in &batch {
+                if !probe.indirect.is_empty() {
+                    probe.remove_descendants_strict(root);
+                }
+                if probe.may_redirect(root) {
+                    probe.insert_indirect(root);
+                }
+            }
+            probe.indirect.as_slice() == seq.indirect.as_slice()
+        };
+
+        for root in &batch {
+            if !seq.indirect.is_empty() {
+                seq.remove_descendants_strict(root);
+            }
+            if seq.may_redirect(root) {
+                seq.insert_indirect(root);
+            }
+        }
+        let entries: Vec<_> = batch.into_iter().map(|k| (k, ())).collect();
+        fast.replace_subtrees_sorted(&entries);
+
+        assert_eq!(fast.indirect.as_slice(), seq.indirect.as_slice());
+        if unchanged {
+            assert_eq!(
+                Arc::as_ptr(&fast.indirect),
+                ptr_before,
+                "unchanged batch must preserve Arc without CoW cloning"
+            );
+        }
+    }
+
+    #[test]
+    fn alias_index_sorted_batches_match_sequential_updates() {
+        let initial = vec![
+            loc(1, &[field(1), DescriptorPathSegment::Referent]),
+            loc(1, &[field(1), DescriptorPathSegment::Referent, field(2)]),
+            loc(2, &[field(1)]),
+            loc(2, &[field(1), field(2)]),
+            loc(2, &[field(1), field(3)]),
+            loc(3, &[]),
+            loc(3, &[field(1)]),
+            loc(3, &[field(2)]),
+        ];
+        let mut unchanged_batch = vec![
+            loc(1, &[field(1)]),
+            loc(1, &[field(1), DescriptorPathSegment::Referent, field(2)]),
+            loc(2, &[]),
+            loc(2, &[field(1), field(2)]),
+            loc(3, &[field(2)]),
+        ];
+        unchanged_batch.sort();
+
+        let mut nested_replace_batch = vec![
+            loc(1, &[field(1)]),
+            loc(1, &[field(1), DescriptorPathSegment::Referent]),
+            loc(1, &[field(2), DescriptorPathSegment::UnknownContents]),
+            loc(2, &[field(1)]),
+            loc(2, &[field(1), field(4)]),
+            loc(3, &[]),
+            loc(3, &[field(1)]),
+            loc(3, &[field(5)]),
+        ];
+        nested_replace_batch.sort();
+
+        for shared in [false, true] {
+            assert_insert_sorted_matches_sequential(
+                initial.clone(),
+                unchanged_batch.clone(),
+                shared,
+            );
+            assert_insert_sorted_matches_sequential(
+                initial.clone(),
+                nested_replace_batch.clone(),
+                shared,
+            );
+            assert_insert_sorted_matches_sequential(
+                Vec::new(),
+                nested_replace_batch.clone(),
+                shared,
+            );
+
+            assert_replace_sorted_matches_sequential(
+                initial.clone(),
+                unchanged_batch.clone(),
+                shared,
+            );
+            assert_replace_sorted_matches_sequential(
+                initial.clone(),
+                nested_replace_batch.clone(),
+                shared,
+            );
+            assert_replace_sorted_matches_sequential(
+                Vec::new(),
+                nested_replace_batch.clone(),
+                shared,
+            );
+        }
+    }
+
+    #[test]
+    fn flat_sorted_map_maintains_sorted_unique_entries() {
+        let mut map = FlatSortedMap::new();
+        assert!(map.is_empty());
+        assert_eq!(map.insert(3u32, 30u32), None);
+        assert_eq!(map.insert(5u32, 50u32), None);
+        assert_eq!(map.insert(1u32, 10u32), None);
+        assert_eq!(map.insert(3u32, 31u32), Some(30));
+        assert_eq!(map.get(&1), Some(&10));
+        assert_eq!(map.get(&3), Some(&31));
+        assert_eq!(map.get(&4), None);
+        assert!(map.contains_key(&5));
+        assert!(!map.contains_key(&4));
+
+        assert!(map.insert_or_merge(2, 20, |_, _| false));
+        assert!(!map.insert_or_merge(2, 20, |existing, incoming| {
+            let changed = *existing != *incoming;
+            *existing = *incoming;
+            changed
+        }));
+        assert!(map.insert_or_merge(2, 25, |existing, incoming| {
+            let changed = *existing != *incoming;
+            *existing = *incoming;
+            changed
+        }));
+        assert_eq!(map.get(&2), Some(&25));
+
+        map.retain(|&k, _| k % 2 == 1);
+        assert_eq!(map.as_slice(), &[(1, 10), (3, 31), (5, 50)]);
+
+        let built = FlatSortedMap::from_unsorted(vec![(5, 50), (1, 10), (3, 31)]);
+        assert_eq!(built, map);
+        assert_eq!(
+            FlatSortedMap::from([(3, 30), (1, 10), (3, 31), (5, 50)]),
+            map
+        );
+    }
+}

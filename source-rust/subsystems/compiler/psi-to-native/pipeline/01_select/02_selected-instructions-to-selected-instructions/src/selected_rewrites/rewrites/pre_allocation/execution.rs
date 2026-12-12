@@ -28,7 +28,6 @@ use crate::selected_rewrites::{
 };
 use crate::selected_rewrites::{
     ValidatedAllocationLegality, ValidatedLiveRanges, ValidatedLiveness,
-    resolve_pre_allocation_rules,
 };
 use optimization_core::{OptimizationSelections, OptimizationWorkBudget, OptimizationWorkUsage};
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -1168,65 +1167,9 @@ pub(crate) fn execute_pre_allocation_optimizations(
     );
     Ok(StagedPreAllocationOptimizationRun {
         source,
-        selections,
-        pre_allocation_selections,
-        policy,
         steps,
-        attempt,
         custody,
     })
-}
-
-pub(crate) fn validate_pre_allocation_optimization_custody(
-    run: &StagedPreAllocationOptimizationRun,
-) -> Result<StagedPreAllocationOptimizationCustodyReceipt, OptimizedPreAllocationCustodyError> {
-    let upstream = run.source.custody();
-    let expected_budget = run.source.budget_per_pass();
-    let pre_allocation = run
-        .selections
-        .project_phase(optimization_core::OptimizationExecutionPhase::PreAllocation);
-    let (projected, policy) = resolve_pre_allocation_rules(&pre_allocation)?;
-    if run.selections != *run.source.selections()
-        || run.custody.selections != run.source.selections().identity()
-        || run.custody.budget != expected_budget
-    {
-        return Err(OptimizedPreAllocationCustodyError::SelectionProjectionMismatch);
-    }
-    if projected != run.pre_allocation_selections
-        || policy != run.policy
-        || run.custody.policy != policy
-        || run.custody.pre_allocation_selections != run.pre_allocation_selections.identity()
-    {
-        return Err(OptimizedPreAllocationCustodyError::SelectionProjectionMismatch);
-    }
-    let PreAllocationPasses {
-        steps: replayed,
-        attempt: terminal,
-        usage,
-        iteration_bound,
-    } = run_passes(&run.source, policy)?;
-    if replayed != run.steps {
-        return Err(OptimizedPreAllocationCustodyError::StepMismatch { step: 0 });
-    }
-    if terminal != run.attempt {
-        return Err(OptimizedPreAllocationCustodyError::TerminalAttemptMismatch);
-    }
-    let receipt = pre_allocation_custody_receipt(
-        upstream,
-        &run.selections,
-        &run.pre_allocation_selections,
-        policy,
-        &run.source,
-        &replayed,
-        &terminal,
-        expected_budget,
-        usage,
-        iteration_bound,
-    );
-    if receipt != run.custody {
-        return Err(OptimizedPreAllocationCustodyError::ReceiptMismatch);
-    }
-    Ok(receipt)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -9,7 +9,6 @@ path = "src/verify_published_objects.rs"
 
 [dependencies]
 function-identity = { path = "../../representations/function-identity" }
-selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "../../pipeline/01_select/02_selected-instructions-to-selected-instructions" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 register-model = { path = "../../targets/register-model" }
 register-environment = { path = "../../targets/register-environment" }

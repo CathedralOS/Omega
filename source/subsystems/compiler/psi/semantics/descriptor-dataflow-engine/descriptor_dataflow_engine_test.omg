@@ -1,0 +1,295 @@
+use origin_set.omg as oset;
+use engine_dispatch.omg as edisp;
+
+public trait DescriptorDataflowEngineTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_origin_set_operations()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    mutable origins: [u64; 3] = [0u64, 0u64, 0u64];
+    assert_true(|oset|::origin_set_first(@origins[..0u64]) == 0u64);
+    assert_true(!|oset|::origin_set_contains(@origins[..0u64], 3u64));
+    let first: |oset|::OriginSetResult = |oset|::origin_set_insert(@mutable origins[..], 0u64, 3u64);
+    assert_true(first.ok && first.length == 1u64);
+    assert_true(|oset|::origin_set_first(@origins[..first.length]) == 3u64);
+    let duplicate: |oset|::OriginSetResult = |oset|::origin_set_insert(@mutable origins[..], first.length, 3u64);
+    assert_true(duplicate.ok && duplicate.length == 1u64);
+    let second: |oset|::OriginSetResult = |oset|::origin_set_insert(@mutable origins[..], duplicate.length, 1u64);
+    assert_true(second.ok && second.length == 2u64);
+    let third: |oset|::OriginSetResult = |oset|::origin_set_insert(@mutable origins[..], second.length, 2u64);
+    assert_true(third.ok && third.length == 3u64);
+    assert_true(origins[0u64] == 1u64 && origins[1u64] == 2u64 && origins[2u64] == 3u64);
+    let repeated: |oset|::OriginSetResult = |oset|::origin_set_insert(@mutable origins[..], third.length, 2u64);
+    assert_true(repeated.ok && repeated.length == 3u64);
+    let overflow: |oset|::OriginSetResult = |oset|::origin_set_insert(@mutable origins[..], repeated.length, 4u64);
+    assert_true(!overflow.ok && overflow.length == 0u64);
+
+    let other: [u64; 2] = [2u64, 4u64];
+    let endpoints: [u64; 2] = [1u64, 3u64];
+    assert_true(!|oset|::origin_set_is_subset(@other[..], @origins[..]));
+    assert_true(|oset|::origin_set_is_subset(@other[..1u64], @origins[..]));
+    assert_true(|oset|::origin_set_is_subset(@other[..0u64], @origins[..]));
+    assert_true(|oset|::origin_set_is_subset(@endpoints[..], @origins[..]));
+
+    mutable merged: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let union: |oset|::OriginSetResult = |oset|::origin_set_union(@origins[..], @other[..], @mutable merged[..]);
+    assert_true(union.ok && union.length == 4u64);
+    assert_true(merged[0u64] == 1u64 && merged[1u64] == 2u64 && merged[2u64] == 3u64 && merged[3u64] == 4u64);
+
+    let one_high: [u64; 1] = [5u64];
+    let many_low: [u64; 2] = [1u64, 9u64];
+    assert_true(|oset|::origin_set_cmp(@one_high[..], @many_low[..]) == 2u64);
+    assert_true(|oset|::origin_set_cmp(@many_low[..], @one_high[..]) == 1u64);
+    assert_true(|oset|::origin_set_cmp(@one_high[..], @one_high[..]) == 0u64);
+}
+
+public machine test_slice_rows_machine_table_and_depth()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    let contiguous: [u64; 3] = [1u64, 2u64, 3u64];
+    let rows: [u64; 3] = [10u64, 20u64, 30u64];
+    let second: |edisp|::LookupResult = |edisp|::slice_rows_unique(@contiguous[..], @rows[..], 2u64);
+    assert_true(second.found && second.value == 20u64);
+    let missing: |edisp|::LookupResult = |edisp|::slice_rows_unique(@contiguous[..], @rows[..], 4u64);
+    assert_true(!missing.found);
+    let mismatch: |edisp|::LookupResult = |edisp|::slice_rows_unique(@contiguous[..], @rows[..2u64], 1u64);
+    assert_true(!mismatch.found);
+
+    // Probe the first and last rows of duplicate runs, then a sparse duplicate.
+    let repeated: [u64; 7] = [1u64, 2u64, 2u64, 5u64, 5u64, 20u64, 20u64];
+    let repeated_rows: [u64; 7] = [10u64, 20u64, 21u64, 50u64, 51u64, 200u64, 201u64];
+    let first: |edisp|::LookupResult = |edisp|::slice_rows_unique(@repeated[..], @repeated_rows[..], 1u64);
+    assert_true(first.found && first.value == 10u64);
+    let left_duplicate: |edisp|::LookupResult = |edisp|::slice_rows_unique(@repeated[..], @repeated_rows[..], 2u64);
+    let right_duplicate: |edisp|::LookupResult = |edisp|::slice_rows_unique(@repeated[..], @repeated_rows[..], 5u64);
+    let sparse_duplicate: |edisp|::LookupResult = |edisp|::slice_rows_unique(@repeated[..], @repeated_rows[..], 20u64);
+    assert_true(!left_duplicate.found && !right_duplicate.found && !sparse_duplicate.found);
+
+    mutable keys: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable values: [u64; 3] = [0u64, 0u64, 0u64];
+    let initial: |edisp|::MachineTableUpdate = |edisp|::machine_table_insert(@mutable keys[..], @mutable values[..], 0u64, 2u64, 200u64);
+    assert_true(initial.ok && initial.length == 1u64);
+    let appended: |edisp|::MachineTableUpdate = |edisp|::machine_table_insert(@mutable keys[..], @mutable values[..], initial.length, 5u64, 500u64);
+    assert_true(appended.ok && appended.length == 2u64);
+    let inserted: |edisp|::MachineTableUpdate = |edisp|::machine_table_insert(@mutable keys[..], @mutable values[..], appended.length, 3u64, 300u64);
+    assert_true(inserted.ok && inserted.length == 3u64);
+    let replaced: |edisp|::MachineTableUpdate = |edisp|::machine_table_insert(@mutable keys[..], @mutable values[..], inserted.length, 3u64, 333u64);
+    assert_true(replaced.ok && replaced.length == 3u64);
+    let middle: |edisp|::LookupResult = |edisp|::machine_table_get(@keys[..], @values[..], 3u64);
+    let last: |edisp|::LookupResult = |edisp|::machine_table_get(@keys[..], @values[..], 5u64);
+    assert_true(middle.found && middle.value == 333u64);
+    assert_true(last.found && last.value == 500u64);
+
+    // Depth bound = 128
+    assert_true(|edisp|::descriptor_read_depth_can_enter(0u64));
+    assert_true(|edisp|::descriptor_read_depth_can_enter(127u64));
+    assert_true(!|edisp|::descriptor_read_depth_can_enter(128u64));
+}
+
+public machine test_machine_table_preserves_ninth_entry()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    mutable keys: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 0u64];
+    mutable values: [u64; 9] = [10u64, 20u64, 30u64, 40u64, 50u64, 60u64, 70u64, 80u64, 0u64];
+    let unset: |edisp|::LookupResult = |edisp|::slice_rows_unique(@keys[8u64..], @values[8u64..], 0u64);
+    assert_true(!unset.found);
+    let mismatch: |edisp|::MachineTableUpdate = |edisp|::machine_table_insert(@mutable keys[..], @mutable values[..8u64], 8u64, 8u64, 800u64);
+    assert_true(!mismatch.ok && mismatch.length == 8u64 && values[7u64] == 80u64);
+    let invalid: |edisp|::MachineTableUpdate = |edisp|::machine_table_insert(@mutable keys[..], @mutable values[..], 8u64, 0u64, 99u64);
+    assert_true(!invalid.ok && invalid.length == 8u64);
+    let full: |edisp|::MachineTableUpdate = |edisp|::machine_table_insert(@mutable keys[..8u64], @mutable values[..8u64], 8u64, 9u64, 90u64);
+    assert_true(!full.ok && full.length == 8u64);
+    let extended: |edisp|::MachineTableUpdate = |edisp|::machine_table_insert(@mutable keys[..], @mutable values[..], full.length, 9u64, 90u64);
+    assert_true(extended.ok && extended.length == 9u64);
+    let ninth: |edisp|::LookupResult = |edisp|::machine_table_get(@keys[..extended.length], @values[..extended.length], 9u64);
+    assert_true(ninth.found && ninth.value == 90u64);
+    let prior: |edisp|::LookupResult = |edisp|::machine_table_get(@keys[..], @values[..], 8u64);
+    assert_true(prior.found && prior.value == 80u64);
+    let zero: |edisp|::LookupResult = |edisp|::machine_table_get(@keys[..], @values[..], 0u64);
+    assert_true(!zero.found);
+}
+
+public machine test_dispatch_join_checks_all_realizations()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    let observed: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
+        coverage: |edisp|::EffectCoverage::Observed,
+        write_mask: 3u64,
+        invalidates_contents: false,
+        contents_compatible: true
+    };
+    let located: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
+        coverage: |edisp|::EffectCoverage::IncompleteLocated,
+        write_mask: 6u64,
+        invalidates_contents: false,
+        contents_compatible: true
+    };
+    let unlocated: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
+        coverage: |edisp|::EffectCoverage::IncompleteUnlocated,
+        write_mask: 0u64,
+        invalidates_contents: false,
+        contents_compatible: true
+    };
+    let declared: [u64; 2] = [3u64, 9u64];
+    let paths: [u64; 6] = [3u64, 9u64, 3u64, 9u64, 9u64, 3u64];
+    mutable targets: [|edisp|::DispatchRealization; 3] = [
+        |edisp|::DispatchRealization { effects: located, path_start: 0u64, path_end: 2u64 },
+        |edisp|::DispatchRealization { effects: unlocated, path_start: 2u64, path_end: 4u64 },
+        |edisp|::DispatchRealization { effects: observed, path_start: 4u64, path_end: 6u64 }
+    ];
+    targets[2u64].effects.invalidates_contents = true;
+    let empty: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @declared[..], @paths[..], @targets[..0u64]);
+    assert_true(empty.write_mask == 3u64 && empty.contents_compatible);
+    let first: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @declared[..], @paths[..], @targets[..1u64]);
+    assert_true(
+        match first.coverage {
+            |edisp|::EffectCoverage::IncompleteLocated -> true,
+            _ -> false
+        }
+    );
+    assert_true(first.write_mask == 7u64 && first.contents_compatible && !first.invalidates_contents);
+    let joined: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @declared[..], @paths[..], @targets[..]);
+    assert_true(
+        match joined.coverage {
+            |edisp|::EffectCoverage::IncompleteUnlocated -> true,
+            _ -> false
+        }
+    );
+    assert_true(joined.write_mask == 0u64 && !joined.contents_compatible && joined.invalidates_contents);
+
+    // A short span, malformed span or invalid identity cannot preserve the layout.
+    targets[0u64].path_end = 1u64;
+    let short: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @declared[..], @paths[..], @targets[..]);
+    assert_true(!short.contents_compatible && short.invalidates_contents);
+    targets[0u64].path_end = 7u64;
+    let missing: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @declared[..], @paths[..], @targets[..1u64]);
+    assert_true(!missing.contents_compatible);
+    targets[0u64].path_end = 2u64;
+    let invalid: [u64; 2] = [3u64, 0u64];
+    let zero: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @invalid[..], @invalid[..], @targets[..1u64]);
+    assert_true(!zero.contents_compatible);
+}
+
+machine interface_body(
+    start: u64,
+    end: u64
+) -> |edisp|::InterfaceBody {
+    |edisp|::InterfaceBody {
+        has_unresolved_contents_writes: false,
+        graph_valid: true,
+        has_unknown_argument_contents: false,
+        invalidates_contents: false,
+        callee_start: start,
+        callee_end: end
+    }
+}
+
+public machine test_empty_interface_reachable_calls()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    mutable input: |edisp|::EmptyInterfaceInput;
+    // Two arms share body 4, which calls the root. Body 5 is unreachable.
+    mutable bodies: [|edisp|::InterfaceBody; 5] = [
+        interface_body(0u64, 3u64),
+        interface_body(3u64, 4u64),
+        interface_body(4u64, 5u64),
+        interface_body(5u64, 6u64),
+        interface_body(6u64, 6u64)
+    ];
+    bodies[4u64].invalidates_contents = true;
+    mutable callees: [u64; 6] = [2u64, 3u64, 3u64, 4u64, 4u64, 1u64];
+    mutable links: [u64; 5];
+    assert_true(|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    bodies[1u64].invalidates_contents = true;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    bodies[1u64].invalidates_contents = false;
+    bodies[2u64].graph_valid = false;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    bodies[2u64].graph_valid = true;
+    bodies[3u64].has_unresolved_contents_writes = true;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    bodies[3u64].has_unresolved_contents_writes = false;
+    bodies[3u64].has_unknown_argument_contents = true;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    bodies[3u64].has_unknown_argument_contents = false;
+    callees[5u64] = 5u64;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    callees[5u64] = 0u64;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    callees[5u64] = 1u64;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..3u64], @callees[..], @mutable links[..]));
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..5u64], @mutable links[..]));
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..4u64]));
+    assert_true(|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+    input.has_writable_param_slots = true;
+    assert_true(!|edisp|::empty_interface_eligible(input, @bodies[..], @callees[..], @mutable links[..]));
+}
+
+public machine test_origin_set_fast_append_and_slice_extend()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    let sorted_input: [u64; 4] = [2u64, 5u64, 9u64, 14u64];
+    mutable storage: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let built: |oset|::OriginSetResult = |oset|::origin_set_from_slice(@mutable storage[..], @sorted_input[..]);
+    assert_true(built.ok && built.length == 4u64);
+    assert_true(|oset|::origin_set_cmp(@storage[..built.length], @sorted_input[..]) == 0u64);
+    let extra: [u64; 4] = [14u64, 1u64, 5u64, 20u64];
+    let extended: |oset|::OriginSetResult = |oset|::origin_set_extend_slice(@mutable storage[..], built.length, @extra[..]);
+    let expected: [u64; 6] = [1u64, 2u64, 5u64, 9u64, 14u64, 20u64];
+    assert_true(extended.ok && extended.length == 6u64);
+    assert_true(|oset|::origin_set_cmp(@storage[..], @expected[..]) == 0u64);
+}
+
+public machine test_union_retains_all_distinct_origins()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    let odd: [u64; 5] = [1u64, 3u64, 5u64, 7u64, 9u64];
+    let even: [u64; 4] = [2u64, 4u64, 6u64, 8u64];
+    mutable storage: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let short: |oset|::OriginSetResult = |oset|::origin_set_union(@odd[..], @even[..], @mutable storage[..8u64]);
+    assert_true(!short.ok && short.length == 0u64);
+    let merged: |oset|::OriginSetResult = |oset|::origin_set_union(@odd[..], @even[..], @mutable storage[..]);
+    assert_true(merged.ok && merged.length == 9u64);
+    assert_true(|oset|::origin_set_is_subset(@odd[..], @storage[..merged.length]));
+    assert_true(|oset|::origin_set_is_subset(@even[..], @storage[..merged.length]));
+    let reversed: |oset|::OriginSetResult = |oset|::origin_set_union(@even[..], @odd[..], @mutable storage[..]);
+    let expected: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
+    assert_true(reversed.ok && |oset|::origin_set_cmp(@storage[..reversed.length], @expected[..]) == 0u64);
+    assert_true(!|oset|::origin_set_contains(@storage[..], 10u64));
+    let identical: |oset|::OriginSetResult = |oset|::origin_set_union(@odd[..], @odd[..], @mutable storage[..5u64]);
+    assert_true(identical.ok && |oset|::origin_set_cmp(@storage[..identical.length], @odd[..]) == 0u64);
+    let empty: |oset|::OriginSetResult = |oset|::origin_set_union(@odd[..0u64], @even[..0u64], @mutable storage[..0u64]);
+    assert_true(empty.ok && empty.length == 0u64);
+
+    let unordered: [u64; 10] = [8u64, 6u64, 2u64, 5u64, 1u64, 2u64, 9u64, 7u64, 3u64, 4u64];
+    let truncated: |oset|::OriginSetResult = |oset|::origin_set_from_slice(@mutable storage[..8u64], @unordered[..]);
+    assert_true(!truncated.ok && truncated.length == 0u64);
+    let built: |oset|::OriginSetResult = |oset|::origin_set_from_slice(@mutable storage[..], @unordered[..]);
+    assert_true(built.ok && built.length == 9u64);
+    assert_true(|oset|::origin_set_is_subset(@odd[..], @storage[..built.length]));
+    assert_true(|oset|::origin_set_is_subset(@even[..], @storage[..built.length]));
+}

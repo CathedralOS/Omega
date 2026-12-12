@@ -8,12 +8,12 @@ From this directory, publish the selected Build with the bundled library.
 omega --emit-psi /tmp/linux_x86_64.psi --target linux_x86_64 --build-input build.omg --build-input main.omg build.omg
 ```
 
-The compiler built from main at `9ae8f7c6699` republished this fixture after [#10931](https://github.com/CathedralOS/Omega/pull/10931) switched publication-record sequence and string lengths to unsigned LEB128. Two invocations produced identical bytes from the same 57 source files. `OMEGA_LIBRARY_ROOT` selected `source/library`.
+The compiler built with the validator changes on base `ee398b644da` published this fixture with semantic format marker 323. Two invocations with `OMEGA_LIBRARY_ROOT` set to `source/library` produced identical bytes from 59 source files.
 
 | Input or receipt | Digest (BLAKE3) |
 | --- | --- |
-| Canonical artifact manifest | `72319df42591f75f6bf837bde82d2b71f28aa9abfda0be38a335867d58c35822` |
-| Saved file BLAKE3, 174250 bytes | `7cb67fd5e35852a08ded51b42544fd95f92d8befbc0fe92a580921b2b608257b` |
+| Canonical artifact manifest | `18887f17637e9252b7df78edecf3b582941767bbb2b7533ecf91052ca9eafd3e` |
+| Saved file BLAKE3, 176213 bytes | `cd552d6f6bd71d48d415ae4b4a6939c92e30c551855f6b7e133039cc7b7c4c3c` |
 | main.omg BLAKE3 | `6fea87625108beed0ee0779d213066954fc5a342b2ce1019fe4395de37c29e86` |
 | build.omg BLAKE3 | `c6671a79100921271f350cf5f8ff886fc6a4f5d11b0bec872fdb7c2575fd5b1e` |
 | `source/library/system/targets/linux_x86_64/entry.omg` BLAKE3 | `a8183d229a806ab56089c0a88a2536902792620c4235ebd27a3d06e3b763739b` |

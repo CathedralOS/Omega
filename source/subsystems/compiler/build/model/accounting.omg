@@ -1,6 +1,6 @@
 // Deterministic resource accounting for compile-time Build evaluations:
 // aggregate session sponsors, per-invocation accounts, movable storage leases,
-// and atomic pure-usage replay.
+// and atomic cached usage accounting.
 // Mirrors `source-rust/subsystems/compiler/build/model/accounting.rs` and
 // `accounting/invocation.rs` 1:1.
 
@@ -8,12 +8,12 @@ use contracts.omg as c;
 
 public const U64_MAX: u64 = 18446744073709551615u64;
 
-public const REPLAY_OK: u8 = 0u8;
-public const REPLAY_ERR_INVALID_USAGE: u8 = 1u8;
-public const REPLAY_ERR_MEASUREMENT_MISMATCH: u8 = 2u8;
-public const REPLAY_ERR_EFFECTFUL_USAGE: u8 = 3u8;
-public const REPLAY_ERR_OVERFLOW: u8 = 4u8;
-public const REPLAY_ERR_LIMIT_REACHED: u8 = 5u8;
+public const CHARGE_OK: u8 = 0u8;
+public const CHARGE_ERR_INVALID_USAGE: u8 = 1u8;
+public const CHARGE_ERR_MEASUREMENT_MISMATCH: u8 = 2u8;
+public const CHARGE_ERR_EFFECTFUL_USAGE: u8 = 3u8;
+public const CHARGE_ERR_OVERFLOW: u8 = 4u8;
+public const CHARGE_ERR_LIMIT_REACHED: u8 = 5u8;
 
 public data CheckedU64 [copy] {
     ok: bool;
@@ -525,7 +525,7 @@ machine charged_total(
     }
 }
 
-public data ReplayResult [copy] {
+public data UsageChargeResult [copy] {
     error: u8;
     usage: |c|::BuildEvaluationUsage;
 }
@@ -533,24 +533,24 @@ public data ReplayResult [copy] {
 public machine sponsor_charge_pure_usage(
     sponsor: @mutable BuildEvaluationSponsor,
     usage: |c|::BuildEvaluationUsage
-) -> ReplayResult {
+) -> UsageChargeResult {
     match |c|::usage_validate(@usage) != |c|::USAGE_OK {
-        true -> ReplayResult { error: REPLAY_ERR_INVALID_USAGE, usage: usage },
+        true -> UsageChargeResult { error: CHARGE_ERR_INVALID_USAGE, usage: usage },
         _ ->
             match !|c|::measurement_eq(usage.measurement, sponsor.measurement) {
-                true -> ReplayResult { error: REPLAY_ERR_MEASUREMENT_MISMATCH, usage: usage },
+                true -> UsageChargeResult { error: CHARGE_ERR_MEASUREMENT_MISMATCH, usage: usage },
                 _ ->
                     match usage.filesystem_operation_attempts != 0u64 {
-                        true -> ReplayResult { error: REPLAY_ERR_EFFECTFUL_USAGE, usage: usage },
-                        _ -> apply_replay(sponsor, usage)
+                        true -> UsageChargeResult { error: CHARGE_ERR_EFFECTFUL_USAGE, usage: usage },
+                        _ -> apply_charge(sponsor, usage)
                     }
             }
     }
 
-    machine apply_replay(
+    machine apply_charge(
         sponsor: @mutable BuildEvaluationSponsor,
         usage: |c|::BuildEvaluationUsage
-    ) -> ReplayResult {
+    ) -> UsageChargeResult {
         let w: CheckedU64 = charged_total(sponsor.work_units, usage.work_units, sponsor.limits.work_budget);
         let l: CheckedU64 = charged_total(sponsor.build_log_bytes, usage.build_log_bytes, sponsor.limits.maximum_build_log_bytes);
         let rc: CheckedU64 = charged_total(sponsor.result_storage_cells, usage.result_storage_cells, sponsor.limits.maximum_result_storage_cells);
@@ -560,10 +560,10 @@ public machine sponsor_charge_pure_usage(
         let any_overflow: bool = (!w.ok && w.value == 0u64) || (!l.ok && l.value == 0u64) || (!rc.ok && rc.value == 0u64) || (!rb.ok && rb.value == 0u64)
             || (!lc.ok && lc.value == 0u64) || (!lb.ok && lb.value == 0u64);
         match any_overflow {
-            true -> ReplayResult { error: REPLAY_ERR_OVERFLOW, usage: usage },
+            true -> UsageChargeResult { error: CHARGE_ERR_OVERFLOW, usage: usage },
             _ ->
                 match w.ok && l.ok && rc.ok && rb.ok && lc.ok && lb.ok {
-                    false -> ReplayResult { error: REPLAY_ERR_LIMIT_REACHED, usage: usage },
+                    false -> UsageChargeResult { error: CHARGE_ERR_LIMIT_REACHED, usage: usage },
                     _ -> {
                         mutable updated: |c|::BuildEvaluationUsage = usage;
                         updated.has_sponsor_schema_version = true;
@@ -588,7 +588,7 @@ public machine sponsor_charge_pure_usage(
                         updated.session_peak_live_storage_cells = max_u64(sponsor.peak_live_storage_cells, lc.value);
                         updated.session_peak_live_payload_bytes = max_u64(sponsor.peak_live_payload_bytes, lb.value);
                         match |c|::usage_validate(@updated) != |c|::USAGE_OK {
-                            true -> ReplayResult { error: REPLAY_ERR_INVALID_USAGE, usage: usage },
+                            true -> UsageChargeResult { error: CHARGE_ERR_INVALID_USAGE, usage: usage },
                             _ -> {
                                 sponsor.work_units = w.value;
                                 sponsor.build_log_bytes = l.value;
@@ -596,7 +596,7 @@ public machine sponsor_charge_pure_usage(
                                 sponsor.result_payload_bytes = rb.value;
                                 sponsor.peak_live_storage_cells = updated.session_peak_live_storage_cells;
                                 sponsor.peak_live_payload_bytes = updated.session_peak_live_payload_bytes;
-                                ReplayResult { error: REPLAY_OK, usage: updated }
+                                UsageChargeResult { error: CHARGE_OK, usage: updated }
                             }
                         }
                     }

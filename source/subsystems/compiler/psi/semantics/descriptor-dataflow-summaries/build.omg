@@ -1,0 +1,8 @@
+use descriptor_dataflow_summaries_test.omg as rstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_descriptor_dataflow_summaries" };
+    _ = builder.tests.group::<|rstest|::DescriptorDataflowSummariesTests::run>();
+}

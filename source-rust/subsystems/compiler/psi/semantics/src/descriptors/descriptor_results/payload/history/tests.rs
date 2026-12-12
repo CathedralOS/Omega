@@ -117,7 +117,7 @@ fn shared_history_refuses_another_inventory_or_same_coordinate_graph() {
     history
         .current_payload_contract_in(&mut views, entry, root)
         .unwrap();
-    assert!(history.replay.cached.is_some());
+    assert!(history.dataflow.prior_cut.is_some());
 
     let mut borrowed = DescriptorAnalysis::with_borrowed_storage_slots(&[], &graph);
     assert_eq!(
@@ -134,11 +134,11 @@ fn shared_history_refuses_another_inventory_or_same_coordinate_graph() {
             .err(),
         Some("payload history analysis belongs to another immutable source graph")
     );
-    assert!(history.replay.cached.is_some());
+    assert!(history.dataflow.prior_cut.is_some());
     history
         .current_payload_contract_in(&mut views, entry, root)
         .unwrap();
-    assert_eq!(history.replay.inventory, Some(DescriptorSlotKind::Views));
+    assert_eq!(history.dataflow.inventory, Some(DescriptorSlotKind::Views));
 }
 
 #[test]
@@ -904,7 +904,7 @@ fn rereads_preserve_common_observation_but_writes_and_instances_retire_it() {
 /// The machine stores `value` through a header that borrows one element of
 /// `owner`. `index` is `Some` when the element is written as a fixed index
 /// and `None` when it is chosen by a runtime index, which is how a slice
-/// element arrives. Returns what the replay knows afterwards about the owner
+/// element arrives. Returns what the analysis knows afterwards about the owner
 /// and about the header, as `(path, value identity)` pairs.
 fn facts_after_an_element_store(
     length: u64,
@@ -1115,7 +1115,7 @@ fn facts_after_an_element_store(
 }
 
 /// `slice[index] = value` may have written any element of the array behind
-/// the slice. The replay must forget what it knew about each of them and
+/// the slice. The analysis must forget what it knew about each of them and
 /// must not credit any of them with the stored value's facts. Only the
 /// borrowed element itself, and a destination that is certain, hold the
 /// stored value afterwards.

@@ -41,7 +41,7 @@ impl TypeSlot {
 }
 
 /// Classification of a deduplicated non-empty slot in a `SlotInventoryTemplate`
-/// for `Replay::initial`, matching the last-write-wins order of unknown contents
+/// for `DescriptorDataflow::initial`, matching the last-write-wins order of unknown contents
 /// followed by slots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InitialSlotKind {
@@ -50,7 +50,7 @@ pub(crate) enum InitialSlotKind {
     UnknownOther,
 }
 
-/// Pre-sorted, deduplicated non-empty initial slot entry for `Replay::initial`.
+/// Pre-sorted, deduplicated non-empty initial slot entry for `DescriptorDataflow::initial`.
 pub(crate) struct SortedInitialSlot {
     pub(crate) path: Vec<DescriptorPathSegment>,
     pub(crate) kind: InitialSlotKind,
@@ -67,10 +67,10 @@ pub(crate) struct SlotInventoryTemplate {
     pub(crate) sorted_slot_indices: Vec<u32>,
     pub(crate) unknown_contents: Vec<(
         Vec<DescriptorPathSegment>,
-        crate::descriptors::replay::UnknownContentsKind,
+        crate::descriptors::dataflow::UnknownContentsKind,
     )>,
     /// Strictly sorted, deduplicated non-empty slots across `unknown_contents`
-    /// and `slots`, pre-classified so `Replay::initial` avoids re-sorting and
+    /// and `slots`, pre-classified so `DescriptorDataflow::initial` avoids re-sorting and
     /// per-slot `Referent` scans.
     pub(crate) sorted_non_empty: Vec<SortedInitialSlot>,
     /// True when the last empty-path entry in `unknown_contents` (if any) has
@@ -90,7 +90,7 @@ const CONTAINS_CONCRETE_REFERENCE_KNOWN: u8 = 1 << 4;
 const CONTAINS_CONCRETE_REFERENCE_VALUE: u8 = 1 << 5;
 
 /// Pre-indexed view over a module's structural type declarations so descriptor
-/// replay resolves types, inline carriers, leaf carriers and representation
+/// dataflow resolves types, inline carriers, leaf carriers and representation
 /// Lifetime-free structural type lookup tables detached from a module slice.
 pub(crate) struct ReusableStructuralTypeIndex {
     len: usize,

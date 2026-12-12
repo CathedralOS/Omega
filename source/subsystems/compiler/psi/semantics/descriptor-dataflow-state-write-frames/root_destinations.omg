@@ -1,0 +1,734 @@
+/*
+Semantics/descriptor-dataflow-state-write-frames/root_destinations.omg:
+1:1 Omega port of:
+- `descriptors/dataflow/engine/states.rs::RankTable` (flat sorted `(block_id, op_index) -> rank` lookup),
+- `descriptors/dataflow/engine/transfer.rs::{WeakParams, DestEntry, RootDestinations}` (flat sorted
+  `all` and `strong_only` tables with exact, prefix, and sorted-successor descendant overlap checks).
+*/
+
+public const RD_MAX_ENTRIES: u64 = 16u64;
+public const RD_MAX_SEGMENTS: u64 = 4u64;
+
+public data RankEntry [copy] {
+    block_id: u64;
+    op_index: u64;
+    rank: u64;
+}
+
+public data RankTable [copy] {
+    entries: [RankEntry; 16];
+    len: u64;
+}
+
+public data RankLookup [copy] {
+    found: bool;
+    rank: u64;
+}
+
+public machine rank_table_reset(
+    table: @mutable RankTable
+)
+    reaches none
+{
+    table.len = 0u64;
+}
+
+machine rank_pos_cmp(
+    a_block: u64,
+    a_op: u64,
+    b_block: u64,
+    b_op: u64
+) -> i8
+    reaches none
+{
+    match a_block < b_block {
+        true -> -1i8,
+        false ->
+            match a_block > b_block {
+                true -> 1i8,
+                false ->
+                    match a_op < b_op {
+                        true -> -1i8,
+                        false ->
+                            match a_op > b_op {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+machine rank_lower_bound(
+    entries: @[RankEntry],
+    lo: u64,
+    span: u64,
+    block_id: u64,
+    op_index: u64
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: RankEntry = entries[mid];
+                    match rank_pos_cmp(entry.block_id, entry.op_index, block_id, op_index) < 0i8 {
+                        true -> rank_lower_bound(entries, mid + 1u64, span_m1 - half, block_id, op_index),
+                        false -> rank_lower_bound(entries, lo, half, block_id, op_index)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine rank_shift_right(
+    table: @mutable RankTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < RD_MAX_ENTRIES
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            table.entries[cur] = table.entries[cur - 1u64];
+            rank_shift_right(table, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine rank_table_insert(
+    table: @mutable RankTable,
+    block_id: u64,
+    op_index: u64,
+    rank: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = table.len;
+    transition len <= RD_MAX_ENTRIES {
+        true -> {
+            let pos: u64 = rank_lower_bound(@table.entries[0u64..len], 0u64, len, block_id, op_index);
+            let hit: bool = match pos < len {
+                true -> rank_pos_cmp(table.entries[pos].block_id, table.entries[pos].op_index, block_id, op_index) == 0i8,
+                _ -> false
+            };
+            transition hit {
+                true -> {
+                    table.entries[pos].rank = rank;
+                    true
+                },
+                _ -> {
+                    transition len < RD_MAX_ENTRIES && pos <= len {
+                        true -> {
+                            rank_shift_right(table, pos, len);
+                            table.entries[pos] = RankEntry { block_id: block_id, op_index: op_index, rank: rank };
+                            table.len = len + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine rank_table_get(
+    table: @RankTable,
+    block_id: u64,
+    op_index: u64
+) -> RankLookup
+    reaches none
+{
+    let len: u64 = table.len;
+    transition len <= RD_MAX_ENTRIES {
+        true -> {
+            let pos: u64 = rank_lower_bound(@table.entries[0u64..len], 0u64, len, block_id, op_index);
+            transition pos < len {
+                true -> {
+                    let entry: RankEntry = table.entries[pos];
+                    match rank_pos_cmp(entry.block_id, entry.op_index, block_id, op_index) == 0i8 {
+                        true -> RankLookup { found: true, rank: entry.rank },
+                        false -> RankLookup { found: false, rank: 0u64 }
+                    }
+                },
+                _ -> RankLookup { found: false, rank: 0u64 }
+            }
+        },
+        _ -> RankLookup { found: false, rank: 0u64 }
+    }
+}
+
+// WeakParams state encoding: 0 = None, 1 = One(param), 2 = Multiple.
+public data WeakParams [copy] {
+    kind: u64;
+    param: u64;
+}
+
+public machine weak_params_none(
+) -> WeakParams
+    reaches none
+{
+    WeakParams { kind: 0u64, param: 0u64 }
+}
+
+public machine weak_params_insert(
+    wp: WeakParams,
+    param: u64
+) -> WeakParams
+    reaches none
+{
+    match wp.kind == 0u64 {
+        true -> WeakParams { kind: 1u64, param: param },
+        false ->
+            match wp.kind == 1u64 && wp.param == param {
+                true -> wp,
+                false -> WeakParams { kind: 2u64, param: 0u64 }
+            }
+    }
+}
+
+public machine weak_params_has_other_than(
+    wp: WeakParams,
+    param: u64
+) -> bool
+    reaches none
+{
+    match wp.kind == 0u64 {
+        true -> false,
+        false ->
+            match wp.kind == 1u64 {
+                true -> wp.param != param,
+                false -> true
+            }
+    }
+}
+
+public data DestPath [copy] {
+    len: u64;
+    segs: [u64; 4];
+}
+
+public machine dest_path_make(
+    len: u64,
+    s0: u64,
+    s1: u64,
+    s2: u64,
+    s3: u64
+) -> DestPath
+    reaches none
+{
+    let clamped: u64 = match len > RD_MAX_SEGMENTS {
+        true -> RD_MAX_SEGMENTS,
+        false -> len
+    };
+    DestPath { len: clamped, segs: [s0, s1, s2, s3] }
+}
+
+public machine dest_path_prefix(
+    path: DestPath,
+    prefix_len: u64
+) -> DestPath
+    reaches none
+{
+    let clamped: u64 = match prefix_len > path.len {
+        true -> path.len,
+        false -> prefix_len
+    };
+    let final_len: u64 = match clamped > RD_MAX_SEGMENTS {
+        true -> RD_MAX_SEGMENTS,
+        false -> clamped
+    };
+    DestPath { len: final_len, segs: path.segs }
+}
+
+machine dest_path_cmp_loop(
+    a: DestPath,
+    b: DestPath,
+    i: u64,
+    min_len: u64,
+    a_len: u64,
+    b_len: u64
+) -> i8
+    requires i <= min_len && min_len <= RD_MAX_SEGMENTS
+    reaches none
+    terminates by min_len - i
+{
+    match i < min_len {
+        true -> {
+            let sa: u64 = a.segs[i];
+            let sb: u64 = b.segs[i];
+            match sa < sb {
+                true -> -1i8,
+                false ->
+                    match sa > sb {
+                        true -> 1i8,
+                        false -> dest_path_cmp_loop(a, b, i + 1u64, min_len, a_len, b_len)
+                    }
+            }
+        },
+        false ->
+            match a_len < b_len {
+                true -> -1i8,
+                false ->
+                    match a_len > b_len {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            }
+    }
+}
+
+public machine dest_path_cmp(
+    a: DestPath,
+    b: DestPath
+) -> i8
+    reaches none
+{
+    let a_len: u64 = match a.len > RD_MAX_SEGMENTS {
+        true -> RD_MAX_SEGMENTS,
+        false -> a.len
+    };
+    let b_len: u64 = match b.len > RD_MAX_SEGMENTS {
+        true -> RD_MAX_SEGMENTS,
+        false -> b.len
+    };
+    let min_len: u64 = match a_len < b_len {
+        true -> a_len,
+        false -> b_len
+    };
+    dest_path_cmp_loop(a, b, 0u64, min_len, a_len, b_len)
+}
+
+machine dest_path_starts_with_loop(
+    full: DestPath,
+    prefix: DestPath,
+    i: u64,
+    p_len: u64
+) -> bool
+    requires i <= p_len && p_len <= RD_MAX_SEGMENTS
+    reaches none
+    terminates by p_len - i
+{
+    match i < p_len {
+        true ->
+            match full.segs[i] != prefix.segs[i] {
+                true -> false,
+                false -> dest_path_starts_with_loop(full, prefix, i + 1u64, p_len)
+            },
+        false -> true
+    }
+}
+
+public machine dest_path_starts_with(
+    full: DestPath,
+    prefix: DestPath
+) -> bool
+    reaches none
+{
+    let f_len: u64 = match full.len > RD_MAX_SEGMENTS {
+        true -> RD_MAX_SEGMENTS,
+        false -> full.len
+    };
+    let p_len: u64 = match prefix.len > RD_MAX_SEGMENTS {
+        true -> RD_MAX_SEGMENTS,
+        false -> prefix.len
+    };
+    match p_len > f_len {
+        true -> false,
+        false -> dest_path_starts_with_loop(full, prefix, 0u64, p_len)
+    }
+}
+
+public data DestEntry [copy] {
+    has_strong: bool;
+    strong_param: u64;
+    weak: WeakParams;
+}
+
+public data DestAllEntry [copy] {
+    path: DestPath;
+    entry: DestEntry;
+}
+
+public data RootDestinations [copy] {
+    all: [DestAllEntry; 16];
+    all_len: u64;
+    strong_only: [DestPath; 16];
+    strong_len: u64;
+}
+
+public machine root_destinations_reset(
+    rd: @mutable RootDestinations
+)
+    reaches none
+{
+    rd.all_len = 0u64;
+    rd.strong_len = 0u64;
+}
+
+machine dest_all_lower_bound(
+    entries: @[DestAllEntry],
+    lo: u64,
+    span: u64,
+    path: DestPath
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match dest_path_cmp(entries[mid].path, path) < 0i8 {
+                        true -> dest_all_lower_bound(entries, mid + 1u64, span_m1 - half, path),
+                        false -> dest_all_lower_bound(entries, lo, half, path)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine dest_strong_lower_bound(
+    entries: @[DestPath],
+    lo: u64,
+    span: u64,
+    path: DestPath
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match dest_path_cmp(entries[mid], path) < 0i8 {
+                        true -> dest_strong_lower_bound(entries, mid + 1u64, span_m1 - half, path),
+                        false -> dest_strong_lower_bound(entries, lo, half, path)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine dest_all_shift_right(
+    rd: @mutable RootDestinations,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < RD_MAX_ENTRIES
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            rd.all[cur] = rd.all[cur - 1u64];
+            dest_all_shift_right(rd, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dest_strong_shift_right(
+    rd: @mutable RootDestinations,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < RD_MAX_ENTRIES
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            rd.strong_only[cur] = rd.strong_only[cur - 1u64];
+            dest_strong_shift_right(rd, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dest_all_contains(
+    rd: @RootDestinations,
+    path: DestPath
+) -> bool
+    reaches none
+{
+    let len: u64 = rd.all_len;
+    match len <= RD_MAX_ENTRIES {
+        true -> {
+            let pos: u64 = dest_all_lower_bound(@rd.all[0u64..len], 0u64, len, path);
+            match pos < len {
+                true -> dest_path_cmp(rd.all[pos].path, path) == 0i8,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine dest_strong_contains(
+    rd: @RootDestinations,
+    path: DestPath
+) -> bool
+    reaches none
+{
+    let len: u64 = rd.strong_len;
+    match len <= RD_MAX_ENTRIES {
+        true -> {
+            let pos: u64 = dest_strong_lower_bound(@rd.strong_only[0u64..len], 0u64, len, path);
+            match pos < len {
+                true -> dest_path_cmp(rd.strong_only[pos], path) == 0i8,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine insert_strong_only(
+    rd: @mutable RootDestinations,
+    path: DestPath
+) -> bool
+    reaches none
+{
+    let s_len: u64 = rd.strong_len;
+    transition s_len <= RD_MAX_ENTRIES {
+        true -> {
+            let s_pos: u64 = dest_strong_lower_bound(@rd.strong_only[0u64..s_len], 0u64, s_len, path);
+            let hit: bool = match s_pos < s_len {
+                true -> dest_path_cmp(rd.strong_only[s_pos], path) == 0i8,
+                _ -> false
+            };
+            transition hit {
+                true -> true,
+                _ -> {
+                    transition s_len < RD_MAX_ENTRIES && s_pos <= s_len {
+                        true -> {
+                            dest_strong_shift_right(rd, s_pos, s_len);
+                            rd.strong_only[s_pos] = path;
+                            rd.strong_len = s_len + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine root_destinations_insert(
+    rd: @mutable RootDestinations,
+    path: DestPath,
+    strong: bool,
+    parameter: u64
+) -> bool
+    reaches none
+{
+    let strong_ok: bool = match strong {
+        true -> insert_strong_only(rd, path),
+        false -> true
+    };
+    transition strong_ok {
+        false -> false,
+        true -> {
+            let a_len: u64 = rd.all_len;
+            transition a_len <= RD_MAX_ENTRIES {
+                true -> {
+                    let a_pos: u64 = dest_all_lower_bound(@rd.all[0u64..a_len], 0u64, a_len, path);
+                    let hit: bool = match a_pos < a_len {
+                        true -> dest_path_cmp(rd.all[a_pos].path, path) == 0i8,
+                        _ -> false
+                    };
+                    transition hit {
+                        true -> {
+                            match strong {
+                                true -> {
+                                    rd.all[a_pos].entry.has_strong = true;
+                                    rd.all[a_pos].entry.strong_param = parameter;
+                                },
+                                false -> {
+                                    rd.all[a_pos].entry.weak = weak_params_insert(rd.all[a_pos].entry.weak, parameter);
+                                }
+                            };
+                            true
+                        },
+                        _ -> {
+                            transition a_len < RD_MAX_ENTRIES && a_pos <= a_len {
+                                true -> {
+                                    dest_all_shift_right(rd, a_pos, a_len);
+                                    let new_entry: DestEntry = match strong {
+                                        true -> DestEntry {
+                                                has_strong: true,
+                                                strong_param: parameter,
+                                                weak: weak_params_none()
+                                            },
+                                        false -> DestEntry {
+                                                has_strong: false,
+                                                strong_param: 0u64,
+                                                weak: weak_params_insert(weak_params_none(), parameter)
+                                            }
+                                    };
+                                    rd.all[a_pos] = DestAllEntry { path: path, entry: new_entry };
+                                    rd.all_len = a_len + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine any_all_prefix_loop(
+    rd: @RootDestinations,
+    path: DestPath,
+    prefix_len: u64,
+    limit: u64
+) -> bool
+    requires prefix_len <= limit && limit <= RD_MAX_SEGMENTS
+    reaches none
+    terminates by limit - prefix_len
+{
+    match prefix_len < limit {
+        true ->
+            match dest_all_contains(rd, dest_path_prefix(path, prefix_len)) {
+                true -> true,
+                false -> any_all_prefix_loop(rd, path, prefix_len + 1u64, limit)
+            },
+        false -> false
+    }
+}
+
+machine any_strong_prefix_loop(
+    rd: @RootDestinations,
+    path: DestPath,
+    prefix_len: u64,
+    limit: u64
+) -> bool
+    requires prefix_len <= limit && limit <= RD_MAX_SEGMENTS
+    reaches none
+    terminates by limit - prefix_len
+{
+    match prefix_len < limit {
+        true ->
+            match dest_strong_contains(rd, dest_path_prefix(path, prefix_len)) {
+                true -> true,
+                false -> any_strong_prefix_loop(rd, path, prefix_len + 1u64, limit)
+            },
+        false -> false
+    }
+}
+
+public machine root_destinations_accepts(
+    rd: @RootDestinations,
+    path: DestPath,
+    strong: bool,
+    parameter: u64
+) -> bool
+    reaches none
+{
+    let a_len: u64 = rd.all_len;
+    let s_len: u64 = rd.strong_len;
+    transition a_len <= RD_MAX_ENTRIES && s_len <= RD_MAX_ENTRIES {
+        true -> {
+            let exact_pos: u64 = dest_all_lower_bound(@rd.all[0u64..a_len], 0u64, a_len, path);
+            let exact_hit: bool = match exact_pos < a_len {
+                true -> dest_path_cmp(rd.all[exact_pos].path, path) == 0i8,
+                _ -> false
+            };
+            let exact_ok: bool = match exact_hit {
+                true -> {
+                    let entry: DestEntry = rd.all[exact_pos].entry;
+                    match strong {
+                        true -> !entry.has_strong && !weak_params_has_other_than(entry.weak, parameter),
+                        false -> !entry.has_strong || entry.strong_param == parameter
+                    }
+                },
+                false -> true
+            };
+            transition exact_ok {
+                false -> false,
+                true -> {
+                    let p_len: u64 = match path.len > RD_MAX_SEGMENTS {
+                        true -> RD_MAX_SEGMENTS,
+                        false -> path.len
+                    };
+                    transition strong {
+                        true -> {
+                            transition any_all_prefix_loop(rd, path, 0u64, p_len) {
+                                true -> false,
+                                false -> {
+                                    let next_idx: u64 = match exact_hit && exact_pos < a_len {
+                                        true -> exact_pos + 1u64,
+                                        false -> exact_pos
+                                    };
+                                    match next_idx < a_len {
+                                        true -> !dest_path_starts_with(rd.all[next_idx].path, path),
+                                        _ -> true
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition any_strong_prefix_loop(rd, path, 0u64, p_len) {
+                                true -> false,
+                                false -> {
+                                    let s_pos: u64 = dest_strong_lower_bound(@rd.strong_only[0u64..s_len], 0u64, s_len, path);
+                                    let s_hit: bool = match s_pos < s_len {
+                                        true -> dest_path_cmp(rd.strong_only[s_pos], path) == 0i8,
+                                        _ -> false
+                                    };
+                                    let next_s: u64 = match s_hit && s_pos < s_len {
+                                        true -> s_pos + 1u64,
+                                        false -> s_pos
+                                    };
+                                    match next_s < s_len {
+                                        true -> !dest_path_starts_with(rd.strong_only[next_s], path),
+                                        _ -> true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}

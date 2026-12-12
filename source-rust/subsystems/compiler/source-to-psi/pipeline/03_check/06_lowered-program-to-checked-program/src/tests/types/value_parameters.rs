@@ -49,14 +49,14 @@ fn carried(
 ) {
     let mut consumer = lower(vec![specialization]).unwrap();
     let mut activity = ProofSearchActivity::default();
-    let generic = crate::prepare_replay(form, &mut activity).unwrap();
-    let mut replay = crate::prepare_replay(&mut consumer, &mut activity).unwrap();
+    let generic = crate::prepare_contract_checking(form, &mut activity).unwrap();
+    let mut checking = crate::prepare_contract_checking(&mut consumer, &mut activity).unwrap();
     let before = activity.started();
     let verdicts = reverify_specialization(
         &generic,
         found,
         id(1),
-        &mut replay,
+        &mut checking,
         id(1),
         &[],
         &mut activity,
@@ -307,14 +307,14 @@ fn actual_width_carry_refuses_a_foreign_owner_or_disagreeing_value_carriers() {
         .unwrap()
         .scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
     let mut activity = ProofSearchActivity::default();
-    let generic = crate::prepare_replay(&mut form, &mut activity).unwrap();
-    let mut replay = crate::prepare_replay(&mut consumer, &mut activity).unwrap();
+    let generic = crate::prepare_contract_checking(&mut form, &mut activity).unwrap();
+    let mut checking = crate::prepare_contract_checking(&mut consumer, &mut activity).unwrap();
     let before = activity.started();
     let moved = reverify_specialization(
         &generic,
         &found,
         id(1),
-        &mut replay,
+        &mut checking,
         id(1),
         &[],
         &mut activity,

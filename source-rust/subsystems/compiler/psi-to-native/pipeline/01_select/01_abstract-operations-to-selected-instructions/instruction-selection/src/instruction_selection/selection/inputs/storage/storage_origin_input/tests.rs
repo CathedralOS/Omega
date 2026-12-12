@@ -310,3 +310,64 @@ fn foreign_reference_origin_does_not_supply_unknown_or_cyclic_backing() {
     };
     assert!(origins(&function, vec![StructuralPathSegment::Referent]).is_err());
 }
+
+#[test]
+fn returned_views_preserve_read_order_and_only_expand_multiple_producers() {
+    let producer = |number| {
+        (
+            OperationId::new(number).unwrap(),
+            PlaceId::new(number).unwrap(),
+        )
+    };
+    let original = |number: u32| SelectedMemoryAccess {
+        instruction: selected_instructions::SelectedInstructionId(number),
+        origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(u64::from(number)).unwrap()),
+        place: PlaceId::new(u64::from(number)).unwrap(),
+        byte_offset: 8,
+        byte_count: 16,
+        role: R::ReadReturnedView {
+            producer: OperationId::new(u64::from(number)).unwrap(),
+        },
+    };
+    let expected = |instruction, number| SelectedMemoryAccess {
+        place: PlaceId::new(number).unwrap(),
+        byte_offset: 0,
+        byte_count: 0,
+        role: R::ReadReturnedView {
+            producer: OperationId::new(number).unwrap(),
+        },
+        ..original(instruction)
+    };
+    let mut reads: Vec<_> = (1..=5).map(original).collect();
+    let storage = reads.as_ptr();
+    let mut extra = Vec::new();
+    resolve_returned_views(&mut reads[0], 0, &[], &mut extra);
+    resolve_returned_views(&mut reads[1], 1, &[producer(8)], &mut extra);
+    insert_additional_reads(&mut reads, extra);
+    assert_eq!(reads.as_ptr(), storage);
+    assert_eq!(reads[0], original(1));
+    assert_eq!(reads[1], expected(2, 8));
+
+    let mut extra = Vec::new();
+    resolve_returned_views(
+        &mut reads[2],
+        2,
+        &[producer(9), producer(10), producer(11)],
+        &mut extra,
+    );
+    resolve_returned_views(&mut reads[4], 4, &[producer(6), producer(7)], &mut extra);
+    insert_additional_reads(&mut reads, extra);
+    assert_eq!(
+        reads,
+        [
+            original(1),
+            expected(2, 8),
+            expected(3, 9),
+            expected(3, 10),
+            expected(3, 11),
+            original(4),
+            expected(5, 6),
+            expected(5, 7),
+        ]
+    );
+}

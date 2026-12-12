@@ -4,7 +4,7 @@ Semantics/payload-reachability/entry_reachability_and_homes.omg:
 - `descriptors/descriptor_results/payload/reachability.rs::reaches_entry_with_incoming`
   using a dense boolean table `known_reaches_entry` indexed by position id
   (replacing `HashSet<DescriptorPosition>`),
-- `descriptors/replay/analysis/storage_queries.rs::match_reference_initializer`
+- `descriptors/dataflow/analysis/storage_queries.rs::match_reference_initializer`
   sorted pending home elimination (replacing `BTreeSet` in `borrowed_call_frame.rs`
   and `supply/packages/restoration.rs`).
 */

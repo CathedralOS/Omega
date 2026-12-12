@@ -156,7 +156,7 @@ use terminal_check_tables::{
 pub(crate) use discharge::{
     ArrivalDisposition, ArrivalOutcome, Bindings, CaseAnswer, ElaborationView, FormedMachine,
     Hypotheses, InferenceAnalyses, KnowledgeIndex, KnowledgeIndexPool, MachineStructure,
-    MachineStructures, ModuleReplays, Unbound, VerifiedAffine, VerifiedArrivalEvidence,
+    MachineStructures, ModuleCheckContext, Unbound, VerifiedAffine, VerifiedArrivalEvidence,
     at_call_actuals, decide_identity, decide_indexed_with_arrivals, derive_theorem_obligation,
     entry_goal, entry_snapshot_conjuncts, erased_actuals, finish_discharge, goal, hypotheses,
     operation_result, position, prepare_discharge_collecting, publish_rankings, push_knowledge,
@@ -241,7 +241,7 @@ pub(crate) use discharge::{
 };
 
 #[cfg(any(test, feature = "test-support"))]
-pub use formation::{ReplayScope, prepare_replay};
+pub use formation::{ContractCheckingScope, prepare_contract_checking};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use places::{ConflictingLoan, LoanConflict};

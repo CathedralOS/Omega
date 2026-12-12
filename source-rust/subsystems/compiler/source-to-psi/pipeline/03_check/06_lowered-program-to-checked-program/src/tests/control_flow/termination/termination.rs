@@ -555,7 +555,7 @@ fn suffix_parser_proves_each_members_own_distance_and_cuts_the_cycle() {
     );
     let mut replay_input = checked.elaboration.clone();
     let mut activity = crate::ProofSearchActivity::default();
-    let mut replay = crate::prepare_replay(&mut replay_input, &mut activity).unwrap();
+    let mut checking = crate::prepare_contract_checking(&mut replay_input, &mut activity).unwrap();
     let searches_before_replay = activity.started();
     let mut strict = 0;
     let mut preserving = 0;
@@ -568,7 +568,7 @@ fn suffix_parser_proves_each_members_own_distance_and_cuts_the_cycle() {
             let evidence = proof_evidence(discharged.verdicts.get(obligation).unwrap());
             assert_kernel_checked(&checked.elaboration, machine.get(), obligation, evidence);
             crate::reverify(
-                &mut replay,
+                &mut checking,
                 machine,
                 obligation,
                 &evidence.proof_evidence,

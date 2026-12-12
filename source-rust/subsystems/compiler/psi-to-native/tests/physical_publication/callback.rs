@@ -811,7 +811,7 @@ fn check_callback_publication(retain_body_source: bool) {
     .expect("link demanded callback object, not an injected unused body");
     if retain_body_source {
         let callback_originals = callback_originals.expect("requested callback audit");
-        let mismatch = published_object_verification::verify_body_selected_optimization(
+        let mismatch = published_object_verification::verify_body_target_operations(
             published.object(),
             &callback_originals,
         )
@@ -820,7 +820,7 @@ fn check_callback_publication(retain_body_source: bool) {
             mismatch.to_string().contains("another object"),
             "{mismatch}"
         );
-        let archive = published_object_verification::NativeStageReplay::from_bodies(
+        let archive = published_object_verification::RetainedStageInputs::from_bodies(
             root_originals,
             vec![(
                 fixture.occurrences[0].callback_thunk_identity(),
@@ -829,7 +829,7 @@ fn check_callback_publication(retain_body_source: bool) {
         )
         .unwrap();
         check_layout_fixups(&archive.root().unwrap().baseline_layout);
-        published_object_verification::verify_retained_selected_optimization(
+        published_object_verification::verify_retained_target_operations(
             published.object(),
             &archive,
         )

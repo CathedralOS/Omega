@@ -1,4 +1,4 @@
-//! Recorded-cost replay tests; public Build execution is covered by build_charge.
+//! Cached usage charge tests; public Build execution is covered by build_charge.
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::{
     BuildEvaluationSponsorLimits, BuildEvaluationUsage, EvaluationMeasurementIdentity,
@@ -30,7 +30,7 @@ fn measured() -> BuildEvaluationUsage {
     *invocation.snapshot().unwrap().record()
 }
 #[test]
-fn replay_spends_current_account_and_refreshes_its_peaks_without_live_leases() {
+fn charging_spends_current_account_and_refreshes_its_peaks_without_live_leases() {
     let usage = measured();
     let sponsor = BuildEvaluationSponsor::new(limits(100, 100, 100, 100, 100, 100));
     let holding = sponsor
@@ -96,7 +96,7 @@ fn invalid_records_effectful_usage_and_other_measurements_cannot_spend() {
     assert_eq!(sponsor.consumed_work_units(), 0);
 }
 #[test]
-fn replay_accounts_for_current_live_reservations() {
+fn charging_accounts_for_current_live_reservations() {
     let sponsor = BuildEvaluationSponsor::new(limits(100, 100, 3, 6, 100, 100));
     let holding = sponsor
         .begin_invocation(sponsor.measurement(), 100)
@@ -110,7 +110,7 @@ fn replay_accounts_for_current_live_reservations() {
     assert_eq!(sponsor.live_storage_cells(), 0);
 }
 #[test]
-fn overflowing_replay_does_not_change_other_axes() {
+fn overflowing_charge_does_not_change_other_axes() {
     let sponsor = BuildEvaluationSponsor::new(limits(u64::MAX, 100, 100, 100, 100, 100));
     let invocation = sponsor
         .begin_invocation(sponsor.measurement(), u64::MAX)
@@ -126,7 +126,7 @@ fn overflowing_replay_does_not_change_other_axes() {
     assert_eq!(sponsor.consumed_result_storage_cells(), 0);
 }
 #[test]
-fn concurrent_replays_cannot_both_spend_one_allowance() {
+fn concurrent_charges_cannot_both_spend_one_allowance() {
     let sponsor = BuildEvaluationSponsor::new(limits(7, 100, 100, 100, 100, 100));
     let barrier = Arc::new(Barrier::new(3));
     let threads: Vec<_> = (0..2)

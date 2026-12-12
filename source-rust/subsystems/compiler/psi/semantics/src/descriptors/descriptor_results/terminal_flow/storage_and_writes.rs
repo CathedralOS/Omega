@@ -39,7 +39,7 @@ fn consume_call(
 
 // Authority follows the value into its destination, but a consumed
 // carrier cannot remain another authorized spelling. Keep these
-// definitions alongside the operation's derivations: replay reads
+// definitions alongside the operation's derivations: dataflow reads
 // every transported origin from the same pre-operation state.
 pub(super) fn record_owned_consumption(
     module: &TerminalModule,

@@ -81,29 +81,18 @@ fn requested_validators_check_the_emitted_linux_program() {
     );
     assert_eq!(rows[0].result, StageValidationResult::Passed);
     assert_eq!(rows[1].result, StageValidationResult::Passed);
-    assert_eq!(
-        rows[2].result,
-        StageValidationResult::Inapplicable("no selected-instruction rewrite rule ran")
-    );
 }
 
 #[test]
-fn named_rewrite_without_a_selected_rule_refuses_even_with_every_validator() {
-    use native_compiler::stage_validators::{NativeValidationError, StageValidatorRequest};
-
-    let validators =
-        StageValidatorRequest::from_exact_names(["SelectedInstructionRewriteReplay"], true)
-            .unwrap();
-    let result = with_published_target(
-        CanonicalTerminalArtifact::from_bytes(SAVED).unwrap(),
-        |program, target| {
-            native_compiler::prepare_saved_program(program, target)?.emit(&[], &validators)
-        },
-    );
-    assert!(
-        matches!(result, Err(NativeValidationError::Unavailable(diagnostic))
-        if diagnostic.message.contains("no selected-instruction rewrite rule ran"))
-    );
+fn rewrite_checks_are_not_registered_even_with_every_validator() {
+    use native_compiler::stage_validators::StageValidatorRequest;
+    for name in [
+        "RewriteDeterminismCheck",
+        "SelectedInstructionRewriteReplay",
+    ] {
+        let error = StageValidatorRequest::from_exact_names([name], true).unwrap_err();
+        assert!(error.contains("unknown stage validator"), "{error}");
+    }
 }
 
 #[test]
@@ -111,7 +100,7 @@ fn published_target_entry_emits_linux_image() {
     let artifact = CanonicalTerminalArtifact::from_bytes(SAVED).unwrap();
     assert_eq!(
         artifact.manifest().identity().to_string(),
-        "72319df42591f75f6bf837bde82d2b71f28aa9abfda0be38a335867d58c35822"
+        "18887f17637e9252b7df78edecf3b582941767bbb2b7533ecf91052ca9eafd3e"
     );
     let entry = artifact
         .semantic_module()

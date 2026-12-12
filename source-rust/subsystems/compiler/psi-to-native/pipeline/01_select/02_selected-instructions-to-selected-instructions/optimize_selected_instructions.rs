@@ -2,10 +2,7 @@
 Selected optimization runs the requested structural rewrites and catalog slice,
 then publishes the current instructions and completed analyses as `SelectedBody`.
 An identity run publishes liveness and live ranges; a catalog slice also publishes
-its allocation legality. The native driver keeps optional `SelectedOptimizationReplay`
-evidence separately. Its validator re-executes the producer to check determinism
-and checks that the allocation history names this run; it does not independently
-establish the correctness of every rewrite.
+its allocation legality.
 */
 
 #![forbid(unsafe_code)]
@@ -20,22 +17,16 @@ mod optimization_output;
 #[path = "src/selected_rewrites/mod.rs"]
 mod selected_rewrites;
 
-pub use optimization_output::{
-    SelectedInstructionOptimizationError, SelectedInstructionOptimizationOutput,
-    SelectedOptimizationReplay,
-};
-pub use selected_rewrites::{StructuralRewriteError, StructuralRewriteValidationError};
+pub use optimization_output::SelectedInstructionOptimizationError;
+pub use selected_rewrites::StructuralRewriteError;
 
-use crate::selected_rewrites::structural_rewrites::{
-    is_structural, run_structural_rewrites, run_structural_rewrites_without_replay,
-};
+use crate::selected_rewrites::structural_rewrites::{is_structural, run_structural_rewrites};
 use crate::selected_rewrites::{
     SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput, SelectedProgramView,
     SelectedStageRuleRows, run_pre_allocation_optimizations, run_selected_lowering_optimizations,
     stage_optimized_live_ranges, stage_optimized_liveness,
 };
 use optimization_core::{OptimizationExecutionPhase, OptimizationSelections};
-use optimization_output::CompletedRun;
 use selected_instruction_analyses::{
     AllocatorAvailabilityRequirement, SelectedOptimizationRecord, SelectedProgramRef,
     StagedOptimizedAllocationLegality, ValidatedAllocationLegality, ValidatedLiveRanges,
@@ -60,7 +51,7 @@ use selected_instructions::SelectedProgram;
 /// ```
 pub fn optimize_selected_instructions(
     selected: selected_instruction_body::SelectedInstructionBody,
-) -> Result<SelectedInstructionOptimizationOutput, SelectedInstructionOptimizationError> {
+) -> Result<selected_body::SelectedBody, SelectedInstructionOptimizationError> {
     let selected_instruction_body::SelectedInstructionParts {
         body,
         mut program,
@@ -83,49 +74,16 @@ pub fn optimize_selected_instructions(
         &selections,
     )
     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-    let (structural, program, record) = if body.retains_stage_inputs() {
-        let structural =
-            run_structural_rewrites(&program, custody, &register_environment, &selections)
-                .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-        let (program, record) = match &structural {
-            Some(run) => (
-                run.output_program(&program),
-                SelectedOptimizationRecord {
-                    selected_lowering_output: Some(
-                        selected_instructions::SelectedInstructionPlanHandle::of(run.output()),
-                    ),
-                    ..SelectedOptimizationRecord::default()
-                },
-            ),
-            None => (program, SelectedOptimizationRecord::default()),
-        };
-        (structural, program, record)
-    } else {
-        let output = run_structural_rewrites_without_replay(
-            &program,
-            custody,
-            &register_environment,
-            &selections,
-        )
-        .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-        let (program, record) = match output {
-            Some(plan) => (
-                SelectedProgram {
-                    plan: std::sync::Arc::clone(&plan),
-                    optimization_unit: program.optimization_unit,
-                    work_schedule: program.work_schedule,
-                },
-                SelectedOptimizationRecord {
-                    selected_lowering_output: Some(
-                        selected_instructions::SelectedInstructionPlanHandle::of(&plan),
-                    ),
-                    ..SelectedOptimizationRecord::default()
-                },
-            ),
-            None => (program, SelectedOptimizationRecord::default()),
-        };
-        (None, program, record)
-    };
+    let mut record = SelectedOptimizationRecord::default();
+    if let Some(plan) =
+        run_structural_rewrites(&program, custody, &register_environment, &selections)
+            .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?
+    {
+        record.selected_lowering_output = Some(
+            selected_instructions::SelectedInstructionPlanHandle::of(&plan),
+        );
+        program.plan = plan;
+    }
     selected_instructions::verify_selected_plan_invariants(&program.plan)
         .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     let verified_input_plan = std::sync::Arc::clone(&program.plan);
@@ -145,11 +103,10 @@ pub fn optimize_selected_instructions(
     if !has_executed_selections(selections) {
         #[cfg(feature = "dag-bytes")]
         census.finish(&verified_input_plan);
-        return Ok(SelectedInstructionOptimizationOutput::new(
+        return Ok(selected_body::SelectedBody::new(
+            selected_body::issuer::SELECTED_BODY,
             body,
             publish_live_ranges(ranges),
-            None,
-            structural,
         ));
     }
     if unexecutable_catalog_composition(selections).is_some() {
@@ -165,15 +122,19 @@ pub fn optimize_selected_instructions(
     let availability = availability_for_phase(phase)?;
     let legality = stage_optimized_allocation_legality(ranges, availability)
         .map_err(SelectedInstructionOptimizationError::Legality)?;
-    let run = match phase {
-        OptimizationExecutionPhase::SelectedLowering => CompletedRun::SelectedLowering(
-            run_selected_lowering_optimizations(legality)
-                .map_err(SelectedInstructionOptimizationError::Rewrite)?,
-        ),
-        OptimizationExecutionPhase::PreAllocation => CompletedRun::PreAllocation(
-            run_pre_allocation_optimizations(legality)
-                .map_err(SelectedInstructionOptimizationError::PreAllocation)?,
-        ),
+    let current = match phase {
+        OptimizationExecutionPhase::SelectedLowering => {
+            let run = run_selected_lowering_optimizations(legality)
+                .map_err(SelectedInstructionOptimizationError::Rewrite)?;
+            run.current()
+                .restage(run.source_legality_stage(), run.record())?
+        }
+        OptimizationExecutionPhase::PreAllocation => {
+            let run = run_pre_allocation_optimizations(legality)
+                .map_err(SelectedInstructionOptimizationError::PreAllocation)?;
+            run.rewritten()
+                .restage(run.source_legality_stage(), run.record())?
+        }
         OptimizationExecutionPhase::Psi
         | OptimizationExecutionPhase::TargetOperations
         | OptimizationExecutionPhase::AllocationRecovery
@@ -182,14 +143,6 @@ pub fn optimize_selected_instructions(
             return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
         }
     };
-    let current = match &run {
-        CompletedRun::SelectedLowering(run) => run
-            .current()
-            .restage(run.source_legality_stage(), run.record())?,
-        CompletedRun::PreAllocation(run) => run
-            .rewritten()
-            .restage(run.source_legality_stage(), run.record())?,
-    };
     selected_instructions::verify_selected_plan_invariants_delta(
         current.selected().selected_plan(),
         &verified_input_plan,
@@ -197,11 +150,10 @@ pub fn optimize_selected_instructions(
     .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     #[cfg(feature = "dag-bytes")]
     census.finish(current.selected().selected_plan());
-    Ok(SelectedInstructionOptimizationOutput::new(
+    Ok(selected_body::SelectedBody::new(
+        selected_body::issuer::SELECTED_BODY,
         body,
         publish_legality(current),
-        Some(run),
-        structural,
     ))
 }
 

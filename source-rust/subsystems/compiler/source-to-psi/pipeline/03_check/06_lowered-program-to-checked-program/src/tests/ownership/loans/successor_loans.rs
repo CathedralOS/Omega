@@ -439,7 +439,7 @@ machine entry(first: bool) -> bool {
         .collect();
     assert!(!when_true.cleanup_actions.is_empty());
     let mut activity = crate::ProofSearchActivity::default();
-    let mut scope = crate::prepare_replay(&mut input, &mut activity).unwrap();
+    let mut scope = crate::prepare_contract_checking(&mut input, &mut activity).unwrap();
     let (formed, checking, _, _) = scope.checking();
     let module = formed.source();
     let tables = checking.machines.get_mut(identity).unwrap();
@@ -717,7 +717,7 @@ machine main() terminates? crashes? Trap {
     ));
 
     let mut activity = crate::ProofSearchActivity::default();
-    let mut scope = crate::prepare_replay(&mut input, &mut activity).unwrap();
+    let mut scope = crate::prepare_contract_checking(&mut input, &mut activity).unwrap();
     let (formed, checking, _, _) = scope.checking();
     let module = formed.source();
     let tables = checking.machines.get_mut(identity).unwrap();
@@ -1081,12 +1081,12 @@ fn a_transported_reference_requires_its_original_borrowed_input() {
     let analyses = terminal_semantics::ModuleAnalyses::new(&input.module).unwrap();
     let kind = DescriptorSlotKind::BorrowedStorage;
     let rows = analyses.descriptor_closure(kind, [machine.id]).unwrap();
-    let mut replay = analyses.analysis(kind, &rows);
+    let mut checking = analyses.analysis(kind, &rows);
     let mut source = |declaration: &terminal_psi::TerminalMachine| {
         terminal_semantics::borrowed_loan_source(
             &input.module,
             declaration,
-            &mut replay,
+            &mut checking,
             at,
             &result,
             std::iter::empty(),
@@ -1452,7 +1452,7 @@ terminates? {
     // Check the entered machine's complete loan judgment, including both
     // successors, with the full source module and its actual tables intact.
     let mut activity = crate::ProofSearchActivity::default();
-    let mut scope = crate::prepare_replay(&mut input, &mut activity).unwrap();
+    let mut scope = crate::prepare_contract_checking(&mut input, &mut activity).unwrap();
     let (formed, checking, _, _) = scope.checking();
     let module = formed.source();
     let tables = checking.machines.get_mut(identity).unwrap();

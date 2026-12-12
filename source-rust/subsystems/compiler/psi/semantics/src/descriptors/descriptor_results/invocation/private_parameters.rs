@@ -310,7 +310,7 @@ impl PrivateLocations {
             }
             if *private
                 && selected.is_none_or(|used| {
-                    crate::descriptors::replay::case_flow::values::overwrites_tag(used, tag)
+                    crate::descriptors::dataflow::case_flow::values::overwrites_tag(used, tag)
                 })
             {
                 *private = false;

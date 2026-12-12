@@ -496,14 +496,14 @@ fn a_body_over_a_type_parameter_is_checked_once_and_carried_to_two_types() {
     for item_type in [ValueType::plain(i32_type()), ValueType::plain(bool_type())] {
         let mut consumer = specialized(item_type, 11);
         let mut activity = ProofSearchActivity::default();
-        let generic = crate::prepare_replay(&mut form, &mut activity).unwrap();
-        let mut replay = crate::prepare_replay(&mut consumer, &mut activity).unwrap();
+        let generic = crate::prepare_contract_checking(&mut form, &mut activity).unwrap();
+        let mut checking = crate::prepare_contract_checking(&mut consumer, &mut activity).unwrap();
         let started = activity.started();
         let verdicts = reverify_specialization(
             &generic,
             &found,
             id(1),
-            &mut replay,
+            &mut checking,
             id(1),
             &[],
             &mut activity,
@@ -535,14 +535,14 @@ fn a_bound_the_callee_does_not_give_is_refused_for_every_type() {
     ));
     let mut consumer = specialized(ValueType::plain(i32_type()), 10);
     let mut activity = ProofSearchActivity::default();
-    let generic = crate::prepare_replay(&mut form, &mut activity).unwrap();
-    let mut replay = crate::prepare_replay(&mut consumer, &mut activity).unwrap();
+    let generic = crate::prepare_contract_checking(&mut form, &mut activity).unwrap();
+    let mut checking = crate::prepare_contract_checking(&mut consumer, &mut activity).unwrap();
     let started = activity.started();
     let verdicts = reverify_specialization(
         &generic,
         &found,
         id(1),
-        &mut replay,
+        &mut checking,
         id(1),
         &[],
         &mut activity,
@@ -611,13 +611,13 @@ fn one_type_parameter_is_one_type_in_a_specialization() {
     let mut carry = |left, right| {
         let mut consumer = lowered(vec![both(left, right)], &[]);
         let mut activity = crate::ProofSearchActivity::default();
-        let generic = crate::prepare_replay(&mut form, &mut activity).unwrap();
-        let mut replay = crate::prepare_replay(&mut consumer, &mut activity).unwrap();
+        let generic = crate::prepare_contract_checking(&mut form, &mut activity).unwrap();
+        let mut checking = crate::prepare_contract_checking(&mut consumer, &mut activity).unwrap();
         reverify_specialization(
             &generic,
             &found,
             id(1),
-            &mut replay,
+            &mut checking,
             id(1),
             &[],
             &mut activity,

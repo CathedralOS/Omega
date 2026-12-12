@@ -179,17 +179,17 @@ impl State {
     }
 }
 
-struct CachedHistory {
+struct HistorySnapshots {
     relevant: payload_reachability::Reachability,
     snapshots: FlatIdMap<DescriptorPosition, State>,
 }
 
 #[derive(Default)]
-struct HistoryReplay {
+struct PayloadDataflow {
     // Immutable declaration classification shared by this history's cuts.
     content_independent: Option<Vec<semantic_vocabulary::StructuralDomainId>>,
     premises: PremiseTable,
-    cached: Option<CachedHistory>,
+    prior_cut: Option<HistorySnapshots>,
     inventory: Option<DescriptorSlotKind>,
 }
 
@@ -234,7 +234,7 @@ pub struct PayloadMembershipHistory<'input> {
     sources: PayloadSources<'input>,
     incoming: Option<Option<payload_reachability::IncomingFlow>>,
     analysis: Option<DescriptorAnalysis<'input>>,
-    replay: HistoryReplay,
+    dataflow: PayloadDataflow,
     entry_snapshots: Option<Vec<(PlaceId, Vec<PayloadScalarObservation>)>>,
 }
 impl<'input> PayloadMembershipHistory<'input> {
@@ -245,13 +245,13 @@ impl<'input> PayloadMembershipHistory<'input> {
         if !analysis.uses_source_graph(self.types, self.graph) {
             return Err("payload history analysis belongs to another immutable source graph");
         }
-        match self.replay.inventory {
+        match self.dataflow.inventory {
             Some(inventory) if inventory != analysis.slot_kind() => {
                 Err("payload history analysis changed its descriptor inventory")
             }
             Some(_) => Ok(()),
             None => {
-                self.replay.inventory = Some(analysis.slot_kind());
+                self.dataflow.inventory = Some(analysis.slot_kind());
                 Ok(())
             }
         }
@@ -272,7 +272,7 @@ impl<'input> PayloadMembershipHistory<'input> {
             sources: PayloadSources::Terminal(machine),
             incoming: None,
             analysis: None,
-            replay: HistoryReplay::default(),
+            dataflow: PayloadDataflow::default(),
             entry_snapshots: None,
         }
     }
@@ -309,7 +309,7 @@ impl<'input> PayloadMembershipHistory<'input> {
                 parameters,
                 contracts,
             },
-            replay: HistoryReplay::default(),
+            dataflow: PayloadDataflow::default(),
             entry_snapshots: None,
         })
     }
@@ -358,7 +358,7 @@ impl<'input> PayloadMembershipHistory<'input> {
             .as_ref();
         let mut failure = None;
         let entry_snapshots = self.entry_snapshots.as_deref().unwrap_or(&[]);
-        let replay = &mut self.replay;
+        let dataflow = &mut self.dataflow;
         let contract = payload_memberships(self.types, self.domains, targets, |place| {
             payload_contract_at_cut(
                 self.types,
@@ -370,7 +370,7 @@ impl<'input> PayloadMembershipHistory<'input> {
                 place,
                 &source,
                 entry_snapshots,
-                replay,
+                dataflow,
                 cut,
             )
             .map_err(|reason| failure = Some(reason))
@@ -402,7 +402,7 @@ impl<'input> PayloadMembershipHistory<'input> {
             root,
             &|place| sources.contract(place),
             self.entry_snapshots.as_deref().unwrap_or(&[]),
-            &mut self.replay,
+            &mut self.dataflow,
         )
     }
     pub(crate) fn scalar_snapshot(
@@ -433,7 +433,7 @@ impl<'input> PayloadMembershipHistory<'input> {
                 self.types,
                 self.sources.parameters(),
             ));
-            self.replay.cached = None;
+            self.dataflow.prior_cut = None;
         }
         let contract = self.current_payload_contract_in(analysis, position, root)?;
         let expected = observation_type(self.types, contract.carrier, path)
@@ -486,7 +486,7 @@ pub(crate) fn current_selected_payload_contract(
 }
 
 /// The memberships the payload at `root.path` holds just before `position`,
-/// replaying the calls and stores of `identity` that precede it. `analysis`
+/// following the calls and stores of `identity` that precede it. `analysis`
 /// reads the descriptor rows that contain `descriptor`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn selected_payload_contract_in(
@@ -507,7 +507,7 @@ pub(crate) fn selected_payload_contract_in(
         .payload_targets(identity, position, &query)
         .ok_or("selected payload backing is unresolved")?;
     let incoming = descriptor.and_then(|machine| incoming_flow(&machine.flow));
-    let mut replay = HistoryReplay::default();
+    let mut dataflow = PayloadDataflow::default();
     let mut history_failure = None;
     let contract = payload_memberships(types, domains, targets, |place| {
         current_payload_contract_reusing(
@@ -520,7 +520,7 @@ pub(crate) fn selected_payload_contract_in(
             place,
             source,
             &[],
-            &mut replay,
+            &mut dataflow,
         )
         .map_err(|reason| history_failure = Some(reason))
         .ok()
@@ -551,7 +551,7 @@ pub(crate) fn current_payload_contract(
         root,
         source,
         &[],
-        &mut HistoryReplay::default(),
+        &mut PayloadDataflow::default(),
     )
 }
 
@@ -584,7 +584,7 @@ pub(crate) fn completed_payload_contract(
         root,
         source,
         &[],
-        &mut HistoryReplay::default(),
+        &mut PayloadDataflow::default(),
         PayloadMembershipCut::NormalCompletion,
     )
 }
@@ -599,7 +599,7 @@ fn current_payload_contract_reusing(
     root: PlaceId,
     source: &impl Fn(PlaceId) -> Option<PayloadMembershipContract>,
     entry_snapshots: &[(PlaceId, Vec<PayloadScalarObservation>)],
-    replay: &mut HistoryReplay,
+    dataflow: &mut PayloadDataflow,
 ) -> Result<PayloadMembershipContract, &'static str> {
     payload_contract_at_cut(
         types,
@@ -611,15 +611,15 @@ fn current_payload_contract_reusing(
         root,
         source,
         entry_snapshots,
-        replay,
+        dataflow,
         PayloadMembershipCut::BeforeOperationWithDeclaredBytes,
     )
 }
 
-mod replay_cut;
+mod contract_at_cut;
 mod retirement;
 
-use replay_cut::payload_contract_at_cut;
+use contract_at_cut::payload_contract_at_cut;
 pub(crate) use retirement::extend_canonical_premises;
 use retirement::{
     append_scalar_observations, canonicalize_snapshot, clear, clear_except,

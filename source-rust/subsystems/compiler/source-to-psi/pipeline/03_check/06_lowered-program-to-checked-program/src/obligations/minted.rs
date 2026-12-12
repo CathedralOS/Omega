@@ -577,7 +577,7 @@ struct Minted<'a> {
     module: &'a terminal_psi::TerminalModule,
     lowered: &'a TerminalMachine,
     cleanup_catalog: &'a crate::owned_cleanup::Catalog<'a>,
-    /// `None` during inference replay (`ClaimRows::Deferred`).
+    /// `None` during inference (`ClaimRows::Deferred`).
     claims: Option<&'a terminal_semantics::plain_affine::ClaimsPlan>,
     tables: &'a MachineTables,
     /// Tracks which requirement rows the lowered form claimed, by index.
@@ -902,7 +902,7 @@ impl Minted<'_> {
         )?;
         // Reconstruct live claim identities at this exact call site; a root's
         // current storage changes after construction, extraction, stores, or
-        // block arrival. Inference replay defers this check to the final module.
+        // block arrival. Inference defers this check to the final module.
         if let Some(claims) = self.claims {
             if let Some(frontier) = claims.call_frontier(site) {
                 let held = frontier
@@ -1090,15 +1090,15 @@ pub(crate) fn affine_refusal(
 #[derive(Clone, Copy)]
 pub(crate) enum ClaimRows<'s, 'r, 'm> {
     /// Reuse claims from the module's affine check, or walk shared module analyses.
-    Module(&'s crate::ModuleReplays<'r, 'm>),
+    Module(&'s crate::ModuleCheckContext<'r, 'm>),
     /// Walk claims for a single standalone machine (`crate::prepare` or crash-route narrowing).
     Alone,
 }
 
 impl<'s, 'r, 'm> ClaimRows<'s, 'r, 'm> {
-    pub(crate) fn replays(self) -> Option<&'s crate::ModuleReplays<'r, 'm>> {
+    pub(crate) fn module_checks(self) -> Option<&'s crate::ModuleCheckContext<'r, 'm>> {
         match self {
-            Self::Module(replays) => Some(replays),
+            Self::Module(module_checks) => Some(module_checks),
             Self::Alone => None,
         }
     }
@@ -1115,7 +1115,7 @@ pub(crate) fn follow_the_lowered_form(
     rows: ClaimRows<'_, '_, '_>,
 ) -> Checked<NormalGuarantees> {
     let module = formed.source();
-    let replays = rows.replays();
+    let module_checks = rows.module_checks();
     values_are_declared(id, lowered, tables)?;
     let returned =
         terminal_semantics::normal_completion::ReturnSources::new(lowered).map_err(|detail| {
@@ -1163,28 +1163,31 @@ pub(crate) fn follow_the_lowered_form(
     owed_index.dedup_by_key(|(key, _)| *key);
     // Share one cleanup catalog and claim plan during module checks; build locally otherwise.
     let own_catalog;
-    let cleanup_catalog = match replays.and_then(|replays| replays.cleanup_catalog(module)) {
-        Some(shared) => shared.as_ref(),
-        None => {
-            own_catalog = crate::owned_cleanup::Catalog::new(module);
-            own_catalog.as_ref()
+    let cleanup_catalog =
+        match module_checks.and_then(|module_checks| module_checks.cleanup_catalog(module)) {
+            Some(shared) => shared.as_ref(),
+            None => {
+                own_catalog = crate::owned_cleanup::Catalog::new(module);
+                own_catalog.as_ref()
+            }
         }
-    }
-    .map_err(|detail| {
-        refusal(
-            RefusalReason::ForeignIdentity,
-            id,
-            Construct::Machine,
-            detail,
-        )
-    })?;
+        .map_err(|detail| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                id,
+                Construct::Machine,
+                detail,
+            )
+        })?;
     let own_claims;
-    let received = replays.and_then(|replays| replays.received_claims(module, id));
+    let received =
+        module_checks.and_then(|module_checks| module_checks.received_claims(module, id));
     let claims = match received {
         Some(received) => Some(received.as_ref().map_err(Clone::clone)?),
         None => {
             // Reuse shared module analyses when available; build locally otherwise.
-            let walks = match replays.and_then(|replays| replays.analyses(module)) {
+            let walks = match module_checks.and_then(|module_checks| module_checks.analyses(module))
+            {
                 Some(analyses) => analyses.affine(id),
                 None => terminal_semantics::plain_affine::MachineAffine::new(module, id),
             };

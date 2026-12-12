@@ -13,7 +13,7 @@ use crate::driver::AdmittedRealization;
 use crate::driver::observations::NativePipelineObservation;
 use diagnostics::Diagnostic;
 use provider_admission::realization_error;
-use published_object_verification::NativeStageReplay;
+use published_object_verification::RetainedStageInputs;
 
 use self::object_emission::emit_realization_object;
 
@@ -23,7 +23,7 @@ pub(super) fn prepare_program_image(
     planning: &self::plan_callables::NativeProgramPlanningRequest<'_, '_>,
     image_request: target::ExecutableImageEmissionRequest,
     observation: &NativePipelineObservation,
-) -> Result<(native_artifact::ProgramImageInput, NativeStageReplay), Vec<Diagnostic>> {
+) -> Result<(native_artifact::ProgramImageInput, RetainedStageInputs), Vec<Diagnostic>> {
     let AdmittedRealization {
         admitted,
         entry_settlement,
@@ -52,7 +52,7 @@ pub(super) fn prepare_program_image(
         observation,
     )?;
     let physical_originals = emitted.physical_originals;
-    let stage_replay = emitted.stage_replay;
+    let stage_inputs = emitted.stage_inputs;
     let emitted = emitted.object;
     let image_request = emitted
         .object()
@@ -71,7 +71,7 @@ pub(super) fn prepare_program_image(
             coverage: boundary_application_coverage,
             physical_originals,
         },
-        stage_replay,
+        stage_inputs,
     ))
 }
 

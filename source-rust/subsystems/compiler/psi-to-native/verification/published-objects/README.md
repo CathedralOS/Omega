@@ -15,7 +15,6 @@ Image emission does not depend on either form.
 [Access backing geometry](src/backing_geometry.rs)
 
 Fixed-frame correspondence checks the original allocation, physical machine,
-encoding and baseline layout. Selected-instruction rewrite replay checks the
-recorded rewrite run when the compilation applied one. A request that needs
-missing originals reports a diagnostic.
+encoding and baseline layout. A request that needs missing originals
+reports a diagnostic.
 [Allocation correspondence](src/allocation.rs) · [Machine-code representation](../../representations/machine-code/)

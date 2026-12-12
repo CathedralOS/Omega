@@ -14,7 +14,6 @@ use crate::selected_rewrites::{
     StagedOptimizedAllocationLegalityCustodyReceipt, ValidatedAllocationLegality,
     ValidatedLiteralFold, ValidatedLiveRanges, ValidatedLiveness,
 };
-pub(crate) use execution::validate_selected_lowering_optimization_custody;
 
 impl From<SelectedLoweringRuleCatalogError> for OptimizedLiteralFoldCustodyError {
     fn from(error: SelectedLoweringRuleCatalogError) -> Self {
@@ -60,19 +59,10 @@ pub struct StagedOptimizedLiteralFoldAttempt {
     fold: ValidatedLiteralFold,
 }
 
-impl StagedOptimizedLiteralFoldAttempt {
-    pub const fn fold(&self) -> &ValidatedLiteralFold {
-        &self.fold
-    }
-}
-
 #[derive(Debug)]
 pub struct StagedSelectedLoweringOptimizationRun {
     source: StagedOptimizedAllocationLegality,
-    selections: OptimizationSelections,
-    selected_lowering_selections: OptimizationSelections,
     steps: Vec<StagedOptimizedLiteralFoldStep>,
-    attempt: StagedOptimizedLiteralFoldAttempt,
     custody: StagedSelectedLoweringOptimizationCustodyReceipt,
 }
 
@@ -183,7 +173,6 @@ impl StagedOptimizedLiteralFoldIterationReceipt {
 pub enum OptimizedLiteralFoldCustodyError {
     MachineEffects(MachineEffectStageError),
     Fold(LiteralFoldError),
-    NoAppliedFold,
     Liveness(LivenessError),
     LiveRanges(LiveRangeError),
     AllocationLegality(AllocationLegalityError),
@@ -191,9 +180,6 @@ pub enum OptimizedLiteralFoldCustodyError {
         count: usize,
     },
     EmptySequence,
-    StepMismatch {
-        step: usize,
-    },
     MissingSelectedLoweringOptimization,
     UnsupportedSelectedLoweringOptimization(Optimization),
     SelectedLoweringMeasureMismatch {

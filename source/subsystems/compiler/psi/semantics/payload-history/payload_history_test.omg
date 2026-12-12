@@ -1,5 +1,5 @@
 use history.omg as hist;
-use replay_cut.omg as cut;
+use contract_at_cut.omg as cut;
 
 public trait PsiSemanticsPayloadHistoryTests {
     machine run()
@@ -88,7 +88,7 @@ machine history_state_meet_test()
     assert_true(dst_mix[0u64].req_mask == 2u64 && dst_mix[0u64].qual_mask == 3u64 && dst_mix[0u64].obs_mask == 4u64);
 }
 
-machine replay_cut_dispatch_and_retire_test()
+machine contract_at_cut_dispatch_and_retire_test()
     satisfies PsiSemanticsPayloadHistoryTests::run
     crashes? Trap
 {
@@ -109,15 +109,15 @@ machine replay_cut_dispatch_and_retire_test()
     assert_true(!|cut|::should_skip_derivation(false, true, false));
     assert_true(|cut|::should_skip_derivation(true, true, false));
 
-    let steps: [|cut|::ReplayStepAction; 2] = [
-        |cut|::ReplayStepAction {
+    let steps: [|cut|::PayloadHistoryStep; 2] = [
+        |cut|::PayloadHistoryStep {
             relevant: true,
             redefines_scalar_mask: 1u64,
             retire_qual_mask: 6u64,
             content_independent_mask: 2u64,
             add_ambient_req_mask: 8u64
         },
-        |cut|::ReplayStepAction {
+        |cut|::PayloadHistoryStep {
             relevant: true,
             redefines_scalar_mask: 0u64,
             retire_qual_mask: 0u64,
@@ -126,12 +126,12 @@ machine replay_cut_dispatch_and_retire_test()
         }
     ];
     // BeforeOperation at step 0 retires scalar mask 1 from req (3 -> 2), keeps qual 7 intact.
-    let before0: |cut|::CutReplayResult = |cut|::replay_payload_to_cut(@steps[..], 0u64, |cut|::CUT_BEFORE_OP, 7u64, 3u64, 16u64);
-    assert_true(before0.error == |cut|::REPLAY_OK && before0.qual_mask == 7u64 && before0.req_mask == 2u64);
+    let before0: |cut|::PayloadAtCut = |cut|::analyze_payload_to_cut(@steps[..], 0u64, |cut|::CUT_BEFORE_OP, 7u64, 3u64, 16u64);
+    assert_true(before0.error == |cut|::HISTORY_OK && before0.qual_mask == 7u64 && before0.req_mask == 2u64);
 
     // NormalCompletion at step 0 retires qual bit 4 (bit 2 is content-independent -> preserved!), adds req bit 8 (2 | 8 = 10).
-    let after0: |cut|::CutReplayResult = |cut|::replay_payload_to_cut(@steps[..], 0u64, |cut|::CUT_NORMAL_COMPLETION, 7u64, 3u64, 16u64);
-    assert_true(after0.error == |cut|::REPLAY_OK && after0.qual_mask == 3u64 && after0.req_mask == 10u64);
+    let after0: |cut|::PayloadAtCut = |cut|::analyze_payload_to_cut(@steps[..], 0u64, |cut|::CUT_NORMAL_COMPLETION, 7u64, 3u64, 16u64);
+    assert_true(after0.error == |cut|::HISTORY_OK && after0.qual_mask == 3u64 && after0.req_mask == 10u64);
 }
 
 machine test_call_restorations_flat_table()

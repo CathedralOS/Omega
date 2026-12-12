@@ -6233,7 +6233,7 @@ mod reuse {
     // proof evidence, and the kernel decides it. No search runs on reuse.
     use super::*;
     use crate::ProofSearchActivity;
-    use crate::{prepare_replay, reverify, reverify_at_call};
+    use crate::{prepare_contract_checking, reverify, reverify_at_call};
 
     /// `add(a, b) requires a <= bound, b <= 100 { return a + b }`.
     fn add(bound: u128) -> Machine {
@@ -6267,10 +6267,10 @@ mod reuse {
             "the original proof must exercise the search counter"
         );
         let mut consumer = lower(vec![add(10)]).unwrap();
-        let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
+        let mut checking = prepare_contract_checking(&mut consumer, &mut activity).unwrap();
         let started = activity.started();
         let evidence = reverify(
-            &mut replay,
+            &mut checking,
             id(1),
             obligation,
             &proof_evidence,
@@ -6293,10 +6293,10 @@ mod reuse {
         let (obligation, proof_evidence) = saved(program(10), 1, guarantee);
         let mut consumer = lower(program(9)).unwrap();
         let mut activity = ProofSearchActivity::default();
-        let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
+        let mut checking = prepare_contract_checking(&mut consumer, &mut activity).unwrap();
         assert!(
             reverify(
-                &mut replay,
+                &mut checking,
                 id(1),
                 obligation,
                 &proof_evidence,
@@ -6317,10 +6317,10 @@ mod reuse {
         let (obligation, proof_evidence) = saved(vec![add(10)], 1, safety);
         let mut consumer = lower(vec![add_of_formals(vec![at_most(2, 100)])]).unwrap();
         let mut activity = ProofSearchActivity::default();
-        let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
+        let mut checking = prepare_contract_checking(&mut consumer, &mut activity).unwrap();
         assert!(
             reverify(
-                &mut replay,
+                &mut checking,
                 id(1),
                 obligation,
                 &proof_evidence,
@@ -6356,8 +6356,8 @@ mod reuse {
         let first = proof_evidence(safeties[0].1).proof_evidence.clone();
         let mut consumer = lower(program()).unwrap();
         let mut activity = ProofSearchActivity::default();
-        let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
-        assert!(reverify(&mut replay, id(1), safeties[1].0, &first, &mut activity,).is_err());
+        let mut checking = prepare_contract_checking(&mut consumer, &mut activity).unwrap();
+        assert!(reverify(&mut checking, id(1), safeties[1].0, &first, &mut activity,).is_err());
     }
 
     #[test]
@@ -6379,10 +6379,10 @@ mod reuse {
         let (obligation, proof_evidence) = saved(program(100), 2, safety);
         let mut looser = lower(program(100)).unwrap();
         let mut activity = ProofSearchActivity::default();
-        let mut replay = prepare_replay(&mut looser, &mut activity).unwrap();
+        let mut checking = prepare_contract_checking(&mut looser, &mut activity).unwrap();
         assert!(
             reverify(
-                &mut replay,
+                &mut checking,
                 id(3),
                 obligation,
                 &proof_evidence,
@@ -6391,10 +6391,10 @@ mod reuse {
             .is_err()
         );
         let mut same = lower(program(10)).unwrap();
-        let mut replay = prepare_replay(&mut same, &mut activity).unwrap();
+        let mut checking = prepare_contract_checking(&mut same, &mut activity).unwrap();
         assert!(
             reverify(
-                &mut replay,
+                &mut checking,
                 id(3),
                 obligation,
                 &proof_evidence,
@@ -6436,13 +6436,21 @@ mod reuse {
         let calls: Vec<_> = tables.invocations.keys().collect();
         assert_eq!(calls.len(), 3);
         let mut activity = ProofSearchActivity::default();
-        let replay = prepare_replay(&mut elaboration, &mut activity).unwrap();
+        let checking = prepare_contract_checking(&mut elaboration, &mut activity).unwrap();
         let started = activity.started();
         for call in &calls[..2] {
-            reverify_at_call(&replay, &result, id(1), *call, 0, &saved, &mut activity).unwrap();
+            reverify_at_call(&checking, &result, id(1), *call, 0, &saved, &mut activity).unwrap();
         }
         assert_eq!(activity.started(), started, "reuse started a prover");
-        let refused = reverify_at_call(&replay, &result, id(1), calls[2], 0, &saved, &mut activity);
+        let refused = reverify_at_call(
+            &checking,
+            &result,
+            id(1),
+            calls[2],
+            0,
+            &saved,
+            &mut activity,
+        );
         assert_eq!(
             refused.unwrap_err().reason,
             RefusalReason::Unproved(UnprovedCause::NoDerivation)
@@ -6530,10 +6538,10 @@ mod reuse {
         for _ in 0..ROUNDS {
             let mut elaboration = lower(program()).unwrap();
             let mut activity = ProofSearchActivity::default();
-            let mut replay = prepare_replay(&mut elaboration, &mut activity).unwrap();
+            let mut checking = prepare_contract_checking(&mut elaboration, &mut activity).unwrap();
             for (machine, obligation, proof_evidence) in &saved {
                 reverify(
-                    &mut replay,
+                    &mut checking,
                     *machine,
                     *obligation,
                     proof_evidence,
@@ -6806,14 +6814,14 @@ mod generic_bodies {
         let (witnessed, refinement) = run(vec![witness(), refines]);
         let mut consumer = lower(vec![advance(bound), implementation]).unwrap();
         let mut activity = ProofSearchActivity::default();
-        let generic = crate::prepare_replay(&mut form, &mut activity).unwrap();
-        let mut replay = crate::prepare_replay(&mut consumer, &mut activity).unwrap();
+        let generic = crate::prepare_contract_checking(&mut form, &mut activity).unwrap();
+        let mut checking = crate::prepare_contract_checking(&mut consumer, &mut activity).unwrap();
         let before = activity.started();
         let verdicts = reverify_specialization(
             &generic,
             &found,
             id(1),
-            &mut replay,
+            &mut checking,
             id(1),
             &[Selection {
                 requirement: id(2),

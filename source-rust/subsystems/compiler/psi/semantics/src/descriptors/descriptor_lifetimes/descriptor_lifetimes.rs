@@ -76,7 +76,7 @@ pub struct DescriptorFlowStep {
     pub definitions: Vec<DescriptorLocation>,
     /// The subset of `definitions` that an owned move consumes rather
     /// than overwrites. Loan liveness treats both alike. Descriptor
-    /// replay keeps a consumed parameter's entry value readable, so the
+    /// dataflow keeps a consumed parameter's entry value readable, so the
     /// machine's summary can still report the caller's storage behind a
     /// reference the parameter held.
     pub consumed: Vec<DescriptorLocation>,

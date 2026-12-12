@@ -21,7 +21,7 @@ accounts unchanged.
 Every sponsor and usage record binds an explicit `EvaluationMeasurementIdentity`
 so a different schedule cannot spend or substitute for this account's budget.
 `BuildEvaluationSponsor::charge_pure_usage`
-atomically replays validated pure evaluation costs against a current sponsor
+atomically charges validated cached evaluation costs to the current sponsor
 without importing the producer's account authority.
 */
 
