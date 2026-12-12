@@ -165,3 +165,67 @@ public machine should_use_declaration_scope_for_expr(
 ) -> bool {
     declaration_reference_count > 0u64 && span_in_declaration_references
 }
+
+public const MEMBER_ACTION_KEEP_CASE_VARIANT: u8 = 0u8;
+public const MEMBER_ACTION_WRITE_QUALIFIER_ONLY: u8 = 1u8;
+public const MEMBER_ACTION_SKIP_UNRESOLVED: u8 = 2u8;
+public const MEMBER_ACTION_WRITE_MEMBER_ONLY: u8 = 3u8;
+public const MEMBER_ACTION_WRITE_MEMBER_AND_CASE: u8 = 4u8;
+
+/*
+    Mirrors `assign_member_symbol`: avoids cloning `member.qualifier` on
+    qualified trait members and gates `case_variant` extraction on a valid
+    resolved `member_symbol`.
+*/
+public machine plan_member_symbol_resolution(
+    already_has_case_variant: bool,
+    has_qualifier: bool,
+    member_symbol_valid: bool,
+    receiver_is_saved_subject_variant: bool
+) -> u8 {
+    match already_has_case_variant {
+        true -> MEMBER_ACTION_KEEP_CASE_VARIANT,
+        false ->
+            match has_qualifier {
+                true -> MEMBER_ACTION_WRITE_QUALIFIER_ONLY,
+                false ->
+                    match member_symbol_valid {
+                        false -> MEMBER_ACTION_SKIP_UNRESOLVED,
+                        true ->
+                            match receiver_is_saved_subject_variant {
+                                true -> MEMBER_ACTION_WRITE_MEMBER_AND_CASE,
+                                false -> MEMBER_ACTION_WRITE_MEMBER_ONLY
+                            }
+                    }
+            }
+    }
+}
+
+public const NAME_MEMBERS_DIRECT_LEXICAL_SINGLE: u8 = 0u8;
+public const NAME_MEMBERS_WALK_LEXICAL_SUFFIX: u8 = 1u8;
+public const NAME_MEMBERS_RESOLVE_SCOPED_PATH: u8 = 2u8;
+public const NAME_MEMBERS_DEFER_TO_FALLBACKS: u8 = 3u8;
+
+/*
+    Mirrors `assign_name_in_role`: single-segment lexical hits write offset 0
+    directly without allocating a member-symbol vector, and unresolved scoped
+    paths skip eager member-symbol collection before fallback resolution.
+*/
+public machine plan_name_member_symbols(
+    lexical_hit: bool,
+    member_count: u64,
+    scoped_symbol_valid: bool
+) -> u8 {
+    match lexical_hit {
+        true ->
+            match member_count <= 1u64 {
+                true -> NAME_MEMBERS_DIRECT_LEXICAL_SINGLE,
+                false -> NAME_MEMBERS_WALK_LEXICAL_SUFFIX
+            },
+        false ->
+            match scoped_symbol_valid {
+                true -> NAME_MEMBERS_RESOLVE_SCOPED_PATH,
+                false -> NAME_MEMBERS_DEFER_TO_FALLBACKS
+            }
+    }
+}

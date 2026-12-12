@@ -202,16 +202,31 @@ pub(in crate::names) fn assign_call_symbol(
     if target_symbol.is_valid() {
         expression_table.set_unresolved_name(expression, Default::default());
     } else if let ExpressionNode::Call(call) = expression_table.expression(expression) {
-        let call = call.clone();
-        retain_unresolved_call(
+        let unresolved_name =
+            compute_unresolved_call_name(symbols, machine, parameters, expression_table, call);
+        expression_table.set_unresolved_name(expression, unresolved_name);
+    }
+}
+
+fn compute_unresolved_call_name(
+    symbols: &SymbolTable,
+    machine: &MachineScope<'_>,
+    parameters: &[StateParameter],
+    expression_table: &ExpressionTable,
+    call: &TableCallExpression,
+) -> crate::source_symbols::UnresolvedName {
+    if !call.receiver.is_valid() {
+        unresolved_call_name(symbols, machine, parameters, &[], &call.target)
+    } else if let ExpressionNode::Name(path) = expression_table.expression(call.receiver) {
+        unresolved_call_name(
             symbols,
             machine,
             parameters,
-            expression_table,
-            &call,
-            target_symbol,
-            expression,
-        );
+            expression_table.name_path_members(path.members),
+            &call.target,
+        )
+    } else {
+        Default::default()
     }
 }
 
@@ -227,18 +242,8 @@ pub(in crate::names) fn retain_unresolved_call(
 ) {
     let unresolved_name = if target_symbol.is_valid() {
         Default::default()
-    } else if !call.receiver.is_valid() {
-        unresolved_call_name(symbols, machine, parameters, &[], &call.target)
-    } else if let ExpressionNode::Name(path) = expression_table.expression(call.receiver) {
-        unresolved_call_name(
-            symbols,
-            machine,
-            parameters,
-            expression_table.name_path_members(path.members),
-            &call.target,
-        )
     } else {
-        Default::default()
+        compute_unresolved_call_name(symbols, machine, parameters, expression_table, call)
     };
     expression_table.set_unresolved_name(expression, unresolved_name);
 }
@@ -268,18 +273,23 @@ pub(in crate::names) fn assign_member_symbol(
     member_name: &DiagnosticName,
     expression: ExpressionHandle,
 ) {
-    if let ExpressionNode::Member(member) = expression_table.expression(expression) {
-        if member.case_variant.is_some() {
-            return;
-        }
-        if let Some(qualifier) = member.qualifier.clone() {
-            let qualifier_symbol =
-                top_level_symbol_for_source(symbols, SymbolKind::Trait, &qualifier);
-            if let ExpressionNode::Member(member) = expression_table.expression_mut(expression) {
-                member.qualifier_symbol = qualifier_symbol;
+    let qualifier_symbol =
+        if let ExpressionNode::Member(member) = expression_table.expression(expression) {
+            if member.case_variant.is_some() {
+                return;
             }
-            return;
+            member
+                .qualifier
+                .as_ref()
+                .map(|qualifier| top_level_symbol_for_source(symbols, SymbolKind::Trait, qualifier))
+        } else {
+            None
+        };
+    if let Some(qualifier_symbol) = qualifier_symbol {
+        if let ExpressionNode::Member(member) = expression_table.expression_mut(expression) {
+            member.qualifier_symbol = qualifier_symbol;
         }
+        return;
     }
     let mut member_symbol = resolve_expression_table_member_symbol(
         symbols,
@@ -294,6 +304,9 @@ pub(in crate::names) fn assign_member_symbol(
     {
         chain.push(member_name.as_str());
         member_symbol = nested_receiver_leaf_field_symbol(symbols, machine, &chain);
+    }
+    if !member_symbol.is_valid() {
+        return;
     }
     let case_variant =
         if let ExpressionNode::SavedSubject(saved) = expression_table.expression(receiver) {
@@ -311,11 +324,8 @@ pub(in crate::names) fn assign_member_symbol(
         } else {
             None
         };
-    if let (symbol, ExpressionNode::Member(member)) =
-        (member_symbol, expression_table.expression_mut(expression))
-        && symbol.is_valid()
-    {
-        member.member_symbol = symbol;
+    if let ExpressionNode::Member(member) = expression_table.expression_mut(expression) {
+        member.member_symbol = member_symbol;
         member.case_variant = case_variant.map(Box::new);
     }
 }
@@ -488,18 +498,28 @@ fn assign_name_in_role(
     if let [member, suffix @ ..] = expression_table.name_path_members(path.members) {
         let symbol = lexical_value_head(machine, parameters, member.as_str(), !suffix.is_empty());
         if symbol.is_valid() {
-            let member_symbols = resolve_path_members_from_head(symbols, symbol, suffix);
-            let leaf = member_symbols
-                .last()
-                .copied()
-                .unwrap_or_else(SymbolHandle::invalid);
-            for (offset, member_symbol) in (0u32..).zip(member_symbols) {
+            let leaf = if suffix.is_empty() {
                 expression_table.set_name_path_member_symbol_at_offset(
                     path.member_symbols,
-                    offset,
-                    member_symbol,
+                    0,
+                    symbol,
                 );
-            }
+                symbol
+            } else {
+                let member_symbols = resolve_path_members_from_head(symbols, symbol, suffix);
+                let leaf = member_symbols
+                    .last()
+                    .copied()
+                    .unwrap_or_else(SymbolHandle::invalid);
+                for (offset, member_symbol) in (0u32..).zip(member_symbols) {
+                    expression_table.set_name_path_member_symbol_at_offset(
+                        path.member_symbols,
+                        offset,
+                        member_symbol,
+                    );
+                }
+                leaf
+            };
             if let ExpressionNode::Name(path) = expression_table.expression_mut(expression) {
                 path.head_symbol = symbol;
                 path.symbol = leaf;
@@ -534,13 +554,17 @@ fn assign_name_in_role(
         return;
     }
 
-    let mut member_symbols = resolve_state_scoped_table_path_member_symbols(
-        symbols,
-        machine.symbol,
-        lookup_state,
-        expression_table,
-        path,
-    );
+    let mut member_symbols = if symbol.is_valid() {
+        resolve_state_scoped_table_path_member_symbols(
+            symbols,
+            machine.symbol,
+            lookup_state,
+            expression_table,
+            path,
+        )
+    } else {
+        Vec::new()
+    };
     if role == NameRole::PatternHead && !symbol.is_valid() {
         let members = expression_table.name_path_members(path.members);
         if members.len() >= 2 {
@@ -803,6 +827,9 @@ pub(in crate::names) fn assign_struct_literal_symbols(
         };
     let fields = expression_table.struct_fields(fields_span);
     if !fields.is_empty() {
+        let valid_case_symbol = case_symbol.filter(|case_symbol| case_symbol.is_valid());
+        let type_is_non_trait =
+            type_symbol.is_valid() && symbols.get(type_symbol).kind != SymbolKind::Trait;
         let mut field_updates = Vec::new();
         for (offset, field) in fields.iter().enumerate() {
             let qualifier_symbol = field
@@ -816,8 +843,7 @@ pub(in crate::names) fn assign_struct_literal_symbols(
                 // trait inheritance links are bound.
                 SymbolHandle::invalid()
             } else {
-                let case_field = case_symbol
-                    .filter(|case_symbol| case_symbol.is_valid())
+                let case_field = valid_case_symbol
                     .map(|case_symbol| {
                         child_symbol_by_kinds(
                             symbols,
@@ -829,21 +855,17 @@ pub(in crate::names) fn assign_struct_literal_symbols(
                     .unwrap_or_else(SymbolHandle::invalid);
                 if case_field.is_valid() {
                     case_field
-                } else if type_symbol.is_valid() {
-                    if symbols.get(type_symbol).kind == SymbolKind::Trait {
-                        // Trait operation-record fields (direct and inherited) are resolved
-                        // against the full inherited closure so short-name collisions across
-                        // distinct origins are never masked by a direct child.
-                        SymbolHandle::invalid()
-                    } else {
-                        child_symbol_by_kinds(
-                            symbols,
-                            type_symbol,
-                            &[SymbolKind::Field],
-                            field.name.as_str(),
-                        )
-                    }
+                } else if type_is_non_trait {
+                    child_symbol_by_kinds(
+                        symbols,
+                        type_symbol,
+                        &[SymbolKind::Field],
+                        field.name.as_str(),
+                    )
                 } else {
+                    // Trait operation-record fields (direct and inherited) are resolved
+                    // against the full inherited closure so short-name collisions across
+                    // distinct origins are never masked by a direct child.
                     SymbolHandle::invalid()
                 }
             };
