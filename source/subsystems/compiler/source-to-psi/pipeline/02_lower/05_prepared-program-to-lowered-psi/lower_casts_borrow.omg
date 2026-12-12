@@ -6572,7 +6572,11 @@ public machine pratt_after_atom(
             true -> in_i + 8,
             _ -> in_i + 4
         };
-        let sb: u16 = |psi|::strip_domains(prog, st.type_id);
+        let carrier: u16 = |psi|::strip_domains(prog, st.type_id);
+        let sb: u16 = match (carrier == |psi|::TY_BORROW || carrier == |psi|::TY_BORROW_MUT) && st.val_id > 0 && st.val_id < |psi|::MAX_VALS {
+            true -> |psi|::strip_domains(prog, ir.val_elem_types[st.val_id]),
+            _ -> carrier
+        };
         let lhs_did: u64 = |psi|::data_decl_id(sb);
         let subject_template: u64 = match |psi|::is_data_type(sb) && lhs_did > 0 && lhs_did < |arena|::MAX_DECLS {
             true -> prog.decls[lhs_did].mono_origin_decl,
@@ -6582,7 +6586,7 @@ public machine pratt_after_atom(
         transition {
             (is_q || is_plain) && |psi|::is_data_type(sb) && did > 0 && (did == lhs_did || did == subject_template) && lhs_did < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, lhs_did) ->
                 emit_in_cmp(src, prog, ts, st, lhs_did, v_tok, next_t, pos, base, ir),
-            |lcor|::is_int_type(sb) || is_rec_dom -> executable_membership(src, prog, ts, st, cur_fid, base, pos, ir),
+            sb == carrier && (|lcor|::is_int_type(sb) || is_rec_dom) -> executable_membership(src, prog, ts, st, cur_fid, base, pos, ir),
             _ -> fail_st(ir, pos)
         }
     }
@@ -6700,28 +6704,49 @@ public machine pratt_after_atom(
     {
         let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, did, |lcor|::tok_abs_start(ts, v_tok, base), |lcor|::tok_len(ts, v_tok));
         let d: |ptab|::Decl = prog.decls[did];
-        let tmp_p: u64 = match vi.found {
+        let borrowed: bool = |psi|::is_borrow_type(st.type_id);
+        let referent: u16 = match borrowed && st.val_id > 0 && st.val_id < |psi|::MAX_VALS {
+            true -> ir.val_elem_types[st.val_id],
+            _ -> |psi|::TY_NONE
+        };
+        let tmp_p: u64 = match vi.found && referent != |psi|::TY_NONE {
             true ->
-                |psi|::push_place_sized(
+                |psi|::push_place(
                     ir,
                     |psi|::Place {
                         kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: 1,
-                        copy_kind: d.copy_kind,
-                        lifetime_origin: 0,
+                        copy_kind: |lcor|::type_copy_kind(prog, st.type_id),
                         type_id: st.type_id,
-                        elem_type: 0,
-                        name_start: 0,
-                        name_len: 0,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: 1
+                        elem_type: referent,
+                        field_count: 1,
+                        ..
                     },
-                    d.byte_size,
-                    d.align,
                     pos
                 ),
-            _ -> 0
+            _ ->
+                match vi.found {
+                    true ->
+                        |psi|::push_place_sized(
+                            ir,
+                            |psi|::Place {
+                                kind: |psi|::PLACE_LOCAL,
+                                mutable_flag: 1,
+                                copy_kind: d.copy_kind,
+                                lifetime_origin: 0,
+                                type_id: st.type_id,
+                                elem_type: 0,
+                                name_start: 0,
+                                name_len: 0,
+                                byte_offset: 0,
+                                check_slot: 0,
+                                field_count: 1
+                            },
+                            d.byte_size,
+                            d.align,
+                            pos
+                        ),
+                    _ -> 0
+                }
         };
         let st_ok: bool = tmp_p > 0 && |psi|::push_inst(
             ir,
@@ -6737,7 +6762,19 @@ public machine pratt_after_atom(
             pos
         ) > 0;
         let tag_v: u64 = match st_ok {
-            true -> |lcor|::emit_val_inst(|psi|::OP_GET_TAG, |psi|::TY_U8, tmp_p, 0, 0, pos, ir),
+            true ->
+                |lcor|::emit_val_inst(
+                    |psi|::OP_GET_TAG,
+                    |psi|::TY_U8,
+                    tmp_p,
+                    0,
+                    match borrowed {
+                        true -> 1,
+                        _ -> 0
+                    },
+                    pos,
+                    ir
+                ),
             _ -> 0
         };
         let c_v: u64 = match tag_v > 0 {

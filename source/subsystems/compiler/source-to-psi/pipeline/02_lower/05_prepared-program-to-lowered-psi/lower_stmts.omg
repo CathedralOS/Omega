@@ -3504,7 +3504,7 @@ machine lower_let_array(
                 },
             _ -> |psi|::TY_ARRAY
         };
-        let in_ety: u16 = match ert.ok && ert.type_id == |psi|::TY_ARRAY {
+        let in_ety: u16 = match ert.ok && (ert.type_id == |psi|::TY_ARRAY || |psi|::is_borrow_type(ert.type_id)) {
             true -> ert.elem_type,
             _ -> |psi|::TY_NONE
         };
@@ -3552,7 +3552,7 @@ machine lower_let_array(
                 }
             },
             arr_dm == 0 && arr_len <= 128 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_LBRACKET ->
-                alloc_lit_arr(src, prog, mono, prov, ts, term_i + 2, n_pos, n_len, mut_flag, ety, arr_len, base, ir),
+                alloc_lit_arr(src, prog, mono, prov, ts, term_i + 2, n_pos, n_len, mut_flag, ety, in_ety, arr_len, base, ir),
             arr_dm == 0 && arr_len <= 128 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, term_i + 2) == |lex|::TOK_SEMI && |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, term_i + 1, base), |lcor|::tok_len(ts, term_i + 1)) == 0 ->
                 alloc_const_arr(src, prog, mono, ts, term_i + 1, term_i + 3, n_pos, n_len, mut_flag, ety, arr_len, base, ir),
             arr_dm != 0 && |lcor|::tok_kind(ts, term_i) == |lex|::TOK_EQ && (|lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_STRING || |lcor|::tok_kind(ts, term_i + 1) == |lex|::TOK_LBRACKET) -> {
@@ -4006,6 +4006,7 @@ machine lower_let_array(
         n_len: u64,
         mut_flag: u8,
         ety: u16,
+        referent: u16,
         arr_len: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
@@ -4040,6 +4041,13 @@ machine lower_let_array(
             eal,
             n_pos
         );
+        match pid > 0 && pid < |psi|::MAX_PLACES && |psi|::is_borrow_type(ety) {
+            true -> {
+                ir.place_inner_elem_ty[pid] = referent;
+            },
+            _ -> {
+            }
+        };
         transition pid > 0 {
             true -> walk_lit(src, prog, mono, prov, ts, cur, pid, ety, arr_len, esz, 0, n_pos, base, ir),
             _ -> 0
@@ -6980,8 +6988,11 @@ machine lower_field_assignment_at_place(
         };
         let rhs: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, expr_i, base, eff_f_ty, ir);
         let dom_ok: bool = rhs.val_id > 0 && |psi|::type_domain_mask(prog, rhs.type_id) == |psi|::type_domain_mask(prog, eff_f_ty);
-        transition dom_ok && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
-            true ->
+        let complete: bool = dom_ok && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI;
+        transition {
+            complete && rhs.next_tok < |lex|::TOK_LAST && !is_deref && pid > 0 && pid < |psi|::MAX_PLACES && |psi|::is_data_type(ir.places[pid].type_id) && |psi|::data_decl_id(ir.places[pid].type_id) == owner_did && owner_did > 0 && owner_did < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, owner_did) && prog.decls[owner_did].copy_kind == |arena|::COPY_COPY ->
+                replace_payload(src, prog, mono, pid, owner_did, mslot, rhs, n_pos, ir),
+            complete && rhs.next_tok < |lex|::TOK_LAST ->
                 emit_fw(
                     src,
                     prog,
@@ -7003,6 +7014,144 @@ machine lower_field_assignment_at_place(
                     ir
                 ),
             _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
+        }
+    }
+    // A sum has one checker slot. Reconstruct the active copy case in a
+    // temporary so its full default domain is checked before publication.
+    machine replace_payload(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
+        place: u64,
+        owner: u64,
+        member: u64,
+        replacement: |lcor|::ExprResult,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        requires place < |psi|::MAX_PLACES, owner < |arena|::MAX_DECLS
+        terminates?
+    {
+        let declaration: |ptab|::Decl = program.decls[owner];
+        let carrier: u16 = ir.places[place].type_id;
+        let variant: |ptab|::Variant = locate(program, declaration.first_member, declaration.member_count, member);
+        let first: u64 = ir.call_arg_count;
+        let collected: bool = variant.field_count > 0 && variant.field_count < 64 && first < 128 && ir.places[place].mutable_flag == 1 && collect(
+            src,
+            program,
+            declaration.file_id,
+            place,
+            variant,
+            member,
+            replacement,
+            position,
+            0,
+            ir
+        );
+        let temporary: u64 = match collected {
+            true ->
+                |psi|::push_place_sized(
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        copy_kind: |arena|::COPY_COPY,
+                        type_id: carrier,
+                        field_count: 1,
+                        ..
+                    },
+                    declaration.byte_size,
+                    declaration.align,
+                    position
+                ),
+            _ -> 0
+        };
+        let constructed: bool = temporary > 0 && first < 128 && |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_MAKE_CASE,
+                type_id: |psi|::TY_U8,
+                dst: temporary,
+                arg0: first + 1,
+                arg1: variant.field_count,
+                imm: variant.tag as u64,
+                src_tok: position
+            },
+            position
+        ) > 0 && |ldin|::emit_data_construction_reqs(src, program, mono, owner, temporary, position, ir);
+        let value: u64 = match constructed {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_READ, carrier, temporary, |psi|::FIELD_WHOLE, 0, position, ir),
+            _ -> 0
+        };
+        transition value > 0 && replacement.next_tok < |lex|::TOK_LAST && |psi|::push_inst(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_STORE,
+                    type_id: carrier,
+                    dst: place,
+                    arg0: value,
+                    src_tok: position,
+                    ..
+                },
+                position
+            ) > 0 {
+            true -> (replacement.next_tok + 1),
+            _ -> |lcor|::fail_zero_d(ir, 194, position)
+        }
+        machine locate(
+            program: @|pops|::ProgramArena,
+            index: u64,
+            remaining: u64,
+            member: u64
+        ) -> |ptab|::Variant
+            terminates?
+        {
+            transition remaining > 0 && index < |arena|::MAX_VARIANTS {
+                true -> {
+                    let variant: |ptab|::Variant = program.variants[index];
+                    transition member >= variant.first_field && member - variant.first_field < variant.field_count {
+                        true -> variant,
+                        _ -> locate(program, index + 1, remaining - 1, member)
+                    }
+                },
+                _ -> |ptab|::Variant { .. }
+            }
+        }
+        machine collect(
+            src: @[u8],
+            program: @|pops|::ProgramArena,
+            file: u64,
+            place: u64,
+            variant: |ptab|::Variant,
+            member: u64,
+            replacement: |lcor|::ExprResult,
+            position: u64,
+            index: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> bool
+            terminates?
+        {
+            transition {
+                index == variant.field_count -> true,
+                index < 64 && variant.first_field < |arena|::MAX_MEMBERS && variant.first_field + index < |arena|::MAX_MEMBERS -> {
+                    let slot: u64 = variant.first_field + index;
+                    let field: |ptab|::Member = program.members[slot];
+                    let field_type: u16 = |llfp|::resolve_variant_member_ty(src, program, file, field);
+                    // Read even the replaced member to require a live, selected case.
+                    let previous: u64 = match |psi|::int_bit_width(field_type) > 0 {
+                        true -> |lcor|::emit_val_inst_local(|psi|::OP_CASE_PAYLOAD, field_type, place, variant.tag as u64, field.byte_offset, position, ir),
+                        _ -> 0
+                    };
+                    let value: u64 = match slot == member {
+                        true -> replacement.val_id,
+                        _ -> previous
+                    };
+                    transition previous > 0 && (slot != member || field_type == replacement.type_id) && |psi|::push_call_arg(ir, value, position) > 0 {
+                        true -> collect(src, program, file, place, variant, member, replacement, position, index + 1, ir),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
         }
     }
     machine emit_fw(
@@ -7914,8 +8063,14 @@ machine step_lit(
 {
     let e: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, cur, base, ety, ir);
     let is_rep: bool = k == 0 && e.val_id > 0 && e.next_tok < 4091 && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_SEMI;
-    transition is_rep {
-        true -> rep_lit(src, prog, mono, ts, e.next_tok + 1, e.val_id, pid, ety, arr_len, stride, pos, base, ir),
+    let referent: u16 = match |psi|::is_borrow_type(ety) && pid < |psi|::MAX_PLACES {
+        true -> ir.place_inner_elem_ty[pid],
+        _ -> |psi|::TY_NONE
+    };
+    transition {
+        referent != |psi|::TY_NONE && (e.val_id == 0 || e.val_id >= |psi|::MAX_VALS || e.type_id != ety || ir.val_elem_types[e.val_id] != referent) ->
+            |lcor|::fail_zero_d(ir, 186, pos),
+        is_rep -> rep_lit(src, prog, mono, ts, e.next_tok + 1, e.val_id, pid, ety, arr_len, stride, pos, base, ir),
         _ -> {
             let iid: u64 = match e.val_id > 0 && stride <= 1048576 {
                 true ->

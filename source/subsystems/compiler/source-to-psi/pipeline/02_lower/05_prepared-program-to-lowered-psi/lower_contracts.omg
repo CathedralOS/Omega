@@ -2264,8 +2264,21 @@ machine bind_contract_arguments(
                 && |lcor|::ctok_kind(ts, dot_i + 3) == |lex|::TOK_IDENT;
             transition {
                 more -> walk_bf(src, prog, ts, dot_i + 2, pid, fi.type_id, nl, noff, bty, base, pos, ir),
-                fi.found && dot_i < 126 -> {
-                    let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_BORROW_FIELD, bty, pid, nl, noff, pos, ir);
+                fi.found && dot_i < 126 && pid > 0 && pid < |psi|::MAX_PLACES && nl < 255 && off_acc <= 10000000 && fi.byte_off <= 10000000 -> {
+                    let operation: u8 = match |psi|::is_borrow_type(|psi|::strip_domains(prog, ir.places[pid].type_id)) {
+                        true -> |psi|::OP_REBORROW,
+                        _ -> |psi|::OP_BORROW_FIELD
+                    };
+                    let access: u64 = match bty {
+                        |psi|::TY_BORROW -> |psi|::ACCESS_SHARED,
+                        |psi|::TY_BORROW_MUT -> |psi|::ACCESS_MUT,
+                        _ -> |psi|::ACCESS_WRITE
+                    };
+                    let immediate: u64 = match operation == |psi|::OP_REBORROW {
+                        true -> (access << 32) | noff,
+                        _ -> noff
+                    };
+                    let vid: u64 = |lcor|::emit_val_inst_local(operation, bty, pid, nl, immediate, pos, ir);
                     match vid > 0 && vid < |psi|::MAX_VALS && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS {
                         true -> {
                             ir.val_elem_types[vid] = prog.members[fi.member_slot].type_id;
@@ -3118,7 +3131,7 @@ machine lower_predicate_atom(
                     true -> relation_identity_type(source, program, relation),
                     _ -> |psi|::TY_NONE
                 };
-                let saved_args: u64 = ir.call_arg_count;
+                mutable operands: [u64; 7];
                 let inner_close: u64 = match plain_identity_carrier(source, program, carrier) {
                     true ->
                         bind_math_args(
@@ -3135,11 +3148,11 @@ machine lower_predicate_atom(
                             false,
                             substitution,
                             position,
+                            @mutable operands,
                             ir
                         ),
                     _ -> 0
                 };
-                ir.call_arg_count = saved_args;
                 match inner_close > 0 && inner_close < 127 && |lcor|::ctok_kind(tokens, inner_close + 1) == |lex|::TOK_RPAREN {
                     true -> {
                         let saved_mode: u8 = ir.erased_mode;
@@ -3285,6 +3298,7 @@ machine lower_predicate_atom(
         allow_gen: bool,
         rval_sub: @|mcor|::TypeSubst,
         pos: u64,
+        operands: @mutable [u64; 7],
         ir: @mutable |psi|::TerminalMachine
     ) -> u64
         terminates?
@@ -3292,7 +3306,7 @@ machine lower_predicate_atom(
         transition {
             k == d.param_count && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_RPAREN -> cur,
             k < d.param_count && k < 7 && d.first_param < |arena|::MAX_PARAMS && d.first_param + k < |arena|::MAX_PARAMS && cur <= ts.count ->
-                bind_one_m(src, prog, ts, cur, base, owner, actuals, result, d, k, allow_gen, rval_sub, prog.params[d.first_param + k], pos, ir),
+                bind_one_m(src, prog, ts, cur, base, owner, actuals, result, d, k, allow_gen, rval_sub, prog.params[d.first_param + k], pos, operands, ir),
             _ -> 0
         }
         machine bind_one_m(
@@ -3310,6 +3324,7 @@ machine lower_predicate_atom(
             rval_sub: @|mcor|::TypeSubst,
             param: |ptab|::Param,
             pos: u64,
+            operands: @mutable [u64; 7],
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
             requires k < 7
@@ -3330,13 +3345,30 @@ machine lower_predicate_atom(
                 _ -> |lidx|::lower_contract_leaf_sub(src, prog, ts, cur, base, ty, owner, actuals, result, rval_sub, ir)
             };
             let ty_ok: bool = (ty == |psi|::TY_NONE && allow_gen) || |psi|::strip_domains(prog, arg.type_id) == ty;
-            let ok: bool = arg.val_id > 0 && ty_ok && |psi|::push_call_arg(ir, arg.val_id, pos) > 0;
+            let ok: bool = arg.val_id > 0 && ty_ok;
+            operands[k] = arg.val_id;
             transition {
                 ok && k + 1 == d.param_count && |lcor|::ctok_kind(ts, arg.next_tok) == |lex|::TOK_RPAREN -> arg.next_tok,
                 ok && k + 1 < d.param_count && arg.next_tok < 127 && |lcor|::ctok_kind(ts, arg.next_tok) == |lex|::TOK_COMMA ->
-                    bind_math_args(src, prog, ts, arg.next_tok + 1, base, owner, actuals, result, d, k + 1, allow_gen, rval_sub, pos, ir),
+                    bind_math_args(src, prog, ts, arg.next_tok + 1, base, owner, actuals, result, d, k + 1, allow_gen, rval_sub, pos, operands, ir),
                 _ -> 0
             }
+        }
+    }
+
+    machine publish_math_operands(
+        operands: @[u64; 7],
+        index: u64,
+        count: u64,
+        position: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index == count -> true,
+            index < 7 && |psi|::push_call_arg(body, operands[index], position) > 0 -> publish_math_operands(operands, index + 1, count, position, body),
+            _ -> false
         }
     }
 
@@ -3359,14 +3391,17 @@ machine lower_predicate_atom(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[mdid];
-        let saved: u64 = ir.call_arg_count;
+        mutable operands: [u64; 7];
         let is_gen: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
         let supported: bool = d.kind == |arena|::DECL_MATH_DEF && (!is_gen || tf_hash != 0) && d.param_count <= 7 && math_ret_is_pred(src, d);
-        let rp: u64 = match supported && saved < 510 {
-            true -> bind_math_args(src, prog, ts, cur, base, owner, actuals, result, d, 0, is_gen, rval_sub, pos, ir),
+        let rp: u64 = match supported && ir.call_arg_count < 510 {
+            true -> bind_math_args(src, prog, ts, cur, base, owner, actuals, result, d, 0, is_gen, rval_sub, pos, @mutable operands, ir),
             _ -> 0
         };
-        let extra_ok: bool = rp > 0 && match tf_hash != 0 {
+        // Nested calls own their operand ranges. Append the outer operands
+        // together so folding an identity can release only its own range.
+        let saved: u64 = ir.call_arg_count;
+        let extra_ok: bool = rp > 0 && saved < 510 && publish_math_operands(@operands, 0, d.param_count, pos, ir) && match tf_hash != 0 {
             true -> {
                 let hv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, tf_hash, pos, ir);
                 hv > 0 && |psi|::push_call_arg(ir, hv, pos) > 0
