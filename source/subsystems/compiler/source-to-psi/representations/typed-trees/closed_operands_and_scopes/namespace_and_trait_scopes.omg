@@ -95,6 +95,19 @@ public machine contains_prepared_key_loop(
     }
 }
 
+machine bounded_inc(
+    value: u64,
+    limit: u64
+) -> u64
+    requires value <= limit
+    ensures result <= limit
+{
+    match value < limit {
+        true -> value + 1u64,
+        false -> value
+    }
+}
+
 public machine apply_signature_requests_loop(
     requests: @[SignatureRequestItem],
     req_count: u64,
@@ -131,22 +144,16 @@ public machine apply_signature_requests_loop(
             let already: bool = contains_prepared_key_loop(@prepared[..], prepared_len, key, 0u64);
             match already {
                 true -> {
-                    let next_skipped: u64 = match skipped < req_count {
-                        true -> skipped + 1u64,
-                        false -> skipped
-                    };
+                    let next_skipped: u64 = bounded_inc(skipped, req_count);
                     apply_signature_requests_loop(requests, req_count, prepared, prepared_cap, idx + 1u64, prepared_len, inserted, next_skipped, witnesses)
                 },
                 false -> {
                     let mint_witness: bool = req.has_clauses && req.has_type_params && !req.is_closed;
-                    let next_witnesses: u64 = match mint_witness && witnesses < req_count {
-                        true -> witnesses + 1u64,
+                    let next_witnesses: u64 = match mint_witness {
+                        true -> bounded_inc(witnesses, req_count),
                         false -> witnesses
                     };
-                    let next_inserted: u64 = match inserted < req_count {
-                        true -> inserted + 1u64,
-                        false -> inserted
-                    };
+                    let next_inserted: u64 = bounded_inc(inserted, req_count);
                     match prepared_len < prepared_cap {
                         true -> {
                             prepared[prepared_len] = key;

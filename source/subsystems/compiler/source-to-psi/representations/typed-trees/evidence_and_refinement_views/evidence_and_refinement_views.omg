@@ -106,12 +106,13 @@ public machine verify_lexical_inheritance_path(
         table: @[SymbolParentRow],
         current: u32,
         target: u32,
-        fuel: u64
+        rem_hops: u64
     ) -> bool
+        requires rem_hops <= table.length
         reaches none
-        terminates by fuel
+        terminates by rem_hops
     {
-        match fuel == 0u64 {
+        match rem_hops == 0u64 {
             true -> false,
             false -> {
                 let parent: u32 = lookup_parent(table, current, 0u64);
@@ -120,7 +121,7 @@ public machine verify_lexical_inheritance_path(
                     false ->
                         match parent == target {
                             true -> true,
-                            false -> walk(table, parent, target, fuel - 1u64)
+                            false -> walk(table, parent, target, rem_hops - 1u64)
                         }
                 }
             }
