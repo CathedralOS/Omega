@@ -302,8 +302,15 @@ impl<'a> Storage<'a> {
                 }
             }
         }
-        domains.sort_unstable();
-        domains.dedup();
+        if domains.is_empty() {
+            return Ok(Vec::new());
+        }
+        if domains.len() > 1 {
+            if !domains.is_sorted() {
+                domains.sort_unstable();
+            }
+            domains.dedup();
+        }
         let mut predicates = Vec::new();
         for id in domains {
             let Some(decl) = self.module.structural_domain(id) else {
@@ -460,7 +467,11 @@ impl<'a> Storage<'a> {
                 _ => None,
             })
             .collect();
-        data_domain.sort_unstable_by_key(|&(operation, id, _)| (operation, id));
+        if data_domain.len() > 1
+            && !data_domain.is_sorted_by_key(|&(operation, id, _)| (operation, id))
+        {
+            data_domain.sort_unstable_by_key(|&(operation, id, _)| (operation, id));
+        }
         let mut named = Vec::new();
         for block in &self.lowered.blocks {
             for operation in &block.operations {
@@ -472,11 +483,29 @@ impl<'a> Storage<'a> {
                         self.foreign(concerns, "default restoration has no operation row")
                     })?
                     .len();
+                let start = if data_domain.is_empty() {
+                    0
+                } else {
+                    data_domain.partition_point(|&(owner, _, _)| owner < operation.id)
+                };
+                if !data_domain
+                    .get(start)
+                    .is_some_and(|&(owner, _, _)| owner == operation.id)
+                {
+                    if owed > 0 {
+                        return Err(self.foreign(
+                            concerns,
+                            "an operation owes a data requires clause no obligation names",
+                        ));
+                    }
+                    continue;
+                }
                 named.clear();
                 named.resize(owed, false);
-                let start = data_domain.partition_point(|&(owner, _, _)| owner < operation.id);
                 let end = start
-                    + data_domain[start..].partition_point(|&(owner, _, _)| owner == operation.id);
+                    + 1
+                    + data_domain[start + 1..]
+                        .partition_point(|&(owner, _, _)| owner == operation.id);
                 for &(_, _, clause) in &data_domain[start..end] {
                     let slot = usize::try_from(clause)
                         .ok()

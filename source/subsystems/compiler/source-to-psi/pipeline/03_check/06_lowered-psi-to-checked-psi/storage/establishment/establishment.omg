@@ -392,37 +392,52 @@ machine check_owed_minted_step(
                         failing_operation_id: op.operation_id
                     },
                 true -> {
-                    _ = clear_bool_slice_step(named_scratch, op.owed_clause_count, 0u64);
-                    let start: u64 = lower_bound_data_domain(
-                        data_domain_sorted,
-                        0u64,
-                        0u64,
-                        data_domain_sorted.length,
-                        data_domain_sorted.length,
-                        op.operation_id
-                    );
-                    let end: u64 = upper_bound_data_domain(
-                        data_domain_sorted,
-                        0u64,
-                        0u64,
-                        data_domain_sorted.length,
-                        data_domain_sorted.length,
-                        op.operation_id
-                    );
-                    let mark_status: u64 = match start <= end {
-                        true -> mark_clauses_step(data_domain_sorted, start, end, op.owed_clause_count, named_scratch),
-                        false -> MINTED_OK
+                    let start: u64 = match data_domain_sorted.length == 0u64 {
+                        true -> 0u64,
+                        false -> lower_bound_data_domain(data_domain_sorted, 0u64, 0u64, data_domain_sorted.length, data_domain_sorted.length, op.operation_id)
                     };
-                    match mark_status != MINTED_OK {
-                        true -> MintedCheckResult { status: mark_status, failing_operation_id: op.operation_id },
+                    let has_rows: bool = match start < data_domain_sorted.length {
+                        true -> data_domain_sorted[start].operation_id == op.operation_id,
+                        false -> false
+                    };
+                    match has_rows {
                         false ->
-                            match all_clauses_named_step(named_scratch, op.owed_clause_count, 0u64) {
+                            match op.owed_clause_count == 0u64 {
+                                true -> check_owed_minted_step(ops, data_domain_sorted, named_scratch, idx + 1u64),
                                 false -> MintedCheckResult {
                                         status: MINTED_ERR_MISSING_CLAUSE,
                                         failing_operation_id: op.operation_id
-                                    },
-                                true -> check_owed_minted_step(ops, data_domain_sorted, named_scratch, idx + 1u64)
+                                    }
+                            },
+                        true -> {
+                            match op.owed_clause_count > 0u64 {
+                                true -> {
+                                    _ = clear_bool_slice_step(named_scratch, op.owed_clause_count, 0u64);
+                                },
+                                false -> {
+                                }
+                            };
+                            let end: u64 = upper_bound_data_domain(
+                                data_domain_sorted,
+                                start,
+                                start,
+                                data_domain_sorted.length,
+                                data_domain_sorted.length,
+                                op.operation_id
+                            );
+                            let mark_status: u64 = mark_clauses_step(data_domain_sorted, start, end, op.owed_clause_count, named_scratch);
+                            match mark_status != MINTED_OK {
+                                true -> MintedCheckResult { status: mark_status, failing_operation_id: op.operation_id },
+                                false ->
+                                    match all_clauses_named_step(named_scratch, op.owed_clause_count, 0u64) {
+                                        false -> MintedCheckResult {
+                                                status: MINTED_ERR_MISSING_CLAUSE,
+                                                failing_operation_id: op.operation_id
+                                            },
+                                        true -> check_owed_minted_step(ops, data_domain_sorted, named_scratch, idx + 1u64)
+                                    }
                             }
+                        }
                     }
                 }
             }
