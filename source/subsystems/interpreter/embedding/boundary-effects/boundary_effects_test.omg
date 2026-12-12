@@ -73,8 +73,10 @@ public machine test_crash_route_validation_and_binary_search_dispatch()
     require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], true, 5u32) == |cal|::CRASH_OUTCOME_OK);
     // Unsupported guard on cause 9.
     require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], true, 9u32) == |cal|::CRASH_OUTCOME_UNSUPPORTED_GUARD);
-    // Undeclared cause 7.
+    // Undeclared causes: below-first, gap, and above-last.
+    require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], true, 1u32) == |cal|::CRASH_OUTCOME_UNDECLARED_CAUSE);
     require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], true, 7u32) == |cal|::CRASH_OUTCOME_UNDECLARED_CAUSE);
+    require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], true, 99u32) == |cal|::CRASH_OUTCOME_UNDECLARED_CAUSE);
     // Invalid arguments.
     require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], false, 2u32) == |cal|::CRASH_OUTCOME_INVALID_ARGUMENTS);
 
@@ -156,13 +158,21 @@ public machine test_x86_flags_descriptor_tables_processor_state_and_supplies()
     require_true(ins2.status == |pss|::STATE_OK && ins2.new_length == 2u64);
     let ins3: |pss|::SortedRegisterInsertResult = |pss|::sorted_register_insert(@mutable reg_table[..], ins2.new_length, 20u32, 200u64);
     require_true(ins3.status == |pss|::STATE_OK && ins3.new_length == 3u64);
-    // Overwrite existing key 20 preserves length.
+    // Overwrite existing key 20 preserves length; ascending append and tail overwrite hit O(1) paths.
     let ins4: |pss|::SortedRegisterInsertResult = |pss|::sorted_register_insert(@mutable reg_table[..], ins3.new_length, 20u32, 222u64);
     require_true(ins4.status == |pss|::STATE_OK && ins4.new_length == 3u64);
-
-    let hit: |pss|::SortedRegisterLookup = |pss|::sorted_register_get(@reg_table[..], ins4.new_length, 20u32);
-    require_true(hit.found && hit.register_value == 222u64);
-    require_true(!|pss|::sorted_register_get(@reg_table[..], ins4.new_length, 99u32).found);
+    let ins5: |pss|::SortedRegisterInsertResult = |pss|::sorted_register_insert(@mutable reg_table[..], ins4.new_length, 40u32, 400u64);
+    require_true(ins5.status == |pss|::STATE_OK && ins5.new_length == 4u64);
+    let ins6: |pss|::SortedRegisterInsertResult = |pss|::sorted_register_insert(@mutable reg_table[..], ins5.new_length, 40u32, 444u64);
+    require_true(ins6.status == |pss|::STATE_OK && ins6.new_length == 4u64);
+    let g_first: |pss|::SortedRegisterLookup = |pss|::sorted_register_get(@reg_table[..], ins6.new_length, 10u32);
+    let g_mid: |pss|::SortedRegisterLookup = |pss|::sorted_register_get(@reg_table[..], ins6.new_length, 20u32);
+    let g_last: |pss|::SortedRegisterLookup = |pss|::sorted_register_get(@reg_table[..], ins6.new_length, 40u32);
+    require_true(g_first.found && g_first.register_value == 100u64);
+    require_true(g_mid.found && g_mid.register_value == 222u64);
+    require_true(g_last.found && g_last.register_value == 444u64);
+    require_true(!|pss|::sorted_register_get(@reg_table[..], ins6.new_length, 5u32).found);
+    require_true(!|pss|::sorted_register_get(@reg_table[..], ins6.new_length, 99u32).found);
 
     // 4. Compiler evaluation supplies & component provider slot guards.
     let valid_eval: |pss|::CompilerEvaluationSupplyCheck = |pss|::CompilerEvaluationSupplyCheck {

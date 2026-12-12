@@ -141,7 +141,9 @@ impl TerminalExecution<'_> {
                 }
             }
         }
-        captured.sort_unstable_by(|left, right| left.key().cmp(&right.key()));
+        if captured.len() > 1 && !captured.is_sorted_by(|left, right| left.key() <= right.key()) {
+            captured.sort_unstable_by(|left, right| left.key().cmp(&right.key()));
+        }
         Ok(captured)
     }
 
@@ -194,8 +196,25 @@ impl TerminalExecution<'_> {
             )
             .ok_or(malformed())?;
             let subject = subject.captured();
+            let target = (domain, carrier, &subject);
+            let Some(first) = captured.first() else {
+                return Ok(false);
+            };
+            match target.cmp(&first.key()) {
+                std::cmp::Ordering::Less => return Ok(false),
+                std::cmp::Ordering::Equal => return Ok(true),
+                std::cmp::Ordering::Greater => {}
+            }
+            let Some(last) = captured.last() else {
+                return Ok(false);
+            };
+            match target.cmp(&last.key()) {
+                std::cmp::Ordering::Greater => return Ok(false),
+                std::cmp::Ordering::Equal => return Ok(true),
+                std::cmp::Ordering::Less => {}
+            }
             Ok(captured
-                .binary_search_by(|row| row.key().cmp(&(domain, carrier, &subject)))
+                .binary_search_by(|row| row.key().cmp(&target))
                 .is_ok())
         })
     }

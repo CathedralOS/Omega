@@ -277,7 +277,8 @@ machine lower_bound_register_key(
     }
 }
 
-// Mirrors `boundary_effects.rs::sorted_get`: O(log N) binary search over sorted entries.
+// Mirrors `boundary_effects.rs::sorted_get`: O(1) empty/range/endpoint guards
+// ahead of O(log N) binary search over sorted entries.
 public machine sorted_register_get(
     entries: @[SortedRegisterEntry],
     active_length: u64,
@@ -286,22 +287,49 @@ public machine sorted_register_get(
     requires active_length <= entries.length
     reaches none
 {
-    let position: u64 = lower_bound_register_key(entries, active_length, target_key, 0u64, active_length);
-    match position < active_length {
-        false -> SortedRegisterLookup { found: false, register_value: 0u64 },
-        true ->
-            match entries[position].register_key == target_key {
-                true -> SortedRegisterLookup {
-                        found: true,
-                        register_value: entries[position].register_value
-                    },
-                false -> SortedRegisterLookup { found: false, register_value: 0u64 }
+    let missing: SortedRegisterLookup = SortedRegisterLookup { found: false, register_value: 0u64 };
+    match active_length == 0u64 {
+        true -> missing,
+        false -> {
+            let first: SortedRegisterEntry = entries[0u64];
+            match target_key < first.register_key {
+                true -> missing,
+                false ->
+                    match target_key == first.register_key {
+                        true -> SortedRegisterLookup { found: true, register_value: first.register_value },
+                        false -> {
+                            let last: SortedRegisterEntry = entries[active_length - 1u64];
+                            match target_key > last.register_key {
+                                true -> missing,
+                                false ->
+                                    match target_key == last.register_key {
+                                        true -> SortedRegisterLookup { found: true, register_value: last.register_value },
+                                        false -> {
+                                            let position: u64 = lower_bound_register_key(entries, active_length, target_key, 0u64, active_length);
+                                            match position < active_length {
+                                                false -> missing,
+                                                true ->
+                                                    match entries[position].register_key == target_key {
+                                                        true -> SortedRegisterLookup {
+                                                                found: true,
+                                                                register_value: entries[position].register_value
+                                                            },
+                                                        false -> missing
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
+        }
     }
 }
 
-// Mirrors `boundary_effects.rs::sorted_insert`: overwrites existing key or
-// inserts in sorted order within `entries[0..active_length]`.
+// Mirrors `boundary_effects.rs::sorted_insert`: O(1) ascending append and tail
+// overwrite fast paths, otherwise overwrites existing key or inserts in sorted
+// order within `entries[0..active_length]`.
 public machine sorted_register_insert(
     entries: @mutable [SortedRegisterEntry],
     active_length: u64,
@@ -311,21 +339,54 @@ public machine sorted_register_insert(
     requires active_length <= entries.length
     reaches none
 {
-    let position: u64 = lower_bound_register_key(@entries[..], active_length, target_key, 0u64, active_length);
-    match position < active_length && entries[position].register_key == target_key {
-        true -> {
-            entries[position] = SortedRegisterEntry { register_key: target_key, register_value: new_value };
-            SortedRegisterInsertResult { status: STATE_OK, new_length: active_length }
-        },
-        false ->
-            match active_length >= entries.length || position > active_length {
+    match active_length == 0u64 {
+        true ->
+            match active_length >= entries.length {
                 true -> SortedRegisterInsertResult { status: STATE_ERR_TABLE_FULL, new_length: active_length },
                 false -> {
-                    shift_right(entries, position, active_length);
-                    entries[position] = SortedRegisterEntry { register_key: target_key, register_value: new_value };
-                    SortedRegisterInsertResult { status: STATE_OK, new_length: active_length + 1u64 }
+                    entries[0u64] = SortedRegisterEntry { register_key: target_key, register_value: new_value };
+                    SortedRegisterInsertResult { status: STATE_OK, new_length: 1u64 }
                 }
+            },
+        false -> {
+            let last_index: u64 = active_length - 1u64;
+            let last_key: u32 = entries[last_index].register_key;
+            match last_key < target_key {
+                true ->
+                    match active_length >= entries.length {
+                        true -> SortedRegisterInsertResult { status: STATE_ERR_TABLE_FULL, new_length: active_length },
+                        false -> {
+                            entries[active_length] = SortedRegisterEntry { register_key: target_key, register_value: new_value };
+                            SortedRegisterInsertResult { status: STATE_OK, new_length: active_length + 1u64 }
+                        }
+                    },
+                false ->
+                    match last_key == target_key {
+                        true -> {
+                            entries[last_index] = SortedRegisterEntry { register_key: target_key, register_value: new_value };
+                            SortedRegisterInsertResult { status: STATE_OK, new_length: active_length }
+                        },
+                        false -> {
+                            let position: u64 = lower_bound_register_key(@entries[..], active_length, target_key, 0u64, active_length);
+                            match position < active_length && entries[position].register_key == target_key {
+                                true -> {
+                                    entries[position] = SortedRegisterEntry { register_key: target_key, register_value: new_value };
+                                    SortedRegisterInsertResult { status: STATE_OK, new_length: active_length }
+                                },
+                                false ->
+                                    match active_length >= entries.length || position > active_length {
+                                        true -> SortedRegisterInsertResult { status: STATE_ERR_TABLE_FULL, new_length: active_length },
+                                        false -> {
+                                            shift_right(entries, position, active_length);
+                                            entries[position] = SortedRegisterEntry { register_key: target_key, register_value: new_value };
+                                            SortedRegisterInsertResult { status: STATE_OK, new_length: active_length + 1u64 }
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
+        }
     }
 
     machine shift_right(
