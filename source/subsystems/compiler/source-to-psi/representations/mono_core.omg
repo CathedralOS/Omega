@@ -3293,6 +3293,8 @@ public machine alloc_mono_decl(
 
 // --- Iterative Type Resolution + Alias Expansion + Generic Data Instantiation (ZERO non-tail recursion!) ---
 
+public const TFRM_LAYOUT_TARGET: u8 = 9; // Resolve the storage target under the caller's arguments.
+public const TFRM_LAYOUT_POLICY: u8 = 10; // Compare it with the target under the policy's arguments.
 public const TFRM_ARRAY: u8 = 1; // Waiting for elem ResolvedType; u0=arr_len
 public const TFRM_BORROW: u8 = 2; // Waiting for inner ResolvedType; u0=out_ty, u1=copy_kind
 public const TFRM_ALIAS_POP: u8 = 3; // Waiting for alias RHS ResolvedType; pops alias_depth

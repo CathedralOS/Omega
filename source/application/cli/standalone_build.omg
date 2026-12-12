@@ -732,10 +732,68 @@ machine parse_build_call_with_scan(
         let ttok: |lex|::Token = ts.tokens[ti];
         let tgt: u8 = |sa_cor|::parse_target_name(src, ttok.start, ttok.len);
         mutable elf: |sa_cor|::ElfLiteralImport;
-        let sym: u8 = scan_nat_sym(src, ts, tgt, ti + 1, 0, |sa_cor|::NAT_SYM_NONE, 0, @mutable elf);
+        let formal: u64 = match ti + 2 <= ts.count && ts.tokens[ti + 1].kind == |lex|::TOK_COMMA && ts.tokens[ti + 2].kind == |lex|::TOK_IDENT {
+            true -> binding_parameter(src, ts, ts.tokens[ti + 2], ti),
+            _ -> 0
+        };
+        let slot: u64 = cfg.nat_bind_count;
+        let sym: u8 = match formal > 0 && formal < |lex|::TOK_LAST && slot < 32 {
+            true -> {
+                cfg.nat_table_parameter[slot] = ts.tokens[formal];
+                |sa_cor|::NAT_BIND_FUNCTION_FIELD
+            },
+            _ -> scan_nat_sym(src, ts, tgt, ti + 1, 0, |sa_cor|::NAT_SYM_NONE, 0, @mutable elf)
+        };
         transition tgt == |sa_cor|::TGT_NONE {
             true -> fail_cfg(cfg, |sa_cor|::CHK_BUILD_UNKNOWN_TARGET, ttok.start),
             _ -> ok_nat(cfg, st, r_slot, op_s, op_l, tgt, sym, elf, ti + 1)
+        }
+    }
+    // Resolve the named binding in the current Build body, stopping at
+    // the nearest declaration. A field locator is not an imported symbol.
+    machine binding_parameter(
+        src: @[u8], ts: @|lex|::TokenStream, argument: |lex|::Token, before: u64
+    ) -> u64
+        terminates?
+    {
+        transition before > 0 && before < 4094 {
+            true -> {
+                let index: u64 = before - 1;
+                let token: |lex|::Token = ts.tokens[index];
+                transition {
+                    token.kind == |lex|::TOK_MACHINE -> 0,
+                    token.kind == |lex|::TOK_LET && index < 4088 && index + 7 <= ts.count
+                        && |sa_cor|::spans_eq2(src, argument.start, argument.len, src, ts.tokens[index + 1].start, ts.tokens[index + 1].len) ->
+                        match ts.tokens[index + 2].kind == |lex|::TOK_COLON && ts.tokens[index + 3].kind == |lex|::TOK_PIPE
+                        && ts.tokens[index + 5].kind == |lex|::TOK_PIPE && ts.tokens[index + 6].kind == |lex|::TOK_COLON2
+                        && |sa_cor|::span_eq(src, ts.tokens[index + 7].start, ts.tokens[index + 7].len, "FunctionFieldBinding") {
+                            true -> reflected_parameter(src, ts, index + 8, before, false),
+                            _ -> 0
+                        },
+                    _ -> binding_parameter(src, ts, argument, index)
+                }
+            },
+            _ -> 0
+        }
+    }
+    machine reflected_parameter(
+        src: @[u8], ts: @|lex|::TokenStream, index: u64, end: u64, reading: bool
+    ) -> u64
+        terminates?
+    {
+        transition index < end && index < 4093 {
+            true -> {
+                let token: |lex|::Token = ts.tokens[index];
+                let next: u16 = ts.tokens[index + 1].kind;
+                transition {
+                    token.kind == |lex|::TOK_SEMI -> 0,
+                    reading && token.kind == |lex|::TOK_IDENT && next == |lex|::TOK_RPAREN -> index,
+                    next == |lex|::TOK_LPAREN && |sa_cor|::span_eq(src, token.start, token.len, "parameter") ->
+                        reflected_parameter(src, ts, index + 2, end, true),
+                    _ -> reflected_parameter(src, ts, index + 1, end, reading)
+                }
+            },
+            _ -> 0
         }
     }
     machine scan_nat_sym(

@@ -4574,8 +4574,14 @@ public machine resolve_path_call(
         };
         let ordinary: bool = owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_TRAIT && requirement < |arena|::MAX_DECLS
             && (prog.decls[requirement].flags & |arena|::FLAG_BOUNDARY_OP) == 0;
-        transition boundary && !ordinary {
-            true -> fail_direct(mono, pos),
+        let row: u64 = match ordinary {
+            true -> |lcor|::find_sat_row_for_op(src, prog, sat_did, op_s, op_l),
+            _ -> 0
+        };
+        transition {
+            ordinary && row > 0 && row < |arena|::MAX_SAT_ROWS && prog.sat_rows[row].trait_op_decl == requirement ->
+                call_sat_row_ex(src, prog, mono, row, sat_did, requirement, true, 0, 0, 0),
+            boundary -> fail_direct(mono, pos),
             _ -> dispatch_sat(src, prog, mono, sat_did, op_s, op_l, 0, false)
         }
     }

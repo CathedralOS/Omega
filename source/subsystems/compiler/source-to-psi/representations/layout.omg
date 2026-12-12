@@ -1780,24 +1780,28 @@ public machine resolve_layout_storage_type_phash(
             _ -> 0
         }
     }
-    machine intern_pending_plan(
-        prog: @mutable |pops|::ProgramArena,
-        td: u64,
-        sat_did: u64,
-        pa_s: u64,
-        pa_l: u64,
-        phash: u64,
-        err_pos: u64
-    ) -> u16
-        requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let ex: u16 = |arena|::lookup_layout_plan_hashed(@prog.layout_plans, td as u16, sat_did as u16, phash);
-        transition ex > 0 && (ex as u64) < 64 {
-            true -> reuse_plan(prog, td, ex as u64),
-            _ -> alloc_plan(prog, td, sat_did, pa_s, pa_l, phash, err_pos)
-        }
+}
+
+// Once the type work stack has closed both arguments, the policy must be
+// interned against that concrete declaration, including all nested types.
+public machine intern_pending_plan(
+    prog: @mutable |pops|::ProgramArena,
+    td: u64,
+    sat_did: u64,
+    pa_s: u64,
+    pa_l: u64,
+    phash: u64,
+    err_pos: u64
+) -> u16
+    requires td < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS
+    terminates?
+{
+    let ex: u16 = |arena|::lookup_layout_plan_hashed(@prog.layout_plans, td as u16, sat_did as u16, phash);
+    transition ex > 0 && (ex as u64) < 64 {
+        true -> reuse_plan(prog, td, ex as u64),
+        _ -> alloc_plan(prog, td, sat_did, pa_s, pa_l, phash, err_pos)
     }
+
     machine reuse_plan(
         prog: @mutable |pops|::ProgramArena,
         td: u64,

@@ -708,16 +708,65 @@ machine lower_contract_arith_sub(
     terminates?
 {
     let lhs: |lcor|::ExprResult = lower_contract_atom(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, rval_sub, ir);
-    contract_chain(src, prog, ts, lhs, 0, base, subst_did, subst_ca, res_vid, rval_sub, ir)
+    walk(src, prog, ts, lhs, base, subst_did, subst_ca, res_vid, rval_sub, ir)
+
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        left: |lcor|::ExprResult,
+        base: u64,
+        owner: u64,
+        actuals: u64,
+        result_value: u64,
+        subst: @|mcor|::TypeSubst,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let cursor: u64 = left.next_tok;
+        let operator: u16 = |lcor|::ctok_kind(ts, cursor);
+        let precedence: u64 = arithmetic_precedence(operator);
+        transition left.val_id > 0 && cursor < 4094 && precedence > 0 && |lcor|::is_int_type_p(prog, left.type_id) {
+            true -> {
+                let position: u64 = |lcor|::ctok_abs_start(ts, cursor, base);
+                let atom: |lcor|::ExprResult = lower_contract_atom(
+                    src,
+                    prog,
+                    ts,
+                    cursor + 1,
+                    base,
+                    |psi|::strip_domains(prog, left.type_id),
+                    owner,
+                    actuals,
+                    result_value,
+                    subst,
+                    ir
+                );
+                let right: |lcor|::ExprResult = contract_chain(src, prog, ts, atom, precedence, base, owner, actuals, result_value, subst, ir);
+                let combined: |lcor|::ExprResult = emit_arith_op(prog, left, right, operator, position, ir);
+                transition combined.val_id > 0 && combined.next_tok > cursor {
+                    true -> walk(src, prog, ts, combined, base, owner, actuals, result_value, subst, ir),
+                    _ -> |lcor|::err_expr_d(ir, 114, position)
+                }
+            },
+            _ -> left
+        }
+    }
 }
 
 // Start at the end of the complete operand, including calls and projections.
 // Consume tighter operators on the right before reducing a left-associative pair.
+data ContractOperands {
+    operands: [|lcor|::ExprResult; 5];
+    precedence: [u64; 5];
+}
+
 machine contract_chain(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     ts: @|lex|::SmallTokenStream,
-    left: |lcor|::ExprResult,
+    first: |lcor|::ExprResult,
     minimum: u64,
     base: u64,
     owner: u64,
@@ -728,35 +777,61 @@ machine contract_chain(
 ) -> |lcor|::ExprResult
     terminates?
 {
-    let cursor: u64 = left.next_tok;
-    let operator: u16 = |lcor|::ctok_kind(ts, cursor);
-    let precedence: u64 = arithmetic_precedence(operator);
-    transition left.val_id > 0 && cursor < 4094 && precedence > minimum && |lcor|::is_int_type_p(prog, left.type_id) {
-        true -> {
-            let position: u64 = |lcor|::ctok_abs_start(ts, cursor, base);
-            let atom: |lcor|::ExprResult = lower_contract_atom(
-                src,
-                prog,
-                ts,
-                cursor + 1,
-                base,
-                |psi|::strip_domains(prog, left.type_id),
-                owner,
-                actuals,
-                result_value,
-                subst,
-                ir
-            );
-            transition atom.val_id > 0 && atom.next_tok > cursor {
-                true -> {
-                    let right: |lcor|::ExprResult = contract_chain(src, prog, ts, atom, precedence, base, owner, actuals, result_value, subst, ir);
-                    let combined: |lcor|::ExprResult = emit_arith_op(prog, left, right, operator, position, ir);
-                    contract_chain(src, prog, ts, combined, minimum, base, owner, actuals, result_value, subst, ir)
-                },
-                _ -> |lcor|::err_expr_d(ir, 114, position)
-            }
-        },
-        _ -> left
+    mutable pending: ContractOperands;
+    walk(src, prog, ts, first, minimum, base, owner, actuals, result_value, subst, ir, @mutable pending, 0)
+
+    machine walk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        left: |lcor|::ExprResult,
+        minimum: u64,
+        base: u64,
+        owner: u64,
+        actuals: u64,
+        result_value: u64,
+        subst: @|mcor|::TypeSubst,
+        ir: @mutable |psi|::TerminalMachine,
+        pending: @mutable ContractOperands,
+        depth: u64
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let cursor: u64 = left.next_tok;
+        let precedence: u64 = arithmetic_precedence(|lcor|::ctok_kind(ts, cursor));
+        transition {
+            left.val_id == 0 -> left,
+            depth > 0 && depth <= 5 && pending.precedence[depth - 1] >= precedence -> {
+                let previous: |lcor|::ExprResult = pending.operands[depth - 1];
+                let operator: u16 = |lcor|::ctok_kind(ts, previous.next_tok);
+                let position: u64 = |lcor|::ctok_abs_start(ts, previous.next_tok, base);
+                let reduced: |lcor|::ExprResult = emit_arith_op(prog, previous, left, operator, position, ir);
+                walk(src, prog, ts, reduced, minimum, base, owner, actuals, result_value, subst, ir, pending, depth - 1)
+            },
+            cursor < 4094 && precedence > minimum && depth < 5 && |lcor|::is_int_type_p(prog, left.type_id) -> {
+                pending.operands[depth] = left;
+                pending.precedence[depth] = precedence;
+                let right: |lcor|::ExprResult = lower_contract_operand(
+                    src,
+                    prog,
+                    ts,
+                    cursor + 1,
+                    base,
+                    |psi|::strip_domains(prog, left.type_id),
+                    owner,
+                    actuals,
+                    result_value,
+                    subst,
+                    ir
+                );
+                transition right.val_id > 0 && right.next_tok > cursor {
+                    true -> walk(src, prog, ts, right, minimum, base, owner, actuals, result_value, subst, ir, pending, depth + 1),
+                    _ -> |lcor|::err_expr_d(ir, 114, |lcor|::ctok_abs_start(ts, cursor, base))
+                }
+            },
+            depth == 0 -> left,
+            _ -> |lcor|::err_expr_d(ir, 114, |lcor|::ctok_abs_start(ts, cursor, base))
+        }
     }
 }
 

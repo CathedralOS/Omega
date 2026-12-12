@@ -312,6 +312,7 @@ machine tws_step_app_args(
             target_did < |arena|::MAX_DECLS -> start_data_mono(src, prog, mono, stk, target_did, child_sub, next_d),
             _ -> |mcor|::tws_fail(mono, stk, 0, 0)
         }
+
         machine ret_no_ty_mono(
             src: @[u8],
             prog: @|pops|::ProgramArena,
@@ -1189,6 +1190,8 @@ machine tws_step_resolve(
                 ),
             is_atomic_app -> do_atomic_app(src, mono, stk, s, args_s, gt_pos),
             base_l == 1 && (src[s] == 117 || src[s] == 105) -> do_width_expr(src, prog, mono, stk, src[s] == 105, args_s, gt_pos),
+            qn.is_qual && |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "LayoutStorage") && layout_import(src, prog, qn.alias_s, qn.alias_l) ->
+                begin_layout(src, mono, stk, args_s, gt_pos),
             base_l > 0 -> do_named_app(src, prog, mono, stk, s, base_l, args_s, gt_pos),
             _ -> |mcor|::tws_fail(mono, stk, 0, s)
         }
@@ -1272,6 +1275,54 @@ machine tws_step_resolve(
                 true -> |mcor|::tws_set_val(stk, rt),
                 _ -> |mcor|::tws_fail(mono, stk, 0, pos)
             }
+        }
+    }
+
+    machine layout_import(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        start: u64,
+        length: u64
+    ) -> bool
+        terminates?
+    {
+        let index: u64 = |pops|::find_file_import(src, prog, prog.mods.active_fid, start, length);
+        index > 0 && index < |arena|::MAX_IMPORTS && |ptab|::span_is_omega(src, prog.mods.imp_root_start[index], prog.mods.imp_root_len[index])
+            && |ptab|::canon_span_eq_lit(src, prog.mods.imp_rel_start[index], prog.mods.imp_rel_len[index], "language/core/memory/layout.omg")
+    }
+
+    machine begin_layout(
+        src: @[u8],
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        start: u64,
+        end: u64
+    )
+        terminates?
+    {
+        let split: u64 = |mcor|::find_top_byte(src, start, end, 44);
+        let first: u64 = |mcor|::trim_start(src, start, split);
+        let last: u64 = |mcor|::trim_end(src, first, split);
+        let outer: |mcor|::TypeSubst = stk.cur_sub;
+        transition split < end && end <= src.length && last > first {
+            true -> {
+                let policy: u64 = |mcor|::trim_start(src, split + 1, end);
+                let finish: u64 = |mcor|::trim_end(src, policy, end);
+                transition finish > policy && |mcor|::find_top_byte(src, policy, finish, 44) == finish && |mcor|::tws_push(
+                        stk,
+                        |mcor|::TypeFrame {
+                            kind: |mcor|::TFRM_LAYOUT_TARGET,
+                            u0: policy,
+                            u1: finish,
+                            sub: outer,
+                            ..
+                        }
+                    ) {
+                    true -> |mcor|::tws_set_res(stk, first, last - first, outer),
+                    _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, policy)
+                }
+            },
+            _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, start)
         }
     }
 
@@ -1734,7 +1785,97 @@ machine tws_step_deliver(
             fk == |mcor|::TFRM_SUM_FIELDS -> |mfld|::tws_step_sum_fields(src, prog, mono, stk),
             fk == |mcor|::TFRM_QUAL -> red_qual(src, prog, mono, stk, top),
             fk == |mcor|::TFRM_ATOMIC -> red_atomic(prog, mono, stk, top),
+            fk == |mcor|::TFRM_LAYOUT_TARGET -> resolve_policy(src, prog, mono, stk, top),
+            fk == |mcor|::TFRM_LAYOUT_POLICY -> finish_plan(src, prog, mono, stk, top),
             _ -> |mcor|::tws_fail(mono, stk, 0, 0)
+        }
+    }
+
+    machine resolve_policy(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64
+    )
+        requires top < 24
+        terminates?
+    {
+        let frame: |mcor|::TypeFrame = stk.frames[top];
+        let concrete: u64 = |psi|::data_decl_id(stk.val.type_id);
+        let length: u64 = match frame.u1 > frame.u0 {
+            true -> frame.u1 - frame.u0,
+            _ -> 0
+        };
+        let policy: |mcor|::SatAppSplit = |mcor|::split_and_lookup_trait_impl(src, prog, frame.u0, length);
+        let selected: u64 = policy.sat_did;
+        transition concrete > 0 && concrete < |arena|::MAX_DECLS && selected > 0 && selected < |arena|::MAX_DECLS {
+            true -> {
+                let declaration: |ptab|::Decl = prog.decls[selected];
+                let requirement: u64 = declaration.const_val;
+                let tag: |mcor|::SatArgsTagRes = |mcor|::eval_sat_impl_args_tag(src, prog, selected, policy.has_args, policy.args_s, policy.args_e, @frame.sub);
+                transition tag.ok && requirement > 0 && requirement < |arena|::MAX_DECLS && prog.decls[requirement].kind == |arena|::DECL_TRAIT
+                        && |mcor|::span_eq_lit(src, prog.decls[requirement].name_start, prog.decls[requirement].name_len, "FixedLayout") && declaration.alias_type_len > 0
+                        && !|mcor|::sat_drops_trait_crash(src, prog, selected) {
+                    true -> {
+                        mutable arguments: |mcor|::TypeSubst = |mcor|::empty_subst();
+                        |mcor|::fill_sat_impl_subst(src, prog, selected, policy.has_args, policy.args_s, policy.args_e, @frame.sub, @mutable arguments);
+                        stk.frames[top].kind = |mcor|::TFRM_LAYOUT_POLICY;
+                        stk.frames[top].u2 = concrete;
+                        stk.frames[top].u3 = selected;
+                        stk.frames[top].u4 = policy.args_s;
+                        stk.frames[top].u5 = policy.args_e;
+                        stk.frames[top].saved_fid = prog.mods.active_fid;
+                        prog.mods.active_fid = declaration.file_id;
+                        |mcor|::tws_set_res(stk, declaration.alias_type_start, declaration.alias_type_len, arguments);
+                    },
+                    _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_TRAIT_IMPL_MISMATCH, frame.u0)
+                }
+            },
+            _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_TRAIT_IMPL_MISMATCH, frame.u0)
+        }
+    }
+
+    machine finish_plan(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64
+    )
+        requires top < 24
+        terminates?
+    {
+        let frame: |mcor|::TypeFrame = stk.frames[top];
+        prog.mods.active_fid = frame.saved_fid;
+        stk.sp = top;
+        let concrete: u64 = |psi|::data_decl_id(stk.val.type_id);
+        let policy: u64 = frame.u3;
+        let extent: u64 = match frame.u5 > frame.u4 {
+            true -> frame.u5 - frame.u4,
+            _ -> 0
+        };
+        let identity: u64 = match extent > 0 {
+            true -> |arena|::fnv1a_span(src, frame.u4, extent),
+            _ -> 0
+        };
+        let storage: u16 = match concrete == frame.u2 && concrete > 0 && concrete < |arena|::MAX_DECLS && policy > 0 && policy < |arena|::MAX_DECLS {
+            true -> |lay|::intern_pending_plan(prog, concrete, policy, frame.u4, extent, identity, frame.u0),
+            _ -> 0
+        };
+        transition storage > 0 && (storage as u64) < |arena|::MAX_TYPES {
+            true ->
+                |mcor|::tws_set_val(
+                    stk,
+                    |mcor|::ResolvedType {
+                        type_id: |psi|::TY_LAYOUT_BASE + storage,
+                        elem_type: 0,
+                        array_len: 0,
+                        copy_kind: prog.types[storage as u64].copy_kind,
+                        ok: true
+                    }
+                ),
+            _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_TRAIT_IMPL_MISMATCH, frame.u0)
         }
     }
 
