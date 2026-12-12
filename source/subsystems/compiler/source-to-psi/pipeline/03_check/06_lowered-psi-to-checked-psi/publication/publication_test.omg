@@ -194,3 +194,37 @@ public machine test_goal_form_provision_and_optimization_recheck_classification(
     assert_true(!|vp|::reclassifies_as_optimization_recheck_defect(err_incomplete));
     assert_true(!|vp|::reclassifies_as_optimization_recheck_defect(err_provision));
 }
+
+public machine test_uniform_block_arg_lattice_and_flat_dom_children_csr()
+    satisfies Stage06PublicationTests::run
+    crashes? Trap
+{
+    let unseen: |vp|::UniformArgSlot = |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 };
+    let after_one: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(unseen, true, 42u64);
+    assert_true(after_one.state == |vp|::UNIFORM_ARG_SINGLE && after_one.value_id == 42u64);
+    let after_same: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(after_one, true, 42u64);
+    assert_true(after_same.state == |vp|::UNIFORM_ARG_SINGLE && after_same.value_id == 42u64);
+    let after_diff: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(after_same, true, 99u64);
+    assert_true(after_diff.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
+    let after_missing: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(after_one, false, 0u64);
+    assert_true(after_missing.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
+
+    // Dominator tree: block 0 dominates 1 and 2; block 1 dominates 3.
+    let parent_slots: [u64; 3] = [0u64, 0u64, 1u64];
+    let child_blocks: [u64; 3] = [10u64, 20u64, 30u64];
+    mutable dom_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable write_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable dom_children: [u64; 3] = [0u64, 0u64, 0u64];
+    let total_children: u64 = |vp|::build_dom_children_csr(
+        4u64,
+        @parent_slots[..],
+        @child_blocks[..],
+        3u64,
+        @mutable dom_offsets[..],
+        @mutable write_cursors[..],
+        @mutable dom_children[..]
+    );
+    assert_true(total_children == 3u64);
+    assert_true(dom_offsets[0u64] == 0u64 && dom_offsets[1u64] == 2u64 && dom_offsets[2u64] == 3u64 && dom_offsets[3u64] == 3u64 && dom_offsets[4u64] == 3u64);
+    assert_true(dom_children[0u64] == 10u64 && dom_children[1u64] == 20u64 && dom_children[2u64] == 30u64);
+}

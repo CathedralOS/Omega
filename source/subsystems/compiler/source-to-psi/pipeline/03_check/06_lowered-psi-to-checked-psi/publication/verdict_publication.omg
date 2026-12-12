@@ -261,3 +261,175 @@ public machine reclassifies_as_optimization_recheck_defect(
 ) -> bool {
     diag.severity == |am|::SEV_ERROR && !diag.has_exceeded_provision && diag.refusal_kind != REFUSAL_INCOMPLETE_PROOF && diag.refusal_kind != REFUSAL_INCOMPLETE_LAW_PROOF
 }
+
+// 1:1 Omega mirror of Rust `publication/optimization.rs` single-pass `UniformArg`
+// lattice (replaces triple-nested `incoming: Vec<Vec<Vec<ValueId>>>`) and 2-pass
+// flat CSR dominator-child table builder.
+public const UNIFORM_ARG_UNSEEN: u8 = 0u8;
+public const UNIFORM_ARG_SINGLE: u8 = 1u8;
+public const UNIFORM_ARG_NON_UNIFORM: u8 = 2u8;
+
+public data UniformArgSlot [copy] {
+    state: u8;
+    value_id: u64;
+}
+
+public machine merge_uniform_arg_slot(
+    current_slot: UniformArgSlot,
+    has_arg: bool,
+    incoming_value_id: u64
+) -> UniformArgSlot {
+    match current_slot.state == UNIFORM_ARG_NON_UNIFORM {
+        true -> current_slot,
+        false ->
+            match has_arg {
+                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 },
+                true ->
+                    match current_slot.state == UNIFORM_ARG_UNSEEN {
+                        true -> UniformArgSlot { state: UNIFORM_ARG_SINGLE, value_id: incoming_value_id },
+                        false ->
+                            match current_slot.value_id == incoming_value_id {
+                                true -> current_slot,
+                                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+machine zero_u64_buf_loop(
+    buf: @mutable [u64],
+    clear_len: u64,
+    cursor_index: u64
+)
+    requires clear_len <= buf.length && cursor_index <= clear_len
+    terminates by clear_len - cursor_index
+{
+    transition cursor_index >= clear_len {
+        true -> {
+        },
+        false -> {
+            buf[cursor_index] = 0u64;
+            zero_u64_buf_loop(buf, clear_len, cursor_index + 1u64)
+        }
+    }
+}
+
+machine count_dom_children_loop(
+    parent_slots: @[u64],
+    edge_count: u64,
+    block_count: u64,
+    dom_child_offsets: @mutable [u64],
+    edge_index: u64
+)
+    requires edge_count <= parent_slots.length
+    requires block_count < dom_child_offsets.length
+    requires edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> {
+        },
+        false -> {
+            let parent_slot: u64 = parent_slots[edge_index];
+            match parent_slot < block_count && parent_slot < 1000000u64 {
+                true -> {
+                    let next_slot: u64 = parent_slot + 1u64;
+                    match next_slot < dom_child_offsets.length {
+                        true -> {
+                            dom_child_offsets[next_slot] = dom_child_offsets[next_slot] +% 1u64;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            count_dom_children_loop(parent_slots, edge_count, block_count, dom_child_offsets, edge_index + 1u64)
+        }
+    }
+}
+
+machine prefix_sum_dom_children_loop(
+    block_count: u64,
+    dom_child_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    block_index: u64,
+    running_total: u64
+) -> u64
+    requires block_count < dom_child_offsets.length
+    requires block_count <= write_cursors.length
+    requires block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index >= block_count {
+        true -> running_total,
+        false -> {
+            let next_slot: u64 = block_index + 1u64;
+            write_cursors[block_index] = running_total;
+            let next_total: u64 = running_total +% dom_child_offsets[next_slot];
+            dom_child_offsets[next_slot] = next_total;
+            prefix_sum_dom_children_loop(block_count, dom_child_offsets, write_cursors, block_index + 1u64, next_total)
+        }
+    }
+}
+
+machine scatter_dom_children_loop(
+    parent_slots: @[u64],
+    child_blocks: @[u64],
+    edge_count: u64,
+    block_count: u64,
+    write_cursors: @mutable [u64],
+    dom_child_blocks: @mutable [u64],
+    edge_index: u64
+)
+    requires edge_count <= parent_slots.length && edge_count <= child_blocks.length
+    requires block_count <= write_cursors.length
+    requires edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> {
+        },
+        false -> {
+            let parent_slot: u64 = parent_slots[edge_index];
+            match parent_slot < block_count && parent_slot < write_cursors.length {
+                true -> {
+                    let write_index: u64 = write_cursors[parent_slot];
+                    match write_index < dom_child_blocks.length {
+                        true -> {
+                            dom_child_blocks[write_index] = child_blocks[edge_index];
+                            write_cursors[parent_slot] = write_index +% 1u64;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            scatter_dom_children_loop(parent_slots, child_blocks, edge_count, block_count, write_cursors, dom_child_blocks, edge_index + 1u64)
+        }
+    }
+}
+
+public machine build_dom_children_csr(
+    block_count: u64,
+    parent_slots: @[u64],
+    child_blocks: @[u64],
+    edge_count: u64,
+    dom_child_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    dom_child_blocks: @mutable [u64]
+) -> u64
+    requires block_count < dom_child_offsets.length
+    requires block_count <= write_cursors.length
+    requires edge_count <= parent_slots.length && edge_count <= child_blocks.length
+{
+    zero_u64_buf_loop(dom_child_offsets, block_count + 1u64, 0u64);
+    count_dom_children_loop(parent_slots, edge_count, block_count, dom_child_offsets, 0u64);
+    let total_children: u64 = prefix_sum_dom_children_loop(block_count, dom_child_offsets, write_cursors, 0u64, 0u64);
+    scatter_dom_children_loop(parent_slots, child_blocks, edge_count, block_count, write_cursors, dom_child_blocks, 0u64);
+    total_children
+}

@@ -1259,50 +1259,71 @@ fn propagate_copies(
         }
     }
 
-    let mut incoming: Vec<Vec<Vec<ValueId>>> = vec![Vec::new(); machine.blocks.len()];
-    for block in &machine.blocks {
-        for target in block.terminator.successor_targets() {
-            for args in block.terminator.scalar_arguments_to(target) {
-                incoming[block_index(target)].push(args.to_vec());
-            }
-        }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum UniformArg {
+        Unseen,
+        Single(ValueId),
+        NonUniform,
     }
+
+    let mut param_offsets = Vec::with_capacity(machine.blocks.len() + 1);
+    let mut total_block_params = 0usize;
+    param_offsets.push(0);
     for block in &machine.blocks {
-        if block.id == machine.entry || block.parameters.is_empty() {
-            continue;
+        if block.id != machine.entry {
+            total_block_params += block.parameters.len();
         }
-        let arrivals = &incoming[block_index(block.id)];
-        if arrivals.is_empty() {
-            continue;
-        }
-        for (position, formal) in block.parameters.iter().enumerate() {
-            if protected.contains(formal.id) {
-                continue;
-            }
-            let mut common = None;
-            let mut uniform = true;
-            for args in arrivals {
-                let Some(&arg) = args.get(position) else {
-                    uniform = false;
-                    break;
-                };
-                match common {
-                    None => common = Some(arg),
-                    Some(prev) if prev == arg => {}
-                    Some(_) => {
-                        uniform = false;
-                        break;
+        param_offsets.push(total_block_params);
+    }
+    if total_block_params > 0 {
+        let mut param_lattice = vec![UniformArg::Unseen; total_block_params];
+        for block in &machine.blocks {
+            for target in block.terminator.successor_targets() {
+                let target_slot = block_index(target);
+                let param_start = param_offsets[target_slot];
+                let param_end = param_offsets[target_slot + 1];
+                if param_start == param_end {
+                    continue;
+                }
+                let param_count = param_end - param_start;
+                for args in block.terminator.scalar_arguments_to(target) {
+                    for position in 0..param_count {
+                        let slot = &mut param_lattice[param_start + position];
+                        if *slot == UniformArg::NonUniform {
+                            continue;
+                        }
+                        match args.get(position) {
+                            Some(&arg) => match *slot {
+                                UniformArg::Unseen => *slot = UniformArg::Single(arg),
+                                UniformArg::Single(prev) if prev == arg => {}
+                                UniformArg::Single(_) | UniformArg::NonUniform => {
+                                    *slot = UniformArg::NonUniform;
+                                }
+                            },
+                            None => *slot = UniformArg::NonUniform,
+                        }
                     }
                 }
             }
-            if uniform
-                && let Some(source) = common
-                && machine_parameters.contains(source)
-                && value_types.get(source).copied().flatten() == Some(formal.value_type())
-                && let Some(slot) = aliases.get_mut(formal.id)
-            {
-                *slot = Some(source);
-                has_aliases = true;
+        }
+        for (block_slot, block) in machine.blocks.iter().enumerate() {
+            let param_start = param_offsets[block_slot];
+            let param_end = param_offsets[block_slot + 1];
+            if param_start == param_end {
+                continue;
+            }
+            for (position, formal) in block.parameters.iter().enumerate() {
+                if protected.contains(formal.id) {
+                    continue;
+                }
+                if let UniformArg::Single(source) = param_lattice[param_start + position]
+                    && machine_parameters.contains(source)
+                    && value_types.get(source).copied().flatten() == Some(formal.value_type())
+                    && let Some(slot) = aliases.get_mut(formal.id)
+                {
+                    *slot = Some(source);
+                    has_aliases = true;
+                }
             }
         }
     }
@@ -1654,14 +1675,32 @@ fn number_global_values(
     };
 
     if let Ok(graph) = crate::Graph::new(machine.id, machine, tables) {
-        let mut dom_children: Vec<Vec<BlockId>> = vec![Vec::new(); machine.blocks.len()];
+        let block_count = machine.blocks.len();
+        let mut child_counts = vec![0usize; block_count];
+        let mut dom_edges: Vec<(usize, BlockId)> = Vec::with_capacity(block_count);
         for block in &machine.blocks {
             if block.id == machine.entry {
                 continue;
             }
             if let Ok(Some(idom)) = graph.immediate_dominator(block.id) {
-                dom_children[block_index(idom)].push(block.id);
+                let parent_slot = block_index(idom);
+                child_counts[parent_slot] += 1;
+                dom_edges.push((parent_slot, block.id));
             }
+        }
+        let mut dom_child_offsets = Vec::with_capacity(block_count + 1);
+        let mut total_children = 0usize;
+        dom_child_offsets.push(0);
+        for &count in &child_counts {
+            total_children += count;
+            dom_child_offsets.push(total_children);
+        }
+        let mut dom_child_blocks = vec![machine.entry; total_children];
+        child_counts.copy_from_slice(&dom_child_offsets[..block_count]);
+        for (parent_slot, child_block) in dom_edges {
+            let cursor = child_counts[parent_slot];
+            dom_child_blocks[cursor] = child_block;
+            child_counts[parent_slot] = cursor + 1;
         }
         enum Visit {
             Enter(BlockId),
@@ -1682,7 +1721,11 @@ fn number_global_values(
                         &mut aliases,
                         &mut has_aliases,
                     );
-                    for &child in dom_children[slot].iter().rev() {
+                    for &child in dom_child_blocks
+                        [dom_child_offsets[slot]..dom_child_offsets[slot + 1]]
+                        .iter()
+                        .rev()
+                    {
                         stack.push(Visit::Enter(child));
                     }
                 }
@@ -2020,7 +2063,7 @@ fn hoist_protections(tables: &MachineTables) -> HoistProtections {
 }
 
 fn natural_loops(machine: &TerminalMachine, graph: &crate::Graph) -> Vec<NaturalLoop> {
-    let mut back_edges_by_header: Vec<Vec<BlockId>> = vec![Vec::new(); machine.blocks.len()];
+    let mut back_edges: Vec<(usize, BlockId)> = Vec::new();
     for block in &machine.blocks {
         let Ok(latch_dom) = graph.dominance_of(block.id) else {
             continue;
@@ -2029,16 +2072,27 @@ fn natural_loops(machine: &TerminalMachine, graph: &crate::Graph) -> Vec<Natural
             if let Ok(header_dom) = graph.dominance_of(target)
                 && header_dom.dominates(latch_dom)
             {
-                back_edges_by_header[block_index(target)].push(block.id);
+                back_edges.push((block_index(target), block.id));
             }
         }
     }
+    if back_edges.is_empty() {
+        return Vec::new();
+    }
+    if back_edges.len() > 1 && !back_edges.is_sorted_by_key(|&(header_slot, _)| header_slot) {
+        back_edges.sort_by_key(|&(header_slot, _)| header_slot);
+    }
 
     let mut loops = Vec::new();
-    for (header_slot, latches) in back_edges_by_header.into_iter().enumerate() {
-        if latches.is_empty() {
-            continue;
+    let mut run_start = 0usize;
+    while run_start < back_edges.len() {
+        let header_slot = back_edges[run_start].0;
+        let mut run_end = run_start + 1;
+        while run_end < back_edges.len() && back_edges[run_end].0 == header_slot {
+            run_end += 1;
         }
+        let latches = &back_edges[run_start..run_end];
+        run_start = run_end;
         let header = machine.blocks[header_slot].id;
         if header == machine.entry {
             continue;
@@ -2049,7 +2103,7 @@ fn natural_loops(machine: &TerminalMachine, graph: &crate::Graph) -> Vec<Natural
         let mut blocks = IdSet::default();
         blocks.insert(header);
         let mut worklist = Vec::new();
-        for latch in latches {
+        for &(_, latch) in latches {
             if blocks.insert(latch) {
                 worklist.push(latch);
             }
@@ -2137,6 +2191,71 @@ impl ParamSource {
     }
 }
 
+struct FlatIncomingArgs {
+    block_arrival_offsets: Vec<usize>,
+    arrival_arg_spans: Vec<(usize, usize)>,
+    arg_values: Vec<ValueId>,
+}
+
+impl FlatIncomingArgs {
+    fn from_machine(machine: &TerminalMachine) -> Self {
+        let block_count = machine.blocks.len();
+        let mut arrival_counts = vec![0usize; block_count];
+        let mut raw_arrivals: Vec<(usize, usize, usize)> = Vec::new();
+        let mut arg_values: Vec<ValueId> = Vec::new();
+        let mut seen_targets = IdSet::default();
+        for block in &machine.blocks {
+            seen_targets.clear();
+            for target in block.terminator.successor_targets() {
+                if !seen_targets.insert(target) {
+                    continue;
+                }
+                let target_slot = block_index(target);
+                if machine.blocks[target_slot].parameters.is_empty() {
+                    continue;
+                }
+                for args in block.terminator.scalar_arguments_to(target) {
+                    let arg_start = arg_values.len();
+                    arg_values.extend_from_slice(args);
+                    arrival_counts[target_slot] += 1;
+                    raw_arrivals.push((target_slot, arg_start, arg_values.len()));
+                }
+            }
+        }
+        let mut block_arrival_offsets = Vec::with_capacity(block_count + 1);
+        let mut total_arrivals = 0usize;
+        block_arrival_offsets.push(0);
+        for &count in &arrival_counts {
+            total_arrivals += count;
+            block_arrival_offsets.push(total_arrivals);
+        }
+        let mut arrival_arg_spans = vec![(0usize, 0usize); total_arrivals];
+        arrival_counts.copy_from_slice(&block_arrival_offsets[..block_count]);
+        for (target_slot, arg_start, arg_end) in raw_arrivals {
+            let cursor = arrival_counts[target_slot];
+            arrival_arg_spans[cursor] = (arg_start, arg_end);
+            arrival_counts[target_slot] = cursor + 1;
+        }
+        Self {
+            block_arrival_offsets,
+            arrival_arg_spans,
+            arg_values,
+        }
+    }
+
+    fn arrival_count(&self, block_slot: usize) -> usize {
+        self.block_arrival_offsets[block_slot + 1] - self.block_arrival_offsets[block_slot]
+    }
+
+    fn arrivals(&self, block_slot: usize) -> impl Iterator<Item = &[ValueId]> {
+        let start = self.block_arrival_offsets[block_slot];
+        let end = self.block_arrival_offsets[block_slot + 1];
+        self.arrival_arg_spans[start..end]
+            .iter()
+            .map(|&(arg_start, arg_end)| &self.arg_values[arg_start..arg_end])
+    }
+}
+
 /// Resolve loop-local block parameters that always carry the same outside
 /// dominating value on every arrival into and within `natural_loop`.
 fn loop_invariant_block_parameters(
@@ -2144,7 +2263,7 @@ fn loop_invariant_block_parameters(
     tables: &MachineTables,
     graph: &crate::Graph,
     natural_loop: &NaturalLoop,
-    incoming_args: &[Vec<Vec<ValueId>>],
+    incoming_args: &FlatIncomingArgs,
     outside_invariant: &IdSet<ValueId>,
     value_types: &IdTable<ValueId, Option<QualifiedScalarType>>,
 ) -> (IdTable<ValueId, Option<ValueId>>, bool) {
@@ -2171,10 +2290,11 @@ fn loop_invariant_block_parameters(
     loop {
         let mut changed = false;
         for &block_id in &loop_param_blocks {
-            let block = &machine.blocks[block_index(block_id)];
-            let arrivals = &incoming_args[block_index(block_id)];
+            let block_slot = block_index(block_id);
+            let block = &machine.blocks[block_slot];
+            let arrival_count = incoming_args.arrival_count(block_slot);
             let expected_preds = graph.predecessors(block_id).map(|p| p.len()).unwrap_or(0);
-            let complete_arrivals = !arrivals.is_empty() && arrivals.len() == expected_preds;
+            let complete_arrivals = arrival_count > 0 && arrival_count == expected_preds;
             for (position, formal) in block.parameters.iter().enumerate() {
                 let current = param_sources
                     .get(formal.id)
@@ -2188,7 +2308,7 @@ fn loop_invariant_block_parameters(
                     ParamSource::Varying
                 } else {
                     let mut joined = ParamSource::Unseen;
-                    for args in arrivals {
+                    for args in incoming_args.arrivals(block_slot) {
                         let Some(&arg) = args.get(position) else {
                             joined = ParamSource::Varying;
                             break;
@@ -2294,18 +2414,7 @@ fn hoist_loop_invariant_scalars(
         }
     }
 
-    let mut incoming_args: Vec<Vec<Vec<ValueId>>> = vec![Vec::new(); machine.blocks.len()];
-    for block in &machine.blocks {
-        let mut seen_targets = IdSet::default();
-        for target in block.terminator.successor_targets() {
-            if !seen_targets.insert(target) {
-                continue;
-            }
-            for args in block.terminator.scalar_arguments_to(target) {
-                incoming_args[block_index(target)].push(args.to_vec());
-            }
-        }
-    }
+    let incoming_args = FlatIncomingArgs::from_machine(machine);
 
     for natural_loop in loops {
         let preheader = natural_loop.preheader;
