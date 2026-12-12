@@ -1,0 +1,435 @@
+use specialization_index.omg as spec_index;
+
+public data Trap {}
+
+public trait Stage04SpecializationIndexTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine empty_symbol_flag(
+) -> |spec_index|::SymbolFlagEntry {
+    |spec_index|::SymbolFlagEntry { generation: 0u32, bits: 0u8 }
+}
+
+machine empty_entry(
+) -> |spec_index|::ApplicationIndexEntry {
+    let invalid_sym: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 0u32, generation: 0u32, is_valid: false };
+    |spec_index|::ApplicationIndexEntry {
+        hash: 0u64,
+        key: |spec_index|::ApplicationKeyDescriptor {
+            template_arena: 0u32,
+            template_generation: 0u32,
+            has_requirement: false,
+            requirement_arena: 0u32,
+            requirement_generation: 0u32,
+            argument_offset: 0u64,
+            argument_length: 0u64
+        },
+        generated_machine: invalid_sym,
+        generated_state: invalid_sym
+    }
+}
+
+public machine test_symbol_flags_generations_and_dirty_closed_refresh()
+    satisfies Stage04SpecializationIndexTests::run
+    crashes? Trap
+{
+    mutable symbol_flags: [|spec_index|::SymbolFlagEntry; 16] = [
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag(),
+        empty_symbol_flag()
+    ];
+    let invalid_symbol: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 3u32, generation: 1u32, is_valid: false };
+    let invalid_outcome: |spec_index|::SetFlagOutcome = |spec_index|::set_symbol_flag(
+        @mutable symbol_flags[..],
+        invalid_symbol,
+        |spec_index|::FLAG_TRAIT_SIGNATURE
+    );
+    assert_true(!invalid_outcome.recorded);
+
+    let sym_gen1: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 3u32, generation: 1u32, is_valid: true };
+    let sym_gen2: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 3u32, generation: 2u32, is_valid: true };
+    let sym_other: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 1u32, is_valid: true };
+
+    let set_one: |spec_index|::SetFlagOutcome = |spec_index|::set_symbol_flag(@mutable symbol_flags[..], sym_gen1, |spec_index|::FLAG_BODYLESS_MACHINE);
+    assert_true(set_one.recorded && set_one.slot == 3u64);
+    let set_two: |spec_index|::SetFlagOutcome = |spec_index|::set_symbol_flag(@mutable symbol_flags[..], sym_gen1, |spec_index|::FLAG_TRAIT_SIGNATURE);
+    assert_true(set_two.recorded);
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_BODYLESS_MACHINE));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_TRAIT_SIGNATURE));
+    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen2, |spec_index|::FLAG_BODYLESS_MACHINE));
+
+    mutable closed_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let first_active: [|spec_index|::SymbolIdentity; 1] = [sym_gen1];
+    let count_clean: u64 = |spec_index|::refresh_closed_requirements(@mutable symbol_flags[..], @mutable closed_slots[..], 0u64, @first_active[..], 1u64, false);
+    assert_true(count_clean == 0u64);
+
+    let count_after_first: u64 = |spec_index|::refresh_closed_requirements(
+        @mutable symbol_flags[..],
+        @mutable closed_slots[..],
+        0u64,
+        @first_active[..],
+        1u64,
+        true
+    );
+    assert_true(count_after_first == 1u64);
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+
+    // Refresh with a different closed symbol: old closed bit clears while unrelated flags stay intact.
+    let second_active: [|spec_index|::SymbolIdentity; 1] = [sym_other];
+    let count_after_second: u64 = |spec_index|::refresh_closed_requirements(
+        @mutable symbol_flags[..],
+        @mutable closed_slots[..],
+        count_after_first,
+        @second_active[..],
+        1u64,
+        true
+    );
+    assert_true(count_after_second == 1u64);
+    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_BODYLESS_MACHINE));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_other, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+
+    // Generation bump on slot 3 replaces all generation 1 flags.
+    let set_gen2: |spec_index|::SetFlagOutcome = |spec_index|::set_symbol_flag(@mutable symbol_flags[..], sym_gen2, |spec_index|::FLAG_STATIC_MACHINE_CONTRACT);
+    assert_true(set_gen2.recorded);
+    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_BODYLESS_MACHINE));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen2, |spec_index|::FLAG_STATIC_MACHINE_CONTRACT));
+}
+
+machine insert_extra_entries_loop(
+    entries: @mutable [|spec_index|::ApplicationIndexEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    bucket_count: u64,
+    arguments: @[|spec_index|::StaticOperandIdentity],
+    trait_argument_slots: @[u32],
+    payload_bytes: @[u8],
+    next_template: u32,
+    end_template: u32
+) -> |spec_index|::ApplicationInsertResult
+    requires entry_count <= entries.length, bucket_count <= buckets.length, next_template <= end_template, end_template < 100000u32
+    ensures result.new_entry_count <= entries.length, result.new_bucket_count <= buckets.length
+    crashes? Trap
+    terminates by end_template - next_template
+{
+    transition next_template < end_template {
+        false -> |spec_index|::ApplicationInsertResult {
+                inserted: true,
+                entry_index: 0u64,
+                new_entry_count: entry_count,
+                new_bucket_count: bucket_count
+            },
+        true -> {
+            let key: |spec_index|::ApplicationKeyDescriptor = |spec_index|::ApplicationKeyDescriptor {
+                template_arena: next_template,
+                template_generation: 1u32,
+                has_requirement: false,
+                requirement_arena: 0u32,
+                requirement_generation: 0u32,
+                argument_offset: 0u64,
+                argument_length: 1u64
+            };
+            let key_hash: u64 = |spec_index|::hash_application_key(key, arguments, trait_argument_slots, payload_bytes);
+            let generated_machine: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity {
+                arena_index: 100u32 + next_template,
+                generation: 1u32,
+                is_valid: true
+            };
+            let generated_state: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity {
+                arena_index: 200u32 + next_template,
+                generation: 1u32,
+                is_valid: true
+            };
+            let inserted: |spec_index|::ApplicationInsertResult = |spec_index|::application_index_insert(
+                entries,
+                entry_count,
+                buckets,
+                bucket_count,
+                key_hash,
+                key,
+                generated_machine,
+                generated_state
+            );
+            assert_true(inserted.inserted);
+            insert_extra_entries_loop(
+                entries,
+                inserted.new_entry_count,
+                buckets,
+                inserted.new_bucket_count,
+                arguments,
+                trait_argument_slots,
+                payload_bytes,
+                next_template + 1u32,
+                end_template
+            )
+        }
+    }
+}
+
+public machine test_application_index_collisions_and_load_factor_rehash()
+    satisfies Stage04SpecializationIndexTests::run
+    crashes? Trap
+{
+    let payload_bytes: [u8; 5] = [97u8, 108u8, 112u8, 104u8, 97u8];
+    let trait_argument_slots: [u32; 2] = [7u32, 9u32];
+    let arguments: [|spec_index|::StaticOperandIdentity; 3] = [
+        |spec_index|::StaticOperandIdentity {
+            kind: |spec_index|::IDENTITY_KIND_SCALAR,
+            primary_arena: 0u32,
+            primary_generation: 0u32,
+            secondary_arena: 0u32,
+            secondary_generation: 0u32,
+            payload_offset: 0u64,
+            payload_length: 5u64
+        },
+        |spec_index|::StaticOperandIdentity {
+            kind: |spec_index|::IDENTITY_KIND_VALUE,
+            primary_arena: 0u32,
+            primary_generation: 0u32,
+            secondary_arena: 0u32,
+            secondary_generation: 0u32,
+            payload_offset: 0u64,
+            payload_length: 5u64
+        },
+        |spec_index|::StaticOperandIdentity {
+            kind: |spec_index|::IDENTITY_KIND_BOUND_CALLABLE,
+            primary_arena: 12u32,
+            primary_generation: 1u32,
+            secondary_arena: 15u32,
+            secondary_generation: 1u32,
+            payload_offset: 0u64,
+            payload_length: 2u64
+        }
+    ];
+
+    let first_key: |spec_index|::ApplicationKeyDescriptor = |spec_index|::ApplicationKeyDescriptor {
+        template_arena: 1u32,
+        template_generation: 1u32,
+        has_requirement: false,
+        requirement_arena: 0u32,
+        requirement_generation: 0u32,
+        argument_offset: 0u64,
+        argument_length: 1u64
+    };
+    let colliding_key: |spec_index|::ApplicationKeyDescriptor = |spec_index|::ApplicationKeyDescriptor {
+        template_arena: 1u32,
+        template_generation: 1u32,
+        has_requirement: true,
+        requirement_arena: 2u32,
+        requirement_generation: 1u32,
+        argument_offset: 1u64,
+        argument_length: 2u64
+    };
+
+    let first_hash: u64 = |spec_index|::hash_application_key(first_key, @arguments[..], @trait_argument_slots[..], @payload_bytes[..]);
+    let colliding_hash: u64 = |spec_index|::hash_application_key(colliding_key, @arguments[..], @trait_argument_slots[..], @payload_bytes[..]);
+    assert_true(first_hash != colliding_hash);
+
+    mutable entries: [|spec_index|::ApplicationIndexEntry; 24] = [
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry(),
+        empty_entry()
+    ];
+    mutable buckets: [u32; 32] = [
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET,
+        |spec_index|::EMPTY_BUCKET
+    ];
+
+    let gen_m0: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 50u32, generation: 1u32, is_valid: true };
+    let gen_m1: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 51u32, generation: 1u32, is_valid: true };
+    let forced_hash: u64 = 1234567890123456u64;
+    let ins0: |spec_index|::ApplicationInsertResult = |spec_index|::application_index_insert(
+        @mutable entries[..],
+        0u64,
+        @mutable buckets[..],
+        0u64,
+        forced_hash,
+        first_key,
+        gen_m0,
+        gen_m0
+    );
+    assert_true(ins0.inserted && ins0.entry_index == 0u64 && ins0.new_bucket_count == 16u64);
+
+    let ins1: |spec_index|::ApplicationInsertResult = |spec_index|::application_index_insert(
+        @mutable entries[..],
+        ins0.new_entry_count,
+        @mutable buckets[..],
+        ins0.new_bucket_count,
+        forced_hash,
+        colliding_key,
+        gen_m1,
+        gen_m1
+    );
+    assert_true(ins1.inserted && ins1.entry_index == 1u64 && ins1.new_bucket_count == 16u64);
+
+    // Insert 14 more entries (total 16) to cross the 70% threshold on 16 buckets -> rehashes to 32 buckets.
+    let bulk: |spec_index|::ApplicationInsertResult = insert_extra_entries_loop(
+        @mutable entries[..],
+        ins1.new_entry_count,
+        @mutable buckets[..],
+        ins1.new_bucket_count,
+        @arguments[..],
+        @trait_argument_slots[..],
+        @payload_bytes[..],
+        2u32,
+        16u32
+    );
+    assert_true(bulk.new_entry_count == 16u64 && bulk.new_bucket_count == 32u64);
+
+    let find0: |spec_index|::ApplicationLookupResult = |spec_index|::application_index_find(
+        @entries[..],
+        bulk.new_entry_count,
+        @buckets[..],
+        bulk.new_bucket_count,
+        forced_hash,
+        first_key,
+        @arguments[..],
+        @trait_argument_slots[..],
+        @payload_bytes[..]
+    );
+    assert_true(find0.found && find0.entry_index == 0u64);
+
+    let find1: |spec_index|::ApplicationLookupResult = |spec_index|::application_index_find(
+        @entries[..],
+        bulk.new_entry_count,
+        @buckets[..],
+        bulk.new_bucket_count,
+        forced_hash,
+        colliding_key,
+        @arguments[..],
+        @trait_argument_slots[..],
+        @payload_bytes[..]
+    );
+    assert_true(find1.found && find1.entry_index == 1u64);
+
+    let probe_key: |spec_index|::ApplicationKeyDescriptor = |spec_index|::ApplicationKeyDescriptor {
+        template_arena: 11u32,
+        template_generation: 1u32,
+        has_requirement: false,
+        requirement_arena: 0u32,
+        requirement_generation: 0u32,
+        argument_offset: 0u64,
+        argument_length: 1u64
+    };
+    let probe_hash: u64 = |spec_index|::hash_application_key(probe_key, @arguments[..], @trait_argument_slots[..], @payload_bytes[..]);
+    let find_probe: |spec_index|::ApplicationLookupResult = |spec_index|::application_index_find(
+        @entries[..],
+        bulk.new_entry_count,
+        @buckets[..],
+        bulk.new_bucket_count,
+        probe_hash,
+        probe_key,
+        @arguments[..],
+        @trait_argument_slots[..],
+        @payload_bytes[..]
+    );
+    assert_true(find_probe.found && find_probe.entry_index == 11u64);
+}
+
+public machine test_case_branches_guarded_canonicalization_and_search()
+    satisfies Stage04SpecializationIndexTests::run
+    crashes? Trap
+{
+    let s2: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 2u32, generation: 1u32, is_valid: true };
+    let s5: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 1u32, is_valid: true };
+    let s5_g2: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 2u32, is_valid: true };
+    let s9: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 9u32, generation: 1u32, is_valid: true };
+    let s7: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 7u32, generation: 1u32, is_valid: true };
+
+    mutable branches: [|spec_index|::SymbolIdentity; 6] = [s2, s5, s9, s5_g2, s5, s2];
+    // Fast-path: first 3 entries are already strictly sorted.
+    let fast_count: u64 = |spec_index|::canonicalize_appended_case_branches(@mutable branches[..], 2u64, 3u64);
+    assert_true(fast_count == 3u64);
+    assert_true(|spec_index|::contains_case_branch(@branches[..], fast_count, s5));
+    assert_true(!|spec_index|::contains_case_branch(@branches[..], fast_count, s7));
+
+    // Out-of-order + duplicate suffix triggers sort + dedup.
+    let dedup_count: u64 = |spec_index|::canonicalize_appended_case_branches(@mutable branches[..], 3u64, 6u64);
+    assert_true(dedup_count == 4u64);
+    assert_true(|spec_index|::symbol_order_equal(branches[0u64], s2));
+    assert_true(|spec_index|::symbol_order_equal(branches[1u64], s5));
+    assert_true(|spec_index|::symbol_order_equal(branches[2u64], s5_g2));
+    assert_true(|spec_index|::symbol_order_equal(branches[3u64], s9));
+    assert_true(|spec_index|::contains_case_branch(@branches[..], dedup_count, s5_g2));
+    assert_true(!|spec_index|::contains_case_branch(@branches[..], dedup_count, s7));
+}

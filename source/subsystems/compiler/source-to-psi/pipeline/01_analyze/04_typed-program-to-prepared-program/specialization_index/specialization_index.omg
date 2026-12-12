@@ -1,0 +1,933 @@
+/*
+Stage 01_analyze/04_typed-program-to-prepared-program:
+Specialization index, FNV-1a application key hashing, open-addressed
+application index, and sorted active case-branch tracking.
+
+1:1 Omega port of `SpecializationIndex`, `hash_application_key`,
+`ApplicationIndex`, and guarded `case_branches` canonicalization from
+`source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/specialization/specialization.rs`.
+*/
+
+public const FLAG_BODYLESS_MACHINE: u8 = 1u8;
+public const FLAG_PROOF_PARAM_MACHINE: u8 = 2u8;
+public const FLAG_STATIC_MACHINE_CONTRACT: u8 = 4u8;
+public const FLAG_TRAIT_SIGNATURE: u8 = 8u8;
+public const FLAG_CLOSED_REQUIREMENT: u8 = 16u8;
+const CLEAR_CLOSED_REQUIREMENT_MASK: u8 = 239u8;
+
+public const EMPTY_BUCKET: u32 = 4294967295u32;
+public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+public const FNV1A_PRIME: u64 = 1099511628211u64;
+
+public const IDENTITY_KIND_TYPE: u8 = 1u8;
+public const IDENTITY_KIND_DECLARATION: u8 = 2u8;
+public const IDENTITY_KIND_BOUND_CALLABLE: u8 = 3u8;
+public const IDENTITY_KIND_SCALAR: u8 = 4u8;
+public const IDENTITY_KIND_VALUE: u8 = 5u8;
+public const IDENTITY_KIND_RUNTIME_VALUE: u8 = 6u8;
+
+public data SymbolIdentity [copy] {
+    arena_index: u32;
+    generation: u32;
+    is_valid: bool;
+}
+
+public data SymbolFlagEntry [copy] {
+    generation: u32;
+    bits: u8;
+}
+
+public data SetFlagOutcome [copy] {
+    recorded: bool;
+    slot: u64;
+}
+
+public data StaticOperandIdentity [copy] {
+    kind: u8;
+    primary_arena: u32;
+    primary_generation: u32;
+    secondary_arena: u32;
+    secondary_generation: u32;
+    payload_offset: u64;
+    payload_length: u64;
+}
+
+public data ApplicationKeyDescriptor [copy] {
+    template_arena: u32;
+    template_generation: u32;
+    has_requirement: bool;
+    requirement_arena: u32;
+    requirement_generation: u32;
+    argument_offset: u64;
+    argument_length: u64;
+}
+
+public data ApplicationIndexEntry [copy] {
+    hash: u64;
+    key: ApplicationKeyDescriptor;
+    generated_machine: SymbolIdentity;
+    generated_state: SymbolIdentity;
+}
+
+public data ApplicationLookupResult [copy] {
+    found: bool;
+    entry_index: u64;
+}
+
+public data ApplicationInsertResult [copy] {
+    inserted: bool;
+    entry_index: u64;
+    new_entry_count: u64;
+    new_bucket_count: u64;
+}
+
+// Record `flag` on `symbol`'s arena slot, replacing stale generation bits cleanly.
+public machine set_symbol_flag(
+    symbol_flags: @mutable [SymbolFlagEntry],
+    symbol: SymbolIdentity,
+    flag: u8
+) -> SetFlagOutcome {
+    let slot: u64 = symbol.arena_index as u64;
+    match symbol.is_valid && slot < symbol_flags.length {
+        false -> SetFlagOutcome { recorded: false, slot: 0u64 },
+        true -> {
+            let current_entry: SymbolFlagEntry = symbol_flags[slot];
+            let updated_bits: u8 = match current_entry.generation != symbol.generation {
+                true -> flag,
+                false -> current_entry.bits | flag
+            };
+            symbol_flags[slot] = SymbolFlagEntry { generation: symbol.generation, bits: updated_bits };
+            SetFlagOutcome { recorded: true, slot: slot }
+        }
+    }
+}
+
+// Query whether `symbol` currently holds `flag` under its exact arena generation.
+public machine has_symbol_flag(
+    symbol_flags: @[SymbolFlagEntry],
+    symbol: SymbolIdentity,
+    flag: u8
+) -> bool {
+    let slot: u64 = symbol.arena_index as u64;
+    match symbol.is_valid && slot < symbol_flags.length {
+        false -> false,
+        true -> {
+            let entry: SymbolFlagEntry = symbol_flags[slot];
+            entry.generation == symbol.generation && (entry.bits & flag) != 0u8
+        }
+    }
+}
+
+// Refresh `FLAG_CLOSED_REQUIREMENT` bits only when marked dirty, clearing
+// previously tracked closed slots without touching unrelated symbol flags.
+public machine refresh_closed_requirements(
+    symbol_flags: @mutable [SymbolFlagEntry],
+    closed_slots: @mutable [u64],
+    closed_slot_count: u64,
+    active_closed_symbols: @[SymbolIdentity],
+    active_closed_count: u64,
+    dirty: bool
+) -> u64
+    requires closed_slot_count <= closed_slots.length, active_closed_count <= active_closed_symbols.length
+    ensures result <= closed_slots.length
+{
+    match dirty {
+        false -> closed_slot_count,
+        true -> {
+            clear_closed_flags_loop(symbol_flags, closed_slots, closed_slot_count, 0u64);
+            register_closed_flags_loop(symbol_flags, closed_slots, active_closed_symbols, active_closed_count, 0u64, 0u64)
+        }
+    }
+}
+
+machine clear_closed_flags_loop(
+    symbol_flags: @mutable [SymbolFlagEntry],
+    closed_slots: @[u64],
+    closed_slot_count: u64,
+    closed_slot_index: u64
+)
+    requires closed_slot_index <= closed_slot_count, closed_slot_count <= closed_slots.length
+    terminates by closed_slot_count - closed_slot_index
+{
+    transition closed_slot_index < closed_slot_count {
+        false -> {
+        },
+        true -> {
+            let flag_slot: u64 = closed_slots[closed_slot_index];
+            match flag_slot < symbol_flags.length {
+                true -> {
+                    let entry: SymbolFlagEntry = symbol_flags[flag_slot];
+                    symbol_flags[flag_slot] = SymbolFlagEntry {
+                        generation: entry.generation,
+                        bits: entry.bits & CLEAR_CLOSED_REQUIREMENT_MASK
+                    };
+                },
+                false -> {
+                }
+            };
+            clear_closed_flags_loop(symbol_flags, closed_slots, closed_slot_count, closed_slot_index + 1u64)
+        }
+    }
+}
+
+machine register_closed_flags_loop(
+    symbol_flags: @mutable [SymbolFlagEntry],
+    closed_slots: @mutable [u64],
+    active_closed_symbols: @[SymbolIdentity],
+    active_closed_count: u64,
+    active_index: u64,
+    written_count: u64
+) -> u64
+    requires active_index <= active_closed_count, active_closed_count <= active_closed_symbols.length, written_count <= closed_slots.length
+    ensures result <= closed_slots.length
+    terminates by active_closed_count - active_index
+{
+    transition active_index < active_closed_count {
+        false -> written_count,
+        true -> {
+            let outcome: SetFlagOutcome = set_symbol_flag(symbol_flags, active_closed_symbols[active_index], FLAG_CLOSED_REQUIREMENT);
+            let next_written: u64 = match outcome.recorded && written_count < closed_slots.length {
+                true -> {
+                    closed_slots[written_count] = outcome.slot;
+                    written_count + 1u64
+                },
+                false -> written_count
+            };
+            register_closed_flags_loop(symbol_flags, closed_slots, active_closed_symbols, active_closed_count, active_index + 1u64, next_written)
+        }
+    }
+}
+
+// FNV-1a 64-bit mixing helpers matching Rust `mix_u32` and `mix_bytes`.
+public machine mix_u32(
+    hash: u64,
+    value: u32
+) -> u64 {
+    let xored: u64 = hash ^ (value as u64);
+    xored *% FNV1A_PRIME
+}
+
+machine mix_bytes_loop(
+    hash: u64,
+    payload_bytes: @[u8],
+    payload_offset: u64,
+    payload_length: u64,
+    byte_index: u64
+) -> u64
+    requires payload_offset <= payload_bytes.length, payload_length <= payload_bytes.length - payload_offset, byte_index <= payload_length
+    terminates by payload_length - byte_index
+{
+    transition byte_index < payload_length {
+        false -> hash,
+        true -> {
+            let current_byte: u8 = payload_bytes[payload_offset + byte_index];
+            let next_hash: u64 = (hash ^ (current_byte as u64)) *% FNV1A_PRIME;
+            mix_bytes_loop(next_hash, payload_bytes, payload_offset, payload_length, byte_index + 1u64)
+        }
+    }
+}
+
+machine mix_trait_arguments_loop(
+    hash: u64,
+    trait_argument_slots: @[u32],
+    payload_offset: u64,
+    payload_length: u64,
+    trait_argument_index: u64
+) -> u64
+    requires payload_offset <= trait_argument_slots.length, payload_length <= trait_argument_slots.length - payload_offset, trait_argument_index <= payload_length
+    terminates by payload_length - trait_argument_index
+{
+    transition trait_argument_index < payload_length {
+        false -> hash,
+        true -> {
+            let slot_value: u32 = trait_argument_slots[payload_offset + trait_argument_index];
+            let next_hash: u64 = mix_u32(hash, slot_value);
+            mix_trait_arguments_loop(next_hash, trait_argument_slots, payload_offset, payload_length, trait_argument_index + 1u64)
+        }
+    }
+}
+
+machine mix_length_low32(
+    hash: u64,
+    length: u64
+) -> u64 {
+    let low_bits: u64 = length % 4294967296u64;
+    mix_u32(hash, low_bits as u32)
+}
+
+machine hash_operand_identity(
+    hash: u64,
+    operand: StaticOperandIdentity,
+    trait_argument_slots: @[u32],
+    payload_bytes: @[u8]
+) -> u64 {
+    match {
+        operand.kind == IDENTITY_KIND_TYPE -> {
+            let tagged: u64 = mix_u32(hash, 1u32);
+            mix_u32(tagged, operand.primary_arena)
+        },
+        operand.kind == IDENTITY_KIND_DECLARATION -> {
+            let h1: u64 = mix_u32(hash, 2u32);
+            let h2: u64 = mix_u32(h1, operand.primary_arena);
+            mix_u32(h2, operand.primary_generation)
+        },
+        operand.kind == IDENTITY_KIND_BOUND_CALLABLE -> {
+            let h1: u64 = mix_u32(hash, 3u32);
+            let h2: u64 = mix_u32(h1, operand.primary_arena);
+            let h3: u64 = mix_u32(h2, operand.primary_generation);
+            let h4: u64 = mix_u32(h3, operand.secondary_arena);
+            let h5: u64 = mix_u32(h4, operand.secondary_generation);
+            let h6: u64 = mix_length_low32(h5, operand.payload_length);
+            match operand.payload_offset <= trait_argument_slots.length && operand.payload_length <= trait_argument_slots.length - operand.payload_offset {
+                true -> mix_trait_arguments_loop(h6, trait_argument_slots, operand.payload_offset, operand.payload_length, 0u64),
+                false -> h6
+            }
+        },
+        operand.kind == IDENTITY_KIND_SCALAR -> {
+            let h1: u64 = mix_u32(hash, 4u32);
+            let h2: u64 = mix_length_low32(h1, operand.payload_length);
+            match operand.payload_offset <= payload_bytes.length && operand.payload_length <= payload_bytes.length - operand.payload_offset {
+                true -> mix_bytes_loop(h2, payload_bytes, operand.payload_offset, operand.payload_length, 0u64),
+                false -> h2
+            }
+        },
+        operand.kind == IDENTITY_KIND_VALUE -> {
+            let h1: u64 = mix_u32(hash, 5u32);
+            let h2: u64 = mix_length_low32(h1, operand.payload_length);
+            match operand.payload_offset <= payload_bytes.length && operand.payload_length <= payload_bytes.length - operand.payload_offset {
+                true -> mix_bytes_loop(h2, payload_bytes, operand.payload_offset, operand.payload_length, 0u64),
+                false -> h2
+            }
+        },
+        _ -> {
+            let tagged: u64 = mix_u32(hash, 6u32);
+            mix_u32(tagged, operand.primary_arena)
+        }
+    }
+}
+
+machine hash_key_arguments_loop(
+    hash: u64,
+    arguments: @[StaticOperandIdentity],
+    argument_offset: u64,
+    argument_length: u64,
+    argument_index: u64,
+    trait_argument_slots: @[u32],
+    payload_bytes: @[u8]
+) -> u64
+    requires argument_offset <= arguments.length, argument_length <= arguments.length - argument_offset, argument_index <= argument_length
+    terminates by argument_length - argument_index
+{
+    transition argument_index < argument_length {
+        false -> hash,
+        true -> {
+            let next_hash: u64 = hash_operand_identity(hash, arguments[argument_offset + argument_index], trait_argument_slots, payload_bytes);
+            hash_key_arguments_loop(next_hash, arguments, argument_offset, argument_length, argument_index + 1u64, trait_argument_slots, payload_bytes)
+        }
+    }
+}
+
+// Compute the canonical 64-bit FNV-1a hash of an `ApplicationKeyDescriptor`.
+public machine hash_application_key(
+    key: ApplicationKeyDescriptor,
+    arguments: @[StaticOperandIdentity],
+    trait_argument_slots: @[u32],
+    payload_bytes: @[u8]
+) -> u64 {
+    let h1: u64 = mix_u32(FNV1A_OFFSET_BASIS, key.template_arena);
+    let h2: u64 = mix_u32(h1, key.template_generation);
+    let h_req: u64 = match key.has_requirement {
+        false -> mix_u32(h2, 0u32),
+        true -> {
+            let r1: u64 = mix_u32(h2, 1u32);
+            let r2: u64 = mix_u32(r1, key.requirement_arena);
+            mix_u32(r2, key.requirement_generation)
+        }
+    };
+    let h_len: u64 = mix_length_low32(h_req, key.argument_length);
+    match key.argument_offset <= arguments.length && key.argument_length <= arguments.length - key.argument_offset {
+        true -> hash_key_arguments_loop(h_len, arguments, key.argument_offset, key.argument_length, 0u64, trait_argument_slots, payload_bytes),
+        false -> h_len
+    }
+}
+
+machine byte_slices_equal_loop(
+    payload_bytes: @[u8],
+    left_offset: u64,
+    right_offset: u64,
+    slice_length: u64,
+    byte_index: u64
+) -> bool
+    requires left_offset <= payload_bytes.length, slice_length <= payload_bytes.length - left_offset, right_offset <= payload_bytes.length, slice_length <= payload_bytes.length - right_offset, byte_index <= slice_length
+    terminates by slice_length - byte_index
+{
+    transition byte_index < slice_length {
+        false -> true,
+        true ->
+            match payload_bytes[left_offset + byte_index] == payload_bytes[right_offset + byte_index] {
+                false -> false,
+                true -> byte_slices_equal_loop(payload_bytes, left_offset, right_offset, slice_length, byte_index + 1u64)
+            }
+    }
+}
+
+machine u32_slices_equal_loop(
+    trait_argument_slots: @[u32],
+    left_offset: u64,
+    right_offset: u64,
+    slice_length: u64,
+    slot_index: u64
+) -> bool
+    requires left_offset <= trait_argument_slots.length, slice_length <= trait_argument_slots.length - left_offset, right_offset <= trait_argument_slots.length, slice_length <= trait_argument_slots.length - right_offset, slot_index <= slice_length
+    terminates by slice_length - slot_index
+{
+    transition slot_index < slice_length {
+        false -> true,
+        true ->
+            match trait_argument_slots[left_offset + slot_index] == trait_argument_slots[right_offset + slot_index] {
+                false -> false,
+                true -> u32_slices_equal_loop(trait_argument_slots, left_offset, right_offset, slice_length, slot_index + 1u64)
+            }
+    }
+}
+
+machine operand_identities_equal(
+    left: StaticOperandIdentity,
+    right: StaticOperandIdentity,
+    trait_argument_slots: @[u32],
+    payload_bytes: @[u8]
+) -> bool {
+    match left.kind == right.kind {
+        false -> false,
+        true ->
+            match {
+                left.kind == IDENTITY_KIND_TYPE -> left.primary_arena == right.primary_arena,
+                left.kind == IDENTITY_KIND_DECLARATION -> left.primary_arena == right.primary_arena && left.primary_generation == right.primary_generation,
+                left.kind == IDENTITY_KIND_BOUND_CALLABLE ->
+                    match left.primary_arena == right.primary_arena && left.primary_generation == right.primary_generation && left.secondary_arena == right.secondary_arena
+                            && left.secondary_generation == right.secondary_generation && left.payload_length == right.payload_length {
+                        false -> false,
+                        true ->
+                            match left.payload_offset <= trait_argument_slots.length && left.payload_length <= trait_argument_slots.length - left.payload_offset
+                                    && right.payload_offset <= trait_argument_slots.length && right.payload_length <= trait_argument_slots.length - right.payload_offset {
+                                true -> u32_slices_equal_loop(trait_argument_slots, left.payload_offset, right.payload_offset, left.payload_length, 0u64),
+                                false -> false
+                            }
+                    },
+                left.kind == IDENTITY_KIND_SCALAR || left.kind == IDENTITY_KIND_VALUE ->
+                    match left.payload_length == right.payload_length {
+                        false -> false,
+                        true ->
+                            match left.payload_offset <= payload_bytes.length && left.payload_length <= payload_bytes.length - left.payload_offset
+                                    && right.payload_offset <= payload_bytes.length && right.payload_length <= payload_bytes.length - right.payload_offset {
+                                true -> byte_slices_equal_loop(payload_bytes, left.payload_offset, right.payload_offset, left.payload_length, 0u64),
+                                false -> false
+                            }
+                    },
+                _ -> left.primary_arena == right.primary_arena
+            }
+    }
+}
+
+machine key_arguments_equal_loop(
+    arguments: @[StaticOperandIdentity],
+    left_offset: u64,
+    right_offset: u64,
+    argument_length: u64,
+    argument_index: u64,
+    trait_argument_slots: @[u32],
+    payload_bytes: @[u8]
+) -> bool
+    requires left_offset <= arguments.length, argument_length <= arguments.length - left_offset, right_offset <= arguments.length, argument_length <= arguments.length - right_offset, argument_index <= argument_length
+    terminates by argument_length - argument_index
+{
+    transition argument_index < argument_length {
+        false -> true,
+        true ->
+            match operand_identities_equal(
+                    arguments[left_offset + argument_index],
+                    arguments[right_offset + argument_index],
+                    trait_argument_slots,
+                    payload_bytes
+                ) {
+                false -> false,
+                true ->
+                    key_arguments_equal_loop(arguments, left_offset, right_offset, argument_length, argument_index + 1u64, trait_argument_slots, payload_bytes)
+            }
+    }
+}
+
+public machine application_keys_equal(
+    left: ApplicationKeyDescriptor,
+    right: ApplicationKeyDescriptor,
+    arguments: @[StaticOperandIdentity],
+    trait_argument_slots: @[u32],
+    payload_bytes: @[u8]
+) -> bool {
+    let requirement_matches: bool = match left.has_requirement == right.has_requirement {
+        false -> false,
+        true ->
+            match left.has_requirement {
+                false -> true,
+                true -> left.requirement_arena == right.requirement_arena && left.requirement_generation == right.requirement_generation
+            }
+    };
+    match left.template_arena == right.template_arena && left.template_generation == right.template_generation && requirement_matches && left.argument_length == right.argument_length {
+        false -> false,
+        true ->
+            match left.argument_offset <= arguments.length && left.argument_length <= arguments.length - left.argument_offset && right.argument_offset <= arguments.length
+                    && right.argument_length <= arguments.length - right.argument_offset {
+                true ->
+                    key_arguments_equal_loop(
+                        arguments,
+                        left.argument_offset,
+                        right.argument_offset,
+                        left.argument_length,
+                        0u64,
+                        trait_argument_slots,
+                        payload_bytes
+                    ),
+                false -> false
+            }
+    }
+}
+
+// Linear-probing open-addressed lookup in `ApplicationIndex`.
+public machine application_index_find(
+    entries: @[ApplicationIndexEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    bucket_count: u64,
+    hash: u64,
+    key: ApplicationKeyDescriptor,
+    arguments: @[StaticOperandIdentity],
+    trait_argument_slots: @[u32],
+    payload_bytes: @[u8]
+) -> ApplicationLookupResult
+    requires entry_count <= entries.length, bucket_count <= buckets.length
+{
+    match bucket_count == 0u64 {
+        true -> ApplicationLookupResult { found: false, entry_index: 0u64 },
+        false -> {
+            let start_slot: u64 = hash % bucket_count;
+            find_probe_loop(entries, entry_count, buckets, bucket_count, start_slot, bucket_count, hash, key, arguments, trait_argument_slots, payload_bytes)
+        }
+    }
+}
+
+machine find_probe_loop(
+    entries: @[ApplicationIndexEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    bucket_count: u64,
+    bucket_slot: u64,
+    probes_remaining: u64,
+    hash: u64,
+    key: ApplicationKeyDescriptor,
+    arguments: @[StaticOperandIdentity],
+    trait_argument_slots: @[u32],
+    payload_bytes: @[u8]
+) -> ApplicationLookupResult
+    requires entry_count <= entries.length, bucket_count <= buckets.length, bucket_slot < bucket_count
+    terminates by probes_remaining
+{
+    transition probes_remaining > 0u64 {
+        false -> ApplicationLookupResult { found: false, entry_index: 0u64 },
+        true -> {
+            let raw_entry: u32 = buckets[bucket_slot];
+            match raw_entry == EMPTY_BUCKET {
+                true -> ApplicationLookupResult { found: false, entry_index: 0u64 },
+                false -> {
+                    let candidate_index: u64 = raw_entry as u64;
+                    let matched: bool = match candidate_index < entry_count && candidate_index < entries.length {
+                        true -> {
+                            let candidate: ApplicationIndexEntry = entries[candidate_index];
+                            candidate.hash == hash && application_keys_equal(candidate.key, key, arguments, trait_argument_slots, payload_bytes)
+                        },
+                        false -> false
+                    };
+                    match matched {
+                        true -> ApplicationLookupResult { found: true, entry_index: candidate_index },
+                        false -> {
+                            let next_slot: u64 = match bucket_slot + 1u64 < bucket_count {
+                                true -> bucket_slot + 1u64,
+                                false -> 0u64
+                            };
+                            find_probe_loop(
+                                entries,
+                                entry_count,
+                                buckets,
+                                bucket_count,
+                                next_slot,
+                                probes_remaining - 1u64,
+                                hash,
+                                key,
+                                arguments,
+                                trait_argument_slots,
+                                payload_bytes
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_buckets_loop(
+    buckets: @mutable [u32],
+    bucket_count: u64,
+    bucket_index: u64
+)
+    requires bucket_index <= bucket_count, bucket_count <= buckets.length
+    terminates by bucket_count - bucket_index
+{
+    transition bucket_index < bucket_count {
+        false -> {
+        },
+        true -> {
+            buckets[bucket_index] = EMPTY_BUCKET;
+            clear_buckets_loop(buckets, bucket_count, bucket_index + 1u64)
+        }
+    }
+}
+
+machine place_bucket_entry_loop(
+    buckets: @mutable [u32],
+    bucket_count: u64,
+    bucket_slot: u64,
+    probes_remaining: u64,
+    entry_slot_u32: u32
+) -> bool
+    requires bucket_count <= buckets.length, bucket_slot < bucket_count
+    terminates by probes_remaining
+{
+    transition probes_remaining > 0u64 {
+        false -> false,
+        true ->
+            match buckets[bucket_slot] == EMPTY_BUCKET {
+                true -> {
+                    buckets[bucket_slot] = entry_slot_u32;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match bucket_slot + 1u64 < bucket_count {
+                        true -> bucket_slot + 1u64,
+                        false -> 0u64
+                    };
+                    place_bucket_entry_loop(buckets, bucket_count, next_slot, probes_remaining - 1u64, entry_slot_u32)
+                }
+            }
+    }
+}
+
+machine rehash_entries_loop(
+    entries: @[ApplicationIndexEntry],
+    entry_count: u64,
+    entry_index: u64,
+    buckets: @mutable [u32],
+    bucket_count: u64
+) -> bool
+    requires entry_index <= entry_count, entry_count <= entries.length, entry_count < 1000000000u64, bucket_count > 0u64, bucket_count <= buckets.length
+    terminates by entry_count - entry_index
+{
+    transition entry_index < entry_count {
+        false -> true,
+        true -> {
+            let start_slot: u64 = entries[entry_index].hash % bucket_count;
+            let placed: bool = place_bucket_entry_loop(buckets, bucket_count, start_slot, bucket_count, entry_index as u32);
+            match placed {
+                false -> false,
+                true -> rehash_entries_loop(entries, entry_count, entry_index + 1u64, buckets, bucket_count)
+            }
+        }
+    }
+}
+
+// Insert a new entry into `ApplicationIndex`, rehashing at the 70% load factor
+// threshold `(entry_count + 1) * 10 > bucket_count * 7` exactly as in Rust.
+public machine application_index_insert(
+    entries: @mutable [ApplicationIndexEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    bucket_count: u64,
+    hash: u64,
+    key: ApplicationKeyDescriptor,
+    generated_machine: SymbolIdentity,
+    generated_state: SymbolIdentity
+) -> ApplicationInsertResult
+    requires entry_count <= entries.length, bucket_count <= buckets.length
+    ensures result.new_entry_count <= entries.length, result.new_bucket_count <= buckets.length
+{
+    match entry_count < entries.length && entry_count < 1000000000u64 && bucket_count < 1000000000u64 {
+        false -> ApplicationInsertResult {
+                inserted: false,
+                entry_index: 0u64,
+                new_entry_count: entry_count,
+                new_bucket_count: bucket_count
+            },
+        true -> {
+            let needs_rehash: bool = bucket_count == 0u64 || (entry_count + 1u64) * 10u64 > bucket_count * 7u64;
+            match needs_rehash {
+                true -> {
+                    let target_bucket_count: u64 = match bucket_count == 0u64 {
+                        true -> 16u64,
+                        false -> bucket_count * 2u64
+                    };
+                    match target_bucket_count > 0u64 && target_bucket_count <= buckets.length {
+                        false -> ApplicationInsertResult {
+                                inserted: false,
+                                entry_index: 0u64,
+                                new_entry_count: entry_count,
+                                new_bucket_count: bucket_count
+                            },
+                        true -> {
+                            clear_buckets_loop(buckets, target_bucket_count, 0u64);
+                            let rehashed: bool = rehash_entries_loop(entries, entry_count, 0u64, buckets, target_bucket_count);
+                            match rehashed {
+                                false ->
+                                    ApplicationInsertResult {
+                                        inserted: false,
+                                        entry_index: 0u64,
+                                        new_entry_count: entry_count,
+                                        new_bucket_count: target_bucket_count
+                                    },
+                                true ->
+                                    finish_application_insert(entries, entry_count, buckets, target_bucket_count, hash, key, generated_machine, generated_state)
+                            }
+                        }
+                    }
+                },
+                false -> finish_application_insert(entries, entry_count, buckets, bucket_count, hash, key, generated_machine, generated_state)
+            }
+        }
+    }
+}
+
+machine finish_application_insert(
+    entries: @mutable [ApplicationIndexEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    bucket_count: u64,
+    hash: u64,
+    key: ApplicationKeyDescriptor,
+    generated_machine: SymbolIdentity,
+    generated_state: SymbolIdentity
+) -> ApplicationInsertResult
+    requires entry_count < entries.length, entry_count < 1000000000u64, bucket_count > 0u64, bucket_count <= buckets.length
+    ensures result.new_entry_count <= entries.length, result.new_bucket_count <= buckets.length
+{
+    let start_slot: u64 = hash % bucket_count;
+    let placed: bool = place_bucket_entry_loop(buckets, bucket_count, start_slot, bucket_count, entry_count as u32);
+    match placed {
+        false -> ApplicationInsertResult {
+                inserted: false,
+                entry_index: 0u64,
+                new_entry_count: entry_count,
+                new_bucket_count: bucket_count
+            },
+        true -> {
+            entries[entry_count] = ApplicationIndexEntry {
+                hash: hash,
+                key: key,
+                generated_machine: generated_machine,
+                generated_state: generated_state
+            };
+            ApplicationInsertResult {
+                inserted: true,
+                entry_index: entry_count,
+                new_entry_count: entry_count + 1u64,
+                new_bucket_count: bucket_count
+            }
+        }
+    }
+}
+
+// Total order on symbols by `(arena_index, generation)` matching Rust `symbol_order`.
+public machine symbol_order_less(
+    left: SymbolIdentity,
+    right: SymbolIdentity
+) -> bool {
+    left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
+}
+
+public machine symbol_order_equal(
+    left: SymbolIdentity,
+    right: SymbolIdentity
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+// Binary search over sorted `case_branches[0..branch_count]`.
+public machine contains_case_branch(
+    case_branches: @[SymbolIdentity],
+    branch_count: u64,
+    target: SymbolIdentity
+) -> bool
+    requires branch_count <= case_branches.length
+{
+    contains_case_branch_loop(case_branches, 0u64, branch_count, target)
+}
+
+machine contains_case_branch_loop(
+    case_branches: @[SymbolIdentity],
+    low_index: u64,
+    remaining_span: u64,
+    target: SymbolIdentity
+) -> bool
+    requires low_index <= case_branches.length, remaining_span <= case_branches.length - low_index
+    terminates by remaining_span
+{
+    transition remaining_span > 0u64 {
+        false -> false,
+        true -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < case_branches.length - low_index {
+                false -> false,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let middle_symbol: SymbolIdentity = case_branches[middle_index];
+                    match symbol_order_equal(middle_symbol, target) {
+                        true -> true,
+                        false ->
+                            match symbol_order_less(middle_symbol, target) {
+                                true -> {
+                                    let next_low: u64 = middle_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= case_branches.length && right_span <= case_branches.length - next_low {
+                                        true -> contains_case_branch_loop(case_branches, next_low, right_span, target),
+                                        false -> false
+                                    }
+                                },
+                                false -> contains_case_branch_loop(case_branches, low_index, half_span, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_strictly_sorted_range_loop(
+    case_branches: @[SymbolIdentity],
+    start_index: u64,
+    last_index: u64
+) -> bool
+    requires start_index <= last_index, last_index < case_branches.length
+    terminates by last_index - start_index
+{
+    transition start_index < last_index {
+        false -> true,
+        true ->
+            match symbol_order_less(case_branches[start_index], case_branches[start_index + 1u64]) {
+                false -> false,
+                true -> is_strictly_sorted_range_loop(case_branches, start_index + 1u64, last_index)
+            }
+    }
+}
+
+machine insert_case_branch_position_loop(
+    case_branches: @mutable [SymbolIdentity],
+    current_index: u64,
+    inserted_symbol: SymbolIdentity
+)
+    requires current_index < case_branches.length
+    terminates by current_index
+{
+    transition current_index > 0u64 {
+        false -> {
+            case_branches[0u64] = inserted_symbol;
+        },
+        true -> {
+            let previous_symbol: SymbolIdentity = case_branches[current_index - 1u64];
+            match symbol_order_less(inserted_symbol, previous_symbol) {
+                true -> {
+                    case_branches[current_index] = previous_symbol;
+                    insert_case_branch_position_loop(case_branches, current_index - 1u64, inserted_symbol)
+                },
+                false -> {
+                    case_branches[current_index] = inserted_symbol;
+                }
+            }
+        }
+    }
+}
+
+machine sort_case_branches_loop(
+    case_branches: @mutable [SymbolIdentity],
+    branch_count: u64,
+    unsorted_index: u64
+)
+    requires unsorted_index <= branch_count, branch_count <= case_branches.length
+    terminates by branch_count - unsorted_index
+{
+    transition unsorted_index < branch_count {
+        false -> {
+        },
+        true -> {
+            let inserted_symbol: SymbolIdentity = case_branches[unsorted_index];
+            insert_case_branch_position_loop(case_branches, unsorted_index, inserted_symbol);
+            sort_case_branches_loop(case_branches, branch_count, unsorted_index + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_case_branches_loop(
+    case_branches: @mutable [SymbolIdentity],
+    branch_count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires read_index <= branch_count, branch_count <= case_branches.length, write_count <= read_index
+    ensures result <= branch_count
+    terminates by branch_count - read_index
+{
+    transition read_index < branch_count {
+        false -> write_count,
+        true -> {
+            let candidate: SymbolIdentity = case_branches[read_index];
+            let is_duplicate: bool = match write_count > 0u64 {
+                true -> symbol_order_equal(case_branches[write_count - 1u64], candidate),
+                false -> false
+            };
+            let next_write_count: u64 = match is_duplicate {
+                true -> write_count,
+                false -> {
+                    case_branches[write_count] = candidate;
+                    write_count + 1u64
+                }
+            };
+            dedup_sorted_case_branches_loop(case_branches, branch_count, read_index + 1u64, next_write_count)
+        }
+    }
+}
+
+// Guarded canonicalization of newly appended `case_branches[previous_count..total_count]`,
+// matching the `windows(2).all(...)` fast-path in Rust `prepare_selected`.
+public machine canonicalize_appended_case_branches(
+    case_branches: @mutable [SymbolIdentity],
+    previous_count: u64,
+    total_count: u64
+) -> u64
+    requires previous_count <= total_count, total_count <= case_branches.length
+    ensures result <= total_count
+{
+    match total_count <= 1u64 {
+        true -> total_count,
+        false -> {
+            let check_start: u64 = match previous_count > 0u64 {
+                true -> previous_count - 1u64,
+                false -> 0u64
+            };
+            let last_index: u64 = total_count - 1u64;
+            match is_strictly_sorted_range_loop(case_branches, check_start, last_index) {
+                true -> total_count,
+                false -> {
+                    sort_case_branches_loop(case_branches, total_count, 1u64);
+                    dedup_sorted_case_branches_loop(case_branches, total_count, 0u64, 0u64)
+                }
+            }
+        }
+    }
+}

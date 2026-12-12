@@ -214,6 +214,7 @@ pub(crate) fn prepare_selected(
     }
     // A generated machine is appended to the machines and read in its turn.
     let mut selected_methods = provider_methods::SelectedMethods::new(program, &selected_providers);
+    let mut sites = Vec::new();
     let mut position = 0;
     loop {
         if position == program.machines().len() {
@@ -249,7 +250,7 @@ pub(crate) fn prepare_selected(
         {
             report_static_request(program, holder, stop, span, conditional)?;
         }
-        let mut sites = Vec::new();
+        sites.clear();
         match mathematical_definitions::close(
             program,
             position,
@@ -264,7 +265,7 @@ pub(crate) fn prepare_selected(
             Err((stop, span)) => report_static_request(program, holder, stop, span, false)?,
         }
         sites.extend(call_sites(program, position));
-        for site in sites {
+        for site in sites.drain(..) {
             prepare_site(
                 program,
                 holder,
@@ -436,7 +437,7 @@ impl SpecializationIndex {
     fn new(program: &TypedTrees) -> Self {
         use crate::source_state::data::TypeParameterKind;
 
-        let mut symbol_flags = Vec::new();
+        let mut symbol_flags = Vec::with_capacity(program.symbols.symbols().nodes().len());
         for trait_def in program.traits() {
             for param in program.trait_type_parameters(trait_def) {
                 if matches!(param.kind, TypeParameterKind::Machine { .. }) {
@@ -502,8 +503,9 @@ impl SpecializationIndex {
                 }
             }
         }
-        let mut closed_requirement_slots = Vec::new();
-        for closed in program.closed_requirement_applications() {
+        let closed_requirements = program.closed_requirement_applications();
+        let mut closed_requirement_slots = Vec::with_capacity(closed_requirements.size_hint().0);
+        for closed in closed_requirements {
             if let Some(slot) = Self::set_flag(
                 &mut symbol_flags,
                 closed.signature.symbol,
@@ -984,3 +986,124 @@ mod implementation_tests;
 #[cfg(test)]
 #[path = "tests/lifetime_tests.rs"]
 mod lifetime_tests;
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    #[test]
+    fn specialization_index_flags_isolate_generations_and_ignore_invalid_handles() {
+        let mut symbol_flags = Vec::new();
+        assert_eq!(
+            SpecializationIndex::set_flag(
+                &mut symbol_flags,
+                SymbolHandle::invalid(),
+                FLAG_TRAIT_SIGNATURE,
+            ),
+            None
+        );
+
+        let generation_one = SymbolHandle::from_parts(3, 1);
+        let generation_two = SymbolHandle::from_parts(3, 2);
+        assert_eq!(
+            SpecializationIndex::set_flag(&mut symbol_flags, generation_one, FLAG_BODYLESS_MACHINE),
+            Some(3)
+        );
+        assert_eq!(
+            SpecializationIndex::set_flag(
+                &mut symbol_flags,
+                generation_one,
+                FLAG_PROOF_PARAM_MACHINE,
+            ),
+            Some(3)
+        );
+        assert_eq!(
+            symbol_flags[3],
+            (1, FLAG_BODYLESS_MACHINE | FLAG_PROOF_PARAM_MACHINE)
+        );
+
+        // A newer generation reusing the same arena slot replaces stale bits cleanly.
+        assert_eq!(
+            SpecializationIndex::set_flag(
+                &mut symbol_flags,
+                generation_two,
+                FLAG_CLOSED_REQUIREMENT,
+            ),
+            Some(3)
+        );
+        assert_eq!(symbol_flags[3], (2, FLAG_CLOSED_REQUIREMENT));
+    }
+
+    #[test]
+    fn application_index_handles_hash_collisions_and_load_factor_rehash() {
+        let mut table: ApplicationIndex<u32> = ApplicationIndex::default();
+        assert!(table.is_empty());
+
+        let first_key = ApplicationKey {
+            template: (1, 1),
+            requirement: None,
+            arguments: vec![Identity::Scalar("alpha".into())],
+        };
+        let colliding_key = ApplicationKey {
+            template: (1, 1),
+            requirement: Some((2, 1)),
+            arguments: vec![Identity::Value("alpha".into())],
+        };
+        assert_ne!(
+            hash_application_key(&first_key),
+            hash_application_key(&colliding_key)
+        );
+
+        // Force both distinct keys to share the exact same hash to exercise linear probing.
+        let forced_hash = 0x1234_5678_9abc_def0;
+        let first_entry = table.insert(forced_hash, first_key, 100);
+        let second_entry = table.insert(forced_hash, colliding_key, 200);
+        assert_eq!(first_entry, 0);
+        assert_eq!(second_entry, 1);
+        assert_eq!(table.buckets.len(), 16);
+
+        // Insert enough additional entries to trigger growth past 16 buckets (70% load factor).
+        for entry_number in 2u32..20u32 {
+            let key = ApplicationKey {
+                template: (entry_number, 1),
+                requirement: None,
+                arguments: vec![Identity::Declaration(SymbolHandle::from_parts(
+                    entry_number + 10,
+                    1,
+                ))],
+            };
+            let hash = hash_application_key(&key);
+            let inserted = table.insert(hash, key, entry_number * 10);
+            assert_eq!(inserted, entry_number as usize);
+        }
+        assert!(table.buckets.len() >= 32);
+
+        // Verify both forced-collision entries and post-rehash entries remain lookup-exact.
+        let lookup_first = ApplicationKey {
+            template: (1, 1),
+            requirement: None,
+            arguments: vec![Identity::Scalar("alpha".into())],
+        };
+        let lookup_second = ApplicationKey {
+            template: (1, 1),
+            requirement: Some((2, 1)),
+            arguments: vec![Identity::Value("alpha".into())],
+        };
+        assert_eq!(table.find(forced_hash, &lookup_first), Some(0));
+        assert_eq!(table.find(forced_hash, &lookup_second), Some(1));
+        for entry_number in 2u32..20u32 {
+            let key = ApplicationKey {
+                template: (entry_number, 1),
+                requirement: None,
+                arguments: vec![Identity::Declaration(SymbolHandle::from_parts(
+                    entry_number + 10,
+                    1,
+                ))],
+            };
+            let hash = hash_application_key(&key);
+            let found = table.find(hash, &key);
+            assert_eq!(found, Some(entry_number as usize));
+            assert_eq!(table.entries[found.unwrap()].2, entry_number * 10);
+        }
+    }
+}
