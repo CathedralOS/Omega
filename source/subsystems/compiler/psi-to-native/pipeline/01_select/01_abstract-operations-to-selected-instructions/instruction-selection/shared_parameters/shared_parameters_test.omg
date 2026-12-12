@@ -194,6 +194,37 @@ public machine test_noop_edge_clearing_and_invariance_rules()
         false,
         |sp|::RegisterOriginKind::AbiTransport
     ));
+
+    // LoadedPointerSlots build guard & all-invariant Pass-2 skip verification.
+    require_true(|sp|::should_build_loaded_pointer_slots(true, true));
+    require_true(!|sp|::should_build_loaded_pointer_slots(true, false));
+    require_true(!|sp|::should_build_loaded_pointer_slots(false, true));
+
+    mutable inv_slots: [|sp|::SlotDescriptor; 2];
+    inv_slots[0u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: false,
+        edge_start: 0u32,
+        edge_count: 1u32
+    };
+    inv_slots[1u64] = |sp|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: false,
+        edge_start: 1u32,
+        edge_count: 1u32
+    };
+    mutable inv_edges: [|sp|::SlotEdge; 2];
+    inv_edges[0u64] = |sp|::SlotEdge { kind: |sp|::EDGE_INVARIANT, target_id: 9u32 };
+    inv_edges[1u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
+    mutable inv_p1: [|sp|::RootLatticeValue; 2];
+    mutable inv_p2: [|sp|::RootLatticeValue; 2];
+    mutable inv_anchor: [bool; 2];
+    |sp|::solve_two_tier_roots(@inv_slots[..], @inv_edges[..], @mutable inv_p1[..], @mutable inv_p2[..], @mutable inv_anchor[..]);
+    require_true(inv_p2[0u64].tag == |sp|::LATTICE_INVARIANT && inv_p2[0u64].root_id == 9u32);
+    require_true(inv_p2[1u64].tag == |sp|::LATTICE_INVARIANT && inv_p2[1u64].root_id == 9u32);
+    require_true(!inv_anchor[0u64] && !inv_anchor[1u64]);
 }
 
 public machine test_slot_sharing_plan_and_owned_copy_dissolution()
