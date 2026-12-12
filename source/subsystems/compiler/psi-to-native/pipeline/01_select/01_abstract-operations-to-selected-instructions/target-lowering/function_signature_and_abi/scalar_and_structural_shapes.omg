@@ -1,0 +1,1216 @@
+// Scalar ABI shapes, structural call signature derivation, borrowed layout
+// lookup, subtree validation, layout error mapping, and native region geometry
+// compatibility checks for target-lowering function signatures.
+//
+// Mirrors:
+// - `function_signature/scalar_abi.rs` (`fixed_native_scalar_shape`, `fixed_native_integer_shape`)
+// - `function_signature/structural_signature.rs` (`ParameterLane`, `StructuralCallSignature`)
+// - `function_signature/structural_type_lookup.rs` (`permits_extended_arguments`, `borrowed_layout`,
+//   `storage_reference_compatible`, `subtree`, `carrier_layout` error mapping)
+// with fail-closed tag/width/bounds checks and total structural termination proofs.
+// Scalar type kinds.
+public const SCALAR_KIND_BOOLEAN: u8 = 0u8;
+public const SCALAR_KIND_INTEGER: u8 = 1u8;
+public const SCALAR_KIND_IEEE_FLOAT: u8 = 2u8;
+public const SCALAR_KIND_CALLABLE: u8 = 3u8;
+
+// Integer carriers.
+public const INTEGER_CARRIER_FIXED: u8 = 0u8;
+public const INTEGER_CARRIER_ADDRESS: u8 = 1u8;
+public const INTEGER_CARRIER_UNBOUNDED: u8 = 2u8;
+
+// Integer sign.
+public const INTEGER_SIGN_UNSIGNED: u8 = 0u8;
+public const INTEGER_SIGN_SIGNED: u8 = 1u8;
+
+// Maximum fixed integer bit width.
+public const MAXIMUM_FIXED_INTEGER_BITS: u16 = 4096u16;
+
+// IEEE float formats.
+public const FLOAT_FORMAT_BINARY32: u8 = 0u8;
+public const FLOAT_FORMAT_BINARY64: u8 = 1u8;
+
+// Calling-convention ValueClass.
+public const VALUE_CLASS_NONE: u8 = 0u8;
+public const VALUE_CLASS_INTEGER: u8 = 1u8;
+public const VALUE_CLASS_INTEGER_AGGREGATE: u8 = 2u8;
+public const VALUE_CLASS_FLOAT: u8 = 3u8;
+public const VALUE_CLASS_VECTOR128: u8 = 4u8;
+public const VALUE_CLASS_BORROWED_REFERENCE: u8 = 5u8;
+public const VALUE_CLASS_BORROWED_SCALAR_REFERENCE: u8 = 6u8;
+
+// CallingPolicy.
+public const CALLING_POLICY_SYSTEM_V_AMD64: u8 = 0u8;
+public const CALLING_POLICY_WIN64: u8 = 1u8;
+public const CALLING_POLICY_AAPCS64: u8 = 2u8;
+public const CALLING_POLICY_AAPCS64_DARWIN: u8 = 3u8;
+public const CALLING_POLICY_WASM32: u8 = 4u8;
+
+// ParameterLane.
+public const PARAMETER_LANE_INTERNAL: u8 = 0u8;
+public const PARAMETER_LANE_FOREIGN: u8 = 1u8;
+
+// StructuralAccess.
+public const STRUCTURAL_ACCESS_OWNED: u8 = 0u8;
+public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const STRUCTURAL_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+// StructuralTypeShape kind.
+public const STRUCTURAL_SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const STRUCTURAL_SHAPE_RECORD: u8 = 1u8;
+public const STRUCTURAL_SHAPE_SUM: u8 = 2u8;
+public const STRUCTURAL_SHAPE_FIXED_ARRAY: u8 = 3u8;
+public const STRUCTURAL_SHAPE_REFERENCE: u8 = 4u8;
+public const STRUCTURAL_SHAPE_BYTE_SEQUENCE_BORROWED_VIEW: u8 = 5u8;
+public const STRUCTURAL_SHAPE_BYTE_SEQUENCE_BOUNDED_OWNED: u8 = 6u8;
+public const STRUCTURAL_SHAPE_ELEMENT_VIEW_BORROWED: u8 = 7u8;
+public const STRUCTURAL_SHAPE_ELEMENT_VIEW_OWNED: u8 = 8u8;
+public const STRUCTURAL_SHAPE_OPAQUE: u8 = 9u8;
+public const STRUCTURAL_SHAPE_BORROWING_OPAQUE: u8 = 10u8;
+
+// StructuralPathSegment kind.
+public const PATH_SEGMENT_FIELD: u8 = 0u8;
+public const PATH_SEGMENT_FIXED_INDEX: u8 = 1u8;
+public const PATH_SEGMENT_RUNTIME_INDEX: u8 = 2u8;
+public const PATH_SEGMENT_CASE: u8 = 3u8;
+public const PATH_SEGMENT_FIXED_RANGE: u8 = 4u8;
+public const PATH_SEGMENT_UNKNOWN_CONTENTS: u8 = 5u8;
+
+// TerminalLayoutError codes.
+public const TERMINAL_LAYOUT_SUCCESS: u8 = 0u8;
+public const TERMINAL_LAYOUT_UNKNOWN_TYPE: u8 = 1u8;
+public const TERMINAL_LAYOUT_RECURSIVE_TYPE: u8 = 2u8;
+public const TERMINAL_LAYOUT_TYPE_TOO_LARGE: u8 = 3u8;
+public const TERMINAL_LAYOUT_UNCLOSED_SCALAR: u8 = 4u8;
+public const TERMINAL_LAYOUT_UNCLOSED_ARRAY_EXTENT: u8 = 5u8;
+public const TERMINAL_LAYOUT_UNCLOSED_OWNED_SEQUENCE: u8 = 6u8;
+public const TERMINAL_LAYOUT_UNCLOSED_TARGET_LAYOUT: u8 = 7u8;
+public const TERMINAL_LAYOUT_REENTRANT_QUERY: u8 = 8u8;
+public const TERMINAL_LAYOUT_INVALID_STORAGE_GEOMETRY: u8 = 9u8;
+public const TERMINAL_LAYOUT_UNCLOSED_OPAQUE: u8 = 10u8;
+public const TERMINAL_LAYOUT_UNSUPPORTED_SUM: u8 = 11u8;
+public const TERMINAL_LAYOUT_EMPTY_TYPE: u8 = 12u8;
+
+// StorageGeometryError codes.
+public const STORAGE_GEOMETRY_SUCCESS: u8 = 0u8;
+public const STORAGE_GEOMETRY_MISSING_TYPE: u8 = 1u8;
+public const STORAGE_GEOMETRY_RECURSIVE_TYPE: u8 = 2u8;
+public const STORAGE_GEOMETRY_OVERFLOW: u8 = 3u8;
+public const STORAGE_GEOMETRY_UNSUPPORTED_SCALAR: u8 = 4u8;
+public const STORAGE_GEOMETRY_UNRESOLVED_LAYOUT: u8 = 5u8;
+public const STORAGE_GEOMETRY_INVALID_RECORD_STORAGE: u8 = 6u8;
+public const STORAGE_GEOMETRY_UNSUPPORTED_TYPE: u8 = 7u8;
+public const STORAGE_GEOMETRY_UNRESOLVED_EXTENT: u8 = 8u8;
+
+// Signature derivation status codes.
+public const SIGNATURE_STATUS_SUCCESS: u8 = 0u8;
+public const SIGNATURE_STATUS_INVALID_POLICY: u8 = 1u8;
+public const SIGNATURE_STATUS_INVALID_ACCESS: u8 = 2u8;
+public const SIGNATURE_STATUS_UNKNOWN_TYPE: u8 = 3u8;
+public const SIGNATURE_STATUS_UNCLOSED_OPAQUE: u8 = 4u8;
+public const SIGNATURE_STATUS_LAYOUT_ERROR: u8 = 5u8;
+public const SIGNATURE_STATUS_CAPACITY_EXCEEDED: u8 = 6u8;
+
+const MAXIMUM_U64: u64 = 18446744073709551615u64;
+
+public data ScalarTypeDescriptor [copy] {
+    scalar_kind: u8;
+    integer_carrier: u8;
+    integer_sign: u8;
+    integer_bits: u16;
+    float_format: u8;
+    is_closed: bool;
+}
+
+public data ValueShape [copy] {
+    value_class: u8;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data ValueShapeResult [copy] {
+    valid: bool;
+    shape: ValueShape;
+}
+
+public data StructuralTypeLayoutEntry [copy] {
+    structural_type: u32;
+    shape_kind: u8;
+    has_scalar_storage: bool;
+    is_internal_vector128: bool;
+    stored_layout_error: u8;
+    stored_shape: ValueShape;
+    has_slice_element: bool;
+    slice_element_type: u32;
+}
+
+public data StructuralFormalInput [copy] {
+    structural_type: u32;
+    access_kind: u8;
+}
+
+public data DerivedSignatureResult [copy] {
+    status: u8;
+    scalar_parameter_count: u64;
+    total_parameter_count: u64;
+    has_result: bool;
+    result_shape: ValueShape;
+    offending_type: u32;
+}
+
+public data BorrowedStorageLayoutEntry [copy] {
+    structural_type: u32;
+    byte_size: u32;
+    alignment: u16;
+    field_count: u32;
+    opaque_region_count: u32;
+}
+
+public data BorrowedLayoutLookupResult [copy] {
+    found: bool;
+    layout: BorrowedStorageLayoutEntry;
+}
+
+public data NativeRegionSourceDescriptor [copy] {
+    source_alignment: u16;
+    source_region_offset: u64;
+    source_region_bytes: u64;
+    source_layout_available: bool;
+    source_is_byte_window_eligible: bool;
+}
+
+public data NativeRegionTargetDescriptor [copy] {
+    target_byte_size: u64;
+    target_alignment: u16;
+    target_layout_available: bool;
+    target_contains_invalid_carrier: bool;
+}
+
+public data WindowSliceDescriptor [copy] {
+    has_fixed_range: bool;
+    range_start: u64;
+    range_end: u64;
+}
+
+public data CatalogLookupResult [copy] {
+    found: bool;
+    entry: StructuralTypeLayoutEntry;
+}
+
+public machine empty_value_shape(
+) -> ValueShape {
+    ValueShape {
+        value_class: VALUE_CLASS_NONE,
+        byte_size: 0u32,
+        alignment: 0u16
+    }
+}
+
+public machine invalid_value_shape_result(
+) -> ValueShapeResult {
+    ValueShapeResult { valid: false, shape: empty_value_shape() }
+}
+
+public machine value_shapes_equal(
+    first_shape: ValueShape,
+    second_shape: ValueShape
+) -> bool {
+    first_shape.value_class == second_shape.value_class && first_shape.byte_size == second_shape.byte_size && first_shape.alignment == second_shape.alignment
+}
+
+public machine is_valid_calling_policy(
+    calling_policy: u8
+) -> bool {
+    calling_policy <= CALLING_POLICY_WASM32
+}
+
+public machine is_valid_structural_access(
+    access_kind: u8
+) -> bool {
+    access_kind <= STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
+}
+
+public machine is_valid_structural_shape_kind(
+    shape_kind: u8
+) -> bool {
+    shape_kind <= STRUCTURAL_SHAPE_BORROWING_OPAQUE
+}
+
+public machine supports_internal_vector128(
+    calling_policy: u8
+) -> bool {
+    calling_policy == CALLING_POLICY_AAPCS64 || calling_policy == CALLING_POLICY_AAPCS64_DARWIN || calling_policy == CALLING_POLICY_SYSTEM_V_AMD64
+}
+
+public machine is_power_of_two_u16(
+    alignment: u16
+) -> bool
+    ensures !result || alignment > 0u16
+{
+    alignment > 0u16 && (alignment & (alignment - 1u16)) == 0u16
+}
+
+public machine is_valid_scalar_descriptor_tags(
+    scalar_descriptor: ScalarTypeDescriptor
+) -> bool {
+    match {
+        scalar_descriptor.scalar_kind == SCALAR_KIND_BOOLEAN -> true,
+        scalar_descriptor.scalar_kind == SCALAR_KIND_CALLABLE -> true,
+        scalar_descriptor.scalar_kind == SCALAR_KIND_IEEE_FLOAT -> scalar_descriptor.float_format <= FLOAT_FORMAT_BINARY64,
+        scalar_descriptor.scalar_kind == SCALAR_KIND_INTEGER ->
+            scalar_descriptor.integer_carrier <= INTEGER_CARRIER_UNBOUNDED && scalar_descriptor.integer_sign <= INTEGER_SIGN_SIGNED && (scalar_descriptor.integer_carrier != INTEGER_CARRIER_ADDRESS
+                || scalar_descriptor.integer_sign == INTEGER_SIGN_UNSIGNED),
+        _ -> false
+    }
+}
+
+public machine fixed_native_integer_shape(
+    scalar_descriptor: ScalarTypeDescriptor
+) -> ValueShapeResult {
+    match scalar_descriptor.scalar_kind == SCALAR_KIND_INTEGER && scalar_descriptor.is_closed && scalar_descriptor.integer_sign <= INTEGER_SIGN_SIGNED {
+        false -> invalid_value_shape_result(),
+        true ->
+            match {
+                scalar_descriptor.integer_carrier == INTEGER_CARRIER_ADDRESS ->
+                    match scalar_descriptor.integer_sign == INTEGER_SIGN_UNSIGNED {
+                        false -> invalid_value_shape_result(),
+                        true ->
+                            match scalar_descriptor.integer_bits {
+                                32u16 ->
+                                    ValueShapeResult {
+                                        valid: true,
+                                        shape: ValueShape {
+                                            value_class: VALUE_CLASS_INTEGER,
+                                            byte_size: 4u32,
+                                            alignment: 4u16
+                                        }
+                                    },
+                                64u16 ->
+                                    ValueShapeResult {
+                                        valid: true,
+                                        shape: ValueShape {
+                                            value_class: VALUE_CLASS_INTEGER,
+                                            byte_size: 8u32,
+                                            alignment: 8u16
+                                        }
+                                    },
+                                _ -> invalid_value_shape_result()
+                            }
+                    },
+                scalar_descriptor.integer_carrier == INTEGER_CARRIER_FIXED ->
+                    match scalar_descriptor.integer_bits {
+                        8u16 -> ValueShapeResult {
+                                valid: true,
+                                shape: ValueShape {
+                                    value_class: VALUE_CLASS_INTEGER,
+                                    byte_size: 1u32,
+                                    alignment: 1u16
+                                }
+                            },
+                        16u16 -> ValueShapeResult {
+                                valid: true,
+                                shape: ValueShape {
+                                    value_class: VALUE_CLASS_INTEGER,
+                                    byte_size: 2u32,
+                                    alignment: 2u16
+                                }
+                            },
+                        32u16 -> ValueShapeResult {
+                                valid: true,
+                                shape: ValueShape {
+                                    value_class: VALUE_CLASS_INTEGER,
+                                    byte_size: 4u32,
+                                    alignment: 4u16
+                                }
+                            },
+                        64u16 -> ValueShapeResult {
+                                valid: true,
+                                shape: ValueShape {
+                                    value_class: VALUE_CLASS_INTEGER,
+                                    byte_size: 8u32,
+                                    alignment: 8u16
+                                }
+                            },
+                        _ -> invalid_value_shape_result()
+                    },
+                _ -> invalid_value_shape_result()
+            }
+    }
+}
+
+public machine fixed_native_scalar_shape(
+    scalar_descriptor: ScalarTypeDescriptor
+) -> ValueShapeResult {
+    match scalar_descriptor.is_closed {
+        false -> invalid_value_shape_result(),
+        true ->
+            match {
+                scalar_descriptor.scalar_kind == SCALAR_KIND_CALLABLE ->
+                    ValueShapeResult {
+                        valid: true,
+                        shape: ValueShape {
+                            value_class: VALUE_CLASS_INTEGER,
+                            byte_size: 8u32,
+                            alignment: 8u16
+                        }
+                    },
+                scalar_descriptor.scalar_kind == SCALAR_KIND_BOOLEAN ->
+                    ValueShapeResult {
+                        valid: true,
+                        shape: ValueShape {
+                            value_class: VALUE_CLASS_INTEGER,
+                            byte_size: 1u32,
+                            alignment: 1u16
+                        }
+                    },
+                scalar_descriptor.scalar_kind == SCALAR_KIND_IEEE_FLOAT ->
+                    match {
+                        scalar_descriptor.float_format == FLOAT_FORMAT_BINARY32 ->
+                            ValueShapeResult {
+                                valid: true,
+                                shape: ValueShape {
+                                    value_class: VALUE_CLASS_FLOAT,
+                                    byte_size: 4u32,
+                                    alignment: 4u16
+                                }
+                            },
+                        scalar_descriptor.float_format == FLOAT_FORMAT_BINARY64 ->
+                            ValueShapeResult {
+                                valid: true,
+                                shape: ValueShape {
+                                    value_class: VALUE_CLASS_FLOAT,
+                                    byte_size: 8u32,
+                                    alignment: 8u16
+                                }
+                            },
+                        _ -> invalid_value_shape_result()
+                    },
+                scalar_descriptor.scalar_kind == SCALAR_KIND_INTEGER -> fixed_native_integer_shape(scalar_descriptor),
+                _ -> invalid_value_shape_result()
+            }
+    }
+}
+
+public machine internal_scalar_value_shape(
+    scalar_descriptor: ScalarTypeDescriptor
+) -> ValueShapeResult {
+    match scalar_descriptor.is_closed {
+        false -> invalid_value_shape_result(),
+        true ->
+            match scalar_descriptor.scalar_kind == SCALAR_KIND_INTEGER && scalar_descriptor.integer_carrier == INTEGER_CARRIER_FIXED {
+                false -> fixed_native_scalar_shape(scalar_descriptor),
+                true ->
+                    match scalar_descriptor.integer_sign <= INTEGER_SIGN_SIGNED && scalar_descriptor.integer_bits >= 1u16 && scalar_descriptor.integer_bits <= MAXIMUM_FIXED_INTEGER_BITS {
+                        false -> invalid_value_shape_result(),
+                        true ->
+                            match scalar_descriptor.integer_bits <= 8u16 {
+                                true ->
+                                    ValueShapeResult {
+                                        valid: true,
+                                        shape: ValueShape {
+                                            value_class: VALUE_CLASS_INTEGER,
+                                            byte_size: 1u32,
+                                            alignment: 1u16
+                                        }
+                                    },
+                                false ->
+                                    match scalar_descriptor.integer_bits <= 16u16 {
+                                        true ->
+                                            ValueShapeResult {
+                                                valid: true,
+                                                shape: ValueShape {
+                                                    value_class: VALUE_CLASS_INTEGER,
+                                                    byte_size: 2u32,
+                                                    alignment: 2u16
+                                                }
+                                            },
+                                        false ->
+                                            match scalar_descriptor.integer_bits <= 32u16 {
+                                                true ->
+                                                    ValueShapeResult {
+                                                        valid: true,
+                                                        shape: ValueShape {
+                                                            value_class: VALUE_CLASS_INTEGER,
+                                                            byte_size: 4u32,
+                                                            alignment: 4u16
+                                                        }
+                                                    },
+                                                false ->
+                                                    match scalar_descriptor.integer_bits <= 64u16 {
+                                                        true ->
+                                                            ValueShapeResult {
+                                                                valid: true,
+                                                                shape: ValueShape {
+                                                                    value_class: VALUE_CLASS_INTEGER,
+                                                                    byte_size: 8u32,
+                                                                    alignment: 8u16
+                                                                }
+                                                            },
+                                                        false -> {
+                                                            let limb_count: u32 = ((scalar_descriptor.integer_bits + 63u16) / 64u16) as u32;
+                                                            ValueShapeResult {
+                                                                valid: true,
+                                                                shape: ValueShape {
+                                                                    value_class: VALUE_CLASS_INTEGER,
+                                                                    byte_size: limb_count * 8u32,
+                                                                    alignment: 8u16
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine capped_power_of_two_alignment(
+    byte_size: u32
+) -> u16 {
+    match byte_size <= 1u32 {
+        true -> 1u16,
+        false ->
+            match byte_size <= 2u32 {
+                true -> 2u16,
+                false ->
+                    match byte_size <= 4u32 {
+                        true -> 4u16,
+                        false -> 8u16
+                    }
+            }
+    }
+}
+
+public machine scalar_expression_shape(
+    scalar_descriptor: ScalarTypeDescriptor,
+    require_native_parameter: bool
+) -> ValueShapeResult {
+    match scalar_descriptor.is_closed {
+        false -> invalid_value_shape_result(),
+        true ->
+            match require_native_parameter {
+                true -> internal_scalar_value_shape(scalar_descriptor),
+                false ->
+                    match {
+                        scalar_descriptor.scalar_kind == SCALAR_KIND_CALLABLE ->
+                            ValueShapeResult {
+                                valid: true,
+                                shape: ValueShape {
+                                    value_class: VALUE_CLASS_INTEGER,
+                                    byte_size: 8u32,
+                                    alignment: 8u16
+                                }
+                            },
+                        scalar_descriptor.scalar_kind == SCALAR_KIND_BOOLEAN ->
+                            ValueShapeResult {
+                                valid: true,
+                                shape: ValueShape {
+                                    value_class: VALUE_CLASS_INTEGER,
+                                    byte_size: 1u32,
+                                    alignment: 1u16
+                                }
+                            },
+                        scalar_descriptor.scalar_kind == SCALAR_KIND_IEEE_FLOAT ->
+                            match {
+                                scalar_descriptor.float_format == FLOAT_FORMAT_BINARY32 ->
+                                    ValueShapeResult {
+                                        valid: true,
+                                        shape: ValueShape {
+                                            value_class: VALUE_CLASS_FLOAT,
+                                            byte_size: 4u32,
+                                            alignment: 4u16
+                                        }
+                                    },
+                                scalar_descriptor.float_format == FLOAT_FORMAT_BINARY64 ->
+                                    ValueShapeResult {
+                                        valid: true,
+                                        shape: ValueShape {
+                                            value_class: VALUE_CLASS_FLOAT,
+                                            byte_size: 8u32,
+                                            alignment: 8u16
+                                        }
+                                    },
+                                _ -> invalid_value_shape_result()
+                            },
+                        scalar_descriptor.scalar_kind == SCALAR_KIND_INTEGER ->
+                            match scalar_descriptor.integer_sign <= INTEGER_SIGN_SIGNED {
+                                false -> invalid_value_shape_result(),
+                                true ->
+                                    match {
+                                        scalar_descriptor.integer_carrier == INTEGER_CARRIER_ADDRESS ->
+                                            match scalar_descriptor.integer_sign == INTEGER_SIGN_UNSIGNED {
+                                                false -> invalid_value_shape_result(),
+                                                true ->
+                                                    match scalar_descriptor.integer_bits {
+                                                        32u16 ->
+                                                            ValueShapeResult {
+                                                                valid: true,
+                                                                shape: ValueShape {
+                                                                    value_class: VALUE_CLASS_INTEGER,
+                                                                    byte_size: 4u32,
+                                                                    alignment: 4u16
+                                                                }
+                                                            },
+                                                        64u16 ->
+                                                            ValueShapeResult {
+                                                                valid: true,
+                                                                shape: ValueShape {
+                                                                    value_class: VALUE_CLASS_INTEGER,
+                                                                    byte_size: 8u32,
+                                                                    alignment: 8u16
+                                                                }
+                                                            },
+                                                        _ -> invalid_value_shape_result()
+                                                    }
+                                            },
+                                        scalar_descriptor.integer_carrier == INTEGER_CARRIER_FIXED ->
+                                            match scalar_descriptor.integer_bits >= 1u16 && scalar_descriptor.integer_bits <= MAXIMUM_FIXED_INTEGER_BITS {
+                                                false -> invalid_value_shape_result(),
+                                                true -> {
+                                                    let byte_size: u32 = ((scalar_descriptor.integer_bits + 7u16) / 8u16) as u32;
+                                                    ValueShapeResult {
+                                                        valid: true,
+                                                        shape: ValueShape {
+                                                            value_class: VALUE_CLASS_INTEGER,
+                                                            byte_size: byte_size,
+                                                            alignment: capped_power_of_two_alignment(byte_size)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        _ -> invalid_value_shape_result()
+                                    }
+                            },
+                        _ -> invalid_value_shape_result()
+                    }
+            }
+    }
+}
+
+public machine opaque_borrow_transport_shape(
+    shape_kind: u8,
+    access_kind: u8
+) -> ValueShapeResult {
+    match is_valid_structural_access(access_kind) && access_kind != STRUCTURAL_ACCESS_OWNED && (shape_kind == STRUCTURAL_SHAPE_OPAQUE || shape_kind == STRUCTURAL_SHAPE_BORROWING_OPAQUE) {
+        true -> ValueShapeResult {
+                valid: true,
+                shape: ValueShape {
+                    value_class: VALUE_CLASS_INTEGER,
+                    byte_size: 8u32,
+                    alignment: 8u16
+                }
+            },
+        false -> invalid_value_shape_result()
+    }
+}
+
+public machine internal_owned_value_shape(
+    calling_policy: u8,
+    referent_shape: ValueShape,
+    is_vector128: bool,
+    disable_x86_64_internal_vector128: bool
+) -> ValueShape {
+    let policy_allows: bool = match calling_policy == CALLING_POLICY_SYSTEM_V_AMD64 {
+        true -> !disable_x86_64_internal_vector128,
+        false -> supports_internal_vector128(calling_policy)
+    };
+    match is_vector128 && policy_allows && referent_shape.byte_size == 16u32 {
+        true -> ValueShape {
+                value_class: VALUE_CLASS_VECTOR128,
+                byte_size: 16u32,
+                alignment: referent_shape.alignment
+            },
+        false -> referent_shape
+    }
+}
+
+machine empty_catalog_entry(
+) -> StructuralTypeLayoutEntry {
+    StructuralTypeLayoutEntry {
+        structural_type: 0u32,
+        shape_kind: STRUCTURAL_SHAPE_OPAQUE,
+        has_scalar_storage: false,
+        is_internal_vector128: false,
+        stored_layout_error: TERMINAL_LAYOUT_UNKNOWN_TYPE,
+        stored_shape: empty_value_shape(),
+        has_slice_element: false,
+        slice_element_type: 0u32
+    }
+}
+
+machine find_catalog_entry_loop(
+    type_catalog: @[StructuralTypeLayoutEntry],
+    catalog_count: u64,
+    structural_type: u32,
+    search_index: u64
+) -> CatalogLookupResult
+    requires search_index <= catalog_count && catalog_count <= type_catalog.length
+    terminates by catalog_count - search_index
+{
+    match search_index == catalog_count {
+        true -> CatalogLookupResult { found: false, entry: empty_catalog_entry() },
+        false -> {
+            let candidate: StructuralTypeLayoutEntry = type_catalog[search_index];
+            match candidate.structural_type == structural_type {
+                true -> CatalogLookupResult { found: true, entry: candidate },
+                false -> find_catalog_entry_loop(type_catalog, catalog_count, structural_type, search_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine lookup_structural_catalog_entry(
+    type_catalog: @[StructuralTypeLayoutEntry],
+    catalog_count: u64,
+    structural_type: u32
+) -> CatalogLookupResult {
+    match catalog_count <= type_catalog.length {
+        false -> CatalogLookupResult { found: false, entry: empty_catalog_entry() },
+        true -> find_catalog_entry_loop(type_catalog, catalog_count, structural_type, 0u64)
+    }
+}
+
+public machine formal_storage_shape(
+    type_catalog: @[StructuralTypeLayoutEntry],
+    catalog_count: u64,
+    structural_type: u32,
+    access_kind: u8
+) -> DerivedSignatureResult {
+    match is_valid_structural_access(access_kind) {
+        false ->
+            DerivedSignatureResult {
+                status: SIGNATURE_STATUS_INVALID_ACCESS,
+                scalar_parameter_count: 0u64,
+                total_parameter_count: 0u64,
+                has_result: false,
+                result_shape: empty_value_shape(),
+                offending_type: structural_type
+            },
+        true ->
+            match catalog_count <= type_catalog.length {
+                false ->
+                    DerivedSignatureResult {
+                        status: SIGNATURE_STATUS_CAPACITY_EXCEEDED,
+                        scalar_parameter_count: 0u64,
+                        total_parameter_count: 0u64,
+                        has_result: false,
+                        result_shape: empty_value_shape(),
+                        offending_type: structural_type
+                    },
+                true -> {
+                    let found: CatalogLookupResult = lookup_structural_catalog_entry(type_catalog, catalog_count, structural_type);
+                    match found.found {
+                        false ->
+                            DerivedSignatureResult {
+                                status: SIGNATURE_STATUS_UNKNOWN_TYPE,
+                                scalar_parameter_count: 0u64,
+                                total_parameter_count: 0u64,
+                                has_result: false,
+                                result_shape: empty_value_shape(),
+                                offending_type: structural_type
+                            },
+                        true ->
+                            match is_valid_structural_shape_kind(found.entry.shape_kind) {
+                                false ->
+                                    DerivedSignatureResult {
+                                        status: SIGNATURE_STATUS_LAYOUT_ERROR,
+                                        scalar_parameter_count: 0u64,
+                                        total_parameter_count: 0u64,
+                                        has_result: false,
+                                        result_shape: empty_value_shape(),
+                                        offending_type: structural_type
+                                    },
+                                true -> {
+                                    let opaque_transport: ValueShapeResult = opaque_borrow_transport_shape(found.entry.shape_kind, access_kind);
+                                    match opaque_transport.valid {
+                                        true ->
+                                            DerivedSignatureResult {
+                                                status: SIGNATURE_STATUS_SUCCESS,
+                                                scalar_parameter_count: 0u64,
+                                                total_parameter_count: 0u64,
+                                                has_result: true,
+                                                result_shape: opaque_transport.shape,
+                                                offending_type: 0u32
+                                            },
+                                        false ->
+                                            match found.entry.shape_kind == STRUCTURAL_SHAPE_OPAQUE || found.entry.shape_kind == STRUCTURAL_SHAPE_BORROWING_OPAQUE {
+                                                true ->
+                                                    DerivedSignatureResult {
+                                                        status: SIGNATURE_STATUS_UNCLOSED_OPAQUE,
+                                                        scalar_parameter_count: 0u64,
+                                                        total_parameter_count: 0u64,
+                                                        has_result: false,
+                                                        result_shape: empty_value_shape(),
+                                                        offending_type: structural_type
+                                                    },
+                                                false ->
+                                                    match found.entry.has_slice_element && access_kind != STRUCTURAL_ACCESS_OWNED {
+                                                        true -> {
+                                                            let element_found: CatalogLookupResult = lookup_structural_catalog_entry(
+                                                                type_catalog,
+                                                                catalog_count,
+                                                                found.entry.slice_element_type
+                                                            );
+                                                            match element_found.found {
+                                                                false ->
+                                                                    DerivedSignatureResult {
+                                                                        status: SIGNATURE_STATUS_UNKNOWN_TYPE,
+                                                                        scalar_parameter_count: 0u64,
+                                                                        total_parameter_count: 0u64,
+                                                                        has_result: false,
+                                                                        result_shape: empty_value_shape(),
+                                                                        offending_type: found.entry.slice_element_type
+                                                                    },
+                                                                true ->
+                                                                    DerivedSignatureResult {
+                                                                        status: SIGNATURE_STATUS_SUCCESS,
+                                                                        scalar_parameter_count: 0u64,
+                                                                        total_parameter_count: 0u64,
+                                                                        has_result: true,
+                                                                        result_shape: ValueShape {
+                                                                            value_class: VALUE_CLASS_INTEGER,
+                                                                            byte_size: 16u32,
+                                                                            alignment: 8u16
+                                                                        },
+                                                                        offending_type: 0u32
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match found.entry.stored_layout_error == TERMINAL_LAYOUT_SUCCESS {
+                                                                false ->
+                                                                    DerivedSignatureResult {
+                                                                        status: SIGNATURE_STATUS_LAYOUT_ERROR,
+                                                                        scalar_parameter_count: 0u64,
+                                                                        total_parameter_count: 0u64,
+                                                                        has_result: false,
+                                                                        result_shape: empty_value_shape(),
+                                                                        offending_type: structural_type
+                                                                    },
+                                                                true ->
+                                                                    DerivedSignatureResult {
+                                                                        status: SIGNATURE_STATUS_SUCCESS,
+                                                                        scalar_parameter_count: 0u64,
+                                                                        total_parameter_count: 0u64,
+                                                                        has_result: true,
+                                                                        result_shape: found.entry.stored_shape,
+                                                                        offending_type: 0u32
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine structural_parameter_shape(
+    parameter_lane: u8,
+    entry: StructuralTypeLayoutEntry,
+    referent_shape: ValueShape,
+    access_kind: u8
+) -> ValueShapeResult {
+    match parameter_lane <= PARAMETER_LANE_FOREIGN && is_valid_structural_access(access_kind) && is_valid_structural_shape_kind(entry.shape_kind) {
+        false -> invalid_value_shape_result(),
+        true -> {
+            let opaque_transport: ValueShapeResult = opaque_borrow_transport_shape(entry.shape_kind, access_kind);
+            match opaque_transport.valid {
+                true -> opaque_transport,
+                false ->
+                    match access_kind == STRUCTURAL_ACCESS_OWNED {
+                        true -> ValueShapeResult { valid: true, shape: referent_shape },
+                        false ->
+                            match parameter_lane == PARAMETER_LANE_INTERNAL && entry.has_scalar_storage {
+                                true ->
+                                    ValueShapeResult {
+                                        valid: true,
+                                        shape: ValueShape {
+                                            value_class: VALUE_CLASS_BORROWED_SCALAR_REFERENCE,
+                                            byte_size: 16u32,
+                                            alignment: 8u16
+                                        }
+                                    },
+                                false ->
+                                    ValueShapeResult {
+                                        valid: true,
+                                        shape: ValueShape {
+                                            value_class: VALUE_CLASS_BORROWED_REFERENCE,
+                                            byte_size: referent_shape.byte_size,
+                                            alignment: referent_shape.alignment
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine copy_scalar_shapes_loop(
+    scalar_shapes: @[ValueShape],
+    scalar_count: u64,
+    copy_index: u64,
+    output_shapes: @mutable [ValueShape]
+)
+    requires copy_index <= scalar_count && scalar_count <= scalar_shapes.length && scalar_count <= output_shapes.length
+    terminates by scalar_count - copy_index
+{
+    match copy_index == scalar_count {
+        true -> {
+        },
+        false -> {
+            output_shapes[copy_index] = scalar_shapes[copy_index];
+            copy_scalar_shapes_loop(scalar_shapes, scalar_count, copy_index + 1u64, output_shapes)
+        }
+    }
+}
+
+machine derive_formals_loop(
+    scalar_count: u64,
+    formals: @[StructuralFormalInput],
+    formal_count: u64,
+    formal_index: u64,
+    has_result: bool,
+    result_shape: ValueShape,
+    type_catalog: @[StructuralTypeLayoutEntry],
+    catalog_count: u64,
+    calling_policy: u8,
+    disable_x86_64_internal_vector128: bool,
+    output_shapes: @mutable [ValueShape]
+) -> DerivedSignatureResult
+    requires formal_index <= formal_count && formal_count <= formals.length
+    requires scalar_count <= output_shapes.length && formal_count <= output_shapes.length - scalar_count
+    terminates by formal_count - formal_index
+{
+    match formal_index == formal_count {
+        true ->
+            DerivedSignatureResult {
+                status: SIGNATURE_STATUS_SUCCESS,
+                scalar_parameter_count: scalar_count,
+                total_parameter_count: scalar_count + formal_count,
+                has_result: has_result,
+                result_shape: result_shape,
+                offending_type: 0u32
+            },
+        false -> {
+            let formal: StructuralFormalInput = formals[formal_index];
+            let referent: DerivedSignatureResult = formal_storage_shape(type_catalog, catalog_count, formal.structural_type, formal.access_kind);
+            match referent.status == SIGNATURE_STATUS_SUCCESS {
+                false -> referent,
+                true -> {
+                    let catalog_lookup: CatalogLookupResult = lookup_structural_catalog_entry(type_catalog, catalog_count, formal.structural_type);
+                    match catalog_lookup.found {
+                        false ->
+                            DerivedSignatureResult {
+                                status: SIGNATURE_STATUS_UNKNOWN_TYPE,
+                                scalar_parameter_count: 0u64,
+                                total_parameter_count: 0u64,
+                                has_result: false,
+                                result_shape: empty_value_shape(),
+                                offending_type: formal.structural_type
+                            },
+                        true -> {
+                            let parameter_result: ValueShapeResult = structural_parameter_shape(
+                                PARAMETER_LANE_INTERNAL,
+                                catalog_lookup.entry,
+                                referent.result_shape,
+                                formal.access_kind
+                            );
+                            match parameter_result.valid {
+                                false ->
+                                    DerivedSignatureResult {
+                                        status: SIGNATURE_STATUS_INVALID_ACCESS,
+                                        scalar_parameter_count: 0u64,
+                                        total_parameter_count: 0u64,
+                                        has_result: false,
+                                        result_shape: empty_value_shape(),
+                                        offending_type: formal.structural_type
+                                    },
+                                true -> {
+                                    let final_shape: ValueShape = match formal.access_kind == STRUCTURAL_ACCESS_OWNED {
+                                        true ->
+                                            internal_owned_value_shape(
+                                                calling_policy,
+                                                parameter_result.shape,
+                                                catalog_lookup.entry.is_internal_vector128,
+                                                disable_x86_64_internal_vector128
+                                            ),
+                                        false -> parameter_result.shape
+                                    };
+                                    let destination_index: u64 = scalar_count + formal_index;
+                                    output_shapes[destination_index] = final_shape;
+                                    derive_formals_loop(
+                                        scalar_count,
+                                        formals,
+                                        formal_count,
+                                        formal_index + 1u64,
+                                        has_result,
+                                        result_shape,
+                                        type_catalog,
+                                        catalog_count,
+                                        calling_policy,
+                                        disable_x86_64_internal_vector128,
+                                        output_shapes
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine derive_structural_call_signature(
+    scalar_shapes: @[ValueShape],
+    scalar_count: u64,
+    formals: @[StructuralFormalInput],
+    formal_count: u64,
+    has_result: bool,
+    result_shape: ValueShape,
+    type_catalog: @[StructuralTypeLayoutEntry],
+    catalog_count: u64,
+    calling_policy: u8,
+    disable_x86_64_internal_vector128: bool,
+    output_shapes: @mutable [ValueShape]
+) -> DerivedSignatureResult {
+    match is_valid_calling_policy(calling_policy) {
+        false ->
+            DerivedSignatureResult {
+                status: SIGNATURE_STATUS_INVALID_POLICY,
+                scalar_parameter_count: 0u64,
+                total_parameter_count: 0u64,
+                has_result: false,
+                result_shape: empty_value_shape(),
+                offending_type: 0u32
+            },
+        true ->
+            match catalog_count <= type_catalog.length && scalar_count <= scalar_shapes.length && formal_count <= formals.length && scalar_count <= output_shapes.length
+                    && formal_count <= output_shapes.length - scalar_count {
+                false ->
+                    DerivedSignatureResult {
+                        status: SIGNATURE_STATUS_CAPACITY_EXCEEDED,
+                        scalar_parameter_count: 0u64,
+                        total_parameter_count: 0u64,
+                        has_result: false,
+                        result_shape: empty_value_shape(),
+                        offending_type: 0u32
+                    },
+                true -> {
+                    copy_scalar_shapes_loop(scalar_shapes, scalar_count, 0u64, output_shapes);
+                    derive_formals_loop(
+                        scalar_count,
+                        formals,
+                        formal_count,
+                        0u64,
+                        has_result,
+                        result_shape,
+                        type_catalog,
+                        catalog_count,
+                        calling_policy,
+                        disable_x86_64_internal_vector128,
+                        output_shapes
+                    )
+                }
+            }
+    }
+}
+
+machine compare_plan_shapes_loop(
+    signature_shapes: @[ValueShape],
+    plan_parameter_shapes: @[ValueShape],
+    parameter_count: u64,
+    parameter_index: u64
+) -> bool
+    requires parameter_index <= parameter_count && parameter_count <= signature_shapes.length && parameter_count <= plan_parameter_shapes.length
+    terminates by parameter_count - parameter_index
+{
+    match parameter_index == parameter_count {
+        true -> true,
+        false ->
+            match value_shapes_equal(signature_shapes[parameter_index], plan_parameter_shapes[parameter_index]) {
+                false -> false,
+                true -> compare_plan_shapes_loop(signature_shapes, plan_parameter_shapes, parameter_count, parameter_index + 1u64)
+            }
+    }
+}
+
+public machine bind_scalar_call_plan(
+    signature_shapes: @[ValueShape],
+    scalar_parameter_count: u64,
+    total_parameter_count: u64,
+    signature_has_result: bool,
+    signature_result_shape: ValueShape,
+    plan_calling_policy: u8,
+    plan_parameter_shapes: @[ValueShape],
+    plan_parameter_count: u64,
+    plan_has_result: bool,
+    plan_result_shape: ValueShape,
+    target_calling_policy: u8
+) -> bool {
+    match is_valid_calling_policy(target_calling_policy) && plan_calling_policy == target_calling_policy && total_parameter_count == scalar_parameter_count
+            && plan_parameter_count == total_parameter_count && total_parameter_count <= signature_shapes.length && plan_parameter_count <= plan_parameter_shapes.length {
+        false -> false,
+        true ->
+            match plan_has_result == signature_has_result && (!signature_has_result || value_shapes_equal(plan_result_shape, signature_result_shape)) {
+                false -> false,
+                true -> compare_plan_shapes_loop(signature_shapes, plan_parameter_shapes, total_parameter_count, 0u64)
+            }
+    }
+}
+
+public machine permits_extended_arguments(
+    has_verified_facts: bool,
+    facts_permit_extended: bool,
+    has_assembly_call_plan: bool
+) -> bool {
+    has_verified_facts && facts_permit_extended && !has_assembly_call_plan
+}
+
+machine empty_borrowed_layout(
+) -> BorrowedStorageLayoutEntry {
+    BorrowedStorageLayoutEntry {
+        structural_type: 0u32,
+        byte_size: 0u32,
+        alignment: 0u16,
+        field_count: 0u32,
+        opaque_region_count: 0u32
+    }
+}
+
+machine lookup_borrowed_layout_loop(
+    layouts: @[BorrowedStorageLayoutEntry],
+    layout_count: u64,
+    structural_type: u32,
+    search_index: u64
+) -> BorrowedLayoutLookupResult
+    requires search_index <= layout_count && layout_count <= layouts.length
+    terminates by layout_count - search_index
+{
+    match search_index == layout_count {
+        true -> BorrowedLayoutLookupResult { found: false, layout: empty_borrowed_layout() },
+        false -> {
+            let candidate: BorrowedStorageLayoutEntry = layouts[search_index];
+            match candidate.structural_type == structural_type {
+                true -> BorrowedLayoutLookupResult { found: true, layout: candidate },
+                false -> lookup_borrowed_layout_loop(layouts, layout_count, structural_type, search_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine lookup_borrowed_storage_layout(
+    layouts: @[BorrowedStorageLayoutEntry],
+    layout_count: u64,
+    structural_type: u32
+) -> BorrowedLayoutLookupResult {
+    match layout_count <= layouts.length {
+        false -> BorrowedLayoutLookupResult { found: false, layout: empty_borrowed_layout() },
+        true -> lookup_borrowed_layout_loop(layouts, layout_count, structural_type, 0u64)
+    }
+}
+
+public machine map_terminal_layout_error_to_geometry_error(
+    terminal_error: u8
+) -> u8 {
+    match {
+        terminal_error == TERMINAL_LAYOUT_SUCCESS -> STORAGE_GEOMETRY_SUCCESS,
+        terminal_error == TERMINAL_LAYOUT_UNKNOWN_TYPE -> STORAGE_GEOMETRY_MISSING_TYPE,
+        terminal_error == TERMINAL_LAYOUT_RECURSIVE_TYPE -> STORAGE_GEOMETRY_RECURSIVE_TYPE,
+        terminal_error == TERMINAL_LAYOUT_TYPE_TOO_LARGE -> STORAGE_GEOMETRY_OVERFLOW,
+        terminal_error == TERMINAL_LAYOUT_UNCLOSED_SCALAR -> STORAGE_GEOMETRY_UNSUPPORTED_SCALAR,
+        terminal_error == TERMINAL_LAYOUT_UNCLOSED_ARRAY_EXTENT -> STORAGE_GEOMETRY_UNRESOLVED_LAYOUT,
+        terminal_error == TERMINAL_LAYOUT_UNCLOSED_OWNED_SEQUENCE -> STORAGE_GEOMETRY_UNRESOLVED_LAYOUT,
+        terminal_error == TERMINAL_LAYOUT_UNCLOSED_TARGET_LAYOUT -> STORAGE_GEOMETRY_UNRESOLVED_LAYOUT,
+        terminal_error == TERMINAL_LAYOUT_REENTRANT_QUERY -> STORAGE_GEOMETRY_UNRESOLVED_LAYOUT,
+        terminal_error == TERMINAL_LAYOUT_INVALID_STORAGE_GEOMETRY -> STORAGE_GEOMETRY_INVALID_RECORD_STORAGE,
+        terminal_error == TERMINAL_LAYOUT_UNCLOSED_OPAQUE -> STORAGE_GEOMETRY_UNSUPPORTED_TYPE,
+        terminal_error == TERMINAL_LAYOUT_UNSUPPORTED_SUM -> STORAGE_GEOMETRY_UNSUPPORTED_TYPE,
+        terminal_error == TERMINAL_LAYOUT_EMPTY_TYPE -> STORAGE_GEOMETRY_UNSUPPORTED_TYPE,
+        _ -> STORAGE_GEOMETRY_UNSUPPORTED_TYPE
+    }
+}
+
+machine validate_subtree_path_loop(
+    segment_kinds: @[u8],
+    segment_count: u64,
+    segment_index: u64
+) -> bool
+    requires segment_index <= segment_count && segment_count <= segment_kinds.length
+    terminates by segment_count - segment_index
+{
+    match segment_index == segment_count {
+        true -> true,
+        false -> {
+            let segment_kind: u8 = segment_kinds[segment_index];
+            let allowed: bool = segment_kind == PATH_SEGMENT_FIELD || segment_kind == PATH_SEGMENT_FIXED_INDEX || segment_kind == PATH_SEGMENT_RUNTIME_INDEX
+                || segment_kind == PATH_SEGMENT_CASE;
+            match allowed {
+                false -> false,
+                true -> validate_subtree_path_loop(segment_kinds, segment_count, segment_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_runtime_subtree_path(
+    segment_kinds: @[u8],
+    segment_count: u64
+) -> bool {
+    match segment_count <= segment_kinds.length {
+        false -> false,
+        true -> validate_subtree_path_loop(segment_kinds, segment_count, 0u64)
+    }
+}
+
+public machine storage_reference_compatibility_check(
+    source_region: NativeRegionSourceDescriptor,
+    window_slice: WindowSliceDescriptor,
+    target_region: NativeRegionTargetDescriptor,
+    has_stored_scalar: bool,
+    is_byte_window: bool
+) -> bool {
+    match source_region.source_layout_available && target_region.target_layout_available && !target_region.target_contains_invalid_carrier && is_power_of_two_u16(source_region.source_alignment)
+            && is_power_of_two_u16(target_region.target_alignment) {
+        false -> false,
+        true -> {
+            let scalar_allowed: bool = !has_stored_scalar || (!is_byte_window && !window_slice.has_fixed_range);
+            let window_eligible: bool = scalar_allowed && (!is_byte_window || source_region.source_is_byte_window_eligible);
+            match window_eligible {
+                false -> false,
+                true ->
+                    match window_slice.has_fixed_range {
+                        true ->
+                            match window_slice.range_start <= window_slice.range_end && window_slice.range_end <= source_region.source_region_bytes
+                                    && source_region.source_region_offset <= MAXIMUM_U64 - window_slice.range_start {
+                                false -> false,
+                                true -> {
+                                    let effective_offset: u64 = source_region.source_region_offset + window_slice.range_start;
+                                    let effective_bytes: u64 = window_slice.range_end - window_slice.range_start;
+                                    let target_alignment_u64: u64 = target_region.target_alignment as u64;
+                                    source_region.source_alignment >= target_region.target_alignment && (effective_offset % target_alignment_u64) == 0u64
+                                        && effective_bytes == target_region.target_byte_size
+                                }
+                            },
+                        false -> {
+                            let target_alignment_u64: u64 = target_region.target_alignment as u64;
+                            let size_compatible: bool = match is_byte_window {
+                                true -> source_region.source_region_bytes >= target_region.target_byte_size,
+                                false -> source_region.source_region_bytes == target_region.target_byte_size
+                            };
+                            source_region.source_alignment >= target_region.target_alignment && (source_region.source_region_offset % target_alignment_u64) == 0u64
+                                && size_compatible
+                        }
+                    }
+            }
+        }
+    }
+}

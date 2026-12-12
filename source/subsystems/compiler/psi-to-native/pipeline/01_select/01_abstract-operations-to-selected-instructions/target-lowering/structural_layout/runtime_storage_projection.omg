@@ -1,0 +1,2319 @@
+// Runtime structural storage projection, field geometry, byte-sequence field
+// geometry, and projected storage declaration resolution.
+//
+// Mirrors `target_lowering/structural_layout/structural_layout.rs` (lines
+// 458-860, 1070-1113) with flat table indexing, explicit bounds/overflow
+// checks, and total structural termination proofs.
+
+use layout_types_and_alignment.omg as layout_base;
+
+// ProjectedStorage kinds.
+public const PROJECTED_STORAGE_DECLARATION: u8 = 0u8;
+public const PROJECTED_STORAGE_FIELD: u8 = 1u8;
+
+// Leaf presentation resolution modes matching Rust closures in
+// `runtime_projection`, `runtime_descriptor_projection`,
+// `runtime_leaf_copy_projection`, and `runtime_borrowed_projection`.
+public const LEAF_MODE_CANONICAL: u8 = 0u8;
+public const LEAF_MODE_DESCRIPTOR: u8 = 1u8;
+public const LEAF_MODE_LEAF_COPY: u8 = 2u8;
+public const LEAF_MODE_BORROWED: u8 = 3u8;
+
+public data ProjectedStorage [copy] {
+    storage_kind: u8;
+    type_identity: u64;
+    field_row_index: u64;
+}
+
+public data FieldGeometryResult [copy] {
+    status: u8;
+    offending_type: u64;
+    field_row_index: u64;
+    field_shape: |layout_base|::ValueShape;
+    byte_offset: u32;
+    has_repeated_stride: bool;
+    repeated_stride: u64;
+}
+
+public data RuntimeStorageProjectionResult [copy] {
+    status: u8;
+    offending_type: u64;
+    selected_storage: ProjectedStorage;
+    shape: |layout_base|::ValueShape;
+    byte_offset: u32;
+    index_count: u64;
+}
+
+public data RuntimeProjectionResult [copy] {
+    status: u8;
+    offending_type: u64;
+    selected_type: u64;
+    shape: |layout_base|::ValueShape;
+    byte_offset: u32;
+    index_count: u64;
+}
+
+public data StaticProjectionResult [copy] {
+    status: u8;
+    offending_type: u64;
+    selected_type: u64;
+    shape: |layout_base|::ValueShape;
+    byte_offset: u32;
+}
+
+public data ByteSequenceFieldGeometryResult [copy] {
+    status: u8;
+    offending_type: u64;
+    found: bool;
+    byte_offset: u32;
+    byte_carrier_kind: u8;
+    byte_capacity: u64;
+}
+
+public data BoundedByteFieldGeometryResult [copy] {
+    status: u8;
+    offending_type: u64;
+    found: bool;
+    byte_offset: u32;
+    byte_capacity: u64;
+}
+
+public data DeclarationResolveResult [copy] {
+    status: u8;
+    offending_type: u64;
+    type_identity: u64;
+}
+
+public data ShapeKindLookupResult [copy] {
+    found: bool;
+    shape_kind: u8;
+    byte_carrier_kind: u8;
+    byte_capacity: u64;
+}
+
+public data LiveFieldLookupResult [copy] {
+    found: bool;
+    field_row_index: u64;
+    live_position: u64;
+}
+
+public data SumCaseLookupResult [copy] {
+    found: bool;
+    case_row_index: u64;
+    case_position: u64;
+}
+
+public data ByteElementProjectionResult [copy] {
+    valid: bool;
+    scalar: |layout_base|::ScalarDescriptor;
+    byte_offset: u32;
+    index_count: u64;
+}
+
+public machine empty_projected_storage(
+) -> ProjectedStorage {
+    ProjectedStorage {
+        storage_kind: PROJECTED_STORAGE_DECLARATION,
+        type_identity: 0u64,
+        field_row_index: 0u64
+    }
+}
+
+public machine is_valid_leaf_mode(
+    leaf_mode: u8
+) -> bool {
+    leaf_mode <= LEAF_MODE_BORROWED
+}
+
+machine find_sum_case_loop(
+    sum_cases: @[|layout_base|::SumCaseRow],
+    case_start: u64,
+    case_count: u64,
+    case_identity: u32,
+    cursor_index: u64
+) -> SumCaseLookupResult
+    requires case_start <= sum_cases.length && case_count <= sum_cases.length - case_start
+    requires cursor_index <= case_count
+    terminates by case_count - cursor_index
+{
+    match cursor_index == case_count {
+        true -> SumCaseLookupResult { found: false, case_row_index: 0u64, case_position: 0u64 },
+        false -> {
+            let candidate_index: u64 = case_start + cursor_index;
+            match sum_cases[candidate_index].case_identity == case_identity {
+                true -> SumCaseLookupResult {
+                        found: true,
+                        case_row_index: candidate_index,
+                        case_position: cursor_index
+                    },
+                false -> find_sum_case_loop(sum_cases, case_start, case_count, case_identity, cursor_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine find_sum_case_by_identity(
+    sum_cases: @[|layout_base|::SumCaseRow],
+    case_start: u64,
+    case_count: u64,
+    case_identity: u32
+) -> SumCaseLookupResult {
+    match case_start <= sum_cases.length && case_count <= sum_cases.length - case_start {
+        false -> SumCaseLookupResult { found: false, case_row_index: 0u64, case_position: 0u64 },
+        true -> find_sum_case_loop(sum_cases, case_start, case_count, case_identity, 0u64)
+    }
+}
+
+machine find_live_field_by_identity_loop(
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    field_start: u64,
+    field_count: u64,
+    field_identity: u32,
+    cursor_index: u64,
+    live_position: u64
+) -> LiveFieldLookupResult
+    requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
+    requires cursor_index <= field_count && live_position <= cursor_index
+    terminates by field_count - cursor_index
+{
+    match cursor_index == field_count {
+        true -> LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
+        false -> {
+            let row_index: u64 = field_start + cursor_index;
+            let field_row: |layout_base|::StructuralFieldRow = field_rows[row_index];
+            match field_row.is_erased_relevance {
+                true -> find_live_field_by_identity_loop(field_rows, field_start, field_count, field_identity, cursor_index + 1u64, live_position),
+                false ->
+                    match field_row.field_identity == field_identity {
+                        true -> LiveFieldLookupResult {
+                                found: true,
+                                field_row_index: row_index,
+                                live_position: live_position
+                            },
+                        false ->
+                            match live_position < 18446744073709551615u64 {
+                                false -> LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
+                                true ->
+                                    find_live_field_by_identity_loop(
+                                        field_rows,
+                                        field_start,
+                                        field_count,
+                                        field_identity,
+                                        cursor_index + 1u64,
+                                        live_position + 1u64
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine find_live_field_by_identity(
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    field_start: u64,
+    field_count: u64,
+    field_identity: u32
+) -> LiveFieldLookupResult {
+    match field_start <= field_rows.length && field_count <= field_rows.length - field_start {
+        false -> LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
+        true -> find_live_field_by_identity_loop(field_rows, field_start, field_count, field_identity, 0u64, 0u64)
+    }
+}
+
+machine field_geometry_walk_loop(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    owner_type: u64,
+    use_common_layout: bool,
+    common_layout_start: u64,
+    common_layout_count: u64,
+    field_start: u64,
+    field_count: u64,
+    target_field_identity: u32,
+    cursor_index: u64,
+    live_position: u64,
+    local_offset: u32
+) -> FieldGeometryResult
+    requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
+    requires cursor_index <= field_count && live_position <= cursor_index
+    requires !use_common_layout || (common_layout_start <= placed_layouts.length && common_layout_count <= placed_layouts.length - common_layout_start)
+    terminates by field_count - cursor_index
+{
+    match cursor_index == field_count {
+        true ->
+            FieldGeometryResult {
+                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                offending_type: owner_type,
+                field_row_index: 0u64,
+                field_shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32,
+                has_repeated_stride: false,
+                repeated_stride: 0u64
+            },
+        false -> {
+            let row_index: u64 = field_start + cursor_index;
+            let field_row: |layout_base|::StructuralFieldRow = field_rows[row_index];
+            match field_row.is_erased_relevance {
+                true ->
+                    field_geometry_walk_loop(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        placed_layouts,
+                        owner_type,
+                        use_common_layout,
+                        common_layout_start,
+                        common_layout_count,
+                        field_start,
+                        field_count,
+                        target_field_identity,
+                        cursor_index + 1u64,
+                        live_position,
+                        local_offset
+                    ),
+                false ->
+                    match live_position < 18446744073709551615u64 {
+                        false ->
+                            FieldGeometryResult {
+                                status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                offending_type: owner_type,
+                                field_row_index: 0u64,
+                                field_shape: |layout_base|::invalid_value_shape(),
+                                byte_offset: 0u32,
+                                has_repeated_stride: false,
+                                repeated_stride: 0u64
+                            },
+                        true ->
+                            match field_row.field_type_kind == |layout_base|::FIELD_TYPE_ERASED {
+                                true ->
+                                    field_geometry_walk_loop(
+                                        type_rows,
+                                        type_count,
+                                        field_rows,
+                                        placed_layouts,
+                                        owner_type,
+                                        use_common_layout,
+                                        common_layout_start,
+                                        common_layout_count,
+                                        field_start,
+                                        field_count,
+                                        target_field_identity,
+                                        cursor_index + 1u64,
+                                        live_position + 1u64,
+                                        local_offset
+                                    ),
+                                false ->
+                                    match |layout_base|::is_valid_storage_kind(field_row.storage_kind) {
+                                        false ->
+                                            FieldGeometryResult {
+                                                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                                                offending_type: owner_type,
+                                                field_row_index: 0u64,
+                                                field_shape: |layout_base|::invalid_value_shape(),
+                                                byte_offset: 0u32,
+                                                has_repeated_stride: false,
+                                                repeated_stride: 0u64
+                                            },
+                                        true ->
+                                            match field_row.storage_kind != |layout_base|::STORAGE_KIND_NONE && field_row.field_identity != target_field_identity {
+                                                true ->
+                                                    field_geometry_walk_loop(
+                                                        type_rows,
+                                                        type_count,
+                                                        field_rows,
+                                                        placed_layouts,
+                                                        owner_type,
+                                                        use_common_layout,
+                                                        common_layout_start,
+                                                        common_layout_count,
+                                                        field_start,
+                                                        field_count,
+                                                        target_field_identity,
+                                                        cursor_index + 1u64,
+                                                        live_position + 1u64,
+                                                        local_offset
+                                                    ),
+                                                false -> {
+                                                    let shape_lookup: |layout_base|::ShapeLookupResult = |layout_base|::structural_field_storage_shape(
+                                                        field_row,
+                                                        owner_type,
+                                                        type_rows,
+                                                        type_count
+                                                    );
+                                                    match shape_lookup.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                        false ->
+                                                            FieldGeometryResult {
+                                                                status: shape_lookup.status,
+                                                                offending_type: shape_lookup.offending_type,
+                                                                field_row_index: 0u64,
+                                                                field_shape: |layout_base|::invalid_value_shape(),
+                                                                byte_offset: 0u32,
+                                                                has_repeated_stride: false,
+                                                                repeated_stride: 0u64
+                                                            },
+                                                        true -> {
+                                                            let resolved_offset: |layout_base|::OffsetLookupResult = match use_common_layout {
+                                                                true ->
+                                                                    match live_position < common_layout_count {
+                                                                        false ->
+                                                                            |layout_base|::OffsetLookupResult {
+                                                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                                offending_type: owner_type,
+                                                                                byte_offset: 0u32
+                                                                            },
+                                                                        true ->
+                                                                            |layout_base|::OffsetLookupResult {
+                                                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                                offending_type: 0u64,
+                                                                                byte_offset: placed_layouts[common_layout_start + live_position].byte_offset
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    |layout_base|::structural_field_offset(
+                                                                        field_row,
+                                                                        local_offset,
+                                                                        shape_lookup.shape.alignment,
+                                                                        owner_type
+                                                                    )
+                                                            };
+                                                            match resolved_offset.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                                false ->
+                                                                    FieldGeometryResult {
+                                                                        status: resolved_offset.status,
+                                                                        offending_type: resolved_offset.offending_type,
+                                                                        field_row_index: 0u64,
+                                                                        field_shape: |layout_base|::invalid_value_shape(),
+                                                                        byte_offset: 0u32,
+                                                                        has_repeated_stride: false,
+                                                                        repeated_stride: 0u64
+                                                                    },
+                                                                true ->
+                                                                    match field_row.field_identity == target_field_identity {
+                                                                        true ->
+                                                                            FieldGeometryResult {
+                                                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                                offending_type: 0u64,
+                                                                                field_row_index: row_index,
+                                                                                field_shape: shape_lookup.shape,
+                                                                                byte_offset: resolved_offset.byte_offset,
+                                                                                has_repeated_stride: field_row.storage_kind == |layout_base|::STORAGE_KIND_REPEATED,
+                                                                                repeated_stride: match field_row.storage_kind == |layout_base|::STORAGE_KIND_REPEATED {
+                                                                                    true -> field_row.storage_element_stride,
+                                                                                    false -> 0u64
+                                                                                }
+                                                                            },
+                                                                        false -> {
+                                                                            let next_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                                resolved_offset.byte_offset,
+                                                                                shape_lookup.shape.byte_size
+                                                                            );
+                                                                            match next_offset.valid {
+                                                                                false ->
+                                                                                    FieldGeometryResult {
+                                                                                        status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                        offending_type: owner_type,
+                                                                                        field_row_index: 0u64,
+                                                                                        field_shape: |layout_base|::invalid_value_shape(),
+                                                                                        byte_offset: 0u32,
+                                                                                        has_repeated_stride: false,
+                                                                                        repeated_stride: 0u64
+                                                                                    },
+                                                                                true ->
+                                                                                    field_geometry_walk_loop(
+                                                                                        type_rows,
+                                                                                        type_count,
+                                                                                        field_rows,
+                                                                                        placed_layouts,
+                                                                                        owner_type,
+                                                                                        use_common_layout,
+                                                                                        common_layout_start,
+                                                                                        common_layout_count,
+                                                                                        field_start,
+                                                                                        field_count,
+                                                                                        target_field_identity,
+                                                                                        cursor_index + 1u64,
+                                                                                        live_position + 1u64,
+                                                                                        next_offset.value
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine field_geometry(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segment: |layout_base|::PathSegment
+) -> FieldGeometryResult {
+    match segment.kind == |layout_base|::SEGMENT_KIND_FIELD {
+        false ->
+            FieldGeometryResult {
+                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                offending_type: structural_type,
+                field_row_index: 0u64,
+                field_shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32,
+                has_repeated_stride: false,
+                repeated_stride: 0u64
+            },
+        true -> {
+            let found_type: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, structural_type);
+            match found_type.found && |layout_base|::shape_has_direct_fields(found_type.row.shape_kind) {
+                false ->
+                    FieldGeometryResult {
+                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                        offending_type: structural_type,
+                        field_row_index: 0u64,
+                        field_shape: |layout_base|::invalid_value_shape(),
+                        byte_offset: 0u32,
+                        has_repeated_stride: false,
+                        repeated_stride: 0u64
+                    },
+                true ->
+                    match found_type.row.field_start <= field_rows.length && found_type.row.field_count <= field_rows.length - found_type.row.field_start {
+                        false ->
+                            FieldGeometryResult {
+                                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                                offending_type: structural_type,
+                                field_row_index: 0u64,
+                                field_shape: |layout_base|::invalid_value_shape(),
+                                byte_offset: 0u32,
+                                has_repeated_stride: false,
+                                repeated_stride: 0u64
+                            },
+                        true -> {
+                            let use_common: bool = found_type.row.shape_kind == |layout_base|::SHAPE_KIND_MIXED || found_type.row.shape_kind == |layout_base|::SHAPE_KIND_TARGET_SUM;
+                            match use_common {
+                                false ->
+                                    field_geometry_walk_loop(
+                                        type_rows,
+                                        type_count,
+                                        field_rows,
+                                        placed_layouts,
+                                        structural_type,
+                                        false,
+                                        0u64,
+                                        0u64,
+                                        found_type.row.field_start,
+                                        found_type.row.field_count,
+                                        segment.field_identity,
+                                        0u64,
+                                        0u64,
+                                        0u32
+                                    ),
+                                true -> {
+                                    let sum_layout: |layout_base|::SumLayoutLookupResult = |layout_base|::structural_sum_layout_lookup(
+                                        type_rows,
+                                        type_count,
+                                        structural_type
+                                    );
+                                    match sum_layout.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                        false ->
+                                            FieldGeometryResult {
+                                                status: sum_layout.status,
+                                                offending_type: sum_layout.offending_type,
+                                                field_row_index: 0u64,
+                                                field_shape: |layout_base|::invalid_value_shape(),
+                                                byte_offset: 0u32,
+                                                has_repeated_stride: false,
+                                                repeated_stride: 0u64
+                                            },
+                                        true ->
+                                            match sum_layout.common_layout_start <= placed_layouts.length && sum_layout.common_layout_count <= placed_layouts.length - sum_layout.common_layout_start {
+                                                false ->
+                                                    FieldGeometryResult {
+                                                        status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                                                        offending_type: structural_type,
+                                                        field_row_index: 0u64,
+                                                        field_shape: |layout_base|::invalid_value_shape(),
+                                                        byte_offset: 0u32,
+                                                        has_repeated_stride: false,
+                                                        repeated_stride: 0u64
+                                                    },
+                                                true ->
+                                                    field_geometry_walk_loop(
+                                                        type_rows,
+                                                        type_count,
+                                                        field_rows,
+                                                        placed_layouts,
+                                                        structural_type,
+                                                        true,
+                                                        sum_layout.common_layout_start,
+                                                        sum_layout.common_layout_count,
+                                                        found_type.row.field_start,
+                                                        found_type.row.field_count,
+                                                        segment.field_identity,
+                                                        0u64,
+                                                        0u64,
+                                                        0u32
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine storage_projection_step_loop(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    root_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_cursor: u64,
+    segment_end: u64,
+    selected_storage: ProjectedStorage,
+    has_selected_shape: bool,
+    selected_shape: |layout_base|::ValueShape,
+    total_offset: u32,
+    has_repeated_stride: bool,
+    repeated_stride: u64,
+    output_indices: @mutable [|layout_base|::RuntimeIndex],
+    written_indices: u64
+) -> RuntimeStorageProjectionResult
+    requires segment_cursor <= segment_end && segment_end <= segments.length
+    requires written_indices <= output_indices.length
+    terminates by segment_end - segment_cursor
+{
+    match segment_cursor == segment_end {
+        true ->
+            match has_selected_shape {
+                true ->
+                    RuntimeStorageProjectionResult {
+                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                        offending_type: 0u64,
+                        selected_storage: selected_storage,
+                        shape: selected_shape,
+                        byte_offset: total_offset,
+                        index_count: written_indices
+                    },
+                false -> {
+                    let current_type: u64 = match selected_storage.storage_kind == PROJECTED_STORAGE_DECLARATION {
+                        true -> selected_storage.type_identity,
+                        false -> root_type
+                    };
+                    let shape_lookup: |layout_base|::ShapeLookupResult = |layout_base|::structural_shape(type_rows, type_count, current_type);
+                    match shape_lookup.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                        false ->
+                            RuntimeStorageProjectionResult {
+                                status: shape_lookup.status,
+                                offending_type: shape_lookup.offending_type,
+                                selected_storage: selected_storage,
+                                shape: |layout_base|::invalid_value_shape(),
+                                byte_offset: 0u32,
+                                index_count: written_indices
+                            },
+                        true ->
+                            RuntimeStorageProjectionResult {
+                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                offending_type: 0u64,
+                                selected_storage: selected_storage,
+                                shape: shape_lookup.shape,
+                                byte_offset: total_offset,
+                                index_count: written_indices
+                            }
+                    }
+                }
+            },
+        false -> {
+            let current_type_valid: bool = match selected_storage.storage_kind == PROJECTED_STORAGE_DECLARATION {
+                true -> true,
+                false ->
+                    selected_storage.field_row_index < field_rows.length && field_rows[selected_storage.field_row_index].field_type_kind == |layout_base|::FIELD_TYPE_STRUCTURAL
+            };
+            match current_type_valid {
+                false ->
+                    RuntimeStorageProjectionResult {
+                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                        offending_type: root_type,
+                        selected_storage: selected_storage,
+                        shape: |layout_base|::invalid_value_shape(),
+                        byte_offset: 0u32,
+                        index_count: written_indices
+                    },
+                true -> {
+                    let current_type: u64 = match selected_storage.storage_kind == PROJECTED_STORAGE_DECLARATION {
+                        true -> selected_storage.type_identity,
+                        false -> field_rows[selected_storage.field_row_index].structural_target
+                    };
+                    let segment: |layout_base|::PathSegment = segments[segment_cursor];
+                    match |layout_base|::is_valid_segment_kind(segment.kind) {
+                        false ->
+                            RuntimeStorageProjectionResult {
+                                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                                offending_type: current_type,
+                                selected_storage: selected_storage,
+                                shape: |layout_base|::invalid_value_shape(),
+                                byte_offset: 0u32,
+                                index_count: written_indices
+                            },
+                        true ->
+                            match {
+                                segment.kind == |layout_base|::SEGMENT_KIND_ALL_ELEMENTS ->
+                                    RuntimeStorageProjectionResult {
+                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                        offending_type: current_type,
+                                        selected_storage: selected_storage,
+                                        shape: |layout_base|::invalid_value_shape(),
+                                        byte_offset: 0u32,
+                                        index_count: written_indices
+                                    },
+                                segment.kind == |layout_base|::SEGMENT_KIND_REPRESENTATION_VIEW || segment.kind == |layout_base|::SEGMENT_KIND_REFERENT || segment.kind == |layout_base|::SEGMENT_KIND_FIXED_RANGE ->
+                                    RuntimeStorageProjectionResult {
+                                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                        offending_type: current_type,
+                                        selected_storage: selected_storage,
+                                        shape: |layout_base|::invalid_value_shape(),
+                                        byte_offset: 0u32,
+                                        index_count: written_indices
+                                    },
+                                segment.kind == |layout_base|::SEGMENT_KIND_CASE -> {
+                                    let found_type: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                        type_rows,
+                                        type_count,
+                                        current_type
+                                    );
+                                    match found_type.found && |layout_base|::shape_has_sum_cases(found_type.row.shape_kind) && segment_cursor + 1u64 < segment_end {
+                                        false ->
+                                            RuntimeStorageProjectionResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_SUM,
+                                                offending_type: current_type,
+                                                selected_storage: selected_storage,
+                                                shape: |layout_base|::invalid_value_shape(),
+                                                byte_offset: 0u32,
+                                                index_count: written_indices
+                                            },
+                                        true -> {
+                                            let next_segment: |layout_base|::PathSegment = segments[segment_cursor + 1u64];
+                                            match next_segment.kind == |layout_base|::SEGMENT_KIND_FIELD {
+                                                false ->
+                                                    RuntimeStorageProjectionResult {
+                                                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_SUM,
+                                                        offending_type: current_type,
+                                                        selected_storage: selected_storage,
+                                                        shape: |layout_base|::invalid_value_shape(),
+                                                        byte_offset: 0u32,
+                                                        index_count: written_indices
+                                                    },
+                                                true -> {
+                                                    let sum_layout: |layout_base|::SumLayoutLookupResult = |layout_base|::structural_sum_layout_lookup(
+                                                        type_rows,
+                                                        type_count,
+                                                        current_type
+                                                    );
+                                                    match sum_layout.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                        false ->
+                                                            RuntimeStorageProjectionResult {
+                                                                status: sum_layout.status,
+                                                                offending_type: sum_layout.offending_type,
+                                                                selected_storage: selected_storage,
+                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                byte_offset: 0u32,
+                                                                index_count: written_indices
+                                                            },
+                                                        true -> {
+                                                            let found_case: SumCaseLookupResult = find_sum_case_by_identity(
+                                                                sum_cases,
+                                                                sum_layout.case_start,
+                                                                sum_layout.case_count,
+                                                                segment.case_identity
+                                                            );
+                                                            match found_case.found && found_case.case_row_index < sum_cases.length {
+                                                                false ->
+                                                                    RuntimeStorageProjectionResult {
+                                                                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_SUM,
+                                                                        offending_type: current_type,
+                                                                        selected_storage: selected_storage,
+                                                                        shape: |layout_base|::invalid_value_shape(),
+                                                                        byte_offset: 0u32,
+                                                                        index_count: written_indices
+                                                                    },
+                                                                true -> {
+                                                                    let case_row: |layout_base|::SumCaseRow = sum_cases[found_case.case_row_index];
+                                                                    let found_field: LiveFieldLookupResult = find_live_field_by_identity(
+                                                                        field_rows,
+                                                                        case_row.field_start,
+                                                                        case_row.field_count,
+                                                                        next_segment.field_identity
+                                                                    );
+                                                                    match found_field.found && found_field.field_row_index < field_rows.length
+                                                                            && found_field.live_position < case_row.placed_offset_count && case_row.placed_offset_start <= placed_layouts.length
+                                                                            && case_row.placed_offset_count <= placed_layouts.length - case_row.placed_offset_start {
+                                                                        false ->
+                                                                            RuntimeStorageProjectionResult {
+                                                                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_SUM,
+                                                                                offending_type: current_type,
+                                                                                selected_storage: selected_storage,
+                                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                                byte_offset: 0u32,
+                                                                                index_count: written_indices
+                                                                            },
+                                                                        true -> {
+                                                                            let field_row: |layout_base|::StructuralFieldRow = field_rows[found_field.field_row_index];
+                                                                            let field_shape_lookup: |layout_base|::ShapeLookupResult = |layout_base|::structural_field_storage_shape(
+                                                                                field_row,
+                                                                                current_type,
+                                                                                type_rows,
+                                                                                type_count
+                                                                            );
+                                                                            match field_shape_lookup.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                                                false ->
+                                                                                    RuntimeStorageProjectionResult {
+                                                                                        status: field_shape_lookup.status,
+                                                                                        offending_type: field_shape_lookup.offending_type,
+                                                                                        selected_storage: selected_storage,
+                                                                                        shape: |layout_base|::invalid_value_shape(),
+                                                                                        byte_offset: 0u32,
+                                                                                        index_count: written_indices
+                                                                                    },
+                                                                                true -> {
+                                                                                    let local_offset: u32 = placed_layouts[case_row.placed_offset_start + found_field.live_position].byte_offset;
+                                                                                    let combined_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                                        total_offset,
+                                                                                        local_offset
+                                                                                    );
+                                                                                    match combined_offset.valid {
+                                                                                        false ->
+                                                                                            RuntimeStorageProjectionResult {
+                                                                                                status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                                offending_type: root_type,
+                                                                                                selected_storage: selected_storage,
+                                                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                                                byte_offset: 0u32,
+                                                                                                index_count: written_indices
+                                                                                            },
+                                                                                        true ->
+                                                                                            storage_projection_step_loop(
+                                                                                                type_rows,
+                                                                                                type_count,
+                                                                                                field_rows,
+                                                                                                sum_cases,
+                                                                                                placed_layouts,
+                                                                                                root_type,
+                                                                                                segments,
+                                                                                                segment_cursor + 2u64,
+                                                                                                segment_end,
+                                                                                                ProjectedStorage {
+                                                                                                    storage_kind: PROJECTED_STORAGE_FIELD,
+                                                                                                    type_identity: 0u64,
+                                                                                                    field_row_index: found_field.field_row_index
+                                                                                                },
+                                                                                                true,
+                                                                                                field_shape_lookup.shape,
+                                                                                                combined_offset.value,
+                                                                                                field_row.storage_kind == |layout_base|::STORAGE_KIND_REPEATED,
+                                                                                                match field_row.storage_kind == |layout_base|::STORAGE_KIND_REPEATED {
+                                                                                                    true -> field_row.storage_element_stride,
+                                                                                                    false -> 0u64
+                                                                                                },
+                                                                                                output_indices,
+                                                                                                written_indices
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                segment.kind == |layout_base|::SEGMENT_KIND_FIELD -> {
+                                    let geometry: FieldGeometryResult = field_geometry(type_rows, type_count, field_rows, placed_layouts, current_type, segment);
+                                    match geometry.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                        false ->
+                                            RuntimeStorageProjectionResult {
+                                                status: geometry.status,
+                                                offending_type: geometry.offending_type,
+                                                selected_storage: selected_storage,
+                                                shape: |layout_base|::invalid_value_shape(),
+                                                byte_offset: 0u32,
+                                                index_count: written_indices
+                                            },
+                                        true -> {
+                                            let combined_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                total_offset,
+                                                geometry.byte_offset
+                                            );
+                                            match combined_offset.valid {
+                                                false ->
+                                                    RuntimeStorageProjectionResult {
+                                                        status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                        offending_type: root_type,
+                                                        selected_storage: selected_storage,
+                                                        shape: |layout_base|::invalid_value_shape(),
+                                                        byte_offset: 0u32,
+                                                        index_count: written_indices
+                                                    },
+                                                true ->
+                                                    storage_projection_step_loop(
+                                                        type_rows,
+                                                        type_count,
+                                                        field_rows,
+                                                        sum_cases,
+                                                        placed_layouts,
+                                                        root_type,
+                                                        segments,
+                                                        segment_cursor + 1u64,
+                                                        segment_end,
+                                                        ProjectedStorage {
+                                                            storage_kind: PROJECTED_STORAGE_FIELD,
+                                                            type_identity: 0u64,
+                                                            field_row_index: geometry.field_row_index
+                                                        },
+                                                        true,
+                                                        geometry.field_shape,
+                                                        combined_offset.value,
+                                                        geometry.has_repeated_stride,
+                                                        geometry.repeated_stride,
+                                                        output_indices,
+                                                        written_indices
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    // FixedIndex or RuntimeIndex on FixedArray or ElementView.
+                                    let found_type: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                        type_rows,
+                                        type_count,
+                                        current_type
+                                    );
+                                    match found_type.found {
+                                        false ->
+                                            RuntimeStorageProjectionResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                offending_type: current_type,
+                                                selected_storage: selected_storage,
+                                                shape: |layout_base|::invalid_value_shape(),
+                                                byte_offset: 0u32,
+                                                index_count: written_indices
+                                            },
+                                        true -> {
+                                            let is_fixed_array: bool = found_type.row.shape_kind == |layout_base|::SHAPE_KIND_FIXED_ARRAY && found_type.row.has_literal_length;
+                                            let is_element_view: bool = found_type.row.shape_kind == |layout_base|::SHAPE_KIND_ELEMENT_VIEW && |layout_base|::is_valid_optional_access_kind(found_type.row.access_kind);
+                                            match is_fixed_array || is_element_view {
+                                                false ->
+                                                    RuntimeStorageProjectionResult {
+                                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                        offending_type: current_type,
+                                                        selected_storage: selected_storage,
+                                                        shape: |layout_base|::invalid_value_shape(),
+                                                        byte_offset: 0u32,
+                                                        index_count: written_indices
+                                                    },
+                                                true -> {
+                                                    let fixed_bounds_valid: bool = match is_fixed_array && segment.kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX {
+                                                        true -> segment.fixed_index < found_type.row.literal_length,
+                                                        false -> true
+                                                    };
+                                                    match fixed_bounds_valid {
+                                                        false ->
+                                                            RuntimeStorageProjectionResult {
+                                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                offending_type: current_type,
+                                                                selected_storage: selected_storage,
+                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                byte_offset: 0u32,
+                                                                index_count: written_indices
+                                                            },
+                                                        true -> {
+                                                            let owned_sequence_error: u8 = match is_element_view && found_type.row.access_kind == |layout_base|::ACCESS_NONE {
+                                                                true -> |layout_base|::geometry_error_from_layout_error(found_type.row.owned_sequence_error),
+                                                                false -> |layout_base|::LOWERING_STATUS_SUCCESS
+                                                            };
+                                                            match owned_sequence_error == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                                false ->
+                                                                    RuntimeStorageProjectionResult {
+                                                                        status: owned_sequence_error,
+                                                                        offending_type: current_type,
+                                                                        selected_storage: selected_storage,
+                                                                        shape: |layout_base|::invalid_value_shape(),
+                                                                        byte_offset: 0u32,
+                                                                        index_count: written_indices
+                                                                    },
+                                                                true -> {
+                                                                    let elements_offset: u32 = match is_element_view && found_type.row.access_kind == |layout_base|::ACCESS_NONE {
+                                                                        true -> found_type.row.owned_elements_offset,
+                                                                        false -> 0u32
+                                                                    };
+                                                                    let element_type: u64 = found_type.row.element_or_referent_type;
+                                                                    let element_shape: |layout_base|::ShapeLookupResult = |layout_base|::structural_shape(
+                                                                        type_rows,
+                                                                        type_count,
+                                                                        element_type
+                                                                    );
+                                                                    match element_shape.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                                        false ->
+                                                                            RuntimeStorageProjectionResult {
+                                                                                status: element_shape.status,
+                                                                                offending_type: element_shape.offending_type,
+                                                                                selected_storage: selected_storage,
+                                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                                byte_offset: 0u32,
+                                                                                index_count: written_indices
+                                                                            },
+                                                                        true -> {
+                                                                            let stride_checked: |layout_base|::CheckedU32Result = match has_repeated_stride {
+                                                                                true ->
+                                                                                    match repeated_stride <= |layout_base|::MAXIMUM_U32_AS_U64 {
+                                                                                        true ->
+                                                                                            |layout_base|::CheckedU32Result {
+                                                                                                valid: true,
+                                                                                                value: repeated_stride as u32
+                                                                                            },
+                                                                                        false -> |layout_base|::CheckedU32Result { valid: false, value: 0u32 }
+                                                                                    },
+                                                                                false ->
+                                                                                    |layout_base|::checked_align_up_u32(
+                                                                                        element_shape.shape.byte_size,
+                                                                                        element_shape.shape.alignment as u32
+                                                                                    )
+                                                                            };
+                                                                            match stride_checked.valid {
+                                                                                false ->
+                                                                                    RuntimeStorageProjectionResult {
+                                                                                        status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                        offending_type: root_type,
+                                                                                        selected_storage: selected_storage,
+                                                                                        shape: |layout_base|::invalid_value_shape(),
+                                                                                        byte_offset: 0u32,
+                                                                                        index_count: written_indices
+                                                                                    },
+                                                                                true ->
+                                                                                    match segment.kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX {
+                                                                                        true -> {
+                                                                                            let index_bytes: |layout_base|::CheckedU32Result = |layout_base|::checked_mul_u64_to_u32(
+                                                                                                stride_checked.value as u64,
+                                                                                                segment.fixed_index
+                                                                                            );
+                                                                                            match index_bytes.valid {
+                                                                                                false ->
+                                                                                                    RuntimeStorageProjectionResult {
+                                                                                                        status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                                        offending_type: root_type,
+                                                                                                        selected_storage: selected_storage,
+                                                                                                        shape: |layout_base|::invalid_value_shape(),
+                                                                                                        byte_offset: 0u32,
+                                                                                                        index_count: written_indices
+                                                                                                    },
+                                                                                                true -> {
+                                                                                                    let step_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                                                        elements_offset,
+                                                                                                        index_bytes.value
+                                                                                                    );
+                                                                                                    match step_offset.valid {
+                                                                                                        false ->
+                                                                                                            RuntimeStorageProjectionResult {
+                                                                                                                status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                                                offending_type: root_type,
+                                                                                                                selected_storage: selected_storage,
+                                                                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                                                                byte_offset: 0u32,
+                                                                                                                index_count: written_indices
+                                                                                                            },
+                                                                                                        true -> {
+                                                                                                            let combined_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                                                                total_offset,
+                                                                                                                step_offset.value
+                                                                                                            );
+                                                                                                            match combined_offset.valid {
+                                                                                                                false ->
+                                                                                                                    RuntimeStorageProjectionResult {
+                                                                                                                        status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                                                        offending_type: root_type,
+                                                                                                                        selected_storage: selected_storage,
+                                                                                                                        shape: |layout_base|::invalid_value_shape(),
+                                                                                                                        byte_offset: 0u32,
+                                                                                                                        index_count: written_indices
+                                                                                                                    },
+                                                                                                                true ->
+                                                                                                                    storage_projection_step_loop(
+                                                                                                                        type_rows,
+                                                                                                                        type_count,
+                                                                                                                        field_rows,
+                                                                                                                        sum_cases,
+                                                                                                                        placed_layouts,
+                                                                                                                        root_type,
+                                                                                                                        segments,
+                                                                                                                        segment_cursor + 1u64,
+                                                                                                                        segment_end,
+                                                                                                                        ProjectedStorage {
+                                                                                                                            storage_kind: PROJECTED_STORAGE_DECLARATION,
+                                                                                                                            type_identity: element_type,
+                                                                                                                            field_row_index: 0u64
+                                                                                                                        },
+                                                                                                                        true,
+                                                                                                                        element_shape.shape,
+                                                                                                                        combined_offset.value,
+                                                                                                                        false,
+                                                                                                                        0u64,
+                                                                                                                        output_indices,
+                                                                                                                        written_indices
+                                                                                                                    )
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        },
+                                                                                        false ->
+                                                                                            match written_indices < output_indices.length {
+                                                                                                false ->
+                                                                                                    RuntimeStorageProjectionResult {
+                                                                                                        status: |layout_base|::LOWERING_ERROR_BUFFER_CAPACITY_EXCEEDED,
+                                                                                                        offending_type: root_type,
+                                                                                                        selected_storage: selected_storage,
+                                                                                                        shape: |layout_base|::invalid_value_shape(),
+                                                                                                        byte_offset: 0u32,
+                                                                                                        index_count: written_indices
+                                                                                                    },
+                                                                                                true -> {
+                                                                                                    let combined_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                                                        total_offset,
+                                                                                                        elements_offset
+                                                                                                    );
+                                                                                                    match combined_offset.valid {
+                                                                                                        false ->
+                                                                                                            RuntimeStorageProjectionResult {
+                                                                                                                status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                                                offending_type: root_type,
+                                                                                                                selected_storage: selected_storage,
+                                                                                                                shape: |layout_base|::invalid_value_shape(),
+                                                                                                                byte_offset: 0u32,
+                                                                                                                index_count: written_indices
+                                                                                                            },
+                                                                                                        true -> {
+                                                                                                            output_indices[written_indices] = |layout_base|::RuntimeIndex {
+                                                                                                                index_value: segment.index_value,
+                                                                                                                stride: stride_checked.value,
+                                                                                                                has_extent: is_fixed_array,
+                                                                                                                extent: match is_fixed_array {
+                                                                                                                    true -> found_type.row.literal_length,
+                                                                                                                    false -> 0u64
+                                                                                                                },
+                                                                                                                obligation_identity: segment.obligation_identity
+                                                                                                            };
+                                                                                                            storage_projection_step_loop(
+                                                                                                                type_rows,
+                                                                                                                type_count,
+                                                                                                                field_rows,
+                                                                                                                sum_cases,
+                                                                                                                placed_layouts,
+                                                                                                                root_type,
+                                                                                                                segments,
+                                                                                                                segment_cursor + 1u64,
+                                                                                                                segment_end,
+                                                                                                                ProjectedStorage {
+                                                                                                                    storage_kind: PROJECTED_STORAGE_DECLARATION,
+                                                                                                                    type_identity: element_type,
+                                                                                                                    field_row_index: 0u64
+                                                                                                                },
+                                                                                                                true,
+                                                                                                                element_shape.shape,
+                                                                                                                combined_offset.value,
+                                                                                                                false,
+                                                                                                                0u64,
+                                                                                                                output_indices,
+                                                                                                                written_indices + 1u64
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine runtime_storage_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    output_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> RuntimeStorageProjectionResult {
+    match segment_start <= segment_end && segment_end <= segments.length {
+        false ->
+            RuntimeStorageProjectionResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: structural_type,
+                selected_storage: empty_projected_storage(),
+                shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32,
+                index_count: 0u64
+            },
+        true ->
+            storage_projection_step_loop(
+                type_rows,
+                type_count,
+                field_rows,
+                sum_cases,
+                placed_layouts,
+                structural_type,
+                segments,
+                segment_start,
+                segment_end,
+                ProjectedStorage {
+                    storage_kind: PROJECTED_STORAGE_DECLARATION,
+                    type_identity: structural_type,
+                    field_row_index: 0u64
+                },
+                false,
+                |layout_base|::invalid_value_shape(),
+                0u32,
+                false,
+                0u64,
+                output_indices,
+                0u64
+            )
+    }
+}
+
+public machine projected_storage_shape_kind(
+    projected: ProjectedStorage,
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow]
+) -> ShapeKindLookupResult {
+    match projected.storage_kind == PROJECTED_STORAGE_DECLARATION {
+        true -> {
+            let found: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, projected.type_identity);
+            match found.found {
+                false -> ShapeKindLookupResult {
+                        found: false,
+                        shape_kind: 0u8,
+                        byte_carrier_kind: 0u8,
+                        byte_capacity: 0u64
+                    },
+                true ->
+                    ShapeKindLookupResult {
+                        found: true,
+                        shape_kind: found.row.shape_kind,
+                        byte_carrier_kind: found.row.byte_carrier_kind,
+                        byte_capacity: found.row.byte_capacity
+                    }
+            }
+        },
+        false ->
+            match projected.storage_kind == PROJECTED_STORAGE_FIELD && projected.field_row_index < field_rows.length {
+                false -> ShapeKindLookupResult {
+                        found: false,
+                        shape_kind: 0u8,
+                        byte_carrier_kind: 0u8,
+                        byte_capacity: 0u64
+                    },
+                true -> {
+                    let field_row: |layout_base|::StructuralFieldRow = field_rows[projected.field_row_index];
+                    match field_row.field_type_kind == |layout_base|::FIELD_TYPE_STRUCTURAL {
+                        true -> {
+                            let found: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                type_rows,
+                                type_count,
+                                field_row.structural_target
+                            );
+                            match found.found {
+                                false -> ShapeKindLookupResult {
+                                        found: false,
+                                        shape_kind: 0u8,
+                                        byte_carrier_kind: 0u8,
+                                        byte_capacity: 0u64
+                                    },
+                                true ->
+                                    ShapeKindLookupResult {
+                                        found: true,
+                                        shape_kind: found.row.shape_kind,
+                                        byte_carrier_kind: found.row.byte_carrier_kind,
+                                        byte_capacity: found.row.byte_capacity
+                                    }
+                            }
+                        },
+                        false ->
+                            match |layout_base|::field_has_byte_sequence_carrier(field_row.field_type_kind) {
+                                true ->
+                                    ShapeKindLookupResult {
+                                        found: true,
+                                        shape_kind: |layout_base|::SHAPE_KIND_BYTE_SEQUENCE,
+                                        byte_carrier_kind: field_row.byte_carrier_kind,
+                                        byte_capacity: field_row.byte_capacity
+                                    },
+                                false -> ShapeKindLookupResult {
+                                        found: false,
+                                        shape_kind: 0u8,
+                                        byte_carrier_kind: 0u8,
+                                        byte_capacity: 0u64
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine candidate_matches_unrestricted_scalar(
+    candidate_row: |layout_base|::StructuralTypeRow,
+    target_scalar: |layout_base|::ScalarDescriptor
+) -> bool {
+    candidate_row.shape_kind == |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR && !candidate_row.has_scalar_restriction && |layout_base|::scalars_equal(
+        candidate_row.scalar,
+        target_scalar
+    )
+}
+
+machine candidate_matches_restricted_scalar(
+    candidate_row: |layout_base|::StructuralTypeRow,
+    field_row: |layout_base|::StructuralFieldRow
+) -> bool {
+    candidate_row.shape_kind == |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR && candidate_row.has_scalar_restriction && candidate_row.scalar_restriction_field_kind == field_row.field_type_kind
+        && |layout_base|::scalars_equal(candidate_row.scalar, field_row.scalar)
+}
+
+machine candidate_matches_byte_sequence(
+    candidate_row: |layout_base|::StructuralTypeRow,
+    carrier_kind: u8,
+    byte_capacity: u64,
+    expected_access: u8
+) -> bool {
+    candidate_row.shape_kind == |layout_base|::SHAPE_KIND_BYTE_SEQUENCE && !candidate_row.has_scalar_restriction && candidate_row.byte_carrier_kind == carrier_kind
+        && candidate_row.byte_capacity == byte_capacity && (carrier_kind == |layout_base|::BYTE_CARRIER_BOUNDED_OWNED || candidate_row.access_kind == expected_access)
+}
+
+machine declaration_matches_field_leaf(
+    candidate_row: |layout_base|::StructuralTypeRow,
+    field_row: |layout_base|::StructuralFieldRow,
+    leaf_mode: u8,
+    access_kind: u8,
+    has_expected_type: bool
+) -> bool {
+    match {
+        leaf_mode == LEAF_MODE_CANONICAL ->
+            match {
+                |layout_base|::field_is_plain_scalar_leaf(field_row.field_type_kind) -> candidate_matches_unrestricted_scalar(candidate_row, field_row.scalar),
+                |layout_base|::field_has_scalar_restriction(field_row.field_type_kind) -> candidate_matches_restricted_scalar(candidate_row, field_row),
+                _ -> false
+            },
+        leaf_mode == LEAF_MODE_DESCRIPTOR ->
+            match {
+                |layout_base|::field_has_byte_sequence_carrier(field_row.field_type_kind) ->
+                    |layout_base|::is_valid_byte_carrier_kind(field_row.byte_carrier_kind) && candidate_matches_byte_sequence(
+                        candidate_row,
+                        field_row.byte_carrier_kind,
+                        field_row.byte_capacity,
+                        |layout_base|::ACCESS_NONE
+                    ),
+                |layout_base|::field_is_plain_scalar_leaf(field_row.field_type_kind) -> candidate_matches_unrestricted_scalar(candidate_row, field_row.scalar),
+                |layout_base|::field_has_scalar_restriction(field_row.field_type_kind) -> candidate_matches_restricted_scalar(candidate_row, field_row),
+                _ -> false
+            },
+        leaf_mode == LEAF_MODE_LEAF_COPY ->
+            match {
+                |layout_base|::field_is_plain_scalar_leaf(field_row.field_type_kind) -> candidate_matches_unrestricted_scalar(candidate_row, field_row.scalar),
+                |layout_base|::field_has_byte_sequence_carrier(field_row.field_type_kind) ->
+                    match {
+                        field_row.byte_carrier_kind == |layout_base|::BYTE_CARRIER_BOUNDED_OWNED ->
+                            candidate_matches_byte_sequence(
+                                candidate_row,
+                                |layout_base|::BYTE_CARRIER_BOUNDED_OWNED,
+                                field_row.byte_capacity,
+                                |layout_base|::ACCESS_NONE
+                            ),
+                        field_row.byte_carrier_kind == |layout_base|::BYTE_CARRIER_BORROWED_VIEW ->
+                            candidate_matches_byte_sequence(
+                                candidate_row,
+                                |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+                                field_row.byte_capacity,
+                                field_row.byte_carrier_access
+                            ) || (has_expected_type && field_row.byte_carrier_access == |layout_base|::ACCESS_SHARED_BORROW && candidate_matches_byte_sequence(
+                                candidate_row,
+                                |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+                                field_row.byte_capacity,
+                                |layout_base|::ACCESS_NONE
+                            )),
+                        _ -> false
+                    },
+                _ -> false
+            },
+        leaf_mode == LEAF_MODE_BORROWED ->
+            match |layout_base|::is_valid_access_kind(access_kind) && access_kind != |layout_base|::ACCESS_OWNED {
+                false -> false,
+                true ->
+                    match {
+                        |layout_base|::field_is_atomic_kind(field_row.field_type_kind) ->
+                            has_expected_type && candidate_row.shape_kind == |layout_base|::SHAPE_KIND_ATOMIC_CELL && !candidate_row.has_scalar_restriction
+                                && field_row.scalar.is_atomic_supported && candidate_row.scalar.is_atomic_supported && |layout_base|::scalars_equal(
+                                candidate_row.scalar,
+                                field_row.scalar
+                            ),
+                        |layout_base|::field_is_plain_scalar_leaf(field_row.field_type_kind) ->
+                            candidate_matches_unrestricted_scalar(candidate_row, field_row.scalar),
+                        |layout_base|::field_has_scalar_restriction(field_row.field_type_kind) ->
+                            (has_expected_type && candidate_matches_restricted_scalar(candidate_row, field_row)) || candidate_matches_unrestricted_scalar(
+                                candidate_row,
+                                field_row.scalar
+                            ),
+                        |layout_base|::field_has_byte_sequence_carrier(field_row.field_type_kind) ->
+                            match {
+                                has_expected_type && field_row.byte_carrier_kind == |layout_base|::BYTE_CARRIER_BOUNDED_OWNED ->
+                                    candidate_matches_byte_sequence(
+                                        candidate_row,
+                                        |layout_base|::BYTE_CARRIER_BOUNDED_OWNED,
+                                        field_row.byte_capacity,
+                                        |layout_base|::ACCESS_NONE
+                                    ),
+                                access_kind == |layout_base|::ACCESS_SHARED_BORROW && field_row.byte_carrier_kind == |layout_base|::BYTE_CARRIER_BORROWED_VIEW && field_row.byte_carrier_access == |layout_base|::ACCESS_SHARED_BORROW ->
+                                    candidate_matches_byte_sequence(
+                                        candidate_row,
+                                        |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+                                        field_row.byte_capacity,
+                                        |layout_base|::ACCESS_NONE
+                                    ),
+                                _ -> false
+                            },
+                        _ -> false
+                    }
+            },
+        _ -> false
+    }
+}
+
+machine find_matching_leaf_type_loop(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_row: |layout_base|::StructuralFieldRow,
+    leaf_mode: u8,
+    access_kind: u8,
+    cursor_index: u64,
+    match_count: u64,
+    matched_type_identity: u64
+) -> u64
+    requires cursor_index <= type_count && type_count <= type_rows.length
+    terminates by type_count - cursor_index
+{
+    match cursor_index == type_count {
+        true ->
+            match match_count == 1u64 {
+                true -> matched_type_identity,
+                false -> 0u64
+            },
+        false -> {
+            let candidate_row: |layout_base|::StructuralTypeRow = type_rows[cursor_index];
+            match declaration_matches_field_leaf(candidate_row, field_row, leaf_mode, access_kind, false) {
+                true ->
+                    match match_count == 0u64 {
+                        false -> 0u64,
+                        true ->
+                            find_matching_leaf_type_loop(
+                                type_rows,
+                                type_count,
+                                field_row,
+                                leaf_mode,
+                                access_kind,
+                                cursor_index + 1u64,
+                                1u64,
+                                candidate_row.type_identity
+                            )
+                    },
+                false ->
+                    find_matching_leaf_type_loop(
+                        type_rows,
+                        type_count,
+                        field_row,
+                        leaf_mode,
+                        access_kind,
+                        cursor_index + 1u64,
+                        match_count,
+                        matched_type_identity
+                    )
+            }
+        }
+    }
+}
+
+public machine projected_storage_declaration(
+    projected: ProjectedStorage,
+    root_type: u64,
+    has_expected_type: bool,
+    expected_type: u64,
+    leaf_mode: u8,
+    access_kind: u8,
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow]
+) -> DeclarationResolveResult {
+    match is_valid_leaf_mode(leaf_mode) && |layout_base|::is_valid_optional_access_kind(access_kind) && type_count <= type_rows.length {
+        false -> DeclarationResolveResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: root_type,
+                type_identity: 0u64
+            },
+        true ->
+            match leaf_mode == LEAF_MODE_BORROWED && (access_kind == |layout_base|::ACCESS_OWNED || access_kind == |layout_base|::ACCESS_NONE) {
+                true ->
+                    DeclarationResolveResult {
+                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                        offending_type: root_type,
+                        type_identity: 0u64
+                    },
+                false ->
+                    match projected.storage_kind == PROJECTED_STORAGE_DECLARATION {
+                        true ->
+                            DeclarationResolveResult {
+                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                offending_type: 0u64,
+                                type_identity: projected.type_identity
+                            },
+                        false ->
+                            match projected.storage_kind == PROJECTED_STORAGE_FIELD && projected.field_row_index < field_rows.length {
+                                false ->
+                                    DeclarationResolveResult {
+                                        status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                                        offending_type: root_type,
+                                        type_identity: 0u64
+                                    },
+                                true -> {
+                                    let field_row: |layout_base|::StructuralFieldRow = field_rows[projected.field_row_index];
+                                    match field_row.field_type_kind == |layout_base|::FIELD_TYPE_STRUCTURAL {
+                                        true ->
+                                            DeclarationResolveResult {
+                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                offending_type: 0u64,
+                                                type_identity: field_row.structural_target
+                                            },
+                                        false ->
+                                            match has_expected_type {
+                                                true -> {
+                                                    let expected_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                                        type_rows,
+                                                        type_count,
+                                                        expected_type
+                                                    );
+                                                    match expected_lookup.found && declaration_matches_field_leaf(
+                                                            expected_lookup.row,
+                                                            field_row,
+                                                            leaf_mode,
+                                                            access_kind,
+                                                            true
+                                                        ) {
+                                                        true ->
+                                                            DeclarationResolveResult {
+                                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                offending_type: 0u64,
+                                                                type_identity: expected_type
+                                                            },
+                                                        false ->
+                                                            DeclarationResolveResult {
+                                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                offending_type: expected_type,
+                                                                type_identity: 0u64
+                                                            }
+                                                    }
+                                                },
+                                                false -> {
+                                                    let inline_candidate: u64 = match field_row.inline_carrier_type != 0u64 {
+                                                        true -> {
+                                                            let inline_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                                                type_rows,
+                                                                type_count,
+                                                                field_row.inline_carrier_type
+                                                            );
+                                                            match inline_lookup.found && declaration_matches_field_leaf(
+                                                                    inline_lookup.row,
+                                                                    field_row,
+                                                                    leaf_mode,
+                                                                    access_kind,
+                                                                    false
+                                                                ) {
+                                                                true -> field_row.inline_carrier_type,
+                                                                false -> 0u64
+                                                            }
+                                                        },
+                                                        false -> 0u64
+                                                    };
+                                                    let resolved_id: u64 = match inline_candidate != 0u64 {
+                                                        true -> inline_candidate,
+                                                        false ->
+                                                            find_matching_leaf_type_loop(
+                                                                type_rows,
+                                                                type_count,
+                                                                field_row,
+                                                                leaf_mode,
+                                                                access_kind,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64
+                                                            )
+                                                    };
+                                                    match resolved_id != 0u64 {
+                                                        true ->
+                                                            DeclarationResolveResult {
+                                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                offending_type: 0u64,
+                                                                type_identity: resolved_id
+                                                            },
+                                                        false ->
+                                                            DeclarationResolveResult {
+                                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                offending_type: root_type,
+                                                                type_identity: 0u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine storage_projection_path(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    has_expected_type: bool,
+    expected_type: u64,
+    leaf_mode: u8,
+    access_kind: u8,
+    output_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> RuntimeProjectionResult {
+    let storage: RuntimeStorageProjectionResult = runtime_storage_projection(
+        type_rows,
+        type_count,
+        field_rows,
+        sum_cases,
+        placed_layouts,
+        structural_type,
+        segments,
+        segment_start,
+        segment_end,
+        output_indices
+    );
+    match storage.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+        false ->
+            RuntimeProjectionResult {
+                status: storage.status,
+                offending_type: storage.offending_type,
+                selected_type: 0u64,
+                shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32,
+                index_count: storage.index_count
+            },
+        true -> {
+            let declaration: DeclarationResolveResult = projected_storage_declaration(
+                storage.selected_storage,
+                structural_type,
+                has_expected_type,
+                expected_type,
+                leaf_mode,
+                access_kind,
+                type_rows,
+                type_count,
+                field_rows
+            );
+            match declaration.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                false ->
+                    RuntimeProjectionResult {
+                        status: declaration.status,
+                        offending_type: declaration.offending_type,
+                        selected_type: 0u64,
+                        shape: |layout_base|::invalid_value_shape(),
+                        byte_offset: 0u32,
+                        index_count: storage.index_count
+                    },
+                true ->
+                    RuntimeProjectionResult {
+                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                        offending_type: 0u64,
+                        selected_type: declaration.type_identity,
+                        shape: storage.shape,
+                        byte_offset: storage.byte_offset,
+                        index_count: storage.index_count
+                    }
+            }
+        }
+    }
+}
+
+public machine byte_element_scalar_descriptor(
+) -> |layout_base|::ScalarDescriptor {
+    |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_FIXED_INTEGER,
+        sign: |layout_base|::SCALAR_SIGN_UNSIGNED,
+        bit_width: 8u16,
+        is_compare_exchange_only: false,
+        is_atomic_supported: true
+    }
+}
+
+machine find_primitive_scalar_type_loop(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    target_scalar: |layout_base|::ScalarDescriptor,
+    cursor_index: u64,
+    match_count: u64,
+    matched_type_identity: u64
+) -> u64
+    requires cursor_index <= type_count && type_count <= type_rows.length
+    terminates by type_count - cursor_index
+{
+    match cursor_index == type_count {
+        true ->
+            match match_count == 1u64 {
+                true -> matched_type_identity,
+                false -> 0u64
+            },
+        false -> {
+            let candidate_row: |layout_base|::StructuralTypeRow = type_rows[cursor_index];
+            match candidate_matches_unrestricted_scalar(candidate_row, target_scalar) {
+                true ->
+                    match match_count == 0u64 {
+                        false -> 0u64,
+                        true -> find_primitive_scalar_type_loop(type_rows, type_count, target_scalar, cursor_index + 1u64, 1u64, candidate_row.type_identity)
+                    },
+                false -> find_primitive_scalar_type_loop(type_rows, type_count, target_scalar, cursor_index + 1u64, match_count, matched_type_identity)
+            }
+        }
+    }
+}
+
+public machine contiguous_byte_sequence_element(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    output_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> ByteElementProjectionResult {
+    match segment_start < segment_end && segment_end <= segments.length {
+        false -> ByteElementProjectionResult {
+                valid: false,
+                scalar: |layout_base|::empty_scalar_descriptor(),
+                byte_offset: 0u32,
+                index_count: 0u64
+            },
+        true -> {
+            let last_index: u64 = segment_end - 1u64;
+            let selector: |layout_base|::PathSegment = segments[last_index];
+            match selector.kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX || selector.kind == |layout_base|::SEGMENT_KIND_RUNTIME_INDEX {
+                false -> ByteElementProjectionResult {
+                        valid: false,
+                        scalar: |layout_base|::empty_scalar_descriptor(),
+                        byte_offset: 0u32,
+                        index_count: 0u64
+                    },
+                true -> {
+                    let prefix_projection: RuntimeProjectionResult = storage_projection_path(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        structural_type,
+                        segments,
+                        segment_start,
+                        last_index,
+                        false,
+                        0u64,
+                        LEAF_MODE_CANONICAL,
+                        |layout_base|::ACCESS_NONE,
+                        output_indices
+                    );
+                    match prefix_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                        false ->
+                            ByteElementProjectionResult {
+                                valid: false,
+                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                byte_offset: 0u32,
+                                index_count: 0u64
+                            },
+                        true -> {
+                            let carrier_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                type_rows,
+                                type_count,
+                                prefix_projection.selected_type
+                            );
+                            match carrier_lookup.found && carrier_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_BYTE_SEQUENCE && |layout_base|::is_valid_byte_carrier_kind(carrier_lookup.row.byte_carrier_kind) {
+                                false ->
+                                    ByteElementProjectionResult {
+                                        valid: false,
+                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                        byte_offset: 0u32,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    let payload_base: u32 = match carrier_lookup.row.byte_carrier_kind == |layout_base|::BYTE_CARRIER_BOUNDED_OWNED {
+                                        true -> 8u32,
+                                        false -> 0u32
+                                    };
+                                    let has_extent: bool = carrier_lookup.row.byte_carrier_kind != |layout_base|::BYTE_CARRIER_BORROWED_VIEW;
+                                    let payload_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                        prefix_projection.byte_offset,
+                                        payload_base
+                                    );
+                                    match payload_offset.valid {
+                                        false ->
+                                            ByteElementProjectionResult {
+                                                valid: false,
+                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                byte_offset: 0u32,
+                                                index_count: 0u64
+                                            },
+                                        true ->
+                                            match selector.kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX {
+                                                true ->
+                                                    match (!has_extent || selector.fixed_index < carrier_lookup.row.byte_capacity) && selector.fixed_index <= |layout_base|::MAXIMUM_U32_AS_U64 {
+                                                        false ->
+                                                            ByteElementProjectionResult {
+                                                                valid: false,
+                                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                byte_offset: 0u32,
+                                                                index_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            let final_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                payload_offset.value,
+                                                                selector.fixed_index as u32
+                                                            );
+                                                            match final_offset.valid {
+                                                                false ->
+                                                                    ByteElementProjectionResult {
+                                                                        valid: false,
+                                                                        scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                        byte_offset: 0u32,
+                                                                        index_count: 0u64
+                                                                    },
+                                                                true ->
+                                                                    ByteElementProjectionResult {
+                                                                        valid: true,
+                                                                        scalar: byte_element_scalar_descriptor(),
+                                                                        byte_offset: final_offset.value,
+                                                                        index_count: prefix_projection.index_count
+                                                                    }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match prefix_projection.index_count < output_indices.length {
+                                                        false ->
+                                                            ByteElementProjectionResult {
+                                                                valid: false,
+                                                                scalar: |layout_base|::empty_scalar_descriptor(),
+                                                                byte_offset: 0u32,
+                                                                index_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            output_indices[prefix_projection.index_count] = |layout_base|::RuntimeIndex {
+                                                                index_value: selector.index_value,
+                                                                stride: 1u32,
+                                                                has_extent: has_extent,
+                                                                extent: match has_extent {
+                                                                    true -> carrier_lookup.row.byte_capacity,
+                                                                    false -> 0u64
+                                                                },
+                                                                obligation_identity: selector.obligation_identity
+                                                            };
+                                                            ByteElementProjectionResult {
+                                                                valid: true,
+                                                                scalar: byte_element_scalar_descriptor(),
+                                                                byte_offset: payload_offset.value,
+                                                                index_count: prefix_projection.index_count + 1u64
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine runtime_projection_with_leaf_mode(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    has_expected_type: bool,
+    expected_type: u64,
+    leaf_mode: u8,
+    access_kind: u8,
+    output_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> RuntimeProjectionResult {
+    match is_valid_leaf_mode(leaf_mode) && |layout_base|::is_valid_optional_access_kind(access_kind) && type_count <= type_rows.length && segment_start <= segment_end
+            && segment_end <= segments.length {
+        false ->
+            RuntimeProjectionResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: structural_type,
+                selected_type: 0u64,
+                shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32,
+                index_count: 0u64
+            },
+        true ->
+            match leaf_mode == LEAF_MODE_BORROWED && (access_kind == |layout_base|::ACCESS_OWNED || access_kind == |layout_base|::ACCESS_NONE) {
+                true ->
+                    RuntimeProjectionResult {
+                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                        offending_type: structural_type,
+                        selected_type: 0u64,
+                        shape: |layout_base|::invalid_value_shape(),
+                        byte_offset: 0u32,
+                        index_count: 0u64
+                    },
+                false -> {
+                    let root_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, structural_type);
+                    match segment_start < segment_end && root_lookup.found && root_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_BYTE_SEQUENCE {
+                        true -> {
+                            let byte_projection: ByteElementProjectionResult = contiguous_byte_sequence_element(
+                                type_rows,
+                                type_count,
+                                field_rows,
+                                sum_cases,
+                                placed_layouts,
+                                structural_type,
+                                segments,
+                                segment_start,
+                                segment_end,
+                                output_indices
+                            );
+                            match byte_projection.valid {
+                                false ->
+                                    RuntimeProjectionResult {
+                                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                        offending_type: structural_type,
+                                        selected_type: 0u64,
+                                        shape: |layout_base|::invalid_value_shape(),
+                                        byte_offset: 0u32,
+                                        index_count: 0u64
+                                    },
+                                true -> {
+                                    let endpoint_type: u64 = match has_expected_type {
+                                        true -> {
+                                            let expected_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                                type_rows,
+                                                type_count,
+                                                expected_type
+                                            );
+                                            match expected_lookup.found && candidate_matches_unrestricted_scalar(expected_lookup.row, byte_projection.scalar) {
+                                                true -> expected_type,
+                                                false -> 0u64
+                                            }
+                                        },
+                                        false -> find_primitive_scalar_type_loop(type_rows, type_count, byte_projection.scalar, 0u64, 0u64, 0u64)
+                                    };
+                                    match endpoint_type != 0u64 {
+                                        false ->
+                                            RuntimeProjectionResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                                offending_type: match has_expected_type {
+                                                    true -> expected_type,
+                                                    false -> structural_type
+                                                },
+                                                selected_type: 0u64,
+                                                shape: |layout_base|::invalid_value_shape(),
+                                                byte_offset: 0u32,
+                                                index_count: 0u64
+                                            },
+                                        true -> {
+                                            let endpoint_shape: |layout_base|::ShapeLookupResult = |layout_base|::structural_shape(
+                                                type_rows,
+                                                type_count,
+                                                endpoint_type
+                                            );
+                                            match endpoint_shape.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                false ->
+                                                    RuntimeProjectionResult {
+                                                        status: endpoint_shape.status,
+                                                        offending_type: endpoint_shape.offending_type,
+                                                        selected_type: 0u64,
+                                                        shape: |layout_base|::invalid_value_shape(),
+                                                        byte_offset: 0u32,
+                                                        index_count: 0u64
+                                                    },
+                                                true ->
+                                                    RuntimeProjectionResult {
+                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                        offending_type: 0u64,
+                                                        selected_type: endpoint_type,
+                                                        shape: endpoint_shape.shape,
+                                                        byte_offset: byte_projection.byte_offset,
+                                                        index_count: byte_projection.index_count
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            storage_projection_path(
+                                type_rows,
+                                type_count,
+                                field_rows,
+                                sum_cases,
+                                placed_layouts,
+                                structural_type,
+                                segments,
+                                segment_start,
+                                segment_end,
+                                has_expected_type,
+                                expected_type,
+                                leaf_mode,
+                                access_kind,
+                                output_indices
+                            )
+                    }
+                }
+            }
+    }
+}
+
+public machine runtime_descriptor_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    output_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> RuntimeProjectionResult {
+    runtime_projection_with_leaf_mode(
+        type_rows,
+        type_count,
+        field_rows,
+        sum_cases,
+        placed_layouts,
+        structural_type,
+        segments,
+        segment_start,
+        segment_end,
+        false,
+        0u64,
+        LEAF_MODE_DESCRIPTOR,
+        |layout_base|::ACCESS_NONE,
+        output_indices
+    )
+}
+
+public machine runtime_projection(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_start: u64,
+    segment_end: u64,
+    output_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> RuntimeProjectionResult {
+    runtime_projection_with_leaf_mode(
+        type_rows,
+        type_count,
+        field_rows,
+        sum_cases,
+        placed_layouts,
+        structural_type,
+        segments,
+        segment_start,
+        segment_end,
+        false,
+        0u64,
+        LEAF_MODE_CANONICAL,
+        |layout_base|::ACCESS_NONE,
+        output_indices
+    )
+}
+
+public machine resolve_structural_projection_path(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> StaticProjectionResult {
+    let projected: RuntimeProjectionResult = storage_projection_path(
+        type_rows,
+        type_count,
+        field_rows,
+        sum_cases,
+        placed_layouts,
+        structural_type,
+        segments,
+        0u64,
+        segment_count,
+        false,
+        0u64,
+        LEAF_MODE_CANONICAL,
+        |layout_base|::ACCESS_NONE,
+        scratch_indices
+    );
+    match projected.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+        false ->
+            StaticProjectionResult {
+                status: projected.status,
+                offending_type: projected.offending_type,
+                selected_type: 0u64,
+                shape: |layout_base|::invalid_value_shape(),
+                byte_offset: 0u32
+            },
+        true ->
+            match projected.index_count == 0u64 {
+                false ->
+                    StaticProjectionResult {
+                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                        offending_type: structural_type,
+                        selected_type: 0u64,
+                        shape: |layout_base|::invalid_value_shape(),
+                        byte_offset: 0u32
+                    },
+                true ->
+                    StaticProjectionResult {
+                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                        offending_type: 0u64,
+                        selected_type: projected.selected_type,
+                        shape: projected.shape,
+                        byte_offset: projected.byte_offset
+                    }
+            }
+    }
+}
+
+public machine byte_sequence_field_geometry(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> ByteSequenceFieldGeometryResult {
+    match segment_count <= segments.length {
+        false ->
+            ByteSequenceFieldGeometryResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: structural_type,
+                found: false,
+                byte_offset: 0u32,
+                byte_carrier_kind: 0u8,
+                byte_capacity: 0u64
+            },
+        true ->
+            match segment_count > 0u64 && segments[segment_count - 1u64].kind == |layout_base|::SEGMENT_KIND_FIELD {
+                false ->
+                    ByteSequenceFieldGeometryResult {
+                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                        offending_type: 0u64,
+                        found: false,
+                        byte_offset: 0u32,
+                        byte_carrier_kind: 0u8,
+                        byte_capacity: 0u64
+                    },
+                true -> {
+                    let projected: RuntimeStorageProjectionResult = runtime_storage_projection(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        structural_type,
+                        segments,
+                        0u64,
+                        segment_count,
+                        scratch_indices
+                    );
+                    match projected.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                        false ->
+                            ByteSequenceFieldGeometryResult {
+                                status: projected.status,
+                                offending_type: projected.offending_type,
+                                found: false,
+                                byte_offset: 0u32,
+                                byte_carrier_kind: 0u8,
+                                byte_capacity: 0u64
+                            },
+                        true ->
+                            match projected.index_count == 0u64 {
+                                false ->
+                                    ByteSequenceFieldGeometryResult {
+                                        status: |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE,
+                                        offending_type: structural_type,
+                                        found: false,
+                                        byte_offset: 0u32,
+                                        byte_carrier_kind: 0u8,
+                                        byte_capacity: 0u64
+                                    },
+                                true ->
+                                    match projected.selected_storage.storage_kind == PROJECTED_STORAGE_FIELD && projected.selected_storage.field_row_index < field_rows.length {
+                                        false ->
+                                            ByteSequenceFieldGeometryResult {
+                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                offending_type: 0u64,
+                                                found: false,
+                                                byte_offset: 0u32,
+                                                byte_carrier_kind: 0u8,
+                                                byte_capacity: 0u64
+                                            },
+                                        true -> {
+                                            let field_row: |layout_base|::StructuralFieldRow = field_rows[projected.selected_storage.field_row_index];
+                                            match |layout_base|::field_has_byte_sequence_carrier(field_row.field_type_kind) && |layout_base|::is_valid_byte_carrier_kind(field_row.byte_carrier_kind) {
+                                                false ->
+                                                    ByteSequenceFieldGeometryResult {
+                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                        offending_type: 0u64,
+                                                        found: false,
+                                                        byte_offset: 0u32,
+                                                        byte_carrier_kind: 0u8,
+                                                        byte_capacity: 0u64
+                                                    },
+                                                true ->
+                                                    ByteSequenceFieldGeometryResult {
+                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                        offending_type: 0u64,
+                                                        found: true,
+                                                        byte_offset: projected.byte_offset,
+                                                        byte_carrier_kind: field_row.byte_carrier_kind,
+                                                        byte_capacity: field_row.byte_capacity
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine bounded_byte_field_geometry(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    structural_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> BoundedByteFieldGeometryResult {
+    let sequence_geometry: ByteSequenceFieldGeometryResult = byte_sequence_field_geometry(
+        type_rows,
+        type_count,
+        field_rows,
+        sum_cases,
+        placed_layouts,
+        structural_type,
+        segments,
+        segment_count,
+        scratch_indices
+    );
+    match sequence_geometry.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+        false ->
+            BoundedByteFieldGeometryResult {
+                status: sequence_geometry.status,
+                offending_type: sequence_geometry.offending_type,
+                found: false,
+                byte_offset: 0u32,
+                byte_capacity: 0u64
+            },
+        true ->
+            match sequence_geometry.found && sequence_geometry.byte_carrier_kind == |layout_base|::BYTE_CARRIER_BOUNDED_OWNED {
+                false ->
+                    BoundedByteFieldGeometryResult {
+                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                        offending_type: 0u64,
+                        found: false,
+                        byte_offset: 0u32,
+                        byte_capacity: 0u64
+                    },
+                true ->
+                    BoundedByteFieldGeometryResult {
+                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                        offending_type: 0u64,
+                        found: true,
+                        byte_offset: sequence_geometry.byte_offset,
+                        byte_capacity: sequence_geometry.byte_capacity
+                    }
+            }
+    }
+}

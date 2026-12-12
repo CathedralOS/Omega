@@ -1,0 +1,1428 @@
+// Function signature preparation, fixed and mixed scalar ABI derivation,
+// function instruction/storage contract retention, and unsupported scalar
+// boundary call detection for target lowering.
+//
+// Mirrors:
+// - `function_signature/function_signature.rs` (`integer_parameters`, `prepare_function_signature`, `PreparedFunctionSignature::parameter`)
+// - `function_signature/scalar_abi.rs` (`derive_fixed_scalar_function_abi`, `derive_mixed_structural_scalar_function_abi`)
+// - `function_contract.rs` (`instructions`, `retain`)
+// - `function/native_boundaries.rs` (`unsupported_scalar_call`)
+// with fail-closed validation and total structural termination proofs.
+
+use scalar_and_structural_shapes.omg as abi_shapes;
+
+// AbstractFunctionResult kind.
+public const FUNCTION_RESULT_UNIT: u8 = 0u8;
+public const FUNCTION_RESULT_SCALAR: u8 = 1u8;
+public const FUNCTION_RESULT_STRUCTURAL: u8 = 2u8;
+
+// ABI and signature preparation status codes.
+public const ABI_STATUS_SUCCESS: u8 = 0u8;
+public const ABI_STATUS_NOT_APPLICABLE: u8 = 1u8;
+public const ABI_STATUS_VALUE_TYPE_MISMATCH: u8 = 2u8;
+public const ABI_STATUS_UNIT_FUNCTION_HAS_SCALAR_PARAMETERS: u8 = 3u8;
+public const ABI_STATUS_UNIT_SCALAR_CALL_TARGET_ABI_MISMATCH: u8 = 4u8;
+public const ABI_STATUS_ABI_PARAMETER_COUNT_MISMATCH: u8 = 5u8;
+public const ABI_STATUS_UNSUPPORTED_SCALAR_PARAMETER_PLACEMENT: u8 = 6u8;
+public const ABI_STATUS_FIXED_SCALAR_PLAN_MISSING_RESULT: u8 = 7u8;
+public const ABI_STATUS_SIGNATURE_ERROR: u8 = 8u8;
+public const ABI_STATUS_INVALID_RESULT_KIND: u8 = 9u8;
+public const ABI_STATUS_CAPACITY_EXCEEDED: u8 = 10u8;
+
+// Function contract instruction and plan retention status codes.
+public const CONTRACT_STATUS_SUCCESS: u8 = 0u8;
+public const CONTRACT_STATUS_NO_TERMINATOR: u8 = 1u8;
+public const CONTRACT_STATUS_ROSTER_MISMATCH: u8 = 2u8;
+public const CONTRACT_STATUS_MULTIPLE_SCALAR_DEFINITIONS: u8 = 3u8;
+public const CONTRACT_STATUS_MISSING_OPERATION_IDENTITY: u8 = 4u8;
+public const CONTRACT_STATUS_ORDINARY_AFTER_CLEANUP: u8 = 5u8;
+public const CONTRACT_STATUS_FUNCTION_ROSTER_DIFFERS: u8 = 6u8;
+public const CONTRACT_STATUS_FUNCTION_IDENTITY_DIFFERS: u8 = 7u8;
+public const CONTRACT_STATUS_CAPACITY_EXCEEDED: u8 = 8u8;
+
+// InvocationSite kind.
+public const INVOCATION_SITE_OPERATION: u8 = 0u8;
+public const INVOCATION_SITE_EXTERNAL_COMPLETION: u8 = 1u8;
+
+// BoundarySettlementRealization family.
+public const REALIZATION_FAMILY_BUILTIN: u8 = 0u8;
+public const REALIZATION_FAMILY_NORMALIZED_FOREIGN_CALL: u8 = 1u8;
+
+// BoundaryRealization builtin variants (exact 18 variants).
+public const BUILTIN_EMPTY_RUN_RELEASE: u8 = 0u8;
+public const BUILTIN_RUN_PARTITION: u8 = 1u8;
+public const BUILTIN_RUN_SLICE: u8 = 2u8;
+public const BUILTIN_BYTE_RUN: u8 = 3u8;
+public const BUILTIN_ZEROED_RUN: u8 = 4u8;
+public const BUILTIN_STATIC_INTERRUPT: u8 = 5u8;
+public const BUILTIN_ACCESS_LIFECYCLE: u8 = 6u8;
+public const BUILTIN_PROGRAM_IMAGE_RETAINED_SUFFIX_START: u8 = 7u8;
+public const BUILTIN_WASM_INTRINSIC: u8 = 8u8;
+public const BUILTIN_ACCESSOR_SCALAR_ACCESS: u8 = 9u8;
+public const BUILTIN_METADATA_ONLY_PORT: u8 = 10u8;
+public const BUILTIN_DIRECT_PORT_READ_U8: u8 = 11u8;
+public const BUILTIN_LINUX_WRITE_LINE: u8 = 12u8;
+public const BUILTIN_HOSTED_EXIT_PROCESS_I32: u8 = 13u8;
+public const BUILTIN_HOSTED_READ_BYTE: u8 = 14u8;
+public const BUILTIN_HOSTED_WRITE_BYTE_I32: u8 = 15u8;
+public const BUILTIN_CLAIM_COMPLETION_ONLY: u8 = 16u8;
+public const BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC: u8 = 17u8;
+
+const MAXIMUM_U32_AS_U64: u64 = 4294967295u64;
+
+public data ScalarParameterInput [copy] {
+    value_id: u32;
+    scalar_type: |abi_shapes|::ScalarTypeDescriptor;
+}
+
+public data StructuralParameterInput [copy] {
+    place_id: u32;
+    structural_type: u32;
+    multiplicity: u8;
+    access_kind: u8;
+    qualification_hash: u64;
+}
+
+public data KnownIntegerParameter [copy] {
+    value_id: u32;
+    parameter_index: u32;
+    integer_carrier: u8;
+    integer_sign: u8;
+    integer_bits: u16;
+}
+
+public data IntegerParametersResult [copy] {
+    status: u8;
+    count: u64;
+    offending_machine: u32;
+}
+
+public data FunctionResultInput [copy] {
+    result_kind: u8;
+    scalar_value_id: u32;
+    scalar_type: |abi_shapes|::ScalarTypeDescriptor;
+    structural_type: u32;
+    structural_home_valid: bool;
+    structural_home_shape: |abi_shapes|::ValueShape;
+}
+
+public data EvaluatedCallPlan [copy] {
+    calling_policy: u8;
+    parameter_count: u64;
+    has_result: bool;
+    result_shape: |abi_shapes|::ValueShape;
+}
+
+public data PreparedScalarParameter [copy] {
+    value_id: u32;
+    scalar_type: |abi_shapes|::ScalarTypeDescriptor;
+    placement_shape: |abi_shapes|::ValueShape;
+}
+
+public data PreparedStructuralParameter [copy] {
+    place_id: u32;
+    structural_type: u32;
+    multiplicity: u8;
+    access_kind: u8;
+    qualification_hash: u64;
+    shape: |abi_shapes|::ValueShape;
+    placement_shape: |abi_shapes|::ValueShape;
+}
+
+public data PreparedSignatureResult [copy] {
+    status: u8;
+    scalar_count: u64;
+    structural_count: u64;
+    has_result: bool;
+    result_shape: |abi_shapes|::ValueShape;
+    offending_id: u32;
+}
+
+public data FixedScalarAbiResult [copy] {
+    status: u8;
+    parameter_count: u64;
+    has_result: bool;
+    result_value_id: u32;
+    result_shape: |abi_shapes|::ValueShape;
+    offending_id: u32;
+}
+
+public data MixedStructuralScalarAbiResult [copy] {
+    status: u8;
+    scalar_parameter_count: u64;
+    structural_parameter_count: u64;
+    result_value_id: u32;
+    result_shape: |abi_shapes|::ValueShape;
+    offending_id: u32;
+}
+
+public data OptimizationNodeSummary [copy] {
+    has_psi_operation: bool;
+    psi_operation: u32;
+    definition_count: u32;
+    single_definition_value: u32;
+    work_units: u64;
+    effect_input: u32;
+    effect_output: u32;
+    ownership_count: u32;
+}
+
+public data TargetOperationSummary [copy] {
+    is_cleanup_call: bool;
+    operation_tag: u32;
+}
+
+public data RetainedInstructionRow [copy] {
+    has_source: bool;
+    psi_operation: u32;
+    has_result: bool;
+    result_value: u32;
+    work_units: u64;
+    effect_input: u32;
+    effect_output: u32;
+    ownership_count: u32;
+    operation_tag: u32;
+}
+
+public data InstructionContractResult [copy] {
+    status: u8;
+    ordinary_count: u64;
+    total_count: u64;
+}
+
+public data FunctionContractInput [copy] {
+    source_machine: u32;
+    unit_machine: u32;
+    target_machine: u32;
+    has_mixed_structural_scalar_abi: bool;
+    graph_parameter_count: u32;
+    declared_place_count: u32;
+}
+
+public data FunctionContractResult [copy] {
+    status: u8;
+    offending_machine: u32;
+}
+
+public data BoundaryCallOperationEntry [copy] {
+    is_boundary_call: bool;
+    psi_operation: u32;
+    boundary_id: u32;
+    scalar_argument_count: u32;
+}
+
+public data SelectedCallKey [copy] {
+    machine_id: u32;
+    invocation_site_kind: u8;
+    invocation_site_id: u32;
+    boundary_id: u32;
+}
+
+public data SettlementRealizationEntry [copy] {
+    boundary_id: u32;
+    realization_family: u8;
+    builtin_kind: u8;
+}
+
+public data UnsupportedScalarCallResult [copy] {
+    found_unsupported: bool;
+    psi_operation: u32;
+    boundary_id: u32;
+}
+
+machine collect_integer_parameters_loop(
+    machine_id: u32,
+    parameters: @[ScalarParameterInput],
+    parameter_count: u64,
+    parameter_index: u64,
+    output_integers: @mutable [KnownIntegerParameter],
+    written_count: u64
+) -> IntegerParametersResult
+    requires parameter_index <= parameter_count && parameter_count <= parameters.length
+    requires written_count <= output_integers.length
+    terminates by parameter_count - parameter_index
+{
+    match parameter_index == parameter_count {
+        true -> IntegerParametersResult {
+                status: ABI_STATUS_SUCCESS,
+                count: written_count,
+                offending_machine: 0u32
+            },
+        false -> {
+            let parameter: ScalarParameterInput = parameters[parameter_index];
+            match |abi_shapes|::is_valid_scalar_descriptor_tags(parameter.scalar_type) {
+                false -> IntegerParametersResult {
+                        status: ABI_STATUS_VALUE_TYPE_MISMATCH,
+                        count: written_count,
+                        offending_machine: machine_id
+                    },
+                true ->
+                    match parameter.scalar_type.scalar_kind == |abi_shapes|::SCALAR_KIND_INTEGER {
+                        false ->
+                            collect_integer_parameters_loop(machine_id, parameters, parameter_count, parameter_index + 1u64, output_integers, written_count),
+                        true ->
+                            match parameter_index <= MAXIMUM_U32_AS_U64 {
+                                false ->
+                                    IntegerParametersResult {
+                                        status: ABI_STATUS_UNIT_FUNCTION_HAS_SCALAR_PARAMETERS,
+                                        count: written_count,
+                                        offending_machine: machine_id
+                                    },
+                                true ->
+                                    match written_count < output_integers.length {
+                                        false ->
+                                            IntegerParametersResult {
+                                                status: ABI_STATUS_CAPACITY_EXCEEDED,
+                                                count: written_count,
+                                                offending_machine: machine_id
+                                            },
+                                        true -> {
+                                            output_integers[written_count] = KnownIntegerParameter {
+                                                value_id: parameter.value_id,
+                                                parameter_index: parameter_index as u32,
+                                                integer_carrier: parameter.scalar_type.integer_carrier,
+                                                integer_sign: parameter.scalar_type.integer_sign,
+                                                integer_bits: parameter.scalar_type.integer_bits
+                                            };
+                                            collect_integer_parameters_loop(
+                                                machine_id,
+                                                parameters,
+                                                parameter_count,
+                                                parameter_index + 1u64,
+                                                output_integers,
+                                                written_count + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_integer_parameters(
+    machine_id: u32,
+    parameters: @[ScalarParameterInput],
+    parameter_count: u64,
+    output_integers: @mutable [KnownIntegerParameter]
+) -> IntegerParametersResult {
+    match parameter_count <= parameters.length {
+        false -> IntegerParametersResult {
+                status: ABI_STATUS_CAPACITY_EXCEEDED,
+                count: 0u64,
+                offending_machine: machine_id
+            },
+        true -> collect_integer_parameters_loop(machine_id, parameters, parameter_count, 0u64, output_integers, 0u64)
+    }
+}
+
+machine find_structural_parameter_loop(
+    parameters: @[PreparedStructuralParameter],
+    parameter_count: u64,
+    place_id: u32,
+    search_index: u64
+) -> u64
+    requires search_index <= parameter_count && parameter_count <= parameters.length
+    terminates by parameter_count - search_index
+{
+    match search_index == parameter_count {
+        true -> parameter_count,
+        false ->
+            match parameters[search_index].place_id == place_id {
+                true -> search_index,
+                false -> find_structural_parameter_loop(parameters, parameter_count, place_id, search_index + 1u64)
+            }
+    }
+}
+
+public machine find_structural_parameter_by_place(
+    parameters: @[PreparedStructuralParameter],
+    parameter_count: u64,
+    place_id: u32
+) -> u64 {
+    match parameter_count <= parameters.length {
+        false -> parameter_count,
+        true -> find_structural_parameter_loop(parameters, parameter_count, place_id, 0u64)
+    }
+}
+
+data ScalarShapesBuildResult [copy] {
+    status: u8;
+    offending_id: u32;
+}
+
+machine build_scalar_parameter_shapes_loop(
+    machine_id: u32,
+    scalar_inputs: @[ScalarParameterInput],
+    scalar_count: u64,
+    parameter_index: u64,
+    scratch_scalar_shapes: @mutable [|abi_shapes|::ValueShape]
+) -> ScalarShapesBuildResult
+    requires parameter_index <= scalar_count && scalar_count <= scalar_inputs.length && scalar_count <= scratch_scalar_shapes.length
+    terminates by scalar_count - parameter_index
+{
+    match parameter_index == scalar_count {
+        true -> ScalarShapesBuildResult { status: ABI_STATUS_SUCCESS, offending_id: 0u32 },
+        false -> {
+            let parameter: ScalarParameterInput = scalar_inputs[parameter_index];
+            match parameter.scalar_type.is_closed {
+                false -> ScalarShapesBuildResult {
+                        status: ABI_STATUS_VALUE_TYPE_MISMATCH,
+                        offending_id: parameter.value_id
+                    },
+                true -> {
+                    let shape_result: |abi_shapes|::ValueShapeResult = |abi_shapes|::internal_scalar_value_shape(parameter.scalar_type);
+                    match shape_result.valid {
+                        false -> ScalarShapesBuildResult {
+                                status: ABI_STATUS_UNIT_FUNCTION_HAS_SCALAR_PARAMETERS,
+                                offending_id: machine_id
+                            },
+                        true -> {
+                            scratch_scalar_shapes[parameter_index] = shape_result.shape;
+                            build_scalar_parameter_shapes_loop(machine_id, scalar_inputs, scalar_count, parameter_index + 1u64, scratch_scalar_shapes)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_structural_formals_loop(
+    structural_inputs: @[StructuralParameterInput],
+    structural_count: u64,
+    formal_index: u64,
+    scratch_formals: @mutable [|abi_shapes|::StructuralFormalInput]
+)
+    requires formal_index <= structural_count && structural_count <= structural_inputs.length && structural_count <= scratch_formals.length
+    terminates by structural_count - formal_index
+{
+    match formal_index == structural_count {
+        true -> {
+        },
+        false -> {
+            let input_parameter: StructuralParameterInput = structural_inputs[formal_index];
+            scratch_formals[formal_index] = |abi_shapes|::StructuralFormalInput {
+                structural_type: input_parameter.structural_type,
+                access_kind: input_parameter.access_kind
+            };
+            build_structural_formals_loop(structural_inputs, structural_count, formal_index + 1u64, scratch_formals)
+        }
+    }
+}
+
+machine verify_and_write_scalar_placements_loop(
+    scalar_inputs: @[ScalarParameterInput],
+    expected_shapes: @[|abi_shapes|::ValueShape],
+    active_plan_shapes: @[|abi_shapes|::ValueShape],
+    scalar_count: u64,
+    parameter_index: u64,
+    output_scalar_parameters: @mutable [PreparedScalarParameter]
+) -> ScalarShapesBuildResult
+    requires parameter_index <= scalar_count
+        && scalar_count <= scalar_inputs.length
+        && scalar_count <= expected_shapes.length
+        && scalar_count <= active_plan_shapes.length
+        && scalar_count <= output_scalar_parameters.length
+    terminates by scalar_count - parameter_index
+{
+    match parameter_index == scalar_count {
+        true -> ScalarShapesBuildResult { status: ABI_STATUS_SUCCESS, offending_id: 0u32 },
+        false -> {
+            let parameter: ScalarParameterInput = scalar_inputs[parameter_index];
+            let placement_shape: |abi_shapes|::ValueShape = active_plan_shapes[parameter_index];
+            match |abi_shapes|::value_shapes_equal(placement_shape, expected_shapes[parameter_index]) {
+                false -> ScalarShapesBuildResult {
+                        status: ABI_STATUS_UNSUPPORTED_SCALAR_PARAMETER_PLACEMENT,
+                        offending_id: parameter.value_id
+                    },
+                true -> {
+                    output_scalar_parameters[parameter_index] = PreparedScalarParameter {
+                        value_id: parameter.value_id,
+                        scalar_type: parameter.scalar_type,
+                        placement_shape: placement_shape
+                    };
+                    verify_and_write_scalar_placements_loop(
+                        scalar_inputs,
+                        expected_shapes,
+                        active_plan_shapes,
+                        scalar_count,
+                        parameter_index + 1u64,
+                        output_scalar_parameters
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine write_structural_placements_loop(
+    structural_inputs: @[StructuralParameterInput],
+    signature_shapes: @[|abi_shapes|::ValueShape],
+    active_plan_shapes: @[|abi_shapes|::ValueShape],
+    scalar_count: u64,
+    structural_count: u64,
+    formal_index: u64,
+    output_structural_parameters: @mutable [PreparedStructuralParameter]
+)
+    requires formal_index <= structural_count && structural_count <= structural_inputs.length && structural_count <= output_structural_parameters.length
+    requires scalar_count <= signature_shapes.length && structural_count <= signature_shapes.length - scalar_count
+    requires scalar_count <= active_plan_shapes.length && structural_count <= active_plan_shapes.length - scalar_count
+    terminates by structural_count - formal_index
+{
+    match formal_index == structural_count {
+        true -> {
+        },
+        false -> {
+            let input_parameter: StructuralParameterInput = structural_inputs[formal_index];
+            let shape_position: u64 = scalar_count + formal_index;
+            output_structural_parameters[formal_index] = PreparedStructuralParameter {
+                place_id: input_parameter.place_id,
+                structural_type: input_parameter.structural_type,
+                multiplicity: input_parameter.multiplicity,
+                access_kind: input_parameter.access_kind,
+                qualification_hash: input_parameter.qualification_hash,
+                shape: signature_shapes[shape_position],
+                placement_shape: active_plan_shapes[shape_position]
+            };
+            write_structural_placements_loop(
+                structural_inputs,
+                signature_shapes,
+                active_plan_shapes,
+                scalar_count,
+                structural_count,
+                formal_index + 1u64,
+                output_structural_parameters
+            )
+        }
+    }
+}
+
+public machine prepare_function_signature(
+    machine_id: u32,
+    target_calling_policy: u8,
+    disable_x86_64_internal_vector128: bool,
+    scalar_inputs: @[ScalarParameterInput],
+    scalar_count: u64,
+    structural_inputs: @[StructuralParameterInput],
+    structural_count: u64,
+    function_result: FunctionResultInput,
+    type_catalog: @[|abi_shapes|::StructuralTypeLayoutEntry],
+    catalog_count: u64,
+    has_scalar_abi: bool,
+    active_plan: EvaluatedCallPlan,
+    active_plan_shapes: @[|abi_shapes|::ValueShape],
+    scratch_scalar_shapes: @mutable [|abi_shapes|::ValueShape],
+    scratch_formals: @mutable [|abi_shapes|::StructuralFormalInput],
+    scratch_signature_shapes: @mutable [|abi_shapes|::ValueShape],
+    output_scalar_parameters: @mutable [PreparedScalarParameter],
+    output_structural_parameters: @mutable [PreparedStructuralParameter]
+) -> PreparedSignatureResult {
+    match |abi_shapes|::is_valid_calling_policy(target_calling_policy) && |abi_shapes|::is_valid_calling_policy(active_plan.calling_policy) {
+        false ->
+            PreparedSignatureResult {
+                status: ABI_STATUS_SIGNATURE_ERROR,
+                scalar_count: 0u64,
+                structural_count: 0u64,
+                has_result: false,
+                result_shape: |abi_shapes|::empty_value_shape(),
+                offending_id: machine_id
+            },
+        true ->
+            match catalog_count <= type_catalog.length && scalar_count <= scalar_inputs.length && scalar_count <= scratch_scalar_shapes.length
+                    && scalar_count <= output_scalar_parameters.length && structural_count <= structural_inputs.length && structural_count <= scratch_formals.length
+                    && structural_count <= output_structural_parameters.length && scalar_count <= scratch_signature_shapes.length && structural_count <= scratch_signature_shapes.length - scalar_count {
+                false ->
+                    PreparedSignatureResult {
+                        status: ABI_STATUS_CAPACITY_EXCEEDED,
+                        scalar_count: 0u64,
+                        structural_count: 0u64,
+                        has_result: false,
+                        result_shape: |abi_shapes|::empty_value_shape(),
+                        offending_id: machine_id
+                    },
+                true -> {
+                    let scalar_shapes_status: ScalarShapesBuildResult = build_scalar_parameter_shapes_loop(
+                        machine_id,
+                        scalar_inputs,
+                        scalar_count,
+                        0u64,
+                        scratch_scalar_shapes
+                    );
+                    match scalar_shapes_status.status == ABI_STATUS_SUCCESS {
+                        false ->
+                            PreparedSignatureResult {
+                                status: scalar_shapes_status.status,
+                                scalar_count: 0u64,
+                                structural_count: 0u64,
+                                has_result: false,
+                                result_shape: |abi_shapes|::empty_value_shape(),
+                                offending_id: scalar_shapes_status.offending_id
+                            },
+                        true -> {
+                            let result_status: u8 = match {
+                                function_result.result_kind == FUNCTION_RESULT_UNIT -> ABI_STATUS_SUCCESS,
+                                function_result.result_kind == FUNCTION_RESULT_STRUCTURAL ->
+                                    match function_result.structural_home_valid {
+                                        true -> ABI_STATUS_SUCCESS,
+                                        false -> ABI_STATUS_SIGNATURE_ERROR
+                                    },
+                                function_result.result_kind == FUNCTION_RESULT_SCALAR ->
+                                    match function_result.scalar_type.is_closed {
+                                        false -> ABI_STATUS_VALUE_TYPE_MISMATCH,
+                                        true -> {
+                                            let internal_result: |abi_shapes|::ValueShapeResult = |abi_shapes|::internal_scalar_value_shape(function_result.scalar_type);
+                                            match internal_result.valid {
+                                                true -> ABI_STATUS_SUCCESS,
+                                                false ->
+                                                    match |abi_shapes|::scalar_expression_shape(function_result.scalar_type, false).valid {
+                                                        true -> ABI_STATUS_SUCCESS,
+                                                        false -> ABI_STATUS_SIGNATURE_ERROR
+                                                    }
+                                            }
+                                        }
+                                    },
+                                _ -> ABI_STATUS_INVALID_RESULT_KIND
+                            };
+                            match result_status == ABI_STATUS_SUCCESS {
+                                false ->
+                                    PreparedSignatureResult {
+                                        status: result_status,
+                                        scalar_count: 0u64,
+                                        structural_count: 0u64,
+                                        has_result: false,
+                                        result_shape: |abi_shapes|::empty_value_shape(),
+                                        offending_id: match function_result.result_kind == FUNCTION_RESULT_SCALAR {
+                                            true -> function_result.scalar_value_id,
+                                            false -> machine_id
+                                        }
+                                    },
+                                true -> {
+                                    let has_expected_result: bool = function_result.result_kind != FUNCTION_RESULT_UNIT;
+                                    let expected_result_shape: |abi_shapes|::ValueShape = match {
+                                        function_result.result_kind == FUNCTION_RESULT_UNIT -> |abi_shapes|::empty_value_shape(),
+                                        function_result.result_kind == FUNCTION_RESULT_STRUCTURAL -> {
+                                            let catalog_entry: |abi_shapes|::CatalogLookupResult = |abi_shapes|::lookup_structural_catalog_entry(
+                                                type_catalog,
+                                                catalog_count,
+                                                function_result.structural_type
+                                            );
+                                            let is_vector128: bool = catalog_entry.found && catalog_entry.entry.is_internal_vector128;
+                                            |abi_shapes|::internal_owned_value_shape(
+                                                target_calling_policy,
+                                                function_result.structural_home_shape,
+                                                is_vector128,
+                                                disable_x86_64_internal_vector128
+                                            )
+                                        },
+                                        _ -> {
+                                            let internal_result: |abi_shapes|::ValueShapeResult = |abi_shapes|::internal_scalar_value_shape(function_result.scalar_type);
+                                            match internal_result.valid {
+                                                true -> internal_result.shape,
+                                                false -> |abi_shapes|::scalar_expression_shape(function_result.scalar_type, false).shape
+                                            }
+                                        }
+                                    };
+                                    build_structural_formals_loop(structural_inputs, structural_count, 0u64, scratch_formals);
+                                    let derived: |abi_shapes|::DerivedSignatureResult = |abi_shapes|::derive_structural_call_signature(
+                                        @scratch_scalar_shapes[..],
+                                        scalar_count,
+                                        @scratch_formals[..],
+                                        structural_count,
+                                        has_expected_result,
+                                        expected_result_shape,
+                                        type_catalog,
+                                        catalog_count,
+                                        target_calling_policy,
+                                        disable_x86_64_internal_vector128,
+                                        scratch_signature_shapes
+                                    );
+                                    match derived.status == |abi_shapes|::SIGNATURE_STATUS_SUCCESS {
+                                        false ->
+                                            PreparedSignatureResult {
+                                                status: ABI_STATUS_SIGNATURE_ERROR,
+                                                scalar_count: 0u64,
+                                                structural_count: 0u64,
+                                                has_result: false,
+                                                result_shape: |abi_shapes|::empty_value_shape(),
+                                                offending_id: derived.offending_type
+                                            },
+                                        true -> {
+                                            let binding_status: u8 = match has_scalar_abi {
+                                                false ->
+                                                    match active_plan.calling_policy == target_calling_policy {
+                                                        true -> ABI_STATUS_SUCCESS,
+                                                        false -> ABI_STATUS_SIGNATURE_ERROR
+                                                    },
+                                                true ->
+                                                    match |abi_shapes|::bind_scalar_call_plan(
+                                                            @scratch_signature_shapes[..],
+                                                            derived.scalar_parameter_count,
+                                                            derived.total_parameter_count,
+                                                            derived.has_result,
+                                                            derived.result_shape,
+                                                            active_plan.calling_policy,
+                                                            active_plan_shapes,
+                                                            active_plan.parameter_count,
+                                                            active_plan.has_result,
+                                                            active_plan.result_shape,
+                                                            target_calling_policy
+                                                        ) {
+                                                        true -> ABI_STATUS_SUCCESS,
+                                                        false -> ABI_STATUS_UNIT_SCALAR_CALL_TARGET_ABI_MISMATCH
+                                                    }
+                                            };
+                                            match binding_status == ABI_STATUS_SUCCESS {
+                                                false ->
+                                                    PreparedSignatureResult {
+                                                        status: binding_status,
+                                                        scalar_count: 0u64,
+                                                        structural_count: 0u64,
+                                                        has_result: false,
+                                                        result_shape: |abi_shapes|::empty_value_shape(),
+                                                        offending_id: machine_id
+                                                    },
+                                                true -> {
+                                                    let expected_total: u64 = scalar_count + structural_count;
+                                                    match active_plan.parameter_count == expected_total && active_plan.parameter_count <= active_plan_shapes.length
+                                                            && scalar_count <= active_plan_shapes.length && structural_count <= active_plan_shapes.length - scalar_count {
+                                                        false ->
+                                                            PreparedSignatureResult {
+                                                                status: ABI_STATUS_ABI_PARAMETER_COUNT_MISMATCH,
+                                                                scalar_count: 0u64,
+                                                                structural_count: 0u64,
+                                                                has_result: false,
+                                                                result_shape: |abi_shapes|::empty_value_shape(),
+                                                                offending_id: machine_id
+                                                            },
+                                                        true -> {
+                                                            let scalar_write: ScalarShapesBuildResult = verify_and_write_scalar_placements_loop(
+                                                                scalar_inputs,
+                                                                @scratch_scalar_shapes[..],
+                                                                active_plan_shapes,
+                                                                scalar_count,
+                                                                0u64,
+                                                                output_scalar_parameters
+                                                            );
+                                                            match scalar_write.status == ABI_STATUS_SUCCESS {
+                                                                false ->
+                                                                    PreparedSignatureResult {
+                                                                        status: scalar_write.status,
+                                                                        scalar_count: 0u64,
+                                                                        structural_count: 0u64,
+                                                                        has_result: false,
+                                                                        result_shape: |abi_shapes|::empty_value_shape(),
+                                                                        offending_id: scalar_write.offending_id
+                                                                    },
+                                                                true -> {
+                                                                    write_structural_placements_loop(
+                                                                        structural_inputs,
+                                                                        @scratch_signature_shapes[..],
+                                                                        active_plan_shapes,
+                                                                        scalar_count,
+                                                                        structural_count,
+                                                                        0u64,
+                                                                        output_structural_parameters
+                                                                    );
+                                                                    PreparedSignatureResult {
+                                                                        status: ABI_STATUS_SUCCESS,
+                                                                        scalar_count: scalar_count,
+                                                                        structural_count: structural_count,
+                                                                        has_result: active_plan.has_result,
+                                                                        result_shape: active_plan.result_shape,
+                                                                        offending_id: 0u32
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine collect_fixed_scalar_shapes_loop(
+    scalar_inputs: @[ScalarParameterInput],
+    scalar_count: u64,
+    parameter_index: u64,
+    scratch_scalar_shapes: @mutable [|abi_shapes|::ValueShape]
+) -> bool
+    requires parameter_index <= scalar_count && scalar_count <= scalar_inputs.length && scalar_count <= scratch_scalar_shapes.length
+    terminates by scalar_count - parameter_index
+{
+    match parameter_index == scalar_count {
+        true -> true,
+        false -> {
+            let shape_result: |abi_shapes|::ValueShapeResult = |abi_shapes|::internal_scalar_value_shape(scalar_inputs[parameter_index].scalar_type);
+            match shape_result.valid {
+                false -> false,
+                true -> {
+                    scratch_scalar_shapes[parameter_index] = shape_result.shape;
+                    collect_fixed_scalar_shapes_loop(scalar_inputs, scalar_count, parameter_index + 1u64, scratch_scalar_shapes)
+                }
+            }
+        }
+    }
+}
+
+public machine derive_fixed_scalar_function_abi(
+    machine_id: u32,
+    structural_parameter_count: u64,
+    entry_claim_count: u64,
+    scalar_inputs: @[ScalarParameterInput],
+    scalar_count: u64,
+    function_result: FunctionResultInput,
+    active_plan: EvaluatedCallPlan,
+    active_plan_shapes: @[|abi_shapes|::ValueShape],
+    scratch_scalar_shapes: @mutable [|abi_shapes|::ValueShape],
+    output_scalar_parameters: @mutable [PreparedScalarParameter]
+) -> FixedScalarAbiResult {
+    match |abi_shapes|::is_valid_calling_policy(active_plan.calling_policy) {
+        false ->
+            FixedScalarAbiResult {
+                status: ABI_STATUS_SIGNATURE_ERROR,
+                parameter_count: 0u64,
+                has_result: false,
+                result_value_id: 0u32,
+                result_shape: |abi_shapes|::empty_value_shape(),
+                offending_id: machine_id
+            },
+        true ->
+            match function_result.result_kind <= FUNCTION_RESULT_STRUCTURAL {
+                false ->
+                    FixedScalarAbiResult {
+                        status: ABI_STATUS_INVALID_RESULT_KIND,
+                        parameter_count: 0u64,
+                        has_result: false,
+                        result_value_id: 0u32,
+                        result_shape: |abi_shapes|::empty_value_shape(),
+                        offending_id: machine_id
+                    },
+                true ->
+                    match structural_parameter_count > 0u64 || entry_claim_count > 0u64 || function_result.result_kind == FUNCTION_RESULT_STRUCTURAL {
+                        true ->
+                            FixedScalarAbiResult {
+                                status: ABI_STATUS_NOT_APPLICABLE,
+                                parameter_count: 0u64,
+                                has_result: false,
+                                result_value_id: 0u32,
+                                result_shape: |abi_shapes|::empty_value_shape(),
+                                offending_id: 0u32
+                            },
+                        false ->
+                            match scalar_count <= scalar_inputs.length && scalar_count <= scratch_scalar_shapes.length && scalar_count <= output_scalar_parameters.length {
+                                false ->
+                                    FixedScalarAbiResult {
+                                        status: ABI_STATUS_CAPACITY_EXCEEDED,
+                                        parameter_count: 0u64,
+                                        has_result: false,
+                                        result_value_id: 0u32,
+                                        result_shape: |abi_shapes|::empty_value_shape(),
+                                        offending_id: machine_id
+                                    },
+                                true -> {
+                                    let result_shape_lookup: |abi_shapes|::ValueShapeResult = match function_result.result_kind == FUNCTION_RESULT_SCALAR {
+                                        true -> |abi_shapes|::internal_scalar_value_shape(function_result.scalar_type),
+                                        false -> |abi_shapes|::ValueShapeResult { valid: true, shape: |abi_shapes|::empty_value_shape() }
+                                    };
+                                    match result_shape_lookup.valid {
+                                        false ->
+                                            FixedScalarAbiResult {
+                                                status: ABI_STATUS_NOT_APPLICABLE,
+                                                parameter_count: 0u64,
+                                                has_result: false,
+                                                result_value_id: 0u32,
+                                                result_shape: |abi_shapes|::empty_value_shape(),
+                                                offending_id: 0u32
+                                            },
+                                        true ->
+                                            match collect_fixed_scalar_shapes_loop(scalar_inputs, scalar_count, 0u64, scratch_scalar_shapes) {
+                                                false ->
+                                                    FixedScalarAbiResult {
+                                                        status: ABI_STATUS_NOT_APPLICABLE,
+                                                        parameter_count: 0u64,
+                                                        has_result: false,
+                                                        result_value_id: 0u32,
+                                                        result_shape: |abi_shapes|::empty_value_shape(),
+                                                        offending_id: 0u32
+                                                    },
+                                                true -> {
+                                                    let wants_result: bool = function_result.result_kind == FUNCTION_RESULT_SCALAR;
+                                                    let result_matches: bool = match wants_result {
+                                                        false -> !active_plan.has_result,
+                                                        true ->
+                                                            active_plan.has_result && |abi_shapes|::value_shapes_equal(
+                                                                active_plan.result_shape,
+                                                                result_shape_lookup.shape
+                                                            )
+                                                    };
+                                                    match result_matches {
+                                                        false ->
+                                                            FixedScalarAbiResult {
+                                                                status: ABI_STATUS_FIXED_SCALAR_PLAN_MISSING_RESULT,
+                                                                parameter_count: 0u64,
+                                                                has_result: false,
+                                                                result_value_id: 0u32,
+                                                                result_shape: |abi_shapes|::empty_value_shape(),
+                                                                offending_id: machine_id
+                                                            },
+                                                        true ->
+                                                            match active_plan.parameter_count == scalar_count && active_plan.parameter_count <= active_plan_shapes.length {
+                                                                false ->
+                                                                    FixedScalarAbiResult {
+                                                                        status: ABI_STATUS_ABI_PARAMETER_COUNT_MISMATCH,
+                                                                        parameter_count: 0u64,
+                                                                        has_result: false,
+                                                                        result_value_id: 0u32,
+                                                                        result_shape: |abi_shapes|::empty_value_shape(),
+                                                                        offending_id: machine_id
+                                                                    },
+                                                                true -> {
+                                                                    let write_status: ScalarShapesBuildResult = verify_and_write_scalar_placements_loop(
+                                                                        scalar_inputs,
+                                                                        @scratch_scalar_shapes[..],
+                                                                        active_plan_shapes,
+                                                                        scalar_count,
+                                                                        0u64,
+                                                                        output_scalar_parameters
+                                                                    );
+                                                                    match write_status.status == ABI_STATUS_SUCCESS {
+                                                                        false ->
+                                                                            FixedScalarAbiResult {
+                                                                                status: write_status.status,
+                                                                                parameter_count: 0u64,
+                                                                                has_result: false,
+                                                                                result_value_id: 0u32,
+                                                                                result_shape: |abi_shapes|::empty_value_shape(),
+                                                                                offending_id: write_status.offending_id
+                                                                            },
+                                                                        true ->
+                                                                            FixedScalarAbiResult {
+                                                                                status: ABI_STATUS_SUCCESS,
+                                                                                parameter_count: scalar_count,
+                                                                                has_result: wants_result,
+                                                                                result_value_id: match wants_result {
+                                                                                    true -> function_result.scalar_value_id,
+                                                                                    false -> 0u32
+                                                                                },
+                                                                                result_shape: match wants_result {
+                                                                                    true -> active_plan.result_shape,
+                                                                                    false -> |abi_shapes|::empty_value_shape()
+                                                                                },
+                                                                                offending_id: 0u32
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine derive_mixed_structural_scalar_function_abi(
+    machine_id: u32,
+    target_calling_policy: u8,
+    disable_x86_64_internal_vector128: bool,
+    scalar_inputs: @[ScalarParameterInput],
+    scalar_count: u64,
+    structural_inputs: @[StructuralParameterInput],
+    structural_count: u64,
+    function_result: FunctionResultInput,
+    type_catalog: @[|abi_shapes|::StructuralTypeLayoutEntry],
+    catalog_count: u64,
+    active_plan: EvaluatedCallPlan,
+    active_plan_shapes: @[|abi_shapes|::ValueShape],
+    scratch_scalar_shapes: @mutable [|abi_shapes|::ValueShape],
+    scratch_formals: @mutable [|abi_shapes|::StructuralFormalInput],
+    scratch_signature_shapes: @mutable [|abi_shapes|::ValueShape],
+    output_scalar_parameters: @mutable [PreparedScalarParameter],
+    output_structural_parameters: @mutable [PreparedStructuralParameter]
+) -> MixedStructuralScalarAbiResult {
+    match |abi_shapes|::is_valid_calling_policy(target_calling_policy) && |abi_shapes|::is_valid_calling_policy(active_plan.calling_policy) && active_plan.calling_policy == target_calling_policy {
+        false ->
+            MixedStructuralScalarAbiResult {
+                status: ABI_STATUS_SIGNATURE_ERROR,
+                scalar_parameter_count: 0u64,
+                structural_parameter_count: 0u64,
+                result_value_id: 0u32,
+                result_shape: |abi_shapes|::empty_value_shape(),
+                offending_id: machine_id
+            },
+        true ->
+            match function_result.result_kind <= FUNCTION_RESULT_STRUCTURAL {
+                false ->
+                    MixedStructuralScalarAbiResult {
+                        status: ABI_STATUS_INVALID_RESULT_KIND,
+                        scalar_parameter_count: 0u64,
+                        structural_parameter_count: 0u64,
+                        result_value_id: 0u32,
+                        result_shape: |abi_shapes|::empty_value_shape(),
+                        offending_id: machine_id
+                    },
+                true ->
+                    match structural_count == 0u64 || function_result.result_kind != FUNCTION_RESULT_SCALAR {
+                        true ->
+                            MixedStructuralScalarAbiResult {
+                                status: ABI_STATUS_NOT_APPLICABLE,
+                                scalar_parameter_count: 0u64,
+                                structural_parameter_count: 0u64,
+                                result_value_id: 0u32,
+                                result_shape: |abi_shapes|::empty_value_shape(),
+                                offending_id: 0u32
+                            },
+                        false ->
+                            match |abi_shapes|::internal_scalar_value_shape(function_result.scalar_type).valid {
+                                false ->
+                                    MixedStructuralScalarAbiResult {
+                                        status: ABI_STATUS_NOT_APPLICABLE,
+                                        scalar_parameter_count: 0u64,
+                                        structural_parameter_count: 0u64,
+                                        result_value_id: 0u32,
+                                        result_shape: |abi_shapes|::empty_value_shape(),
+                                        offending_id: 0u32
+                                    },
+                                true -> {
+                                    let prepared: PreparedSignatureResult = prepare_function_signature(
+                                        machine_id,
+                                        target_calling_policy,
+                                        disable_x86_64_internal_vector128,
+                                        scalar_inputs,
+                                        scalar_count,
+                                        structural_inputs,
+                                        structural_count,
+                                        function_result,
+                                        type_catalog,
+                                        catalog_count,
+                                        false,
+                                        active_plan,
+                                        active_plan_shapes,
+                                        scratch_scalar_shapes,
+                                        scratch_formals,
+                                        scratch_signature_shapes,
+                                        output_scalar_parameters,
+                                        output_structural_parameters
+                                    );
+                                    match prepared.status == ABI_STATUS_SUCCESS {
+                                        false ->
+                                            MixedStructuralScalarAbiResult {
+                                                status: ABI_STATUS_NOT_APPLICABLE,
+                                                scalar_parameter_count: 0u64,
+                                                structural_parameter_count: 0u64,
+                                                result_value_id: 0u32,
+                                                result_shape: |abi_shapes|::empty_value_shape(),
+                                                offending_id: 0u32
+                                            },
+                                        true ->
+                                            match prepared.has_result {
+                                                false ->
+                                                    MixedStructuralScalarAbiResult {
+                                                        status: ABI_STATUS_FIXED_SCALAR_PLAN_MISSING_RESULT,
+                                                        scalar_parameter_count: 0u64,
+                                                        structural_parameter_count: 0u64,
+                                                        result_value_id: 0u32,
+                                                        result_shape: |abi_shapes|::empty_value_shape(),
+                                                        offending_id: machine_id
+                                                    },
+                                                true ->
+                                                    MixedStructuralScalarAbiResult {
+                                                        status: ABI_STATUS_SUCCESS,
+                                                        scalar_parameter_count: prepared.scalar_count,
+                                                        structural_parameter_count: prepared.structural_count,
+                                                        result_value_id: function_result.scalar_value_id,
+                                                        result_shape: prepared.result_shape,
+                                                        offending_id: 0u32
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine find_first_cleanup_call_loop(
+    operations: @[TargetOperationSummary],
+    operation_count: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= operation_count && operation_count <= operations.length
+    ensures result <= operation_count
+    terminates by operation_count - scan_index
+{
+    match scan_index == operation_count {
+        true -> operation_count,
+        false ->
+            match operations[scan_index].is_cleanup_call {
+                true -> scan_index,
+                false -> find_first_cleanup_call_loop(operations, operation_count, scan_index + 1u64)
+            }
+    }
+}
+
+machine retain_instructions_loop(
+    nodes: @[OptimizationNodeSummary],
+    body_count: u64,
+    operations: @[TargetOperationSummary],
+    operation_count: u64,
+    ordinary_count: u64,
+    operation_index: u64,
+    output_instructions: @mutable [RetainedInstructionRow]
+) -> InstructionContractResult
+    requires body_count <= nodes.length
+    requires ordinary_count == body_count
+    requires operation_index <= operation_count && operation_count <= operations.length && operation_count <= output_instructions.length
+    terminates by operation_count - operation_index
+{
+    match operation_index == operation_count {
+        true -> InstructionContractResult {
+                status: CONTRACT_STATUS_SUCCESS,
+                ordinary_count: ordinary_count,
+                total_count: operation_count
+            },
+        false -> {
+            let operation_row: TargetOperationSummary = operations[operation_index];
+            match operation_index < ordinary_count && operation_index < nodes.length {
+                true -> {
+                    let node_row: OptimizationNodeSummary = nodes[operation_index];
+                    match node_row.definition_count > 1u32 {
+                        true -> InstructionContractResult {
+                                status: CONTRACT_STATUS_MULTIPLE_SCALAR_DEFINITIONS,
+                                ordinary_count: 0u64,
+                                total_count: 0u64
+                            },
+                        false ->
+                            match node_row.has_psi_operation {
+                                false ->
+                                    InstructionContractResult {
+                                        status: CONTRACT_STATUS_MISSING_OPERATION_IDENTITY,
+                                        ordinary_count: 0u64,
+                                        total_count: 0u64
+                                    },
+                                true -> {
+                                    output_instructions[operation_index] = RetainedInstructionRow {
+                                        has_source: true,
+                                        psi_operation: node_row.psi_operation,
+                                        has_result: node_row.definition_count == 1u32,
+                                        result_value: match node_row.definition_count == 1u32 {
+                                            true -> node_row.single_definition_value,
+                                            false -> 0u32
+                                        },
+                                        work_units: node_row.work_units,
+                                        effect_input: node_row.effect_input,
+                                        effect_output: node_row.effect_output,
+                                        ownership_count: node_row.ownership_count,
+                                        operation_tag: operation_row.operation_tag
+                                    };
+                                    retain_instructions_loop(
+                                        nodes,
+                                        body_count,
+                                        operations,
+                                        operation_count,
+                                        ordinary_count,
+                                        operation_index + 1u64,
+                                        output_instructions
+                                    )
+                                }
+                            }
+                    }
+                },
+                false ->
+                    match operation_row.is_cleanup_call {
+                        false -> InstructionContractResult {
+                                status: CONTRACT_STATUS_ORDINARY_AFTER_CLEANUP,
+                                ordinary_count: 0u64,
+                                total_count: 0u64
+                            },
+                        true -> {
+                            output_instructions[operation_index] = RetainedInstructionRow {
+                                has_source: false,
+                                psi_operation: 0u32,
+                                has_result: false,
+                                result_value: 0u32,
+                                work_units: 0u64,
+                                effect_input: 0u32,
+                                effect_output: 0u32,
+                                ownership_count: 0u32,
+                                operation_tag: operation_row.operation_tag
+                            };
+                            retain_instructions_loop(
+                                nodes,
+                                body_count,
+                                operations,
+                                operation_count,
+                                ordinary_count,
+                                operation_index + 1u64,
+                                output_instructions
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine retain_block_instruction_contracts(
+    nodes: @[OptimizationNodeSummary],
+    node_count: u64,
+    operations: @[TargetOperationSummary],
+    operation_count: u64,
+    output_instructions: @mutable [RetainedInstructionRow]
+) -> InstructionContractResult {
+    match node_count <= nodes.length && operation_count <= operations.length && operation_count <= output_instructions.length {
+        false -> InstructionContractResult {
+                status: CONTRACT_STATUS_CAPACITY_EXCEEDED,
+                ordinary_count: 0u64,
+                total_count: 0u64
+            },
+        true ->
+            match node_count == 0u64 {
+                true -> InstructionContractResult {
+                        status: CONTRACT_STATUS_NO_TERMINATOR,
+                        ordinary_count: 0u64,
+                        total_count: 0u64
+                    },
+                false -> {
+                    let body_count: u64 = node_count - 1u64;
+                    let ordinary_count: u64 = find_first_cleanup_call_loop(operations, operation_count, 0u64);
+                    match ordinary_count == body_count {
+                        false -> InstructionContractResult {
+                                status: CONTRACT_STATUS_ROSTER_MISMATCH,
+                                ordinary_count: 0u64,
+                                total_count: 0u64
+                            },
+                        true -> retain_instructions_loop(nodes, body_count, operations, operation_count, ordinary_count, 0u64, output_instructions)
+                    }
+                }
+            }
+    }
+}
+
+machine retain_function_contracts_loop(
+    entries: @[FunctionContractInput],
+    function_count: u64,
+    function_index: u64,
+    output_has_structural_contract: @mutable [bool]
+) -> FunctionContractResult
+    requires function_index <= function_count && function_count <= entries.length && function_count <= output_has_structural_contract.length
+    terminates by function_count - function_index
+{
+    match function_index == function_count {
+        true -> FunctionContractResult { status: CONTRACT_STATUS_SUCCESS, offending_machine: 0u32 },
+        false -> {
+            let entry: FunctionContractInput = entries[function_index];
+            match entry.source_machine == entry.unit_machine && entry.source_machine == entry.target_machine {
+                false -> FunctionContractResult {
+                        status: CONTRACT_STATUS_FUNCTION_IDENTITY_DIFFERS,
+                        offending_machine: entry.target_machine
+                    },
+                true -> {
+                    output_has_structural_contract[function_index] = entry.has_mixed_structural_scalar_abi || entry.graph_parameter_count > 0u32
+                        || entry.declared_place_count > 0u32;
+                    retain_function_contracts_loop(entries, function_count, function_index + 1u64, output_has_structural_contract)
+                }
+            }
+        }
+    }
+}
+
+public machine retain_plan_function_contracts(
+    entry_machine: u32,
+    source_count: u64,
+    unit_count: u64,
+    target_count: u64,
+    entries: @[FunctionContractInput],
+    output_has_structural_contract: @mutable [bool]
+) -> FunctionContractResult {
+    match source_count == unit_count && source_count == target_count {
+        false -> FunctionContractResult {
+                status: CONTRACT_STATUS_FUNCTION_ROSTER_DIFFERS,
+                offending_machine: entry_machine
+            },
+        true ->
+            match source_count <= entries.length && source_count <= output_has_structural_contract.length {
+                false -> FunctionContractResult {
+                        status: CONTRACT_STATUS_CAPACITY_EXCEEDED,
+                        offending_machine: entry_machine
+                    },
+                true -> retain_function_contracts_loop(entries, source_count, 0u64, output_has_structural_contract)
+            }
+    }
+}
+
+public machine realization_allows_scalar_boundary_arguments(
+    realization_family: u8,
+    builtin_kind: u8
+) -> bool {
+    match {
+        realization_family == REALIZATION_FAMILY_NORMALIZED_FOREIGN_CALL -> true,
+        realization_family == REALIZATION_FAMILY_BUILTIN ->
+            builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32 || builtin_kind == BUILTIN_HOSTED_WRITE_BYTE_I32 || builtin_kind == BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC
+                || builtin_kind == BUILTIN_ACCESSOR_SCALAR_ACCESS || builtin_kind == BUILTIN_RUN_PARTITION || builtin_kind == BUILTIN_RUN_SLICE
+                || builtin_kind == BUILTIN_BYTE_RUN || builtin_kind == BUILTIN_ZEROED_RUN,
+        _ -> false
+    }
+}
+
+machine selected_calls_contains_loop(
+    selected_calls: @[SelectedCallKey],
+    selected_call_count: u64,
+    machine_id: u32,
+    psi_operation: u32,
+    boundary_id: u32,
+    scan_index: u64
+) -> bool
+    requires scan_index <= selected_call_count && selected_call_count <= selected_calls.length
+    terminates by selected_call_count - scan_index
+{
+    match scan_index == selected_call_count {
+        true -> false,
+        false -> {
+            let candidate: SelectedCallKey = selected_calls[scan_index];
+            match candidate.machine_id == machine_id && candidate.invocation_site_kind == INVOCATION_SITE_OPERATION && candidate.invocation_site_id == psi_operation
+                    && candidate.boundary_id == boundary_id {
+                true -> true,
+                false -> selected_calls_contains_loop(selected_calls, selected_call_count, machine_id, psi_operation, boundary_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine settlement_allows_scalar_arguments_loop(
+    settlements: @[SettlementRealizationEntry],
+    settlement_count: u64,
+    boundary_id: u32,
+    scan_index: u64
+) -> bool
+    requires scan_index <= settlement_count && settlement_count <= settlements.length
+    terminates by settlement_count - scan_index
+{
+    match scan_index == settlement_count {
+        true -> false,
+        false -> {
+            let candidate: SettlementRealizationEntry = settlements[scan_index];
+            match candidate.boundary_id == boundary_id {
+                true -> realization_allows_scalar_boundary_arguments(candidate.realization_family, candidate.builtin_kind),
+                false -> settlement_allows_scalar_arguments_loop(settlements, settlement_count, boundary_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_unsupported_scalar_call_loop(
+    machine_id: u32,
+    operations: @[BoundaryCallOperationEntry],
+    operation_count: u64,
+    settlements: @[SettlementRealizationEntry],
+    settlement_count: u64,
+    selected_calls: @[SelectedCallKey],
+    selected_call_count: u64,
+    operation_index: u64
+) -> UnsupportedScalarCallResult
+    requires operation_index <= operation_count && operation_count <= operations.length
+    requires settlement_count <= settlements.length
+    requires selected_call_count <= selected_calls.length
+    terminates by operation_count - operation_index
+{
+    match operation_index == operation_count {
+        true -> UnsupportedScalarCallResult {
+                found_unsupported: false,
+                psi_operation: 0u32,
+                boundary_id: 0u32
+            },
+        false -> {
+            let operation_entry: BoundaryCallOperationEntry = operations[operation_index];
+            match operation_entry.is_boundary_call && operation_entry.scalar_argument_count > 0u32 {
+                false ->
+                    find_unsupported_scalar_call_loop(
+                        machine_id,
+                        operations,
+                        operation_count,
+                        settlements,
+                        settlement_count,
+                        selected_calls,
+                        selected_call_count,
+                        operation_index + 1u64
+                    ),
+                true -> {
+                    let covered_by_selected: bool = selected_calls_contains_loop(
+                        selected_calls,
+                        selected_call_count,
+                        machine_id,
+                        operation_entry.psi_operation,
+                        operation_entry.boundary_id,
+                        0u64
+                    );
+                    match covered_by_selected {
+                        true ->
+                            find_unsupported_scalar_call_loop(
+                                machine_id,
+                                operations,
+                                operation_count,
+                                settlements,
+                                settlement_count,
+                                selected_calls,
+                                selected_call_count,
+                                operation_index + 1u64
+                            ),
+                        false ->
+                            match settlement_allows_scalar_arguments_loop(settlements, settlement_count, operation_entry.boundary_id, 0u64) {
+                                true ->
+                                    find_unsupported_scalar_call_loop(
+                                        machine_id,
+                                        operations,
+                                        operation_count,
+                                        settlements,
+                                        settlement_count,
+                                        selected_calls,
+                                        selected_call_count,
+                                        operation_index + 1u64
+                                    ),
+                                false ->
+                                    UnsupportedScalarCallResult {
+                                        found_unsupported: true,
+                                        psi_operation: operation_entry.psi_operation,
+                                        boundary_id: operation_entry.boundary_id
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_unsupported_scalar_boundary_call(
+    machine_id: u32,
+    operations: @[BoundaryCallOperationEntry],
+    operation_count: u64,
+    settlements: @[SettlementRealizationEntry],
+    settlement_count: u64,
+    selected_calls: @[SelectedCallKey],
+    selected_call_count: u64
+) -> UnsupportedScalarCallResult {
+    match operation_count <= operations.length && settlement_count <= settlements.length && selected_call_count <= selected_calls.length {
+        false -> UnsupportedScalarCallResult {
+                found_unsupported: true,
+                psi_operation: 0u32,
+                boundary_id: 0u32
+            },
+        true ->
+            find_unsupported_scalar_call_loop(machine_id, operations, operation_count, settlements, settlement_count, selected_calls, selected_call_count, 0u64)
+    }
+}

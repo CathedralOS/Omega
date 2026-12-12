@@ -1,0 +1,460 @@
+// Canonical 64-bit word bitset over dense numeric IDs for target-lowering tables.
+//
+// Mirrors `target_lowering/dense_id_map.rs::DenseIdSet` 1:1 with canonical
+// no-trailing-zero-words normalization, set operations, ascending export, and
+// total structural termination proofs.
+
+use dense_id_map.omg as map_table;
+
+const MAXIMUM_WORD_INDEX_FOR_U64: u64 = 288230376151711743u64;
+
+public data DenseIdSetHeader [copy] {
+    word_count: u64;
+}
+
+public data DenseIdSetInsertResult [copy] {
+    status: u8;
+    header: DenseIdSetHeader;
+    was_absent: bool;
+}
+
+public data DenseIdSetRemoveResult [copy] {
+    status: u8;
+    header: DenseIdSetHeader;
+    was_present: bool;
+}
+
+public data DenseIdSetMutateResult [copy] {
+    status: u8;
+    header: DenseIdSetHeader;
+}
+
+public machine dense_id_set_empty(
+) -> DenseIdSetHeader {
+    DenseIdSetHeader { word_count: 0u64 }
+}
+
+machine trim_trailing_zero_words_loop(
+    remaining_words: u64,
+    words: @[u64]
+) -> u64
+    requires remaining_words <= words.length
+    ensures result <= remaining_words
+    terminates by remaining_words
+{
+    match remaining_words == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last_index: u64 = remaining_words - 1u64;
+            match words[last_index] == 0u64 {
+                true -> trim_trailing_zero_words_loop(last_index, words),
+                false -> remaining_words
+            }
+        }
+    }
+}
+
+public machine dense_id_set_trim(
+    word_count: u64,
+    words: @[u64]
+) -> DenseIdSetHeader
+    requires word_count <= words.length
+{
+    DenseIdSetHeader { word_count: trim_trailing_zero_words_loop(word_count, words) }
+}
+
+machine zero_word_range(
+    words: @mutable [u64],
+    cursor_index: u64,
+    end_index: u64
+)
+    requires cursor_index <= end_index && end_index <= words.length
+    terminates by end_index - cursor_index
+{
+    match cursor_index == end_index {
+        true -> {
+        },
+        false -> {
+            words[cursor_index] = 0u64;
+            zero_word_range(words, cursor_index + 1u64, end_index)
+        }
+    }
+}
+
+public machine dense_id_set_contains(
+    header: DenseIdSetHeader,
+    words: @[u64],
+    identity: u64
+) -> bool {
+    match header.word_count <= words.length && identity != 0u64 {
+        false -> false,
+        true -> {
+            let word_index: u64 = identity / 64u64;
+            let bit_position: u64 = identity % 64u64;
+            match word_index < header.word_count && word_index < words.length {
+                false -> false,
+                true -> {
+                    let bit_mask: u64 = 1u64 << bit_position;
+                    (words[word_index] & bit_mask) != 0u64
+                }
+            }
+        }
+    }
+}
+
+public machine dense_id_set_insert(
+    header: DenseIdSetHeader,
+    words: @mutable [u64],
+    identity: u64
+) -> DenseIdSetInsertResult {
+    match header.word_count <= words.length {
+        false -> DenseIdSetInsertResult {
+                status: |map_table|::TABLE_STATUS_INVALID_HEADER,
+                header: header,
+                was_absent: false
+            },
+        true ->
+            match identity == 0u64 {
+                true -> DenseIdSetInsertResult {
+                        status: |map_table|::TABLE_STATUS_INVALID_IDENTITY,
+                        header: header,
+                        was_absent: false
+                    },
+                false -> {
+                    let word_index: u64 = identity / 64u64;
+                    let bit_position: u64 = identity % 64u64;
+                    match word_index < words.length {
+                        false -> DenseIdSetInsertResult {
+                                status: |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED,
+                                header: header,
+                                was_absent: false
+                            },
+                        true -> {
+                            let bit_mask: u64 = 1u64 << bit_position;
+                            match word_index >= header.word_count {
+                                true -> {
+                                    let next_word_count: u64 = word_index + 1u64;
+                                    match header.word_count <= next_word_count && next_word_count <= words.length {
+                                        false ->
+                                            DenseIdSetInsertResult {
+                                                status: |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED,
+                                                header: header,
+                                                was_absent: false
+                                            },
+                                        true -> {
+                                            zero_word_range(words, header.word_count, next_word_count);
+                                            words[word_index] = bit_mask;
+                                            DenseIdSetInsertResult {
+                                                status: |map_table|::TABLE_STATUS_SUCCESS,
+                                                header: DenseIdSetHeader { word_count: next_word_count },
+                                                was_absent: true
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let previous_word: u64 = words[word_index];
+                                    let was_absent: bool = (previous_word & bit_mask) == 0u64;
+                                    words[word_index] = previous_word | bit_mask;
+                                    DenseIdSetInsertResult {
+                                        status: |map_table|::TABLE_STATUS_SUCCESS,
+                                        header: header,
+                                        was_absent: was_absent
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine dense_id_set_remove(
+    header: DenseIdSetHeader,
+    words: @mutable [u64],
+    identity: u64
+) -> DenseIdSetRemoveResult {
+    match header.word_count <= words.length {
+        false -> DenseIdSetRemoveResult {
+                status: |map_table|::TABLE_STATUS_INVALID_HEADER,
+                header: header,
+                was_present: false
+            },
+        true ->
+            match identity == 0u64 {
+                true -> DenseIdSetRemoveResult {
+                        status: |map_table|::TABLE_STATUS_INVALID_IDENTITY,
+                        header: header,
+                        was_present: false
+                    },
+                false -> {
+                    let word_index: u64 = identity / 64u64;
+                    let bit_position: u64 = identity % 64u64;
+                    match word_index < header.word_count && word_index < words.length {
+                        false ->
+                            DenseIdSetRemoveResult {
+                                status: |map_table|::TABLE_STATUS_SUCCESS,
+                                header: dense_id_set_trim(header.word_count, @words[..]),
+                                was_present: false
+                            },
+                        true -> {
+                            let bit_mask: u64 = 1u64 << bit_position;
+                            let previous_word: u64 = words[word_index];
+                            let was_present: bool = (previous_word & bit_mask) != 0u64;
+                            words[word_index] = previous_word & (18446744073709551615u64 ^ bit_mask);
+                            DenseIdSetRemoveResult {
+                                status: |map_table|::TABLE_STATUS_SUCCESS,
+                                header: dense_id_set_trim(header.word_count, @words[..]),
+                                was_present: was_present
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine intersect_words_loop(
+    left_words: @mutable [u64],
+    right_words: @[u64],
+    common_word_count: u64,
+    word_index: u64
+)
+    requires word_index <= common_word_count
+    requires common_word_count <= left_words.length && common_word_count <= right_words.length
+    terminates by common_word_count - word_index
+{
+    match word_index == common_word_count {
+        true -> {
+        },
+        false -> {
+            left_words[word_index] = left_words[word_index] & right_words[word_index];
+            intersect_words_loop(left_words, right_words, common_word_count, word_index + 1u64)
+        }
+    }
+}
+
+public machine dense_id_set_intersect_with(
+    left_header: DenseIdSetHeader,
+    left_words: @mutable [u64],
+    right_header: DenseIdSetHeader,
+    right_words: @[u64]
+) -> DenseIdSetMutateResult {
+    match left_header.word_count <= left_words.length && right_header.word_count <= right_words.length {
+        false -> DenseIdSetMutateResult {
+                status: |map_table|::TABLE_STATUS_INVALID_HEADER,
+                header: left_header
+            },
+        true -> {
+            let common_word_count: u64 = match left_header.word_count <= right_header.word_count {
+                true -> left_header.word_count,
+                false -> right_header.word_count
+            };
+            intersect_words_loop(left_words, right_words, common_word_count, 0u64);
+            zero_word_range(left_words, common_word_count, left_header.word_count);
+            DenseIdSetMutateResult {
+                status: |map_table|::TABLE_STATUS_SUCCESS,
+                header: dense_id_set_trim(common_word_count, @left_words[..])
+            }
+        }
+    }
+}
+
+machine union_words_loop(
+    left_words: @mutable [u64],
+    right_words: @[u64],
+    right_word_count: u64,
+    word_index: u64
+)
+    requires word_index <= right_word_count
+    requires right_word_count <= left_words.length && right_word_count <= right_words.length
+    terminates by right_word_count - word_index
+{
+    match word_index == right_word_count {
+        true -> {
+        },
+        false -> {
+            left_words[word_index] = left_words[word_index] | right_words[word_index];
+            union_words_loop(left_words, right_words, right_word_count, word_index + 1u64)
+        }
+    }
+}
+
+public machine dense_id_set_union_with(
+    left_header: DenseIdSetHeader,
+    left_words: @mutable [u64],
+    right_header: DenseIdSetHeader,
+    right_words: @[u64]
+) -> DenseIdSetMutateResult {
+    match left_header.word_count <= left_words.length && right_header.word_count <= right_words.length {
+        false -> DenseIdSetMutateResult {
+                status: |map_table|::TABLE_STATUS_INVALID_HEADER,
+                header: left_header
+            },
+        true -> {
+            let trimmed_right_count: u64 = trim_trailing_zero_words_loop(right_header.word_count, right_words);
+            match trimmed_right_count <= left_words.length {
+                false -> DenseIdSetMutateResult {
+                        status: |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED,
+                        header: left_header
+                    },
+                true -> {
+                    let combined_word_count: u64 = match left_header.word_count >= trimmed_right_count {
+                        true -> left_header.word_count,
+                        false -> {
+                            zero_word_range(left_words, left_header.word_count, trimmed_right_count);
+                            trimmed_right_count
+                        }
+                    };
+                    union_words_loop(left_words, right_words, trimmed_right_count, 0u64);
+                    DenseIdSetMutateResult {
+                        status: |map_table|::TABLE_STATUS_SUCCESS,
+                        header: dense_id_set_trim(combined_word_count, @left_words[..])
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_word_slices_loop(
+    left_words: @[u64],
+    right_words: @[u64],
+    word_count: u64,
+    word_index: u64
+) -> bool
+    requires word_index <= word_count && word_count <= left_words.length && word_count <= right_words.length
+    terminates by word_count - word_index
+{
+    match word_index == word_count {
+        true -> true,
+        false ->
+            match left_words[word_index] == right_words[word_index] {
+                false -> false,
+                true -> compare_word_slices_loop(left_words, right_words, word_count, word_index + 1u64)
+            }
+    }
+}
+
+public machine dense_id_set_equals_canonical(
+    left_header: DenseIdSetHeader,
+    left_words: @[u64],
+    right_header: DenseIdSetHeader,
+    right_words: @[u64]
+) -> bool {
+    match left_header.word_count <= left_words.length && right_header.word_count <= right_words.length {
+        false -> false,
+        true -> {
+            let left_trimmed: u64 = trim_trailing_zero_words_loop(left_header.word_count, left_words);
+            let right_trimmed: u64 = trim_trailing_zero_words_loop(right_header.word_count, right_words);
+            match left_trimmed == right_trimmed {
+                false -> false,
+                true -> compare_word_slices_loop(left_words, right_words, left_trimmed, 0u64)
+            }
+        }
+    }
+}
+
+machine export_word_bits_loop(
+    word_index: u64,
+    word_bits: u64,
+    bit_position: u64,
+    output_identities: @mutable [u64],
+    written_count: u64
+) -> |map_table|::DenseIdExportResult
+    requires word_index <= MAXIMUM_WORD_INDEX_FOR_U64
+    requires bit_position <= 64u64
+    requires written_count <= output_identities.length
+    terminates by 64u64 - bit_position
+{
+    match bit_position == 64u64 || word_bits == 0u64 {
+        true -> |map_table|::DenseIdExportResult {
+                status: |map_table|::TABLE_STATUS_SUCCESS,
+                exported_count: written_count
+            },
+        false -> {
+            let bit_mask: u64 = 1u64 << bit_position;
+            match (word_bits & bit_mask) == 0u64 {
+                true -> export_word_bits_loop(word_index, word_bits, bit_position + 1u64, output_identities, written_count),
+                false -> {
+                    let candidate_identity: u64 = word_index * 64u64 + bit_position;
+                    let remaining_bits: u64 = word_bits ^ bit_mask;
+                    match candidate_identity == 0u64 {
+                        true -> export_word_bits_loop(word_index, remaining_bits, bit_position + 1u64, output_identities, written_count),
+                        false ->
+                            match written_count < output_identities.length {
+                                false -> |map_table|::DenseIdExportResult {
+                                        status: |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED,
+                                        exported_count: written_count
+                                    },
+                                true -> {
+                                    output_identities[written_count] = candidate_identity;
+                                    export_word_bits_loop(word_index, remaining_bits, bit_position + 1u64, output_identities, written_count + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine export_set_words_loop(
+    word_count: u64,
+    words: @[u64],
+    word_index: u64,
+    output_identities: @mutable [u64],
+    written_count: u64
+) -> |map_table|::DenseIdExportResult
+    requires word_index <= word_count && word_count <= words.length
+    requires written_count <= output_identities.length
+    terminates by word_count - word_index
+{
+    match word_index == word_count {
+        true -> |map_table|::DenseIdExportResult {
+                status: |map_table|::TABLE_STATUS_SUCCESS,
+                exported_count: written_count
+            },
+        false -> {
+            let word_bits: u64 = words[word_index];
+            match word_bits == 0u64 {
+                true -> export_set_words_loop(word_count, words, word_index + 1u64, output_identities, written_count),
+                false ->
+                    match word_index <= MAXIMUM_WORD_INDEX_FOR_U64 {
+                        false -> |map_table|::DenseIdExportResult {
+                                status: |map_table|::TABLE_STATUS_ARITHMETIC_OVERFLOW,
+                                exported_count: written_count
+                            },
+                        true -> {
+                            let word_export: |map_table|::DenseIdExportResult = export_word_bits_loop(
+                                word_index,
+                                word_bits,
+                                0u64,
+                                output_identities,
+                                written_count
+                            );
+                            match word_export.status == |map_table|::TABLE_STATUS_SUCCESS && word_export.exported_count <= output_identities.length {
+                                false -> word_export,
+                                true -> export_set_words_loop(word_count, words, word_index + 1u64, output_identities, word_export.exported_count)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine dense_id_set_export_ascending(
+    header: DenseIdSetHeader,
+    words: @[u64],
+    output_identities: @mutable [u64]
+) -> |map_table|::DenseIdExportResult {
+    match header.word_count <= words.length {
+        false -> |map_table|::DenseIdExportResult {
+                status: |map_table|::TABLE_STATUS_INVALID_HEADER,
+                exported_count: 0u64
+            },
+        true -> export_set_words_loop(header.word_count, words, 0u64, output_identities, 0u64)
+    }
+}

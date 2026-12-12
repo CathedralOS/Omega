@@ -1,0 +1,539 @@
+// Positive and negative twin tests for `dense_id_tables/`.
+//
+// Ports all tests from Rust `target_lowering/dense_id_map.rs::tests` plus
+// fail-closed boundary, capacity, arithmetic-overflow, and corrupt-header twins.
+
+use dense_id_map.omg as map_table;
+use dense_id_set.omg as set_table;
+use sorted_composite_map.omg as composite_table;
+
+public data DenseIdTableTestBuffers {
+    primary_slots: [|map_table|::DenseIdSlot; 16];
+    secondary_slots: [|map_table|::DenseIdSlot; 16];
+    tiny_slots: [|map_table|::DenseIdSlot; 2];
+    exported_pairs: [|map_table|::DenseIdPair; 8];
+    tiny_exported_pairs: [|map_table|::DenseIdPair; 1];
+    left_words: [u64; 8];
+    right_words: [u64; 8];
+    expected_words: [u64; 8];
+    tiny_words: [u64; 1];
+    exported_identities: [u64; 8];
+    tiny_exported_identities: [u64; 1];
+    composite_entries: [|composite_table|::SortedCompositeEntry; 8];
+    rebuilt_entries: [|composite_table|::SortedCompositeEntry; 8];
+    tiny_composite_entries: [|composite_table|::SortedCompositeEntry; 1];
+    unique_values: [u64; 6];
+    tiny_unique_values: [u64; 1];
+}
+
+public data DenseIdTableTestFunction = machine(test_buffers: @mutable DenseIdTableTestBuffers) crashes? Trap;
+
+public machine with_dense_id_table_buffers<const Test: DenseIdTableTestFunction>()
+    crashes? Trap
+{
+    mutable test_buffers: DenseIdTableTestBuffers;
+    Test(@mutable test_buffers);
+}
+
+public trait DenseIdTablesTests {
+    machine run(
+        test_buffers: @mutable DenseIdTableTestBuffers
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_dense_id_map_forward_backward_remove_and_canonical_equality(
+    test_buffers: @mutable DenseIdTableTestBuffers
+)
+    satisfies DenseIdTablesTests::run
+    crashes? Trap
+{
+    // Positive: mirrors Rust `dense_id_map_handles_forward_backward_insert_remove_and_canonical_eq`.
+    mutable primary_header: |map_table|::DenseIdMapHeader = |map_table|::dense_id_map_empty();
+    require_true(primary_header.entry_count == 0u64);
+    require_true(!|map_table|::dense_id_map_contains(primary_header, @test_buffers.primary_slots[..], 5u64));
+
+    let insert_five: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(primary_header, @mutable test_buffers.primary_slots[..], 5u64, 500u64);
+    require_true(insert_five.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(!insert_five.had_previous);
+    primary_header = insert_five.header;
+
+    let insert_two: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(primary_header, @mutable test_buffers.primary_slots[..], 2u64, 200u64);
+    require_true(insert_two.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(!insert_two.had_previous);
+    primary_header = insert_two.header;
+    require_true(primary_header.first_identity == 2u64);
+    require_true(primary_header.slot_count == 4u64);
+    require_true(primary_header.entry_count == 2u64);
+
+    let insert_seven: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(primary_header, @mutable test_buffers.primary_slots[..], 7u64, 700u64);
+    require_true(insert_seven.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(!insert_seven.had_previous);
+    primary_header = insert_seven.header;
+
+    let overwrite_five: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(
+        primary_header,
+        @mutable test_buffers.primary_slots[..],
+        5u64,
+        555u64
+    );
+    require_true(overwrite_five.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(overwrite_five.had_previous);
+    require_true(overwrite_five.previous_payload == 500u64);
+    primary_header = overwrite_five.header;
+    require_true(primary_header.entry_count == 3u64);
+
+    let lookup_two: |map_table|::DenseIdLookupResult = |map_table|::dense_id_map_get(primary_header, @test_buffers.primary_slots[..], 2u64);
+    require_true(lookup_two.found && lookup_two.payload == 200u64);
+    let lookup_five: |map_table|::DenseIdLookupResult = |map_table|::dense_id_map_get(primary_header, @test_buffers.primary_slots[..], 5u64);
+    require_true(lookup_five.found && lookup_five.payload == 555u64);
+    let lookup_three: |map_table|::DenseIdLookupResult = |map_table|::dense_id_map_get(primary_header, @test_buffers.primary_slots[..], 3u64);
+    require_true(!lookup_three.found);
+
+    let exported: |map_table|::DenseIdExportResult = |map_table|::dense_id_map_export_ascending(
+        primary_header,
+        @test_buffers.primary_slots[..],
+        @mutable test_buffers.exported_pairs[..]
+    );
+    require_true(exported.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(exported.exported_count == 3u64);
+    require_true(test_buffers.exported_pairs[0u64].identity == 2u64 && test_buffers.exported_pairs[0u64].payload == 200u64);
+    require_true(test_buffers.exported_pairs[1u64].identity == 5u64 && test_buffers.exported_pairs[1u64].payload == 555u64);
+    require_true(test_buffers.exported_pairs[2u64].identity == 7u64 && test_buffers.exported_pairs[2u64].payload == 700u64);
+
+    let removed_two: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_remove(primary_header, @mutable test_buffers.primary_slots[..], 2u64);
+    require_true(removed_two.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(removed_two.had_previous && removed_two.previous_payload == 200u64);
+    primary_header = removed_two.header;
+    require_true(primary_header.entry_count == 2u64);
+
+    // Removing absent identity is a no-op.
+    let removed_missing: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_remove(primary_header, @mutable test_buffers.primary_slots[..], 2u64);
+    require_true(removed_missing.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(!removed_missing.had_previous);
+
+    // Fresh map containing only {5 -> 555, 7 -> 700} has different first_identity/slot_count but canonical equality.
+    mutable secondary_header: |map_table|::DenseIdMapHeader = |map_table|::dense_id_map_empty();
+    let second_five: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(
+        secondary_header,
+        @mutable test_buffers.secondary_slots[..],
+        5u64,
+        555u64
+    );
+    require_true(second_five.status == |map_table|::TABLE_STATUS_SUCCESS);
+    secondary_header = second_five.header;
+    let second_seven: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(
+        secondary_header,
+        @mutable test_buffers.secondary_slots[..],
+        7u64,
+        700u64
+    );
+    require_true(second_seven.status == |map_table|::TABLE_STATUS_SUCCESS);
+    secondary_header = second_seven.header;
+
+    require_true(primary_header.first_identity != secondary_header.first_identity);
+    require_true(|map_table|::dense_id_map_equals_canonical(
+        primary_header,
+        @test_buffers.primary_slots[..],
+        secondary_header,
+        @test_buffers.secondary_slots[..]
+    ));
+
+    // Equal streams cannot validate an entry count that disagrees with both backings.
+    mutable miscounted: |map_table|::DenseIdMapHeader = primary_header;
+    miscounted.entry_count = 1u64;
+    require_true(!|map_table|::dense_id_map_equals_canonical(miscounted, @test_buffers.primary_slots[..], miscounted, @test_buffers.primary_slots[..]));
+    let undercount: |map_table|::DenseIdExportResult = |map_table|::dense_id_map_export_ascending(
+        miscounted,
+        @test_buffers.primary_slots[..],
+        @mutable test_buffers.exported_pairs[..]
+    );
+    require_true(undercount.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+    miscounted.entry_count = 3u64;
+    require_true(!|map_table|::dense_id_map_equals_canonical(miscounted, @test_buffers.primary_slots[..], miscounted, @test_buffers.primary_slots[..]));
+    let overcount: |map_table|::DenseIdExportResult = |map_table|::dense_id_map_export_ascending(
+        miscounted,
+        @test_buffers.primary_slots[..],
+        @mutable test_buffers.exported_pairs[..]
+    );
+    require_true(overcount.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+
+    // Negative twin: different payload breaks canonical equality.
+    let mutated_seven: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(
+        secondary_header,
+        @mutable test_buffers.secondary_slots[..],
+        7u64,
+        701u64
+    );
+    require_true(mutated_seven.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(!|map_table|::dense_id_map_equals_canonical(
+        primary_header,
+        @test_buffers.primary_slots[..],
+        mutated_seven.header,
+        @test_buffers.secondary_slots[..]
+    ));
+
+    // Negative twin: zero identity rejected fail-closed on insert, remove, and get.
+    let zero_insert: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(primary_header, @mutable test_buffers.primary_slots[..], 0u64, 99u64);
+    require_true(zero_insert.status == |map_table|::TABLE_STATUS_INVALID_IDENTITY);
+    let zero_remove: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_remove(primary_header, @mutable test_buffers.primary_slots[..], 0u64);
+    require_true(zero_remove.status == |map_table|::TABLE_STATUS_INVALID_IDENTITY);
+    require_true(!|map_table|::dense_id_map_get(primary_header, @test_buffers.primary_slots[..], 0u64).found);
+
+    // Negative twin: capacity exhaustion on both forward and backward insert.
+    mutable tiny_header: |map_table|::DenseIdMapHeader = |map_table|::dense_id_map_empty();
+    let tiny_seed: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(tiny_header, @mutable test_buffers.tiny_slots[..], 10u64, 100u64);
+    require_true(tiny_seed.status == |map_table|::TABLE_STATUS_SUCCESS);
+    tiny_header = tiny_seed.header;
+    let tiny_forward_fail: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(tiny_header, @mutable test_buffers.tiny_slots[..], 12u64, 120u64);
+    require_true(tiny_forward_fail.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+    let tiny_backward_fail: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(tiny_header, @mutable test_buffers.tiny_slots[..], 8u64, 80u64);
+    require_true(tiny_backward_fail.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin: export buffer capacity exceeded fails closed.
+    let tiny_export: |map_table|::DenseIdExportResult = |map_table|::dense_id_map_export_ascending(
+        primary_header,
+        @test_buffers.primary_slots[..],
+        @mutable test_buffers.tiny_exported_pairs[..]
+    );
+    require_true(tiny_export.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin: corrupt header (slot_count > backing length or entry_count > slot_count) fails closed.
+    let corrupt_header: |map_table|::DenseIdMapHeader = |map_table|::DenseIdMapHeader { first_identity: 1u64, slot_count: 99u64, entry_count: 1u64 };
+    require_true(!|map_table|::dense_id_map_header_valid(corrupt_header, test_buffers.primary_slots.length));
+    let corrupt_insert: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(corrupt_header, @mutable test_buffers.primary_slots[..], 1u64, 1u64);
+    require_true(corrupt_insert.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+    require_true(!|map_table|::dense_id_map_equals_canonical(corrupt_header, @test_buffers.primary_slots[..], primary_header, @test_buffers.primary_slots[..]));
+
+    // Negative twin: extreme u64 identity range overflow on header and forward/backward insert fails closed without wrapping.
+    let overflow_header: |map_table|::DenseIdMapHeader = |map_table|::DenseIdMapHeader {
+        first_identity: 18446744073709551615u64,
+        slot_count: 2u64,
+        entry_count: 1u64
+    };
+    require_true(!|map_table|::dense_id_map_header_valid(overflow_header, test_buffers.primary_slots.length));
+    let overflow_header_insert: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(
+        overflow_header,
+        @mutable test_buffers.primary_slots[..],
+        1u64,
+        10u64
+    );
+    require_true(overflow_header_insert.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+
+    let max_forward_insert: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(
+        primary_header,
+        @mutable test_buffers.primary_slots[..],
+        18446744073709551615u64,
+        999u64
+    );
+    require_true(max_forward_insert.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+
+    let max_seed: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(
+        |map_table|::dense_id_map_empty(),
+        @mutable test_buffers.tiny_slots[..],
+        18446744073709551615u64,
+        1u64
+    );
+    require_true(max_seed.status == |map_table|::TABLE_STATUS_SUCCESS);
+    let max_backward_insert: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(
+        max_seed.header,
+        @mutable test_buffers.tiny_slots[..],
+        1u64,
+        2u64
+    );
+    require_true(max_backward_insert.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+}
+
+public machine test_dense_id_set_bitset_intersection_union_and_canonical_trim(
+    test_buffers: @mutable DenseIdTableTestBuffers
+)
+    satisfies DenseIdTablesTests::run
+    crashes? Trap
+{
+    // Positive: mirrors Rust `dense_id_set_intersection_keeps_canonical_equality`.
+    mutable left_header: |set_table|::DenseIdSetHeader = |set_table|::dense_id_set_empty();
+    let left_insert_one: |set_table|::DenseIdSetInsertResult = |set_table|::dense_id_set_insert(left_header, @mutable test_buffers.left_words[..], 1u64);
+    require_true(left_insert_one.status == |map_table|::TABLE_STATUS_SUCCESS && left_insert_one.was_absent);
+    left_header = left_insert_one.header;
+
+    let left_duplicate_one: |set_table|::DenseIdSetInsertResult = |set_table|::dense_id_set_insert(left_header, @mutable test_buffers.left_words[..], 1u64);
+    require_true(left_duplicate_one.status == |map_table|::TABLE_STATUS_SUCCESS && !left_duplicate_one.was_absent);
+    left_header = left_duplicate_one.header;
+
+    let left_insert_seventy: |set_table|::DenseIdSetInsertResult = |set_table|::dense_id_set_insert(left_header, @mutable test_buffers.left_words[..], 70u64);
+    require_true(left_insert_seventy.status == |map_table|::TABLE_STATUS_SUCCESS && left_insert_seventy.was_absent);
+    left_header = left_insert_seventy.header;
+    require_true(left_header.word_count == 2u64);
+
+    mutable right_header: |set_table|::DenseIdSetHeader = |set_table|::dense_id_set_empty();
+    let right_insert_one: |set_table|::DenseIdSetInsertResult = |set_table|::dense_id_set_insert(right_header, @mutable test_buffers.right_words[..], 1u64);
+    require_true(right_insert_one.status == |map_table|::TABLE_STATUS_SUCCESS);
+    right_header = right_insert_one.header;
+    let right_insert_hundred_thirty: |set_table|::DenseIdSetInsertResult = |set_table|::dense_id_set_insert(
+        right_header,
+        @mutable test_buffers.right_words[..],
+        130u64
+    );
+    require_true(right_insert_hundred_thirty.status == |map_table|::TABLE_STATUS_SUCCESS);
+    right_header = right_insert_hundred_thirty.header;
+    require_true(right_header.word_count == 3u64);
+
+    let intersected: |set_table|::DenseIdSetMutateResult = |set_table|::dense_id_set_intersect_with(
+        left_header,
+        @mutable test_buffers.left_words[..],
+        right_header,
+        @test_buffers.right_words[..]
+    );
+    require_true(intersected.status == |map_table|::TABLE_STATUS_SUCCESS);
+    left_header = intersected.header;
+    require_true(left_header.word_count == 1u64);
+    require_true(|set_table|::dense_id_set_contains(left_header, @test_buffers.left_words[..], 1u64));
+    require_true(!|set_table|::dense_id_set_contains(left_header, @test_buffers.left_words[..], 70u64));
+    require_true(!|set_table|::dense_id_set_contains(left_header, @test_buffers.left_words[..], 130u64));
+
+    mutable expected_header: |set_table|::DenseIdSetHeader = |set_table|::dense_id_set_empty();
+    let expected_insert_one: |set_table|::DenseIdSetInsertResult = |set_table|::dense_id_set_insert(
+        expected_header,
+        @mutable test_buffers.expected_words[..],
+        1u64
+    );
+    require_true(expected_insert_one.status == |map_table|::TABLE_STATUS_SUCCESS);
+    expected_header = expected_insert_one.header;
+    require_true(|set_table|::dense_id_set_equals_canonical(left_header, @test_buffers.left_words[..], expected_header, @test_buffers.expected_words[..]));
+
+    // Union grows left_words to include {1, 130}, and ascending export yields [1, 130].
+    let unioned: |set_table|::DenseIdSetMutateResult = |set_table|::dense_id_set_union_with(
+        left_header,
+        @mutable test_buffers.left_words[..],
+        right_header,
+        @test_buffers.right_words[..]
+    );
+    require_true(unioned.status == |map_table|::TABLE_STATUS_SUCCESS);
+    left_header = unioned.header;
+    require_true(left_header.word_count == 3u64);
+    let exported: |map_table|::DenseIdExportResult = |set_table|::dense_id_set_export_ascending(
+        left_header,
+        @test_buffers.left_words[..],
+        @mutable test_buffers.exported_identities[..]
+    );
+    require_true(exported.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(exported.exported_count == 2u64);
+    require_true(test_buffers.exported_identities[0u64] == 1u64);
+    require_true(test_buffers.exported_identities[1u64] == 130u64);
+
+    // Removing 130 trims word_count back down to 1.
+    let removed_hundred_thirty: |set_table|::DenseIdSetRemoveResult = |set_table|::dense_id_set_remove(
+        left_header,
+        @mutable test_buffers.left_words[..],
+        130u64
+    );
+    require_true(removed_hundred_thirty.status == |map_table|::TABLE_STATUS_SUCCESS && removed_hundred_thirty.was_present);
+    require_true(removed_hundred_thirty.header.word_count == 1u64);
+
+    // Negative twin: zero identity rejected fail-closed.
+    let zero_insert: |set_table|::DenseIdSetInsertResult = |set_table|::dense_id_set_insert(left_header, @mutable test_buffers.left_words[..], 0u64);
+    require_true(zero_insert.status == |map_table|::TABLE_STATUS_INVALID_IDENTITY);
+    require_true(!|set_table|::dense_id_set_contains(left_header, @test_buffers.left_words[..], 0u64));
+
+    // Negative twin: word index exceeding backing capacity rejected fail-closed.
+    let tiny_capacity_fail: |set_table|::DenseIdSetInsertResult = |set_table|::dense_id_set_insert(
+        |set_table|::dense_id_set_empty(),
+        @mutable test_buffers.tiny_words[..],
+        64u64
+    );
+    require_true(tiny_capacity_fail.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin: export buffer overflow fails closed.
+    let tiny_export: |map_table|::DenseIdExportResult = |set_table|::dense_id_set_export_ascending(
+        right_header,
+        @test_buffers.right_words[..],
+        @mutable test_buffers.tiny_exported_identities[..]
+    );
+    require_true(tiny_export.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin: extra bit in higher word makes canonical equality false.
+    require_true(!|set_table|::dense_id_set_equals_canonical(expected_header, @test_buffers.expected_words[..], right_header, @test_buffers.right_words[..]));
+
+    // Negative twins: dense_id_set_remove zero identity & invalid header fail closed.
+    let zero_remove: |set_table|::DenseIdSetRemoveResult = |set_table|::dense_id_set_remove(left_header, @mutable test_buffers.left_words[..], 0u64);
+    require_true(zero_remove.status == |map_table|::TABLE_STATUS_INVALID_IDENTITY);
+
+    let invalid_set_header: |set_table|::DenseIdSetHeader = |set_table|::DenseIdSetHeader { word_count: 99u64 };
+    let invalid_header_remove: |set_table|::DenseIdSetRemoveResult = |set_table|::dense_id_set_remove(
+        invalid_set_header,
+        @mutable test_buffers.left_words[..],
+        1u64
+    );
+    require_true(invalid_header_remove.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+
+    // Negative twin: dense_id_set_union_with exceeding destination capacity fails closed.
+    let union_capacity_fail: |set_table|::DenseIdSetMutateResult = |set_table|::dense_id_set_union_with(
+        |set_table|::dense_id_set_empty(),
+        @mutable test_buffers.tiny_words[..],
+        right_header,
+        @test_buffers.right_words[..]
+    );
+    require_true(union_capacity_fail.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+}
+
+public machine test_sorted_composite_map_ordering_last_wins_and_unique_u64(
+    test_buffers: @mutable DenseIdTableTestBuffers
+)
+    satisfies DenseIdTablesTests::run
+    crashes? Trap
+{
+    // Positive: mirrors Rust `sorted_map_preserves_order_lookup_and_last_wins_from_unsorted`.
+    let key_two_one: |composite_table|::CompositeKey = |composite_table|::CompositeKey { primary: 2u64, secondary: 1u64 };
+    let key_one_zero: |composite_table|::CompositeKey = |composite_table|::CompositeKey { primary: 1u64, secondary: 0u64 };
+    let key_three_zero: |composite_table|::CompositeKey = |composite_table|::CompositeKey { primary: 3u64, secondary: 0u64 };
+
+    mutable map_header: |composite_table|::SortedCompositeMapHeader = |composite_table|::sorted_composite_map_empty();
+    let first_insert: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_insert(
+        map_header,
+        @mutable test_buffers.composite_entries[..],
+        key_two_one,
+        10u64
+    );
+    require_true(first_insert.status == |map_table|::TABLE_STATUS_SUCCESS && !first_insert.had_previous);
+    map_header = first_insert.header;
+
+    let second_insert: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_insert(
+        map_header,
+        @mutable test_buffers.composite_entries[..],
+        key_one_zero,
+        20u64
+    );
+    require_true(second_insert.status == |map_table|::TABLE_STATUS_SUCCESS && !second_insert.had_previous);
+    map_header = second_insert.header;
+
+    let overwrite_insert: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_insert(
+        map_header,
+        @mutable test_buffers.composite_entries[..],
+        key_two_one,
+        30u64
+    );
+    require_true(overwrite_insert.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(overwrite_insert.had_previous && overwrite_insert.previous_payload == 10u64);
+    map_header = overwrite_insert.header;
+
+    let lookup_one: |map_table|::DenseIdLookupResult = |composite_table|::sorted_composite_map_get(
+        map_header,
+        @test_buffers.composite_entries[..],
+        key_one_zero
+    );
+    require_true(lookup_one.found && lookup_one.payload == 20u64);
+    let lookup_two: |map_table|::DenseIdLookupResult = |composite_table|::sorted_composite_map_get(map_header, @test_buffers.composite_entries[..], key_two_one);
+    require_true(lookup_two.found && lookup_two.payload == 30u64);
+    require_true(!|composite_table|::sorted_composite_map_contains_key(map_header, @test_buffers.composite_entries[..], key_three_zero));
+
+    let unsorted_source: [|composite_table|::SortedCompositeEntry; 3] = [
+        |composite_table|::SortedCompositeEntry { key: key_two_one, payload: 10u64 },
+        |composite_table|::SortedCompositeEntry { key: key_one_zero, payload: 20u64 },
+        |composite_table|::SortedCompositeEntry { key: key_two_one, payload: 30u64 }
+    ];
+    let rebuilt: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_from_unsorted(
+        @unsorted_source[..],
+        3u64,
+        @mutable test_buffers.rebuilt_entries[..]
+    );
+    require_true(rebuilt.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(|composite_table|::sorted_composite_map_equals_canonical(
+        map_header,
+        @test_buffers.composite_entries[..],
+        rebuilt.header,
+        @test_buffers.rebuilt_entries[..]
+    ));
+
+    // Remove shifts cleanly and preserves strict ascending order.
+    let removed: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_remove(
+        map_header,
+        @mutable test_buffers.composite_entries[..],
+        key_one_zero
+    );
+    require_true(removed.status == |map_table|::TABLE_STATUS_SUCCESS);
+    require_true(removed.had_previous && removed.previous_payload == 20u64);
+    require_true(removed.header.entry_count == 1u64);
+    require_true(|composite_table|::sorted_composite_map_is_strictly_ascending(removed.header, @test_buffers.composite_entries[..]));
+
+    // Positive: `insert_unique_sorted_u64` monotonic fast path, middle binary insert, and duplicate rejection.
+    mutable unique_count: u64 = 0u64;
+    let first_unique: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
+        @mutable test_buffers.unique_values[..],
+        unique_count,
+        10u64
+    );
+    require_true(first_unique.status == |map_table|::TABLE_STATUS_SUCCESS && first_unique.was_absent);
+    unique_count = first_unique.entry_count;
+
+    let tail_unique: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
+        @mutable test_buffers.unique_values[..],
+        unique_count,
+        30u64
+    );
+    require_true(tail_unique.status == |map_table|::TABLE_STATUS_SUCCESS && tail_unique.was_absent);
+    unique_count = tail_unique.entry_count;
+
+    let middle_unique: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
+        @mutable test_buffers.unique_values[..],
+        unique_count,
+        20u64
+    );
+    require_true(middle_unique.status == |map_table|::TABLE_STATUS_SUCCESS && middle_unique.was_absent);
+    unique_count = middle_unique.entry_count;
+
+    let duplicate_unique: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
+        @mutable test_buffers.unique_values[..],
+        unique_count,
+        20u64
+    );
+    require_true(duplicate_unique.status == |map_table|::TABLE_STATUS_SUCCESS && !duplicate_unique.was_absent);
+    require_true(duplicate_unique.entry_count == 3u64);
+    require_true(test_buffers.unique_values[0u64] == 10u64);
+    require_true(test_buffers.unique_values[1u64] == 20u64);
+    require_true(test_buffers.unique_values[2u64] == 30u64);
+
+    // Negative twins: capacity exceeded on insert, from_unsorted, and insert_unique_sorted_u64.
+    let tiny_from_unsorted: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_from_unsorted(
+        @unsorted_source[..],
+        3u64,
+        @mutable test_buffers.tiny_composite_entries[..]
+    );
+    require_true(tiny_from_unsorted.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+
+    let tiny_unique_first: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
+        @mutable test_buffers.tiny_unique_values[..],
+        0u64,
+        5u64
+    );
+    require_true(tiny_unique_first.status == |map_table|::TABLE_STATUS_SUCCESS);
+    let tiny_unique_overflow: |composite_table|::UniqueSortedInsertResult = |composite_table|::insert_unique_sorted_u64(
+        @mutable test_buffers.tiny_unique_values[..],
+        1u64,
+        9u64
+    );
+    require_true(tiny_unique_overflow.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+
+    // Negative twin: invalid header count > backing slice length fails closed.
+    let invalid_header: |composite_table|::SortedCompositeMapHeader = |composite_table|::SortedCompositeMapHeader { entry_count: 99u64 };
+    require_true(!|composite_table|::sorted_composite_map_get(invalid_header, @test_buffers.composite_entries[..], key_one_zero).found);
+    let invalid_remove: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_remove(
+        invalid_header,
+        @mutable test_buffers.composite_entries[..],
+        key_one_zero
+    );
+    require_true(invalid_remove.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+}

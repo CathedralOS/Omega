@@ -1,0 +1,2929 @@
+// Positive and negative twin tests for `structural_layout/`.
+//
+// Ports all 4 tests from Rust `structural_layout/placed_geometry_tests.rs` plus
+// comprehensive positive and negative twins for scalar/atomic fields,
+// fragmented envelopes, alignment overflow, error mapping, and fail-closed tags.
+
+use layout_types_and_alignment.omg as layout_base;
+use runtime_storage_projection.omg as storage_projection;
+use scalar_and_atomic_fields.omg as scalar_fields;
+use reference_and_primitive_projections.omg as reference_projections;
+
+public data StructuralLayoutTestBuffers {
+    pointer_slots: [|layout_base|::StorageProjection; 8];
+    output_indices: [|layout_base|::RuntimeIndex; 8];
+    tail_indices: [|layout_base|::RuntimeIndex; 8];
+    scratch_indices: [|layout_base|::RuntimeIndex; 8];
+    secondary_scratch_indices: [|layout_base|::RuntimeIndex; 8];
+}
+
+public data StructuralLayoutTestFunction = machine(test_buffers: @mutable StructuralLayoutTestBuffers) crashes? Trap;
+
+public machine with_structural_layout_buffers<const Test: StructuralLayoutTestFunction>()
+    crashes? Trap
+{
+    mutable test_buffers: StructuralLayoutTestBuffers;
+    Test(@mutable test_buffers);
+}
+
+public trait StructuralLayoutTests {
+    machine run(
+        test_buffers: @mutable StructuralLayoutTestBuffers
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_u8_scalar(
+) -> |layout_base|::ScalarDescriptor {
+    |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_FIXED_INTEGER,
+        sign: |layout_base|::SCALAR_SIGN_UNSIGNED,
+        bit_width: 8u16,
+        is_compare_exchange_only: false,
+        is_atomic_supported: true
+    }
+}
+
+machine make_u32_scalar(
+) -> |layout_base|::ScalarDescriptor {
+    |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_FIXED_INTEGER,
+        sign: |layout_base|::SCALAR_SIGN_UNSIGNED,
+        bit_width: 32u16,
+        is_compare_exchange_only: false,
+        is_atomic_supported: true
+    }
+}
+
+machine make_u64_compare_exchange_scalar(
+) -> |layout_base|::ScalarDescriptor {
+    |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_FIXED_INTEGER,
+        sign: |layout_base|::SCALAR_SIGN_UNSIGNED,
+        bit_width: 64u16,
+        is_compare_exchange_only: true,
+        is_atomic_supported: true
+    }
+}
+
+machine make_bool_scalar(
+) -> |layout_base|::ScalarDescriptor {
+    |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_BOOLEAN,
+        sign: |layout_base|::SCALAR_SIGN_UNSIGNED,
+        bit_width: 1u16,
+        is_compare_exchange_only: false,
+        is_atomic_supported: false
+    }
+}
+
+machine make_runtime_index_segment(
+    index_value: u64,
+    obligation_identity: u64
+) -> |layout_base|::PathSegment {
+    |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_RUNTIME_INDEX,
+        field_identity: 0u32,
+        case_identity: 0u32,
+        fixed_index: 0u64,
+        index_value: index_value,
+        obligation_identity: obligation_identity,
+        range_start: 0u64,
+        range_end: 0u64
+    }
+}
+
+machine make_fixed_index_segment(
+    fixed_index: u64
+) -> |layout_base|::PathSegment {
+    |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_FIXED_INDEX,
+        field_identity: 0u32,
+        case_identity: 0u32,
+        fixed_index: fixed_index,
+        index_value: 0u64,
+        obligation_identity: 0u64,
+        range_start: 0u64,
+        range_end: 0u64
+    }
+}
+
+machine make_referent_segment(
+) -> |layout_base|::PathSegment {
+    |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_REFERENT,
+        field_identity: 0u32,
+        case_identity: 0u32,
+        fixed_index: 0u64,
+        index_value: 0u64,
+        obligation_identity: 0u64,
+        range_start: 0u64,
+        range_end: 0u64
+    }
+}
+
+machine make_fixed_range_segment(
+    range_start: u64,
+    range_end: u64
+) -> |layout_base|::PathSegment {
+    |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_FIXED_RANGE,
+        field_identity: 0u32,
+        case_identity: 0u32,
+        fixed_index: 0u64,
+        index_value: 0u64,
+        obligation_identity: 0u64,
+        range_start: range_start,
+        range_end: range_end
+    }
+}
+
+machine make_field_segment(
+    field_identity: u32
+) -> |layout_base|::PathSegment {
+    |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_FIELD,
+        field_identity: field_identity,
+        case_identity: 0u32,
+        fixed_index: 0u64,
+        index_value: 0u64,
+        obligation_identity: 0u64,
+        range_start: 0u64,
+        range_end: 0u64
+    }
+}
+
+machine make_case_segment(
+    case_identity: u32
+) -> |layout_base|::PathSegment {
+    |layout_base|::PathSegment {
+        kind: |layout_base|::SEGMENT_KIND_CASE,
+        field_identity: 0u32,
+        case_identity: case_identity,
+        fixed_index: 0u64,
+        index_value: 0u64,
+        obligation_identity: 0u64,
+        range_start: 0u64,
+        range_end: 0u64
+    }
+}
+
+public machine test_runtime_selector_geometry_and_reference_formation(
+    test_buffers: @mutable StructuralLayoutTestBuffers
+)
+    satisfies StructuralLayoutTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `placed_geometry_tests.rs::runtime_selector_geometry_retains_each_bound_and_proof_key`.
+    let empty_fields: [|layout_base|::StructuralFieldRow; 0] = [];
+    let empty_cases: [|layout_base|::SumCaseRow; 0] = [];
+    let empty_placed: [|layout_base|::PlacedFieldLayoutRow; 0] = [];
+    let empty_fragments: [|layout_base|::AuthoredBitFragmentRow; 0] = [];
+    let empty_formal: |layout_base|::StructuralParameterRow = |layout_base|::StructuralParameterRow {
+        structural_type: 0u64,
+        access_kind: |layout_base|::ACCESS_OWNED
+    };
+
+    let type_rows: [|layout_base|::StructuralTypeRow; 7] = [
+        // 1: FixedArray { element: 2, length: 5 } (size 35, align 1)
+        |layout_base|::StructuralTypeRow {
+            type_identity: 1u64,
+            shape_kind: |layout_base|::SHAPE_KIND_FIXED_ARRAY,
+            shape: |layout_base|::valid_value_shape(35u32, 1u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 2u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: true,
+            literal_length: 5u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 2: FixedArray { element: 3, length: 7 } (size 7, align 1)
+        |layout_base|::StructuralTypeRow {
+            type_identity: 2u64,
+            shape_kind: |layout_base|::SHAPE_KIND_FIXED_ARRAY,
+            shape: |layout_base|::valid_value_shape(7u32, 1u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 3u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: true,
+            literal_length: 7u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 3: PrimitiveScalar(u8)
+        |layout_base|::StructuralTypeRow {
+            type_identity: 3u64,
+            shape_kind: |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+            shape: |layout_base|::valid_value_shape(1u32, 1u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: true,
+            scalar: make_u8_scalar(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 4: ByteSequence(BoundedOwned { capacity: 13 })
+        |layout_base|::StructuralTypeRow {
+            type_identity: 4u64,
+            shape_kind: |layout_base|::SHAPE_KIND_BYTE_SEQUENCE,
+            shape: |layout_base|::valid_value_shape(24u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BOUNDED_OWNED,
+            byte_capacity: 13u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 5: ByteSequence(BorrowedView { access: SharedBorrow })
+        |layout_base|::StructuralTypeRow {
+            type_identity: 5u64,
+            shape_kind: |layout_base|::SHAPE_KIND_BYTE_SEQUENCE,
+            shape: |layout_base|::valid_value_shape(16u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_SHARED_BORROW,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 6: Reference { referent: 1, access: SharedBorrow }
+        |layout_base|::StructuralTypeRow {
+            type_identity: 6u64,
+            shape_kind: |layout_base|::SHAPE_KIND_REFERENCE,
+            shape: |layout_base|::valid_value_shape(8u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 1u64,
+            access_kind: |layout_base|::ACCESS_SHARED_BORROW,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 7: FixedArray { element: 6, length: 3 }
+        |layout_base|::StructuralTypeRow {
+            type_identity: 7u64,
+            shape_kind: |layout_base|::SHAPE_KIND_FIXED_ARRAY,
+            shape: |layout_base|::valid_value_shape(24u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 6u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: true,
+            literal_length: 3u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        }
+    ];
+
+    let nested_path: [|layout_base|::PathSegment; 2] = [
+        make_runtime_index_segment(8u64, 18u64),
+        make_runtime_index_segment(9u64, 19u64)
+    ];
+
+    let nested_result: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        7u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        1u64,
+        @nested_path[..],
+        0u64,
+        2u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(nested_result.status == |layout_base|::LOWERING_STATUS_SUCCESS);
+    require_true(nested_result.selected_type == 3u64);
+    require_true(nested_result.index_count == 2u64);
+    require_true(test_buffers.output_indices[0u64].index_value == 8u64 && test_buffers.output_indices[0u64].stride == 7u32 && test_buffers.output_indices[0u64].has_extent
+        && test_buffers.output_indices[0u64].extent == 5u64 && test_buffers.output_indices[0u64].obligation_identity == 18u64);
+    require_true(test_buffers.output_indices[1u64].index_value == 9u64 && test_buffers.output_indices[1u64].stride == 1u32 && test_buffers.output_indices[1u64].has_extent
+        && test_buffers.output_indices[1u64].extent == 7u64 && test_buffers.output_indices[1u64].obligation_identity == 19u64);
+
+    // Through Referent + nested indices.
+    let through_reference: [|layout_base|::PathSegment; 3] = [
+        make_referent_segment(),
+        make_runtime_index_segment(8u64, 18u64),
+        make_runtime_index_segment(9u64, 19u64)
+    ];
+    let through_indices: |reference_projections|::IndicesResult = |reference_projections|::reference_formation_indices(
+        @type_rows[..],
+        7u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        6u64,
+        false,
+        empty_formal,
+        @through_reference[..],
+        3u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(through_indices.status == |layout_base|::LOWERING_STATUS_SUCCESS && through_indices.index_count == 2u64);
+    require_true(test_buffers.output_indices[0u64].stride == 7u32 && test_buffers.output_indices[1u64].stride == 1u32);
+
+    // Trailing FixedRange stripped cleanly.
+    let slice_path: [|layout_base|::PathSegment; 3] = [
+        make_referent_segment(),
+        make_runtime_index_segment(8u64, 18u64),
+        make_fixed_range_segment(1u64, 3u64)
+    ];
+    let slice_indices: |reference_projections|::IndicesResult = |reference_projections|::reference_formation_indices(
+        @type_rows[..],
+        7u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        6u64,
+        false,
+        empty_formal,
+        @slice_path[..],
+        3u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(slice_indices.status == |layout_base|::LOWERING_STATUS_SUCCESS && slice_indices.index_count == 1u64);
+    require_true(test_buffers.output_indices[0u64].stride == 7u32 && test_buffers.output_indices[0u64].extent == 5u64);
+
+    // Trailing Referent stripped on FixedArray<Ref, 3> yields stride=8, extent=3.
+    let descriptor_path: [|layout_base|::PathSegment; 2] = [
+        make_runtime_index_segment(8u64, 18u64),
+        make_referent_segment()
+    ];
+    let descriptor_indices: |reference_projections|::IndicesResult = |reference_projections|::reference_formation_indices(
+        @type_rows[..],
+        7u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        7u64,
+        false,
+        empty_formal,
+        @descriptor_path[..],
+        2u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(descriptor_indices.status == |layout_base|::LOWERING_STATUS_SUCCESS && descriptor_indices.index_count == 1u64);
+    require_true(test_buffers.output_indices[0u64].stride == 8u32 && test_buffers.output_indices[0u64].extent == 3u64);
+
+    // Equal selector values do not collapse distinct bounds or obligation identities.
+    let repeated_path: [|layout_base|::PathSegment; 2] = [
+        make_runtime_index_segment(8u64, 18u64),
+        make_runtime_index_segment(8u64, 19u64)
+    ];
+    let repeated_result: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        7u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        1u64,
+        @repeated_path[..],
+        0u64,
+        2u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(repeated_result.status == |layout_base|::LOWERING_STATUS_SUCCESS && repeated_result.index_count == 2u64);
+    require_true(test_buffers.output_indices[0u64].obligation_identity == 18u64 && test_buffers.output_indices[1u64].obligation_identity == 19u64);
+
+    // BoundedOwned(13) vs BorrowedView extents (Some(13) vs None).
+    let bounded_result: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        7u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        4u64,
+        @nested_path[..],
+        1u64,
+        2u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(bounded_result.status == |layout_base|::LOWERING_STATUS_SUCCESS && bounded_result.index_count == 1u64);
+    require_true(test_buffers.output_indices[0u64].has_extent && test_buffers.output_indices[0u64].extent == 13u64 && bounded_result.byte_offset == 8u32);
+
+    let borrowed_result: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        7u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        5u64,
+        @nested_path[..],
+        1u64,
+        2u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(borrowed_result.status == |layout_base|::LOWERING_STATUS_SUCCESS && borrowed_result.index_count == 1u64);
+    require_true(!test_buffers.output_indices[0u64].has_extent && borrowed_result.byte_offset == 0u32);
+
+    // Negative twins: out-of-bounds FixedIndex(5), AllElements, RepresentationView, and unknown segment tag.
+    let out_of_bounds_path: [|layout_base|::PathSegment; 1] = [make_fixed_index_segment(5u64)];
+    let out_of_bounds_result: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        7u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        1u64,
+        @out_of_bounds_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(out_of_bounds_result.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
+
+    let all_elements_path: [|layout_base|::PathSegment; 1] = [|layout_base|::PathSegment { kind: |layout_base|::SEGMENT_KIND_ALL_ELEMENTS, field_identity: 0u32, case_identity: 0u32, fixed_index: 0u64, index_value: 0u64, obligation_identity: 0u64, range_start: 0u64, range_end: 0u64 }];
+    let all_elements_result: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        7u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        1u64,
+        @all_elements_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(all_elements_result.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
+
+    let unknown_tag_path: [|layout_base|::PathSegment; 1] = [|layout_base|::PathSegment { kind: 99u8, field_identity: 0u32, case_identity: 0u32, fixed_index: 0u64, index_value: 0u64, obligation_identity: 0u64, range_start: 0u64, range_end: 0u64 }];
+    let unknown_tag_result: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        7u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        1u64,
+        @unknown_tag_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(unknown_tag_result.status == |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE);
+}
+
+public machine test_opaque_referent_forwarding_and_write_only_refusals(
+    test_buffers: @mutable StructuralLayoutTestBuffers
+)
+    satisfies StructuralLayoutTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `placed_geometry_tests.rs::forwarding_an_opaque_referent_requires_no_backing_layout`.
+    let empty_fields: [|layout_base|::StructuralFieldRow; 0] = [];
+    let empty_cases: [|layout_base|::SumCaseRow; 0] = [];
+    let empty_placed: [|layout_base|::PlacedFieldLayoutRow; 0] = [];
+
+    let type_rows: [|layout_base|::StructuralTypeRow; 4] = [
+        // 1: Opaque (no backing layout)
+        |layout_base|::StructuralTypeRow {
+            type_identity: 1u64,
+            shape_kind: |layout_base|::SHAPE_KIND_OPAQUE,
+            shape: |layout_base|::invalid_value_shape(),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNCLOSED_OPAQUE_REPRESENTATION,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 2: Reference { referent: 1, access: MutableBorrow }
+        |layout_base|::StructuralTypeRow {
+            type_identity: 2u64,
+            shape_kind: |layout_base|::SHAPE_KIND_REFERENCE,
+            shape: |layout_base|::valid_value_shape(8u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 1u64,
+            access_kind: |layout_base|::ACCESS_MUTABLE_BORROW,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 3: Reference { referent: 1, access: SharedBorrow }
+        |layout_base|::StructuralTypeRow {
+            type_identity: 3u64,
+            shape_kind: |layout_base|::SHAPE_KIND_REFERENCE,
+            shape: |layout_base|::valid_value_shape(8u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 1u64,
+            access_kind: |layout_base|::ACCESS_SHARED_BORROW,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 4: Reference { referent: 2, access: WriteOnlyBorrow }
+        |layout_base|::StructuralTypeRow {
+            type_identity: 4u64,
+            shape_kind: |layout_base|::SHAPE_KIND_REFERENCE,
+            shape: |layout_base|::valid_value_shape(8u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 2u64,
+            access_kind: |layout_base|::ACCESS_WRITE_ONLY_BORROW,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        }
+    ];
+
+    let referent_path: [|layout_base|::PathSegment; 1] = [make_referent_segment()];
+
+    // Positive: forwarding opaque referent as BorrowedArgument(1) succeeds with (8, 8) transport.
+    let forwarded: |storage_projection|::RuntimeProjectionResult = |reference_projections|::reference_referent_projection(
+        @type_rows[..],
+        4u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        2u64,
+        @referent_path[..],
+        1u64,
+        |layout_base|::ACCESS_MUTABLE_BORROW,
+        |reference_projections|::ReferenceEndpoint {
+            kind: |reference_projections|::ENDPOINT_BORROWED_ARGUMENT,
+            expected_type: 1u64
+        },
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(forwarded.status == |layout_base|::LOWERING_STATUS_SUCCESS);
+    require_true(forwarded.selected_type == 1u64 && forwarded.shape.byte_size == 8u32 && forwarded.shape.alignment == 8u16 && forwarded.byte_offset == 0u32
+        && forwarded.index_count == 0u64);
+
+    // Positive: MutableBorrow coerces to SharedBorrow and WriteOnlyBorrow.
+    let coerced_shared: |storage_projection|::RuntimeProjectionResult = |reference_projections|::reference_referent_projection(
+        @type_rows[..],
+        4u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        2u64,
+        @referent_path[..],
+        1u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        |reference_projections|::ReferenceEndpoint {
+            kind: |reference_projections|::ENDPOINT_BORROWED_ARGUMENT,
+            expected_type: 1u64
+        },
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(coerced_shared.status == |layout_base|::LOWERING_STATUS_SUCCESS);
+
+    // Negative twin: Storage(Some(opaque)) fails because opaque has no backing layout.
+    let storage_opaque: |storage_projection|::RuntimeProjectionResult = |reference_projections|::reference_referent_projection(
+        @type_rows[..],
+        4u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        2u64,
+        @referent_path[..],
+        1u64,
+        |layout_base|::ACCESS_MUTABLE_BORROW,
+        |reference_projections|::ReferenceEndpoint {
+            kind: |reference_projections|::ENDPOINT_STORAGE_EXPECTED,
+            expected_type: 1u64
+        },
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(storage_opaque.status != |layout_base|::LOWERING_STATUS_SUCCESS);
+
+    // Negative twin: BorrowedArgument(reference) mismatches referent 1.
+    let wrong_formal: |storage_projection|::RuntimeProjectionResult = |reference_projections|::reference_referent_projection(
+        @type_rows[..],
+        4u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        2u64,
+        @referent_path[..],
+        1u64,
+        |layout_base|::ACCESS_MUTABLE_BORROW,
+        |reference_projections|::ReferenceEndpoint {
+            kind: |reference_projections|::ENDPOINT_BORROWED_ARGUMENT,
+            expected_type: 2u64
+        },
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(wrong_formal.status != |layout_base|::LOWERING_STATUS_SUCCESS);
+
+    // Negative twin: SharedBorrow requesting MutableBorrow fails closed.
+    let shared_as_mutable: |storage_projection|::RuntimeProjectionResult = |reference_projections|::reference_referent_projection(
+        @type_rows[..],
+        4u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        3u64,
+        @referent_path[..],
+        1u64,
+        |layout_base|::ACCESS_MUTABLE_BORROW,
+        |reference_projections|::ReferenceEndpoint {
+            kind: |reference_projections|::ENDPOINT_BORROWED_ARGUMENT,
+            expected_type: 1u64
+        },
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(shared_as_mutable.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE);
+
+    // Negative twin: WriteOnlyBorrow crossing a second Referent fails closed.
+    let double_referent: [|layout_base|::PathSegment; 2] = [make_referent_segment(), make_referent_segment()];
+    let chained_write_only: |storage_projection|::RuntimeProjectionResult = |reference_projections|::reference_referent_projection(
+        @type_rows[..],
+        4u64,
+        @empty_fields[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        4u64,
+        @double_referent[..],
+        2u64,
+        |layout_base|::ACCESS_WRITE_ONLY_BORROW,
+        |reference_projections|::ReferenceEndpoint {
+            kind: |reference_projections|::ENDPOINT_BORROWED_ARGUMENT,
+            expected_type: 1u64
+        },
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(chained_write_only.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE);
+}
+
+public machine test_byte_element_loan_and_placed_container_geometry(
+    test_buffers: @mutable StructuralLayoutTestBuffers
+)
+    satisfies StructuralLayoutTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `typed_byte_element_loan_retains_exact_expected_carrier` and
+    // `placed_container_geometry_preserves_offset_without_scalar_authority`.
+    let empty_cases: [|layout_base|::SumCaseRow; 0] = [];
+    let empty_placed: [|layout_base|::PlacedFieldLayoutRow; 0] = [];
+    let empty_fragments: [|layout_base|::AuthoredBitFragmentRow; 0] = [];
+
+    let field_rows: [|layout_base|::StructuralFieldRow; 1] = [|layout_base|::StructuralFieldRow { field_identity: 3u32, field_identifier: 1u32, is_erased_relevance: false, field_type_kind: |layout_base|::FIELD_TYPE_STRUCTURAL, scalar: |layout_base|::empty_scalar_descriptor(), structural_target: 6u64, inline_carrier_type: 0u64, byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW, byte_carrier_access: |layout_base|::ACCESS_NONE, byte_capacity: 0u64, storage_kind: |layout_base|::STORAGE_KIND_DIRECT, storage_byte_offset: 4u64, has_stored_scalar: false, stored_scalar: |layout_base|::empty_scalar_descriptor(), storage_element_stride: 0u64, fragment_start: 0u64, fragment_count: 0u64, field_shape: |layout_base|::valid_value_shape(4u32, 1u16), field_shape_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS }];
+
+    let type_rows: [|layout_base|::StructuralTypeRow; 6] = [
+        // 1: BoundedOwned(6)
+        |layout_base|::StructuralTypeRow {
+            type_identity: 1u64,
+            shape_kind: |layout_base|::SHAPE_KIND_BYTE_SEQUENCE,
+            shape: |layout_base|::valid_value_shape(16u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BOUNDED_OWNED,
+            byte_capacity: 6u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 2: u8 primary
+        |layout_base|::StructuralTypeRow {
+            type_identity: 2u64,
+            shape_kind: |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+            shape: |layout_base|::valid_value_shape(1u32, 1u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: true,
+            scalar: make_u8_scalar(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 3: u8 expected twin carrier
+        |layout_base|::StructuralTypeRow {
+            type_identity: 3u64,
+            shape_kind: |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+            shape: |layout_base|::valid_value_shape(1u32, 1u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: true,
+            scalar: make_u8_scalar(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 4: bool wrong carrier
+        |layout_base|::StructuralTypeRow {
+            type_identity: 4u64,
+            shape_kind: |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+            shape: |layout_base|::valid_value_shape(1u32, 1u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: true,
+            scalar: make_bool_scalar(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 5: Placed container record (field 0 at Direct offset 4 -> accessor 6)
+        |layout_base|::StructuralTypeRow {
+            type_identity: 5u64,
+            shape_kind: |layout_base|::SHAPE_KIND_RECORD,
+            shape: |layout_base|::valid_value_shape(8u32, 4u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 1u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 6: Accessor record (size 4, align 1, no scalar authority)
+        |layout_base|::StructuralTypeRow {
+            type_identity: 6u64,
+            shape_kind: |layout_base|::SHAPE_KIND_RECORD,
+            shape: |layout_base|::valid_value_shape(4u32, 1u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        }
+    ];
+
+    let index_two_path: [|layout_base|::PathSegment; 1] = [make_fixed_index_segment(2u64)];
+    let loan_succeeded: |storage_projection|::RuntimeProjectionResult = |reference_projections|::reference_referent_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        1u64,
+        @index_two_path[..],
+        1u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        |reference_projections|::ReferenceEndpoint {
+            kind: |reference_projections|::ENDPOINT_STORAGE_EXPECTED,
+            expected_type: 3u64
+        },
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(loan_succeeded.status == |layout_base|::LOWERING_STATUS_SUCCESS);
+    require_true(loan_succeeded.selected_type == 3u64 && loan_succeeded.byte_offset == 10u32);
+
+    // Negative twins: wrong expected carrier (bool = 4) and unknown ID 99 rejected.
+    let loan_wrong_bool: |storage_projection|::RuntimeProjectionResult = |reference_projections|::reference_referent_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        1u64,
+        @index_two_path[..],
+        1u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        |reference_projections|::ReferenceEndpoint {
+            kind: |reference_projections|::ENDPOINT_STORAGE_EXPECTED,
+            expected_type: 4u64
+        },
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(loan_wrong_bool.status != |layout_base|::LOWERING_STATUS_SUCCESS);
+
+    let loan_unknown: |storage_projection|::RuntimeProjectionResult = |reference_projections|::reference_referent_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        1u64,
+        @index_two_path[..],
+        1u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        |reference_projections|::ReferenceEndpoint {
+            kind: |reference_projections|::ENDPOINT_STORAGE_EXPECTED,
+            expected_type: 99u64
+        },
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(loan_unknown.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
+
+    // Placed container record field at Direct { byte_offset: 4 } -> accessor (4, 1) while primitive_leaf_projection returns invalid.
+    let field_three_path: [|layout_base|::PathSegment; 1] = [make_field_segment(3u32)];
+    let placed_result: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        5u64,
+        @field_three_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(placed_result.status == |layout_base|::LOWERING_STATUS_SUCCESS);
+    require_true(placed_result.selected_type == 6u64 && placed_result.shape.byte_size == 4u32 && placed_result.shape.alignment == 1u16 && placed_result.byte_offset == 4u32
+        && placed_result.index_count == 0u64);
+
+    let leaf_absent: |reference_projections|::PrimitiveProjectionResult = |reference_projections|::primitive_leaf_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        5u64,
+        @field_three_path[..],
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(!leaf_absent.valid);
+
+    // Negative twin: runtime_leaf_copy_projection_at rejects WriteOnlyBorrow formal parameter.
+    let write_only_formal: |layout_base|::StructuralParameterRow = |layout_base|::StructuralParameterRow {
+        structural_type: 1u64,
+        access_kind: |layout_base|::ACCESS_WRITE_ONLY_BORROW
+    };
+    let copy_write_only: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_leaf_copy_projection_at(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        1u64,
+        true,
+        write_only_formal,
+        @index_two_path[..],
+        1u64,
+        2u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(copy_write_only.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE);
+}
+
+public machine test_scalar_and_atomic_field_geometry_and_fragmented_envelopes(
+    test_buffers: @mutable StructuralLayoutTestBuffers
+)
+    satisfies StructuralLayoutTests::run
+    crashes? Trap
+{
+    let u8_scalar: |layout_base|::ScalarDescriptor = make_u8_scalar();
+    let u32_scalar: |layout_base|::ScalarDescriptor = make_u32_scalar();
+    let atomic_compare_exchange_scalar: |layout_base|::ScalarDescriptor = make_u64_compare_exchange_scalar();
+
+    let fragments: [|layout_base|::AuthoredBitFragmentRow; 3] = [
+        // Valid fragments 0..2 covering bytes [10..12) (width 2 bytes)
+        |layout_base|::AuthoredBitFragmentRow {
+            container_byte_offset: 10u64,
+            container_width_bits: 8u64,
+            destination_least_significant_bit: 0u64,
+            source_least_significant_bit: 0u64,
+            width: 8u64
+        },
+        |layout_base|::AuthoredBitFragmentRow {
+            container_byte_offset: 11u64,
+            container_width_bits: 8u64,
+            destination_least_significant_bit: 0u64,
+            source_least_significant_bit: 8u64,
+            width: 8u64
+        },
+        // Invalid non-byte-aligned fragment at index 2 (width 7 bits)
+        |layout_base|::AuthoredBitFragmentRow {
+            container_byte_offset: 10u64,
+            container_width_bits: 7u64,
+            destination_least_significant_bit: 0u64,
+            source_least_significant_bit: 0u64,
+            width: 7u64
+        }
+    ];
+
+    let placed_layouts: [|layout_base|::PlacedFieldLayoutRow; 2] = [
+        // Case 1 field 0 at byte offset 8, size 4
+        |layout_base|::PlacedFieldLayoutRow {
+            byte_offset: 8u32,
+            shape: |layout_base|::valid_value_shape(4u32, 4u16)
+        },
+        // Mixed common field 0 at byte offset 4, size 4
+        |layout_base|::PlacedFieldLayoutRow {
+            byte_offset: 4u32,
+            shape: |layout_base|::valid_value_shape(4u32, 4u16)
+        }
+    ];
+
+    let sum_cases: [|layout_base|::SumCaseRow; 1] = [|layout_base|::SumCaseRow { case_identity: 10u32, field_start: 4u64, field_count: 1u64, placed_offset_start: 0u64, placed_offset_count: 1u64 }];
+
+    let field_rows: [|layout_base|::StructuralFieldRow; 6] = [
+        // 0: Record conventional u8 field (id=1) -> offset 0, size 1
+        |layout_base|::StructuralFieldRow {
+            field_identity: 101u32,
+            field_identifier: 1u32,
+            is_erased_relevance: false,
+            field_type_kind: |layout_base|::FIELD_TYPE_SCALAR,
+            scalar: u8_scalar,
+            structural_target: 0u64,
+            inline_carrier_type: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_carrier_access: |layout_base|::ACCESS_NONE,
+            byte_capacity: 0u64,
+            storage_kind: |layout_base|::STORAGE_KIND_NONE,
+            storage_byte_offset: 0u64,
+            has_stored_scalar: false,
+            stored_scalar: |layout_base|::empty_scalar_descriptor(),
+            storage_element_stride: 0u64,
+            fragment_start: 0u64,
+            fragment_count: 0u64,
+            field_shape: |layout_base|::valid_value_shape(1u32, 1u16),
+            field_shape_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS
+        },
+        // 1: Record conventional u32 field (id=2) -> aligned to offset 4, size 4
+        |layout_base|::StructuralFieldRow {
+            field_identity: 102u32,
+            field_identifier: 2u32,
+            is_erased_relevance: false,
+            field_type_kind: |layout_base|::FIELD_TYPE_SCALAR,
+            scalar: u32_scalar,
+            structural_target: 0u64,
+            inline_carrier_type: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_carrier_access: |layout_base|::ACCESS_NONE,
+            byte_capacity: 0u64,
+            storage_kind: |layout_base|::STORAGE_KIND_NONE,
+            storage_byte_offset: 0u64,
+            has_stored_scalar: false,
+            stored_scalar: |layout_base|::empty_scalar_descriptor(),
+            storage_element_stride: 0u64,
+            fragment_start: 0u64,
+            fragment_count: 0u64,
+            field_shape: |layout_base|::valid_value_shape(4u32, 4u16),
+            field_shape_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS
+        },
+        // 2: Record fragmented u32 field (id=3) -> envelope (10, 2)
+        |layout_base|::StructuralFieldRow {
+            field_identity: 103u32,
+            field_identifier: 3u32,
+            is_erased_relevance: false,
+            field_type_kind: |layout_base|::FIELD_TYPE_SCALAR,
+            scalar: u32_scalar,
+            structural_target: 0u64,
+            inline_carrier_type: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_carrier_access: |layout_base|::ACCESS_NONE,
+            byte_capacity: 0u64,
+            storage_kind: |layout_base|::STORAGE_KIND_FRAGMENTED,
+            storage_byte_offset: 0u64,
+            has_stored_scalar: false,
+            stored_scalar: |layout_base|::empty_scalar_descriptor(),
+            storage_element_stride: 0u64,
+            fragment_start: 0u64,
+            fragment_count: 2u64,
+            field_shape: |layout_base|::valid_value_shape(4u32, 4u16),
+            field_shape_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS
+        },
+        // 3: Record fragmented ATOMIC field (id=4) -> must be rejected!
+        |layout_base|::StructuralFieldRow {
+            field_identity: 104u32,
+            field_identifier: 4u32,
+            is_erased_relevance: false,
+            field_type_kind: |layout_base|::FIELD_TYPE_ATOMIC,
+            scalar: u32_scalar,
+            structural_target: 0u64,
+            inline_carrier_type: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_carrier_access: |layout_base|::ACCESS_NONE,
+            byte_capacity: 0u64,
+            storage_kind: |layout_base|::STORAGE_KIND_FRAGMENTED,
+            storage_byte_offset: 0u64,
+            has_stored_scalar: false,
+            stored_scalar: |layout_base|::empty_scalar_descriptor(),
+            storage_element_stride: 0u64,
+            fragment_start: 0u64,
+            fragment_count: 2u64,
+            field_shape: |layout_base|::valid_value_shape(4u32, 4u16),
+            field_shape_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS
+        },
+        // 4: Sum Case payload u32 field (id=5)
+        |layout_base|::StructuralFieldRow {
+            field_identity: 105u32,
+            field_identifier: 5u32,
+            is_erased_relevance: false,
+            field_type_kind: |layout_base|::FIELD_TYPE_SCALAR,
+            scalar: u32_scalar,
+            structural_target: 0u64,
+            inline_carrier_type: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_carrier_access: |layout_base|::ACCESS_NONE,
+            byte_capacity: 0u64,
+            storage_kind: |layout_base|::STORAGE_KIND_NONE,
+            storage_byte_offset: 0u64,
+            has_stored_scalar: false,
+            stored_scalar: |layout_base|::empty_scalar_descriptor(),
+            storage_element_stride: 0u64,
+            fragment_start: 0u64,
+            fragment_count: 0u64,
+            field_shape: |layout_base|::valid_value_shape(4u32, 4u16),
+            field_shape_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS
+        },
+        // 5: Mixed common u32 field (id=6)
+        |layout_base|::StructuralFieldRow {
+            field_identity: 106u32,
+            field_identifier: 6u32,
+            is_erased_relevance: false,
+            field_type_kind: |layout_base|::FIELD_TYPE_SCALAR,
+            scalar: u32_scalar,
+            structural_target: 0u64,
+            inline_carrier_type: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_carrier_access: |layout_base|::ACCESS_NONE,
+            byte_capacity: 0u64,
+            storage_kind: |layout_base|::STORAGE_KIND_NONE,
+            storage_byte_offset: 0u64,
+            has_stored_scalar: false,
+            stored_scalar: |layout_base|::empty_scalar_descriptor(),
+            storage_element_stride: 0u64,
+            fragment_start: 0u64,
+            fragment_count: 0u64,
+            field_shape: |layout_base|::valid_value_shape(4u32, 4u16),
+            field_shape_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS
+        }
+    ];
+
+    let type_rows: [|layout_base|::StructuralTypeRow; 4] = [
+        // 1: Record (fields 0..4)
+        |layout_base|::StructuralTypeRow {
+            type_identity: 1u64,
+            shape_kind: |layout_base|::SHAPE_KIND_RECORD,
+            shape: |layout_base|::valid_value_shape(16u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 4u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 2: Mixed sum (common field 5 at placed_layouts[1], case 0 at placed_layouts[0])
+        |layout_base|::StructuralTypeRow {
+            type_identity: 2u64,
+            shape_kind: |layout_base|::SHAPE_KIND_MIXED,
+            shape: |layout_base|::valid_value_shape(16u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: |layout_base|::empty_scalar_descriptor(),
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 5u64,
+            field_count: 1u64,
+            case_start: 0u64,
+            case_count: 1u64,
+            common_layout_start: 1u64,
+            common_layout_count: 1u64,
+            has_sum_layout: true,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS
+        },
+        // 3: AtomicCell compare-exchange-only with alignment 16 (valid)
+        |layout_base|::StructuralTypeRow {
+            type_identity: 3u64,
+            shape_kind: |layout_base|::SHAPE_KIND_ATOMIC_CELL,
+            shape: |layout_base|::valid_value_shape(16u32, 16u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: atomic_compare_exchange_scalar,
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        },
+        // 4: AtomicCell compare-exchange-only with alignment 8 (under-aligned, must fail!)
+        |layout_base|::StructuralTypeRow {
+            type_identity: 4u64,
+            shape_kind: |layout_base|::SHAPE_KIND_ATOMIC_CELL,
+            shape: |layout_base|::valid_value_shape(16u32, 8u16),
+            shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            has_scalar_storage: false,
+            scalar: atomic_compare_exchange_scalar,
+            has_scalar_restriction: false,
+            scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+            element_or_referent_type: 0u64,
+            access_kind: |layout_base|::ACCESS_NONE,
+            has_literal_length: false,
+            literal_length: 0u64,
+            byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+            byte_capacity: 0u64,
+            owned_elements_offset: 0u32,
+            owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            common_layout_start: 0u64,
+            common_layout_count: 0u64,
+            has_sum_layout: false,
+            sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+        }
+    ];
+
+    // Positive: conventional aligned record field (id=2 -> offset 4, size 4).
+    let conventional: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::direct_scalar_field_geometry(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @placed_layouts[..],
+        @fragments[..],
+        1u64,
+        2u32,
+        u32_scalar
+    );
+    require_true(conventional.status == |layout_base|::LOWERING_STATUS_SUCCESS && conventional.byte_offset == 4u32 && conventional.byte_size == 4u32);
+
+    // Positive: fragmented non-atomic field (id=3 -> envelope offset 10, width 2).
+    let fragmented: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::direct_scalar_field_geometry(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @placed_layouts[..],
+        @fragments[..],
+        1u64,
+        3u32,
+        u32_scalar
+    );
+    require_true(fragmented.status == |layout_base|::LOWERING_STATUS_SUCCESS && fragmented.byte_offset == 10u32 && fragmented.byte_size == 2u32);
+
+    // Negative twin: direct_scalar_field_offset rejects fragmented field (id=3).
+    let fragmented_offset: |layout_base|::OffsetLookupResult = |scalar_fields|::direct_scalar_field_offset(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @placed_layouts[..],
+        @fragments[..],
+        1u64,
+        3u32,
+        u32_scalar
+    );
+    require_true(fragmented_offset.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
+
+    // Negative twin: fragmented ATOMIC field (id=4) rejected by direct_scalar_field_geometry.
+    let fragmented_atomic: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::direct_scalar_field_geometry(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @placed_layouts[..],
+        @fragments[..],
+        1u64,
+        4u32,
+        u32_scalar
+    );
+    require_true(fragmented_atomic.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
+
+    // Negative twins: empty and non-byte-aligned fragment envelopes rejected.
+    require_true(!|layout_base|::authored_fragments_byte_envelope(@fragments[..], 0u64, 0u64).valid);
+    require_true(!|layout_base|::authored_fragments_byte_envelope(@fragments[..], 2u64, 1u64).valid);
+
+    // Positive: Mixed common field (id=6 -> offset 4, size 4) and Sum Case payload field (case=10, id=5 -> offset 8, size 4).
+    let mixed_common: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::direct_scalar_field_geometry(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @placed_layouts[..],
+        @fragments[..],
+        2u64,
+        6u32,
+        u32_scalar
+    );
+    require_true(mixed_common.status == |layout_base|::LOWERING_STATUS_SUCCESS && mixed_common.byte_offset == 4u32 && mixed_common.byte_size == 4u32);
+
+    let case_path: [|layout_base|::PathSegment; 1] = [make_case_segment(10u32)];
+    let case_field: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::static_field_geometry(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        @fragments[..],
+        2u64,
+        @case_path[..],
+        1u64,
+        5u32,
+        u32_scalar,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(case_field.status == |layout_base|::LOWERING_STATUS_SUCCESS && case_field.byte_offset == 8u32 && case_field.byte_size == 4u32);
+
+    // Negative twin: static_field_geometry rejects fragmented field.
+    let empty_path: [|layout_base|::PathSegment; 0] = [];
+    let static_fragmented: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::static_field_geometry(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        @fragments[..],
+        1u64,
+        @empty_path[..],
+        0u64,
+        3u32,
+        u32_scalar,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(static_fragmented.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
+
+    // Positive & Negative twins: static_atomic_geometry 16-byte vs 8-byte alignment for compare-exchange-only cell.
+    let atomic_aligned: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::static_atomic_geometry(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        @fragments[..],
+        3u64,
+        @empty_path[..],
+        0u64,
+        atomic_compare_exchange_scalar,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(atomic_aligned.status == |layout_base|::LOWERING_STATUS_SUCCESS && atomic_aligned.byte_offset == 0u32 && atomic_aligned.byte_size == 16u32);
+
+    let atomic_under_aligned: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::static_atomic_geometry(
+        @type_rows[..],
+        4u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        @fragments[..],
+        4u64,
+        @empty_path[..],
+        0u64,
+        atomic_compare_exchange_scalar,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(atomic_under_aligned.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
+
+    // Positive & Negative twins: checked_align_up_u32 & geometry_error_from_layout_error.
+    let aligned_five: |layout_base|::CheckedU32Result = |layout_base|::checked_align_up_u32(5u32, 4u32);
+    require_true(aligned_five.valid && aligned_five.value == 8u32);
+    require_true(!|layout_base|::checked_align_up_u32(5u32, 0u32).valid);
+    require_true(!|layout_base|::checked_align_up_u32(4294967295u32, 8u32).valid);
+
+    require_true(|layout_base|::geometry_error_from_layout_error(|layout_base|::TERMINAL_LAYOUT_ERROR_RECURSIVE_STRUCTURAL_TYPE) == |layout_base|::LOWERING_ERROR_RECURSIVE_STRUCTURAL_TYPE);
+    require_true(|layout_base|::geometry_error_from_layout_error(|layout_base|::TERMINAL_LAYOUT_ERROR_UNCLOSED_OWNED_SEQUENCE) == |layout_base|::LOWERING_ERROR_NATIVE_STRUCTURAL_LAYOUT);
+    require_true(|layout_base|::geometry_error_from_layout_error(|layout_base|::TERMINAL_LAYOUT_ERROR_REENTRANT_LAYOUT_QUERY) == |layout_base|::LOWERING_ERROR_NATIVE_STRUCTURAL_LAYOUT);
+    require_true(|layout_base|::geometry_error_from_layout_error(99u8) == |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE);
+}
+
+machine make_f32_scalar(
+) -> |layout_base|::ScalarDescriptor {
+    |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_FLOAT32,
+        sign: |layout_base|::SCALAR_SIGN_UNSIGNED,
+        bit_width: 32u16,
+        is_compare_exchange_only: false,
+        is_atomic_supported: false
+    }
+}
+
+machine make_u16_scalar(
+) -> |layout_base|::ScalarDescriptor {
+    |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_FIXED_INTEGER,
+        sign: |layout_base|::SCALAR_SIGN_UNSIGNED,
+        bit_width: 16u16,
+        is_compare_exchange_only: false,
+        is_atomic_supported: true
+    }
+}
+
+machine make_type_row_base(
+    type_identity: u64,
+    shape_kind: u8,
+    shape: |layout_base|::ValueShape
+) -> |layout_base|::StructuralTypeRow {
+    |layout_base|::StructuralTypeRow {
+        type_identity: type_identity,
+        shape_kind: shape_kind,
+        shape: shape,
+        shape_layout_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+        has_scalar_storage: false,
+        scalar: |layout_base|::empty_scalar_descriptor(),
+        has_scalar_restriction: false,
+        scalar_restriction_field_kind: |layout_base|::FIELD_TYPE_ERASED,
+        element_or_referent_type: 0u64,
+        access_kind: |layout_base|::ACCESS_NONE,
+        has_literal_length: false,
+        literal_length: 0u64,
+        byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+        byte_capacity: 0u64,
+        owned_elements_offset: 0u32,
+        owned_sequence_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS,
+        field_start: 0u64,
+        field_count: 0u64,
+        case_start: 0u64,
+        case_count: 0u64,
+        common_layout_start: 0u64,
+        common_layout_count: 0u64,
+        has_sum_layout: false,
+        sum_layout_error: |layout_base|::TERMINAL_LAYOUT_ERROR_UNSUPPORTED_STRUCTURAL_SUM
+    }
+}
+
+machine make_field_row_base(
+    field_identity: u32,
+    field_identifier: u32,
+    field_type_kind: u8,
+    scalar: |layout_base|::ScalarDescriptor,
+    field_shape: |layout_base|::ValueShape
+) -> |layout_base|::StructuralFieldRow {
+    |layout_base|::StructuralFieldRow {
+        field_identity: field_identity,
+        field_identifier: field_identifier,
+        is_erased_relevance: false,
+        field_type_kind: field_type_kind,
+        scalar: scalar,
+        structural_target: 0u64,
+        inline_carrier_type: 0u64,
+        byte_carrier_kind: |layout_base|::BYTE_CARRIER_BORROWED_VIEW,
+        byte_carrier_access: |layout_base|::ACCESS_NONE,
+        byte_capacity: 0u64,
+        storage_kind: |layout_base|::STORAGE_KIND_NONE,
+        storage_byte_offset: 0u64,
+        has_stored_scalar: false,
+        stored_scalar: |layout_base|::empty_scalar_descriptor(),
+        storage_element_stride: 0u64,
+        fragment_start: 0u64,
+        fragment_count: 0u64,
+        field_shape: field_shape,
+        field_shape_error: |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS
+    }
+}
+
+public machine test_layout_shapes_repeated_stride_and_byte_fields(
+    test_buffers: @mutable StructuralLayoutTestBuffers
+)
+    satisfies StructuralLayoutTests::run
+    crashes? Trap
+{
+    let empty_cases: [|layout_base|::SumCaseRow; 0] = [];
+    let empty_placed: [|layout_base|::PlacedFieldLayoutRow; 0] = [];
+    let empty_fragments: [|layout_base|::AuthoredBitFragmentRow; 0] = [];
+    let u32_scalar: |layout_base|::ScalarDescriptor = make_u32_scalar();
+    let u16_scalar: |layout_base|::ScalarDescriptor = make_u16_scalar();
+
+    // Build type rows:
+    // 1: Opaque (unclosed for owned)
+    mutable opaque_row: |layout_base|::StructuralTypeRow = make_type_row_base(1u64, |layout_base|::SHAPE_KIND_OPAQUE, |layout_base|::invalid_value_shape());
+    opaque_row.shape_layout_error = |layout_base|::TERMINAL_LAYOUT_ERROR_UNCLOSED_OPAQUE_REPRESENTATION;
+    // 2: PrimitiveScalar(u32) with scalar storage
+    mutable scalar_u32_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        2u64,
+        |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+        |layout_base|::valid_value_shape(4u32, 4u16)
+    );
+    scalar_u32_row.has_scalar_storage = true;
+    scalar_u32_row.scalar = u32_scalar;
+    // 3: ElementView { element: 2, access: ACCESS_NONE } (borrowed slice)
+    mutable slice_valid_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        3u64,
+        |layout_base|::SHAPE_KIND_ELEMENT_VIEW,
+        |layout_base|::valid_value_shape(16u32, 8u16)
+    );
+    slice_valid_row.element_or_referent_type = 2u64;
+    slice_valid_row.access_kind = |layout_base|::ACCESS_NONE;
+    // 4: ElementView { element: 999 (missing), access: ACCESS_NONE }
+    mutable slice_missing_element_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        4u64,
+        |layout_base|::SHAPE_KIND_ELEMENT_VIEW,
+        |layout_base|::valid_value_shape(16u32, 8u16)
+    );
+    slice_missing_element_row.element_or_referent_type = 999u64;
+    slice_missing_element_row.access_kind = |layout_base|::ACCESS_NONE;
+    // 5: FixedArray { element: 2, length: 4 } (size 16, align 4)
+    mutable fixed_array_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        5u64,
+        |layout_base|::SHAPE_KIND_FIXED_ARRAY,
+        |layout_base|::valid_value_shape(16u32, 4u16)
+    );
+    fixed_array_row.element_or_referent_type = 2u64;
+    fixed_array_row.has_literal_length = true;
+    fixed_array_row.literal_length = 4u64;
+    // 6: Record with fields 0..4 (repeated array, bounded owned bytes, borrowed view bytes, bad storage kind test record in type 7)
+    mutable container_record: |layout_base|::StructuralTypeRow = make_type_row_base(
+        6u64,
+        |layout_base|::SHAPE_KIND_RECORD,
+        |layout_base|::valid_value_shape(64u32, 8u16)
+    );
+    container_record.field_start = 0u64;
+    container_record.field_count = 4u64;
+    // 7: Record with invalid preceding storage_kind tag (fields 4..6)
+    mutable bad_storage_record: |layout_base|::StructuralTypeRow = make_type_row_base(
+        7u64,
+        |layout_base|::SHAPE_KIND_RECORD,
+        |layout_base|::valid_value_shape(16u32, 4u16)
+    );
+    bad_storage_record.field_start = 4u64;
+    bad_storage_record.field_count = 2u64;
+    // 8: ByteSequence(BorrowedView { access: ACCESS_NONE }) descriptor target
+    mutable borrowed_view_descriptor_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        8u64,
+        |layout_base|::SHAPE_KIND_BYTE_SEQUENCE,
+        |layout_base|::valid_value_shape(16u32, 8u16)
+    );
+    borrowed_view_descriptor_row.byte_carrier_kind = |layout_base|::BYTE_CARRIER_BORROWED_VIEW;
+    borrowed_view_descriptor_row.access_kind = |layout_base|::ACCESS_NONE;
+    // 9: FixedArray { element: 5, length: 2 } (nested array to verify repeated_stride clears after first step)
+    mutable nested_array_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        9u64,
+        |layout_base|::SHAPE_KIND_FIXED_ARRAY,
+        |layout_base|::valid_value_shape(32u32, 4u16)
+    );
+    nested_array_row.element_or_referent_type = 5u64;
+    nested_array_row.has_literal_length = true;
+    nested_array_row.literal_length = 2u64;
+
+    let type_rows: [|layout_base|::StructuralTypeRow; 9] = [
+        opaque_row,
+        scalar_u32_row,
+        slice_valid_row,
+        slice_missing_element_row,
+        fixed_array_row,
+        container_record,
+        bad_storage_record,
+        borrowed_view_descriptor_row,
+        nested_array_row
+    ];
+
+    // Field 0: STORAGE_KIND_REPEATED nested array (type 9) at offset 8 with stride 24 (instead of natural 16).
+    mutable repeated_field: |layout_base|::StructuralFieldRow = make_field_row_base(
+        1u32,
+        1u32,
+        |layout_base|::FIELD_TYPE_STRUCTURAL,
+        |layout_base|::empty_scalar_descriptor(),
+        |layout_base|::valid_value_shape(48u32, 4u16)
+    );
+    repeated_field.structural_target = 9u64;
+    repeated_field.storage_kind = |layout_base|::STORAGE_KIND_REPEATED;
+    repeated_field.storage_byte_offset = 8u64;
+    repeated_field.storage_element_stride = 24u64;
+
+    // Field 1: inline BoundedOwned(10) byte sequence at Direct offset 16.
+    mutable bounded_bytes_field: |layout_base|::StructuralFieldRow = make_field_row_base(
+        2u32,
+        2u32,
+        |layout_base|::FIELD_TYPE_BYTE_SEQUENCE,
+        |layout_base|::empty_scalar_descriptor(),
+        |layout_base|::valid_value_shape(24u32, 8u16)
+    );
+    bounded_bytes_field.byte_carrier_kind = |layout_base|::BYTE_CARRIER_BOUNDED_OWNED;
+    bounded_bytes_field.byte_capacity = 10u64;
+    bounded_bytes_field.storage_kind = |layout_base|::STORAGE_KIND_DIRECT;
+    bounded_bytes_field.storage_byte_offset = 16u64;
+
+    // Field 2: inline BorrowedView(SharedBorrow) byte sequence at Direct offset 40.
+    mutable borrowed_bytes_field: |layout_base|::StructuralFieldRow = make_field_row_base(
+        3u32,
+        3u32,
+        |layout_base|::FIELD_TYPE_BYTE_SEQUENCE,
+        |layout_base|::empty_scalar_descriptor(),
+        |layout_base|::valid_value_shape(16u32, 8u16)
+    );
+    borrowed_bytes_field.byte_carrier_kind = |layout_base|::BYTE_CARRIER_BORROWED_VIEW;
+    borrowed_bytes_field.byte_carrier_access = |layout_base|::ACCESS_SHARED_BORROW;
+    borrowed_bytes_field.storage_kind = |layout_base|::STORAGE_KIND_DIRECT;
+    borrowed_bytes_field.storage_byte_offset = 40u64;
+
+    // Field 3: STORAGE_KIND_SCALAR with has_stored_scalar: true (u16 codec -> byte_size 2, alignment 1).
+    mutable stored_scalar_field: |layout_base|::StructuralFieldRow = make_field_row_base(
+        4u32,
+        4u32,
+        |layout_base|::FIELD_TYPE_SCALAR,
+        u32_scalar,
+        |layout_base|::valid_value_shape(4u32, 4u16)
+    );
+    stored_scalar_field.storage_kind = |layout_base|::STORAGE_KIND_SCALAR;
+    stored_scalar_field.storage_byte_offset = 56u64;
+    stored_scalar_field.has_stored_scalar = true;
+    stored_scalar_field.stored_scalar = u16_scalar;
+
+    // Field 4 (for type 7): invalid storage_kind 99 on preceding field.
+    mutable bad_preceding_field: |layout_base|::StructuralFieldRow = make_field_row_base(
+        10u32,
+        10u32,
+        |layout_base|::FIELD_TYPE_SCALAR,
+        u32_scalar,
+        |layout_base|::valid_value_shape(4u32, 4u16)
+    );
+    bad_preceding_field.storage_kind = 99u8;
+
+    // Field 5 (for type 7): valid target field following the invalid preceding field.
+    let valid_trailing_field: |layout_base|::StructuralFieldRow = make_field_row_base(
+        11u32,
+        11u32,
+        |layout_base|::FIELD_TYPE_SCALAR,
+        u32_scalar,
+        |layout_base|::valid_value_shape(4u32, 4u16)
+    );
+
+    let field_rows: [|layout_base|::StructuralFieldRow; 6] = [
+        repeated_field,
+        bounded_bytes_field,
+        borrowed_bytes_field,
+        stored_scalar_field,
+        bad_preceding_field,
+        valid_trailing_field
+    ];
+
+    // 1. parameter_storage_shape: opaque borrow (8, 8), borrowed slice (16, 8), owned (64, 8), plus negative twins.
+    let parameter_opaque_borrow: |layout_base|::ShapeLookupResult = |layout_base|::parameter_storage_shape(
+        @type_rows[..],
+        9u64,
+        |layout_base|::StructuralParameterRow {
+            structural_type: 1u64,
+            access_kind: |layout_base|::ACCESS_SHARED_BORROW
+        }
+    );
+    require_true(parameter_opaque_borrow.status == |layout_base|::LOWERING_STATUS_SUCCESS && parameter_opaque_borrow.shape.byte_size == 8u32 && parameter_opaque_borrow.shape.alignment == 8u16);
+
+    let parameter_opaque_owned: |layout_base|::ShapeLookupResult = |layout_base|::parameter_storage_shape(
+        @type_rows[..],
+        9u64,
+        |layout_base|::StructuralParameterRow {
+            structural_type: 1u64,
+            access_kind: |layout_base|::ACCESS_OWNED
+        }
+    );
+    require_true(parameter_opaque_owned.status == |layout_base|::LOWERING_ERROR_NATIVE_STRUCTURAL_LAYOUT);
+
+    let parameter_slice_borrow: |layout_base|::ShapeLookupResult = |layout_base|::parameter_storage_shape(
+        @type_rows[..],
+        9u64,
+        |layout_base|::StructuralParameterRow {
+            structural_type: 3u64,
+            access_kind: |layout_base|::ACCESS_SHARED_BORROW
+        }
+    );
+    require_true(parameter_slice_borrow.status == |layout_base|::LOWERING_STATUS_SUCCESS && parameter_slice_borrow.shape.byte_size == 16u32 && parameter_slice_borrow.shape.alignment == 8u16);
+
+    let parameter_slice_missing_element: |layout_base|::ShapeLookupResult = |layout_base|::parameter_storage_shape(
+        @type_rows[..],
+        9u64,
+        |layout_base|::StructuralParameterRow {
+            structural_type: 4u64,
+            access_kind: |layout_base|::ACCESS_SHARED_BORROW
+        }
+    );
+    require_true(parameter_slice_missing_element.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE && parameter_slice_missing_element.offending_type == 999u64);
+
+    let parameter_owned_record: |layout_base|::ShapeLookupResult = |layout_base|::parameter_storage_shape(
+        @type_rows[..],
+        9u64,
+        |layout_base|::StructuralParameterRow {
+            structural_type: 6u64,
+            access_kind: |layout_base|::ACCESS_OWNED
+        }
+    );
+    require_true(parameter_owned_record.status == |layout_base|::LOWERING_STATUS_SUCCESS && parameter_owned_record.shape.byte_size == 64u32 && parameter_owned_record.shape.alignment == 8u16);
+
+    let parameter_invalid_access: |layout_base|::ShapeLookupResult = |layout_base|::parameter_storage_shape(
+        @type_rows[..],
+        9u64,
+        |layout_base|::StructuralParameterRow { structural_type: 6u64, access_kind: 99u8 }
+    );
+    require_true(parameter_invalid_access.status == |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE);
+
+    // 2. scalar_storage_type, structural_field_storage_shape (STORAGE_KIND_SCALAR + has_stored_scalar -> align 1), structural_field_offset.
+    let scalar_found: |layout_base|::ScalarLookupResult = |layout_base|::scalar_storage_type(@type_rows[..], 9u64, 2u64);
+    require_true(scalar_found.found && |layout_base|::scalars_equal(scalar_found.scalar, u32_scalar));
+    require_true(!|layout_base|::scalar_storage_type(@type_rows[..], 9u64, 6u64).found);
+
+    let stored_scalar_shape: |layout_base|::ShapeLookupResult = |layout_base|::structural_field_storage_shape(stored_scalar_field, 6u64, @type_rows[..], 9u64);
+    require_true(stored_scalar_shape.status == |layout_base|::LOWERING_STATUS_SUCCESS && stored_scalar_shape.shape.byte_size == 2u32 && stored_scalar_shape.shape.alignment == 1u16);
+
+    let stored_scalar_offset: |layout_base|::OffsetLookupResult = |layout_base|::structural_field_offset(
+        stored_scalar_field,
+        3u32,
+        stored_scalar_shape.shape.alignment,
+        6u64
+    );
+    require_true(stored_scalar_offset.status == |layout_base|::LOWERING_STATUS_SUCCESS && stored_scalar_offset.byte_offset == 56u32);
+
+    let conventional_offset: |layout_base|::OffsetLookupResult = |layout_base|::structural_field_offset(valid_trailing_field, 1u32, 4u16, 7u64);
+    require_true(conventional_offset.status == |layout_base|::LOWERING_STATUS_SUCCESS && conventional_offset.byte_offset == 4u32);
+
+    // 3. field_geometry + STORAGE_KIND_REPEATED repeated_stride handoff to FixedIndex & RuntimeIndex, and clearing on subsequent step.
+    let repeated_geometry: |storage_projection|::FieldGeometryResult = |storage_projection|::field_geometry(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_placed[..],
+        6u64,
+        make_field_segment(1u32)
+    );
+    require_true(repeated_geometry.status == |layout_base|::LOWERING_STATUS_SUCCESS && repeated_geometry.byte_offset == 8u32 && repeated_geometry.has_repeated_stride
+        && repeated_geometry.repeated_stride == 24u64);
+
+    // Path: [Field(1), FixedIndex(1), FixedIndex(2)] -> 8 + 1*24 + 2*4 = 40 (second FixedIndex uses element stride 4, NOT 24!).
+    let repeated_fixed_path: [|layout_base|::PathSegment; 3] = [
+        make_field_segment(1u32),
+        make_fixed_index_segment(1u64),
+        make_fixed_index_segment(2u64)
+    ];
+    let repeated_fixed_result: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        6u64,
+        @repeated_fixed_path[..],
+        0u64,
+        3u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(repeated_fixed_result.status == |layout_base|::LOWERING_STATUS_SUCCESS && repeated_fixed_result.selected_type == 2u64 && repeated_fixed_result.byte_offset == 40u32
+        && repeated_fixed_result.index_count == 0u64);
+
+    // Path: [Field(1), RuntimeIndex(7, 70), RuntimeIndex(8, 80)] -> index 0 has stride 24, index 1 has natural stride 4!
+    let repeated_runtime_path: [|layout_base|::PathSegment; 3] = [
+        make_field_segment(1u32),
+        make_runtime_index_segment(7u64, 70u64),
+        make_runtime_index_segment(8u64, 80u64)
+    ];
+    let repeated_runtime_result: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        6u64,
+        @repeated_runtime_path[..],
+        0u64,
+        3u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(repeated_runtime_result.status == |layout_base|::LOWERING_STATUS_SUCCESS && repeated_runtime_result.index_count == 2u64);
+    require_true(test_buffers.output_indices[0u64].stride == 24u32 && test_buffers.output_indices[1u64].stride == 4u32);
+
+    // Negative twin (Finding 5): invalid storage_kind=99 on preceding field fails closed in field_geometry and direct_scalar_field_geometry.
+    let bad_preceding_geometry: |storage_projection|::FieldGeometryResult = |storage_projection|::field_geometry(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_placed[..],
+        7u64,
+        make_field_segment(11u32)
+    );
+    require_true(bad_preceding_geometry.status == |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE);
+
+    let bad_preceding_scalar: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::direct_scalar_field_geometry(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        7u64,
+        11u32,
+        u32_scalar
+    );
+    require_true(bad_preceding_scalar.status == |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE);
+
+    // 4. byte_sequence_field_geometry & bounded_byte_field_geometry positive + negative twins.
+    let bounded_field_path: [|layout_base|::PathSegment; 1] = [make_field_segment(2u32)];
+    let sequence_bounded: |storage_projection|::ByteSequenceFieldGeometryResult = |storage_projection|::byte_sequence_field_geometry(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        6u64,
+        @bounded_field_path[..],
+        1u64,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(sequence_bounded.status == |layout_base|::LOWERING_STATUS_SUCCESS && sequence_bounded.found && sequence_bounded.byte_offset == 16u32
+        && sequence_bounded.byte_carrier_kind == |layout_base|::BYTE_CARRIER_BOUNDED_OWNED && sequence_bounded.byte_capacity == 10u64);
+
+    let bounded_only_result: |storage_projection|::BoundedByteFieldGeometryResult = |storage_projection|::bounded_byte_field_geometry(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        6u64,
+        @bounded_field_path[..],
+        1u64,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(bounded_only_result.status == |layout_base|::LOWERING_STATUS_SUCCESS && bounded_only_result.found && bounded_only_result.byte_offset == 16u32
+        && bounded_only_result.byte_capacity == 10u64);
+
+    // Negative twin: BorrowedView field is found by byte_sequence_field_geometry but NOT bounded_byte_field_geometry.
+    let borrowed_field_path: [|layout_base|::PathSegment; 1] = [make_field_segment(3u32)];
+    let sequence_borrowed: |storage_projection|::ByteSequenceFieldGeometryResult = |storage_projection|::byte_sequence_field_geometry(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        6u64,
+        @borrowed_field_path[..],
+        1u64,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(sequence_borrowed.status == |layout_base|::LOWERING_STATUS_SUCCESS && sequence_borrowed.found && sequence_borrowed.byte_carrier_kind == |layout_base|::BYTE_CARRIER_BORROWED_VIEW);
+
+    let bounded_rejects_borrowed: |storage_projection|::BoundedByteFieldGeometryResult = |storage_projection|::bounded_byte_field_geometry(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        6u64,
+        @borrowed_field_path[..],
+        1u64,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(bounded_rejects_borrowed.status == |layout_base|::LOWERING_STATUS_SUCCESS && !bounded_rejects_borrowed.found);
+
+    // 5. resolve_structural_projection_path: positive static path + negative runtime-index twin.
+    let static_resolved: |storage_projection|::StaticProjectionResult = |storage_projection|::resolve_structural_projection_path(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        6u64,
+        @repeated_fixed_path[..],
+        3u64,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(static_resolved.status == |layout_base|::LOWERING_STATUS_SUCCESS && static_resolved.selected_type == 2u64 && static_resolved.byte_offset == 40u32);
+
+    let static_rejects_runtime: |storage_projection|::StaticProjectionResult = |storage_projection|::resolve_structural_projection_path(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        6u64,
+        @repeated_runtime_path[..],
+        3u64,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(static_rejects_runtime.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE);
+
+    // 6. projected_storage_shape_kind (declaration and field).
+    let declaration_kind: |storage_projection|::ShapeKindLookupResult = |storage_projection|::projected_storage_shape_kind(
+        |storage_projection|::ProjectedStorage {
+            storage_kind: |storage_projection|::PROJECTED_STORAGE_DECLARATION,
+            type_identity: 6u64,
+            field_row_index: 0u64
+        },
+        @type_rows[..],
+        9u64,
+        @field_rows[..]
+    );
+    require_true(declaration_kind.found && declaration_kind.shape_kind == |layout_base|::SHAPE_KIND_RECORD);
+
+    let byte_field_kind: |storage_projection|::ShapeKindLookupResult = |storage_projection|::projected_storage_shape_kind(
+        |storage_projection|::ProjectedStorage {
+            storage_kind: |storage_projection|::PROJECTED_STORAGE_FIELD,
+            type_identity: 0u64,
+            field_row_index: 1u64
+        },
+        @type_rows[..],
+        9u64,
+        @field_rows[..]
+    );
+    require_true(byte_field_kind.found && byte_field_kind.shape_kind == |layout_base|::SHAPE_KIND_BYTE_SEQUENCE && byte_field_kind.byte_carrier_kind == |layout_base|::BYTE_CARRIER_BOUNDED_OWNED
+        && byte_field_kind.byte_capacity == 10u64);
+
+    // An in-range field index cannot make an unknown storage tag a field projection.
+    let invalid_storage: |storage_projection|::ProjectedStorage = |storage_projection|::ProjectedStorage {
+        storage_kind: 255u8,
+        type_identity: 0u64,
+        field_row_index: 1u64
+    };
+    require_true(!|storage_projection|::projected_storage_shape_kind(invalid_storage, @type_rows[..], 9u64, @field_rows[..]).found);
+    let invalid_declaration: |storage_projection|::DeclarationResolveResult = |storage_projection|::projected_storage_declaration(
+        invalid_storage,
+        6u64,
+        false,
+        0u64,
+        |storage_projection|::LEAF_MODE_DESCRIPTOR,
+        |layout_base|::ACCESS_NONE,
+        @type_rows[..],
+        9u64,
+        @field_rows[..]
+    );
+    require_true(invalid_declaration.status == |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE);
+
+    // 7. runtime_descriptor_projection normalizes BorrowedView { SharedBorrow } to BorrowedView { ACCESS_NONE } (type 8), while canonical runtime_projection rejects inline byte sequence.
+    let descriptor_projection: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_descriptor_projection(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        6u64,
+        @borrowed_field_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(descriptor_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS && descriptor_projection.selected_type == 8u64 && descriptor_projection.byte_offset == 40u32);
+
+    let canonical_rejects_inline_bytes: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        6u64,
+        @borrowed_field_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(canonical_rejects_inline_bytes.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
+}
+
+public machine test_leaf_presentation_atomic_and_uniqueness_rules(
+    test_buffers: @mutable StructuralLayoutTestBuffers
+)
+    satisfies StructuralLayoutTests::run
+    crashes? Trap
+{
+    let empty_cases: [|layout_base|::SumCaseRow; 0] = [];
+    let empty_placed: [|layout_base|::PlacedFieldLayoutRow; 0] = [];
+    let empty_fragments: [|layout_base|::AuthoredBitFragmentRow; 0] = [];
+    let u8_scalar: |layout_base|::ScalarDescriptor = make_u8_scalar();
+    let u32_scalar: |layout_base|::ScalarDescriptor = make_u32_scalar();
+    let f32_scalar: |layout_base|::ScalarDescriptor = make_f32_scalar();
+
+    // Type rows:
+    // 1: PrimitiveScalar(u32) unrestricted
+    mutable scalar_u32_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        1u64,
+        |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+        |layout_base|::valid_value_shape(4u32, 4u16)
+    );
+    scalar_u32_row.has_scalar_storage = true;
+    scalar_u32_row.scalar = u32_scalar;
+    // 2: PrimitiveScalar(u32) with BoundedInteger restriction
+    mutable bounded_u32_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        2u64,
+        |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+        |layout_base|::valid_value_shape(4u32, 4u16)
+    );
+    bounded_u32_row.has_scalar_storage = true;
+    bounded_u32_row.scalar = u32_scalar;
+    bounded_u32_row.has_scalar_restriction = true;
+    bounded_u32_row.scalar_restriction_field_kind = |layout_base|::FIELD_TYPE_BOUNDED_INTEGER;
+    // 3: AtomicCell(u32) unrestricted
+    mutable atomic_u32_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        3u64,
+        |layout_base|::SHAPE_KIND_ATOMIC_CELL,
+        |layout_base|::valid_value_shape(4u32, 4u16)
+    );
+    atomic_u32_row.scalar = u32_scalar;
+    // 4: Record with fields 0..4 (atomic u32, atomic bounded u32, bounded u32, ieee f32)
+    mutable host_record: |layout_base|::StructuralTypeRow = make_type_row_base(
+        4u64,
+        |layout_base|::SHAPE_KIND_RECORD,
+        |layout_base|::valid_value_shape(16u32, 4u16)
+    );
+    host_record.field_start = 0u64;
+    host_record.field_count = 4u64;
+    // 5: ByteSequence(BoundedOwned { capacity: 6 })
+    mutable bounded_sequence_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        5u64,
+        |layout_base|::SHAPE_KIND_BYTE_SEQUENCE,
+        |layout_base|::valid_value_shape(16u32, 8u16)
+    );
+    bounded_sequence_row.byte_carrier_kind = |layout_base|::BYTE_CARRIER_BOUNDED_OWNED;
+    bounded_sequence_row.byte_capacity = 6u64;
+    // 6: PrimitiveScalar(u8) unrestricted #1
+    mutable u8_first_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        6u64,
+        |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+        |layout_base|::valid_value_shape(1u32, 1u16)
+    );
+    u8_first_row.has_scalar_storage = true;
+    u8_first_row.scalar = u8_scalar;
+    // 7: PrimitiveScalar(u8) unrestricted #2 (duplicate to test uniqueness fail-closed!)
+    mutable u8_duplicate_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        7u64,
+        |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+        |layout_base|::valid_value_shape(1u32, 1u16)
+    );
+    u8_duplicate_row.has_scalar_storage = true;
+    u8_duplicate_row.scalar = u8_scalar;
+    // 8: PrimitiveScalar(u8) restricted (must be rejected for ByteSequence element!)
+    mutable u8_restricted_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        8u64,
+        |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+        |layout_base|::valid_value_shape(1u32, 1u16)
+    );
+    u8_restricted_row.has_scalar_storage = true;
+    u8_restricted_row.scalar = u8_scalar;
+    u8_restricted_row.has_scalar_restriction = true;
+    u8_restricted_row.scalar_restriction_field_kind = |layout_base|::FIELD_TYPE_BOUNDED_INTEGER;
+    // 9: Record with unclosed root layout error (to verify lazy structural_shape(root) in static_atomic_geometry for non-CAS atomic)
+    mutable lazy_root_record: |layout_base|::StructuralTypeRow = make_type_row_base(
+        9u64,
+        |layout_base|::SHAPE_KIND_RECORD,
+        |layout_base|::invalid_value_shape()
+    );
+    lazy_root_record.shape_layout_error = |layout_base|::TERMINAL_LAYOUT_ERROR_UNCLOSED_TARGET_LAYOUT;
+    lazy_root_record.field_start = 0u64;
+    lazy_root_record.field_count = 1u64;
+
+    let type_rows: [|layout_base|::StructuralTypeRow; 9] = [
+        scalar_u32_row,
+        bounded_u32_row,
+        atomic_u32_row,
+        host_record,
+        bounded_sequence_row,
+        u8_first_row,
+        u8_duplicate_row,
+        u8_restricted_row,
+        lazy_root_record
+    ];
+
+    let field_rows: [|layout_base|::StructuralFieldRow; 4] = [
+        // 0: FIELD_TYPE_ATOMIC u32 at offset 0
+        make_field_row_base(1u32, 1u32, |layout_base|::FIELD_TYPE_ATOMIC, u32_scalar, |layout_base|::valid_value_shape(4u32, 4u16)),
+        // 1: FIELD_TYPE_ATOMIC_BOUNDED_INTEGER u32 at offset 4
+        make_field_row_base(2u32, 2u32, |layout_base|::FIELD_TYPE_ATOMIC_BOUNDED_INTEGER, u32_scalar, |layout_base|::valid_value_shape(4u32, 4u16)),
+        // 2: FIELD_TYPE_BOUNDED_INTEGER u32 at offset 8
+        make_field_row_base(3u32, 3u32, |layout_base|::FIELD_TYPE_BOUNDED_INTEGER, u32_scalar, |layout_base|::valid_value_shape(4u32, 4u16)),
+        // 3: FIELD_TYPE_IEEE_FLOAT f32 at offset 12
+        make_field_row_base(4u32, 4u32, |layout_base|::FIELD_TYPE_IEEE_FLOAT, f32_scalar, |layout_base|::valid_value_shape(4u32, 4u16))
+    ];
+
+    let atomic_path: [|layout_base|::PathSegment; 1] = [make_field_segment(1u32)];
+    let atomic_bounded_path: [|layout_base|::PathSegment; 1] = [make_field_segment(2u32)];
+    let bounded_scalar_path: [|layout_base|::PathSegment; 1] = [make_field_segment(3u32)];
+    let float_field_path: [|layout_base|::PathSegment; 1] = [make_field_segment(4u32)];
+
+    // Finding 1 regression: FixedIndex(6) out-of-bounds on BoundedOwned(6) is rejected; FixedIndex(5) succeeds at offset 13.
+    let out_of_bounds_byte_path: [|layout_base|::PathSegment; 1] = [make_fixed_index_segment(6u64)];
+    let out_of_bounds_byte_result: |reference_projections|::ContiguousPrimitiveResult = |reference_projections|::contiguous_primitive_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        5u64,
+        @out_of_bounds_byte_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(!out_of_bounds_byte_result.valid);
+
+    let in_bounds_byte_path: [|layout_base|::PathSegment; 1] = [make_fixed_index_segment(5u64)];
+    let in_bounds_byte_result: |reference_projections|::ContiguousPrimitiveResult = |reference_projections|::contiguous_primitive_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        5u64,
+        @in_bounds_byte_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(in_bounds_byte_result.valid && in_bounds_byte_result.byte_offset == 13u32);
+
+    // Finding 2 regression (uniqueness): with two unrestricted u8 rows (type_count=7), has_expected_type=false fails closed!
+    let ambiguous_byte: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        7u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        5u64,
+        @in_bounds_byte_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(ambiguous_byte.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE);
+
+    // Finding 2 regression (scalar_restriction on ByteSequence): expected_type = 8 (restricted u8) rejected!
+    let restricted_byte_borrow: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_borrowed_projection(
+        @type_rows[..],
+        8u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        5u64,
+        @in_bounds_byte_path[..],
+        0u64,
+        1u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        true,
+        8u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(restricted_byte_borrow.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE);
+
+    // Finding 2 regression: atomic fields rejected by runtime_projection, primitive_leaf_projection, primitive_read_projection, runtime_leaf_copy_projection.
+    require_true(|storage_projection|::runtime_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        4u64,
+        @atomic_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    ).status != |layout_base|::LOWERING_STATUS_SUCCESS);
+
+    require_true(!|reference_projections|::primitive_leaf_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        4u64,
+        @atomic_path[..],
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    ).valid);
+
+    require_true(!|reference_projections|::primitive_read_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        4u64,
+        @atomic_path[..],
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..],
+        @mutable test_buffers.secondary_scratch_indices[..]
+    ).valid);
+
+    require_true(!|reference_projections|::primitive_read_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        4u64,
+        @atomic_bounded_path[..],
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..],
+        @mutable test_buffers.secondary_scratch_indices[..]
+    ).valid);
+
+    require_true(|reference_projections|::runtime_leaf_copy_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        4u64,
+        @atomic_path[..],
+        0u64,
+        1u64,
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    ).status != |layout_base|::LOWERING_STATUS_SUCCESS);
+
+    // Finding 2 positive + negative: runtime_borrowed_projection admits AtomicCell(3) with SharedBorrow, rejects PrimitiveScalar(1), and rejects ACCESS_OWNED!
+    let atomic_borrowed_result: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_borrowed_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        4u64,
+        @atomic_path[..],
+        0u64,
+        1u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        true,
+        3u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(atomic_borrowed_result.status == |layout_base|::LOWERING_STATUS_SUCCESS && atomic_borrowed_result.selected_type == 3u64 && atomic_borrowed_result.byte_offset == 0u32);
+
+    let atomic_borrowed_as_plain_scalar: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_borrowed_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        4u64,
+        @atomic_path[..],
+        0u64,
+        1u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        true,
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(atomic_borrowed_as_plain_scalar.status != |layout_base|::LOWERING_STATUS_SUCCESS);
+
+    let atomic_borrowed_owned_rejected: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_borrowed_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        4u64,
+        @atomic_path[..],
+        0u64,
+        1u64,
+        |layout_base|::ACCESS_OWNED,
+        true,
+        3u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(atomic_borrowed_owned_rejected.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE);
+
+    // Finding 2: BoundedInteger field resolves to restricted type 2 in canonical mode, and allows unrestricted type 1 in borrowed mode.
+    let bounded_canonical: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        4u64,
+        @bounded_scalar_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(bounded_canonical.status == |layout_base|::LOWERING_STATUS_SUCCESS && bounded_canonical.selected_type == 2u64 && bounded_canonical.byte_offset == 8u32);
+
+    let bounded_borrowed_unrestricted: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_borrowed_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        4u64,
+        @bounded_scalar_path[..],
+        0u64,
+        1u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        true,
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(bounded_borrowed_unrestricted.status == |layout_base|::LOWERING_STATUS_SUCCESS && bounded_borrowed_unrestricted.selected_type == 1u64);
+
+    // contiguous_primitive_projection handles IeeeFloat field path directly.
+    let float_projection: |reference_projections|::ContiguousPrimitiveResult = |reference_projections|::contiguous_primitive_projection(
+        @type_rows[..],
+        6u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        4u64,
+        @float_field_path[..],
+        0u64,
+        1u64,
+        @mutable test_buffers.output_indices[..]
+    );
+    require_true(float_projection.valid && float_projection.scalar.kind == |layout_base|::SCALAR_KIND_FLOAT32 && float_projection.byte_offset == 12u32);
+
+    // static_atomic_geometry on [Field(1)] path: positive + lazy root layout (Finding 6) + negative non-atomic field.
+    let atomic_field_geometry: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::static_atomic_geometry(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        4u64,
+        @atomic_path[..],
+        1u64,
+        u32_scalar,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(atomic_field_geometry.status == |layout_base|::LOWERING_STATUS_SUCCESS && atomic_field_geometry.byte_offset == 0u32 && atomic_field_geometry.byte_size == 4u32);
+
+    // Finding 6: non-compare-exchange-only atomic field inside 4-byte-aligned root 4 succeeds without requiring 16-byte alignment,
+    // while root 9 (unclosed target layout) skips eager root alignment refusal and surfaces UNCLOSED_TARGET_LAYOUT from static_field_geometry.
+    let unclosed_root_atomic_geometry: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::static_atomic_geometry(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        9u64,
+        @atomic_path[..],
+        1u64,
+        u32_scalar,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(unclosed_root_atomic_geometry.status == |layout_base|::LOWERING_ERROR_UNCLOSED_TARGET_LAYOUT);
+
+    // Negative twin: static_atomic_geometry rejects non-atomic field [Field(3)].
+    let non_atomic_field_geometry: |scalar_fields|::ScalarFieldGeometryResult = |scalar_fields|::static_atomic_geometry(
+        @type_rows[..],
+        9u64,
+        @field_rows[..],
+        @empty_cases[..],
+        @empty_placed[..],
+        @empty_fragments[..],
+        4u64,
+        @bounded_scalar_path[..],
+        1u64,
+        u32_scalar,
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(non_atomic_field_geometry.status == |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE);
+}
+
+public machine test_primitive_reads_borrowed_slices_case_and_leaf_copy_at(
+    test_buffers: @mutable StructuralLayoutTestBuffers
+)
+    satisfies StructuralLayoutTests::run
+    crashes? Trap
+{
+    let empty_fragments: [|layout_base|::AuthoredBitFragmentRow; 0] = [];
+    let u32_scalar: |layout_base|::ScalarDescriptor = make_u32_scalar();
+
+    let placed_layouts: [|layout_base|::PlacedFieldLayoutRow; 1] = [|layout_base|::PlacedFieldLayoutRow { byte_offset: 8u32, shape: |layout_base|::valid_value_shape(4u32, 4u16) }];
+    let sum_cases: [|layout_base|::SumCaseRow; 1] = [|layout_base|::SumCaseRow { case_identity: 10u32, field_start: 0u64, field_count: 1u64, placed_offset_start: 0u64, placed_offset_count: 1u64 }];
+
+    // Field 0: sum case u32 payload field (identity 100)
+    // Field 1: target record u32 field at Direct offset 12 (identity 200)
+    mutable target_field: |layout_base|::StructuralFieldRow = make_field_row_base(
+        200u32,
+        200u32,
+        |layout_base|::FIELD_TYPE_SCALAR,
+        u32_scalar,
+        |layout_base|::valid_value_shape(4u32, 4u16)
+    );
+    target_field.storage_kind = |layout_base|::STORAGE_KIND_DIRECT;
+    target_field.storage_byte_offset = 12u64;
+
+    // Field 2: wrapper record field holding Reference(target_record) at Direct offset 8 (identity 300)
+    mutable reference_holder_field: |layout_base|::StructuralFieldRow = make_field_row_base(
+        300u32,
+        300u32,
+        |layout_base|::FIELD_TYPE_STRUCTURAL,
+        |layout_base|::empty_scalar_descriptor(),
+        |layout_base|::valid_value_shape(8u32, 8u16)
+    );
+    reference_holder_field.structural_target = 5u64;
+    reference_holder_field.storage_kind = |layout_base|::STORAGE_KIND_DIRECT;
+    reference_holder_field.storage_byte_offset = 8u64;
+
+    // Field 3: wrapper record field holding WriteOnly Reference(target_record) at Direct offset 16 (identity 301)
+    mutable write_only_holder_field: |layout_base|::StructuralFieldRow = make_field_row_base(
+        301u32,
+        301u32,
+        |layout_base|::FIELD_TYPE_STRUCTURAL,
+        |layout_base|::empty_scalar_descriptor(),
+        |layout_base|::valid_value_shape(8u32, 8u16)
+    );
+    write_only_holder_field.structural_target = 8u64;
+    write_only_holder_field.storage_kind = |layout_base|::STORAGE_KIND_DIRECT;
+    write_only_holder_field.storage_byte_offset = 16u64;
+
+    let field_rows: [|layout_base|::StructuralFieldRow; 4] = [
+        make_field_row_base(100u32, 100u32, |layout_base|::FIELD_TYPE_SCALAR, u32_scalar, |layout_base|::valid_value_shape(4u32, 4u16)),
+        target_field,
+        reference_holder_field,
+        write_only_holder_field
+    ];
+
+    // Type 1: PrimitiveScalar(u32)
+    mutable scalar_u32_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        1u64,
+        |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR,
+        |layout_base|::valid_value_shape(4u32, 4u16)
+    );
+    scalar_u32_row.has_scalar_storage = true;
+    scalar_u32_row.scalar = u32_scalar;
+    // Type 2: Sum with case 10 (field 0 at offset 8)
+    mutable sum_row: |layout_base|::StructuralTypeRow = make_type_row_base(2u64, |layout_base|::SHAPE_KIND_SUM, |layout_base|::valid_value_shape(16u32, 8u16));
+    sum_row.case_start = 0u64;
+    sum_row.case_count = 1u64;
+    sum_row.has_sum_layout = true;
+    sum_row.sum_layout_error = |layout_base|::TERMINAL_LAYOUT_STATUS_SUCCESS;
+    // Type 3: TargetRecord (size 16, align 4, field 1 at Direct offset 12 -> u32)
+    mutable target_record_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        3u64,
+        |layout_base|::SHAPE_KIND_RECORD,
+        |layout_base|::valid_value_shape(16u32, 4u16)
+    );
+    target_record_row.field_start = 1u64;
+    target_record_row.field_count = 1u64;
+    // Type 4: ElementView { element: 3, access: ACCESS_NONE } (slice of TargetRecord)
+    mutable slice_of_target_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        4u64,
+        |layout_base|::SHAPE_KIND_ELEMENT_VIEW,
+        |layout_base|::valid_value_shape(16u32, 8u16)
+    );
+    slice_of_target_row.element_or_referent_type = 3u64;
+    slice_of_target_row.access_kind = |layout_base|::ACCESS_NONE;
+    // Type 5: Reference { referent: 3, access: SharedBorrow }
+    mutable shared_reference_to_target: |layout_base|::StructuralTypeRow = make_type_row_base(
+        5u64,
+        |layout_base|::SHAPE_KIND_REFERENCE,
+        |layout_base|::valid_value_shape(8u32, 8u16)
+    );
+    shared_reference_to_target.element_or_referent_type = 3u64;
+    shared_reference_to_target.access_kind = |layout_base|::ACCESS_SHARED_BORROW;
+    // Type 6: WrapperRecord (size 24, align 8, fields 2..4: SharedRef at +8, WriteOnlyRef at +16)
+    mutable wrapper_record_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        6u64,
+        |layout_base|::SHAPE_KIND_RECORD,
+        |layout_base|::valid_value_shape(24u32, 8u16)
+    );
+    wrapper_record_row.field_start = 2u64;
+    wrapper_record_row.field_count = 2u64;
+    // Type 7: ElementView { element: 6, access: ACCESS_NONE } (slice of WrapperRecord, stride 24)
+    mutable slice_of_wrapper_row: |layout_base|::StructuralTypeRow = make_type_row_base(
+        7u64,
+        |layout_base|::SHAPE_KIND_ELEMENT_VIEW,
+        |layout_base|::valid_value_shape(16u32, 8u16)
+    );
+    slice_of_wrapper_row.element_or_referent_type = 6u64;
+    slice_of_wrapper_row.access_kind = |layout_base|::ACCESS_NONE;
+    // Type 8: Reference { referent: 3, access: WriteOnlyBorrow }
+    mutable write_only_reference_to_target: |layout_base|::StructuralTypeRow = make_type_row_base(
+        8u64,
+        |layout_base|::SHAPE_KIND_REFERENCE,
+        |layout_base|::valid_value_shape(8u32, 8u16)
+    );
+    write_only_reference_to_target.element_or_referent_type = 3u64;
+    write_only_reference_to_target.access_kind = |layout_base|::ACCESS_WRITE_ONLY_BORROW;
+
+    let type_rows: [|layout_base|::StructuralTypeRow; 8] = [
+        scalar_u32_row,
+        sum_row,
+        target_record_row,
+        slice_of_target_row,
+        shared_reference_to_target,
+        wrapper_record_row,
+        slice_of_wrapper_row,
+        write_only_reference_to_target
+    ];
+
+    // 1. primitive_read_projection & contiguous_primitive_read_projection on sum case [Case(10), Field(100)] -> offset 8.
+    let sum_case_field_path: [|layout_base|::PathSegment; 2] = [make_case_segment(10u32), make_field_segment(100u32)];
+    let read_sum_case: |reference_projections|::PrimitiveProjectionResult = |reference_projections|::primitive_read_projection(
+        @type_rows[..],
+        8u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        @empty_fragments[..],
+        2u64,
+        @sum_case_field_path[..],
+        2u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..],
+        @mutable test_buffers.secondary_scratch_indices[..]
+    );
+    require_true(read_sum_case.valid && read_sum_case.leaf.byte_offset == 8u32 && read_sum_case.scalar.bit_width == 32u16);
+
+    // 2. case_projection: positive on sum (type 2 -> endpoint 2) + negative twins (wrong endpoint, runtime index).
+    let empty_path: [|layout_base|::PathSegment; 0] = [];
+    let case_valid_result: |storage_projection|::StaticProjectionResult = |reference_projections|::case_projection(
+        @type_rows[..],
+        8u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        2u64,
+        @empty_path[..],
+        0u64,
+        2u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(case_valid_result.status == |layout_base|::LOWERING_STATUS_SUCCESS && case_valid_result.byte_offset == 0u32);
+
+    let case_wrong_endpoint: |storage_projection|::StaticProjectionResult = |reference_projections|::case_projection(
+        @type_rows[..],
+        8u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        2u64,
+        @empty_path[..],
+        0u64,
+        3u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(case_wrong_endpoint.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_SUM);
+
+    let runtime_index_path: [|layout_base|::PathSegment; 1] = [make_runtime_index_segment(1u64, 10u64)];
+    let case_runtime_rejected: |storage_projection|::StaticProjectionResult = |reference_projections|::case_projection(
+        @type_rows[..],
+        8u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        4u64,
+        @runtime_index_path[..],
+        1u64,
+        3u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(case_runtime_rejected.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_SUM);
+
+    // 3. runtime_borrowed_projection_at on borrowed slice ElementView (type 4): FixedIndex(2) + Field(200) -> 2*16 + 12 = 44.
+    let slice_direct_path: [|layout_base|::PathSegment; 2] = [make_fixed_index_segment(2u64), make_field_segment(200u32)];
+    let borrowed_at_result: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_borrowed_projection_at(
+        @type_rows[..],
+        8u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        4u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        @slice_direct_path[..],
+        0u64,
+        2u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        true,
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(borrowed_at_result.status == |layout_base|::LOWERING_STATUS_SUCCESS && borrowed_at_result.selected_type == 1u64 && borrowed_at_result.byte_offset == 44u32
+        && borrowed_at_result.index_count == 0u64);
+
+    // Negative twin: runtime_borrowed_projection_at rejects ACCESS_OWNED for requested access_kind!
+    let borrowed_at_owned_rejected: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_borrowed_projection_at(
+        @type_rows[..],
+        8u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        4u64,
+        |layout_base|::ACCESS_SHARED_BORROW,
+        @slice_direct_path[..],
+        0u64,
+        2u64,
+        |layout_base|::ACCESS_OWNED,
+        true,
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(borrowed_at_owned_rejected.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE);
+
+    // 4. runtime_leaf_copy_projection_at:
+    //    (a) Direct borrowed slice (no pointer slots): [FixedIndex(2), Field(200)] -> 2*16 + 12 = 44.
+    let slice_target_formal: |layout_base|::StructuralParameterRow = |layout_base|::StructuralParameterRow {
+        structural_type: 4u64,
+        access_kind: |layout_base|::ACCESS_SHARED_BORROW
+    };
+    let copy_direct_slice: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_leaf_copy_projection_at(
+        @type_rows[..],
+        8u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        4u64,
+        true,
+        slice_target_formal,
+        @slice_direct_path[..],
+        2u64,
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(copy_direct_slice.status == |layout_base|::LOWERING_STATUS_SUCCESS && copy_direct_slice.selected_type == 1u64 && copy_direct_slice.byte_offset == 44u32
+        && copy_direct_slice.index_count == 0u64);
+
+    //    (b) Finding 3 regression: Borrowed slice crossing a Referent!
+    //        Root = ElementView(WrapperRecord, stride 24), Path = [FixedIndex(2), Field(300, offset 8), Referent, Field(200, offset 12)].
+    //        first_step.fixed_offset = 2 * 24 = 48 MUST be added to pointer_slots[0].byte_offset (8 + 48 = 56),
+    //        while returned leaf byte_offset stays 12 (post-dereference offset in TargetRecord)!
+    let slice_wrapper_formal: |layout_base|::StructuralParameterRow = |layout_base|::StructuralParameterRow {
+        structural_type: 7u64,
+        access_kind: |layout_base|::ACCESS_SHARED_BORROW
+    };
+    let slice_through_referent: [|layout_base|::PathSegment; 4] = [
+        make_fixed_index_segment(2u64),
+        make_field_segment(300u32),
+        make_referent_segment(),
+        make_field_segment(200u32)
+    ];
+    let copy_referent_slice: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_leaf_copy_projection_at(
+        @type_rows[..],
+        8u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        7u64,
+        true,
+        slice_wrapper_formal,
+        @slice_through_referent[..],
+        4u64,
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(copy_referent_slice.status == |layout_base|::LOWERING_STATUS_SUCCESS && copy_referent_slice.selected_type == 1u64);
+    require_true(copy_referent_slice.byte_offset == 12u32);
+    require_true(test_buffers.pointer_slots[0u64].byte_offset == 56u32 && test_buffers.pointer_slots[0u64].index_start == 0u64 && test_buffers.pointer_slots[0u64].index_count == 0u64);
+
+    //    (c) Negative twin: WriteOnlyBorrow referent crossing inside leaf copy fails readable check!
+    let slice_through_write_only: [|layout_base|::PathSegment; 4] = [
+        make_fixed_index_segment(1u64),
+        make_field_segment(301u32),
+        make_referent_segment(),
+        make_field_segment(200u32)
+    ];
+    let copy_write_only_reference: |storage_projection|::RuntimeProjectionResult = |reference_projections|::runtime_leaf_copy_projection_at(
+        @type_rows[..],
+        8u64,
+        @field_rows[..],
+        @sum_cases[..],
+        @placed_layouts[..],
+        7u64,
+        true,
+        slice_wrapper_formal,
+        @slice_through_write_only[..],
+        4u64,
+        1u64,
+        @mutable test_buffers.pointer_slots[..],
+        @mutable test_buffers.output_indices[..],
+        @mutable test_buffers.tail_indices[..],
+        @mutable test_buffers.scratch_indices[..]
+    );
+    require_true(copy_write_only_reference.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE);
+}

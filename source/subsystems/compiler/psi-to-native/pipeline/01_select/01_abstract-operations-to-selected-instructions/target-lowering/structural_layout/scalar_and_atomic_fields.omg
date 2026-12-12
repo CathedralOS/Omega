@@ -1,0 +1,889 @@
+// Direct scalar field geometry, static field geometry (including sum cases),
+// and static atomic cell geometry for target-lowering structural layout.
+//
+// Mirrors `target_lowering/structural_layout/scalar_fields.rs` (all 204 lines)
+// 1:1 with fail-closed fragmented-storage, alignment, and overflow checks and
+// total structural termination proofs.
+
+use layout_types_and_alignment.omg as layout_base;
+use runtime_storage_projection.omg as storage_projection;
+
+public data ScalarFieldGeometryResult [copy] {
+    status: u8;
+    offending_type: u64;
+    byte_offset: u32;
+    byte_size: u32;
+}
+
+machine find_live_field_by_identifier_loop(
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    field_start: u64,
+    field_count: u64,
+    field_identifier: u32,
+    cursor_index: u64,
+    live_position: u64
+) -> |storage_projection|::LiveFieldLookupResult
+    requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
+    requires cursor_index <= field_count && live_position <= cursor_index
+    terminates by field_count - cursor_index
+{
+    match cursor_index == field_count {
+        true -> |storage_projection|::LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
+        false -> {
+            let row_index: u64 = field_start + cursor_index;
+            let field_row: |layout_base|::StructuralFieldRow = field_rows[row_index];
+            match field_row.is_erased_relevance {
+                true -> find_live_field_by_identifier_loop(field_rows, field_start, field_count, field_identifier, cursor_index + 1u64, live_position),
+                false ->
+                    match field_row.field_identifier == field_identifier {
+                        true -> |storage_projection|::LiveFieldLookupResult {
+                                found: true,
+                                field_row_index: row_index,
+                                live_position: live_position
+                            },
+                        false ->
+                            match live_position < 18446744073709551615u64 {
+                                false -> |storage_projection|::LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
+                                true ->
+                                    find_live_field_by_identifier_loop(
+                                        field_rows,
+                                        field_start,
+                                        field_count,
+                                        field_identifier,
+                                        cursor_index + 1u64,
+                                        live_position + 1u64
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine find_live_field_by_identifier(
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    field_start: u64,
+    field_count: u64,
+    field_identifier: u32
+) -> |storage_projection|::LiveFieldLookupResult {
+    match field_start <= field_rows.length && field_count <= field_rows.length - field_start {
+        false -> |storage_projection|::LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
+        true -> find_live_field_by_identifier_loop(field_rows, field_start, field_count, field_identifier, 0u64, 0u64)
+    }
+}
+
+machine field_is_fragmented_by_identifier_loop(
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    field_start: u64,
+    field_count: u64,
+    field_identifier: u32,
+    cursor_index: u64
+) -> bool
+    requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
+    requires cursor_index <= field_count
+    terminates by field_count - cursor_index
+{
+    match cursor_index == field_count {
+        true -> false,
+        false -> {
+            let field_row: |layout_base|::StructuralFieldRow = field_rows[field_start + cursor_index];
+            match field_row.field_identifier == field_identifier && field_row.storage_kind == |layout_base|::STORAGE_KIND_FRAGMENTED {
+                true -> true,
+                false -> field_is_fragmented_by_identifier_loop(field_rows, field_start, field_count, field_identifier, cursor_index + 1u64)
+            }
+        }
+    }
+}
+
+machine direct_record_scalar_walk_loop(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    owner_type: u64,
+    field_start: u64,
+    field_count: u64,
+    field_identifier: u32,
+    expected_scalar: |layout_base|::ScalarDescriptor,
+    cursor_index: u64,
+    local_offset: u32
+) -> ScalarFieldGeometryResult
+    requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
+    requires cursor_index <= field_count
+    terminates by field_count - cursor_index
+{
+    match cursor_index == field_count {
+        true ->
+            ScalarFieldGeometryResult {
+                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                offending_type: owner_type,
+                byte_offset: 0u32,
+                byte_size: 0u32
+            },
+        false -> {
+            let field_row: |layout_base|::StructuralFieldRow = field_rows[field_start + cursor_index];
+            match field_row.is_erased_relevance || field_row.field_type_kind == |layout_base|::FIELD_TYPE_ERASED {
+                true ->
+                    direct_record_scalar_walk_loop(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        fragments,
+                        owner_type,
+                        field_start,
+                        field_count,
+                        field_identifier,
+                        expected_scalar,
+                        cursor_index + 1u64,
+                        local_offset
+                    ),
+                false ->
+                    match |layout_base|::is_valid_storage_kind(field_row.storage_kind) {
+                        false ->
+                            ScalarFieldGeometryResult {
+                                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                                offending_type: owner_type,
+                                byte_offset: 0u32,
+                                byte_size: 0u32
+                            },
+                        true ->
+                            match field_row.storage_kind != |layout_base|::STORAGE_KIND_NONE && field_row.field_identifier != field_identifier {
+                                true ->
+                                    direct_record_scalar_walk_loop(
+                                        type_rows,
+                                        type_count,
+                                        field_rows,
+                                        fragments,
+                                        owner_type,
+                                        field_start,
+                                        field_count,
+                                        field_identifier,
+                                        expected_scalar,
+                                        cursor_index + 1u64,
+                                        local_offset
+                                    ),
+                                false ->
+                                    match field_row.field_identifier == field_identifier && field_row.storage_kind == |layout_base|::STORAGE_KIND_FRAGMENTED {
+                                        true ->
+                                            match |layout_base|::field_is_atomic_kind(field_row.field_type_kind) || !|layout_base|::field_has_scalar_type(field_row.field_type_kind)
+                                                    || !|layout_base|::scalars_equal(field_row.scalar, expected_scalar) {
+                                                true ->
+                                                    ScalarFieldGeometryResult {
+                                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                        offending_type: owner_type,
+                                                        byte_offset: 0u32,
+                                                        byte_size: 0u32
+                                                    },
+                                                false -> {
+                                                    let envelope: |layout_base|::ByteEnvelopeResult = |layout_base|::authored_fragments_byte_envelope(
+                                                        fragments,
+                                                        field_row.fragment_start,
+                                                        field_row.fragment_count
+                                                    );
+                                                    match envelope.valid {
+                                                        false ->
+                                                            ScalarFieldGeometryResult {
+                                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                offending_type: owner_type,
+                                                                byte_offset: 0u32,
+                                                                byte_size: 0u32
+                                                            },
+                                                        true ->
+                                                            match envelope.start_offset <= |layout_base|::MAXIMUM_U32_AS_U64 && envelope.byte_width <= |layout_base|::MAXIMUM_U32_AS_U64 {
+                                                                false ->
+                                                                    ScalarFieldGeometryResult {
+                                                                        status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                        offending_type: owner_type,
+                                                                        byte_offset: 0u32,
+                                                                        byte_size: 0u32
+                                                                    },
+                                                                true ->
+                                                                    ScalarFieldGeometryResult {
+                                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                        offending_type: 0u64,
+                                                                        byte_offset: envelope.start_offset as u32,
+                                                                        byte_size: envelope.byte_width as u32
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            let shape_lookup: |layout_base|::ShapeLookupResult = |layout_base|::structural_field_storage_shape(
+                                                field_row,
+                                                owner_type,
+                                                type_rows,
+                                                type_count
+                                            );
+                                            match shape_lookup.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                false ->
+                                                    ScalarFieldGeometryResult {
+                                                        status: shape_lookup.status,
+                                                        offending_type: shape_lookup.offending_type,
+                                                        byte_offset: 0u32,
+                                                        byte_size: 0u32
+                                                    },
+                                                true -> {
+                                                    let offset_lookup: |layout_base|::OffsetLookupResult = |layout_base|::structural_field_offset(
+                                                        field_row,
+                                                        local_offset,
+                                                        shape_lookup.shape.alignment,
+                                                        owner_type
+                                                    );
+                                                    match offset_lookup.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                        false ->
+                                                            ScalarFieldGeometryResult {
+                                                                status: offset_lookup.status,
+                                                                offending_type: offset_lookup.offending_type,
+                                                                byte_offset: 0u32,
+                                                                byte_size: 0u32
+                                                            },
+                                                        true ->
+                                                            match field_row.field_identifier == field_identifier {
+                                                                true ->
+                                                                    match |layout_base|::field_has_scalar_type(field_row.field_type_kind) && |layout_base|::scalars_equal(
+                                                                            field_row.scalar,
+                                                                            expected_scalar
+                                                                        ) {
+                                                                        true ->
+                                                                            ScalarFieldGeometryResult {
+                                                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                                offending_type: 0u64,
+                                                                                byte_offset: offset_lookup.byte_offset,
+                                                                                byte_size: shape_lookup.shape.byte_size
+                                                                            },
+                                                                        false ->
+                                                                            ScalarFieldGeometryResult {
+                                                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                                offending_type: owner_type,
+                                                                                byte_offset: 0u32,
+                                                                                byte_size: 0u32
+                                                                            }
+                                                                    },
+                                                                false -> {
+                                                                    let next_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                        offset_lookup.byte_offset,
+                                                                        shape_lookup.shape.byte_size
+                                                                    );
+                                                                    match next_offset.valid {
+                                                                        false ->
+                                                                            ScalarFieldGeometryResult {
+                                                                                status: |layout_base|::LOWERING_ERROR_STRUCTURAL_TYPE_TOO_LARGE,
+                                                                                offending_type: owner_type,
+                                                                                byte_offset: 0u32,
+                                                                                byte_size: 0u32
+                                                                            },
+                                                                        true ->
+                                                                            direct_record_scalar_walk_loop(
+                                                                                type_rows,
+                                                                                type_count,
+                                                                                field_rows,
+                                                                                fragments,
+                                                                                owner_type,
+                                                                                field_start,
+                                                                                field_count,
+                                                                                field_identifier,
+                                                                                expected_scalar,
+                                                                                cursor_index + 1u64,
+                                                                                next_offset.value
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine direct_scalar_field_geometry(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    structural_type: u64,
+    field_identifier: u32,
+    expected_scalar: |layout_base|::ScalarDescriptor
+) -> ScalarFieldGeometryResult {
+    match |layout_base|::scalar_descriptor_is_valid(expected_scalar) {
+        false ->
+            ScalarFieldGeometryResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: structural_type,
+                byte_offset: 0u32,
+                byte_size: 0u32
+            },
+        true -> {
+            let found_type: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, structural_type);
+            match found_type.found {
+                false ->
+                    ScalarFieldGeometryResult {
+                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                        offending_type: structural_type,
+                        byte_offset: 0u32,
+                        byte_size: 0u32
+                    },
+                true ->
+                    match found_type.row.field_start <= field_rows.length && found_type.row.field_count <= field_rows.length - found_type.row.field_start {
+                        false ->
+                            ScalarFieldGeometryResult {
+                                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                                offending_type: structural_type,
+                                byte_offset: 0u32,
+                                byte_size: 0u32
+                            },
+                        true ->
+                            match found_type.row.shape_kind == |layout_base|::SHAPE_KIND_MIXED || found_type.row.shape_kind == |layout_base|::SHAPE_KIND_TARGET_SUM {
+                                true -> {
+                                    let found_field: |storage_projection|::LiveFieldLookupResult = find_live_field_by_identifier(
+                                        field_rows,
+                                        found_type.row.field_start,
+                                        found_type.row.field_count,
+                                        field_identifier
+                                    );
+                                    match found_field.found && found_field.field_row_index < field_rows.length {
+                                        false ->
+                                            ScalarFieldGeometryResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                offending_type: structural_type,
+                                                byte_offset: 0u32,
+                                                byte_size: 0u32
+                                            },
+                                        true -> {
+                                            let field_row: |layout_base|::StructuralFieldRow = field_rows[found_field.field_row_index];
+                                            match |layout_base|::field_has_scalar_type(field_row.field_type_kind) && |layout_base|::scalars_equal(
+                                                    field_row.scalar,
+                                                    expected_scalar
+                                                ) {
+                                                false ->
+                                                    ScalarFieldGeometryResult {
+                                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                        offending_type: structural_type,
+                                                        byte_offset: 0u32,
+                                                        byte_size: 0u32
+                                                    },
+                                                true -> {
+                                                    let sum_layout: |layout_base|::SumLayoutLookupResult = |layout_base|::structural_sum_layout_lookup(
+                                                        type_rows,
+                                                        type_count,
+                                                        structural_type
+                                                    );
+                                                    match sum_layout.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                        false ->
+                                                            ScalarFieldGeometryResult {
+                                                                status: sum_layout.status,
+                                                                offending_type: sum_layout.offending_type,
+                                                                byte_offset: 0u32,
+                                                                byte_size: 0u32
+                                                            },
+                                                        true ->
+                                                            match sum_layout.common_layout_start <= placed_layouts.length && sum_layout.common_layout_count <= placed_layouts.length - sum_layout.common_layout_start
+                                                                    && found_field.live_position < sum_layout.common_layout_count {
+                                                                false ->
+                                                                    ScalarFieldGeometryResult {
+                                                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                        offending_type: structural_type,
+                                                                        byte_offset: 0u32,
+                                                                        byte_size: 0u32
+                                                                    },
+                                                                true -> {
+                                                                    let placed: |layout_base|::PlacedFieldLayoutRow = placed_layouts[sum_layout.common_layout_start + found_field.live_position];
+                                                                    ScalarFieldGeometryResult {
+                                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                        offending_type: 0u64,
+                                                                        byte_offset: placed.byte_offset,
+                                                                        byte_size: placed.shape.byte_size
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match found_type.row.shape_kind == |layout_base|::SHAPE_KIND_RECORD {
+                                        false ->
+                                            ScalarFieldGeometryResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                offending_type: structural_type,
+                                                byte_offset: 0u32,
+                                                byte_size: 0u32
+                                            },
+                                        true ->
+                                            direct_record_scalar_walk_loop(
+                                                type_rows,
+                                                type_count,
+                                                field_rows,
+                                                fragments,
+                                                structural_type,
+                                                found_type.row.field_start,
+                                                found_type.row.field_count,
+                                                field_identifier,
+                                                expected_scalar,
+                                                0u64,
+                                                0u32
+                                            )
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine direct_scalar_field_offset(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    structural_type: u64,
+    field_identifier: u32,
+    expected_scalar: |layout_base|::ScalarDescriptor
+) -> |layout_base|::OffsetLookupResult {
+    let found_type: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, structural_type);
+    let is_fragmented: bool = match found_type.found && |layout_base|::shape_has_direct_fields(found_type.row.shape_kind) && found_type.row.field_start <= field_rows.length
+            && found_type.row.field_count <= field_rows.length - found_type.row.field_start {
+        true -> field_is_fragmented_by_identifier_loop(field_rows, found_type.row.field_start, found_type.row.field_count, field_identifier, 0u64),
+        false -> false
+    };
+    match is_fragmented {
+        true ->
+            |layout_base|::OffsetLookupResult {
+                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                offending_type: structural_type,
+                byte_offset: 0u32
+            },
+        false -> {
+            let geometry: ScalarFieldGeometryResult = direct_scalar_field_geometry(
+                type_rows,
+                type_count,
+                field_rows,
+                placed_layouts,
+                fragments,
+                structural_type,
+                field_identifier,
+                expected_scalar
+            );
+            |layout_base|::OffsetLookupResult {
+                status: geometry.status,
+                offending_type: geometry.offending_type,
+                byte_offset: geometry.byte_offset
+            }
+        }
+    }
+}
+
+public machine static_field_geometry(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    root_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    field_identifier: u32,
+    expected_scalar: |layout_base|::ScalarDescriptor,
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> ScalarFieldGeometryResult {
+    match segment_count <= segments.length && |layout_base|::scalar_descriptor_is_valid(expected_scalar) {
+        false ->
+            ScalarFieldGeometryResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: root_type,
+                byte_offset: 0u32,
+                byte_size: 0u32
+            },
+        true -> {
+            let has_trailing_case: bool = segment_count > 0u64 && segments[segment_count - 1u64].kind == |layout_base|::SEGMENT_KIND_CASE;
+            let prefix_end: u64 = match has_trailing_case {
+                true -> segment_count - 1u64,
+                false -> segment_count
+            };
+            let prefix_projection: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+                type_rows,
+                type_count,
+                field_rows,
+                sum_cases,
+                placed_layouts,
+                root_type,
+                segments,
+                0u64,
+                prefix_end,
+                scratch_indices
+            );
+            match prefix_projection.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                false ->
+                    ScalarFieldGeometryResult {
+                        status: prefix_projection.status,
+                        offending_type: prefix_projection.offending_type,
+                        byte_offset: 0u32,
+                        byte_size: 0u32
+                    },
+                true ->
+                    match prefix_projection.index_count == 0u64 {
+                        false ->
+                            ScalarFieldGeometryResult {
+                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                offending_type: root_type,
+                                byte_offset: 0u32,
+                                byte_size: 0u32
+                            },
+                        true ->
+                            match has_trailing_case {
+                                true -> {
+                                    let case_identity: u32 = segments[prefix_end].case_identity;
+                                    let carrier_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                        type_rows,
+                                        type_count,
+                                        prefix_projection.selected_type
+                                    );
+                                    match carrier_lookup.found && |layout_base|::shape_has_sum_cases(carrier_lookup.row.shape_kind) {
+                                        false ->
+                                            ScalarFieldGeometryResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                offending_type: root_type,
+                                                byte_offset: 0u32,
+                                                byte_size: 0u32
+                                            },
+                                        true -> {
+                                            let sum_layout: |layout_base|::SumLayoutLookupResult = |layout_base|::structural_sum_layout_lookup(
+                                                type_rows,
+                                                type_count,
+                                                prefix_projection.selected_type
+                                            );
+                                            match sum_layout.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                false ->
+                                                    ScalarFieldGeometryResult {
+                                                        status: sum_layout.status,
+                                                        offending_type: sum_layout.offending_type,
+                                                        byte_offset: 0u32,
+                                                        byte_size: 0u32
+                                                    },
+                                                true -> {
+                                                    let found_case: |storage_projection|::SumCaseLookupResult = |storage_projection|::find_sum_case_by_identity(
+                                                        sum_cases,
+                                                        sum_layout.case_start,
+                                                        sum_layout.case_count,
+                                                        case_identity
+                                                    );
+                                                    match found_case.found && found_case.case_row_index < sum_cases.length {
+                                                        false ->
+                                                            ScalarFieldGeometryResult {
+                                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                offending_type: root_type,
+                                                                byte_offset: 0u32,
+                                                                byte_size: 0u32
+                                                            },
+                                                        true -> {
+                                                            let case_row: |layout_base|::SumCaseRow = sum_cases[found_case.case_row_index];
+                                                            let found_field: |storage_projection|::LiveFieldLookupResult = find_live_field_by_identifier(
+                                                                field_rows,
+                                                                case_row.field_start,
+                                                                case_row.field_count,
+                                                                field_identifier
+                                                            );
+                                                            match found_field.found && found_field.field_row_index < field_rows.length && found_field.live_position < case_row.placed_offset_count
+                                                                    && case_row.placed_offset_start <= placed_layouts.length && case_row.placed_offset_count <= placed_layouts.length - case_row.placed_offset_start {
+                                                                false ->
+                                                                    ScalarFieldGeometryResult {
+                                                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                        offending_type: root_type,
+                                                                        byte_offset: 0u32,
+                                                                        byte_size: 0u32
+                                                                    },
+                                                                true -> {
+                                                                    let field_row: |layout_base|::StructuralFieldRow = field_rows[found_field.field_row_index];
+                                                                    match |layout_base|::field_has_scalar_type(field_row.field_type_kind) && |layout_base|::scalars_equal(
+                                                                            field_row.scalar,
+                                                                            expected_scalar
+                                                                        ) && field_row.storage_kind != |layout_base|::STORAGE_KIND_FRAGMENTED {
+                                                                        false ->
+                                                                            ScalarFieldGeometryResult {
+                                                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                                offending_type: root_type,
+                                                                                byte_offset: 0u32,
+                                                                                byte_size: 0u32
+                                                                            },
+                                                                        true -> {
+                                                                            let placed: |layout_base|::PlacedFieldLayoutRow = placed_layouts[case_row.placed_offset_start + found_field.live_position];
+                                                                            let combined_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                                                prefix_projection.byte_offset,
+                                                                                placed.byte_offset
+                                                                            );
+                                                                            match combined_offset.valid {
+                                                                                false ->
+                                                                                    ScalarFieldGeometryResult {
+                                                                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                                        offending_type: root_type,
+                                                                                        byte_offset: 0u32,
+                                                                                        byte_size: 0u32
+                                                                                    },
+                                                                                true ->
+                                                                                    ScalarFieldGeometryResult {
+                                                                                        status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                                        offending_type: 0u64,
+                                                                                        byte_offset: combined_offset.value,
+                                                                                        byte_size: placed.shape.byte_size
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    // Reject fragmented storage in static_field_geometry (matching Rust scalar_fields.rs:57-62).
+                                    let carrier_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                        type_rows,
+                                        type_count,
+                                        prefix_projection.selected_type
+                                    );
+                                    let is_fragmented: bool = match carrier_lookup.found && |layout_base|::shape_has_direct_fields(carrier_lookup.row.shape_kind)
+                                            && carrier_lookup.row.field_start <= field_rows.length && carrier_lookup.row.field_count <= field_rows.length - carrier_lookup.row.field_start {
+                                        true ->
+                                            field_is_fragmented_by_identifier_loop(
+                                                field_rows,
+                                                carrier_lookup.row.field_start,
+                                                carrier_lookup.row.field_count,
+                                                field_identifier,
+                                                0u64
+                                            ),
+                                        false -> false
+                                    };
+                                    match is_fragmented {
+                                        true ->
+                                            ScalarFieldGeometryResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                offending_type: root_type,
+                                                byte_offset: 0u32,
+                                                byte_size: 0u32
+                                            },
+                                        false -> {
+                                            let field_result: ScalarFieldGeometryResult = direct_scalar_field_geometry(
+                                                type_rows,
+                                                type_count,
+                                                field_rows,
+                                                placed_layouts,
+                                                fragments,
+                                                prefix_projection.selected_type,
+                                                field_identifier,
+                                                expected_scalar
+                                            );
+                                            match field_result.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                                                false -> field_result,
+                                                true -> {
+                                                    let combined_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
+                                                        prefix_projection.byte_offset,
+                                                        field_result.byte_offset
+                                                    );
+                                                    match combined_offset.valid {
+                                                        false ->
+                                                            ScalarFieldGeometryResult {
+                                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                                offending_type: root_type,
+                                                                byte_offset: 0u32,
+                                                                byte_size: 0u32
+                                                            },
+                                                        true ->
+                                                            ScalarFieldGeometryResult {
+                                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                                offending_type: 0u64,
+                                                                byte_offset: combined_offset.value,
+                                                                byte_size: field_result.byte_size
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine root_meets_compare_exchange_alignment(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    root_type: u64,
+    is_compare_exchange_only: bool
+) -> bool {
+    match is_compare_exchange_only {
+        false -> true,
+        true -> {
+            let root_shape: |layout_base|::ShapeLookupResult = |layout_base|::structural_shape(type_rows, type_count, root_type);
+            root_shape.status == |layout_base|::LOWERING_STATUS_SUCCESS && root_shape.shape.alignment >= 16u16
+        }
+    }
+}
+
+public machine static_atomic_geometry(
+    type_rows: @[|layout_base|::StructuralTypeRow],
+    type_count: u64,
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    sum_cases: @[|layout_base|::SumCaseRow],
+    placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
+    fragments: @[|layout_base|::AuthoredBitFragmentRow],
+    root_type: u64,
+    segments: @[|layout_base|::PathSegment],
+    segment_count: u64,
+    expected_scalar: |layout_base|::ScalarDescriptor,
+    scratch_indices: @mutable [|layout_base|::RuntimeIndex]
+) -> ScalarFieldGeometryResult {
+    match segment_count <= segments.length && |layout_base|::scalar_descriptor_is_valid(expected_scalar) {
+        false ->
+            ScalarFieldGeometryResult {
+                status: |layout_base|::LOWERING_ERROR_INVALID_TAG_OR_TABLE,
+                offending_type: root_type,
+                byte_offset: 0u32,
+                byte_size: 0u32
+            },
+        true ->
+            match segment_count > 0u64 && segments[segment_count - 1u64].kind == |layout_base|::SEGMENT_KIND_FIELD {
+                true -> {
+                    let storage_result: |storage_projection|::RuntimeStorageProjectionResult = |storage_projection|::runtime_storage_projection(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        root_type,
+                        segments,
+                        0u64,
+                        segment_count,
+                        scratch_indices
+                    );
+                    match storage_result.status == |layout_base|::LOWERING_STATUS_SUCCESS && storage_result.index_count == 0u64 && storage_result.selected_storage.storage_kind == |storage_projection|::PROJECTED_STORAGE_FIELD
+                            && storage_result.selected_storage.field_row_index < field_rows.length {
+                        false ->
+                            ScalarFieldGeometryResult {
+                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                offending_type: root_type,
+                                byte_offset: 0u32,
+                                byte_size: 0u32
+                            },
+                        true -> {
+                            let leaf_field: |layout_base|::StructuralFieldRow = field_rows[storage_result.selected_storage.field_row_index];
+                            let atomic_valid: bool = |layout_base|::field_is_atomic_kind(leaf_field.field_type_kind) && leaf_field.scalar.is_atomic_supported
+                                && |layout_base|::scalars_equal(leaf_field.scalar, expected_scalar) && root_meets_compare_exchange_alignment(
+                                type_rows,
+                                type_count,
+                                root_type,
+                                leaf_field.scalar.is_compare_exchange_only
+                            );
+                            match atomic_valid {
+                                false ->
+                                    ScalarFieldGeometryResult {
+                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                        offending_type: root_type,
+                                        byte_offset: 0u32,
+                                        byte_size: 0u32
+                                    },
+                                true ->
+                                    static_field_geometry(
+                                        type_rows,
+                                        type_count,
+                                        field_rows,
+                                        sum_cases,
+                                        placed_layouts,
+                                        fragments,
+                                        root_type,
+                                        segments,
+                                        segment_count - 1u64,
+                                        leaf_field.field_identifier,
+                                        expected_scalar,
+                                        scratch_indices
+                                    )
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let projected: |storage_projection|::RuntimeProjectionResult = |storage_projection|::runtime_projection(
+                        type_rows,
+                        type_count,
+                        field_rows,
+                        sum_cases,
+                        placed_layouts,
+                        root_type,
+                        segments,
+                        0u64,
+                        segment_count,
+                        scratch_indices
+                    );
+                    match projected.status == |layout_base|::LOWERING_STATUS_SUCCESS {
+                        false ->
+                            ScalarFieldGeometryResult {
+                                status: projected.status,
+                                offending_type: projected.offending_type,
+                                byte_offset: 0u32,
+                                byte_size: 0u32
+                            },
+                        true ->
+                            match projected.index_count == 0u64 {
+                                false ->
+                                    ScalarFieldGeometryResult {
+                                        status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                        offending_type: root_type,
+                                        byte_offset: 0u32,
+                                        byte_size: 0u32
+                                    },
+                                true -> {
+                                    let selected_lookup: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(
+                                        type_rows,
+                                        type_count,
+                                        projected.selected_type
+                                    );
+                                    let cell_valid: bool = selected_lookup.found && selected_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_ATOMIC_CELL
+                                        && selected_lookup.row.scalar.is_atomic_supported && |layout_base|::scalars_equal(
+                                        selected_lookup.row.scalar,
+                                        expected_scalar
+                                    ) && root_meets_compare_exchange_alignment(
+                                        type_rows,
+                                        type_count,
+                                        root_type,
+                                        selected_lookup.row.scalar.is_compare_exchange_only
+                                    );
+                                    match cell_valid {
+                                        false ->
+                                            ScalarFieldGeometryResult {
+                                                status: |layout_base|::LOWERING_ERROR_UNKNOWN_STRUCTURAL_TYPE,
+                                                offending_type: root_type,
+                                                byte_offset: 0u32,
+                                                byte_size: 0u32
+                                            },
+                                        true ->
+                                            ScalarFieldGeometryResult {
+                                                status: |layout_base|::LOWERING_STATUS_SUCCESS,
+                                                offending_type: 0u64,
+                                                byte_offset: projected.byte_offset,
+                                                byte_size: projected.shape.byte_size
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

@@ -1,0 +1,512 @@
+// Flat sorted composite-key map and unique sorted u64 insertion helper.
+//
+// Mirrors `target_lowering/dense_id_map.rs::SortedMap` and
+// `abstract_input.rs::insert_unique_sorted` 1:1 with O(log N) binary search,
+// last-wins deduplication, and total structural termination proofs.
+
+use dense_id_map.omg as map_table;
+
+public data CompositeKey [copy] {
+    primary: u64;
+    secondary: u64;
+}
+
+public data SortedCompositeEntry [copy] {
+    key: CompositeKey;
+    payload: u64;
+}
+
+public data SortedCompositeMapHeader [copy] {
+    entry_count: u64;
+}
+
+public data BinarySearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data SortedMapMutateResult [copy] {
+    status: u8;
+    header: SortedCompositeMapHeader;
+    had_previous: bool;
+    previous_payload: u64;
+}
+
+public data UniqueSortedInsertResult [copy] {
+    status: u8;
+    entry_count: u64;
+    was_absent: bool;
+}
+
+public machine composite_key_less(
+    left_key: CompositeKey,
+    right_key: CompositeKey
+) -> bool {
+    left_key.primary < right_key.primary || (left_key.primary == right_key.primary && left_key.secondary < right_key.secondary)
+}
+
+public machine composite_key_equal(
+    left_key: CompositeKey,
+    right_key: CompositeKey
+) -> bool {
+    left_key.primary == right_key.primary && left_key.secondary == right_key.secondary
+}
+
+public machine sorted_composite_map_empty(
+) -> SortedCompositeMapHeader {
+    SortedCompositeMapHeader { entry_count: 0u64 }
+}
+
+machine verify_strictly_ascending_loop(
+    entries: @[SortedCompositeEntry],
+    entry_count: u64,
+    cursor_index: u64
+) -> bool
+    requires entry_count >= 1u64 && entry_count <= entries.length
+    requires cursor_index <= entry_count - 1u64
+    terminates by entry_count - cursor_index
+{
+    match cursor_index == entry_count - 1u64 {
+        true -> true,
+        false ->
+            match composite_key_less(entries[cursor_index].key, entries[cursor_index + 1u64].key) {
+                false -> false,
+                true -> verify_strictly_ascending_loop(entries, entry_count, cursor_index + 1u64)
+            }
+    }
+}
+
+public machine sorted_composite_map_is_strictly_ascending(
+    header: SortedCompositeMapHeader,
+    entries: @[SortedCompositeEntry]
+) -> bool {
+    match header.entry_count <= entries.length {
+        false -> false,
+        true ->
+            match header.entry_count <= 1u64 {
+                true -> true,
+                false -> verify_strictly_ascending_loop(entries, header.entry_count, 0u64)
+            }
+    }
+}
+
+machine sorted_composite_binary_search_loop(
+    entries: @[SortedCompositeEntry],
+    low_bound: u64,
+    high_bound: u64,
+    target_key: CompositeKey,
+    remaining_steps: u64
+) -> BinarySearchResult
+    requires low_bound <= high_bound && high_bound <= entries.length
+    ensures result.index <= high_bound
+    ensures !result.found || result.index < high_bound
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_bound == high_bound {
+        true -> BinarySearchResult { found: false, index: low_bound },
+        false -> {
+            let midpoint: u64 = low_bound + (high_bound - low_bound) / 2u64;
+            match midpoint < high_bound {
+                false -> BinarySearchResult { found: false, index: low_bound },
+                true -> {
+                    let midpoint_key: CompositeKey = entries[midpoint].key;
+                    match composite_key_equal(midpoint_key, target_key) {
+                        true -> BinarySearchResult { found: true, index: midpoint },
+                        false ->
+                            match composite_key_less(midpoint_key, target_key) {
+                                true -> sorted_composite_binary_search_loop(entries, midpoint + 1u64, high_bound, target_key, remaining_steps - 1u64),
+                                false -> sorted_composite_binary_search_loop(entries, low_bound, midpoint, target_key, remaining_steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sorted_composite_map_get(
+    header: SortedCompositeMapHeader,
+    entries: @[SortedCompositeEntry],
+    target_key: CompositeKey
+) -> |map_table|::DenseIdLookupResult {
+    match header.entry_count <= entries.length {
+        false -> |map_table|::DenseIdLookupResult { found: false, payload: 0u64 },
+        true -> {
+            let search: BinarySearchResult = sorted_composite_binary_search_loop(entries, 0u64, header.entry_count, target_key, 65u64);
+            match search.found && search.index < entries.length {
+                false -> |map_table|::DenseIdLookupResult { found: false, payload: 0u64 },
+                true -> |map_table|::DenseIdLookupResult { found: true, payload: entries[search.index].payload }
+            }
+        }
+    }
+}
+
+public machine sorted_composite_map_contains_key(
+    header: SortedCompositeMapHeader,
+    entries: @[SortedCompositeEntry],
+    target_key: CompositeKey
+) -> bool {
+    sorted_composite_map_get(header, entries, target_key).found
+}
+
+machine shift_entries_right_by_one(
+    entries: @mutable [SortedCompositeEntry],
+    insert_index: u64,
+    remaining_entries: u64
+)
+    requires insert_index <= entries.length
+    requires remaining_entries <= entries.length - insert_index
+    terminates by remaining_entries
+{
+    match remaining_entries == 0u64 {
+        true -> {
+        },
+        false -> {
+            let source_index: u64 = insert_index + remaining_entries - 1u64;
+            match source_index < entries.length && source_index + 1u64 < entries.length {
+                false -> {
+                },
+                true -> {
+                    entries[source_index + 1u64] = entries[source_index];
+                    shift_entries_right_by_one(entries, insert_index, remaining_entries - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine sorted_composite_map_insert(
+    header: SortedCompositeMapHeader,
+    entries: @mutable [SortedCompositeEntry],
+    target_key: CompositeKey,
+    payload: u64
+) -> SortedMapMutateResult {
+    match header.entry_count <= entries.length {
+        false -> SortedMapMutateResult {
+                status: |map_table|::TABLE_STATUS_INVALID_HEADER,
+                header: header,
+                had_previous: false,
+                previous_payload: 0u64
+            },
+        true -> {
+            let search: BinarySearchResult = sorted_composite_binary_search_loop(@entries[..], 0u64, header.entry_count, target_key, 65u64);
+            match search.found && search.index < entries.length {
+                true -> {
+                    let previous_payload: u64 = entries[search.index].payload;
+                    entries[search.index] = SortedCompositeEntry { key: target_key, payload: payload };
+                    SortedMapMutateResult {
+                        status: |map_table|::TABLE_STATUS_SUCCESS,
+                        header: header,
+                        had_previous: true,
+                        previous_payload: previous_payload
+                    }
+                },
+                false ->
+                    match header.entry_count < entries.length && search.index <= header.entry_count && search.index < entries.length {
+                        false ->
+                            SortedMapMutateResult {
+                                status: |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED,
+                                header: header,
+                                had_previous: false,
+                                previous_payload: 0u64
+                            },
+                        true -> {
+                            let tail_count: u64 = header.entry_count - search.index;
+                            shift_entries_right_by_one(entries, search.index, tail_count);
+                            entries[search.index] = SortedCompositeEntry { key: target_key, payload: payload };
+                            SortedMapMutateResult {
+                                status: |map_table|::TABLE_STATUS_SUCCESS,
+                                header: SortedCompositeMapHeader { entry_count: header.entry_count + 1u64 },
+                                had_previous: false,
+                                previous_payload: 0u64
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine shift_entries_left_by_one(
+    entries: @mutable [SortedCompositeEntry],
+    cursor_index: u64,
+    last_destination_index: u64
+)
+    requires cursor_index <= last_destination_index && last_destination_index < entries.length
+    terminates by last_destination_index - cursor_index
+{
+    match cursor_index == last_destination_index {
+        true -> {
+        },
+        false -> {
+            entries[cursor_index] = entries[cursor_index + 1u64];
+            shift_entries_left_by_one(entries, cursor_index + 1u64, last_destination_index)
+        }
+    }
+}
+
+public machine sorted_composite_map_remove(
+    header: SortedCompositeMapHeader,
+    entries: @mutable [SortedCompositeEntry],
+    target_key: CompositeKey
+) -> SortedMapMutateResult {
+    match header.entry_count <= entries.length {
+        false -> SortedMapMutateResult {
+                status: |map_table|::TABLE_STATUS_INVALID_HEADER,
+                header: header,
+                had_previous: false,
+                previous_payload: 0u64
+            },
+        true -> {
+            let search: BinarySearchResult = sorted_composite_binary_search_loop(@entries[..], 0u64, header.entry_count, target_key, 65u64);
+            match search.found && search.index < entries.length && header.entry_count > 0u64 {
+                false -> SortedMapMutateResult {
+                        status: |map_table|::TABLE_STATUS_SUCCESS,
+                        header: header,
+                        had_previous: false,
+                        previous_payload: 0u64
+                    },
+                true -> {
+                    let previous_payload: u64 = entries[search.index].payload;
+                    let reduced_count: u64 = header.entry_count - 1u64;
+                    shift_entries_left_by_one(entries, search.index, reduced_count);
+                    SortedMapMutateResult {
+                        status: |map_table|::TABLE_STATUS_SUCCESS,
+                        header: SortedCompositeMapHeader { entry_count: reduced_count },
+                        had_previous: true,
+                        previous_payload: previous_payload
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_from_unsorted_loop(
+    source_entries: @[SortedCompositeEntry],
+    source_count: u64,
+    cursor_index: u64,
+    header: SortedCompositeMapHeader,
+    output_entries: @mutable [SortedCompositeEntry]
+) -> SortedMapMutateResult
+    requires cursor_index <= source_count && source_count <= source_entries.length
+    requires header.entry_count <= output_entries.length
+    terminates by source_count - cursor_index
+{
+    match cursor_index == source_count {
+        true -> SortedMapMutateResult {
+                status: |map_table|::TABLE_STATUS_SUCCESS,
+                header: header,
+                had_previous: false,
+                previous_payload: 0u64
+            },
+        false -> {
+            let candidate_entry: SortedCompositeEntry = source_entries[cursor_index];
+            let inserted: SortedMapMutateResult = sorted_composite_map_insert(header, output_entries, candidate_entry.key, candidate_entry.payload);
+            match inserted.status == |map_table|::TABLE_STATUS_SUCCESS && inserted.header.entry_count <= output_entries.length {
+                false -> inserted,
+                true -> build_from_unsorted_loop(source_entries, source_count, cursor_index + 1u64, inserted.header, output_entries)
+            }
+        }
+    }
+}
+
+public machine sorted_composite_map_from_unsorted(
+    source_entries: @[SortedCompositeEntry],
+    source_count: u64,
+    output_entries: @mutable [SortedCompositeEntry]
+) -> SortedMapMutateResult {
+    match source_count <= source_entries.length {
+        false ->
+            SortedMapMutateResult {
+                status: |map_table|::TABLE_STATUS_INVALID_HEADER,
+                header: sorted_composite_map_empty(),
+                had_previous: false,
+                previous_payload: 0u64
+            },
+        true -> build_from_unsorted_loop(source_entries, source_count, 0u64, SortedCompositeMapHeader { entry_count: 0u64 }, output_entries)
+    }
+}
+
+machine compare_sorted_entries_loop(
+    left_entries: @[SortedCompositeEntry],
+    right_entries: @[SortedCompositeEntry],
+    entry_count: u64,
+    cursor_index: u64
+) -> bool
+    requires cursor_index <= entry_count && entry_count <= left_entries.length && entry_count <= right_entries.length
+    terminates by entry_count - cursor_index
+{
+    match cursor_index == entry_count {
+        true -> true,
+        false -> {
+            let left_entry: SortedCompositeEntry = left_entries[cursor_index];
+            let right_entry: SortedCompositeEntry = right_entries[cursor_index];
+            match composite_key_equal(left_entry.key, right_entry.key) && left_entry.payload == right_entry.payload {
+                false -> false,
+                true -> compare_sorted_entries_loop(left_entries, right_entries, entry_count, cursor_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine sorted_composite_map_equals_canonical(
+    left_header: SortedCompositeMapHeader,
+    left_entries: @[SortedCompositeEntry],
+    right_header: SortedCompositeMapHeader,
+    right_entries: @[SortedCompositeEntry]
+) -> bool {
+    match left_header.entry_count <= left_entries.length && right_header.entry_count <= right_entries.length && sorted_composite_map_is_strictly_ascending(
+            left_header,
+            left_entries
+        ) && sorted_composite_map_is_strictly_ascending(right_header, right_entries) {
+        false -> false,
+        true ->
+            match left_header.entry_count == right_header.entry_count {
+                false -> false,
+                true -> compare_sorted_entries_loop(left_entries, right_entries, left_header.entry_count, 0u64)
+            }
+    }
+}
+
+machine binary_search_u64_loop(
+    values: @[u64],
+    low_bound: u64,
+    high_bound: u64,
+    target_value: u64,
+    remaining_steps: u64
+) -> BinarySearchResult
+    requires low_bound <= high_bound && high_bound <= values.length
+    ensures result.index <= high_bound
+    ensures !result.found || result.index < high_bound
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_bound == high_bound {
+        true -> BinarySearchResult { found: false, index: low_bound },
+        false -> {
+            let midpoint: u64 = low_bound + (high_bound - low_bound) / 2u64;
+            match midpoint < high_bound {
+                false -> BinarySearchResult { found: false, index: low_bound },
+                true -> {
+                    let midpoint_value: u64 = values[midpoint];
+                    match midpoint_value == target_value {
+                        true -> BinarySearchResult { found: true, index: midpoint },
+                        false ->
+                            match midpoint_value < target_value {
+                                true -> binary_search_u64_loop(values, midpoint + 1u64, high_bound, target_value, remaining_steps - 1u64),
+                                false -> binary_search_u64_loop(values, low_bound, midpoint, target_value, remaining_steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_u64_right_by_one(
+    values: @mutable [u64],
+    insert_index: u64,
+    remaining_values: u64
+)
+    requires insert_index <= values.length
+    requires remaining_values <= values.length - insert_index
+    terminates by remaining_values
+{
+    match remaining_values == 0u64 {
+        true -> {
+        },
+        false -> {
+            let source_index: u64 = insert_index + remaining_values - 1u64;
+            match source_index < values.length && source_index + 1u64 < values.length {
+                false -> {
+                },
+                true -> {
+                    values[source_index + 1u64] = values[source_index];
+                    shift_u64_right_by_one(values, insert_index, remaining_values - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine insert_unique_sorted_u64(
+    values: @mutable [u64],
+    current_count: u64,
+    candidate_value: u64
+) -> UniqueSortedInsertResult {
+    match current_count <= values.length {
+        false -> UniqueSortedInsertResult {
+                status: |map_table|::TABLE_STATUS_INVALID_HEADER,
+                entry_count: current_count,
+                was_absent: false
+            },
+        true ->
+            match current_count == 0u64 {
+                true ->
+                    match values.length >= 1u64 {
+                        false -> UniqueSortedInsertResult {
+                                status: |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED,
+                                entry_count: current_count,
+                                was_absent: false
+                            },
+                        true -> {
+                            values[0u64] = candidate_value;
+                            UniqueSortedInsertResult {
+                                status: |map_table|::TABLE_STATUS_SUCCESS,
+                                entry_count: 1u64,
+                                was_absent: true
+                            }
+                        }
+                    },
+                false ->
+                    match values[current_count - 1u64] < candidate_value {
+                        true ->
+                            match current_count < values.length {
+                                false ->
+                                    UniqueSortedInsertResult {
+                                        status: |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED,
+                                        entry_count: current_count,
+                                        was_absent: false
+                                    },
+                                true -> {
+                                    values[current_count] = candidate_value;
+                                    UniqueSortedInsertResult {
+                                        status: |map_table|::TABLE_STATUS_SUCCESS,
+                                        entry_count: current_count + 1u64,
+                                        was_absent: true
+                                    }
+                                }
+                            },
+                        false -> {
+                            let search: BinarySearchResult = binary_search_u64_loop(@values[..], 0u64, current_count, candidate_value, 65u64);
+                            match search.found {
+                                true -> UniqueSortedInsertResult {
+                                        status: |map_table|::TABLE_STATUS_SUCCESS,
+                                        entry_count: current_count,
+                                        was_absent: false
+                                    },
+                                false ->
+                                    match current_count < values.length && search.index <= current_count && search.index < values.length {
+                                        false ->
+                                            UniqueSortedInsertResult {
+                                                status: |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED,
+                                                entry_count: current_count,
+                                                was_absent: false
+                                            },
+                                        true -> {
+                                            let tail_count: u64 = current_count - search.index;
+                                            shift_u64_right_by_one(values, search.index, tail_count);
+                                            values[search.index] = candidate_value;
+                                            UniqueSortedInsertResult {
+                                                status: |map_table|::TABLE_STATUS_SUCCESS,
+                                                entry_count: current_count + 1u64,
+                                                was_absent: true
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
