@@ -2683,34 +2683,47 @@ machine bind_trait_path(
                 let template: u64 = ancestors.did[slot];
                 let start: u64 = ancestors.a_s[slot];
                 let length: u64 = ancestors.a_l[slot];
-                let count: u64 = |mcor|::count_non_lt_gparams(prog, template);
-                transition template > 0 && template < |arena|::MAX_DECLS && count <= 16 && start <= src.length && length <= src.length - start {
-                    true -> {
-                        mutable arguments: |mcor|::TypeSubst = |mcor|::empty_subst();
-                        arguments.template_decl = template;
-                        arguments.arg_count = count as u8;
-                        let ok: bool = count == 0 || bind_closed_arguments(
-                            src,
-                            prog,
-                            mono,
-                            template,
-                            start,
-                            start + length,
-                            @enclosing,
-                            depth,
-                            count,
-                            @mutable arguments
-                        );
-                        transition {
-                            !ok -> false,
-                            remaining > 1 -> apply(src, prog, mono, ancestors, path, remaining - 1, arguments, depth, result_substitution),
-                            _ -> {
-                                $result_substitution = arguments;
-                                true
-                            }
-                        }
-                    },
+                // Reject unsigned wrap before passing the half-open span to the binder.
+                let end: u64 = start +% length;
+                transition template > 0 && template < |arena|::MAX_DECLS && end >= start && end <= src.length {
+                    true -> bind_owner(src, prog, mono, ancestors, path, remaining, enclosing, depth, result_substitution, template, start, end),
                     _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine bind_owner(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ancestors: @|ptab|::TraitAncestorList,
+        path: @[u64; 8],
+        remaining: u64,
+        enclosing: |mcor|::TypeSubst,
+        depth: u64,
+        result_substitution: @mutable |mcor|::TypeSubst,
+        template: u64,
+        start: u64,
+        end: u64
+    ) -> bool
+        requires template < |arena|::MAX_DECLS, end <= src.length, remaining > 0, remaining <= 8
+        terminates?
+    {
+        let count: u64 = |mcor|::count_non_lt_gparams(prog, template);
+        transition count <= 16 {
+            true -> {
+                mutable arguments: |mcor|::TypeSubst = |mcor|::empty_subst();
+                arguments.template_decl = template;
+                arguments.arg_count = count as u8;
+                let ok: bool = count == 0 || bind_closed_arguments(src, prog, mono, template, start, end, @enclosing, depth, count, @mutable arguments);
+                transition {
+                    !ok -> false,
+                    remaining > 1 -> apply(src, prog, mono, ancestors, path, remaining - 1, arguments, depth, result_substitution),
+                    _ -> {
+                        $result_substitution = arguments;
+                        true
+                    }
                 }
             },
             _ -> false
