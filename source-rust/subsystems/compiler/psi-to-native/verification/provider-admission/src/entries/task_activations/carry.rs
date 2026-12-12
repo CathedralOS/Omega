@@ -60,22 +60,21 @@ pub(super) fn validate_crossings(
             ));
         }
         previous_crossing = Some(crossing.identity);
-        let mut places = Vec::new();
-        for live in &crossing.live_carry {
-            if places.contains(&live.place) {
+        for (live_index, live) in crossing.live_carry.iter().enumerate() {
+            if crossing.live_carry[..live_index]
+                .iter()
+                .any(|prior| prior.place == live.place)
+            {
                 return Err(TaskPlanDiagnostic(
                     "a canonical suspension crossing carries duplicate live places".into(),
                 ));
             }
-            places.push(live.place);
-            let mut claims = Vec::new();
-            for claim in &live.claims {
-                if claims.contains(claim) {
+            for (claim_index, claim) in live.claims.iter().enumerate() {
+                if live.claims[..claim_index].contains(claim) {
                     return Err(TaskPlanDiagnostic(
                         "a live place at a suspension crossing carries a duplicate claim".into(),
                     ));
                 }
-                claims.push(*claim);
             }
         }
     }
