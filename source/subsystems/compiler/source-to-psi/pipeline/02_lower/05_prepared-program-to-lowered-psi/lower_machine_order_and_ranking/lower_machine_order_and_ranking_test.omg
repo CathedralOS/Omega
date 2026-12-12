@@ -1,0 +1,509 @@
+use machine_order.omg as order;
+use ranking.omg as rank;
+
+public trait Stage05LowerMachineOrderAndRankingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_wave_scheduler_and_outcomes()
+    satisfies Stage05LowerMachineOrderAndRankingTests::run
+    crashes? Trap
+    terminates?
+{
+    // 3 machines: 0 depends on 1, 1 depends on 2, 2 is a leaf.
+    // Case A: leaf 2 is LocalOnly, 1 is AnalysisInvariant, 0 is Unchanged.
+    // Expect 0 caller-visible mutations, 0 stale scans, 0 replans, 1 dirty slot, 2 committed edits.
+    mutable specs: [|order|::MachineSpec; 16];
+    mutable deps: [u64; 64];
+    deps[0u64] = 0u64;
+    deps[1u64] = 1u64;
+    specs[0u64] = |order|::MachineSpec {
+        has_advance: true,
+        reads_known: true,
+        read_start: 0u64,
+        read_len: 2u64,
+        apply_outcome: |order|::outcome_unchanged()
+    };
+    deps[2u64] = 1u64;
+    deps[3u64] = 2u64;
+    specs[1u64] = |order|::MachineSpec {
+        has_advance: true,
+        reads_known: true,
+        read_start: 2u64,
+        read_len: 2u64,
+        apply_outcome: |order|::outcome_analysis_invariant()
+    };
+    deps[4u64] = 2u64;
+    specs[2u64] = |order|::MachineSpec {
+        has_advance: true,
+        reads_known: true,
+        read_start: 4u64,
+        read_len: 1u64,
+        apply_outcome: |order|::outcome_local_only()
+    };
+
+    let sum_a: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs, @deps, 3u64, 4u64);
+    assert_true(sum_a.used_wave_mode);
+    assert_true(sum_a.wave_count == 3u64);
+    assert_true(sum_a.replan_count == 0u64);
+    assert_true(sum_a.stale_scans == 0u64);
+    assert_true(sum_a.applied_count == 3u64);
+    assert_true(sum_a.committed_edits == 2u64);
+    assert_true(sum_a.dirty_count == 1u64);
+    assert_true(sum_a.mutated_caller_visible == 0u64);
+    assert_true(sum_a.round_builds == 0u64);
+
+    // Case B: leaf 2 is AffectsCallers -> wave 2 (machine 1) must scan and replan once.
+    // Machine 1 is Unchanged so wave 3 (machine 0) scans, sees 1 not mutated, and does NOT replan.
+    specs[1u64] = |order|::MachineSpec {
+        has_advance: true,
+        reads_known: true,
+        read_start: 2u64,
+        read_len: 2u64,
+        apply_outcome: |order|::outcome_unchanged()
+    };
+    specs[2u64] = |order|::MachineSpec {
+        has_advance: true,
+        reads_known: true,
+        read_start: 4u64,
+        read_len: 1u64,
+        apply_outcome: |order|::outcome_affects_callers()
+    };
+    let sum_b: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs, @deps, 3u64, 4u64);
+    assert_true(sum_b.used_wave_mode);
+    assert_true(sum_b.wave_count == 3u64);
+    assert_true(sum_b.replan_count == 1u64);
+    assert_true(sum_b.stale_scans == 2u64);
+    assert_true(sum_b.round_builds == 1u64);
+    assert_true(sum_b.mutated_caller_visible == 1u64);
+
+    // Case C: mutual recursion cycle (0 reads 1, 1 reads 0) -> deadlock breaker pops lowest slot.
+    mutable cyc_specs: [|order|::MachineSpec; 16];
+    mutable cyc_deps: [u64; 64];
+    cyc_deps[0u64] = 1u64;
+    cyc_deps[1u64] = 0u64;
+    cyc_specs[0u64] = |order|::MachineSpec {
+        has_advance: true,
+        reads_known: true,
+        read_start: 0u64,
+        read_len: 1u64,
+        apply_outcome: |order|::outcome_unchanged()
+    };
+    cyc_specs[1u64] = |order|::MachineSpec {
+        has_advance: true,
+        reads_known: true,
+        read_start: 1u64,
+        read_len: 1u64,
+        apply_outcome: |order|::outcome_unchanged()
+    };
+    let sum_c: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@cyc_specs, @cyc_deps, 2u64, 4u64);
+    assert_true(sum_c.used_wave_mode);
+    assert_true(sum_c.wave_count == 2u64);
+    assert_true(sum_c.applied_count == 2u64);
+}
+
+public machine test_sequential_fallback_and_walk_refusal()
+    satisfies Stage05LowerMachineOrderAndRankingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Workers = 1 forces sequential fallback.
+    mutable specs: [|order|::MachineSpec; 16];
+    mutable deps: [u64; 64];
+    deps[0u64] = 0u64;
+    deps[1u64] = 0u64;
+    deps[2u64] = 2u64;
+    specs[0u64] = |order|::MachineSpec {
+        has_advance: true,
+        reads_known: true,
+        read_start: 0u64,
+        read_len: 1u64,
+        apply_outcome: |order|::outcome_affects_callers()
+    };
+    specs[1u64] = |order|::MachineSpec {
+        has_advance: true,
+        reads_known: true,
+        read_start: 1u64,
+        read_len: 1u64,
+        apply_outcome: |order|::outcome_local_only()
+    };
+    specs[2u64] = |order|::MachineSpec {
+        has_advance: true,
+        reads_known: true,
+        read_start: 2u64,
+        read_len: 1u64,
+        apply_outcome: |order|::outcome_analysis_invariant()
+    };
+
+    let sum: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs, @deps, 3u64, 1u64);
+    assert_true(!sum.used_wave_mode);
+    assert_true(sum.applied_count == 3u64);
+    assert_true(sum.committed_edits == 3u64);
+    assert_true(sum.replan_count == 1u64);
+    assert_true(sum.round_builds == 1u64);
+    assert_true(sum.dirty_count == 1u64);
+    assert_true(sum.mutated_caller_visible == 1u64);
+
+    // WalkRefusal mapping & origin lookup.
+    mutable mut_ops: [u64; 16];
+    mut_ops[0u64] = 100u64;
+    mut_ops[1u64] = 200u64;
+    mut_ops[2u64] = 300u64;
+    mutable mut_edges: [u64; 16];
+    mut_edges[0u64] = 400u64;
+    mut_edges[1u64] = 500u64;
+
+    let r1: |order|::WalkRefusal = |order|::walk_refusal_new(|order|::affine_err_unavailable(), |order|::site_operation(), 1u64, false);
+    assert_true(r1.reason_kind == |order|::reason_unestablished());
+    assert_true(r1.detail_tag == |order|::detail_unavailable());
+    let o1: |order|::OriginLookup = |order|::walk_refusal_origin(r1, true, @mut_ops, 3u64, @mut_edges, 2u64);
+    assert_true(o1.found && (o1.origin_id == 200u64));
+
+    let r2: |order|::WalkRefusal = |order|::walk_refusal_new(|order|::affine_err_unconsumed(), |order|::site_edge(), 0u64, true);
+    assert_true(r2.reason_kind == |order|::reason_violation());
+    assert_true(r2.detail_tag == |order|::detail_unconsumed_join());
+    let o2: |order|::OriginLookup = |order|::walk_refusal_origin(r2, true, @mut_ops, 3u64, @mut_edges, 2u64);
+    assert_true(o2.found && (o2.origin_id == 400u64));
+
+    let r3: |order|::WalkRefusal = |order|::walk_refusal_new(|order|::affine_err_malformed(), |order|::site_machine(), 0u64, false);
+    assert_true(r3.reason_kind == |order|::reason_foreign_identity());
+    assert_true(r3.detail_tag == |order|::detail_malformed());
+    let o3: |order|::OriginLookup = |order|::walk_refusal_origin(r3, true, @mut_ops, 3u64, @mut_edges, 2u64);
+    assert_true(!o3.found);
+}
+
+public machine test_same_rank_computation_and_purity()
+    satisfies Stage05LowerMachineOrderAndRankingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|rank|::RankOpNode; 16];
+    nodes[0u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: false,
+        op_kind: |rank|::op_other(),
+        const_val: 0u64,
+        left_val: 0u64,
+        right_val: 0u64
+    };
+    nodes[1u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: true,
+        op_kind: |rank|::op_integer_constant(),
+        const_val: 10u64,
+        left_val: 0u64,
+        right_val: 0u64
+    };
+    nodes[2u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: true,
+        op_kind: |rank|::op_integer_constant(),
+        const_val: 10u64,
+        left_val: 0u64,
+        right_val: 0u64
+    };
+    nodes[3u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: true,
+        op_kind: |rank|::op_exact_sub(),
+        const_val: 0u64,
+        left_val: 1u64,
+        right_val: 0u64
+    };
+    nodes[4u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: true,
+        op_kind: |rank|::op_exact_sub(),
+        const_val: 0u64,
+        left_val: 2u64,
+        right_val: 0u64
+    };
+    nodes[5u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: true,
+        op_kind: |rank|::op_wrapping_sub(),
+        const_val: 0u64,
+        left_val: 2u64,
+        right_val: 0u64
+    };
+
+    assert_true(|rank|::same_rank_computation(@nodes, 3u64, 4u64, 8u64).equal);
+    assert_true(!|rank|::same_rank_computation(@nodes, 3u64, 5u64, 8u64).equal);
+    assert_true(!|rank|::same_rank_computation(@nodes, 3u64, 4u64, 1u64).equal);
+
+    // Fixed bound checks.
+    let rv_a: |rank|::RankValue = |rank|::RankValue { integer_type: 1u64, value_id: 3u64 };
+    let rv_b: |rank|::RankValue = |rank|::RankValue { integer_type: 1u64, value_id: 4u64 };
+    let rv_c: |rank|::RankValue = |rank|::RankValue { integer_type: 2u64, value_id: 3u64 };
+    assert_true(|rank|::check_fixed_rank_bound(rv_a, rv_a) == |rank|::fixed_bound_ok_same_value());
+    assert_true(|rank|::check_fixed_rank_bound(rv_a, rv_b) == |rank|::fixed_bound_needs_invariant());
+    assert_true(|rank|::check_fixed_rank_bound(rv_a, rv_c) == |rank|::fixed_bound_carrier_mismatch());
+
+    // Non-tail rank validity.
+    mutable before_arr: [|rank|::RankValue; 8];
+    mutable after_arr: [|rank|::RankValue; 8];
+    before_arr[0u64] = rv_a;
+    after_arr[0u64] = rv_b;
+    assert_true(|rank|::check_non_tail_rank_validity(@before_arr, 1u64, @after_arr, 1u64, 0u64, 0u64) == |rank|::non_tail_ok());
+    assert_true(|rank|::check_non_tail_rank_validity(@before_arr, 1u64, @after_arr, 2u64, 0u64, 0u64) == |rank|::non_tail_err_arity());
+    assert_true(|rank|::check_non_tail_rank_validity(@before_arr, 1u64, @after_arr, 1u64, 1u64, 0u64) == |rank|::non_tail_err_bound_arity());
+    after_arr[0u64] = rv_c;
+    assert_true(|rank|::check_non_tail_rank_validity(@before_arr, 1u64, @after_arr, 1u64, 0u64, 0u64) == |rank|::non_tail_err_carrier());
+
+    // Ranking call purity & cycle checks.
+    mutable head_members: [u64; 8];
+    head_members[0u64] = 7u64;
+    head_members[1u64] = 8u64;
+    let pure_callee: |rank|::CalleePurityInfo = |rank|::CalleePurityInfo {
+        callee_id: 9u64,
+        termination_promised: true,
+        borrowed_count: 0u64,
+        erased_count: 0u64,
+        all_scalar_params: true,
+        integer_result: true,
+        operational_0: false,
+        operational_1: false,
+        completes_normally: true,
+        crash_route_count: 0u64,
+        service_reach_count: 0u64,
+        sync_entry_count: 0u64
+    };
+    assert_true(|rank|::check_ranking_call_purity(5u64, @head_members, 2u64, pure_callee) == |rank|::call_rank_ok());
+
+    let cyclic_callee: |rank|::CalleePurityInfo = |rank|::CalleePurityInfo {
+        callee_id: 8u64,
+        termination_promised: true,
+        borrowed_count: 0u64,
+        erased_count: 0u64,
+        all_scalar_params: true,
+        integer_result: true,
+        operational_0: false,
+        operational_1: false,
+        completes_normally: true,
+        crash_route_count: 0u64,
+        service_reach_count: 0u64,
+        sync_entry_count: 0u64
+    };
+    assert_true(|rank|::check_ranking_call_purity(5u64, @head_members, 2u64, cyclic_callee) == |rank|::call_rank_err_same_cycle());
+
+    let crashing_callee: |rank|::CalleePurityInfo = |rank|::CalleePurityInfo {
+        callee_id: 9u64,
+        termination_promised: true,
+        borrowed_count: 0u64,
+        erased_count: 0u64,
+        all_scalar_params: true,
+        integer_result: true,
+        operational_0: false,
+        operational_1: false,
+        completes_normally: true,
+        crash_route_count: 1u64,
+        service_reach_count: 0u64,
+        sync_entry_count: 0u64
+    };
+    assert_true(|rank|::check_ranking_call_purity(5u64, @head_members, 2u64, crashing_callee) == |rank|::call_rank_err_impure());
+}
+
+public machine test_publish_rankings_fast_paths_and_comparisons()
+    satisfies Stage05LowerMachineOrderAndRankingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|rank|::RankOpNode; 16];
+    nodes[0u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: false,
+        op_kind: |rank|::op_other(),
+        const_val: 0u64,
+        left_val: 0u64,
+        right_val: 0u64
+    };
+    nodes[1u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: true,
+        op_kind: |rank|::op_integer_constant(),
+        const_val: 10u64,
+        left_val: 0u64,
+        right_val: 0u64
+    };
+    nodes[2u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: true,
+        op_kind: |rank|::op_integer_constant(),
+        const_val: 10u64,
+        left_val: 0u64,
+        right_val: 0u64
+    };
+    nodes[3u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: true,
+        op_kind: |rank|::op_exact_sub(),
+        const_val: 0u64,
+        left_val: 1u64,
+        right_val: 0u64
+    };
+    nodes[4u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: true,
+        op_kind: |rank|::op_exact_sub(),
+        const_val: 0u64,
+        left_val: 2u64,
+        right_val: 0u64
+    };
+    nodes[5u64] = |rank|::RankOpNode {
+        valid: true,
+        scalar_type: 1u64,
+        is_op_origin: true,
+        op_kind: |rank|::op_integer_constant(),
+        const_val: 9u64,
+        left_val: 0u64,
+        right_val: 0u64
+    };
+
+    mutable block_ranks: [|rank|::BlockRankEntry; 16];
+    mutable heads: [|rank|::HeadBinding; 8];
+    mutable succ_xfers: [|rank|::TransferRank; 16];
+    mutable asm_xfers: [|rank|::TransferRank; 16];
+    mutable edges: [|rank|::CycleEdge; 16];
+
+    // 1. No block ranks -> early exit without building tables.
+    let s0: |rank|::PublishRankingSummary = |rank|::publish_rankings(
+        @nodes,
+        8u64,
+        @block_ranks,
+        3u64,
+        1u64,
+        @heads,
+        0u64,
+        @succ_xfers,
+        0u64,
+        @asm_xfers,
+        0u64,
+        @edges,
+        0u64
+    );
+    assert_true(s0.ok && s0.early_exit_no_ranks && !s0.prepared_tables);
+
+    // 2. Has block ranks, 0 control cycles -> early exit before preparing tables.
+    block_ranks[0u64] = |rank|::BlockRankEntry {
+        has_rank: true,
+        rank: |rank|::RankValue { integer_type: 1u64, value_id: 3u64 }
+    };
+    block_ranks[1u64] = |rank|::BlockRankEntry {
+        has_rank: true,
+        rank: |rank|::RankValue { integer_type: 1u64, value_id: 3u64 }
+    };
+    block_ranks[2u64] = |rank|::BlockRankEntry {
+        has_rank: true,
+        rank: |rank|::RankValue { integer_type: 1u64, value_id: 3u64 }
+    };
+    let s1: |rank|::PublishRankingSummary = |rank|::publish_rankings(
+        @nodes,
+        8u64,
+        @block_ranks,
+        3u64,
+        0u64,
+        @heads,
+        0u64,
+        @succ_xfers,
+        0u64,
+        @asm_xfers,
+        0u64,
+        @edges,
+        0u64
+    );
+    assert_true(s1.ok && s1.early_exit_no_cycles && !s1.prepared_tables);
+
+    // 3. 1 cycle with 3 edges:
+    //    - Edge 0 (0 -> 1): non-transfer internal branch -> Preserving, skips same_rank_computation
+    //    - Edge 1 (1 -> 0): head transfer with equivalent expression v4 == v3 -> Preserving
+    //    - Edge 2 (2 -> 0): head transfer with strictly decreasing v5 != v3 -> Strict
+    heads[0u64] = |rank|::HeadBinding { block_id: 0u64, member_id: 10u64 };
+    succ_xfers[0u64] = |rank|::TransferRank {
+        source_block: 1u64,
+        target_key: 10u64,
+        rank: |rank|::RankValue { integer_type: 1u64, value_id: 4u64 }
+    };
+    succ_xfers[1u64] = |rank|::TransferRank {
+        source_block: 2u64,
+        target_key: 10u64,
+        rank: |rank|::RankValue { integer_type: 1u64, value_id: 5u64 }
+    };
+    edges[0u64] = |rank|::CycleEdge { edge_id: 100u64, source_block: 0u64, target_block: 1u64 };
+    edges[1u64] = |rank|::CycleEdge { edge_id: 101u64, source_block: 1u64, target_block: 0u64 };
+    edges[2u64] = |rank|::CycleEdge { edge_id: 102u64, source_block: 2u64, target_block: 0u64 };
+
+    let s2: |rank|::PublishRankingSummary = |rank|::publish_rankings(
+        @nodes,
+        8u64,
+        @block_ranks,
+        3u64,
+        1u64,
+        @heads,
+        1u64,
+        @succ_xfers,
+        2u64,
+        @asm_xfers,
+        0u64,
+        @edges,
+        3u64
+    );
+    assert_true(s2.ok && s2.prepared_tables);
+    assert_true(s2.strict_edges == 1u64);
+    assert_true(s2.preserving_edges == 2u64);
+    assert_true(s2.well_founded_obligations == 1u64);
+    assert_true(s2.comparison_obligations == 3u64);
+    assert_true(s2.same_comp_calls == 2u64);
+
+    // 4. Assembly rank transfer overrides target rank and triggers Strict comparison.
+    asm_xfers[0u64] = |rank|::TransferRank {
+        source_block: 0u64,
+        target_key: 1u64,
+        rank: |rank|::RankValue { integer_type: 1u64, value_id: 5u64 }
+    };
+    let s3: |rank|::PublishRankingSummary = |rank|::publish_rankings(
+        @nodes,
+        8u64,
+        @block_ranks,
+        3u64,
+        1u64,
+        @heads,
+        1u64,
+        @succ_xfers,
+        2u64,
+        @asm_xfers,
+        1u64,
+        @edges,
+        3u64
+    );
+    assert_true(s3.ok);
+    assert_true(s3.strict_edges == 2u64);
+    assert_true(s3.preserving_edges == 1u64);
+    assert_true(s3.same_comp_calls == 3u64);
+}
