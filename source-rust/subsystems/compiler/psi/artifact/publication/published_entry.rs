@@ -122,7 +122,11 @@ impl PublishedEntryMetadata {
         {
             rows.sort_unstable_by_key(|row| row.0);
         }
-        if calling_locations.len() > 1 {
+        if calling_locations.len() > 1
+            && !calling_locations
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        {
             if !calling_locations.is_sorted_by_key(|row| row.0) {
                 calling_locations.sort_unstable_by_key(|row| row.0);
             }
@@ -288,8 +292,16 @@ impl PublishedEntryMetadata {
                 calling_declarations.push(declaration);
             }
         }
-        calling_declarations.sort_unstable();
-        calling_declarations.dedup();
+        if calling_declarations.len() > 1
+            && !calling_declarations
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !calling_declarations.is_sorted() {
+                calling_declarations.sort_unstable();
+            }
+            calling_declarations.dedup();
+        }
         let calling_custody_valid = self.calling_custody.as_ref().map_or(true, |rows| {
             rows.iter()
                 .map(|row| row.0)
@@ -317,6 +329,26 @@ impl PublishedEntryMetadata {
         &self,
         declaration: terminal_psi::TerminalIdentityIndex,
     ) -> Option<&CallingRelationshipLocation> {
+        let first = self.calling_locations.first()?;
+        if declaration < first.0 {
+            return None;
+        }
+        if declaration == first.0 {
+            return Some(&first.1);
+        }
+        let last = self.calling_locations.last()?;
+        if declaration > last.0 {
+            return None;
+        }
+        if declaration == last.0 {
+            return Some(&last.1);
+        }
+        if let Ok(offset) = usize::try_from(declaration.0 - first.0.0)
+            && let Some(candidate) = self.calling_locations.get(offset)
+            && candidate.0 == declaration
+        {
+            return Some(&candidate.1);
+        }
         let index = self
             .calling_locations
             .binary_search_by_key(&declaration, |row| row.0)
@@ -359,9 +391,30 @@ impl PublishedEntryMetadata {
         rows: &[DeclarationOwner],
         declaration: terminal_psi::TerminalIdentityIndex,
     ) -> Result<DeclarationCustody, String> {
+        let missing = || "selected declaration has no authenticated source custody".to_owned();
+        let first = rows.first().ok_or_else(missing)?;
+        if declaration < first.0 {
+            return Err(missing());
+        }
+        if declaration == first.0 {
+            return first.1.clone();
+        }
+        let last = rows.last().ok_or_else(missing)?;
+        if declaration > last.0 {
+            return Err(missing());
+        }
+        if declaration == last.0 {
+            return last.1.clone();
+        }
+        if let Ok(offset) = usize::try_from(declaration.0 - first.0.0)
+            && let Some(candidate) = rows.get(offset)
+            && candidate.0 == declaration
+        {
+            return candidate.1.clone();
+        }
         let index = rows
             .binary_search_by_key(&declaration, |row| row.0)
-            .map_err(|_| "selected declaration has no authenticated source custody".to_owned())?;
+            .map_err(|_| missing())?;
         rows[index].1.clone()
     }
 }
