@@ -1,0 +1,542 @@
+// 1:1 Omega port of Product compilation driver control policies from
+// `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/compile_product.rs`.
+
+public const MAX_REVIEW_SUPPLIES: u64 = 16u64;
+public const MAX_SELECTED_SYMBOLS: u64 = 32u64;
+public const MAX_REACH_EDGES: u64 = 16u64;
+
+public const DEPENDENCY_USE_ACTION_SKIP: u64 = 0u64;
+public const DEPENDENCY_USE_ACTION_CHECK_DEFAULT: u64 = 1u64;
+public const DEPENDENCY_USE_ACTION_CHECK_DEPLOYMENTS: u64 = 2u64;
+
+public const PROVIDER_WORK_COMPLETE: u64 = 0u64;
+public const PROVIDER_WORK_JUDGE_PROVIDERS: u64 = 1u64;
+public const PROVIDER_WORK_PREPARE_LAYOUTS: u64 = 2u64;
+public const PROVIDER_WORK_MISPREDICTED: u64 = 3u64;
+
+public const LOWERED_LOOP_COMPLETE_LOWERING: u64 = 0u64;
+public const LOWERED_LOOP_APPEND_SUPPLIES_AND_RELOWER: u64 = 1u64;
+public const LOWERED_LOOP_REPREPARE_CHOSEN_LAYOUTS: u64 = 2u64;
+public const LOWERED_LOOP_ROLLBACK_UNPREDICTED: u64 = 3u64;
+public const LOWERED_LOOP_REFUSE_MISSING_UNPREPARED: u64 = 4u64;
+public const LOWERED_LOOP_PROPAGATE_ERROR: u64 = 5u64;
+
+public const CONFIRM_LOOP_ACCEPT_JUDGED: u64 = 0u64;
+public const CONFIRM_LOOP_REJUDGE_PROVIDERS: u64 = 1u64;
+public const CONFIRM_LOOP_REFUSE_UNEXPECTED_LAYOUTS: u64 = 2u64;
+
+public const DEFERRED_STATUS_UNCHANGED: u64 = 0u64;
+public const DEFERRED_STATUS_RESOLVED: u64 = 1u64;
+public const DEFERRED_STATUS_MISSING_ROOT_SERVICE: u64 = 2u64;
+public const DEFERRED_STATUS_UNRESOLVED_NON_ROOT: u64 = 3u64;
+
+public data FrontendDropPolicyInput [copy] {
+    check_only: bool;
+    optimizations_empty: bool;
+    used_mutable_stubs: bool;
+    native_export_machine_count: u64;
+    callback_binding_count: u64;
+    has_roster: bool;
+    roster_exported_data_count: u64;
+    roster_entry_count: u64;
+    roster_exported_machine_count: u64;
+    reach_edge_count: u64;
+    explicit_provider_count: u64;
+    native_supply_count: u64;
+    deferred_service_count: u64;
+    has_deferred_reach_edge: bool;
+    module_has_no_entry_contracts: bool;
+    has_unsafe_atom_reach: bool;
+}
+
+public data ReviewNativeSupply [copy] {
+    supply_id: u64;
+    target_id: u64;
+    supplier_package_id: u64;
+    slot_id: u64;
+    requirement_id: u64;
+}
+
+public data BoundaryRequirementRow [copy] {
+    slot_id: u64;
+    requirement_id: u64;
+}
+
+public data RetainedNativeSupplies [copy] {
+    supply_ids: [u64; 16];
+    supply_count: u64;
+    used_same_package_fast_path: bool;
+}
+
+public data SelectedSymbolList [copy] {
+    symbols: [u64; 32];
+    symbol_count: u64;
+}
+
+public data DeferredReachEdge [copy] {
+    requester_package_id: u64;
+    deferred_service_id: u64;
+    has_deferred_service: bool;
+}
+
+public data ResolvedDeferredService [copy] {
+    authored_service_id: u64;
+    resolved_identity_id: u64;
+}
+
+public data DeferredResolutionOutcome [copy] {
+    status: u64;
+    resolved_identities: [u64; 16];
+    resolved_edge_count: u64;
+    failing_edge_index: u64;
+}
+
+public machine can_drop_frontend_before_check(
+    policy: FrontendDropPolicyInput
+) -> bool
+    reaches none
+{
+    let cheap_guards_ok: bool = policy.check_only && policy.optimizations_empty && !policy.used_mutable_stubs && policy.native_export_machine_count == 0u64
+        && policy.callback_binding_count == 0u64 && policy.has_roster && policy.roster_exported_data_count == 0u64;
+    match cheap_guards_ok {
+        false -> false,
+        true -> {
+            let reach_demand_absent: bool = policy.reach_edge_count == 0u64 || (policy.roster_entry_count == 0u64 && policy.roster_exported_machine_count == 0u64
+                && policy.explicit_provider_count == 0u64 && policy.native_supply_count == 0u64 && policy.deferred_service_count == 0u64 && !policy.has_deferred_reach_edge
+                && policy.module_has_no_entry_contracts);
+            reach_demand_absent && !policy.has_unsafe_atom_reach
+        }
+    }
+}
+
+public machine decide_admit_dependency_uses_action(
+    reach_edge_count: u64,
+    has_unsafe_atom_reach: bool,
+    deployment_count: u64
+) -> u64
+    reaches none
+{
+    match reach_edge_count == 0u64 && !has_unsafe_atom_reach {
+        true -> DEPENDENCY_USE_ACTION_SKIP,
+        false ->
+            match deployment_count == 0u64 {
+                true -> DEPENDENCY_USE_ACTION_CHECK_DEFAULT,
+                false -> DEPENDENCY_USE_ACTION_CHECK_DEPLOYMENTS
+            }
+    }
+}
+
+public machine decide_lowered_provider_step(
+    lowering_failed: bool,
+    work_failed: bool,
+    predicted: bool,
+    work_kind: u64,
+    has_unprepared_fallback: bool
+) -> u64
+    reaches none
+{
+    match lowering_failed {
+        true ->
+            match predicted {
+                true ->
+                    match has_unprepared_fallback {
+                        true -> LOWERED_LOOP_ROLLBACK_UNPREDICTED,
+                        false -> LOWERED_LOOP_REFUSE_MISSING_UNPREPARED
+                    },
+                false -> LOWERED_LOOP_PROPAGATE_ERROR
+            },
+        false ->
+            match work_failed {
+                true ->
+                    match predicted {
+                        true ->
+                            match has_unprepared_fallback {
+                                true -> LOWERED_LOOP_ROLLBACK_UNPREDICTED,
+                                false -> LOWERED_LOOP_REFUSE_MISSING_UNPREPARED
+                            },
+                        false -> LOWERED_LOOP_PROPAGATE_ERROR
+                    },
+                false ->
+                    match work_kind == PROVIDER_WORK_COMPLETE {
+                        true -> LOWERED_LOOP_COMPLETE_LOWERING,
+                        false ->
+                            match work_kind == PROVIDER_WORK_JUDGE_PROVIDERS {
+                                true -> LOWERED_LOOP_APPEND_SUPPLIES_AND_RELOWER,
+                                false ->
+                                    match work_kind == PROVIDER_WORK_PREPARE_LAYOUTS {
+                                        true ->
+                                            match has_unprepared_fallback {
+                                                true -> LOWERED_LOOP_REPREPARE_CHOSEN_LAYOUTS,
+                                                false -> LOWERED_LOOP_REFUSE_MISSING_UNPREPARED
+                                            },
+                                        false ->
+                                            match has_unprepared_fallback {
+                                                true -> LOWERED_LOOP_ROLLBACK_UNPREDICTED,
+                                                false -> LOWERED_LOOP_REFUSE_MISSING_UNPREPARED
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine decide_confirmed_provider_step(
+    confirm_work_kind: u64
+) -> u64
+    reaches none
+{
+    match confirm_work_kind == PROVIDER_WORK_COMPLETE {
+        true -> CONFIRM_LOOP_ACCEPT_JUDGED,
+        false ->
+            match confirm_work_kind == PROVIDER_WORK_JUDGE_PROVIDERS {
+                true -> CONFIRM_LOOP_REJUDGE_PROVIDERS,
+                false -> CONFIRM_LOOP_REFUSE_UNEXPECTED_LAYOUTS
+            }
+    }
+}
+
+public machine retain_package_review_bindings(
+    supplies: @[ReviewNativeSupply],
+    declared_requirements: @[BoundaryRequirementRow],
+    review_package_id: u64,
+    target_id: u64,
+    output: @mutable RetainedNativeSupplies
+)
+    reaches none
+{
+    let same_package_fast_path: bool = all_target_supplies_owned_by_package(supplies, review_package_id, target_id, 0u64);
+    output.supply_count = 0u64;
+    output.used_same_package_fast_path = same_package_fast_path;
+    collect_target_supplies(supplies, declared_requirements, review_package_id, target_id, same_package_fast_path, 0u64, output);
+
+    machine all_target_supplies_owned_by_package(
+        entries: @[ReviewNativeSupply],
+        package_id: u64,
+        selected_target_id: u64,
+        entry_index: u64
+    ) -> bool
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> true,
+            true -> {
+                let supply: ReviewNativeSupply = entries[entry_index];
+                let mismatch: bool = supply.target_id == selected_target_id && supply.supplier_package_id != package_id;
+                match mismatch {
+                    true -> false,
+                    false -> all_target_supplies_owned_by_package(entries, package_id, selected_target_id, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine matches_declared_requirement(
+        requirements: @[BoundaryRequirementRow],
+        slot_id: u64,
+        requirement_id: u64,
+        requirement_index: u64
+    ) -> bool
+        reaches none
+        requires requirement_index <= requirements.length
+        terminates by requirements.length - requirement_index
+    {
+        match requirement_index < requirements.length {
+            false -> false,
+            true -> {
+                let row: BoundaryRequirementRow = requirements[requirement_index];
+                match row.slot_id == slot_id && row.requirement_id == requirement_id {
+                    true -> true,
+                    false -> matches_declared_requirement(requirements, slot_id, requirement_id, requirement_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine push_retained_supply(
+        supply_id: u64,
+        retained: @mutable RetainedNativeSupplies
+    )
+        reaches none
+    {
+        let current_count: u64 = retained.supply_count;
+        match current_count < MAX_REVIEW_SUPPLIES {
+            true -> {
+                retained.supply_ids[current_count] = supply_id;
+                retained.supply_count = current_count + 1u64;
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine collect_target_supplies(
+        entries: @[ReviewNativeSupply],
+        requirements: @[BoundaryRequirementRow],
+        package_id: u64,
+        selected_target_id: u64,
+        fast_path: bool,
+        entry_index: u64,
+        retained: @mutable RetainedNativeSupplies
+    )
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> {
+            },
+            true -> {
+                let supply: ReviewNativeSupply = entries[entry_index];
+                let should_keep: bool = match supply.target_id == selected_target_id {
+                    false -> false,
+                    true ->
+                        match fast_path || supply.supplier_package_id == package_id {
+                            true -> true,
+                            false -> matches_declared_requirement(requirements, supply.slot_id, supply.requirement_id, 0u64)
+                        }
+                };
+                match should_keep {
+                    true -> {
+                        push_retained_supply(supply.supply_id, retained);
+                    },
+                    false -> {
+                    }
+                };
+                collect_target_supplies(entries, requirements, package_id, selected_target_id, fast_path, entry_index + 1u64, retained)
+            }
+        }
+    }
+}
+
+public machine collect_demanded_selection(
+    roster_selected: @[u64],
+    exported_machines: @[u64],
+    has_inspection_root: bool,
+    inspection_root: u64,
+    output: @mutable SelectedSymbolList
+)
+    reaches none
+{
+    output.symbol_count = 0u64;
+    copy_initial_selected(roster_selected, 0u64, output);
+    append_unique_symbols(exported_machines, 0u64, output);
+    match has_inspection_root {
+        true -> {
+            push_symbol_unique(inspection_root, output);
+        },
+        false -> {
+        }
+    };
+
+    machine contains_symbol(
+        list: @SelectedSymbolList,
+        bounded_count: u64,
+        target_symbol: u64,
+        symbol_index: u64
+    ) -> bool
+        reaches none
+        requires bounded_count <= MAX_SELECTED_SYMBOLS
+        requires symbol_index <= bounded_count
+        terminates by bounded_count - symbol_index
+    {
+        match symbol_index < bounded_count {
+            false -> false,
+            true ->
+                match list.symbols[symbol_index] == target_symbol {
+                    true -> true,
+                    false -> contains_symbol(list, bounded_count, target_symbol, symbol_index + 1u64)
+                }
+        }
+    }
+
+    machine push_symbol_unique(
+        symbol: u64,
+        list: @mutable SelectedSymbolList
+    )
+        reaches none
+    {
+        let bounded_count: u64 = match list.symbol_count <= MAX_SELECTED_SYMBOLS {
+            true -> list.symbol_count,
+            false -> MAX_SELECTED_SYMBOLS
+        };
+        let already_present: bool = contains_symbol(list, bounded_count, symbol, 0u64);
+        match !already_present && bounded_count < MAX_SELECTED_SYMBOLS {
+            true -> {
+                list.symbols[bounded_count] = symbol;
+                list.symbol_count = bounded_count + 1u64;
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine copy_initial_selected(
+        entries: @[u64],
+        entry_index: u64,
+        list: @mutable SelectedSymbolList
+    )
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> {
+            },
+            true -> {
+                let current_count: u64 = list.symbol_count;
+                match current_count < MAX_SELECTED_SYMBOLS {
+                    true -> {
+                        list.symbols[current_count] = entries[entry_index];
+                        list.symbol_count = current_count + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                copy_initial_selected(entries, entry_index + 1u64, list)
+            }
+        }
+    }
+
+    machine append_unique_symbols(
+        entries: @[u64],
+        entry_index: u64,
+        list: @mutable SelectedSymbolList
+    )
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> {
+            },
+            true -> {
+                push_symbol_unique(entries[entry_index], list);
+                append_unique_symbols(entries, entry_index + 1u64, list)
+            }
+        }
+    }
+}
+
+public machine resolve_deferred_services_policy(
+    root_package_id: u64,
+    edges: @[DeferredReachEdge],
+    resolved_services: @[ResolvedDeferredService],
+    output: @mutable DeferredResolutionOutcome
+)
+    reaches none
+{
+    output.resolved_edge_count = 0u64;
+    output.failing_edge_index = 0u64;
+    match any_edge_deferred(edges, 0u64) {
+        false -> {
+            output.status = DEFERRED_STATUS_UNCHANGED;
+        },
+        true -> {
+            output.status = DEFERRED_STATUS_RESOLVED;
+            walk_edges(root_package_id, edges, resolved_services, 0u64, output);
+        }
+    };
+
+    machine any_edge_deferred(
+        edge_list: @[DeferredReachEdge],
+        edge_index: u64
+    ) -> bool
+        reaches none
+        requires edge_index <= edge_list.length
+        terminates by edge_list.length - edge_index
+    {
+        match edge_index < edge_list.length {
+            false -> false,
+            true ->
+                match edge_list[edge_index].has_deferred_service {
+                    true -> true,
+                    false -> any_edge_deferred(edge_list, edge_index + 1u64)
+                }
+        }
+    }
+
+    machine lookup_resolved_identity(
+        entries: @[ResolvedDeferredService],
+        authored_service_id: u64,
+        entry_index: u64,
+        found_flag: @mutable bool,
+        resolved_id: @mutable u64
+    )
+        reaches none
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            false -> {
+                $found_flag = false;
+                $resolved_id = 0u64;
+            },
+            true -> {
+                let row: ResolvedDeferredService = entries[entry_index];
+                match row.authored_service_id == authored_service_id {
+                    true -> {
+                        $found_flag = true;
+                        $resolved_id = row.resolved_identity_id;
+                    },
+                    false -> lookup_resolved_identity(entries, authored_service_id, entry_index + 1u64, found_flag, resolved_id)
+                }
+            }
+        }
+    }
+
+    machine walk_edges(
+        root_id: u64,
+        edge_list: @[DeferredReachEdge],
+        entries: @[ResolvedDeferredService],
+        edge_index: u64,
+        result: @mutable DeferredResolutionOutcome
+    )
+        reaches none
+        requires edge_index <= edge_list.length
+        terminates by edge_list.length - edge_index
+    {
+        match edge_index < edge_list.length {
+            false -> {
+            },
+            true -> {
+                let edge: DeferredReachEdge = edge_list[edge_index];
+                match edge.has_deferred_service {
+                    false -> walk_edges(root_id, edge_list, entries, edge_index + 1u64, result),
+                    true ->
+                        match edge.requester_package_id != root_id {
+                            true -> {
+                                result.status = DEFERRED_STATUS_UNRESOLVED_NON_ROOT;
+                                result.failing_edge_index = edge_index;
+                            },
+                            false -> {
+                                mutable found: bool = false;
+                                mutable identity: u64 = 0u64;
+                                lookup_resolved_identity(entries, edge.deferred_service_id, 0u64, @mutable found, @mutable identity);
+                                match found {
+                                    false -> {
+                                        result.status = DEFERRED_STATUS_MISSING_ROOT_SERVICE;
+                                        result.failing_edge_index = edge_index;
+                                    },
+                                    true -> {
+                                        let slot_index: u64 = result.resolved_edge_count;
+                                        match slot_index < MAX_REACH_EDGES {
+                                            true -> {
+                                                result.resolved_identities[slot_index] = identity;
+                                                result.resolved_edge_count = slot_index + 1u64;
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                        walk_edges(root_id, edge_list, entries, edge_index + 1u64, result)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

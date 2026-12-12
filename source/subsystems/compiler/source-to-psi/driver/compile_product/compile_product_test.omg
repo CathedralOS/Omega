@@ -1,0 +1,190 @@
+use compile_product.omg as product_mod;
+
+public trait CompilerDriverCompileProductTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_frontend_drop_and_provider_loop_policies()
+    satisfies CompilerDriverCompileProductTests::run
+    crashes? Trap
+{
+    let base_drop: |product_mod|::FrontendDropPolicyInput = |product_mod|::FrontendDropPolicyInput {
+        check_only: true,
+        optimizations_empty: true,
+        used_mutable_stubs: false,
+        native_export_machine_count: 0u64,
+        callback_binding_count: 0u64,
+        has_roster: true,
+        roster_exported_data_count: 0u64,
+        roster_entry_count: 0u64,
+        roster_exported_machine_count: 0u64,
+        reach_edge_count: 0u64,
+        explicit_provider_count: 0u64,
+        native_supply_count: 0u64,
+        deferred_service_count: 0u64,
+        has_deferred_reach_edge: false,
+        module_has_no_entry_contracts: true,
+        has_unsafe_atom_reach: false
+    };
+    require_true(|product_mod|::can_drop_frontend_before_check(base_drop));
+
+    let full_build: |product_mod|::FrontendDropPolicyInput = |product_mod|::FrontendDropPolicyInput {
+        check_only: false,
+        optimizations_empty: true,
+        used_mutable_stubs: false,
+        native_export_machine_count: 0u64,
+        callback_binding_count: 0u64,
+        has_roster: true,
+        roster_exported_data_count: 0u64,
+        roster_entry_count: 0u64,
+        roster_exported_machine_count: 0u64,
+        reach_edge_count: 0u64,
+        explicit_provider_count: 0u64,
+        native_supply_count: 0u64,
+        deferred_service_count: 0u64,
+        has_deferred_reach_edge: false,
+        module_has_no_entry_contracts: true,
+        has_unsafe_atom_reach: false
+    };
+    require_true(!|product_mod|::can_drop_frontend_before_check(full_build));
+
+    let edges_without_demand: |product_mod|::FrontendDropPolicyInput = |product_mod|::FrontendDropPolicyInput {
+        check_only: true,
+        optimizations_empty: true,
+        used_mutable_stubs: false,
+        native_export_machine_count: 0u64,
+        callback_binding_count: 0u64,
+        has_roster: true,
+        roster_exported_data_count: 0u64,
+        roster_entry_count: 0u64,
+        roster_exported_machine_count: 0u64,
+        reach_edge_count: 2u64,
+        explicit_provider_count: 0u64,
+        native_supply_count: 0u64,
+        deferred_service_count: 0u64,
+        has_deferred_reach_edge: false,
+        module_has_no_entry_contracts: true,
+        has_unsafe_atom_reach: false
+    };
+    require_true(|product_mod|::can_drop_frontend_before_check(edges_without_demand));
+
+    let unsafe_atom_blocked: |product_mod|::FrontendDropPolicyInput = |product_mod|::FrontendDropPolicyInput {
+        check_only: true,
+        optimizations_empty: true,
+        used_mutable_stubs: false,
+        native_export_machine_count: 0u64,
+        callback_binding_count: 0u64,
+        has_roster: true,
+        roster_exported_data_count: 0u64,
+        roster_entry_count: 0u64,
+        roster_exported_machine_count: 0u64,
+        reach_edge_count: 0u64,
+        explicit_provider_count: 0u64,
+        native_supply_count: 0u64,
+        deferred_service_count: 0u64,
+        has_deferred_reach_edge: false,
+        module_has_no_entry_contracts: true,
+        has_unsafe_atom_reach: true
+    };
+    require_true(!|product_mod|::can_drop_frontend_before_check(unsafe_atom_blocked));
+
+    require_true(|product_mod|::decide_admit_dependency_uses_action(0u64, false, 2u64) == |product_mod|::DEPENDENCY_USE_ACTION_SKIP);
+    require_true(|product_mod|::decide_admit_dependency_uses_action(1u64, false, 0u64) == |product_mod|::DEPENDENCY_USE_ACTION_CHECK_DEFAULT);
+    require_true(|product_mod|::decide_admit_dependency_uses_action(0u64, true, 3u64) == |product_mod|::DEPENDENCY_USE_ACTION_CHECK_DEPLOYMENTS);
+
+    require_true(|product_mod|::decide_lowered_provider_step(true, false, true, |product_mod|::PROVIDER_WORK_COMPLETE, true) == |product_mod|::LOWERED_LOOP_ROLLBACK_UNPREDICTED);
+    require_true(|product_mod|::decide_lowered_provider_step(true, false, false, |product_mod|::PROVIDER_WORK_COMPLETE, true) == |product_mod|::LOWERED_LOOP_PROPAGATE_ERROR);
+    require_true(|product_mod|::decide_lowered_provider_step(false, false, false, |product_mod|::PROVIDER_WORK_COMPLETE, false) == |product_mod|::LOWERED_LOOP_COMPLETE_LOWERING);
+    require_true(|product_mod|::decide_lowered_provider_step(false, false, false, |product_mod|::PROVIDER_WORK_JUDGE_PROVIDERS, false) == |product_mod|::LOWERED_LOOP_APPEND_SUPPLIES_AND_RELOWER);
+    require_true(|product_mod|::decide_lowered_provider_step(false, false, false, |product_mod|::PROVIDER_WORK_PREPARE_LAYOUTS, false) == |product_mod|::LOWERED_LOOP_REFUSE_MISSING_UNPREPARED);
+    require_true(|product_mod|::decide_lowered_provider_step(false, false, false, |product_mod|::PROVIDER_WORK_PREPARE_LAYOUTS, true) == |product_mod|::LOWERED_LOOP_REPREPARE_CHOSEN_LAYOUTS);
+
+    require_true(|product_mod|::decide_confirmed_provider_step(|product_mod|::PROVIDER_WORK_COMPLETE) == |product_mod|::CONFIRM_LOOP_ACCEPT_JUDGED);
+    require_true(|product_mod|::decide_confirmed_provider_step(|product_mod|::PROVIDER_WORK_JUDGE_PROVIDERS) == |product_mod|::CONFIRM_LOOP_REJUDGE_PROVIDERS);
+    require_true(|product_mod|::decide_confirmed_provider_step(|product_mod|::PROVIDER_WORK_PREPARE_LAYOUTS) == |product_mod|::CONFIRM_LOOP_REFUSE_UNEXPECTED_LAYOUTS);
+}
+
+public machine test_review_bindings_demanded_selection_and_deferred_services()
+    satisfies CompilerDriverCompileProductTests::run
+    crashes? Trap
+{
+    let supplies: [|product_mod|::ReviewNativeSupply; 4] = [
+        |product_mod|::ReviewNativeSupply {
+            supply_id: 10u64,
+            target_id: 1u64,
+            supplier_package_id: 7u64,
+            slot_id: 100u64,
+            requirement_id: 200u64
+        },
+        |product_mod|::ReviewNativeSupply {
+            supply_id: 11u64,
+            target_id: 2u64,
+            supplier_package_id: 8u64,
+            slot_id: 101u64,
+            requirement_id: 201u64
+        },
+        |product_mod|::ReviewNativeSupply {
+            supply_id: 12u64,
+            target_id: 1u64,
+            supplier_package_id: 8u64,
+            slot_id: 102u64,
+            requirement_id: 202u64
+        },
+        |product_mod|::ReviewNativeSupply {
+            supply_id: 13u64,
+            target_id: 1u64,
+            supplier_package_id: 8u64,
+            slot_id: 103u64,
+            requirement_id: 203u64
+        }
+    ];
+    let declared: [|product_mod|::BoundaryRequirementRow; 1] = [|product_mod|::BoundaryRequirementRow { slot_id: 102u64, requirement_id: 202u64 }];
+    mutable retained: |product_mod|::RetainedNativeSupplies;
+    |product_mod|::retain_package_review_bindings(supplies[0u64..4u64], declared[0u64..1u64], 7u64, 1u64, @mutable retained);
+    require_true(!retained.used_same_package_fast_path);
+    require_true(retained.supply_count == 2u64);
+    require_true(retained.supply_ids[0u64] == 10u64 && retained.supply_ids[1u64] == 12u64);
+
+    |product_mod|::retain_package_review_bindings(supplies[0u64..2u64], declared[0u64..0u64], 7u64, 1u64, @mutable retained);
+    require_true(retained.used_same_package_fast_path);
+    require_true(retained.supply_count == 1u64 && retained.supply_ids[0u64] == 10u64);
+
+    let initial_selected: [u64; 2] = [5u64, 9u64];
+    let exported_machines: [u64; 2] = [9u64, 14u64];
+    mutable selected_list: |product_mod|::SelectedSymbolList;
+    |product_mod|::collect_demanded_selection(initial_selected[0u64..2u64], exported_machines[0u64..2u64], true, 21u64, @mutable selected_list);
+    require_true(selected_list.symbol_count == 4u64);
+    require_true(selected_list.symbols[0u64] == 5u64 && selected_list.symbols[1u64] == 9u64);
+    require_true(selected_list.symbols[2u64] == 14u64 && selected_list.symbols[3u64] == 21u64);
+
+    let resolved_table: [|product_mod|::ResolvedDeferredService; 1] = [|product_mod|::ResolvedDeferredService { authored_service_id: 40u64, resolved_identity_id: 400u64 }];
+    let clean_edges: [|product_mod|::DeferredReachEdge; 1] = [|product_mod|::DeferredReachEdge { requester_package_id: 1u64, deferred_service_id: 0u64, has_deferred_service: false }];
+    mutable deferred_outcome: |product_mod|::DeferredResolutionOutcome;
+    |product_mod|::resolve_deferred_services_policy(1u64, clean_edges[0u64..1u64], resolved_table[0u64..1u64], @mutable deferred_outcome);
+    require_true(deferred_outcome.status == |product_mod|::DEFERRED_STATUS_UNCHANGED);
+
+    let root_edges: [|product_mod|::DeferredReachEdge; 1] = [|product_mod|::DeferredReachEdge { requester_package_id: 1u64, deferred_service_id: 40u64, has_deferred_service: true }];
+    |product_mod|::resolve_deferred_services_policy(1u64, root_edges[0u64..1u64], resolved_table[0u64..1u64], @mutable deferred_outcome);
+    require_true(deferred_outcome.status == |product_mod|::DEFERRED_STATUS_RESOLVED);
+    require_true(deferred_outcome.resolved_edge_count == 1u64 && deferred_outcome.resolved_identities[0u64] == 400u64);
+
+    let non_root_edges: [|product_mod|::DeferredReachEdge; 1] = [|product_mod|::DeferredReachEdge { requester_package_id: 9u64, deferred_service_id: 40u64, has_deferred_service: true }];
+    |product_mod|::resolve_deferred_services_policy(1u64, non_root_edges[0u64..1u64], resolved_table[0u64..1u64], @mutable deferred_outcome);
+    require_true(deferred_outcome.status == |product_mod|::DEFERRED_STATUS_UNRESOLVED_NON_ROOT);
+}
