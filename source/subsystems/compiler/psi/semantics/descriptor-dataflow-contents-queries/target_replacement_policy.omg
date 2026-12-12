@@ -107,6 +107,68 @@ public data RosterOriginKind [copy] {
     case Carried;
 }
 
+// Leaves refer to a common origin table. A zero handle means the lookup
+// failed. An empty leaf can start immediately past the last origin.
+public data OriginSpan [copy] {
+    first_handle: u64;
+    count: u64;
+}
+
+public data SelectedOrigins [copy] {
+    case Invalid;
+    case Single(span: OriginSpan);
+    // Iterate the original spans in declaration order, including repeats.
+    case Multiple(origin_count: u64);
+}
+
+// An exact path selects one leaf, even if empty. At each indexed step all
+// alternatives must resolve and at least one must contribute an origin.
+public machine select_origins(
+    leaves: @[OriginSpan],
+    table_length: u64,
+    indexed: bool
+) -> SelectedOrigins {
+    transition {
+        leaves.length == 0u64 -> SelectedOrigins::Invalid,
+        !indexed && leaves.length != 1u64 -> SelectedOrigins::Invalid,
+        _ -> scan(leaves, table_length, indexed, 0u64, leaves[0u64], 0u64)
+    }
+
+    machine scan(
+        leaves: @[OriginSpan],
+        table_length: u64,
+        indexed: bool,
+        index: u64,
+        first: OriginSpan,
+        total: u64
+    ) -> SelectedOrigins
+        requires index <= leaves.length
+        terminates by leaves.length - index
+    {
+        transition {
+            index == leaves.length && indexed && total == 0u64 -> SelectedOrigins::Invalid,
+            index == leaves.length && total == first.count -> SelectedOrigins::Single { span: first },
+            index == leaves.length -> SelectedOrigins::Multiple { origin_count: total },
+            _ -> {
+                let leaf: OriginSpan = leaves[index];
+                transition {
+                    leaf.first_handle == 0u64 -> SelectedOrigins::Invalid,
+                    leaf.first_handle - 1u64 > table_length -> SelectedOrigins::Invalid,
+                    leaf.count > table_length - (leaf.first_handle - 1u64) -> SelectedOrigins::Invalid,
+                    leaf.count > 0xFFFF_FFFF_FFFF_FFFFu64 - total -> SelectedOrigins::Invalid,
+                    _ -> {
+                        let selected: OriginSpan = match total == 0u64 {
+                            true -> leaf,
+                            false -> first
+                        };
+                        scan(leaves, table_length, indexed, index + 1u64, selected, total + leaf.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // An explicit Empty origin is valid. A missing roster has no evidence.
 public machine is_valid_roster_origins(
     origins: @[RosterOriginKind]
