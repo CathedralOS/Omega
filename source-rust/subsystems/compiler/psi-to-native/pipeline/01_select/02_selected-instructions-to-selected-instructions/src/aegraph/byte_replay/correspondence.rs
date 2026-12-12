@@ -1,0 +1,461 @@
+//! Compare each incoming region to every graph alternative and the retained
+//! definitions before grouping, independently of graph construction or DP.
+//! Inputs and use counts are premises, not derived from the graph being tested.
+mod facts;
+#[cfg(test)]
+mod tests;
+mod values;
+
+use super::{Graph, bytes, graph};
+use values::{Algebra, Value};
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    Invalid(&'static str),
+    Unsupported,
+}
+use Failure::{Invalid, Unsupported};
+type Check<ValueType> = Result<ValueType, Failure>;
+
+struct Row<'row> {
+    kind: &'row str,
+    reads: Vec<u32>,
+    destination: u32,
+    uses: usize,
+    bytes: Option<u32>,
+}
+
+fn rows<'row>(
+    text: &'row str,
+    class: &str,
+    live: &str,
+    flags: Option<&str>,
+) -> Check<Vec<Row<'row>>> {
+    let mut result = Vec::new();
+    for row in text.split_terminator(';') {
+        let fields = row.split('~').collect::<Vec<_>>();
+        let [
+            _,
+            kind,
+            registers,
+            uses,
+            cost,
+            implicit,
+            definitions,
+            clobbers,
+            _,
+        ] = fields.as_slice()
+        else {
+            return Err(Invalid("malformed instruction"));
+        };
+        if kind.starts_with("SelectI64{") {
+            let flags = flags.ok_or(Unsupported)?;
+            if *implicit != format!("[{flags}]") || *clobbers != "[]" || !live.contains(flags) {
+                return Err(Invalid("wrong flag input"));
+            }
+        } else if *implicit != "[]" {
+            return Err(Unsupported);
+        }
+        if *definitions != "[]" {
+            return Err(Unsupported);
+        }
+        if *clobbers != "[]" {
+            let units = |text: &str| -> Check<Vec<u32>> {
+                text.strip_prefix('[')
+                    .and_then(|text| text.strip_suffix(']'))
+                    .ok_or(Unsupported)?
+                    .split_terminator(',')
+                    .map(|unit| {
+                        unit.strip_prefix("RegisterUnitId(")
+                            .and_then(|unit| unit.strip_suffix(')'))
+                            .and_then(|unit| unit.parse().ok())
+                            .ok_or(Unsupported)
+                    })
+                    .collect()
+            };
+            let used = units(live)?;
+            if units(clobbers)?.iter().any(|unit| used.contains(unit)) {
+                return Err(Unsupported);
+            }
+        }
+        let mut operands = registers.split_terminator(',');
+        let register = |operand: &str, access| {
+            let mut fields = operand.split('.');
+            let number = fields
+                .next()
+                .unwrap()
+                .parse()
+                .map_err(|_| Invalid("bad register"))?;
+            if fields.next() != Some(class) {
+                return Err(Unsupported);
+            }
+            if fields.next() != Some(access) || fields.next().is_some() {
+                return Err(Invalid("wrong operand role"));
+            }
+            Ok(number)
+        };
+        let destination = register(
+            operands.next_back().ok_or(Invalid("missing definition"))?,
+            "Def",
+        )?;
+        let reads = operands
+            .map(|operand| register(operand, "Use"))
+            .collect::<Check<Vec<_>>>()?;
+        result.push(Row {
+            kind,
+            reads,
+            destination,
+            uses: uses.parse().map_err(|_| Invalid("bad use count"))?,
+            bytes: bytes(cost),
+        });
+    }
+    Ok(result)
+}
+
+type State = Vec<(u32, Value)>;
+
+fn read(state: &State, register: u32) -> Check<Value> {
+    state
+        .iter()
+        .find(|(number, _)| *number == register)
+        .map(|(_, value)| value.clone())
+        .ok_or(Invalid("unknown operand"))
+}
+
+fn execute(
+    algebra: &mut Algebra,
+    inputs: &State,
+    instructions: &[Row<'_>],
+    price: &str,
+    proofs: &mut Vec<facts::Fact>,
+) -> Check<State> {
+    let mut state = inputs.clone();
+    let mut total = 0u32;
+    for row in instructions {
+        total = total
+            .checked_add(row.bytes.ok_or(Unsupported)?)
+            .ok_or(Invalid("byte overflow"))?;
+        if state.iter().any(|(number, _)| *number == row.destination) {
+            return Err(Invalid("multiple definitions"));
+        }
+        let arguments = row
+            .reads
+            .iter()
+            .map(|&source| read(&state, source))
+            .collect::<Check<Vec<_>>>()?;
+        if !row.kind.contains("I64")
+            && !row.kind.starts_with("ZeroExtend")
+            && !row.kind.starts_with("SignExtend")
+            && !row.kind.starts_with("ShiftRightU64Immediate")
+        {
+            return Err(Unsupported);
+        }
+        let value = if row.kind.starts_with("Exact") {
+            let fact = facts::decode(row.kind, arguments)?;
+            let value = fact.evaluate(algebra)?;
+            proofs.push(fact);
+            value
+        } else {
+            algebra.apply(row.kind, &arguments)?
+        };
+        state.push((row.destination, value));
+    }
+    if bytes(price) != Some(total) {
+        return Err(Invalid("row byte total"));
+    }
+    Ok(state)
+}
+
+fn evaluate(
+    algebra: &mut Algebra,
+    graph: &Graph,
+    inputs: &State,
+    leaves: &[(u32, usize)],
+    cutoffs: &str,
+) -> Check<Vec<Value>> {
+    // Bind external occurrences in serialization order, not evaluation order.
+    let mut sources = Vec::new();
+    let mut cutoffs = cutoffs.split(',');
+    if cutoffs.next() != Some("") {
+        return Err(Invalid("malformed cutoffs"));
+    }
+    let mut leaves = leaves.iter();
+    for choices in &graph.classes {
+        let mut source = None;
+        for choice in choices {
+            if choice.name.starts_with("input~") {
+                if !choice.children.is_empty() {
+                    return Err(Invalid("input has children"));
+                }
+                let &(register, expected) =
+                    leaves.next().ok_or(Invalid("missing input identity"))?;
+                if cutoffs.next().and_then(|count| count.parse().ok()) != Some(expected) {
+                    return Err(Invalid("wrong last use"));
+                }
+                let value = read(inputs, register)?;
+                if source
+                    .replace(value.clone())
+                    .is_some_and(|prior| prior != value)
+                {
+                    return Err(Invalid("distinct external operands"));
+                }
+            }
+        }
+        sources.push(source);
+    }
+    if leaves.next().is_some() || cutoffs.next().is_some() {
+        return Err(Invalid("surplus input identity"));
+    }
+    let mut values = vec![None; graph.classes.len()];
+    let mut remaining = values.len();
+    while remaining != 0 {
+        let before = remaining;
+        for (index, choices) in graph.classes.iter().enumerate() {
+            if values[index].is_some()
+                || choices
+                    .iter()
+                    .flat_map(|choice| &choice.children)
+                    .any(|&child| values.get(child).is_none_or(Option::is_none))
+            {
+                continue;
+            }
+            let mut result = sources[index].clone();
+            for choice in choices {
+                let (name, _) = choice.name.split_once('~').unwrap();
+                if name == "input" {
+                    continue;
+                }
+                let arguments = choice
+                    .children
+                    .iter()
+                    .map(|&child| values[child].clone().unwrap())
+                    .collect::<Vec<_>>();
+                if name.contains("I64")
+                    || name.contains("U64")
+                    || name.starts_with("ZeroExtend")
+                    || name.starts_with("SignExtend")
+                {
+                    return Err(Unsupported);
+                }
+                let value = algebra.apply(name, &arguments)?;
+                if result
+                    .replace(value.clone())
+                    .is_some_and(|prior| prior != value)
+                {
+                    return Err(Invalid("alternative differs"));
+                }
+            }
+            values[index] = Some(result.ok_or(Invalid("empty class"))?);
+            remaining -= 1;
+        }
+        if remaining == before {
+            return Err(Invalid("unresolved dependency"));
+        }
+    }
+    Ok(values.into_iter().map(Option::unwrap).collect())
+}
+
+#[cfg(test)]
+fn check(witness: &str, width: usize, observation: &str) -> Check<()> {
+    check_evidence(witness, width, observation).map(|_| ())
+}
+
+#[cfg(test)]
+pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> Check<[usize; 3]> {
+    verify(witness, width, observation, &Premises::default(), false)
+}
+
+#[derive(Default)]
+pub(crate) struct Premises {
+    pub(crate) literals: Vec<(u32, u64)>,
+    pub(crate) entries: Vec<(u32, i128, i128)>,
+    pub(crate) flags: Option<&'static str>,
+}
+
+pub(crate) fn verify(
+    witness: &str,
+    width: usize,
+    observation: &str,
+    premises: &Premises,
+    use_parameter_ranges: bool,
+) -> Check<[usize; 3]> {
+    let fields = witness.split('!').collect::<Vec<_>>();
+    let [class, live, constants, incoming, external, emitted] = fields.as_slice() else {
+        return Err(Invalid("missing witness fields"));
+    };
+    let fields = observation.splitn(4, ' ').collect::<Vec<_>>();
+    let [mode, before, after, payload] = fields.as_slice() else {
+        return Err(Invalid("bad observation"));
+    };
+    if *mode == "joined" || *payload == "uncaptured" || width > 256 {
+        return Err(Unsupported);
+    }
+    // A retained isolated select observes the same incoming condition
+    // flags for both expressions. No flag-producing row may intervene.
+    let flags = if *mode == "keep" && width == 1 {
+        premises.flags
+    } else {
+        None
+    };
+    let original = rows(incoming, class, live, flags)?;
+    if original.len() != width {
+        return Err(Invalid("span length"));
+    }
+    let mut algebra = Algebra::default();
+    let mut inputs = Vec::new();
+    let mut demands = Vec::new();
+    for (position, row) in original.iter().enumerate() {
+        let internal = original
+            .iter()
+            .flat_map(|other| &other.reads)
+            .filter(|&&source| source == row.destination)
+            .count();
+        if row.uses < internal {
+            return Err(Invalid("use count below internal uses"));
+        }
+        if row.uses > internal {
+            demands.push((row.destination, position));
+        }
+        for &register in &row.reads {
+            if !original.iter().any(|other| other.destination == register)
+                && !inputs.iter().any(|&(number, _)| number == register)
+            {
+                inputs.push((register, algebra.input(register)));
+            }
+        }
+    }
+    // A price-preserving substitution can also replace one known
+    // register with another of equal bits. Keep their distinct symbols
+    // unless the original input identifies just one external source.
+    let mut ambiguous = Vec::new();
+    for &(source, bits) in &premises.literals {
+        if inputs.iter().any(|&(number, _)| number == source)
+            && premises.literals.iter().any(|&(other, value)| {
+                other != source
+                    && value == bits
+                    && inputs.iter().any(|&(number, _)| number == other)
+            })
+        {
+            ambiguous.push(source);
+        }
+    }
+    for pair in constants.split_terminator(',') {
+        let (register, bits) = pair.split_once('=').ok_or(Invalid("constant premise"))?;
+        let register = register
+            .parse::<u32>()
+            .map_err(|_| Invalid("constant source"))?;
+        if !ambiguous.contains(&register)
+            && let Some((_, value)) = inputs.iter_mut().find(|(number, _)| *number == register)
+        {
+            let constant = Value::literal(bits.parse().map_err(|_| Invalid("constant bits"))?);
+            if *value != algebra.input(register) && *value != constant {
+                return Err(Invalid("conflicting constant premises"));
+            }
+            *value = constant;
+        }
+    }
+    for (register, value) in &mut inputs {
+        if ambiguous.contains(register) {
+            continue;
+        }
+        if let Some((_, bits)) = premises
+            .literals
+            .iter()
+            .find(|(number, _)| number == register)
+        {
+            *value = Value::literal(*bits);
+        } else if use_parameter_ranges
+            && let Some(&(_, min, max)) = premises
+                .entries
+                .iter()
+                .find(|(number, _, _)| number == register)
+        {
+            if min == max && (i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(&min) {
+                *value = Value::literal(min as u64);
+            } else {
+                algebra.range(*register, min, max);
+            }
+        }
+    }
+    let mut incoming_facts = Vec::new();
+    let reference = execute(
+        &mut algebra,
+        &inputs,
+        &original,
+        before,
+        &mut incoming_facts,
+    )?;
+    let mut counts = [incoming_facts.len(), incoming_facts.len(), 0];
+    let retained = match (*mode, *emitted) {
+        ("keep", "=") if before == after => reference.clone(),
+        ("rewrite", text) => {
+            let rewritten = rows(text, class, live, None)?;
+            // An input whose final read preceded the original result may
+            // share its home. A same-row read happens before its write.
+            for &(register, _) in &inputs {
+                let Some(last) = rewritten
+                    .iter()
+                    .rposition(|row| row.reads.contains(&register))
+                else {
+                    continue;
+                };
+                let original_last = original
+                    .iter()
+                    .rposition(|row| row.reads.contains(&register))
+                    .unwrap();
+                for &(output, position) in &demands {
+                    if original_last <= position
+                        && rewritten[..last]
+                            .iter()
+                            .any(|row| row.destination == output)
+                    {
+                        return Err(Invalid("overlapping output precedes last input read"));
+                    }
+                }
+            }
+            let mut retained_facts = Vec::new();
+            let state = execute(
+                &mut algebra,
+                &inputs,
+                &rewritten,
+                after,
+                &mut retained_facts,
+            )?;
+            counts = facts::compare(incoming_facts, retained_facts)?;
+            state
+        }
+        _ => return Err(Invalid("missing retained rows")),
+    };
+    let (proposal, key) = payload.split_once(' ').ok_or(Invalid("missing graph"))?;
+    let (_, cutoffs) = proposal.split_once('/').ok_or(Invalid("missing cutoffs"))?;
+    let region = graph(key);
+    if region.classes.len() > 512 {
+        return Err(Unsupported);
+    }
+    if demands.len() != region.roots.len() {
+        return Err(Invalid("wrong output count"));
+    }
+    let mut leaves = Vec::new();
+    for leaf in external.split_terminator(',') {
+        let register = leaf.parse().map_err(|_| Invalid("bad leaf"))?;
+        let last = original
+            .iter()
+            .rposition(|row| row.reads.contains(&register))
+            .ok_or(Invalid("foreign input"))?;
+        leaves.push((
+            register,
+            demands.partition_point(|&(_, position)| position < last),
+        ));
+    }
+    let values = evaluate(&mut algebra, &region, &inputs, &leaves, cutoffs)?;
+    for (&root, (register, _)) in region.roots.iter().zip(demands) {
+        let expected = read(&reference, register)?;
+        if values.get(root) != Some(&expected) {
+            return Err(Invalid("graph output differs"));
+        }
+        if read(&retained, register)? != expected {
+            return Err(Invalid("retained output differs"));
+        }
+    }
+    Ok(counts)
+}

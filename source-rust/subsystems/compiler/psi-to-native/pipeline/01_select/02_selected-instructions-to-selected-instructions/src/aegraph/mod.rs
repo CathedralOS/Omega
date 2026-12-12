@@ -287,7 +287,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
     let has_settlements = !function.boundary_settlements.is_empty();
 
     #[cfg(feature = "dag-bytes")]
-    let visit = byte_sites::inventory(arch, function, |instruction| {
+    let visit = byte_sites::inventory(arch, function, proved_value_ranges, |instruction| {
         is_pure_aegraph_inst(
             instruction,
             &def_count,
@@ -446,6 +446,17 @@ pub(crate) fn optimize_function_aegraph_with_model(
 
             #[cfg(feature = "dag-bytes")]
             let mut capture = byte_capture::Capture::default();
+            #[cfg(feature = "dag-bytes")]
+            if visit.is_some() {
+                capture.begin(
+                    arch,
+                    region_slice,
+                    &total_uses,
+                    &known_consts,
+                    &scratch.region_live_units,
+                    gpr64_class,
+                );
+            }
             let mut solve =
                 |input: &[SelectedInstruction],
                  instruction_id: &mut u32,

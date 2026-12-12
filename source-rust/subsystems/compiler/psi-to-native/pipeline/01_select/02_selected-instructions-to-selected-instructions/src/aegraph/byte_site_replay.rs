@@ -1,7 +1,13 @@
 //! Reconstruct maximal spans from the admission roster before considering
 //! costs. Never infer the population from the number of price observations.
+mod bindings;
+
 #[derive(Default)]
 pub(super) struct Coverage {
+    pending: Vec<bindings::Input>,
+    pub(super) correspondence: [usize; 2],
+    pub(super) proof_tokens: [usize; 3],
+    pub(super) conditional: usize,
     legacy: bool,
     serials: Vec<usize>,
     plans: Vec<Plan>,
@@ -235,7 +241,10 @@ impl Coverage {
             self.legacy = true;
             return Some(row.split_once(' ').unwrap());
         }
-        if let Some(row) = line.strip_prefix("DAGBYTES3 ") {
+        if let Some(row) = line
+            .strip_prefix("DAGBYTES3 ")
+            .or_else(|| line.strip_prefix("DAGBYTES4 "))
+        {
             let mut fields = row.splitn(6, ' ');
             let arch = fields.next().unwrap();
             let span = Span {
@@ -246,6 +255,46 @@ impl Coverage {
                 width: fields.next().unwrap().parse().unwrap(),
             };
             let observation = fields.next().unwrap();
+            let observation = if line.starts_with("DAGBYTES4 ") {
+                use super::byte_replay::correspondence::{Failure, Premises, verify};
+                let (witness, region) = observation.split_once(' ').expect("missing witness");
+                let index = self
+                    .pending
+                    .iter()
+                    .position(|input| input.serial == span.visit)
+                    .expect("missing input inventory");
+                let mut premises = Premises {
+                    flags: match arch {
+                        "X86_64" => Some("RegisterUnitId(96)"),
+                        "Aarch64" => Some("RegisterUnitId(97)"),
+                        _ => None,
+                    },
+                    ..Default::default()
+                };
+                if self.pending[index].consume(&span, witness, &mut premises) {
+                    self.pending.swap_remove(index);
+                }
+                match verify(witness, span.width, region, &premises, false) {
+                    Ok([input, retained, commuted]) => {
+                        self.correspondence[0] += 1;
+                        self.proof_tokens[0] += input;
+                        self.proof_tokens[1] += retained;
+                        self.proof_tokens[2] += commuted;
+                    }
+                    Err(Failure::Unsupported) => self.correspondence[1] += 1,
+                    Err(Failure::Invalid(_))
+                        if !premises.entries.is_empty()
+                            && verify(witness, span.width, region, &premises, true).is_ok() =>
+                    {
+                        self.conditional += 1;
+                        self.correspondence[1] += 1;
+                    }
+                    Err(Failure::Invalid(reason)) => panic!("{span:?} {reason}: {observation}"),
+                }
+                region
+            } else {
+                observation
+            };
             if observation.starts_with("rewrite ") && observation.ends_with(" 0 empty/ empty") {
                 self.emptied.push(span.clone());
             }
@@ -279,12 +328,25 @@ impl Coverage {
             assert!(complete && fields.next().is_none());
             function.deduplicate();
             self.functions.push(function);
-        } else if let Some(row) = line.strip_prefix("DAGPASS1 ") {
+        } else if let Some(row) = line
+            .strip_prefix("DAGPASS1 ")
+            .or_else(|| line.strip_prefix("DAGPASS2 "))
+        {
             let mut fields = row.split(' ');
             let serial = fields.next().unwrap().parse().unwrap();
             let architecture = target(fields.next().unwrap());
             let machine = fields.next().unwrap().parse::<u64>().expect("machine id");
-            self.visit(serial, architecture, machine, fields.next().unwrap());
+            let sites = fields.next().unwrap();
+            let start = self.expected.len();
+            self.visit(serial, architecture, machine, sites);
+            if line.starts_with("DAGPASS2 ") {
+                let remaining = self.expected.len() - start;
+                let operands = fields.next().expect("missing operand stream");
+                if remaining != 0 {
+                    self.pending
+                        .push(bindings::Input::new(serial, remaining, sites, operands));
+                }
+            }
             assert!(fields.next().is_none());
         } else {
             assert!(
@@ -415,6 +477,7 @@ impl Coverage {
             return;
         }
         assert!(!self.legacy, "mixed trace formats");
+        assert!(self.pending.is_empty(), "missing witnessed region");
         self.reconcile_plans();
         self.compare_operations();
         self.expected.sort_unstable();
