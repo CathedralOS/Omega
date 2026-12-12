@@ -449,8 +449,9 @@ fn the_public_real_quotient_identifies_converging_sequences() {
     let mut carrier = proof.proof_evidence.clone();
     let assumed_laws: Vec<_> =
         proof_admission::proof_evidence_assumption_closure(&proof.arena, &proof.proof_evidence)
-            .difference(&grants)
-            .map(|&index| {
+            .into_iter()
+            .filter(|index| !grants.contains(index))
+            .map(|index| {
                 carrier.expected = carrier.signature[index as usize].ty;
                 let key = terminal_codec::theorem_implication_key(&proof.arena, &carrier).unwrap();
                 (index, key)
@@ -465,7 +466,8 @@ fn the_public_real_quotient_identifies_converging_sequences() {
             .filter(|row| row.machine == name)
             .map(|row| {
                 let checked =
-                    terminal_codec::decode_mathematical_proof_evidence(&row.proof_evidence).unwrap();
+                    terminal_codec::decode_mathematical_proof_evidence(&row.proof_evidence)
+                        .unwrap();
                 terminal_codec::theorem_implication_key(&checked.arena, &checked.proof_evidence)
                     .unwrap()
             })
@@ -545,7 +547,8 @@ fn the_published_real_and_its_total_carrier_keep_their_universe() {
             panic!("expected one saved {name} carrier in {names:?}");
         };
         let carrier = terminal_codec::decode_mathematical_proof_evidence(&row.carrier_key).unwrap();
-        let Term::Constant { declaration, .. } = carrier.arena.get(carrier.proof_evidence.term) else {
+        let Term::Constant { declaration, .. } = carrier.arena.get(carrier.proof_evidence.term)
+        else {
             panic!("{name} must name its carrier")
         };
         assert_eq!(
@@ -685,8 +688,9 @@ fn every_law_of_cauchy_is_judged() {
     // Check the serialized bound again. Its dependencies must already be
     // justified by the existing rational metric's reflexivity theorem.
     let checked = |name| {
-        let mut proof = terminal_codec::decode_mathematical_proof_evidence(&law(name).proof_evidence)
-            .expect("the mathematical proof evidence");
+        let mut proof =
+            terminal_codec::decode_mathematical_proof_evidence(&law(name).proof_evidence)
+                .expect("the mathematical proof evidence");
         proof_admission::verify_mathematical_proof_evidence(
             &mut proof.arena,
             &proof.proof_evidence,
@@ -723,7 +727,8 @@ fn every_law_of_cauchy_is_judged() {
     let reflexive = checked("rat_within_reflexive");
     let known = assumptions(&reflexive);
     let cited =
-        terminal_codec::theorem_implication_key(&reflexive.arena, &reflexive.proof_evidence).unwrap();
+        terminal_codec::theorem_implication_key(&reflexive.arena, &reflexive.proof_evidence)
+            .unwrap();
     let bound = checked("constant_regular_at");
     let used = assumptions(&bound);
     assert!(

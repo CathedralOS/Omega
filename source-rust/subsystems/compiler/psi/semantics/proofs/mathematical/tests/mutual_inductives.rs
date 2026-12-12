@@ -5,7 +5,6 @@
 //!   3. Stress 3 — 50-Case Payloaded AST (`Ast50`)
 //!   4. Stress 4 — Deep Closed `Nat` Arithmetic (`plus`, `mul`)
 
-use std::collections::BTreeSet;
 use std::time::Instant;
 
 use mathematical_kernel::{
@@ -587,7 +586,7 @@ fn probe_1_mutual_expr_stmt() {
     assert!(judgment_assumption_closure(&arena, &sig_decl, &[expr_c, stmt_c]).is_empty());
     assert_eq!(
         judgment_assumption_closure(&arena, &sig_decl, &[expr_rec]),
-        BTreeSet::from([0u32])
+        vec![0u32]
     );
     eprintln!(
         "  Expr+Stmt decl          : {:>7} steps | {:>6} terms | {:>7.2} ms | fits 65,536: {}",

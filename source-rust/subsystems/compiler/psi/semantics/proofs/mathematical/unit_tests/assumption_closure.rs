@@ -1,9 +1,9 @@
 use super::{constant, default_budget, pi, two, type_sort};
 use crate::{
-    Declaration, MathematicalProofEvidence, Term, TermArena, proof_evidence_assumption_closure,
-    check_signature, judgment_assumption_closure, verify_mathematical_proof_evidence,
+    Declaration, MathematicalProofEvidence, Term, TermArena, check_signature,
+    judgment_assumption_closure, proof_evidence_assumption_closure,
+    verify_mathematical_proof_evidence,
 };
-use std::collections::BTreeSet;
 
 #[test]
 fn proof_evidence_assumption_closure_stays_on_callers_stack() {
@@ -27,7 +27,7 @@ fn proof_evidence_assumption_closure_stays_on_callers_stack() {
             .expect("deep closed telescope has its declared universe");
         assert_eq!(
             proof_evidence_assumption_closure(&arena, &proof_evidence),
-            BTreeSet::from([0]),
+            vec![0],
             "the definition's body contributes its axiom; unused declarations do not"
         );
     })
@@ -60,7 +60,7 @@ fn shared_term_graph_retains_exact_signature_dependencies() {
                 .expect("each independent signature is well formed");
             assert_eq!(
                 judgment_assumption_closure(&arena, &signature, &[graph, alias, graph]),
-                BTreeSet::from([expected]),
+                vec![expected],
                 "equal term handles cannot reuse another signature's assumption closure"
             );
         }

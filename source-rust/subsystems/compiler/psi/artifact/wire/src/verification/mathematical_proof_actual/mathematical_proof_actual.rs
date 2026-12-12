@@ -121,8 +121,8 @@ fn check_grants(
         return Ok(());
     }
     let ungranted = closure
-        .difference(granted_assumptions)
-        .copied()
+        .into_iter()
+        .filter(|id| !granted_assumptions.contains(id))
         .collect::<BTreeSet<_>>();
     Err(MathematicalProofActualError::UngrantedAssumptions(
         ungranted,

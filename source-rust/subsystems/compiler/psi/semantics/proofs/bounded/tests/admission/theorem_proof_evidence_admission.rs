@@ -20,13 +20,11 @@
 //! kernel on the exact elaborated judgment. This shows the kernel really
 //! decides this proof evidence rather than standing by.
 
-use std::collections::BTreeSet;
-
 use proof_admission::{
-    AcceptedFactRoute, AcceptedProofRule, Budget, ProofEvidenceEnvelope, CoreError,
-    DEFAULT_CONVERSION_STEPS, EvidenceError, EvidenceRoute, MathematicalCoreDecision, Obligation,
-    ObligationClass, ProofError, ProofNode, ProofRule, ProofSystemMarker, Term,
-    proof_evidence_assumption_closure, denote_bounded_proof_evidence, lift_fixed_integer_relation,
+    AcceptedFactRoute, AcceptedProofRule, Budget, CoreError, DEFAULT_CONVERSION_STEPS,
+    EvidenceError, EvidenceRoute, MathematicalCoreDecision, Obligation, ObligationClass,
+    ProofError, ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker, Term,
+    denote_bounded_proof_evidence, lift_fixed_integer_relation, proof_evidence_assumption_closure,
     verify_mathematical_proof_evidence, verify_obligation,
 };
 use semantic_vocabulary::{
@@ -249,7 +247,7 @@ fn the_kernel_rejects_a_forged_claim_over_the_same_elaborated_judgment() {
     let sig_len = u32::try_from(denoted.proof_evidence.signature.len()).unwrap();
     assert_eq!(
         proof_evidence_assumption_closure(&denoted.arena, &denoted.proof_evidence),
-        BTreeSet::from([sig_len - 2, sig_len - 1])
+        vec![sig_len - 2, sig_len - 1]
     );
     let mut forged = denoted.proof_evidence.clone();
     forged.signature.pop();
