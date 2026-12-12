@@ -303,7 +303,7 @@ public machine structural_type_may_contain_atomic(
                         true -> false,
                         false -> {
                             let s0: U64Stack = stack_push(empty_stack(), root_id);
-                            type_atomic_walk(types, s0, 0u64, 64u64)
+                            type_atomic_walk(types, s0, 0u64, 32u64)
                         }
                     }
                 }
@@ -312,44 +312,85 @@ public machine structural_type_may_contain_atomic(
     }
 }
 
+machine popcount16(
+    mask: u64
+) -> u64
+    ensures result <= 510u64
+{
+    let m0: u64 = mask & 65535u64;
+    let m1: u64 = (m0 & 21845u64) + ((m0 >> 1u64) & 21845u64);
+    let m2: u64 = (m1 & 13107u64) + ((m1 >> 2u64) & 13107u64);
+    let m3: u64 = (m2 & 3855u64) + ((m2 >> 4u64) & 3855u64);
+    (m3 & 255u64) + ((m3 >> 8u64) & 255u64)
+}
+
+machine popcount32(
+    mask: u64
+) -> u64 {
+    popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64)
+}
+
+machine unseen32(
+    mask: u64
+) -> u64
+    ensures result <= 32u64
+{
+    let pc: u64 = popcount32(mask);
+    transition (pc <= 32u64) {
+        true -> 32u64 - pc,
+        false -> 0u64
+    }
+}
+
+machine count_white_nodes32(
+    colors: u64
+) -> u64
+    ensures result <= 32u64
+{
+    let non_white_even: u64 = (colors | (colors >> 1u64)) & 6148914691236517205u64;
+    let non_white: u64 = popcount16(non_white_even & 65535u64) + popcount16((non_white_even >> 16u64) & 65535u64) + popcount16((non_white_even >> 32u64) & 65535u64) + popcount16((non_white_even >> 48u64) & 65535u64);
+    transition (non_white <= 32u64) {
+        true -> 32u64 - non_white,
+        false -> 0u64
+    }
+}
+
 machine type_atomic_walk(
     types: @[TypeNode],
     stack: U64Stack,
     visited_mask: u64,
-    fuel: u64
+    unseen: u64
 ) -> bool
-    requires stack.len <= 32u64
-    terminates by fuel
+    requires stack.len <= 32u64 && unseen <= 32u64
+    terminates by 33u64 * unseen + stack.len
 {
     transition (stack.len == 0u64) {
         true -> false,
         false -> {
-            transition (fuel == 0u64) {
-                true -> true,
-                false -> {
-                    let top_idx: u64 = stack.len - 1u64;
-                    let cur_id: u64 = stack.items[top_idx];
-                    let popped: U64Stack = U64Stack { items: stack.items, len: top_idx };
-                    let tidx: u64 = find_type_index(types, 0u64, cur_id);
-                    transition (tidx < types.length) {
+            let top_idx: u64 = stack.len - 1u64;
+            let cur_id: u64 = stack.items[top_idx];
+            let popped: U64Stack = U64Stack { items: stack.items, len: top_idx };
+            let tidx: u64 = find_type_index(types, 0u64, cur_id);
+            transition (tidx < types.length) {
+                false -> true,
+                true -> {
+                    transition (tidx < 32u64) {
                         false -> true,
                         true -> {
-                            transition (tidx < 32u64) {
-                                false -> true,
-                                true -> {
-                                    transition (bit_get(visited_mask, tidx)) {
-                                        true -> type_atomic_walk(types, popped, visited_mask, fuel - 1u64),
+                            transition (bit_get(visited_mask, tidx)) {
+                                true -> type_atomic_walk(types, popped, visited_mask, unseen),
+                                false -> {
+                                    let next_visited: u64 = bit_set(visited_mask, tidx);
+                                    let next_unseen: u64 = unseen32(next_visited);
+                                    let node: TypeNode = types[tidx];
+                                    transition (node.has_erased_lifetimes || node.shape == SHAPE_ATOMIC_CELL || node.shape == SHAPE_OPAQUE || node.has_atomic_field) {
+                                        true -> true,
                                         false -> {
-                                            let next_visited: u64 = bit_set(visited_mask, tidx);
-                                            let node: TypeNode = types[tidx];
-                                            transition (node.has_erased_lifetimes || node.shape == SHAPE_ATOMIC_CELL || node.shape == SHAPE_OPAQUE
-                                                    || node.has_atomic_field) {
-                                                true -> true,
-                                                false -> {
-                                                    let s1: U64Stack = push_if_nonzero(popped, node.child_a);
-                                                    let s2: U64Stack = push_if_nonzero(s1, node.child_b);
-                                                    type_atomic_walk(types, s2, next_visited, fuel - 1u64)
-                                                }
+                                            let s1: U64Stack = push_if_nonzero(popped, node.child_a);
+                                            let s2: U64Stack = push_if_nonzero(s1, node.child_b);
+                                            transition (next_unseen < unseen && 33u64 * next_unseen + s2.len < 33u64 * unseen + stack.len) {
+                                                true -> type_atomic_walk(types, s2, next_visited, next_unseen),
+                                                false -> true
                                             }
                                         }
                                     }
@@ -493,12 +534,12 @@ public machine may_any_machine_spin(
                         false -> {
                             // Phase 1: Backward propagation from direct_atomic along callers
                             let obs0: u64 = seed_observer_mask(machines, 0u64, 0u64);
-                            let bw_res: BackwardResult = backward_fixpoint(machines, edges, obs0, 32u64);
+                            let bw_res: BackwardResult = backward_fixpoint(machines, edges, obs0, unseen32(obs0));
                             transition (bw_res.found_spin) {
                                 true -> true,
                                 false -> {
                                     // Phase 2: Forward propagation to non-Terminates backedge callees
-                                    transition (forward_fixpoint(machines, edges, bw_res.can_observe, 32u64)) {
+                                    transition (forward_fixpoint(machines, edges, bw_res.can_observe, unseen32(bw_res.can_observe))) {
                                         true -> true,
                                         false -> {
                                             // Phase 3: 3-color DFS cycle check on can_observe subgraph
@@ -619,20 +660,22 @@ machine backward_fixpoint(
     machines: @[MachineNode],
     edges: @[CallEdge],
     mask: u64,
-    fuel: u64
+    unseen: u64
 ) -> BackwardResult
-    terminates by fuel
+    requires unseen <= 32u64
+    terminates by unseen
 {
-    transition (fuel == 0u64) {
-        true -> BackwardResult { found_spin: false, can_observe: mask },
+    let step: StepMaskRes = backward_step_edges(machines, edges, 0u64, mask);
+    transition (step.found_spin) {
+        true -> BackwardResult { found_spin: true, can_observe: step.next_mask },
         false -> {
-            let step: StepMaskRes = backward_step_edges(machines, edges, 0u64, mask);
-            transition (step.found_spin) {
-                true -> BackwardResult { found_spin: true, can_observe: step.next_mask },
+            transition (step.next_mask == mask) {
+                true -> BackwardResult { found_spin: false, can_observe: mask },
                 false -> {
-                    transition (step.next_mask == mask) {
-                        true -> BackwardResult { found_spin: false, can_observe: mask },
-                        false -> backward_fixpoint(machines, edges, step.next_mask, fuel - 1u64)
+                    let next_unseen: u64 = unseen32(step.next_mask);
+                    transition (next_unseen < unseen) {
+                        true -> backward_fixpoint(machines, edges, step.next_mask, next_unseen),
+                        false -> BackwardResult { found_spin: false, can_observe: step.next_mask }
                     }
                 }
             }
@@ -678,20 +721,22 @@ machine forward_fixpoint(
     machines: @[MachineNode],
     edges: @[CallEdge],
     reached: u64,
-    fuel: u64
+    unseen: u64
 ) -> bool
-    terminates by fuel
+    requires unseen <= 32u64
+    terminates by unseen
 {
-    transition (fuel == 0u64) {
-        true -> false,
+    let step: StepMaskRes = forward_step_edges(machines, edges, 0u64, reached);
+    transition (step.found_spin) {
+        true -> true,
         false -> {
-            let step: StepMaskRes = forward_step_edges(machines, edges, 0u64, reached);
-            transition (step.found_spin) {
-                true -> true,
+            transition (step.next_mask == reached) {
+                true -> false,
                 false -> {
-                    transition (step.next_mask == reached) {
-                        true -> false,
-                        false -> forward_fixpoint(machines, edges, step.next_mask, fuel - 1u64)
+                    let next_unseen: u64 = unseen32(step.next_mask);
+                    transition (next_unseen < unseen) {
+                        true -> forward_fixpoint(machines, edges, step.next_mask, next_unseen),
+                        false -> false
                     }
                 }
             }
@@ -723,12 +768,17 @@ machine dfs_cycle_all(
                     transition (bit_get(can_observe, start) && color_get(colors, start) == 0u64) {
                         false -> dfs_cycle_all(count, edges, can_observe, colors, start + 1u64),
                         true -> {
-                            let nc: u64 = color_set(colors, start, 1u64);
-                            let s0: DfsStack = dfs_stack_push(empty_dfs_stack(), start, 0u64);
-                            let res: DfsRunRes = dfs_cycle_walk(edges, can_observe, nc, s0, 256u64);
-                            transition (res.found_cycle) {
-                                true -> true,
-                                false -> dfs_cycle_all(count, edges, can_observe, res.colors, start + 1u64)
+                            transition (edges.length <= 1000000u64) {
+                                false -> true,
+                                true -> {
+                                    let nc: u64 = color_set(colors, start, 1u64);
+                                    let s0: DfsStack = dfs_stack_push(empty_dfs_stack(), start, 0u64);
+                                    let res: DfsRunRes = dfs_cycle_walk(edges, can_observe, nc, s0, count_white_nodes32(nc), edges.length + 1u64);
+                                    transition (res.found_cycle) {
+                                        true -> true,
+                                        false -> dfs_cycle_all(count, edges, can_observe, res.colors, start + 1u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -743,12 +793,13 @@ machine dfs_cycle_walk(
     can_observe: u64,
     colors: u64,
     stack: DfsStack,
-    fuel: u64
+    white_count: u64,
+    stack_rem: u64
 ) -> DfsRunRes
-    requires stack.len <= 32u64
-    terminates by fuel
+    requires stack.len <= 32u64 && white_count <= 32u64 && edges.length <= 1000000u64 && stack_rem <= 32000032u64
+    terminates by 1000001u64 * white_count + stack_rem
 {
-    transition (stack.len == 0u64 || fuel == 0u64) {
+    transition (stack.len == 0u64 || stack_rem == 0u64) {
         true -> DfsRunRes { found_cycle: false, colors: colors },
         false -> {
             let top: u64 = stack.len - 1u64;
@@ -759,8 +810,8 @@ machine dfs_cycle_walk(
                 false -> {
                     let popped: DfsStack = DfsStack { frames: stack.frames, len: top };
                     transition (node < 32u64) {
-                        true -> dfs_cycle_walk(edges, can_observe, color_set(colors, node, 2u64), popped, fuel - 1u64),
-                        false -> dfs_cycle_walk(edges, can_observe, colors, popped, fuel - 1u64)
+                        true -> dfs_cycle_walk(edges, can_observe, color_set(colors, node, 2u64), popped, white_count, stack_rem - 1u64),
+                        false -> dfs_cycle_walk(edges, can_observe, colors, popped, white_count, stack_rem - 1u64)
                     }
                 },
                 true -> {
@@ -770,10 +821,10 @@ machine dfs_cycle_walk(
                     let e: CallEdge = edges[eidx];
                     let nxt: u64 = e.callee_slot;
                     transition (nxt < 32u64) {
-                        false -> dfs_cycle_walk(edges, can_observe, colors, stepped, fuel - 1u64),
+                        false -> dfs_cycle_walk(edges, can_observe, colors, stepped, white_count, stack_rem - 1u64),
                         true -> {
                             transition (e.caller_slot == node && bit_get(can_observe, nxt)) {
-                                false -> dfs_cycle_walk(edges, can_observe, colors, stepped, fuel - 1u64),
+                                false -> dfs_cycle_walk(edges, can_observe, colors, stepped, white_count, stack_rem - 1u64),
                                 true -> {
                                     let c: u64 = color_get(colors, nxt);
                                     transition (c == 1u64) {
@@ -783,9 +834,19 @@ machine dfs_cycle_walk(
                                                 true -> {
                                                     let nc: u64 = color_set(colors, nxt, 1u64);
                                                     let pushed: DfsStack = dfs_stack_push(stepped, nxt, 0u64);
-                                                    dfs_cycle_walk(edges, can_observe, nc, pushed, fuel - 1u64)
+                                                    transition (white_count > 0u64 && stack_rem + edges.length <= 32000032u64) {
+                                                        true -> {
+                                                            let next_w: u64 = white_count - 1u64;
+                                                            let next_s: u64 = stack_rem + edges.length;
+                                                            transition (1000001u64 * next_w + next_s < 1000001u64 * white_count + stack_rem) {
+                                                                true -> dfs_cycle_walk(edges, can_observe, nc, pushed, next_w, next_s),
+                                                                false -> DfsRunRes { found_cycle: false, colors: nc }
+                                                            }
+                                                        },
+                                                        false -> DfsRunRes { found_cycle: false, colors: nc }
+                                                    }
                                                 },
-                                                false -> dfs_cycle_walk(edges, can_observe, colors, stepped, fuel - 1u64)
+                                                false -> dfs_cycle_walk(edges, can_observe, colors, stepped, white_count, stack_rem - 1u64)
                                             }
                                         }
                                     }
@@ -809,7 +870,7 @@ public machine may_observe_from(
         false -> false,
         true -> {
             let reached0: u64 = bit_set(0u64, start_slot);
-            may_observe_fixpoint(machines, edges, reached0, 32u64)
+            may_observe_fixpoint(machines, edges, reached0, unseen32(reached0))
         }
     }
 }
@@ -870,20 +931,22 @@ machine may_observe_fixpoint(
     machines: @[MachineNode],
     edges: @[CallEdge],
     reached: u64,
-    fuel: u64
+    unseen: u64
 ) -> bool
-    terminates by fuel
+    requires unseen <= 32u64
+    terminates by unseen
 {
     transition (any_reached_observes(machines, 0u64, reached)) {
         true -> true,
         false -> {
-            transition (fuel == 0u64) {
+            let next_r: u64 = reach_step_edges(edges, 0u64, reached);
+            transition (next_r == reached) {
                 true -> false,
                 false -> {
-                    let next_r: u64 = reach_step_edges(edges, 0u64, reached);
-                    transition (next_r == reached) {
-                        true -> false,
-                        false -> may_observe_fixpoint(machines, edges, next_r, fuel - 1u64)
+                    let next_unseen: u64 = unseen32(next_r);
+                    transition (next_unseen < unseen) {
+                        true -> may_observe_fixpoint(machines, edges, next_r, next_unseen),
+                        false -> false
                     }
                 }
             }
