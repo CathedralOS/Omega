@@ -1,325 +1,363 @@
 # Compiler work ownership and bounded parallelism
 
-Omega loses the gains of parallel parsing whenever later stages copy unrelated
-program storage or force independent bodies through one mutable state. This
-draft proposes shared read-only interfaces and independently owned body results
-so expensive work can run in parallel without multiplying thread pools.
+A build can parse many files at once and still spend much of its time waiting
+for one body at a time to pass through a mutable compiler table. Give each
+expensive, independent unit its own output, then let workers take the largest
+ready units first. Keep the simple sequential path wherever it wins.
 
-**Status: the full flow is still a design.** Final machine checks after Psi 06
-inference now share the invocation's existing workers. That change does not
-implement the other body boundaries below. The
-[repair queue](../../../OWNER_CODE_CONCERNS.md#entries) lists observed defects;
-this note sets the target direction and acceptance criteria. The
-[visual comparison](https://squalr-omega-parallelism.zcanann.chatgpt.site)
-shows the full proposal beside Squalr. This file is the reviewable source; the
-hosted illustration may change on its own.
+**Draft for the Rust compiler.** The observations below refer to
+[091d61e92ce](https://github.com/CathedralOS/Omega/tree/091d61e92ce/source-rust).
+The experiments propose no change to language semantics, validation scope,
+proof budgets or artifact formats. A large Rust storage rewrite needs [owner
+approval](../../../AGENTS.md). Delete this draft once the stage owners document the useful boundaries
+and measurements settle the remaining experiments. The
+[parallel compiler research](../reference/compiler_parallelism.md) supplies
+background. The [earlier visual comparison](https://squalr-omega-parallelism.zcanann.chatgpt.site)
+illustrates the ownership idea.
 
-## What Squalr contributes
+## The decision to make first
 
-Squalr's scan path gathers region bytes, prepares shared scan inputs, and scans
-independent spans with local encoders. Nested Rayon tasks share one worker
-pool; nested tasks do not spawn new thread pools. Compact result batches cross
-boundaries directly without being flattened first.
+Start with **Psi 04 caller preparation** and **Psi 05 machine lowering**.
+Both expose useful experiments before we change arena ownership. Measure
+resolution and typing on the same runs. Pilot a body split there only if
+the time at stake warrants changing how the compiler stores bodies.
 
-In the compiler, the parallel pattern is frozen shared interfaces plus owned
-bodies. Unlike captured memory, some compiler inputs depend on facts inferred
-from other bodies. Those dependencies are real, but they do not require running
-an entire stage on one thread. The goal is compact shared setup and separable
-body work—not removing every barrier or copying memory-scanner SIMD.
+| Observed limit | First response |
+| --- | --- |
+| Repeated scans or copies before jobs start | Remove repeated work and remeasure at one worker. |
+| Many independent bodies behind one mutable owner | Separate immutable inputs from per-body output. |
+| Enough ready work, but a few expensive jobs finish late | Start expensive jobs early and leave small jobs to fill gaps. |
+| Workers wait on one genuine dependency | Keep the join unless the dominant job itself has independent parts. |
+| More workers increase memory or CPU time without reducing latency | Reduce concurrent live work or keep the simpler implementation. |
 
-## Observed implementation and proposed boundaries
+Two historical observations help choose where to look.
 
-The rows below were checked at `a8f13149a1ecf9f43012a8ca169627884f2c5043` and
-reconciled at `2e5ca2da570`. Links point to current stage owners; the proposed
-splits are not existing APIs. The Psi 05 and 06 rows were re-checked at
-`d0e4a86579627`, and the final-check batch described here landed right after.
+- On the [Intel Mac at ec1079dae3b](https://github.com/CathedralOS/Omega/blob/091d61e92ce/wiki/benchmarks/data/macos_x86_64--intel-i9-8950hk-6c-16g.json),
+  `filesystem` spent 1,659.9 ms in `preparation / share round callers` out of
+  2,908.5 ms in Psi 04. That timer includes freezing and potentially nested
+  checking. Time each part before optimizing the grouping loop.
+- On the same host, `compiler_snapshot` used 17,352 ms of CPU over 3,939.7 ms
+  elapsed, about 4.4 CPUs on average. The three `scale_files` sizes used
+  roughly 1.6 each. This ratio of [benchmark medians](../../../tools/bench/README.md)
+  covers the whole process. It cannot tell us which stage was idle or how
+  much faster more workers would make it.
 
-| Stage | Observed ownership or dependency | Proposed work boundary |
-| --- | --- | --- |
-| Psi 00–01 | [Source groups](../../../omega-rust/psi/compilation/source-compiler/src/lib.rs) lex and parse each file with reusable scratch; groups run concurrently on the invocation's [execution budget](../../../omega-rust/psi/foundation/execution-admission/README.md). Logical-module discovery parses each file into a standalone page that admission adopts under the admitted source identity without re-parsing. | Keep semantic source authority separate from retained syntax. |
-| Psi 02 | [Resolution](../../../omega-rust/psi/compilation/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/resolver.rs#L256) runs normalization, identities, constants, and selections through one mutable owner, because later phases depend on earlier facts. | Prepare declaration, scope, and selection tables first, then resolve independent body uses into owned tables. Keep each phase's preconditions; do not treat all resolution as independent. |
-| Psi 03 | [Typing](../../../omega-rust/psi/compilation/pipeline/03_symbol-resolved-trees-to-typed-trees/src/lowerer.rs#L1596) walks declaration families with one mutable lowerer, then closes the cohort. Shared-snapshot completion can clone owned arenas. | Share immutable declaration, type, and signature tables; produce body-local tables and explicit closure inputs. Keep required cohort closure before consumers read results. |
-| Psi 04 | [Specialization](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/04_typed-trees-to-prepared-typed-trees/src/passes/specialization/specialization.rs#L83) appends generated machines and scans prior instances linearly. | Deduplicate canonical instance requests with an exact key index, reserve IDs, and generate independent bodies through a bounded queue once `LOWERED-FORM-CHECKER` stabilizes Psi 04. Keep pass order and stop/refusal behavior. |
-| Psi 05 | [Structural lowering](../../../omega-rust/psi/compilation/pipeline/05_typed-trees-to-terminal-psi/src/lib.rs#L882) prepares shared signatures, outcomes, compact SCC call components (#3201), and records. `lower::machine` returns owned results but still mutates the module's qualification and identity catalog. `outcome.rs` settles outcomes callee-first over components, iterating only inside cycles. | Give qualification publication its own setup and join step before fanning out bodies. If lowering time justifies it, schedule independent lowering jobs dynamically and assemble in `MachineId` order. Keep recursive call groups and source links intact. |
-| Psi 06 | [Discharge](../../../omega-rust/psi/compilation/pipeline/06_terminal-psi-to-terminal-psi/src/lib.rs#L380) runs result inference, private-input inference, then result inference again, and builds indexed per-machine branch and carried-proof inputs (#3212). Dominance uses a linear-sized forest and proof origins expand on demand. Final checks over disjoint `MachineTables` now use the invocation budget. | Keep the three inference passes in order. Later, if critical-path cost justifies it, schedule independent ready summary branches on the same budget. Keep cycle rules and proof admission intact. |
-| Omega 00–09 | Native jobs run the [numbered representation pipeline](../../../omega-rust/pipeline.md#connected-program-route); native completion runs up to four jobs at once on the same invocation budget as Psi parsing. | Keep the stage sequence inside each native job; no per-stage thread pool. |
+Reproduce the bottleneck first. If a stage takes 2% of elapsed time and we
+could halve it, even perfect isolation saves just 1% of the build. That is a
+poor trade for a new scheduler. A local removal of redundant work may still
+be worthwhile.
 
-## Full proposed flow
+## What the data should make easy
 
-This diagram keeps stage handoffs intact. It does not promise cross-stage
-streaming or removing a whole-program barrier before its real dependencies are
-known. Read it as the eventual ownership direction, not a scheduler checklist:
-cut repeated sequential work first, test one existing independent boundary, and
-defer specialization discovery and summary concurrency until measurements
-justify them.
+Squalr's [element scanner](https://github.com/Squalr/Squalr/blob/91b300176988ecc49087be36331b7448783cabc1/squalr-engine-scanning/src/element_scans/element_scanner.rs#L50-L97)
+gives each outer job a distinct mutable region. Within a region, independent
+filter collections read the same prepared input. The owner installs the
+collected results once. A single region or collection skips that level of
+parallel dispatch. The region and collection boundaries give each worker a
+place to put its result without locking a shared output stream.
+
+For a compiler pass, apply that idea in three steps.
+
+1. **Prepare once.** Freeze just the needed interfaces and enumerate ready
+   inputs in their semantic order. Give each a dense result slot. Queue
+   references or small descriptors, leaving bodies in place.
+2. **Compute independently.** Each job reads the shared inputs and writes
+   its own result with private scratch. Emit requests for new shared facts
+   separately. A job that needs an unresolved fact stays off the ready list.
+3. **Publish in order.** Consume slots in the original order. Deduplicate
+   requests, assign canonical identities and expose the next group of ready
+   work. Adopt owned pages directly where possible. Measure this step too,
+   since copying every body at the join can erase the gain.
+
+Dependencies change across stages. Two
+recursive bodies may need one joint summary calculation and still be
+independent jobs during final checking.
 
 ```mermaid
-flowchart TD
-    A["Discovery frontier"] --> B["Psi 00 lex → Psi 01 parse: parallel source groups"]
-    B --> C["Adopt syntax pages; discover further imports"]
-    C --> A
-    C --> D["Psi 02: settle declaration, scope, constant and selection inputs"]
-    D --> E["Psi 02: independent body resolution"]
-    E --> F["Psi 03: shared typing inputs → independent typed bodies → required closure"]
-    F --> G["Psi 04: canonical instance registry"]
-    G --> H["Psi 04: independent specialization bodies"]
-    H -->|"new instance requests"| G
-    H --> I["Close discovery; finish preparation; freeze"]
-    I --> J["Psi 05: shared preparation → independent lowering → assembly"]
-    J --> K["Psi 06: result summaries, callees before callers"]
-    K --> L["Psi 06: private inputs, callers before callees"]
-    L --> M["Psi 06: result summaries again"]
-    M --> N["Psi 06: independent machine checks"]
-    N --> O["All required judgments succeed → accepted publication"]
-    O --> P["Independent native jobs: Omega 00 → 01 → 02 → 03 → 04"]
-    P --> Q["Omega 05 → 06 → 07 → 08 → 09 → emission"]
+flowchart LR
+    F["Settled inputs and ordered roster"] --> A["Body A, slot 0"]
+    F --> B["Body B, slot 1"]
+    F --> C["Body C, slot 2"]
+    C --> M["Publish slots 0, 1, 2"]
+    A --> M
+    B --> M
+    M -->|New requests| F
+    M -->|Closure complete| N["Next stage"]
 ```
 
-Summary inference can still have independent ready branches inside each ordered
-pass. Recursive groups need a fixed deterministic rule; scheduling must never
-assume an unproved summary around a cycle. Private-input inference is only
-inference, not proof evidence—the final checker and acceptance closure remain
-mandatory.
+### When to start large jobs first
+
+The [Psi 06 machine batch](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/obligations/machine_batch.rs) is the local
+example. Its priority combines obligation count, four times the join
+obligation count, and block count. It sorts descriptors when needed, claims
+jobs dynamically and restores the original slots. Each other pass should use
+a cost it already knows.
+
+For example, take two workers and six independent bodies in declaration order
+with costs `1, 1, 1, 1, 4, 8`. Assume perfect estimates and no dispatch cost.
+
+| Claim order | Worker A | Worker B | Finish |
+| --- | --- | --- | ---: |
+| Declaration order | 1 + 1 + 4 | 1 + 1 + 8 | 10 |
+| Largest first | 8 | 4 + 1 + 1 + 1 + 1 | 8 |
+
+The small bodies fill the gap while the largest runs. The best possible
+finish is at least the larger of the longest job and total work divided by
+workers, and dependency chains can raise that bound. With costs `20, 1, 1, 1`
+the long body sets the limit even if it starts immediately. Only consider
+splitting that body where the pass already has independent subwork.
+
+Use descending cost with stable slot tie breaks **only among ready jobs**.
+Compare against dynamic claims in input order. Skip sorting for cheap or
+uniform work, batch tiny neighbors when dispatch dominates, and leave large
+jobs individually claimable. Drop the heuristic if the estimate predicts
+duration poorly, locality suffers, or concurrent heavy jobs inflate memory.
 
 ## Representation and execution contract
 
-**Shared interfaces, owned bodies.** Dense, stable declaration IDs index
-immutable declaration, signature, and type tables. Body-local IDs or owned
-pages hold expressions, statements, lowered operations, and checking scratch.
-Cross-body references use explicit declaration IDs and check owner and
-generation before indexing. A directory adopts finished body pages without
-cloning untouched bodies or flattening everything into a new global arena.
-Shared interned types and signatures still need canonical identity so
-body-local allocation never gives equal instances different meanings.
+Keep dense body-local IDs separate from shared declaration identities.
+Check owner and generation when a reference crosses pages. Borrow untouched
+pages on deferred completion. Put facts required downstream in the declared
+representation. Keep reusable scratch private to each worker.
 
-Each stage outputs the facts its next consumer needs. Worker scratch stays
-private—never a side channel for semantic data or a callback to an earlier
-stage. Freeze only the shared inputs needed at that boundary. This is an
-ownership contract, not a mandate to replace every bounded Vec with paged
-storage.
+### One worker budget, separate memory limits
 
-**Ownership unit versus scheduling unit.** Each body owns its tables, while the
-job boundary follows the dependencies of the pass:
+The [CLI](../../../source-rust/application/src/main.rs) runs inside the
+[compiler worker pool](../../../source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs).
+It defaults to available parallelism capped at 16 workers, reserves 8 MiB
+of stack per worker and honors a positive `RAYON_NUM_THREADS` override.
+An embedding outside a budget gets one worker through `within_budget`.
+Confirm the actual budget before diagnosing a serial run.
 
-| Work | Initial scheduling unit |
-| --- | --- |
-| Ordinary lowering or final checking | One demanded body/check form, or a batch of small ones |
-| Specialization, if later parallelized | One exact template application, deduplicated by canonical arguments |
-| Recursive summary inference, if later parallelized | The relevant dependency group with its defined cycle rule |
-| Expressions, statements, and ordinary obligations | Sequential work inside the owning job |
+Reuse this pool. Indexed jobs already claim work dynamically with an atomic
+index. The shared queue handles helpers, so counting queue entries alone
+cannot tell us how many bodies are ready. Measure remaining claims at the
+pass. Keep additional storage proportional to active work by queuing small
+descriptors and allocating scratch on admission. Avoid a new pool per
+target, global interning locks and copies of the whole program per worker.
 
-Mutually dependent summaries may need group handling without serializing later
-passes over those bodies. Conversely, two bodies are not independent while one
-still needs facts inferred from the other. Unlike Squalr's uniform byte spans,
-compiler body costs are heavy-tailed: one machine with deep branching, borrows,
-or proofs can take orders of magnitude longer than dozens of small helpers.
-Body parallelism must therefore work-steal individual large machines
-dynamically (batching only genuinely tiny bodies) instead of cutting `1..=N`
-into static equal chunks like `par_chunks_mut`.
+Canonical IDs follow source or machine order. A failure at slot 7 can stop
+unstarted slots above 7 where the sequential pass would short-circuit, but
+slot 2 must still be able to supply the first error. Where the pass collects
+all diagnostics, preserve the whole ordered list. Assign logical proof
+budgets independently of scheduling. Publish only the exact module and
+evidence accepted by the checker.
 
-Separate semantic identity from storage layout. Canonical declarations and
-exact specializations need stable IDs; local nodes can use dense vectors and
-body-local IDs. Avoid global interning or canonical numbering in hot loops;
-publish deterministically at the ownership join.
+## Source to Psi
 
-Keep discovery retention selective: hold compact module/import data and
-reusable syntax where it saves work, then drop syntax once ownership allows.
-Invocation-scoped reuse does not mean keeping every discovered file's full
-syntax tree until exit.
+### Discovery, Psi 00 lexing and Psi 01 parsing — keep the current boundaries
 
-**One execution budget across the Psi/Omega firewall.** One budget covers
-source groups, product/target jobs, and machine batches across the invocation.
-Because `psi/` cannot import `omega/` crates, the shared budget lives in the
-target-neutral [`execution-admission`](../../../omega-rust/psi/foundation/execution-admission/README.md)
-foundation crate. The CLI creates one `ExecutionBudget` per invocation and runs
-the command on it. Lexing, parsing, and native completion share those workers,
-bounding active workers and their 256 MiB stacks once. The budget caps workers,
-not memory: native completion keeps its own cap of four in-flight jobs beneath
-it. Those 256 MiB stacks exist for recursive syntax and type walks; widening
-concurrency further pairs with moving those walks onto flat tables
-(`PIPELINE-ARCHITECTURE-ENFORCEMENT`) so stack reservations do not multiply.
-Use coarse independent work first when it fills the budget, and expose ready
-body jobs when it does not. Nested work reuses admission or runs inline; never
-hold all permits while waiting on child jobs that need them. Body walks and
-obligation loops stay sequential inside a job, with small jobs batched. No
-universal query engine is required to start.
+[Source loading](../../../source-rust/subsystems/compiler/build/inputs/source/source_loading.rs) can load a ready
+import frontier together. [Parsing](../../../source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/batch.rs)
+already assigns separate syntax pages and reuses retained files. A narrow
+initial frontier is natural when imports are still unknown. Keep the wavefront.
+Do not build a streaming lexer or speculative import scheduler to fill the
+first few idle slots. Reopen only if a cold, many-file build shows a material
+wait. If one page dominates, try balancing fresh pages by known byte lengths
+while retaining file order and reuse. Check both a single large file and many
+small files.
 
-Bound active workers, queued payloads, and in-flight intermediate bytes. Final
-retained program storage grows with input size; the limit caps extra live work,
-not total program size. Define how oversized jobs behave so backpressure never
-deadlocks or drops a build silently. Queued jobs hold only lightweight keys and
-shared references; workers allocate heavy local tables and proof contexts only
-after admission. Keep estimated memory reservations (used to pick concurrency)
-separate from enforced limits: proof work can grow after admission, so an
-estimate is not a hard memory cap. Handle actual exhaustion through the normal
-resource-limit refusal, and report missing enforcement rather than claiming
-estimates guarantee containment.
+### Psi 02 resolution — isolate body uses
 
-**Deterministic ownership joins.** Derive canonical IDs from stable inputs,
-never completion order. Merge diagnostics in defined source or machine order,
-and publish only the exact module and evidence that checking accepted. Where
-sequential loops short-circuit via `?` in `1..=N` `MachineId` order (both
-`lower::machine` in Psi 05 and `machine` in Psi 06), parallel runs must still
-report the lowest failing `MachineId` rather than whichever worker fails
-first—for instance, using an atomic `first_failed_machine_id` watermark so
-workers skip only strictly higher `MachineId`s and join in `MachineId` order.
-Cancellation or rejection must release reservations and scratch without
-exposing partial output as accepted. Thread timing must never decide which
-proof gets its work budget: a shared proof-fuel counter raced by workers can
-change acceptance with worker count. Assign logical budgets independently of
-completion order, and never let the first error to finish accidentally win as
-the chosen diagnostic.
+The [demand loop](../../../source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type/resolve_and_type.rs) selects a
+batch before [lower_selected_bodies](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/deferred_bodies.rs) completes it
+through one mutable lowerer. Count ready bodies and time spent completing
+them separately from name assignment and equation solving.
+
+Pilot ordinary bodies whose bindings, scopes, selections and declarations are
+settled. Give each job its syntax range and a local table of uses, generated
+declarations and diagnostics. Use syntax node count for skewed batches.
+Reconcile generated names and hoisted symbols in the existing body order
+before finishing resolution. Keep structural equations and bodies needing
+new bindings on the existing path. Check duplicate names, generated declarations
+and two failing bodies completed in reverse order. Stop if most batches have
+one ready body or reconciliation costs more than the walk saves.
+
+### Psi 03 typing — share signatures and own the body tables
+
+[Typing](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) handles both new declarations and retained
+machines whose bodies were deferred. First measure the cost of locating those
+machines and copying retained storage. For sparse completions try a dense
+list of affected ordinals in source order before changing the representation.
+
+For wide batches, freeze signatures and known type identities. Pilot local
+expression and statement rows for already declared bodies, weighted by
+resolved node count. Return obligations, inferred constraints and requests
+for canonical types to the owner. Resolve shared identities once, then close
+the cohort before any consumer sees it. Keep mutually dependent signatures
+together. Compare deferred and eager typing, shared generics and conflicting
+constraints. Reject a design that requires cloning the typed program per job.
+
+### Psi 04 preparation — separate sharing, judgment and execution
+
+- **Shared callers.** [RoundCallers](../../../source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/calls/round_callers.rs)
+  groups by target and publication mode, searches for equal plans and builds
+  a probe per qualifying group. Count groups, distinct plans, comparisons,
+  copied bytes, freeze time and policy judgment time separately. If searches
+  dominate, sort compact plan indices by an inexpensive key, confirm full
+  equality and restore first occurrence order and multiplicity. If freezing
+  dominates, reduce copied scope first. Try independent groups only when
+  several costly groups coexist and their probes fit in memory. Preserve
+  individual replay on refusal.
+- **Demand rounds.** [Value settlement](../../../source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/demanded_values.rs)
+  judges worker-sized batches, then evaluates and installs in demand order.
+  If uneven jobs strand workers, reserve callers in order and try a bounded
+  window of independent judgments within one round. Consume the ready prefix
+  in order and replace each consumed slot. Count completed but unconsumed
+  results against the cap. A slow first result can still block progress.
+  Keep the batches if that dominates. Preserve ordered execution, refusal,
+  receipts and accounting. Test equal plans and a refusal in the middle.
+- **Specialization.** In the [specialization pass](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/src/passes/specialization/specialization.rs),
+  collect exact template and argument requests, deduplicate and reserve
+  canonical slots before constructing independent instances. Merge new
+  requests in stable order for the next round. Keep refusals deferred
+  until the owning body is demanded. Preserve the ordering of defaults,
+  conformance, constant evaluation and layout dependencies.
+  Compare duplicate-heavy generics with a long chain of nested applications.
+  Skip a parallel queue when only one instance is ready at a time.
+
+### Psi 05 lowering — distinguish discovery from transformation
+
+[Reading bodies](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/elaboration/forms.rs) advances a growing symbol list.
+Reading one body can add callees. Once discovery finishes,
+[lowering the discovered bodies](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/elaboration/program.rs) already has
+independent machine jobs when parallelism is enabled and at least 32 bodies
+are present. Try these changes separately, cheapest first.
+
+1. Compare the fixed cutoff with a decision based on total statements and
+   the largest body. Try large bodies first on uneven rosters. Compare a
+   handful of substantial machines with many small wrappers and check
+   31 versus 32 bodies. Keep the cutoff if a better estimate needs a new
+   tree walk or fails to improve elapsed time.
+2. [Witness preparation](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) collects stubbed
+   results before dispatching concrete rows in the same wave. Despite the
+   comment above `prepare_witnesses`, both groups can run in parallel
+   internally. If mixed waves leave workers idle, try a single list with a
+   per-row summary choice and original slot. Limit simultaneous concrete
+   closures by memory. Finish the wave in row order before exposing new
+   witnesses. Compare mixed, all-concrete and single-row waves.
+3. If reading dominates, isolate a snapshot of ready signatures. Read bodies
+   into local rows with ordered lists of discovered callees. The owner
+   assigns machine IDs in existing discovery order, resolves scalar
+   applications at the required boundaries and releases the next batch.
+   Start with bodies that cannot change another pending body's inputs.
+   For example, if A discovers C then D, and B discovers D then E, a
+   frontier ordered A, B appends C, D, E even when B finishes first.
+   Keep the sequential walk for a chain. Check shared callees, recursive
+   groups, entry identity and source spans.
+
+### Psi 06 checking — check for idle workers near the end
+
+Keep the weighted machine batch and the current summary dependencies.
+[Discharge](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/discharge/discharge.rs) selects nested work thresholds
+from the starting batch width. With multiple machines,
+[join checking](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/control_flow/joins/checking.rs) raises its threshold
+from 4 to 32 items and [inference](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/control_flow/joins/inference.rs)
+from 2 to 16 incoming edges. This avoids dispatching many tiny nested jobs,
+but it can also leave a final large machine with little help.
+
+Measure how long one machine runs after the rest finish. Review the
+[earlier contention analysis](https://github.com/CathedralOS/Omega/pull/11106)
+before relaxing thresholds. If independent joins remain, try the single-machine
+thresholds only when a single active job remains and all machines have been
+claimed. Prefer one batch-local count at existing join boundaries. Keep
+arrivals that can weaken the same target together and preserve inference
+order, the constant search budget guard and evidence. Compare
+`scale_joins_16x` with many small machines. Leave a single dependent proof chain alone.
+
+If summary propagation dominates instead, reuse the existing call components.
+Process ready components in the direction required by each pass, keeping
+fixed-point iteration inside cycles. A caller cannot consume a guessed
+callee guarantee. [Reference ends](../../../source-rust/subsystems/compiler/psi/semantics/src/references/reference_ends.rs)
+illustrates scheduling ready components on the same workers.
+
+### Psi 07 publication and portable artifacts — keep the final decision ordered
+
+[Selection publication](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/selection_publication/questions.rs)
+walks machines to retain physical joins. If this dominates publication,
+collect per-machine correspondence rows against the checked module and
+concatenate them in machine, head and block order. Keep provider closure,
+evidence ownership and final acceptance with the issuing owner. Compare
+published identities and missing-correspondence diagnostics.
+
+Measure [wire encoding](../../../source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/module_wire/module_wire.rs)
+separately on a saved Psi request. The normal in-memory native route skips
+that file. It already encodes up to 128 machines per chunk in parallel and
+appends buffers in order. Try disjoint output ranges only when sizes are
+cheap to obtain and copying dominates. Require
+byte equality and successful reopen. Skip work here when publication is small.
+
+## Native compilation and orchestration
+
+| Boundary | Existing structure and first experiment | What limits the change |
+| --- | --- | --- |
+| Admission and callable discovery | [Private body planning](../../../source-rust/subsystems/compiler/psi-to-native/driver/image/plan_callables.rs) starts from the root and expands a pending list one callback at a time. If several are ready, try planning that slice against shared admitted inputs and returning local callee lists. | Enqueue discoveries in original occurrence order, deduplicate shared callees and keep provider authority and resource accounting exact. Test fan-out and a deep chain. Leave narrow frontiers serial. |
+| Selection and optimization | [Instruction selection](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/construction.rs) maps functions independently, but its worker initializer rebuilds [geometry catalogs](../../../source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations/src/native_geometry.rs) from the whole roster. Measure setup separately. Share the distinct catalog inputs and keep mutable layout scratch local if repeated walks are costly. | Preserve target legality, calling contracts, optimizer budgets and instruction order. Try operation-count ordering only for a measured function tail. |
+| Allocation and frames | [Spill recovery](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/assignment/runtime_spill/recovery/batch_loop.rs) and [frame layout](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/frame_planning/frame_layout/frame_layout.rs) have independent work. If retries dominate, keep scratch local to a function and prioritize costly ready functions using prior failures or live-range counts. | Preserve the retry order within each function and wait for all required handler measurements before binding stack guards. Check spill-heavy and spill-free programs and peak scratch. |
+| Encoding and objects | [Object emission](../../../source-rust/subsystems/compiler/psi-to-native/driver/image/object_emission.rs) encodes and publishes the root before mapping private bodies. When both are large and layout inputs are settled, try overlapping them with separate output slots. | Keep root error precedence, private body order, callback bindings, relocations and validator originals. Stop if inner function jobs already fill the pool or live encoding buffers grow too much. |
+| Images and registered tests | [Cohort image emission](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/native_artifact.rs) clones a base object per entry in worker-sized chunks. Measure copying separately from time waiting at chunk ends. Share immutable sections first, then try refilling freed slots for skewed cohorts. | Retain distinct entry patches, test identities and validation. Bound pending image bytes including finished images awaiting publication. Compare a single entry and a large test cohort. |
+| Build and dependencies | [Build rechecks](../../../source-rust/subsystems/compiler/build/planning/source/build_recheck.rs) already overlap downstream work. If dependency waits dominate, distinguish I/O, authored waits and independent ready Products. Try sharing prepared immutable inputs for siblings before dispatching more work. | Preserve authored effects, source custody, Product-specific rechecks and failure precedence. A dependency chain offers no sibling parallelism. |
+| Multiple targets | [Target preparation](../../../source-rust/subsystems/compiler/build/planning/product/checked.rs) has a parallel step within a partition. The [CLI](../../../source-rust/application/src/build/build.rs) then calls `compile_target` in sequence. Try two independent deployments sharing checked Psi, with target-local observations and buffered results. | Separate computation from output commits first. Drain diagnostics and commits in requested order, including failed rechecks and shared Psi output rules. Compare one and several targets. Keep one at a time when a target saturates memory or workers. |
+
+### When to overlap stages
+
+Keep stage boundaries by default. If a trace shows a costly wait for
+unrelated bodies, test a single adjacent pair where all shared inputs are
+settled. Pass only the declared output to the next transform. Run it inline
+when possible and cap live intermediates. Keep the join if it is cheap,
+guards a shared fact or prevents a surge in memory. Cross-stage streaming
+and a general dependency scheduler are outside the initial experiments.
 
 ## Experiments and acceptance
 
-A smooth CPU graph or a target count of hourglass pinches proves nothing. Extra
-work can saturate CPUs, while a faster algorithm may burn fewer CPU seconds.
-Measure elapsed critical-path time and account for every remaining wait.
+A boundary is in good shape when independent expensive work can run together
+or measurements explain why the simpler path wins. It is fine for one worker
+to perform short setup, a true dependency chain or final publication. Spend
+the next engineering hour where a user would notice a faster check or build.
 
-### Evidence proportional to the repair
-
-| Change | Required evidence |
-| --- | --- |
-| Remove repeated work | Preservation tests; fewer visits, copies, or allocations; a focused benchmark with no material regression on the affected path |
-| Refactor ownership | Untouched storage stays shared; edits do not copy unrelated bodies; preservation tests and relevant time/memory checks |
-| Introduce concurrency | The scheduling baseline and closure protocol below: end-to-end speedup, scaling, bounded execution, memory, and schedule-independent results |
-
-The full multi-worker and idle-trace protocol applies only when concurrency
-changes. Indexing per-machine inputs alone does not need a scheduler study.
-Combined changes must satisfy the evidence for each kind; never hide a
-concurrency change inside a storage refactor.
-
-### Optional adjacent-stage overlap
-
-Once bodies own their outputs, separate cheap joins, waiting on unrelated
-stragglers, and genuine shared-fact closure. A stage boundary does not have to
-be a whole-program barrier: a body can advance as soon as its own input and
-required shared facts are ready. Keep cheap joins that do not strand real
-downstream work. An API taking one whole-program owner does not by itself prove
-every consumer needs that barrier.
-
-Test one adjacent pair with no unresolved cross-body inference, keeping the
-same transforms, execution budget, and other joins. The driver may continue
-straight into the next ready transform without a queue hop, while stages still
-read their declared representations. Blocked work releases workers and permits,
-and backpressure caps in-flight storage. Keep settled-summary and
-final-acceptance gates intact. Retain the overlap only if it passes the
-elapsed-time, CPU, memory, and determinism checks below. This is a follow-on
-experiment, not a mandate to rewrite the scheduler or a queue defect on its
-own.
-
-### Baseline and decision before changing scheduling
-
-Pick a small workload set, not a new fixture corpus: a large representative
-program with many independent bodies; a dependency-heavy case with helper
-chains, recursion, and repeated specializations; and a tiny invocation that
-exposes scheduler overhead. Prefer existing runnable programs. If a missing
-feature blocks a workload, report that limit and use a clearly labeled focused
-workload; never claim whole-compiler throughput from a stage-only benchmark.
-
-Record exact commits, commands, compiler profile, host/target, CPU budget,
-memory limit, and input sizes. Run fresh invocations under the compiler-storage
-contract and keep warm OS file cache separate from cold runs under fixed
-conditions. Compare the baseline, the candidate at 1 worker, and the candidate
-at several worker counts up to the host budget. Run at least five timed trials
-per setup, report all runs plus median and spread, and account for host noise
-instead of cherry-picking the best run.
-
-After gathering the baseline and before testing the candidate, lock in numeric
-targets for primary elapsed-time gain, tiny-input regression, peak memory, and
-scheduler overhead, derived from baseline cost and noise. Without those targets
-and measurements, a threading change has no performance claim. Never move the
-targets after seeing results.
+1. Record commits, host, target, worker and memory limits, input sizes and
+   exact commands. Build one release compiler per revision with
+   `mbx build --release -p omega`.
+   Start with `mbx xtask bench suite --runs 5` and the
+   [benchmark protocol](../../../tools/bench/README.md). Compare `floor`,
+   `generics_heavy`, `codegen_heavy` and the file and join scaling cases.
+   Where available, replay the historical workloads above. Include a real
+   compiler check such as
+   `omega --check --timings source/subsystems/compiler/psi-to-native/build.omg`
+   and a native build such as `omega build source/application/build.omg`.
+2. Use `RAYON_NUM_THREADS` on the compiler process to compare 1, 2, 4, 8 and
+   16 workers up to host capacity. Interleave baseline and candidate with the
+   same inputs, target, flags, cache state and output policy. Keep cold and
+   warm observations separate. Use uninstrumented runs for latency and
+   separate `--timings-tsv` runs for attribution. Never sum overlapping
+   timers or label the gap between passes as idle time.
+3. Instrument only a suspect boundary. Record ready count, largest job,
+   time from last claim to last completion, ordered merge time and peak
+   retained bytes. Distinguish idle workers waiting for dependencies from
+   workers unable to claim ready work. If the latter persists across
+   stages, measure queue lock and wakeup costs before changing the pool.
+4. Before trying a scheduling change, set numeric targets from baseline
+   noise for useful elapsed time saved, acceptable tiny-build regression,
+   CPU overhead and peak memory. Run at least five trials per configuration.
+   Report every run, median, spread, total CPU time, peak RSS and the point
+   where adding workers stops helping. Retain a scheduling change only if the
+   end-to-end gain clears the target and controls pass. For a sequential
+   simplification, verify fewer visits or copied bytes and check for regressions.
 
 ### Closure criteria for an implementation
 
-| Criterion | Required evidence |
-| --- | --- |
-| Elapsed-time benefit | Primary workload hits its predeclared speedup target; tiny and dependency-heavy controls stay within regression limits. Report per-stage and end-to-end times, including setup, joins, and publication. |
-| Useful scaling | Results at 1, few, and full budget workers show where speedup flattens out. Explain limits from dependency depth, memory bandwidth, allocation, locks, scheduling, or scarce ready work; high CPU usage alone proves nothing. |
-| Bounded execution | Trace peak active workers, queued payloads, and live in-flight jobs and bytes across nested builds. Separate estimated reservations from enforced caps and test the resource-exhaustion path. Rejection, cancellation, and oversized jobs finish cleanly without leaked permits or deadlock. |
-| Ownership and work | Rebuilding a changed body reuses untouched storage. Count parses, graph walks, metadata scans, and copied bytes for the repair. Introduce no whole-program clone, hot central lock, or mandatory flatten/rebuild just to add threads. |
-| Semantic preservation | Varying worker counts and completion orders keeps accept/reject verdicts, diagnostic order, and canonical artifact identity intact. Focused negatives hit real obligations, including recursion and inferred contracts, with no lost proof or validation-subject coverage. |
-| Explained idle time | Traces separate running jobs, queued ready jobs, dependency-blocked jobs, and I/O waits. Explain every gap above a predeclared threshold; no unexplained serialization of independent bodies remains in the repaired path. |
-
-Every concurrency PR reports total CPU time and peak resident/live memory
-beside elapsed time, plus a table listing each remaining wait with its
-dependency, critical-path cost, and decision. There is no target pinch count.
-Final acceptance is a real join; expensive setup that repeatedly scans all
-bodies is a repair candidate, not an automatic necessity.
-
-### Implementation order
-
-1. Cut demonstrated repeated sequential work first. Compact SCC call components
-   in Psi 05 (#3201) and indexed per-machine branch and carried-proof inputs in
-   Psi 06 (#3212) have landed, along with linear-sized dominance forests
-   (`06/src/graph.rs`), compact proof origins (`06/src/known.rs`), and
-   invocation-scoped syntax reuse during logical-module discovery. Keep working
-   through the remaining high-leverage sequential repairs in
-   [OWNER_CODE_CONCERNS.md](../../../OWNER_CODE_CONCERNS.md#entries); indexed
-   specialization lookup remains relevant while its producer serves the active
-   route. Verify each as a standalone sequential fix without rewriting the
-   scheduler.
-2. Re-measure the faster compiler on the active lowered-form route. The old
-   ~3,200-second Psi 05 numbers (#2788) came from the deleted checked-tree
-   producer; today Psi 05 is linear structural lowering while post-inference Psi
-   06 runs obligation reconstruction and proof discharge over disjoint
-   `MachineTables`. Compare post-inference Psi 06 against Psi 05 on current
-   workloads and parallelize a boundary only when measured compile time
-   justifies it.
-3. The first parallel batch now runs post-inference Psi 06 checks on the shared
-   invocation budget (`execution-admission`). Jobs queue borrowed machine
-   tables and allocate proof scratch only when they run. Individual bodies
-   remain stealable and join in identity order. A structural refusal skips only
-   unstarted higher identities while lower identities finish, so the same first
-   refusal wins. Single-worker and single-machine runs stay sequential. Use the
-   linked measurements to judge this boundary; they do not prove a speedup for
-   the whole pipeline.
-
-Stay aligned with `LOWERED-FORM-CHECKER` ([TASKS.md](../../../TASKS.md)): while
-Psi 02–04 are changing daily to finish lowered-route language coverage, avoid
-invasive frontend storage splits (`TypedTrees` / `Lowerer` body paging,
-parallel specialization queues, or parallel summary inference) unless a
-measured critical-path bottleneck demands one. Cross-stage streaming must earn
-its complexity the same way.
-
-## Actionable repair references
-
-Open entries in [OWNER_CODE_CONCERNS.md](../../../OWNER_CODE_CONCERNS.md#entries)
-tied directly to this ownership direction:
-
-- **Body ownership:** eliminate whole-program cloning during selected body
-  completion; keep unchanged pages and explicit signature/summary dependencies
-  once `LOWERED-FORM-CHECKER` frontend churn settles.
-
-Sequential prerequisites already landed from the initial queue:
-
-- **Call graph (#3201):** replaced all-pairs reachability and duplicate
-  component lists in `05_typed-trees-to-terminal-psi/src/components.rs` with
-  one compact SCC graph.
-- **Checking inputs (#3212):** grouped branches and carried-proof links once in
-  `06_terminal-psi-to-terminal-psi/src/lib.rs` so each machine borrows only its
-  own prepared inputs.
-- **Outcome propagation:** `05_typed-trees-to-terminal-psi/src/outcome.rs`
-  settles call outcomes callee-first over the #3201 components, walking each
-  acyclic body once instead of once per whole-program pass.
-- **Dominance and proof preparation:** per-machine dominance uses a
-  linear-sized forest, and proof facts store compact origins until a query
-  needs evidence.
-- **Execution admission:** lexing, parsing, final Psi 06 checking, and native
-  completion share one per-invocation `execution-admission` budget, replacing
-  the parser's global pool and native completion's private threads. Final
-  checking adds no pool or stack reservation of its own; the remaining 256 MiB
-  stack cost belongs to the shared budget (`PIPELINE-ARCHITECTURE-ENFORCEMENT`).
-
-Resolution scheduling, specialization queues, and summary scheduling remain
-design ideas here, not extra queue items implying parallelism is a missing
-language feature.
-
-The governing contracts remain [compiler storage](../../spec/build/compiler_storage.md),
-[validation subjects](../../spec/build/validation_subjects.md),
-[local call summaries and state contracts](../../spec/language/state_contracts.md),
-[generic identity](../../spec/language/generics.md), and
-[pipeline ownership](../../../omega-rust/pipeline.md).
-This draft proposes no persistent compiler cache, narrower validation closure,
-new assumptions, or language semantic changes.
+- Compare one-worker and many-worker results with varied completion orders.
+  Verify the same accepted subjects, refusal order and spans, proof evidence,
+  deterministic bytes, Psi and native results. Include negative cases with
+  two failures, recursive calls, repeated generic applications and exhausted
+  proof budgets. A faster run that silently skips work fails.
+- Test cancellation, an oversized job and resource refusal. Let an oversized
+  job run alone if permitted, otherwise use the existing refusal. Release
+  scratch on every exit. A waiting parent must never hold the last capacity
+  needed by its children. Count retained output separately from transient
+  storage. Estimates guide admission and cannot guarantee a hard byte limit.
+- Keep the [compiler storage](../../spec/build/compiler_storage.md),
+  [validation subjects](../../spec/build/validation_subjects.md),
+  [state contracts](../../spec/language/state_contracts.md),
+  [generic identity](../../spec/language/generics.md) and
+  [pipeline](../../../source-rust/subsystems/compiler/README.md) contracts intact.

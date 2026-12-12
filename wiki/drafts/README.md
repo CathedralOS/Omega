@@ -56,6 +56,9 @@ under `wiki/drafts/measurements/`.
 
 ## Designs
 
+- [Compiler work ownership and bounded parallelism](designs/compiler_work_ownership.md)
+  proposes stage-specific experiments and stopping conditions for the Rust
+  compiler. Retire it when the measured decisions live with their owners.
 - [Hot swap in an application](designs/component_hot_swap_authorship.md) follows an editor that owns its preview provider and keeps its ordinary Console calls on the Build-selected terminal.
 - [Structured program entry](designs/structured_program_entry.md) shows the Build binding and startup code for a parameterless executable, a Linux/Windows CLI and a proposed Cathedral firmware entry. It also traces a typed IDE launch and mutable backing.
 - [Build libraries and services](designs/build_library_and_service_inputs.md) compares parent-supplied imports, staged source, recorded inputs and live host delegation.
