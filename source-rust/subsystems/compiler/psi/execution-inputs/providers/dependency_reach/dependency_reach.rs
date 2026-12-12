@@ -655,12 +655,8 @@ pub fn check_provider_reach(
                     .ok_or_else(|| error("dependency reach lost an exact service identity"))?;
                 let required = unsafe_services.get(service).and_then(Option::as_ref);
                 let product = gate.map(|edge| edge.package).or(policy.root);
-                let withheld_by_product = required.is_some_and(|required| {
-                    !policy
-                        .enabled_unsafe
-                        .get(&product)
-                        .is_some_and(|enabled| enabled.contains(required))
-                });
+                let withheld_by_product = required
+                    .is_some_and(|required| !policy.enabled_unsafe_for(product).contains(required));
                 let withheld_by_edge = gate.filter(|edge| !edge.max_reach.admits(atom));
                 if !withheld_by_product && withheld_by_edge.is_none() {
                     continue;

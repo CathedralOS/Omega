@@ -125,13 +125,14 @@ impl BuildProviderScope {
             let child = dependency
                 .inputs
                 .execution_reach_policy(DependencyPurpose::Product);
-            reach_policy.package_names.extend(child.package_names);
+            reach_policy.extend_package_names(child.package_names);
             reach_policy.edges.extend(child.edges);
-            reach_policy.enabled_unsafe.extend(child.enabled_unsafe);
+            reach_policy.extend_enabled_unsafe(child.enabled_unsafe);
             if let Some(handoff) = &dependency.generated {
-                reach_policy
-                    .enabled_unsafe
-                    .insert(Some(handoff.package()), *handoff.enabled_unsafe_atoms());
+                reach_policy.insert_enabled_unsafe(
+                    Some(handoff.package()),
+                    *handoff.enabled_unsafe_atoms(),
+                );
             }
         }
         Self {
@@ -149,7 +150,7 @@ impl BuildProviderScope {
         &mut self,
         atoms: semantic_vocabulary::dependency_reach::UnsafeAtomSet,
     ) {
-        self.reach_policy.enabled_unsafe.insert(self.owner, atoms);
+        self.reach_policy.insert_enabled_unsafe(self.owner, atoms);
     }
 
     pub(crate) fn selection_scope(

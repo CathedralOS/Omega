@@ -399,7 +399,10 @@ impl<'pass> PackageReviewRound<'pass> {
                 let dependency_identity = dependency.identity();
                 let mut resolved_package_position: Option<Option<usize>> = None;
                 for dependency_purpose in DependencyPurpose::ALL {
-                    if !required_instances.contains(&(dependency_identity, dependency_purpose)) {
+                    if required_instances
+                        .binary_search(&(dependency_identity, dependency_purpose))
+                        .is_err()
+                    {
                         continue;
                     }
                     let package_position = *resolved_package_position

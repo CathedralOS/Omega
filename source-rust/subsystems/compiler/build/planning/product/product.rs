@@ -430,9 +430,7 @@ impl<'a> ProductStage<'a> {
                             )
                         })
                         .unwrap_or_default();
-                    policy
-                        .enabled_unsafe
-                        .insert(policy.root, build.enabled_unsafe_atoms);
+                    policy.insert_enabled_unsafe(policy.root, build.enabled_unsafe_atoms);
                     std::sync::Arc::new(policy)
                 },
                 declaration_scope: self.scope.clone(),

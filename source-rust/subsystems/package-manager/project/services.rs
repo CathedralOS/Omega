@@ -931,7 +931,8 @@ impl HandoffSources<'_> {
             !occurrences.is_empty()
                 && self.settled.iter().any(|source| {
                     occurrences
-                        .contains(&(source.declaration.identity(), DependencyPurpose::Product))
+                        .binary_search(&(source.declaration.identity(), DependencyPurpose::Product))
+                        .is_ok()
                         && requests_independent(&source.build)
                 })
         };
