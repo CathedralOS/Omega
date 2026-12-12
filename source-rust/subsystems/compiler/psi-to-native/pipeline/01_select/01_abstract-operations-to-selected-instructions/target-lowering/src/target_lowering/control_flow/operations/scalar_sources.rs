@@ -85,22 +85,27 @@ pub(crate) fn runtime_indices(
     sources: &ScalarSources<'_>,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
 ) -> Result<Vec<TargetStructuralRuntimeIndex>, LoweringError> {
-    runs.into_iter()
-        .map(|selector| {
-            let operand = resolved_source(selector.index, function, sources)?;
-            if !matches!(types.closed_scalar(operand.scalar_type()), Some(semantic_vocabulary::ClosedScalarType::Integer(integer))
-                if integer.bits() <= 64)
-            {
-                return Err(LoweringError::ValueTypeMismatch(selector.index));
-            }
-            Ok(TargetStructuralRuntimeIndex {
-                operand,
-                stride: selector.stride,
-                extent: selector.extent,
-                obligation: selector.obligation,
-            })
-        })
-        .collect()
+    if runs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut resolved = Vec::with_capacity(runs.len());
+    for selector in runs {
+        let operand = resolved_source(selector.index, function, sources)?;
+        if !matches!(
+            types.closed_scalar(operand.scalar_type()),
+            Some(semantic_vocabulary::ClosedScalarType::Integer(integer))
+                if integer.bits() <= 64
+        ) {
+            return Err(LoweringError::ValueTypeMismatch(selector.index));
+        }
+        resolved.push(TargetStructuralRuntimeIndex {
+            operand,
+            stride: selector.stride,
+            extent: selector.extent,
+            obligation: selector.obligation,
+        });
+    }
+    Ok(resolved)
 }
 
 /// Retain selector geometry while the producer still owns the storage types.

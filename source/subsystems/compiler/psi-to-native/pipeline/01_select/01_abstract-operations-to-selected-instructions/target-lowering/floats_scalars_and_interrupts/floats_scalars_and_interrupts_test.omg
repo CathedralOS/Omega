@@ -1,0 +1,286 @@
+use floats_scalars_and_interrupts.omg as fsi;
+
+public trait FloatsScalarsAndInterruptsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_float_calls_and_static_interrupts()
+    satisfies FloatsScalarsAndInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    let empty_e: |fsi|::ScalarDefEntry = |fsi|::ScalarDefEntry {
+        value_id: 0u64,
+        source_kind: |fsi|::SRC_NONE,
+        scalar_kind: |fsi|::SCALAR_BOOL,
+        int_signed: false,
+        int_bits: 0u16,
+        param_or_op_id: 0u64
+    };
+    let empty_arr: [|fsi|::ScalarDefEntry; 16] = [
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e
+    ];
+    mutable tables: |fsi|::ScalarTables = |fsi|::ScalarTables {
+        int_count: 0u64,
+        integers: empty_arr,
+        home_count: 0u64,
+        scalar_homes: empty_arr,
+        bool_count: 0u64,
+        booleans: empty_arr,
+        float_count: 2u64,
+        floats: [
+            |fsi|::ScalarDefEntry {
+                value_id: 10u64,
+                source_kind: |fsi|::SRC_FLOAT_IMMEDIATE,
+                scalar_kind: |fsi|::SCALAR_FLOAT64,
+                int_signed: false,
+                int_bits: 0u16,
+                param_or_op_id: 1u64
+            },
+            |fsi|::ScalarDefEntry {
+                value_id: 11u64,
+                source_kind: |fsi|::SRC_FLOAT_IMMEDIATE,
+                scalar_kind: |fsi|::SCALAR_FLOAT64,
+                int_signed: false,
+                int_bits: 0u16,
+                param_or_op_id: 2u64
+            },
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e
+        ],
+        block_param_count: 0u64,
+        block_params: empty_arr,
+        fn_param_count: 0u64,
+        fn_params: empty_arr
+    };
+
+    // Valid f64 add -> inserts scalar home 20.
+    let add_spec: |fsi|::IeeeFloatCallSpec = |fsi|::IeeeFloatCallSpec {
+        has_suspension_crossing: false,
+        execution_matches: true,
+        target_supported: true,
+        operation_kind: |fsi|::FLOAT_OP_ADD,
+        float_scalar_kind: |fsi|::SCALAR_FLOAT64,
+        result_kind: |fsi|::RESULT_SCALAR,
+        result_value_or_place: 20u64,
+        result_scalar_kind: |fsi|::SCALAR_FLOAT64,
+        decl_signature_matches: true,
+        decl_struct_params_empty: true,
+        struct_args_empty: true,
+        claims_empty: true,
+        receipts_empty: true,
+        result_unrestricted_plain: true,
+        place_already_live: false,
+        has_conventional_class_layout: true,
+        arg_count: 2u64,
+        args: [10u64, 11u64, 0u64, 0u64]
+    };
+    require_true(|fsi|::validate_ieee_float_call(add_spec, @mutable tables, 100u64) == |fsi|::ERR_OK);
+    // Duplicate result home 20 is rejected without duplicating.
+    require_true(|fsi|::validate_ieee_float_call(add_spec, @mutable tables, 101u64) == |fsi|::ERR_DUPLICATE_VALUE);
+    require_true(tables.home_count == 1u64);
+
+    // Valid classify vs duplicate place vs suspension crossing.
+    mutable cls_spec: |fsi|::IeeeFloatCallSpec = add_spec;
+    cls_spec.operation_kind = |fsi|::FLOAT_OP_CLASSIFY;
+    cls_spec.result_kind = |fsi|::RESULT_STRUCTURAL;
+    cls_spec.arg_count = 1u64;
+    require_true(|fsi|::validate_ieee_float_call(cls_spec, @mutable tables, 102u64) == |fsi|::ERR_OK);
+    cls_spec.place_already_live = true;
+    require_true(|fsi|::validate_ieee_float_call(cls_spec, @mutable tables, 103u64) == |fsi|::ERR_BOUNDARY_MISMATCH);
+    cls_spec.place_already_live = false;
+    cls_spec.has_suspension_crossing = true;
+    require_true(|fsi|::validate_ieee_float_call(cls_spec, @mutable tables, 104u64) == |fsi|::ERR_BOUNDARY_MISMATCH);
+
+    // Static interrupts: Context requires SharedBorrow + shared ref structural result; FinishCompletion requires Owned + Unit.
+    let ctx_spec: |fsi|::StaticInterruptSpec = |fsi|::StaticInterruptSpec {
+        decl_boundary_matches: true,
+        settlement_matches: true,
+        interrupt_op: |fsi|::INT_OP_CONTEXT,
+        struct_arg_count: 1u64,
+        decl_struct_param_count: 1u64,
+        scalar_arg_count: 0u64,
+        token_access: |fsi|::ACCESS_SHARED_BORROW,
+        param_access: |fsi|::ACCESS_SHARED_BORROW,
+        token_type: 5u64,
+        param_type: 5u64,
+        result_kind: |fsi|::RESULT_STRUCTURAL,
+        result_is_shared_ref: true
+    };
+    require_true(|fsi|::validate_static_interrupt_lower(ctx_spec) == |fsi|::ERR_OK);
+
+    mutable bad_install: |fsi|::StaticInterruptSpec = ctx_spec;
+    bad_install.interrupt_op = |fsi|::INT_OP_INSTALL;
+    require_true(|fsi|::validate_static_interrupt_lower(bad_install) == |fsi|::ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    mutable bad_ctx_ref: |fsi|::StaticInterruptSpec = ctx_spec;
+    bad_ctx_ref.result_is_shared_ref = false;
+    require_true(|fsi|::validate_static_interrupt_lower(bad_ctx_ref) == |fsi|::ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    let finish_spec: |fsi|::StaticInterruptSpec = |fsi|::StaticInterruptSpec {
+        decl_boundary_matches: true,
+        settlement_matches: true,
+        interrupt_op: |fsi|::INT_OP_FINISH_COMPLETION,
+        struct_arg_count: 1u64,
+        decl_struct_param_count: 1u64,
+        scalar_arg_count: 0u64,
+        token_access: |fsi|::ACCESS_OWNED,
+        param_access: |fsi|::ACCESS_OWNED,
+        token_type: 9u64,
+        param_type: 9u64,
+        result_kind: |fsi|::RESULT_UNIT,
+        result_is_shared_ref: false
+    };
+    require_true(|fsi|::validate_static_interrupt_lower(finish_spec) == |fsi|::ERR_OK);
+}
+
+public machine test_scalar_sources_widen_and_constants()
+    satisfies FloatsScalarsAndInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    let empty_e: |fsi|::ScalarDefEntry = |fsi|::ScalarDefEntry {
+        value_id: 0u64,
+        source_kind: |fsi|::SRC_NONE,
+        scalar_kind: |fsi|::SCALAR_BOOL,
+        int_signed: false,
+        int_bits: 0u16,
+        param_or_op_id: 0u64
+    };
+    let empty_arr: [|fsi|::ScalarDefEntry; 16] = [
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e,
+        empty_e
+    ];
+    mutable tables: |fsi|::ScalarTables = |fsi|::ScalarTables {
+        int_count: 0u64,
+        integers: empty_arr,
+        home_count: 0u64,
+        scalar_homes: empty_arr,
+        bool_count: 1u64,
+        booleans: [
+            |fsi|::ScalarDefEntry {
+                value_id: 50u64,
+                source_kind: |fsi|::SRC_BOOL_IMMEDIATE,
+                scalar_kind: |fsi|::SCALAR_BOOL,
+                int_signed: false,
+                int_bits: 0u16,
+                param_or_op_id: 5u64
+            },
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e,
+            empty_e
+        ],
+        float_count: 0u64,
+        floats: empty_arr,
+        block_param_count: 0u64,
+        block_params: empty_arr,
+        fn_param_count: 0u64,
+        fn_params: empty_arr
+    };
+
+    // Lower u16 constant -> widen u16 -> u64 and u16 -> i32; reject i32 -> u64 and nonreturning boundary.
+    require_true(|fsi|::lower_integer_constant_u64(@mutable tables, false, 1u64, 1u64, false, 16u16, true) == |fsi|::ERR_OK);
+    require_true(|fsi|::lower_integer_constant_u64(@mutable tables, false, 2u64, 1u64, false, 16u16, true) == |fsi|::ERR_DUPLICATE_VALUE);
+    require_true(|fsi|::lower_integer_constant_u64(@mutable tables, true, 3u64, 2u64, false, 16u16, true) == |fsi|::ERR_UNSUPPORTED_IN_UNIT);
+    require_true(|fsi|::lower_integer_constant_u64(@mutable tables, false, 4u64, 2u64, false, 16u16, false) == |fsi|::ERR_CONST_OUTSIDE_TYPE);
+
+    require_true(|fsi|::lower_integer_widen(@mutable tables, false, 5u64, 2u64, 1u64, false, 16u16, false, 64u16) == |fsi|::ERR_OK);
+    require_true(|fsi|::lower_integer_widen(@mutable tables, false, 6u64, 3u64, 1u64, false, 16u16, true, 32u16) == |fsi|::ERR_OK);
+    // Reject signed -> unsigned widen.
+    require_true(|fsi|::lower_integer_widen(@mutable tables, false, 7u64, 4u64, 3u64, true, 32u16, false, 64u16) == |fsi|::ERR_WIDEN_TYPE_MISMATCH);
+
+    // Runtime index resolution: empty fast path, valid u64 index, reject bool index.
+    let empty_sel: |fsi|::RuntimeIndexSelector = |fsi|::RuntimeIndexSelector { index_value: 0u64, stride: 0u64, extent: 0u64 };
+    let good_runs: [|fsi|::RuntimeIndexSelector; 4] = [
+        |fsi|::RuntimeIndexSelector { index_value: 2u64, stride: 8u64, extent: 16u64 },
+        empty_sel,
+        empty_sel,
+        empty_sel
+    ];
+    let bad_runs: [|fsi|::RuntimeIndexSelector; 4] = [
+        |fsi|::RuntimeIndexSelector { index_value: 50u64, stride: 8u64, extent: 16u64 },
+        empty_sel,
+        empty_sel,
+        empty_sel
+    ];
+    require_true(|fsi|::validate_runtime_indices(@tables, @good_runs, 0u64) == |fsi|::ERR_OK);
+    require_true(|fsi|::validate_runtime_indices(@tables, @good_runs, 1u64) == |fsi|::ERR_OK);
+    require_true(|fsi|::validate_runtime_indices(@tables, @bad_runs, 1u64) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
+}

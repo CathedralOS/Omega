@@ -108,12 +108,13 @@ pub(crate) fn lower(
         }
         _ => return Err(invalid()),
     };
+    let indices = super::scalar_sources::projection_indices(function, types, live, token)?;
     operations.push(TargetUnitOperation::StaticInterrupt {
         psi_operation: *psi_operation,
         boundary: *boundary,
         operation,
         token: token.clone(),
-        indices: super::scalar_sources::projection_indices(function, types, live, token)?,
+        indices,
         result_home,
     });
     provenance.operations.push(*psi_operation);
