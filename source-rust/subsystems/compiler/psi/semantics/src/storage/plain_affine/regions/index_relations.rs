@@ -791,8 +791,12 @@ impl IndexRelations {
                 }
             }
         }
-        let mut edge_facts_by_slot: Vec<Vec<(BoolFact, bool)>> = vec![Vec::new(); block_count];
+        let mut raw_edge_facts: Vec<(usize, BoolFact, bool)> = Vec::new();
         if let Some(module) = module {
+            let mut machines_by_id: Option<
+                Vec<(semantic_vocabulary::MachineId, &TerminalMachine)>,
+            > = None;
+            let mut call_facts: Vec<(BoolFact, bool)> = Vec::new();
             for block in &machine.blocks {
                 let Some(slot) = slot_of(block.id) else {
                     continue;
@@ -810,13 +814,28 @@ impl IndexRelations {
                         } => (*callee, arguments),
                         _ => continue,
                     };
-                    let Some(callee) =
-                        crate::exactly_one::exactly_one(module.machines.iter(), |candidate| {
-                            candidate.id == callee_id
-                        })
+                    let sorted_machines = machines_by_id.get_or_insert_with(|| {
+                        let mut list: Vec<_> = module
+                            .machines
+                            .iter()
+                            .map(|candidate| (candidate.id, candidate))
+                            .collect();
+                        if list.len() > 1 && !list.is_sorted_by_key(|&(id, _)| id) {
+                            list.sort_unstable_by_key(|&(id, _)| id);
+                        }
+                        list
+                    });
+                    let Ok(pos) = sorted_machines.binary_search_by_key(&callee_id, |&(id, _)| id)
                     else {
                         continue;
                     };
+                    if (pos > 0 && sorted_machines[pos - 1].0 == callee_id)
+                        || (pos + 1 < sorted_machines.len()
+                            && sorted_machines[pos + 1].0 == callee_id)
+                    {
+                        continue;
+                    }
+                    let callee = sorted_machines[pos].1;
                     let TerminalMachineResult::Scalar(signature) = &callee.result else {
                         continue;
                     };
@@ -844,19 +863,23 @@ impl IndexRelations {
                     if !valid {
                         continue;
                     }
+                    call_facts.clear();
                     for clause in &callee.contract.ensures {
                         collect_call_ensures_facts(
                             &clause.proposition,
                             0,
                             &bindings,
                             signature.id,
-                            &mut edge_facts_by_slot[slot],
+                            &mut call_facts,
                         );
+                    }
+                    for (fact, truth) in call_facts.drain(..) {
+                        raw_edge_facts.push((slot, fact, truth));
                     }
                 }
             }
         }
-        let record_block_args = |edge_facts_by_slot: &mut [Vec<(BoolFact, bool)>],
+        let record_block_args = |raw_edge_facts: &mut Vec<(usize, BoolFact, bool)>,
                                  target: BlockId,
                                  arguments: &[ValueId]| {
             let Some(slot) = slot_of(target) else {
@@ -873,7 +896,7 @@ impl IndexRelations {
                     sorted_get(&terms, &parameter.id).cloned(),
                     sorted_get(&terms, argument).cloned(),
                 ) {
-                    edge_facts_by_slot[slot].push((BoolFact::Equal(param_term, arg_term), true));
+                    raw_edge_facts.push((slot, BoolFact::Equal(param_term, arg_term), true));
                 }
             }
         };
@@ -882,20 +905,16 @@ impl IndexRelations {
                 Terminator::Jump {
                     target, arguments, ..
                 } => {
-                    record_block_args(&mut edge_facts_by_slot, *target, arguments);
+                    record_block_args(&mut raw_edge_facts, *target, arguments);
                 }
                 Terminator::Conditional {
                     condition,
                     when_true,
                     when_false,
                 } => {
+                    record_block_args(&mut raw_edge_facts, when_true.target, &when_true.arguments);
                     record_block_args(
-                        &mut edge_facts_by_slot,
-                        when_true.target,
-                        &when_true.arguments,
-                    );
-                    record_block_args(
-                        &mut edge_facts_by_slot,
+                        &mut raw_edge_facts,
                         when_false.target,
                         &when_false.arguments,
                     );
@@ -903,37 +922,44 @@ impl IndexRelations {
                         if let Some(slot) = slot_of(when_true.target)
                             && incoming_count[slot] == 1
                         {
-                            edge_facts_by_slot[slot].push((fact.clone(), true));
+                            raw_edge_facts.push((slot, fact.clone(), true));
                         }
                         if let Some(slot) = slot_of(when_false.target)
                             && incoming_count[slot] == 1
                         {
-                            edge_facts_by_slot[slot].push((fact.clone(), false));
+                            raw_edge_facts.push((slot, fact.clone(), false));
                         }
                     }
                 }
                 _ => {}
             }
         }
-        let block_edge_facts: Vec<_> = edge_facts_by_slot
-            .into_iter()
-            .enumerate()
-            .filter_map(|(slot, facts)| {
-                (!facts.is_empty()).then(|| {
-                    (
-                        BlockId::new(slot as u64 + 1).expect("block slot is nonzero"),
-                        facts,
-                    )
-                })
-            })
-            .collect();
+        let mut block_fact_spans: Vec<(BlockId, usize, usize)> = Vec::new();
+        if !raw_edge_facts.is_empty() {
+            if raw_edge_facts.len() > 1 && !raw_edge_facts.is_sorted_by_key(|&(slot, _, _)| slot) {
+                raw_edge_facts.sort_by_key(|&(slot, _, _)| slot);
+            }
+            let mut cursor = 0usize;
+            while cursor < raw_edge_facts.len() {
+                let slot = raw_edge_facts[cursor].0;
+                let start = cursor;
+                while cursor < raw_edge_facts.len() && raw_edge_facts[cursor].0 == slot {
+                    cursor += 1;
+                }
+                block_fact_spans.push((
+                    BlockId::new(slot as u64 + 1).expect("block slot is nonzero"),
+                    start,
+                    cursor,
+                ));
+            }
+        }
         let mut entry_bounds = IndexBounds::default();
         for clause in &machine.contract.requires {
             entry_bounds.assume_proposition(clause, 0);
         }
         entry_bounds.close();
         let mut block_bounds = Vec::new();
-        if !block_edge_facts.is_empty()
+        if !block_fact_spans.is_empty()
             && let Some(doms) = &dominators
         {
             block_bounds.resize(block_count, None);
@@ -942,10 +968,10 @@ impl IndexRelations {
                     continue;
                 };
                 let mut bounds: Option<IndexBounds> = None;
-                for (guarded, facts) in &block_edge_facts {
-                    if doms.dominates(*guarded, block.id) {
+                for &(guarded, start, end) in &block_fact_spans {
+                    if doms.dominates(guarded, block.id) {
                         let target = bounds.get_or_insert_with(|| entry_bounds.clone());
-                        for (fact, truth) in facts {
+                        for (_, fact, truth) in &raw_edge_facts[start..end] {
                             fact.assume(*truth, target);
                         }
                     }

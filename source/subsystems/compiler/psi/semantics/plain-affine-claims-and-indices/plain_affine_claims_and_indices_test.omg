@@ -302,3 +302,32 @@ public machine test_fast_binding_validation_and_sorted_vacancy_windows()
     assert_true(windows[1u64].place == 20u64 && windows[1u64].path.seg0 == 2u64);
     assert_true(windows[2u64].place == 30u64 && windows[2u64].path.seg0 == 1u64);
 }
+
+public machine test_csr_block_edge_facts_bucketing()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    let raw_facts: [|irt|::RawBlockEdgeFact; 4] = [
+        |irt|::RawBlockEdgeFact { block_slot: 2u32, fact_id: 10u32, truth: true },
+        |irt|::RawBlockEdgeFact { block_slot: 0u32, fact_id: 11u32, truth: false },
+        |irt|::RawBlockEdgeFact { block_slot: 2u32, fact_id: 12u32, truth: false },
+        |irt|::RawBlockEdgeFact { block_slot: 1u32, fact_id: 13u32, truth: true }
+    ];
+    mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable bucketed: [|irt|::RawBlockEdgeFact; 4] = [
+        raw_facts[0u64],
+        raw_facts[0u64],
+        raw_facts[0u64],
+        raw_facts[0u64]
+    ];
+
+    let total: u64 = |irt|::bucket_block_edge_facts_csr(3u64, @raw_facts[..], @mutable cursors[..], @mutable offsets[..], @mutable bucketed[..]);
+    assert_true(total == 4u64);
+    // Slot 0: [0..1), Slot 1: [1..2), Slot 2: [2..4)
+    assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 1u64 && offsets[2u64] == 2u64 && offsets[3u64] == 4u64);
+    assert_true(bucketed[0u64].fact_id == 11u32 && !bucketed[0u64].truth);
+    assert_true(bucketed[1u64].fact_id == 13u32 && bucketed[1u64].truth);
+    assert_true(bucketed[2u64].fact_id == 10u32 && bucketed[2u64].truth);
+    assert_true(bucketed[3u64].fact_id == 12u32 && !bucketed[3u64].truth);
+}
