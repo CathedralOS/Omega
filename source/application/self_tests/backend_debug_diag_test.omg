@@ -489,7 +489,7 @@ machine test_g8_e2e_multi_fn_unwind_line(
     let ok_pe: bool = ok_2 && |pe64|::emit_pe64_debug(out, 2, @ut, @lm, @pdb[..], @mutable img);
     let dd3_sz: u32 = rd_u32_le(@img.bytes[..], 292);
 
-    // Negative twin: unchecked CheckState (cs.ok == false) refused by emit_x64_append_debug:
+    // The driver refuses an unchecked body even with debug recording enabled.
     cs.ok = false;
     let neg_unchecked: bool = !|x64_fixture|::append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm);
 

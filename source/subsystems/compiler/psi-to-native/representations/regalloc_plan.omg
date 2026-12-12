@@ -5,9 +5,8 @@ This file implements MARK III's stack-local linear-scan register allocator and
 peephole analysis (`psi-to-native/regalloc.omg`) for both x86-64 (Win64 /
 SysV64) and AArch64 (AAPCS64 / Windows ARM64).
 
-`RegAllocPlan` (~4.9 KiB) lives strictly as a stack local inside
-`emit_x64_append` / `emit_arm64_append` — adding zero bytes to `TerminalMachine`,
-`CheckState`, `CfgStates`, `ProgramArena`, or `OutputBuffer`.
+The driver carries selected operations and allocation together in a per-body
+`RegAllocPlan`. Neither target-specific choice is stored on Terminal Psi.
 
 Single-pass O(N) live-interval construction (`val_def[512]`, `val_last_use[512]`),
 CFG & self-tail-call backedge extension (<= 8 backedges), scalar `Place`

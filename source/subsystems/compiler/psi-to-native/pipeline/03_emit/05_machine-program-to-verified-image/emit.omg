@@ -12,25 +12,6 @@ use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_plan.omg as xpln;
 
-public machine lifecycle_example(
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |chk|::CheckState,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool {
-    |arena|::reset_program(prog);
-    |psi|::reset_terminal_machine(ir);
-    ir.ret_type = |psi|::TY_U8;
-    _ = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U8, def_inst: 1, src_tok: 0 }, 0);
-    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U8, dst: 1, arg0: 0, arg1: 0, imm: 42, src_tok: 0 }, 0);
-    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U8, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
-    ir.ok = true;
-    cs.ok = true;
-    let emit_ok: bool = emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out);
-    emit_ok && out.ok && out.len > 0 && out.len <= 16 && out.bytes[out.len - 1] == 195 // 0xC3 = ret (frameless leaf!)
-}
-
 // --- Low-level byte writers (little-endian) ---
 
 // Deref field write through `@mutable`/`@write` (positive `+f_off`, width-aware or aggregate copy):

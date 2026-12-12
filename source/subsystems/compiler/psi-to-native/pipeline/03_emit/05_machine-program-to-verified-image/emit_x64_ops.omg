@@ -3906,11 +3906,6 @@ public machine emit_win64_prologue_checked(
     }
 }
 
-// --- M22 Debug & Unwind Recording Wrapper (`emit_x64_append_debug`) ---
-// Preserves `emit_x64_append` verbatim for Layers 1-14 while recording exact
-// M21 `RegAllocPlan` unwind metadata (handling frameless leaves `prologue_size == 0`
-// and framed prologues) and monotonic block-level source line entries.
-
 // Pure-SSE2 packed SIMD extension emitter for `emit_x64_plan.omg` (pk 156..=183).
 public machine emit_pk_x64_wave_z2(
     out: @mutable |obuf|::OutputBuffer,

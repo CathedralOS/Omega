@@ -597,7 +597,9 @@ machine emit_lifecycle_example(
     crashes? Trap
     terminates?
 {
-    |fix|::require_true(|emit|::lifecycle_example(prog, ir, cs, out));
+    let src: [u8; 29] = "machine main() -> u8 { 42u8 }";
+    let ok: bool = compile_full(@src[..], ts, prog, mono, ir, cs, out);
+    |fix|::require_true(ok && out.ok && out.len > 0 && out.len <= 16 && out.bytes[out.len - 1] == 195);
 }
 
 machine emit_add_consts(
