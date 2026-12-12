@@ -725,3 +725,143 @@ public machine resolve_field_bytes(
             }
     }
 }
+
+public data ViewPlaceHome [copy] {
+    place_id: u64;
+    backing_register: u32;
+}
+
+machine lower_bound_view_home_span(
+    homes: @[ViewPlaceHome],
+    home_count: u64,
+    place_id: u64,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires home_count <= homes.length && low_index <= home_count && span_length <= home_count - low_index
+    ensures result <= home_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= home_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match homes[mid_index].place_id < place_id {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= home_count && remaining_span <= home_count - next_low {
+                                true -> lower_bound_view_home_span(homes, home_count, place_id, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_view_home_span(homes, home_count, place_id, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine upper_bound_view_home_span(
+    homes: @[ViewPlaceHome],
+    home_count: u64,
+    place_id: u64,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires home_count <= homes.length && low_index <= home_count && span_length <= home_count - low_index
+    ensures result <= home_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= home_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match homes[mid_index].place_id <= place_id {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= home_count && remaining_span <= home_count - next_low {
+                                true -> upper_bound_view_home_span(homes, home_count, place_id, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> upper_bound_view_home_span(homes, home_count, place_id, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine shift_view_homes_right_loop(
+    homes: @mutable [ViewPlaceHome],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires cursor_index < homes.length && insert_index <= cursor_index
+    terminates by cursor_index - insert_index
+{
+    transition (cursor_index == insert_index) {
+        true -> {},
+        false -> {
+            homes[cursor_index] = homes[cursor_index - 1u64];
+            shift_view_homes_right_loop(homes, insert_index, cursor_index - 1u64)
+        }
+    }
+}
+
+// Mirrors `Transport::{push_view, push_element_view}` in `structural.rs`.
+public machine insert_view_home_sorted(
+    homes: @mutable [ViewPlaceHome],
+    home_count: u64,
+    entry: ViewPlaceHome
+) -> u64
+    requires home_count <= homes.length
+    ensures result <= homes.length
+{
+    match home_count >= homes.length {
+        true -> home_count,
+        false -> {
+            match home_count == 0u64 || homes[home_count - 1u64].place_id <= entry.place_id {
+                true -> {
+                    homes[home_count] = entry;
+                    home_count + 1u64
+                },
+                false -> {
+                    let insert_index: u64 = upper_bound_view_home_span(homes, home_count, entry.place_id, 0u64, home_count);
+                    shift_view_homes_right_loop(homes, insert_index, home_count);
+                    homes[insert_index] = entry;
+                    home_count + 1u64
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Transport::{view, element_view}` in `structural.rs`.
+public machine find_view_home_sorted(
+    homes: @[ViewPlaceHome],
+    home_count: u64,
+    place_id: u64
+) -> u64
+    requires home_count <= homes.length
+    ensures result <= home_count
+{
+    let start_index: u64 = lower_bound_view_home_span(homes, home_count, place_id, 0u64, home_count);
+    match start_index < home_count && homes[start_index].place_id == place_id {
+        true -> start_index,
+        false -> home_count
+    }
+}

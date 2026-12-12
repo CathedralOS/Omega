@@ -1406,10 +1406,12 @@ struct LiveFloatRegister {
 #[derive(Default)]
 pub(crate) struct LiveFloatRegisters {
     /// Entry float-register parameters kept in `VECTOR128` across barrier-free
-    /// blocks. Never mutated after function entry.
+    /// blocks, sorted by `value`. Never mutated after function entry.
     entry_entries: Vec<LiveFloatRegister>,
     /// Per-segment live `VECTOR128` values (cleared on block start and barriers).
     entries: Vec<LiveFloatRegister>,
+    /// Number of non-`vec_only` GPR-shadowed entries currently in `entries`.
+    shadow_count: usize,
     /// Set to `true` after a vector-clobbering barrier in the current block;
     /// reset to `false` at each block start. Prevents accidental lookup of
     /// `entry_entries` after a barrier within the same block.
@@ -1419,11 +1421,13 @@ pub(crate) struct LiveFloatRegisters {
 impl LiveFloatRegisters {
     pub(crate) fn begin_block(&mut self) {
         self.entries.clear();
+        self.shadow_count = 0;
         self.entry_clobbered_in_block = false;
     }
 
     pub(crate) fn on_barrier(&mut self) {
         self.entries.clear();
+        self.shadow_count = 0;
         self.entry_clobbered_in_block = true;
     }
 
@@ -1434,13 +1438,25 @@ impl LiveFloatRegisters {
         definition_site: ValueDefinitionSite,
         scalar_type: ClosedScalarType,
     ) {
-        self.entry_entries.push(LiveFloatRegister {
+        let entry = LiveFloatRegister {
             value,
             register,
             definition_site,
             scalar_type,
             vec_only: true,
-        });
+        };
+        if self
+            .entry_entries
+            .last()
+            .is_none_or(|last| last.value <= value)
+        {
+            self.entry_entries.push(entry);
+        } else {
+            let insert_index = self
+                .entry_entries
+                .partition_point(|existing| existing.value <= value);
+            self.entry_entries.insert(insert_index, entry);
+        }
     }
 
     fn lookup(&self, value: ValueId) -> Option<(VirtualRegisterId, ClosedScalarType)> {
@@ -1455,10 +1471,17 @@ impl LiveFloatRegisters {
         if let Some(entry) = self.entries.iter().find(|entry| entry.value == value) {
             return Some((entry.register, entry.definition_site, entry.scalar_type));
         }
-        if !self.entry_clobbered_in_block
-            && let Some(entry) = self.entry_entries.iter().find(|entry| entry.value == value)
-        {
-            return Some((entry.register, entry.definition_site, entry.scalar_type));
+        if !self.entry_clobbered_in_block {
+            let start_index = self
+                .entry_entries
+                .partition_point(|entry| entry.value < value);
+            if let Some(entry) = self
+                .entry_entries
+                .get(start_index)
+                .filter(|entry| entry.value == value)
+            {
+                return Some((entry.register, entry.definition_site, entry.scalar_type));
+            }
         }
         None
     }
@@ -1491,12 +1514,13 @@ impl LiveFloatRegisters {
         max_shadows: usize,
     ) {
         if !vec_only {
-            let shadow_count = self.entries.iter().filter(|entry| !entry.vec_only).count();
-            if shadow_count >= max_shadows
+            if self.shadow_count >= max_shadows
                 && let Some(evict) = self.entries.iter().position(|entry| !entry.vec_only)
             {
                 self.entries.remove(evict);
+                self.shadow_count -= 1;
             }
+            self.shadow_count += 1;
         }
         self.entries.push(LiveFloatRegister {
             value,

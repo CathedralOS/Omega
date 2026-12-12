@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -199,4 +198,25 @@ public machine test_view_backing_roots_and_field_bytes()
         false,
         0u64
     ).ok);
+
+    // Sorted view-home insertion & first-entry lookup (mirrors Transport::view / push_view).
+    mutable homes: [|bve|::ViewPlaceHome; 4] = [
+        |bve|::ViewPlaceHome { place_id: 0u64, backing_register: 0u32 },
+        |bve|::ViewPlaceHome { place_id: 0u64, backing_register: 0u32 },
+        |bve|::ViewPlaceHome { place_id: 0u64, backing_register: 0u32 },
+        |bve|::ViewPlaceHome { place_id: 0u64, backing_register: 0u32 }
+    ];
+    let c1: u64 = |bve|::insert_view_home_sorted(@mutable homes[..], 0u64, |bve|::ViewPlaceHome { place_id: 20u64, backing_register: 2u32 });
+    let c2: u64 = |bve|::insert_view_home_sorted(@mutable homes[..], c1, |bve|::ViewPlaceHome { place_id: 5u64, backing_register: 1u32 });
+    let c3: u64 = |bve|::insert_view_home_sorted(@mutable homes[..], c2, |bve|::ViewPlaceHome { place_id: 20u64, backing_register: 9u32 });
+    let c4: u64 = |bve|::insert_view_home_sorted(@mutable homes[..], c3, |bve|::ViewPlaceHome { place_id: 12u64, backing_register: 3u32 });
+    assert_true(c4 == 4u64);
+    let idx5: u64 = |bve|::find_view_home_sorted(@homes[..], c4, 5u64);
+    let idx12: u64 = |bve|::find_view_home_sorted(@homes[..], c4, 12u64);
+    let idx20: u64 = |bve|::find_view_home_sorted(@homes[..], c4, 20u64);
+    let idx99: u64 = |bve|::find_view_home_sorted(@homes[..], c4, 99u64);
+    assert_true(idx5 == 0u64 && homes[idx5].backing_register == 1u32);
+    assert_true(idx12 == 1u64 && homes[idx12].backing_register == 3u32);
+    assert_true(idx20 == 2u64 && homes[idx20].backing_register == 2u32);
+    assert_true(idx99 == 4u64);
 }
