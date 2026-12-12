@@ -8,11 +8,60 @@ use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
 use selected_instructions::SelectedBlockId;
 use target::Architecture;
 
+enum BlockPositions<'a> {
+    Empty,
+    Direct(&'a [machine_code::ResolvedSelectedBlockLayout]),
+    Sorted(Vec<(SelectedBlockId, usize)>),
+}
+
+impl<'a> BlockPositions<'a> {
+    fn from_blocks(blocks: &'a [machine_code::ResolvedSelectedBlockLayout]) -> Self {
+        if blocks.is_sorted_by_key(|block| block.block) {
+            return Self::Direct(blocks);
+        }
+        let mut positions: Vec<(SelectedBlockId, usize)> = blocks
+            .iter()
+            .enumerate()
+            .map(|(block_index, block)| (block.block, block_index))
+            .collect();
+        positions.sort_unstable_by_key(|(id, _)| *id);
+        Self::Sorted(positions)
+    }
+
+    #[inline]
+    fn find(&self, id: SelectedBlockId) -> Option<usize> {
+        match self {
+            Self::Empty => None,
+            Self::Direct(blocks) => {
+                let hint = id.0 as usize;
+                if let Some(block) = blocks.get(hint)
+                    && block.block == id
+                {
+                    return Some(hint);
+                }
+                blocks.binary_search_by_key(&id, |block| block.block).ok()
+            }
+            Self::Sorted(positions) => {
+                let hint = id.0 as usize;
+                if let Some(&(block_id, index)) = positions.get(hint)
+                    && block_id == id
+                {
+                    return Some(index);
+                }
+                positions
+                    .binary_search_by_key(&id, |(block_id, _)| *block_id)
+                    .ok()
+                    .map(|block_lookup_index| positions[block_lookup_index].1)
+            }
+        }
+    }
+}
+
 /// Resolve terminal destinations across trampoline chains via O(B) path
 /// compression without trusting any rewritten intermediate branch.
 /// Cycles and their predecessors have no terminal destination.
-struct TrampolineExits {
-    positions: Vec<(SelectedBlockId, usize)>,
+struct TrampolineExits<'a> {
+    positions: BlockPositions<'a>,
     destinations: Vec<Option<(SelectedBlockId, u64)>>,
 }
 
@@ -27,34 +76,20 @@ fn trampoline_target(block: &machine_code::ResolvedSelectedBlockLayout) -> Optio
     }
 }
 
-impl TrampolineExits {
-    fn from_function(function: &ResolvedSelectedFunctionLayout) -> Self {
+impl<'a> TrampolineExits<'a> {
+    fn from_function(function: &'a ResolvedSelectedFunctionLayout) -> Self {
         if !function
             .blocks
             .iter()
             .any(|block| trampoline_target(block).is_some())
         {
             return Self {
-                positions: Vec::new(),
+                positions: BlockPositions::Empty,
                 destinations: Vec::new(),
             };
         }
         let count = function.blocks.len();
-        let mut positions: Vec<(SelectedBlockId, usize)> = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(block_index, block)| (block.block, block_index))
-            .collect();
-        if !positions.is_sorted_by_key(|(id, _)| *id) {
-            positions.sort_unstable_by_key(|(id, _)| *id);
-        }
-        let find_block_index = |id: SelectedBlockId| -> Option<usize> {
-            positions
-                .binary_search_by_key(&id, |(block_id, _)| *block_id)
-                .ok()
-                .map(|block_lookup_index| positions[block_lookup_index].1)
-        };
+        let positions = BlockPositions::from_blocks(&function.blocks);
 
         #[derive(Clone, Copy)]
         enum State {
@@ -69,7 +104,7 @@ impl TrampolineExits {
             .iter()
             .map(|block| {
                 if let Some(target_block) = trampoline_target(block) {
-                    match find_block_index(target_block) {
+                    match positions.find(target_block) {
                         Some(next_block_index) => State::Forward(next_block_index),
                         None => State::Cycle,
                     }
@@ -81,6 +116,9 @@ impl TrampolineExits {
 
         let mut path = Vec::new();
         for start_block_index in 0..count {
+            if !matches!(states[start_block_index], State::Forward(_)) {
+                continue;
+            }
             let mut current_block_index = start_block_index;
             let exit = loop {
                 match states[current_block_index] {
@@ -113,14 +151,8 @@ impl TrampolineExits {
     }
 
     fn get(&self, id: SelectedBlockId) -> Option<(SelectedBlockId, u64)> {
-        if self.positions.is_empty() {
-            return None;
-        }
-        let block_lookup_index = self
-            .positions
-            .binary_search_by_key(&id, |(block_id, _)| *block_id)
-            .ok()?;
-        self.destinations[self.positions[block_lookup_index].1]
+        let index = self.positions.find(id)?;
+        self.destinations[index]
     }
 }
 

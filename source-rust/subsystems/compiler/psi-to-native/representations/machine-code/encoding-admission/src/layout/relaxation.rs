@@ -164,16 +164,32 @@ impl<'a> BlockOffsets<'a> {
         Self::Sorted(entries)
     }
 
+    #[inline]
     pub(super) fn get(&self, block: selected_instructions::SelectedBlockId) -> Option<u64> {
+        let hint = block.0 as usize;
         match self {
-            Self::Direct(blocks) => blocks
-                .binary_search_by_key(&block, |entry| entry.block)
-                .ok()
-                .map(|pos| blocks[pos].offset),
-            Self::Sorted(entries) => entries
-                .binary_search_by_key(&block, |(id, _)| *id)
-                .ok()
-                .map(|pos| entries[pos].1),
+            Self::Direct(blocks) => {
+                if let Some(entry) = blocks.get(hint)
+                    && entry.block == block
+                {
+                    return Some(entry.offset);
+                }
+                blocks
+                    .binary_search_by_key(&block, |entry| entry.block)
+                    .ok()
+                    .map(|pos| blocks[pos].offset)
+            }
+            Self::Sorted(entries) => {
+                if let Some(&(id, offset)) = entries.get(hint)
+                    && id == block
+                {
+                    return Some(offset);
+                }
+                entries
+                    .binary_search_by_key(&block, |(id, _)| *id)
+                    .ok()
+                    .map(|pos| entries[pos].1)
+            }
         }
     }
 }
