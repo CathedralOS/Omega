@@ -141,7 +141,8 @@ impl Trial<'_, '_> {
         None
     }
 
-    fn improve(&mut self, preference: &PreservationPreference) -> Option<()> {
+    fn coalesce(&mut self) -> Option<bool> {
+        let mut changed = false;
         for index in 0..self.domains.len() {
             for row in self.copies.get_domain_affinities(index) {
                 self.charge()?;
@@ -156,9 +157,18 @@ impl Trial<'_, '_> {
                     self.undo(0);
                 } else {
                     self.changes.clear();
+                    changed = true;
                 }
             }
         }
+        Some(changed)
+    }
+
+    fn improve(&mut self, preference: &PreservationPreference) -> Option<()> {
+        // An exchange can free a view for an earlier copy. Each completed
+        // rescan either stops or strictly decreases the number of misses.
+        // All scans share one budget.
+        while self.coalesce()? {}
 
         // Retire a singly occupied preserved view into unused caller-clobbered
         // capacity. No existing match may be split and no new save is introduced.

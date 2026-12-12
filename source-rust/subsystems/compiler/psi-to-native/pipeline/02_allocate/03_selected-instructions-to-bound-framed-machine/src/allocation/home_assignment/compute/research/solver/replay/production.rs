@@ -133,3 +133,74 @@ fn exchanges_close_recorded_gaps_with_unit_weights() {
         );
     }
 }
+
+#[test]
+fn late_exchange_releases_an_earlier_copy_target() {
+    let target = NativeTarget::windows_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let [first, second, third] = ["rax", "rcx", "rdx"].map(|name| {
+        usize::from(
+            environment
+                .physical()
+                .model()
+                .view_named(name)
+                .unwrap()
+                .id
+                .0,
+        )
+    });
+    // The first copy cannot displace domain 2 into rcx. Only the later
+    // copy moves it into rdx, making the first copy possible on a rescan.
+    let problem = Problem {
+        views: Vec::new(),
+        domains: vec![
+            vec![first, second],
+            vec![first],
+            vec![first, third],
+            vec![third],
+        ],
+        interference: vec![(0, 2)],
+        early: vec![],
+        copies: vec![(0, 1), (2, 3)],
+    };
+    assert_eq!(
+        apply(&problem, &[second, first, first, third], target),
+        [first, first, third, third]
+    );
+}
+
+#[test]
+fn blocked_exchange_rolls_back_when_a_follower_would_clobber_an_alias() {
+    let target = NativeTarget::windows_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let [wanted, current, alias] = ["rax", "rcx", "eax"].map(|name| {
+        usize::from(
+            environment
+                .physical()
+                .model()
+                .view_named(name)
+                .unwrap()
+                .id
+                .0,
+        )
+    });
+    let mut problem = Problem {
+        views: Vec::new(),
+        domains: vec![
+            vec![wanted, current],
+            vec![wanted],
+            vec![wanted, current],
+            vec![alias],
+        ],
+        interference: vec![],
+        early: vec![(2, 3)],
+        copies: vec![(0, 1), (0, 2)],
+    };
+    let incumbent = [current, wanted, current, alias];
+    assert_eq!(apply(&problem, &incumbent, target), incumbent);
+    problem.early.clear();
+    assert_eq!(
+        apply(&problem, &incumbent, target),
+        [wanted, wanted, wanted, alias]
+    );
+}
