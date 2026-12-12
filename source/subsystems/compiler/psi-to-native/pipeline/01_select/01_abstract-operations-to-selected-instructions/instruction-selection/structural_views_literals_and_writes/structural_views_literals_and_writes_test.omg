@@ -70,3 +70,26 @@ public machine test_element_view_write_and_byte_view_field_store()
     let s_whole_mut: |sv|::ByteViewFieldStorePlan = |sv|::plan_byte_view_field_store(false, false, |sv|::ACCESS_MUTABLE_BORROW, 1u64, 2u64, true, true, 0u64);
     assert_true(!s_whole_mut.valid);
 }
+
+public machine test_byte_views_length_read_and_backing_index()
+    satisfies StructuralViewsLiteralsAndWritesTests::run
+    crashes? Trap
+{
+    assert_true(|sv|::plan_byte_sequence_length_route(true, false, 0u64, true, false, false) == |sv|::BYTE_LENGTH_ROUTE_BOUNDED_CONST);
+    assert_true(|sv|::plan_byte_sequence_length_route(false, true, 0u64, true, true, true) == |sv|::BYTE_LENGTH_ROUTE_VIEW_ALIAS);
+    assert_true(|sv|::plan_byte_sequence_length_route(false, true, 8u64, true, true, true) == |sv|::BYTE_LENGTH_ROUTE_INVALID);
+    assert_true(|sv|::plan_byte_sequence_length_route(false, false, 8u64, true, true, false) == |sv|::BYTE_LENGTH_ROUTE_VIEW_COPY);
+    assert_true(|sv|::plan_byte_sequence_length_route(false, false, 8u64, false, true, true) == |sv|::BYTE_LENGTH_ROUTE_PRIMITIVE_READ);
+    assert_true(|sv|::plan_byte_sequence_length_route(false, false, 0u64, true, false, false) == |sv|::BYTE_LENGTH_ROUTE_INVALID);
+
+    assert_true(|sv|::classify_byte_sequence_read_form(true, 8u64) == |sv|::BYTE_READ_FORM_LOAD8_INDEXED);
+    assert_true(|sv|::classify_byte_sequence_read_form(true, 32u64) == |sv|::BYTE_READ_FORM_ADDR_LOAD32);
+    assert_true(|sv|::classify_byte_sequence_read_form(true, 64u64) == |sv|::BYTE_READ_FORM_ADDR_LOAD64);
+    assert_true(|sv|::classify_byte_sequence_read_form(true, 16u64) == |sv|::BYTE_READ_FORM_INVALID);
+    assert_true(|sv|::classify_byte_sequence_read_form(false, 8u64) == |sv|::BYTE_READ_FORM_INVALID);
+
+    assert_true(|sv|::classify_byte_backing_index_mode(false, true, 0u64) == |sv|::BACKING_INDEX_RAW);
+    assert_true(|sv|::classify_byte_backing_index_mode(true, true, 0u64) == |sv|::BACKING_INDEX_FOLDED_ZERO);
+    assert_true(|sv|::classify_byte_backing_index_mode(true, true, 12u64) == |sv|::BACKING_INDEX_FOLDED_IMMEDIATE);
+    assert_true(|sv|::classify_byte_backing_index_mode(true, false, 0u64) == |sv|::BACKING_INDEX_DYNAMIC_ADD);
+}

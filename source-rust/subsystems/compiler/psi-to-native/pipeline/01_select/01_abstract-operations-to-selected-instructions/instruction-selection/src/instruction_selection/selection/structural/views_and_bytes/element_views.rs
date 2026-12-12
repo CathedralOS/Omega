@@ -1,5 +1,5 @@
 use crate::instruction_selection::SelectedInstructionError;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::add_scaled_stride;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::add_scaled_stride_lazy;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::obligation_provenance;
@@ -29,8 +29,10 @@ pub(crate) fn element_observation(
             length_byte_offset,
             ..
         } => {
-            if source.path.is_empty() && builder.transport.element_view(source.place).is_some() {
-                element_view_length(builder, row, source.place, *length_byte_offset)
+            if source.path.is_empty()
+                && let Some(view) = builder.transport.element_view(source.place).copied()
+            {
+                element_view_length_from_view(builder, row, view, *length_byte_offset)
             } else {
                 crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::read(
                     function, builder, row,
@@ -108,17 +110,17 @@ fn element_view_read(
         descriptor_operands::backing(function, builder, row, descriptor, indices)?
     };
     let address = if active_view.is_none() {
-        let prov = obligation_provenance(row, &[index, length], &[obligation]);
-        add_scaled_stride(
+        add_scaled_stride_lazy(
             builder,
             source,
             0,
             pointer,
             index_register,
             u64::from(stride),
-            prov.clone(),
-            prov.clone(),
-            prov,
+            true,
+            || obligation_provenance(row, &[index, length], &[obligation]),
+            || obligation_provenance(row, &[index, length], &[obligation]),
+            || obligation_provenance(row, &[index, length], &[obligation]),
         )?
     } else {
         let physical_index = scaled_element_index(
@@ -180,10 +182,10 @@ fn element_view_read(
     crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::normalize_storage_load(builder, definition, output)
 }
 
-fn element_view_length(
+fn element_view_length_from_view(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
-    source: PlaceId,
+    view: crate::instruction_selection::selection::element_view_homes::ElementViewHomes,
     length_byte_offset: u32,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     if length_byte_offset != 8 {
@@ -198,11 +200,6 @@ fn element_view_length(
     {
         return Err(invalid());
     }
-    let view = builder
-        .transport
-        .element_view(source)
-        .copied()
-        .ok_or_else(|| invalid())?;
     if row.ownership.is_empty()
         && let Some(reg) = builder.registers.get(view.element_length.0 as usize)
         && reg.class == builder.class
