@@ -48,7 +48,7 @@ pub(crate) fn optimize_function_fragment(
     } else {
         Vec::new()
     };
-    let mut foreign_sites = Vec::new();
+    let mut foreign_sites = ForeignSiteSet::default();
     let mut live_after_row = Vec::new();
     let mut aarch64_words = Vec::new();
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
@@ -415,33 +415,81 @@ fn shorten_x86_64_conditional_branches(
     changed
 }
 
-fn row_belongs_to_foreign_call(
-    row: &FunctionFragmentInstructionSpan,
-    foreign_sites: &[semantic_vocabulary::InvocationSite],
-) -> bool {
-    foreign_sites.iter().any(|site| match *site {
-        semantic_vocabulary::InvocationSite::Operation(operation) => {
-            row.provenance.operations.contains(&operation)
+#[derive(Default)]
+pub(super) struct ForeignSiteSet {
+    operations: Vec<semantic_vocabulary::OperationId>,
+    edges: Vec<semantic_vocabulary::EdgeId>,
+}
+
+impl ForeignSiteSet {
+    pub(super) fn populate_from_rows(&mut self, rows: &[FunctionFragmentInstructionSpan]) {
+        self.operations.clear();
+        self.edges.clear();
+        for row in rows {
+            if let FunctionFragmentControlProvenance::NormalizedForeignCall {
+                invocation_site,
+                ..
+            } = row.control
+            {
+                match invocation_site {
+                    semantic_vocabulary::InvocationSite::Operation(operation) => {
+                        self.operations.push(operation);
+                    }
+                    semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
+                    | semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
+                    | semantic_vocabulary::InvocationSite::Cleanup { edge, .. } => {
+                        self.edges.push(edge);
+                    }
+                }
+            }
         }
-        semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
-        | semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
-        | semantic_vocabulary::InvocationSite::Cleanup { edge, .. } => {
-            row.provenance.edges.contains(&edge)
+        if self.operations.len() > 1 {
+            if !self.operations.is_sorted() {
+                self.operations.sort_unstable();
+            }
+            self.operations.dedup();
         }
-    })
+        if self.edges.len() > 1 {
+            if !self.edges.is_sorted() {
+                self.edges.sort_unstable();
+            }
+            self.edges.dedup();
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_empty(&self) -> bool {
+        self.operations.is_empty() && self.edges.is_empty()
+    }
+
+    #[inline]
+    pub(super) fn matches_row(&self, row: &FunctionFragmentInstructionSpan) -> bool {
+        (!self.operations.is_empty()
+            && row
+                .provenance
+                .operations
+                .iter()
+                .any(|operation| self.operations.binary_search(operation).is_ok()))
+            || (!self.edges.is_empty()
+                && row
+                    .provenance
+                    .edges
+                    .iter()
+                    .any(|edge| self.edges.binary_search(edge).is_ok()))
+    }
 }
 
 fn is_region_eligible(
     row: &FunctionFragmentInstructionSpan,
     architecture: Architecture,
-    foreign_sites: &[semantic_vocabulary::InvocationSite],
+    foreign_sites: &ForeignSiteSet,
 ) -> bool {
     if row.branch.is_some()
         || row.internal_machine_fixup.is_some()
         || row.normalized_foreign_call_fixup.is_some()
         || row.image_address_fixup.is_some()
         || !matches!(row.control, FunctionFragmentControlProvenance::None)
-        || (!foreign_sites.is_empty() && row_belongs_to_foreign_call(row, foreign_sites))
+        || (!foreign_sites.is_empty() && foreign_sites.matches_row(row))
     {
         return false;
     }
@@ -456,22 +504,14 @@ fn optimize_block(
     rows: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
     block_live_out: u32,
-    foreign_sites: &mut Vec<semantic_vocabulary::InvocationSite>,
+    foreign_sites: &mut ForeignSiteSet,
     live_after_row: &mut Vec<u32>,
     aarch64_words: &mut Vec<Option<u32>>,
 ) -> bool {
     if rows.is_empty() {
         return false;
     }
-    foreign_sites.clear();
-    for row in rows.iter() {
-        if let FunctionFragmentControlProvenance::NormalizedForeignCall {
-            invocation_site, ..
-        } = row.control
-        {
-            foreign_sites.push(invocation_site);
-        }
-    }
+    foreign_sites.populate_from_rows(rows);
     let Some(first_eligible) = rows
         .iter()
         .position(|row| is_region_eligible(row, architecture, foreign_sites))
