@@ -133,6 +133,22 @@ fn requirement(
     Ok((owner, selected, application))
 }
 
+struct DeclaredNativeBindingRow<'request> {
+    span_key: (usize, usize, usize),
+    request: &'request ProductDeclarationRequest,
+    author: SymbolHandle,
+    resolved: (
+        SymbolHandle,
+        SymbolHandle,
+        Option<arena::Handle<crate::source_state::product_operand::ProductOperandApplication>>,
+    ),
+}
+
+fn request_span_key(request: &ProductDeclarationRequest) -> (usize, usize, usize) {
+    let span = request.source_span;
+    (span.source_id.0, span.span.start, span.span.end)
+}
+
 /// The bindings the Build of the package being compiled made, in the order
 /// it made them. Every request it authored must name a requirement,
 /// executed or not. Two bindings of one requirement for one target from one
@@ -156,6 +172,7 @@ pub fn collect(
     let mut authors_by_request = formations
         .iter()
         .filter(|(request, _)| request.operation == BuildOperation::NativeBinding);
+    let mut declared_rows = Vec::new();
     for request in declared
         .iter()
         .filter(|request| request.operation == BuildOperation::NativeBinding)
@@ -172,8 +189,14 @@ pub fn collect(
                     .with_refusal_kind(DriverRefusalKind::BuildRequestOccurrenceMissing),
             ]);
         }
-        requirement(typed, &declarations, request, *author)
+        let resolved = requirement(typed, &declarations, request, *author)
             .map_err(|error| vec![error.with_source_span(request.source_span)])?;
+        declared_rows.push(DeclaredNativeBindingRow {
+            span_key: request_span_key(request),
+            request,
+            author: *author,
+            resolved,
+        });
     }
     if authors_by_request.next().is_some() {
         return Err(vec![
@@ -192,6 +215,7 @@ pub fn collect(
                     .with_refusal_kind(DriverRefusalKind::BuildRequestActivationMissing),
             ]
         })?;
+    declared_rows.sort_unstable_by_key(|row| row.span_key);
     let mut commitments = service_commitments(typed);
     let mut binding_formations = NativeBindingFormations::new(typed);
     let mut selections: Vec<NativeBindingSelection> = Vec::new();
@@ -204,18 +228,27 @@ pub fn collect(
                     .with_source_span(span),
             ]
         };
-        if !declared.contains(&event.request) {
+        let event_span_key = request_span_key(&event.request);
+        let bucket_start = declared_rows.partition_point(|row| row.span_key < event_span_key);
+        let matched_row = declared_rows[bucket_start..]
+            .iter()
+            .take_while(|row| row.span_key == event_span_key)
+            .find(|row| *row.request == *event.request);
+        let Some(matched_row) = matched_row else {
             return Err(refuse(
                 DriverRefusalKind::BuildRequestOccurrenceMissing,
                 "executed native binding has no retained source formation request",
             ));
-        }
+        };
         let author = authors
             .resolve(event.selecting_machine)
             .map_err(|reason| refuse(DriverRefusalKind::BuildRequestAuthorInvalid, &reason))?;
-        let (subject, selected, application) =
+        let (subject, selected, application) = if matched_row.author == author {
+            matched_row.resolved
+        } else {
             requirement(typed, &declarations, &event.request, author)
-                .map_err(|error| vec![error.with_source_span(span)])?;
+                .map_err(|error| vec![error.with_source_span(span)])?
+        };
         let supplier_package = typed
             .symbols
             .symbol_package_identity(author)
@@ -457,6 +490,25 @@ pub fn collect_captured(
     declarations: &[CapturedNativeDeclaration],
     intents: &[CapturedNativeIntent],
 ) -> Result<Vec<NativeBindingSelection>, Vec<Diagnostic>> {
+    if declarations.is_empty() && intents.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut selected_product_paths: Vec<std::path::PathBuf> = {
+        let sources = typed.symbols.source_map();
+        typed
+            .symbols
+            .source_files()
+            .filter(|file| {
+                file.dependency_scope == source_provenance::DependencyScope::Product
+                    && sources
+                        .as_deref()
+                        .is_none_or(|map| map.source_is_selected(file.source_id))
+            })
+            .map(|file| file.path.clone())
+            .collect()
+    };
+    selected_product_paths.sort_unstable();
+    selected_product_paths.dedup();
     let mut candidates = crate::source_symbols::SourceSpanCandidates::default();
     let mut resolved = Vec::with_capacity(declarations.len());
     for declaration in declarations {
@@ -470,14 +522,10 @@ pub fn collect_captured(
                 .with_refusal_kind(kind),
             ]
         };
-        let requirement_loaded = program.symbols.source_files().any(|file| {
-            file.dependency_scope == source_provenance::DependencyScope::Product
-                && program
-                    .symbols
-                    .source_map()
-                    .is_none_or(|sources| sources.source_is_selected(file.source_id))
-                && file.path == declaration.requirement.source().path
-        });
+        let requirement_path = declaration.requirement.source().path.as_path();
+        let requirement_loaded = selected_product_paths
+            .binary_search_by(|path| path.as_path().cmp(requirement_path))
+            .is_ok();
         if !requirement_loaded {
             resolved.push(None);
             continue;

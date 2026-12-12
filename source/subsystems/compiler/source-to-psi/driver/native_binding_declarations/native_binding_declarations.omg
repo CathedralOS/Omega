@@ -1,0 +1,374 @@
+/*
+source-to-psi/driver/native_binding_declarations/native_binding_declarations.omg:
+1:1 Omega port of native binding declaration admission, sorted occurrence
+matching, conflict detection, and captured dependency scope verification from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_binding_declarations.rs`
+
+Zero `terminates?`: every binary search and traversal uses a proved `terminates by` bound.
+*/
+
+public const NATIVE_OK: u8 = 0u8;
+public const NATIVE_OCCURRENCE_MISSING: u8 = 1u8;
+public const NATIVE_ACTIVATION_MISSING: u8 = 2u8;
+public const NATIVE_AUTHOR_INVALID: u8 = 3u8;
+public const NATIVE_BINDING_INVALID: u8 = 4u8;
+public const NATIVE_BINDING_CONFLICT: u8 = 5u8;
+public const NATIVE_CAPTURED_SKIPPED_UNLOADED: u8 = 6u8;
+public const NATIVE_CAPTURED_SCOPE_INVALID: u8 = 7u8;
+public const NATIVE_CAPTURED_IDENTITY_MISMATCH: u8 = 8u8;
+public const NATIVE_CAPACITY_EXCEEDED: u8 = 9u8;
+
+public const SCOPE_BUILD: u8 = 0u8;
+public const SCOPE_PRODUCT: u8 = 1u8;
+
+public const ORIGIN_USER: u8 = 0u8;
+public const ORIGIN_TOOLCHAIN: u8 = 1u8;
+
+public const STRATUM_BASE: u8 = 0u8;
+public const STRATUM_GENERATED: u8 = 1u8;
+
+public const MAX_NATIVE_SELECTIONS: u64 = 16u64;
+
+public data BindingSpanKey [copy] {
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data DeclaredNativeBindingRow [copy] {
+    span_key: BindingSpanKey;
+    request_signature_id: u64;
+    author_symbol_id: u64;
+    subject_symbol_id: u64;
+    requirement_symbol_id: u64;
+    has_application: bool;
+    application_id: u64;
+}
+
+public data ExecutedNativeBindingEvent [copy] {
+    span_key: BindingSpanKey;
+    request_signature_id: u64;
+    has_valid_author: bool;
+    author_symbol_id: u64;
+    has_supplier_package: bool;
+    supplier_package_id: u64;
+    target_id: u64;
+    locator_id: u64;
+    has_requirement_signature: bool;
+    function_field_valid: bool;
+}
+
+public data AdmittedNativeBindingRow [copy] {
+    subject_symbol_id: u64;
+    requirement_symbol_id: u64;
+    has_application: bool;
+    application_id: u64;
+    target_id: u64;
+    locator_id: u64;
+    supplier_package_id: u64;
+}
+
+public data AdmittedNativeBindingSet [copy] {
+    status: u8;
+    count: u64;
+    rows: [AdmittedNativeBindingRow; 16];
+}
+
+public data CapturedNativeScopeInput [copy] {
+    requirement_loaded: bool;
+    rejoined_ok: bool;
+    has_source_map: bool;
+    supplier_package_id: u64;
+    has_resolved_dependency: bool;
+    resolved_dependency_alias_id: u64;
+    resolved_dependency_package_id: u64;
+    has_saved_dependency_alias: bool;
+    saved_dependency_alias_id: u64;
+    owner_is_public: bool;
+    source_origin: u8;
+    source_stratum: u8;
+    source_dependency_scope: u8;
+    has_symbol_product_package: bool;
+    symbol_product_package_id: u64;
+    saved_requirement_identity_id: u64;
+    resolved_requirement_identity_id: u64;
+}
+
+public machine span_key_equal(
+    left: BindingSpanKey,
+    right: BindingSpanKey
+) -> bool
+    reaches none
+{
+    left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
+}
+
+public machine span_key_less(
+    left: BindingSpanKey,
+    right: BindingSpanKey
+) -> bool
+    reaches none
+{
+    match left.source_id != right.source_id {
+        true -> left.source_id < right.source_id,
+        false ->
+            match left.span_start != right.span_start {
+                true -> left.span_start < right.span_start,
+                false -> left.span_end < right.span_end
+            }
+    }
+}
+
+machine lower_bound_declared(
+    sorted_rows: @[DeclaredNativeBindingRow],
+    target_key: BindingSpanKey
+) -> u64
+    reaches none
+    ensures result <= sorted_rows.length
+{
+    walk(sorted_rows, 0u64, sorted_rows.length, target_key)
+
+    machine walk(
+        sorted_rows: @[DeclaredNativeBindingRow],
+        low_index: u64,
+        high_index: u64,
+        target_key: BindingSpanKey
+    ) -> u64
+        reaches none
+        requires high_index <= sorted_rows.length
+        requires low_index <= high_index
+        ensures result <= sorted_rows.length
+        terminates by high_index - low_index
+    {
+        match low_index == high_index {
+            true -> low_index,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let next_low: u64 = midpoint + 1u64;
+                match low_index <= midpoint && midpoint < high_index && next_low <= high_index && high_index - next_low < high_index - low_index
+                        && midpoint - low_index < high_index - low_index {
+                    false -> low_index,
+                    true ->
+                        match span_key_less(sorted_rows[midpoint].span_key, target_key) {
+                            true -> walk(sorted_rows, next_low, high_index, target_key),
+                            false -> walk(sorted_rows, low_index, midpoint, target_key)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine find_declared_binding_row(
+    sorted_rows: @[DeclaredNativeBindingRow],
+    target_key: BindingSpanKey,
+    request_signature_id: u64
+) -> u64
+    reaches none
+    ensures result <= sorted_rows.length
+{
+    let start_index: u64 = lower_bound_declared(sorted_rows, target_key);
+    scan_bucket(sorted_rows, target_key, request_signature_id, start_index)
+
+    machine scan_bucket(
+        sorted_rows: @[DeclaredNativeBindingRow],
+        target_key: BindingSpanKey,
+        request_signature_id: u64,
+        row_index: u64
+    ) -> u64
+        reaches none
+        requires row_index <= sorted_rows.length
+        ensures result <= sorted_rows.length
+        terminates by sorted_rows.length - row_index
+    {
+        match row_index == sorted_rows.length {
+            true -> sorted_rows.length,
+            false -> {
+                let row: DeclaredNativeBindingRow = sorted_rows[row_index];
+                match !span_key_equal(row.span_key, target_key) {
+                    true -> sorted_rows.length,
+                    false ->
+                        match row.request_signature_id == request_signature_id {
+                            true -> row_index,
+                            false -> scan_bucket(sorted_rows, target_key, request_signature_id, row_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine has_conflicting_native_binding(
+    output: @AdmittedNativeBindingSet,
+    requirement_symbol_id: u64,
+    target_id: u64,
+    supplier_package_id: u64,
+    locator_id: u64
+) -> bool
+    reaches none
+{
+    let bounded_count: u64 = match output.count <= MAX_NATIVE_SELECTIONS {
+        true -> output.count,
+        false -> MAX_NATIVE_SELECTIONS
+    };
+    scan(output, requirement_symbol_id, target_id, supplier_package_id, locator_id, 0u64, bounded_count)
+
+    machine scan(
+        output: @AdmittedNativeBindingSet,
+        requirement_symbol_id: u64,
+        target_id: u64,
+        supplier_package_id: u64,
+        locator_id: u64,
+        row_index: u64,
+        bounded_count: u64
+    ) -> bool
+        reaches none
+        requires bounded_count <= MAX_NATIVE_SELECTIONS
+        requires row_index <= bounded_count
+        terminates by bounded_count - row_index
+    {
+        match row_index == bounded_count {
+            true -> false,
+            false -> {
+                let prior: AdmittedNativeBindingRow = output.rows[row_index];
+                let conflicts: bool = prior.requirement_symbol_id == requirement_symbol_id && prior.target_id == target_id && prior.supplier_package_id == supplier_package_id
+                    && prior.locator_id != locator_id;
+                match conflicts {
+                    true -> true,
+                    false -> scan(output, requirement_symbol_id, target_id, supplier_package_id, locator_id, row_index + 1u64, bounded_count)
+                }
+            }
+        }
+    }
+}
+
+public machine admit_native_bindings(
+    has_valid_activation: bool,
+    sorted_declared_rows: @[DeclaredNativeBindingRow],
+    executed_events: @[ExecutedNativeBindingEvent],
+    output: @mutable AdmittedNativeBindingSet
+) -> u8
+    reaches none
+{
+    output.status = NATIVE_OK;
+    output.count = 0u64;
+    match executed_events.length == 0u64 {
+        true -> NATIVE_OK,
+        false ->
+            match !has_valid_activation {
+                true -> {
+                    output.status = NATIVE_ACTIVATION_MISSING;
+                    NATIVE_ACTIVATION_MISSING
+                },
+                false -> {
+                    let final_status: u8 = walk_events(sorted_declared_rows, executed_events, 0u64, output);
+                    output.status = final_status;
+                    final_status
+                }
+            }
+    }
+
+    machine walk_events(
+        sorted_declared_rows: @[DeclaredNativeBindingRow],
+        executed_events: @[ExecutedNativeBindingEvent],
+        event_index: u64,
+        output: @mutable AdmittedNativeBindingSet
+    ) -> u8
+        reaches none
+        requires event_index <= executed_events.length
+        terminates by executed_events.length - event_index
+    {
+        match event_index == executed_events.length {
+            true -> NATIVE_OK,
+            false -> {
+                let event: ExecutedNativeBindingEvent = executed_events[event_index];
+                let matched_index: u64 = find_declared_binding_row(sorted_declared_rows, event.span_key, event.request_signature_id);
+                match matched_index >= sorted_declared_rows.length {
+                    true -> NATIVE_OCCURRENCE_MISSING,
+                    false ->
+                        match !event.has_valid_author {
+                            true -> NATIVE_AUTHOR_INVALID,
+                            false ->
+                                match !event.has_supplier_package || !event.has_requirement_signature || !event.function_field_valid {
+                                    true -> NATIVE_BINDING_INVALID,
+                                    false -> {
+                                        let row: DeclaredNativeBindingRow = sorted_declared_rows[matched_index];
+                                        match has_conflicting_native_binding(
+                                                output,
+                                                row.requirement_symbol_id,
+                                                event.target_id,
+                                                event.supplier_package_id,
+                                                event.locator_id
+                                            ) {
+                                            true -> NATIVE_BINDING_CONFLICT,
+                                            false ->
+                                                match output.count >= MAX_NATIVE_SELECTIONS {
+                                                    true -> NATIVE_CAPACITY_EXCEEDED,
+                                                    false -> {
+                                                        let write_index: u64 = output.count;
+                                                        output.rows[write_index] = AdmittedNativeBindingRow {
+                                                            subject_symbol_id: row.subject_symbol_id,
+                                                            requirement_symbol_id: row.requirement_symbol_id,
+                                                            has_application: row.has_application,
+                                                            application_id: row.application_id,
+                                                            target_id: event.target_id,
+                                                            locator_id: event.locator_id,
+                                                            supplier_package_id: event.supplier_package_id
+                                                        };
+                                                        output.count = write_index + 1u64;
+                                                        walk_events(sorted_declared_rows, executed_events, event_index + 1u64, output)
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_captured_native_declaration(
+    input: CapturedNativeScopeInput
+) -> u8
+    reaches none
+{
+    match !input.requirement_loaded {
+        true -> NATIVE_CAPTURED_SKIPPED_UNLOADED,
+        false ->
+            match !input.rejoined_ok {
+                true -> NATIVE_OCCURRENCE_MISSING,
+                false ->
+                    match !input.has_source_map {
+                        true -> NATIVE_CAPTURED_IDENTITY_MISMATCH,
+                        false -> {
+                            let alias_matches: bool = input.has_resolved_dependency == input.has_saved_dependency_alias && (!input.has_resolved_dependency
+                                || input.resolved_dependency_alias_id == input.saved_dependency_alias_id);
+                            match !alias_matches {
+                                true -> NATIVE_CAPTURED_SCOPE_INVALID,
+                                false -> {
+                                    let expected_target_package_id: u64 = match input.has_resolved_dependency {
+                                        true -> input.resolved_dependency_package_id,
+                                        false -> input.supplier_package_id
+                                    };
+                                    let public_toolchain_product: bool = !input.has_resolved_dependency && input.owner_is_public && input.source_origin == ORIGIN_TOOLCHAIN
+                                        && input.source_stratum == STRATUM_BASE && input.source_dependency_scope == SCOPE_PRODUCT;
+                                    let package_matches: bool = input.has_symbol_product_package && input.symbol_product_package_id == expected_target_package_id;
+                                    let visibility_and_scope_ok: bool = (package_matches || public_toolchain_product) && (!input.has_resolved_dependency
+                                        || input.owner_is_public) && input.source_dependency_scope == SCOPE_PRODUCT;
+                                    match !visibility_and_scope_ok {
+                                        true -> NATIVE_CAPTURED_SCOPE_INVALID,
+                                        false ->
+                                            match input.resolved_requirement_identity_id != input.saved_requirement_identity_id {
+                                                true -> NATIVE_CAPTURED_IDENTITY_MISMATCH,
+                                                false -> NATIVE_OK
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
