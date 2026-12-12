@@ -1,0 +1,239 @@
+use resident_index.omg as ridx;
+use resident_storage.omg as rstor;
+use activation_claims.omg as act;
+
+public trait Stage05ResidentAndActivationPrimitivesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_resident_index_carrier_peeling_and_domain_subset()
+    satisfies Stage05ResidentAndActivationPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable tbl: |ridx|::TypeRefTable = |ridx|::empty_type_ref_table();
+    // 1: Base carrier T (unconstrained, identity 777, policy 1, domains 0b001)
+    tbl.rows[0u64] = |ridx|::TypeRefRow {
+        ref_id: 1u64,
+        is_rigid: false,
+        domain_mask: 1u64,
+        policy: 1u64,
+        unconstrained_ref: 1u64,
+        index_identity: 777u64
+    };
+    // 2: Outer qualified placement P -> peels to 1 (domains 0b011, superset of 0b001)
+    tbl.rows[1u64] = |ridx|::TypeRefRow {
+        ref_id: 2u64,
+        is_rigid: false,
+        domain_mask: 3u64,
+        policy: 1u64,
+        unconstrained_ref: 1u64,
+        index_identity: 0u64
+    };
+    // 3: Placement with NO domain -> Violation (2)
+    tbl.rows[2u64] = |ridx|::TypeRefRow {
+        ref_id: 3u64,
+        is_rigid: false,
+        domain_mask: 0u64,
+        policy: 1u64,
+        unconstrained_ref: 1u64,
+        index_identity: 777u64
+    };
+    // 4: Rigid placement -> Unsupported (1)
+    tbl.rows[3u64] = |ridx|::TypeRefRow {
+        ref_id: 4u64,
+        is_rigid: true,
+        domain_mask: 3u64,
+        policy: 1u64,
+        unconstrained_ref: 4u64,
+        index_identity: 777u64
+    };
+    // 5: Value with extra domain 0b100 not in placement 0b011 -> Violation (2)
+    tbl.rows[4u64] = |ridx|::TypeRefRow {
+        ref_id: 5u64,
+        is_rigid: false,
+        domain_mask: 4u64,
+        policy: 1u64,
+        unconstrained_ref: 1u64,
+        index_identity: 0u64
+    };
+    // 6: Different carrier identity 888 -> Violation (2)
+    tbl.rows[5u64] = |ridx|::TypeRefRow {
+        ref_id: 6u64,
+        is_rigid: false,
+        domain_mask: 1u64,
+        policy: 1u64,
+        unconstrained_ref: 6u64,
+        index_identity: 888u64
+    };
+    // 7: Missing index_identity (0) -> ForeignIdentity (3)
+    tbl.rows[6u64] = |ridx|::TypeRefRow {
+        ref_id: 7u64,
+        is_rigid: false,
+        domain_mask: 1u64,
+        policy: 1u64,
+        unconstrained_ref: 7u64,
+        index_identity: 0u64
+    };
+    tbl.len = 7u64;
+
+    // Valid qualified placement peeling through outer domain alias.
+    let ok: |ridx|::ResidentIndexResult = |ridx|::resident_index(@tbl, 2u64, 1u64);
+    assert_true((ok.status == 0u64) && (ok.domain_mask == 3u64) && (ok.policy == 1u64));
+
+    assert_true(|ridx|::resident_index(@tbl, 3u64, 1u64).status == 2u64);
+    assert_true(|ridx|::resident_index(@tbl, 4u64, 1u64).status == 1u64);
+    assert_true(|ridx|::resident_index(@tbl, 2u64, 5u64).status == 2u64);
+    assert_true(|ridx|::resident_index(@tbl, 2u64, 6u64).status == 2u64);
+    assert_true(|ridx|::resident_index(@tbl, 2u64, 7u64).status == 3u64);
+}
+
+public machine test_resident_storage_gate_classification()
+    satisfies Stage05ResidentAndActivationPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable tbl: |ridx|::TypeRefTable = |ridx|::empty_type_ref_table();
+    tbl.rows[0u64] = |ridx|::TypeRefRow {
+        ref_id: 1u64,
+        is_rigid: false,
+        domain_mask: 1u64,
+        policy: 1u64,
+        unconstrained_ref: 1u64,
+        index_identity: 55u64
+    };
+    tbl.rows[1u64] = |ridx|::TypeRefRow {
+        ref_id: 2u64,
+        is_rigid: false,
+        domain_mask: 3u64,
+        policy: 1u64,
+        unconstrained_ref: 1u64,
+        index_identity: 0u64
+    };
+    tbl.len = 2u64;
+
+    // Empty authored args -> PassThrough (0).
+    mutable c_empty: |rstor|::ResidentStorageCall = |rstor|::default_resident_call();
+    c_empty.authored_arg_count = 0u64;
+    assert_true(|rstor|::check_resident_storage(c_empty, @tbl) == 0u64);
+
+    // Ordinary value type passed where LayoutStorage<T, Layout> required -> Violation (1).
+    mutable c_ord: |rstor|::ResidentStorageCall = |rstor|::default_resident_call();
+    c_ord.has_layout_storage = false;
+    c_ord.storage_is_ordinary_type = true;
+    assert_true(|rstor|::check_resident_storage(c_ord, @tbl) == 1u64);
+
+    // Unresolved non-ordinary storage -> Unsupported (3).
+    mutable c_unres: |rstor|::ResidentStorageCall = |rstor|::default_resident_call();
+    c_unres.has_layout_storage = false;
+    c_unres.storage_is_ordinary_type = false;
+    assert_true(|rstor|::check_resident_storage(c_unres, @tbl) == 3u64);
+
+    // Mismatched stored vs supplied semantic identity -> Violation (1).
+    mutable c_mismatch: |rstor|::ResidentStorageCall = |rstor|::default_resident_call();
+    c_mismatch.stored_identity = 100u64;
+    c_mismatch.supplied_identity = 200u64;
+    assert_true(|rstor|::check_resident_storage(c_mismatch, @tbl) == 1u64);
+
+    // Missing binder count (!= 4) -> ForeignIdentity (2).
+    mutable c_bind: |rstor|::ResidentStorageCall = |rstor|::default_resident_call();
+    c_bind.binder_count = 3u64;
+    assert_true(|rstor|::check_resident_storage(c_bind, @tbl) == 2u64);
+
+    // All checks pass through resident_index and reach final Unsupported grant gate (3).
+    mutable c_full: |rstor|::ResidentStorageCall = |rstor|::default_resident_call();
+    c_full.placement_ref = 2u64;
+    c_full.schema_ref = 1u64;
+    assert_true(|rstor|::check_resident_storage(c_full, @tbl) == 3u64);
+}
+
+public machine test_activation_backing_cache_sorted_binary_search()
+    satisfies Stage05ResidentAndActivationPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cache: |act|::BackingCache = |act|::empty_backing_cache();
+    let r512: u64 = |act|::activation_backing_record(@mutable cache, 512u64);
+    let r64: u64 = |act|::activation_backing_record(@mutable cache, 64u64);
+    let r256: u64 = |act|::activation_backing_record(@mutable cache, 256u64);
+    let r1024: u64 = |act|::activation_backing_record(@mutable cache, 1024u64);
+
+    // Repeating lookups return exact cached record IDs without inserting duplicates.
+    assert_true(|act|::activation_backing_record(@mutable cache, 64u64) == r64);
+    assert_true(|act|::activation_backing_record(@mutable cache, 256u64) == r256);
+    assert_true(|act|::activation_backing_record(@mutable cache, 512u64) == r512);
+    assert_true(|act|::activation_backing_record(@mutable cache, 1024u64) == r1024);
+    assert_true(cache.len == 4u64);
+
+    // Entries remain strictly sorted ascending by bound.
+    assert_true((cache.entries[0u64].bound == 64u64) && (cache.entries[0u64].record_id == r64));
+    assert_true((cache.entries[1u64].bound == 256u64) && (cache.entries[1u64].record_id == r256));
+    assert_true((cache.entries[2u64].bound == 512u64) && (cache.entries[2u64].record_id == r512));
+    assert_true((cache.entries[3u64].bound == 1024u64) && (cache.entries[3u64].record_id == r1024));
+}
+
+public machine test_activation_claim_operations_and_refusals()
+    satisfies Stage05ResidentAndActivationPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cache: |act|::BackingCache = |act|::empty_backing_cache();
+
+    // TryClaim with static qualifier receiver matching attached_data_symbol succeeds.
+    mutable try_c: |act|::ActivationCallSpec = |act|::default_activation_call(1u64);
+    try_c.runtime_receiver = true;
+    try_c.attached_data_symbol = 77u64;
+    try_c.receiver_symbol = 77u64;
+    try_c.bound_value = 128u64;
+    let r1: |act|::ActivationOutcome = |act|::activation_claim(@mutable cache, try_c);
+    assert_true((r1.status == 1u64) && (r1.backing_record_id == 100u64));
+
+    // Mismatched runtime receiver fails with Violation (4).
+    mutable bad_recv: |act|::ActivationCallSpec = try_c;
+    bad_recv.receiver_symbol = 88u64;
+    assert_true(|act|::activation_claim(@mutable cache, bad_recv).status == 4u64);
+
+    // Wrong argument count fails with Violation (4) before checking formal_count.
+    mutable bad_argc: |act|::ActivationCallSpec = try_c;
+    bad_argc.arg_count = 2u64;
+    bad_argc.formal_count = 0u64;
+    assert_true(|act|::activation_claim(@mutable cache, bad_argc).status == 4u64);
+
+    // Release requires unit return (!has_declared_result) and matching formal.
+    mutable rel_ok: |act|::ActivationCallSpec = |act|::default_activation_call(2u64);
+    rel_ok.has_declared_result = false;
+    assert_true(|act|::activation_claim(@mutable cache, rel_ok).status == 2u64);
+
+    mutable rel_bad: |act|::ActivationCallSpec = rel_ok;
+    rel_bad.has_declared_result = true;
+    assert_true(|act|::activation_claim(@mutable cache, rel_bad).status == 4u64);
+
+    // Bytes requires mutable byte view result, mutable ref formal, borrow, and lent actuals ok.
+    let bytes_ok: |act|::ActivationCallSpec = |act|::default_activation_call(3u64);
+    assert_true(|act|::activation_claim(@mutable cache, bytes_ok).status == 3u64);
+
+    mutable bytes_bad_view: |act|::ActivationCallSpec = bytes_ok;
+    bytes_bad_view.result_is_mut_byte_view = false;
+    assert_true(|act|::activation_claim(@mutable cache, bytes_bad_view).status == 5u64);
+
+    mutable bytes_bad_lent: |act|::ActivationCallSpec = bytes_ok;
+    bytes_bad_lent.lent_actuals_ok = false;
+    assert_true(|act|::activation_claim(@mutable cache, bytes_bad_lent).status == 4u64);
+}

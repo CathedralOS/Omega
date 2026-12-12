@@ -1,0 +1,140 @@
+// Port of Stage 05 `read/invocations/calls/primitives/resident_storage.rs`:
+// Authenticated resident initialization/extraction gate validation,
+// LayoutStorage<T, Layout> carrier matching, and resident_index delegation.
+//
+// Status codes:
+//   0 = PassThrough (not a resident init/move-out call)
+//   1 = Violation (auth error, evidence args, runtime receiver, ordinary storage type, mismatched semantic type, or bad placement)
+//   2 = ForeignIdentity (conflicting metadata, missing signature/args/binders/placement)
+//   3 = Unsupported (needs closed LayoutStorage, needs closed semantic types, or final unserved resident grant)
+//   4 = VisibilityOrSelectionErr
+
+use resident_index.omg as ridx;
+
+public data ResidentStorageCall [copy] {
+    authored_arg_count: u64;
+    is_specialized: bool;
+    auth_error: bool;
+    is_resident_init_or_moveout: bool;
+    visible_ok: bool;
+    direct_selection_ok: bool;
+    has_evidence_args: bool;
+    conflicting_metadata: bool;
+    runtime_receiver: bool;
+    has_bodyless_sig: bool;
+    owns_call_args: bool;
+    binder_count: u64;
+    has_schema_and_storage: bool;
+    has_layout_storage: bool;
+    storage_is_ordinary_type: bool;
+    stored_identity: u64;
+    supplied_identity: u64;
+    has_placement: bool;
+    placement_ref: u64;
+    schema_ref: u64;
+}
+
+public machine default_resident_call(
+) -> ResidentStorageCall
+    terminates?
+{
+    ResidentStorageCall {
+        authored_arg_count: 1u64,
+        is_specialized: false,
+        auth_error: false,
+        is_resident_init_or_moveout: true,
+        visible_ok: true,
+        direct_selection_ok: true,
+        has_evidence_args: false,
+        conflicting_metadata: false,
+        runtime_receiver: false,
+        has_bodyless_sig: true,
+        owns_call_args: true,
+        binder_count: 4u64,
+        has_schema_and_storage: true,
+        has_layout_storage: true,
+        storage_is_ordinary_type: false,
+        stored_identity: 100u64,
+        supplied_identity: 100u64,
+        has_placement: true,
+        placement_ref: 0u64,
+        schema_ref: 0u64
+    }
+}
+
+machine check_resident_layout_and_index(
+    call: ResidentStorageCall,
+    tbl: @|ridx|::TypeRefTable
+) -> u64
+    terminates?
+{
+    match call.has_layout_storage {
+        false ->
+            match call.storage_is_ordinary_type {
+                true -> 1u64,
+                false -> 3u64
+            },
+        true ->
+            match (call.stored_identity == 0u64) || (call.supplied_identity == 0u64) {
+                true -> 3u64,
+                false ->
+                    match call.stored_identity != call.supplied_identity {
+                        true -> 1u64,
+                        false ->
+                            match call.has_placement {
+                                false -> 2u64,
+                                true -> {
+                                    let res: |ridx|::ResidentIndexResult = |ridx|::resident_index(tbl, call.placement_ref, call.schema_ref);
+                                    match res.status {
+                                        0u64 -> 3u64,
+                                        1u64 -> 3u64,
+                                        2u64 -> 1u64,
+                                        _ -> 2u64
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine check_resident_storage(
+    call: ResidentStorageCall,
+    tbl: @|ridx|::TypeRefTable
+) -> u64
+    terminates?
+{
+    match (call.authored_arg_count == 0u64) || call.is_specialized {
+        true -> 0u64,
+        false ->
+            match call.auth_error {
+                true -> 1u64,
+                false ->
+                    match call.is_resident_init_or_moveout {
+                        false -> 0u64,
+                        true ->
+                            match !call.visible_ok || !call.direct_selection_ok {
+                                true -> 4u64,
+                                false ->
+                                    match call.has_evidence_args {
+                                        true -> 1u64,
+                                        false ->
+                                            match call.conflicting_metadata {
+                                                true -> 2u64,
+                                                false ->
+                                                    match call.runtime_receiver {
+                                                        true -> 1u64,
+                                                        false ->
+                                                            match !call.has_bodyless_sig || !call.owns_call_args || (call.binder_count != 4u64)
+                                                                    || !call.has_schema_and_storage {
+                                                                true -> 2u64,
+                                                                false -> check_resident_layout_and_index(call, tbl)
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

@@ -1,0 +1,273 @@
+// Port of Stage 05 `read/invocations/calls/primitives/activation_claims.rs`:
+// Sealed activation-local claim intrinsics (TryClaim, Release, Bytes),
+// zero-allocation single-formal extraction, and binary-searched backing cache.
+//
+// Operation kind: 0 = NotActivation, 1 = TryClaim, 2 = Release, 3 = Bytes
+// Status codes:
+//   0 = NotMatched (Ok(None))
+//   1 = OkEstablish (EstablishActivationClaim)
+//   2 = OkRelease (ReleaseActivationClaim)
+//   3 = OkBytes (CollectionView over mutable claim borrow)
+//   4 = Violation (reject)
+//   5 = ForeignIdentity (identity)
+
+public data BackingEntry [copy] {
+    bound: u64;
+    record_id: u64;
+}
+
+public data BackingCache [copy] {
+    entries: [BackingEntry; 8];
+    len: u64;
+    next_record_id: u64;
+}
+
+public data BackingLookup [copy] {
+    found: bool;
+    pos: u64;
+    record_id: u64;
+}
+
+public data ActivationCallSpec [copy] {
+    operation: u64;
+    has_evidence_args: bool;
+    conflicting_metadata: bool;
+    runtime_receiver: bool;
+    attached_data_symbol: u64;
+    receiver_symbol: u64;
+    visible_ok: bool;
+    direct_selection_ok: bool;
+    has_header: bool;
+    owns_args: bool;
+    arg_count: u64;
+    formal_count: u64;
+    has_declared_result: bool;
+    // TryClaim fields
+    only_scalar_bound: bool;
+    bound_is_u64: bool;
+    bound_value: u64;
+    committed_is_plain_u64: bool;
+    // Release fields
+    claim_matches_formal: bool;
+    // Bytes fields
+    result_is_mut_byte_view: bool;
+    formal_is_mut_ref: bool;
+    lent_is_borrow: bool;
+    lent_actuals_ok: bool;
+}
+
+public data ActivationOutcome [copy] {
+    status: u64;
+    backing_record_id: u64;
+}
+
+public machine empty_backing_cache(
+) -> BackingCache
+    terminates?
+{
+    let e: BackingEntry = BackingEntry { bound: 0u64, record_id: 0u64 };
+    BackingCache {
+        entries: [e, e, e, e, e, e, e, e],
+        len: 0u64,
+        next_record_id: 100u64
+    }
+}
+
+public machine default_activation_call(
+    operation: u64
+) -> ActivationCallSpec
+    terminates?
+{
+    ActivationCallSpec {
+        operation: operation,
+        has_evidence_args: false,
+        conflicting_metadata: false,
+        runtime_receiver: false,
+        attached_data_symbol: 0u64,
+        receiver_symbol: 0u64,
+        visible_ok: true,
+        direct_selection_ok: true,
+        has_header: true,
+        owns_args: true,
+        arg_count: 1u64,
+        formal_count: 1u64,
+        has_declared_result: true,
+        only_scalar_bound: true,
+        bound_is_u64: true,
+        bound_value: 256u64,
+        committed_is_plain_u64: true,
+        claim_matches_formal: true,
+        result_is_mut_byte_view: true,
+        formal_is_mut_ref: true,
+        lent_is_borrow: true,
+        lent_actuals_ok: true
+    }
+}
+
+// Binary search in sorted BackingCache returning (found, insertion_pos, record_id).
+machine backing_bsearch(
+    cache: @mutable BackingCache,
+    bound: u64,
+    lo: u64,
+    hi: u64
+) -> BackingLookup
+    terminates?
+{
+    match (lo >= hi) || (hi > 8u64) {
+        true -> BackingLookup { found: false, pos: lo, record_id: 0u64 },
+        false -> {
+            let diff: u64 = hi - lo;
+            let mid: u64 = lo + (diff / 2u64);
+            match mid < 8u64 {
+                false -> BackingLookup { found: false, pos: lo, record_id: 0u64 },
+                true -> {
+                    let entry: BackingEntry = cache.entries[mid];
+                    match entry.bound == bound {
+                        true -> BackingLookup { found: true, pos: mid, record_id: entry.record_id },
+                        false ->
+                            match entry.bound < bound {
+                                true ->
+                                    match mid < 7u64 {
+                                        true -> backing_bsearch(cache, bound, mid + 1u64, hi),
+                                        false -> BackingLookup { found: false, pos: 8u64, record_id: 0u64 }
+                                    },
+                                false -> backing_bsearch(cache, bound, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_backings_right(
+    cache: @mutable BackingCache,
+    pos: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx > pos) && (idx < 8u64) {
+        false -> true,
+        true -> {
+            let prev: u64 = idx - 1u64;
+            cache.entries[idx] = cache.entries[prev];
+            shift_backings_right(cache, pos, prev)
+        }
+    }
+}
+
+public machine activation_backing_record(
+    cache: @mutable BackingCache,
+    bound: u64
+) -> u64
+    terminates?
+{
+    let cur_len: u64 = cache.len;
+    let lk: BackingLookup = match (cur_len == 0u64) || (cur_len > 8u64) {
+        true -> BackingLookup { found: false, pos: 0u64, record_id: 0u64 },
+        false -> backing_bsearch(cache, bound, 0u64, cur_len)
+    };
+    match lk.found {
+        true -> lk.record_id,
+        false ->
+            match (cur_len < 8u64) && (lk.pos <= cur_len) {
+                false -> 0u64,
+                true -> {
+                    let row: u64 = cache.next_record_id;
+                    match row < 1000000u64 {
+                        true -> {
+                            cache.next_record_id = row + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    _ = shift_backings_right(cache, lk.pos, cur_len);
+                    cache.entries[lk.pos] = BackingEntry { bound: bound, record_id: row };
+                    cache.len = cur_len + 1u64;
+                    row
+                }
+            }
+    }
+}
+
+machine lower_activation_op(
+    cache: @mutable BackingCache,
+    call: ActivationCallSpec
+) -> ActivationOutcome
+    terminates?
+{
+    match call.operation == 1u64 {
+        true ->
+            match !call.only_scalar_bound || !call.bound_is_u64 || !call.committed_is_plain_u64 {
+                true -> ActivationOutcome { status: 4u64, backing_record_id: 0u64 },
+                false ->
+                    match call.has_declared_result {
+                        false -> ActivationOutcome { status: 5u64, backing_record_id: 0u64 },
+                        true -> {
+                            let row: u64 = activation_backing_record(cache, call.bound_value);
+                            ActivationOutcome { status: 1u64, backing_record_id: row }
+                        }
+                    }
+            },
+        false ->
+            match call.operation == 2u64 {
+                true ->
+                    match !call.claim_matches_formal || call.has_declared_result {
+                        true -> ActivationOutcome { status: 4u64, backing_record_id: 0u64 },
+                        false -> ActivationOutcome { status: 2u64, backing_record_id: 0u64 }
+                    },
+                false ->
+                    match !call.has_declared_result || !call.result_is_mut_byte_view || !call.formal_is_mut_ref || !call.lent_is_borrow {
+                        true -> ActivationOutcome { status: 5u64, backing_record_id: 0u64 },
+                        false ->
+                            match call.lent_actuals_ok {
+                                false -> ActivationOutcome { status: 4u64, backing_record_id: 0u64 },
+                                true -> ActivationOutcome { status: 3u64, backing_record_id: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+public machine activation_claim(
+    cache: @mutable BackingCache,
+    call: ActivationCallSpec
+) -> ActivationOutcome
+    terminates?
+{
+    match (call.operation == 0u64) || (call.operation > 3u64) {
+        true -> ActivationOutcome { status: 0u64, backing_record_id: 0u64 },
+        false ->
+            match call.has_evidence_args {
+                true -> ActivationOutcome { status: 4u64, backing_record_id: 0u64 },
+                false ->
+                    match call.conflicting_metadata {
+                        true -> ActivationOutcome { status: 5u64, backing_record_id: 0u64 },
+                        false -> {
+                            let bad_recv: bool = call.runtime_receiver && ((call.attached_data_symbol == 0u64) || (call.receiver_symbol != call.attached_data_symbol));
+                            match bad_recv {
+                                true -> ActivationOutcome { status: 4u64, backing_record_id: 0u64 },
+                                false ->
+                                    match !call.visible_ok || !call.direct_selection_ok {
+                                        true -> ActivationOutcome { status: 4u64, backing_record_id: 0u64 },
+                                        false ->
+                                            match !call.has_header || !call.owns_args {
+                                                true -> ActivationOutcome { status: 5u64, backing_record_id: 0u64 },
+                                                false ->
+                                                    match call.arg_count != 1u64 {
+                                                        true -> ActivationOutcome { status: 4u64, backing_record_id: 0u64 },
+                                                        false ->
+                                                            match call.formal_count != 1u64 {
+                                                                true -> ActivationOutcome { status: 5u64, backing_record_id: 0u64 },
+                                                                false -> lower_activation_op(cache, call)
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}

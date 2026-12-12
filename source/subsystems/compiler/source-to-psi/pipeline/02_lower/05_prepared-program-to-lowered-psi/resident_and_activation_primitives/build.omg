@@ -1,0 +1,8 @@
+use resident_and_activation_primitives_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_resident_and_activation_primitives" };
+    _ = builder.tests.group::<|tests|::Stage05ResidentAndActivationPrimitivesTests::run>();
+}
