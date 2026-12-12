@@ -129,7 +129,7 @@ public machine test_machine_table_preserves_ninth_entry()
     assert_true(!zero.found);
 }
 
-public machine test_prepared_worker_and_dispatch_join()
+public machine test_prepared_worker_eligibility()
     satisfies PsiSemanticsReplayEngineTests::run
     crashes? Trap
 {
@@ -158,37 +158,68 @@ public machine test_prepared_worker_and_dispatch_join()
         any_worker_result_empty: false
     };
     assert_true(!|edisp|::prepared_worker_eligible(pw_unknown));
+}
 
-    // dispatch::join: Observed + IncompleteLocated -> IncompleteLocated with merged writes
-    let obs: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
-        mode: 0u64,
+public machine test_dispatch_join_checks_all_realizations()
+    satisfies PsiSemanticsReplayEngineTests::run
+    crashes? Trap
+{
+    let observed: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
+        coverage: |edisp|::EffectCoverage::Observed,
         write_mask: 3u64,
         invalidates_contents: false,
         contents_compatible: true
     };
-    let inc_loc: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
-        mode: 1u64,
+    let located: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
+        coverage: |edisp|::EffectCoverage::IncompleteLocated,
         write_mask: 6u64,
-        invalidates_contents: true,
+        invalidates_contents: false,
         contents_compatible: true
     };
-    let j1: |edisp|::JoinedEffectState = |edisp|::join_summary_pair(obs, inc_loc, true);
-    assert_true(j1.mode == 1u64);
-    assert_true(j1.write_mask == 7u64);
-    assert_true(j1.invalidates_contents);
-    assert_true(j1.contents_compatible);
-
-    // IncompleteUnlocated short-circuits to mode 2 with cleared write mask
-    let inc_unloc: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
-        mode: 2u64,
+    let unlocated: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
+        coverage: |edisp|::EffectCoverage::IncompleteUnlocated,
         write_mask: 0u64,
         invalidates_contents: false,
         contents_compatible: true
     };
-    let j2: |edisp|::JoinedEffectState = |edisp|::join_summary_pair(j1, inc_unloc, false);
-    assert_true(j2.mode == 2u64);
-    assert_true(j2.write_mask == 0u64);
-    assert_true(!j2.contents_compatible);
+    let declared: [u64; 2] = [3u64, 9u64];
+    let paths: [u64; 6] = [3u64, 9u64, 3u64, 9u64, 9u64, 3u64];
+    mutable targets: [|edisp|::DispatchRealization; 3] = [
+        |edisp|::DispatchRealization { effects: located, path_start: 0u64, path_end: 2u64 },
+        |edisp|::DispatchRealization { effects: unlocated, path_start: 2u64, path_end: 4u64 },
+        |edisp|::DispatchRealization { effects: observed, path_start: 4u64, path_end: 6u64 }
+    ];
+    targets[2u64].effects.invalidates_contents = true;
+    let empty: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @declared[..], @paths[..], @targets[..0u64]);
+    assert_true(empty.write_mask == 3u64 && empty.contents_compatible);
+    let first: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @declared[..], @paths[..], @targets[..1u64]);
+    assert_true(
+        match first.coverage {
+            |edisp|::EffectCoverage::IncompleteLocated -> true,
+            _ -> false
+        }
+    );
+    assert_true(first.write_mask == 7u64 && first.contents_compatible && !first.invalidates_contents);
+    let joined: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @declared[..], @paths[..], @targets[..]);
+    assert_true(
+        match joined.coverage {
+            |edisp|::EffectCoverage::IncompleteUnlocated -> true,
+            _ -> false
+        }
+    );
+    assert_true(joined.write_mask == 0u64 && !joined.contents_compatible && joined.invalidates_contents);
+
+    // A short span, malformed span or invalid identity cannot preserve the layout.
+    targets[0u64].path_end = 1u64;
+    let short: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @declared[..], @paths[..], @targets[..]);
+    assert_true(!short.contents_compatible && short.invalidates_contents);
+    targets[0u64].path_end = 7u64;
+    let missing: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @declared[..], @paths[..], @targets[..1u64]);
+    assert_true(!missing.contents_compatible);
+    targets[0u64].path_end = 2u64;
+    let invalid: [u64; 2] = [3u64, 0u64];
+    let zero: |edisp|::JoinedEffectState = |edisp|::join_dispatch(observed, @invalid[..], @invalid[..], @targets[..1u64]);
+    assert_true(!zero.contents_compatible);
 }
 
 machine interface_body(

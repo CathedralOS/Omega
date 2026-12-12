@@ -136,48 +136,114 @@ public machine prepared_worker_eligible(
         && !input.any_worker_result_empty
 }
 
-/// Summary effect state for `dispatch::join`:
-/// mode: 0 = Observed, 1 = IncompleteLocated, 2 = IncompleteUnlocated.
+public data EffectCoverage [copy] {
+    case IncompleteUnlocated;
+    case IncompleteLocated;
+    case Observed;
+}
+
 public data JoinedEffectState [copy] {
-    mode: u64;
+    coverage: EffectCoverage;
     write_mask: u64;
     invalidates_contents: bool;
     contents_compatible: bool;
 }
 
-/// Mirrors `dispatch::join` effect & invalidation merge across two summaries.
+// Each realization refers to a half-open span in the shared path table.
+public data DispatchRealization [copy] {
+    effects: JoinedEffectState;
+    path_start: u64;
+    path_end: u64;
+}
+
+machine join_coverage(
+    left: EffectCoverage,
+    right: EffectCoverage
+) -> EffectCoverage {
+    match left {
+        EffectCoverage::IncompleteUnlocated -> left,
+        EffectCoverage::Observed -> right,
+        EffectCoverage::IncompleteLocated ->
+            match right {
+                EffectCoverage::IncompleteUnlocated -> right,
+                _ -> left
+            }
+    }
+}
+
 public machine join_summary_pair(
     base: JoinedEffectState,
     other: JoinedEffectState,
     paths_match: bool
 ) -> JoinedEffectState {
-    let invalidates: bool = base.invalidates_contents || other.invalidates_contents;
-    let compatible: bool = base.contents_compatible && other.contents_compatible && paths_match;
-    let combined_mask: u64 = base.write_mask | other.write_mask;
-    transition (base.mode == 2u64 || other.mode == 2u64) {
-        true -> JoinedEffectState {
-                mode: 2u64,
-                write_mask: 0u64,
-                invalidates_contents: invalidates,
-                contents_compatible: compatible
-            },
-        false -> {
-            transition (base.mode == 1u64 || other.mode == 1u64) {
-                true -> JoinedEffectState {
-                        mode: 1u64,
-                        write_mask: combined_mask,
-                        invalidates_contents: invalidates,
-                        contents_compatible: compatible
-                    },
-                false -> JoinedEffectState {
-                        mode: 0u64,
-                        write_mask: combined_mask,
-                        invalidates_contents: invalidates,
-                        contents_compatible: compatible
-                    }
+    let coverage: EffectCoverage = join_coverage(base.coverage, other.coverage);
+    let writes: u64 = match coverage {
+        EffectCoverage::IncompleteUnlocated -> 0u64,
+        _ -> base.write_mask | other.write_mask
+    };
+    JoinedEffectState {
+        coverage: coverage,
+        write_mask: writes,
+        invalidates_contents: base.invalidates_contents || other.invalidates_contents,
+        contents_compatible: base.contents_compatible && other.contents_compatible && paths_match
+    }
+}
+
+machine same_content_paths(
+    declared: @[u64],
+    incoming: @[u64],
+    index: u64
+) -> bool
+    requires index <= declared.length
+    terminates by declared.length - index
+{
+    match index < declared.length {
+        false -> index == incoming.length,
+        true ->
+            match index < incoming.length && declared[index] != 0u64 && declared[index] == incoming[index] {
+                false -> false,
+                true -> same_content_paths(declared, incoming, index + 1u64)
             }
+    }
+}
+
+// A path mismatch drops the result layout. Later targets can still
+// invalidate contents or contribute writes independent of that layout.
+machine join_realizations(
+    joined: JoinedEffectState,
+    declared: @[u64],
+    paths: @[u64],
+    realizations: @[DispatchRealization],
+    index: u64
+) -> JoinedEffectState
+    requires index <= realizations.length
+    terminates by realizations.length - index
+{
+    transition index < realizations.length {
+        false -> joined,
+        true -> {
+            let target: DispatchRealization = realizations[index];
+            let start: u64 = target.path_start;
+            let end: u64 = target.path_end;
+            let compatible: bool = match joined.contents_compatible && target.effects.contents_compatible && start <= end && end <= paths.length {
+                false -> false,
+                true -> same_content_paths(declared, @paths[start..end], 0u64)
+            };
+            let next: JoinedEffectState = join_summary_pair(joined, target.effects, compatible);
+            join_realizations(next, declared, paths, realizations, index + 1u64)
         }
     }
+}
+
+/// Mirrors dispatch::join with one-based path identities. A zero path
+/// handle cannot establish that two result slots denote the same path.
+public machine join_dispatch(
+    base: JoinedEffectState,
+    declared: @[u64],
+    paths: @[u64],
+    realizations: @[DispatchRealization]
+) -> JoinedEffectState {
+    join_realizations(base, declared, paths, realizations, 0u64)
 }
 
 public data EmptyInterfaceInput [copy] {

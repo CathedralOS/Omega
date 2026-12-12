@@ -150,14 +150,7 @@ impl<'a> Replay<'a> {
                 Some(Arc::new(selected_target_summary(target, &effects)?))
             }
             DescriptorInvocationTarget::Public { realizations, .. } if !realizations.is_empty() => {
-                let summaries = realizations
-                    .iter()
-                    .map(|machine| self.summary(*machine, depth))
-                    .collect::<Option<Vec<_>>>()?;
-                Some(Arc::new(join(
-                    direct_target_summary(&call.target)?,
-                    &summaries,
-                )))
+                join(&call.target, |machine| self.summary(machine, depth))
             }
             target => direct_target_summary(target).map(Arc::new),
         }
@@ -181,14 +174,9 @@ impl<'a> Replay<'a> {
                 Some(Arc::new(selected_target_summary(target, effects)?))
             }
             DescriptorInvocationTarget::Public { realizations, .. } if !realizations.is_empty() => {
-                let summaries = realizations
-                    .iter()
-                    .map(|machine| self.summaries.get(machine)?.clone())
-                    .collect::<Option<Vec<_>>>()?;
-                Some(Arc::new(join(
-                    direct_target_summary(&call.target)?,
-                    &summaries,
-                )))
+                join(&call.target, |machine| {
+                    self.summaries.get(&machine)?.as_ref()
+                })
             }
             target => direct_target_summary(target).map(Arc::new),
         }
