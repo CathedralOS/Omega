@@ -122,7 +122,13 @@ impl Lowering<'_> {
         } else {
             None
         };
-        let continuation = |condition| (rest, joined.map(|_| condition).into_iter().collect());
+        let continuation = |condition| {
+            if joined.is_some() {
+                (rest, vec![condition])
+            } else {
+                (rest, Vec::new())
+            }
+        };
         let remaining = joined.unwrap_or(condition);
         let not_taken = self.decision(remaining, !required)?;
         let path_len = self.path.len();

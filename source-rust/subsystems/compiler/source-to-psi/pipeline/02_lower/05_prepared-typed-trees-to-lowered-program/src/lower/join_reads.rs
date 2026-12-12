@@ -83,6 +83,9 @@ impl Lowering<'_> {
             return Ok(None);
         }
         let writes_before = join.before.writes;
+        if writes_before >= self.writes.len() {
+            return Ok(None);
+        }
         // An incoming owned storage argument may consume the place being
         // read. Preserve its transfer and any preceding effects in order.
         // Constants can precede the read (as in `1 + stock.value`).
@@ -100,12 +103,12 @@ impl Lowering<'_> {
             self.join_reads = None;
             return Ok(None);
         }
-        let branch_writes = self.writes[writes_before..].iter();
+        let branch_writes = &self.writes[writes_before..];
         loop {
             let Some(place) = self.tables.places.get(leaf) else {
                 return Err(self.internal("a join read names no place"));
             };
-            if branch_writes.clone().any(|write| write.place == leaf) {
+            if branch_writes.iter().any(|write| write.place == leaf) {
                 break;
             }
             match place.origin {
