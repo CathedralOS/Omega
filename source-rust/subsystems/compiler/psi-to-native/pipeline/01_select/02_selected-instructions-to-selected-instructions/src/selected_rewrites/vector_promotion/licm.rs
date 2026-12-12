@@ -1071,16 +1071,26 @@ fn compute_loop_peak_class_live(
     peak
 }
 
-/// Flat contiguous block dominator bitsets (`bit a` in row `b` is set iff `a` dominates `b`).
+/// O(B)-space Euler-tour dominator tree (`dom_tin[b] == 0` for unreachable blocks).
 struct Dominators {
-    words: usize,
-    bits: Vec<u64>,
+    dom_tin: Vec<u32>,
+    dom_tout: Vec<u32>,
 }
 
 impl Dominators {
     #[inline]
+    fn is_reachable(&self, block: usize) -> bool {
+        self.dom_tin.get(block).copied().unwrap_or(0) != 0
+    }
+
+    #[inline]
     fn dominates(&self, a: usize, b: usize) -> bool {
-        (self.bits[b * self.words + a / 64] & (1u64 << (a % 64))) != 0
+        if a >= self.dom_tin.len() || b >= self.dom_tin.len() {
+            return false;
+        }
+        let a_in = self.dom_tin[a];
+        let b_in = self.dom_tin[b];
+        a_in != 0 && b_in != 0 && a_in <= b_in && self.dom_tout[b] <= self.dom_tout[a]
     }
 }
 
@@ -1099,21 +1109,19 @@ impl FlatBlockGraph {
     }
 }
 
-/// Computes block dominator bitsets in a single flat contiguous buffer,
-/// returning `None` immediately when DFS reverse postorder proves the reachable
-/// CFG is acyclic (no backedge `u -> v` with `rpo_pos[v] <= rpo_pos[u]`).
+/// Computes O(B)-space Cooper-Harvey-Kennedy immediate dominators and Euler-tour
+/// `(dom_tin, dom_tout)` intervals, returning `None` immediately when DFS reverse
+/// postorder proves the reachable CFG is acyclic (no backedge `u -> v` with
+/// `rpo_pos[v] <= rpo_pos[u]`).
 fn compute_dominators_if_cyclic(
     num_blocks: usize,
     entry_idx: usize,
     preds: &FlatBlockGraph,
     succs: &FlatBlockGraph,
 ) -> Option<Dominators> {
-    let words = num_blocks.div_ceil(64);
-    let all_ones_tail = if num_blocks.is_multiple_of(64) {
-        u64::MAX
-    } else {
-        (1u64 << (num_blocks % 64)) - 1
-    };
+    if num_blocks == 0 || entry_idx >= num_blocks {
+        return None;
+    }
 
     // Reverse postorder from entry_idx for fast convergence and DAG check.
     let mut visited = vec![false; num_blocks];
@@ -1152,55 +1160,90 @@ fn compute_dominators_if_cyclic(
         return None;
     }
 
-    let mut bits = vec![u64::MAX; num_blocks * words];
-    if words > 0 {
-        for b in 0..num_blocks {
-            if b == entry_idx {
-                bits[b * words..(b + 1) * words].fill(0);
-                bits[b * words + entry_idx / 64] = 1u64 << (entry_idx % 64);
-            } else {
-                bits[(b + 1) * words - 1] = all_ones_tail;
+    if rpo.len() <= 1 {
+        let mut dom_tin = vec![0u32; num_blocks];
+        let mut dom_tout = vec![0u32; num_blocks];
+        dom_tin[entry_idx] = 1;
+        dom_tout[entry_idx] = 1;
+        return Some(Dominators { dom_tin, dom_tout });
+    }
+
+    // Cooper-Harvey-Kennedy iterative immediate dominators in O(B) space.
+    let mut idom = vec![usize::MAX; num_blocks];
+    idom[entry_idx] = entry_idx;
+    let intersect = |mut a: usize, mut b: usize, idom: &[usize]| -> usize {
+        while a != b {
+            while rpo_pos[a] > rpo_pos[b] {
+                a = idom[a];
+            }
+            while rpo_pos[b] > rpo_pos[a] {
+                b = idom[b];
+            }
+        }
+        a
+    };
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &b in rpo.iter().skip(1) {
+            let mut new_idom = usize::MAX;
+            for &p in preds.neighbors(b) {
+                if idom[p] != usize::MAX {
+                    new_idom = if new_idom == usize::MAX {
+                        p
+                    } else {
+                        intersect(p, new_idom, &idom)
+                    };
+                }
+            }
+            if new_idom != usize::MAX && idom[b] != new_idom {
+                idom[b] = new_idom;
+                changed = true;
             }
         }
     }
 
-    let mut new_dom = vec![0u64; words];
-    loop {
-        let mut changed = false;
-        for &b in &rpo {
-            if b == entry_idx {
-                continue;
-            }
-            let mut first = true;
-            for &p in preds.neighbors(b) {
-                if !visited[p] {
-                    continue;
-                }
-                let p_row = &bits[p * words..(p + 1) * words];
-                if first {
-                    new_dom.copy_from_slice(p_row);
-                    first = false;
-                } else {
-                    for (w, &pw) in new_dom.iter_mut().zip(p_row) {
-                        *w &= pw;
-                    }
-                }
-            }
-            if first {
-                continue;
-            }
-            new_dom[b / 64] |= 1u64 << (b % 64);
-            let b_row = &mut bits[b * words..(b + 1) * words];
-            if new_dom.as_slice() != b_row {
-                b_row.copy_from_slice(&new_dom);
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
+    // Flat CSR dominator-tree children + iterative Euler tour for O(1) dominance queries.
+    let mut child_counts = vec![0u32; num_blocks];
+    for (block_index, &dom) in idom.iter().enumerate() {
+        if block_index != entry_idx && dom != usize::MAX {
+            child_counts[dom] += 1;
         }
     }
-    Some(Dominators { words, bits })
+    let mut child_offsets = vec![0u32; num_blocks + 1];
+    for block_index in 0..num_blocks {
+        child_offsets[block_index + 1] = child_offsets[block_index] + child_counts[block_index];
+    }
+    child_counts.copy_from_slice(&child_offsets[..num_blocks]);
+    let mut child_targets = vec![0usize; child_offsets[num_blocks] as usize];
+    for (block_index, &dom) in idom.iter().enumerate() {
+        if block_index != entry_idx && dom != usize::MAX {
+            let write_pos = child_counts[dom] as usize;
+            child_targets[write_pos] = block_index;
+            child_counts[dom] += 1;
+        }
+    }
+
+    let mut dom_tin = vec![0u32; num_blocks];
+    let mut dom_tout = vec![0u32; num_blocks];
+    let mut timer = 0u32;
+    let mut euler_stack: Vec<(usize, usize)> = Vec::with_capacity(num_blocks.min(64));
+    euler_stack.push((entry_idx, 0));
+    while let Some((node, next_child)) = euler_stack.pop() {
+        if next_child == 0 {
+            timer += 1;
+            dom_tin[node] = timer;
+        }
+        let child_start = child_offsets[node] as usize;
+        let child_end = child_offsets[node + 1] as usize;
+        if child_start + next_child < child_end {
+            euler_stack.push((node, next_child + 1));
+            euler_stack.push((child_targets[child_start + next_child], 0));
+        } else {
+            dom_tout[node] = timer;
+        }
+    }
+    Some(Dominators { dom_tin, dom_tout })
 }
 
 #[inline]
@@ -1300,6 +1343,9 @@ pub(super) fn hoist_loop_invariants(
     let mut loops_by_header: Vec<(usize, Vec<bool>, Vec<usize>)> = Vec::new();
     let mut worklist: Vec<usize> = Vec::new();
     for h in 0..num_blocks {
+        if !doms.is_reachable(h) {
+            continue;
+        }
         worklist.clear();
         for &p in preds.neighbors(h) {
             if dominates(&doms, h, p) {
@@ -3162,5 +3208,37 @@ mod tests {
             add.operands[0].virtual_register, vec_a,
             "duplicate PackedLoad128 must CSE to the hoisted vec_a register"
         );
+    }
+
+    #[test]
+    fn compute_dominators_if_cyclic_skips_dag_and_computes_euler_for_loops() {
+        // Pure diamond DAG: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
+        let dag_succs = FlatBlockGraph {
+            offsets: vec![0, 2, 3, 4, 4],
+            targets: vec![1, 2, 3, 3],
+        };
+        let dag_preds = FlatBlockGraph {
+            offsets: vec![0, 0, 1, 2, 4],
+            targets: vec![0, 0, 1, 2],
+        };
+        assert!(compute_dominators_if_cyclic(4, 0, &dag_preds, &dag_succs).is_none());
+
+        // Cyclic CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1; unreachable block 4 -> 1.
+        let loop_succs = FlatBlockGraph {
+            offsets: vec![0, 1, 3, 4, 4, 5],
+            targets: vec![1, 2, 3, 1, 1],
+        };
+        let loop_preds = FlatBlockGraph {
+            offsets: vec![0, 0, 3, 4, 5, 5],
+            targets: vec![0, 2, 4, 1, 1],
+        };
+        let doms = compute_dominators_if_cyclic(5, 0, &loop_preds, &loop_succs)
+            .expect("cyclic CFG must compute dominators");
+        assert!(doms.dominates(0, 1));
+        assert!(doms.dominates(1, 2));
+        assert!(doms.dominates(1, 3));
+        assert!(!doms.dominates(2, 3));
+        assert!(!doms.dominates(1, 4));
+        assert!(!doms.dominates(4, 4));
     }
 }

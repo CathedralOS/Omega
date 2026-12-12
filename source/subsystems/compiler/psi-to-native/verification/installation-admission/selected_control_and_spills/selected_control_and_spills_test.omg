@@ -76,6 +76,33 @@ public machine test_control_graph_dominators_and_precedes()
     require_true(|scs|::graph_precedes(@g, 50, 40).value == 0);
     require_true(|scs|::graph_block_dominates(@g, 0, 40).value == 1);
     require_true(|scs|::graph_block_dominates(@g, 1, 40).value == 0);
+
+    // O(B) Euler-tour dominators match bitset dominators on diamond + unreachable block 4.
+    let idom: [u64; 5] = [0u64, 0u64, 0u64, 0u64, |scs|::UNREACHABLE_CONTROL_BLOCK];
+    mutable child_counts: [u64; 5];
+    mutable child_offsets: [u64; 6];
+    mutable child_targets: [u64; 5];
+    mutable dom_tin: [u64; 5];
+    mutable dom_tout: [u64; 5];
+    mutable walk_nodes: [u64; 5];
+    mutable walk_cursors: [u64; 5];
+    let visited: u64 = |scs|::build_control_dominator_euler_from_idom(
+        @idom[..],
+        0u64,
+        @mutable child_counts[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..],
+        @mutable walk_nodes[..],
+        @mutable walk_cursors[..]
+    );
+    require_true(visited == 4u64);
+    require_true(|scs|::control_euler_dominates(@dom_tin[..], @dom_tout[..], 0u64, 3u64));
+    require_true(!|scs|::control_euler_dominates(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
+    require_true(!|scs|::control_euler_dominates(@dom_tin[..], @dom_tout[..], 2u64, 3u64));
+    require_true(!|scs|::control_euler_dominates(@dom_tin[..], @dom_tout[..], 0u64, 4u64));
+    require_true(!|scs|::control_euler_dominates(@dom_tin[..], @dom_tout[..], 4u64, 4u64));
 }
 
 public machine test_spill_flow_cpu_origins_and_privileged_termination()
