@@ -17,14 +17,15 @@ pub(crate) fn parse<'tokens, 'source>(
     };
     if let Ok((expression, rest)) = parse_expression_handle_in(syntax, input, expression_context) {
         let expressions = &syntax.expressions;
-        let span = expressions.source_span(expression).span;
         if matches!(
             expressions.expression(expression),
             ExpressionNode::Binary(binary)
                 if matches!(binary.operator, BinaryOperator::And | BinaryOperator::Or)
-        ) && span.start < span.end
-        {
-            return Ok((expression, rest));
+        ) {
+            let span = expressions.source_span(expression).span;
+            if span.start < span.end {
+                return Ok((expression, rest));
+            }
         }
     }
     syntax.rewind_appended(checkpoint);
