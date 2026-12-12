@@ -1,0 +1,8 @@
+use quotients_and_integer_families_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_quotients_and_integer_families" };
+    _ = builder.tests.group::<|test|::Stage04QuotientsAndIntegerFamiliesTests::run>();
+}

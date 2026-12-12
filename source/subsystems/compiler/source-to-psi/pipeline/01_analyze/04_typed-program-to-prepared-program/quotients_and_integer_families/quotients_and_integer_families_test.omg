@@ -1,0 +1,217 @@
+use quotients_and_integer_families.omg as qif;
+
+public data Trap {}
+
+public trait Stage04QuotientsAndIntegerFamiliesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_collect_integer_family_sites_from_filters_cheap_cases_first()
+    satisfies Stage04QuotientsAndIntegerFamiliesTests::run
+    crashes? Trap
+{
+    let rows: [|qif|::TypeReferenceRow; 6] = [
+        // 0: before start_index -> skipped
+        |qif|::TypeReferenceRow {
+            kind: |qif|::TYPE_REF_GENERIC,
+            base_symbol: 1u64,
+            argument_count: 1u64,
+            first_argument_index: 10u64,
+            lifetime_count: 0u64,
+            integer_family_sign: |qif|::INTEGER_SIGN_UNSIGNED
+        },
+        // 1: non-generic -> skipped
+        |qif|::TypeReferenceRow {
+            kind: |qif|::TYPE_REF_NAMED,
+            base_symbol: 2u64,
+            argument_count: 1u64,
+            first_argument_index: 11u64,
+            lifetime_count: 0u64,
+            integer_family_sign: |qif|::INTEGER_SIGN_SIGNED
+        },
+        // 2: has lifetimes -> skipped before symbol lookup
+        |qif|::TypeReferenceRow {
+            kind: |qif|::TYPE_REF_GENERIC,
+            base_symbol: 3u64,
+            argument_count: 1u64,
+            first_argument_index: 12u64,
+            lifetime_count: 1u64,
+            integer_family_sign: |qif|::INTEGER_SIGN_SIGNED
+        },
+        // 3: 2 type args -> skipped before symbol lookup
+        |qif|::TypeReferenceRow {
+            kind: |qif|::TYPE_REF_GENERIC,
+            base_symbol: 4u64,
+            argument_count: 2u64,
+            first_argument_index: 13u64,
+            lifetime_count: 0u64,
+            integer_family_sign: |qif|::INTEGER_SIGN_UNSIGNED
+        },
+        // 4: non-integer generic -> skipped
+        |qif|::TypeReferenceRow {
+            kind: |qif|::TYPE_REF_GENERIC,
+            base_symbol: 5u64,
+            argument_count: 1u64,
+            first_argument_index: 14u64,
+            lifetime_count: 0u64,
+            integer_family_sign: |qif|::INTEGER_SIGN_NONE
+        },
+        // 5: valid closed integer family site `i<W>` -> collected
+        |qif|::TypeReferenceRow {
+            kind: |qif|::TYPE_REF_GENERIC,
+            base_symbol: 6u64,
+            argument_count: 1u64,
+            first_argument_index: 15u64,
+            lifetime_count: 0u64,
+            integer_family_sign: |qif|::INTEGER_SIGN_SIGNED
+        }
+    ];
+    mutable sites: [|qif|::IntegerFamilySite; 4] = [
+        |qif|::IntegerFamilySite {
+            site_index: 0u64,
+            family_symbol: 0u64,
+            sign: 0u8,
+            width_argument_index: 0u64
+        },
+        |qif|::IntegerFamilySite {
+            site_index: 0u64,
+            family_symbol: 0u64,
+            sign: 0u8,
+            width_argument_index: 0u64
+        },
+        |qif|::IntegerFamilySite {
+            site_index: 0u64,
+            family_symbol: 0u64,
+            sign: 0u8,
+            width_argument_index: 0u64
+        },
+        |qif|::IntegerFamilySite {
+            site_index: 0u64,
+            family_symbol: 0u64,
+            sign: 0u8,
+            width_argument_index: 0u64
+        }
+    ];
+    let collected: u64 = |qif|::collect_integer_family_sites_from(@rows[0u64..6u64], 1u64, @mutable sites[0u64..4u64]);
+    assert_true(collected == 1u64);
+    assert_true(sites[0u64].site_index == 5u64);
+    assert_true(sites[0u64].family_symbol == 6u64);
+    assert_true(sites[0u64].sign == |qif|::INTEGER_SIGN_SIGNED);
+    assert_true(sites[0u64].width_argument_index == 15u64);
+
+    // Out-of-bounds start_index fast-paths to 0.
+    assert_true(|qif|::collect_integer_family_sites_from(@rows[0u64..6u64], 6u64, @mutable sites[0u64..4u64]) == 0u64);
+}
+
+public machine test_quotient_candidate_filter_and_conformance_validation()
+    satisfies Stage04QuotientsAndIntegerFamiliesTests::run
+    crashes? Trap
+{
+    let candidates: [|qif|::QuotientCandidateRow; 5] = [
+        // 0: not a quotient -> skipped
+        |qif|::QuotientCandidateRow {
+            has_quotient: false,
+            type_parameter_count: 0u64,
+            relation_argument_count: 1u64,
+            has_equivalence: false,
+            conformance_argument_count: 0u64
+        },
+        // 1: still generic template -> skipped
+        |qif|::QuotientCandidateRow {
+            has_quotient: true,
+            type_parameter_count: 1u64,
+            relation_argument_count: 1u64,
+            has_equivalence: true,
+            conformance_argument_count: 1u64
+        },
+        // 2: no relation args and no conformance args -> skipped
+        |qif|::QuotientCandidateRow {
+            has_quotient: true,
+            type_parameter_count: 0u64,
+            relation_argument_count: 0u64,
+            has_equivalence: true,
+            conformance_argument_count: 0u64
+        },
+        // 3: closed quotient with relation arguments -> kept
+        |qif|::QuotientCandidateRow {
+            has_quotient: true,
+            type_parameter_count: 0u64,
+            relation_argument_count: 1u64,
+            has_equivalence: false,
+            conformance_argument_count: 0u64
+        },
+        // 4: closed quotient with equivalence conformance arguments -> kept
+        |qif|::QuotientCandidateRow {
+            has_quotient: true,
+            type_parameter_count: 0u64,
+            relation_argument_count: 0u64,
+            has_equivalence: true,
+            conformance_argument_count: 2u64
+        }
+    ];
+    mutable kept: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let kept_count: u64 = |qif|::collect_quotient_candidates(@candidates[0u64..5u64], @mutable kept[0u64..5u64]);
+    assert_true(kept_count == 2u64);
+    assert_true(kept[0u64] == 3u64);
+    assert_true(kept[1u64] == 4u64);
+
+    let type_refs: [|qif|::TypeReferenceRow; 2] = [
+        |qif|::TypeReferenceRow {
+            kind: |qif|::TYPE_REF_NAMED,
+            base_symbol: 10u64,
+            argument_count: 0u64,
+            first_argument_index: 0u64,
+            lifetime_count: 0u64,
+            integer_family_sign: |qif|::INTEGER_SIGN_NONE
+        },
+        |qif|::TypeReferenceRow {
+            kind: |qif|::TYPE_REF_GENERIC,
+            base_symbol: 20u64,
+            argument_count: 1u64,
+            first_argument_index: 0u64,
+            lifetime_count: 0u64,
+            integer_family_sign: |qif|::INTEGER_SIGN_NONE
+        }
+    ];
+    let params_two_types: [u8; 2] = [|qif|::PARAMETER_KIND_TYPE, |qif|::PARAMETER_KIND_TYPE];
+    let params_mixed: [u8; 2] = [|qif|::PARAMETER_KIND_TYPE, |qif|::PARAMETER_KIND_OTHER];
+    let actuals_named: [u64; 2] = [0u64, 0u64];
+    let actuals_generic: [u64; 2] = [0u64, 1u64];
+    let actuals_one: [u64; 1] = [0u64];
+
+    assert_true(|qif|::validate_quotient_conformance_application(@params_two_types[0u64..2u64], 0u64, @actuals_named[0u64..2u64], @type_refs[0u64..2u64]).status == |qif|::QUOTIENT_CONFORMANCE_OK);
+    assert_true(|qif|::validate_quotient_conformance_application(@params_two_types[0u64..2u64], 1u64, @actuals_named[0u64..2u64], @type_refs[0u64..2u64]).status == |qif|::QUOTIENT_CONFORMANCE_ARITY_OR_LIFETIME_MISMATCH);
+    assert_true(|qif|::validate_quotient_conformance_application(@params_two_types[0u64..2u64], 0u64, @actuals_one[0u64..1u64], @type_refs[0u64..2u64]).status == |qif|::QUOTIENT_CONFORMANCE_ARITY_OR_LIFETIME_MISMATCH);
+    let non_named: |qif|::QuotientConformanceValidation = |qif|::validate_quotient_conformance_application(
+        @params_two_types[0u64..2u64],
+        0u64,
+        @actuals_generic[0u64..2u64],
+        @type_refs[0u64..2u64]
+    );
+    assert_true(non_named.status == |qif|::QUOTIENT_CONFORMANCE_NON_NAMED_ARGUMENT);
+    assert_true(non_named.failing_index == 1u64);
+
+    let non_type: |qif|::QuotientConformanceValidation = |qif|::validate_quotient_conformance_application(
+        @params_mixed[0u64..2u64],
+        0u64,
+        @actuals_named[0u64..2u64],
+        @type_refs[0u64..2u64]
+    );
+    assert_true(non_type.status == |qif|::QUOTIENT_CONFORMANCE_NON_TYPE_BINDER);
+    assert_true(non_type.failing_index == 1u64);
+}
