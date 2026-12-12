@@ -1331,7 +1331,8 @@ pub(in crate::tests) fn verify_with_grants(
         type_identity: row.machine.clone(),
         proof_evidence: row.proof_evidence.clone(),
     };
-    let receive = |grants| {
+    let receive = |grants: &std::collections::BTreeSet<u32>| {
+        let grants: Vec<u32> = grants.iter().copied().collect();
         terminal_codec::verify_mathematical_proof_actual(
             &actual,
             &row.machine,
@@ -1340,12 +1341,12 @@ pub(in crate::tests) fn verify_with_grants(
             &mut Default::default(),
         )
     };
-    receive(granted.clone()).unwrap();
+    receive(&granted).unwrap();
     assert!(granted.remove(&withhold));
     assert!(matches!(
-        receive(granted),
+        receive(&granted),
         Err(terminal_codec::MathematicalProofActualError::UngrantedAssumptions(missing))
-            if missing == std::collections::BTreeSet::from([withhold])
+            if missing == vec![withhold]
     ));
 }
 
