@@ -191,44 +191,39 @@ public machine lookup_value_type(
                 true -> ValueLookup { found: true, scalar_type: rows[value_id - 1u64].scalar_type },
                 _ -> ValueLookup { found: false, scalar_type: empty_ty }
             },
-        _ -> bsearch(rows, value_id, 0u64, rows.length, empty_ty, 64u64)
+        _ -> bsearch(rows, value_id, 0u64, rows.length, empty_ty)
     }
 
     machine bsearch(
         rows: @[ValueTypeRow],
         target: u64,
         lo: u64,
-        hi: u64,
-        empty_ty: ScalarTypeDesc,
-        fuel: u64
+        span: u64,
+        empty_ty: ScalarTypeDesc
     ) -> ValueLookup
-        requires lo <= hi
-        requires hi <= rows.length
-        terminates by fuel
+        requires lo <= rows.length
+        requires span <= rows.length - lo
+        terminates by span
     {
-        transition lo < hi && fuel > 0u64 {
-            false -> ValueLookup { found: false, scalar_type: empty_ty },
-            true -> {
-                let half: u64 = (hi - lo) >> 1u64;
-                match half < hi - lo {
+        transition span == 0u64 {
+            true -> ValueLookup { found: false, scalar_type: empty_ty },
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < rows.length - lo {
+                    false -> ValueLookup { found: false, scalar_type: empty_ty },
                     true -> {
                         let mid: u64 = lo + half;
-                        match mid >= lo && mid < hi {
-                            true -> {
-                                let row: ValueTypeRow = rows[mid];
-                                match row.id == target {
-                                    true -> ValueLookup { found: true, scalar_type: row.scalar_type },
-                                    _ ->
-                                        match row.id < target {
-                                            true -> bsearch(rows, target, mid + 1u64, hi, empty_ty, fuel - 1u64),
-                                            _ -> bsearch(rows, target, lo, mid, empty_ty, fuel - 1u64)
-                                        }
+                        let row: ValueTypeRow = rows[mid];
+                        match row.id == target {
+                            true -> ValueLookup { found: true, scalar_type: row.scalar_type },
+                            _ ->
+                                match row.id < target {
+                                    true -> bsearch(rows, target, mid + 1u64, span_m1 - half, empty_ty),
+                                    _ -> bsearch(rows, target, lo, half, empty_ty)
                                 }
-                            },
-                            _ -> ValueLookup { found: false, scalar_type: empty_ty }
                         }
-                    },
-                    _ -> ValueLookup { found: false, scalar_type: empty_ty }
+                    }
                 }
             }
         }

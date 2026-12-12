@@ -284,7 +284,32 @@ public machine check_input_entailment(
     ) -> bool {
         match actual_id == required_id {
             true -> true,
-            _ -> reach(edges, kind, bit_u64(actual_id), required_id, 16u64)
+            _ -> {
+                let init_r: u64 = bit_u64(actual_id);
+                let init_bits: u64 = popcount_reached(init_r, 0u64, 0u64);
+                reach(edges, kind, init_r, required_id, init_bits)
+            }
+        }
+
+        machine popcount_reached(
+            mask: u64,
+            bit: u64,
+            acc: u64
+        ) -> u64
+            requires bit <= 64u64 && acc <= bit
+            ensures result <= 64u64
+            terminates by 64u64 - bit
+        {
+            transition bit < 64u64 {
+                false -> acc,
+                true -> {
+                    let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
+                        true -> 1u64,
+                        _ -> 0u64
+                    };
+                    popcount_reached(mask, bit + 1u64, acc + inc)
+                }
+            }
         }
 
         machine step(
@@ -315,25 +340,25 @@ public machine check_input_entailment(
             kind: u8,
             reached: u64,
             target: u64,
-            fuel: u64
+            prev_bits: u64
         ) -> bool
-            terminates by fuel
+            requires prev_bits <= 64u64
+            terminates by 64u64 - prev_bits
         {
-            transition fuel > 0u64 {
-                false -> {
-                    (reached & bit_u64(target)) != 0u64
-                },
-                true -> {
-                    let next_r: u64 = step(edges, kind, reached, 0u64, reached);
-                    match (next_r & bit_u64(target)) != 0u64 {
-                        true -> true,
-                        _ ->
-                            match next_r == reached {
-                                true -> false,
-                                _ -> reach(edges, kind, next_r, target, fuel - 1u64)
+            let next_r: u64 = step(edges, kind, reached, 0u64, reached);
+            match (next_r & bit_u64(target)) != 0u64 {
+                true -> true,
+                _ ->
+                    match next_r == reached {
+                        true -> false,
+                        _ -> {
+                            let next_bits: u64 = popcount_reached(next_r, 0u64, 0u64);
+                            match next_bits > prev_bits && 64u64 - next_bits < 64u64 - prev_bits {
+                                true -> reach(edges, kind, next_r, target, next_bits),
+                                _ -> (next_r & bit_u64(target)) != 0u64
                             }
+                        }
                     }
-                }
             }
         }
     }

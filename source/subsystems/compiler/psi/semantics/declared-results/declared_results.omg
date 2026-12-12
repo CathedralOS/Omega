@@ -1096,16 +1096,15 @@ machine group_sig_lifetimes_loop(
     group_pos: u64,
     out_inputs: @mutable [u64],
     out_results: @mutable [u64],
-    out_groups: @mutable [GroupedRange],
-    fuel: u64
+    out_groups: @mutable [GroupedRange]
 ) -> u64
     requires res_idx <= sig_results.length
-    terminates by fuel
+    terminates by sig_results.length - res_idx
 {
     match res_idx < sig_results.length {
         false -> group_pos,
         true ->
-            match fuel == 0u64 || group_pos >= out_groups.length {
+            match group_pos >= out_groups.length {
                 true -> group_pos,
                 false -> {
                     let lt: u64 = sig_results[res_idx].lifetime;
@@ -1123,7 +1122,7 @@ machine group_sig_lifetimes_loop(
                         result_start: res_out_pos,
                         result_len: res_copied.value -% res_out_pos
                     };
-                    match next_res_idx <= sig_results.length {
+                    match next_res_idx > res_idx && next_res_idx <= sig_results.length && sig_results.length - next_res_idx < sig_results.length - res_idx {
                         false -> group_pos +% 1u64,
                         true ->
                             group_sig_lifetimes_loop(
@@ -1135,8 +1134,7 @@ machine group_sig_lifetimes_loop(
                                 group_pos +% 1u64,
                                 out_inputs,
                                 out_results,
-                                out_groups,
-                                fuel - 1u64
+                                out_groups
                             )
                     }
                 }
@@ -1151,5 +1149,5 @@ public machine group_signature_lifetimes(
     out_results: @mutable [u64],
     out_groups: @mutable [GroupedRange]
 ) -> u64 {
-    group_sig_lifetimes_loop(sig_inputs, sig_results, 0u64, 0u64, 0u64, 0u64, out_inputs, out_results, out_groups, sig_results.length)
+    group_sig_lifetimes_loop(sig_inputs, sig_results, 0u64, 0u64, 0u64, 0u64, out_inputs, out_results, out_groups)
 }

@@ -870,22 +870,66 @@ public machine check_worker_protocols(
     {
         mutable cursors: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
         mutable worker_held: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-        run_loop(
-            worker_count,
-            events,
-            signals,
-            sig_count,
-            locks,
-            lock_count,
-            reset_mask,
-            @mutable cursors[..],
-            @mutable worker_held[..],
-            init_sig_mask,
-            init_free_locks,
-            parked_worker,
-            parked_signal,
-            64u64
-        )
+        match events.length <= 4096u64 {
+            false -> false,
+            true -> {
+                let init_rem: u64 = total_remaining_events(worker_count, events.length, @cursors[..], parked_worker, 0u64, 0u64);
+                run_loop(
+                    worker_count,
+                    events,
+                    signals,
+                    sig_count,
+                    locks,
+                    lock_count,
+                    reset_mask,
+                    @mutable cursors[..],
+                    @mutable worker_held[..],
+                    init_sig_mask,
+                    init_free_locks,
+                    parked_worker,
+                    parked_signal,
+                    init_rem
+                )
+            }
+        }
+
+        machine total_remaining_events(
+            worker_count: u64,
+            events_len: u64,
+            cursors: @[u64],
+            parked_worker: u64,
+            w: u64,
+            acc: u64
+        ) -> u64
+            requires worker_count <= MAX_WORKERS
+            requires events_len <= 4096u64
+            requires cursors.length == MAX_WORKERS
+            requires w <= worker_count
+            requires acc <= 32776u64
+            ensures result <= 32776u64
+            terminates by worker_count - w
+        {
+            transition w < worker_count {
+                false -> acc,
+                true -> {
+                    let limit: u64 = match w == parked_worker {
+                        true -> 1u64,
+                        _ -> events_len
+                    };
+                    let cur: u64 = cursors[w];
+                    let rem: u64 = match cur < limit {
+                        true -> limit - cur,
+                        _ -> 0u64
+                    };
+                    let next_acc: u64 = acc +% rem;
+                    let clamped: u64 = match next_acc <= 32776u64 {
+                        true -> next_acc,
+                        _ -> 32776u64
+                    };
+                    total_remaining_events(worker_count, events_len, cursors, parked_worker, w + 1u64, clamped)
+                }
+            }
+        }
 
         machine run_loop(
             worker_count: u64,
@@ -901,42 +945,44 @@ public machine check_worker_protocols(
             free_locks: u64,
             parked_worker: u64,
             parked_signal: u64,
-            fuel: u64
+            rem_events: u64
         ) -> bool
             requires worker_count <= MAX_WORKERS
+            requires events.length <= 4096u64
             requires sig_count <= MAX_SIGNALS
             requires signals.length == MAX_SIGNALS
             requires lock_count <= MAX_LOCKS
             requires locks.length == MAX_LOCKS
             requires cursors.length == MAX_WORKERS
             requires worker_held.length == MAX_WORKERS
-            terminates by fuel
+            requires rem_events <= 32776u64
+            terminates by rem_events
         {
-            transition fuel > 0u64 {
-                false -> all_done(worker_count, events.length, cursors, parked_worker, 0u64),
-                true -> {
-                    let next_s: SimState = advance_round(
-                        worker_count,
-                        events,
-                        signals,
-                        sig_count,
-                        locks,
-                        lock_count,
-                        reset_mask,
-                        cursors,
-                        worker_held,
-                        0u64,
-                        SimState {
-                            progressed: false,
-                            sig_mask: sig_mask,
-                            free_locks: free_locks
-                        },
-                        parked_worker,
-                        parked_signal
-                    );
-                    match !next_s.progressed {
-                        true -> all_done(worker_count, events.length, cursors, parked_worker, 0u64),
-                        _ ->
+            let next_s: SimState = advance_round(
+                worker_count,
+                events,
+                signals,
+                sig_count,
+                locks,
+                lock_count,
+                reset_mask,
+                cursors,
+                worker_held,
+                0u64,
+                SimState {
+                    progressed: false,
+                    sig_mask: sig_mask,
+                    free_locks: free_locks
+                },
+                parked_worker,
+                parked_signal
+            );
+            match !next_s.progressed {
+                true -> all_done(worker_count, events.length, cursors, parked_worker, 0u64),
+                _ -> {
+                    let next_rem: u64 = total_remaining_events(worker_count, events.length, @cursors[..], parked_worker, 0u64, 0u64);
+                    match next_rem < rem_events {
+                        true ->
                             run_loop(
                                 worker_count,
                                 events,
@@ -951,8 +997,9 @@ public machine check_worker_protocols(
                                 next_s.free_locks,
                                 parked_worker,
                                 parked_signal,
-                                fuel - 1u64
-                            )
+                                next_rem
+                            ),
+                        _ -> all_done(worker_count, events.length, cursors, parked_worker, 0u64)
                     }
                 }
             }

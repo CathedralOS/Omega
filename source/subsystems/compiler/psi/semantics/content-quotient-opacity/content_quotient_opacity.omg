@@ -70,13 +70,18 @@ machine contains_quotient_dfs_loop(
     visited: @mutable [bool],
     stack: @mutable [u64],
     sp: u64,
-    fuel: u64
+    rem_unseen: u64,
+    steps: u64,
+    max_steps: u64
 ) -> bool
     requires visited.length == nodes.length
+    requires nodes.length <= 4096u64
+    requires stack.length <= 4096u64
     requires sp <= stack.length
-    terminates by fuel
+    requires rem_unseen <= nodes.length
+    terminates by 4097u64 * rem_unseen + sp
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 || steps >= max_steps {
         true -> false,
         false -> {
             let next_sp: u64 = sp - 1u64;
@@ -85,28 +90,47 @@ machine contains_quotient_dfs_loop(
                 false -> true,
                 true -> {
                     match visited[id] {
-                        true -> contains_quotient_dfs_loop(nodes, edges, visited, stack, next_sp, fuel - 1u64),
-                        false -> {
-                            visited[id] = true;
-                            let node: QuotientTypeNode = nodes[id];
-                            match !node.present || node.is_opaque_quotient || node.shape_kind == SHAPE_TYPE_PARAMETER {
-                                true -> true,
+                        true -> contains_quotient_dfs_loop(nodes, edges, visited, stack, next_sp, rem_unseen, steps +% 1u64, max_steps),
+                        false ->
+                            match rem_unseen == 0u64 {
+                                true -> false,
                                 false -> {
-                                    match node.shape_kind == SHAPE_AGGREGATE || node.shape_kind == SHAPE_FIXED_ARRAY {
-                                        false -> contains_quotient_dfs_loop(nodes, edges, visited, stack, next_sp, fuel - 1u64),
-                                        true -> {
-                                            match node.child_start <= node.child_end && node.child_end <= edges.length {
-                                                false -> true,
+                                    visited[id] = true;
+                                    let next_unseen: u64 = rem_unseen - 1u64;
+                                    let node: QuotientTypeNode = nodes[id];
+                                    match !node.present || node.is_opaque_quotient || node.shape_kind == SHAPE_TYPE_PARAMETER {
+                                        true -> true,
+                                        false -> {
+                                            match node.shape_kind == SHAPE_AGGREGATE || node.shape_kind == SHAPE_FIXED_ARRAY {
+                                                false ->
+                                                    contains_quotient_dfs_loop(nodes, edges, visited, stack, next_sp, next_unseen, steps +% 1u64, max_steps),
                                                 true -> {
-                                                    let pushed_sp: u64 = push_children_loop(edges, node.child_start, node.child_end, stack, next_sp);
-                                                    contains_quotient_dfs_loop(nodes, edges, visited, stack, pushed_sp, fuel - 1u64)
+                                                    match node.child_start <= node.child_end && node.child_end <= edges.length {
+                                                        false -> true,
+                                                        true -> {
+                                                            let pushed_sp: u64 = push_children_loop(edges, node.child_start, node.child_end, stack, next_sp);
+                                                            match pushed_sp <= stack.length && 4097u64 * next_unseen + pushed_sp < 4097u64 * rem_unseen + sp {
+                                                                false -> false,
+                                                                true ->
+                                                                    contains_quotient_dfs_loop(
+                                                                        nodes,
+                                                                        edges,
+                                                                        visited,
+                                                                        stack,
+                                                                        pushed_sp,
+                                                                        next_unseen,
+                                                                        steps +% 1u64,
+                                                                        max_steps
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -143,9 +167,14 @@ public machine contains_quotient_storage(
     requires visited.length == nodes.length
     requires stack.length >= 1u64
 {
-    clear_visited_loop(visited, 0u64);
-    stack[0u64] = root;
-    contains_quotient_dfs_loop(nodes, edges, visited, stack, 1u64, fuel)
+    match nodes.length <= 4096u64 && stack.length <= 4096u64 {
+        false -> true,
+        true -> {
+            clear_visited_loop(visited, 0u64);
+            stack[0u64] = root;
+            contains_quotient_dfs_loop(nodes, edges, visited, stack, 1u64, nodes.length, 0u64, fuel)
+        }
+    }
 }
 
 // 1:1 port of the segment policy inside `quotient_path_tip`.

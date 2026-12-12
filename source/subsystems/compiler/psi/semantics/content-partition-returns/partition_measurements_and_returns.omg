@@ -122,38 +122,53 @@ machine opens_parameter_loop(
     machines: @[DisposalMachineRow],
     machine_id: u64,
     place: u64,
-    fuel: u64
+    visited_mask: u64,
+    rem_unvisited: u64
 ) -> OpensResult
-    terminates by fuel
+    requires rem_unvisited <= 64u64
+    terminates by rem_unvisited
 {
-    transition (fuel == 0u64) {
+    transition (rem_unvisited == 0u64) {
         true -> OpensResult { ok: false, opens: false },
         false -> {
             let lu: MachineLookup = find_disposal_machine_loop(machines, machine_id, 0u64);
             transition (lu.found) {
                 false -> OpensResult { ok: false, opens: false },
                 true -> {
-                    transition (lu.idx < machines.length) {
+                    transition (lu.idx < machines.length && lu.idx < 64u64) {
                         false -> OpensResult { ok: false, opens: false },
                         true -> {
-                            let m: DisposalMachineRow = machines[lu.idx];
-                            transition (m.entry_decomposes_place == place) {
-                                true -> OpensResult { ok: true, opens: true },
+                            let bit: u64 = 1u64 << lu.idx;
+                            transition ((visited_mask & bit) != 0u64) {
+                                true -> OpensResult { ok: false, opens: false },
                                 false -> {
-                                    transition (m.entry_ops_empty && m.entry_returns_cleanly && m.has_invoke_owned_cleanup && m.cleanup_subject_place == place) {
-                                        false -> OpensResult { ok: true, opens: false },
-                                        true -> {
-                                            let tlu: MachineLookup = find_disposal_machine_loop(machines, m.cleanup_target_machine, 0u64);
-                                            transition (tlu.found) {
-                                                false -> OpensResult { ok: false, opens: false },
+                                    let m: DisposalMachineRow = machines[lu.idx];
+                                    transition (m.entry_decomposes_place == place) {
+                                        true -> OpensResult { ok: true, opens: true },
+                                        false -> {
+                                            transition (m.entry_ops_empty && m.entry_returns_cleanly && m.has_invoke_owned_cleanup && m.cleanup_subject_place == place) {
+                                                false -> OpensResult { ok: true, opens: false },
                                                 true -> {
-                                                    transition (tlu.idx < machines.length) {
+                                                    let tlu: MachineLookup = find_disposal_machine_loop(machines, m.cleanup_target_machine, 0u64);
+                                                    transition (tlu.found) {
                                                         false -> OpensResult { ok: false, opens: false },
                                                         true -> {
-                                                            let target: DisposalMachineRow = machines[tlu.idx];
-                                                            transition (target.formal_count == 1u64) {
-                                                                false -> OpensResult { ok: true, opens: false },
-                                                                true -> opens_parameter_loop(machines, target.machine_id, target.sole_formal_place, fuel - 1u64)
+                                                            transition (tlu.idx < machines.length) {
+                                                                false -> OpensResult { ok: false, opens: false },
+                                                                true -> {
+                                                                    let target: DisposalMachineRow = machines[tlu.idx];
+                                                                    transition (target.formal_count == 1u64) {
+                                                                        false -> OpensResult { ok: true, opens: false },
+                                                                        true ->
+                                                                            opens_parameter_loop(
+                                                                                machines,
+                                                                                target.machine_id,
+                                                                                target.sole_formal_place,
+                                                                                visited_mask | bit,
+                                                                                rem_unvisited - 1u64
+                                                                            )
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -176,7 +191,11 @@ public machine opens_parameter(
     machine_id: u64,
     place: u64
 ) -> OpensResult {
-    opens_parameter_loop(machines, machine_id, place, 17u64)
+    let cap: u64 = match machines.length <= 64u64 {
+        true -> machines.length,
+        false -> 64u64
+    };
+    opens_parameter_loop(machines, machine_id, place, 0u64, cap)
 }
 
 // Mirrors return-site custody verification in `returns::check`:
