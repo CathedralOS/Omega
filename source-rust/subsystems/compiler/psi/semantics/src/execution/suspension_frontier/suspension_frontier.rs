@@ -295,14 +295,21 @@ impl BlockLiveness {
                 entering: Vec::new(),
             };
         }
-        // Pass 1: extract each block's upward-exposed uses and killed defs ONCE.
-        let mut block_uses: Vec<Vec<Name>> = Vec::with_capacity(block_count);
-        let mut block_defs: Vec<Vec<Name>> = Vec::with_capacity(block_count);
+        // Pass 1: extract each block's upward-exposed uses and killed defs into
+        // flat CSR arrays (reusing hoisted per-block scratch buffers).
+        let mut block_use_offsets: Vec<usize> = Vec::with_capacity(block_count + 1);
+        let mut block_use_names: Vec<Name> = Vec::new();
+        let mut block_def_offsets: Vec<usize> = Vec::with_capacity(block_count + 1);
+        let mut block_def_names: Vec<Name> = Vec::new();
+        block_use_offsets.push(0);
+        block_def_offsets.push(0);
         let mut all_names: Vec<Name> = Vec::new();
+        let mut uses: Vec<Name> = Vec::new();
+        let mut defs: Vec<Name> = Vec::new();
         let mut op_uses = Vec::new();
         for block in &machine.blocks {
-            let mut uses = Vec::new();
-            let mut defs = Vec::new();
+            uses.clear();
+            defs.clear();
             push_terminator_uses(block, &mut uses);
             sort_dedup_if_needed(&mut uses);
             for operation in block.operations.iter().rev() {
@@ -329,8 +336,10 @@ impl BlockLiveness {
             sort_dedup_if_needed(&mut defs);
             all_names.extend_from_slice(&uses);
             all_names.extend_from_slice(&defs);
-            block_uses.push(uses);
-            block_defs.push(defs);
+            block_use_names.extend_from_slice(&uses);
+            block_def_names.extend_from_slice(&defs);
+            block_use_offsets.push(block_use_names.len());
+            block_def_offsets.push(block_def_names.len());
         }
         sort_dedup_if_needed(&mut all_names);
         let words = all_names.len().div_ceil(64);
@@ -343,15 +352,15 @@ impl BlockLiveness {
         }
         let mut use_bits = vec![0u64; block_count * words];
         let mut def_bits = vec![0u64; block_count * words];
-        for (b, (uses, defs)) in block_uses.iter().zip(&block_defs).enumerate() {
+        for b in 0..block_count {
             let base = b * words;
-            for name in uses {
+            for name in &block_use_names[block_use_offsets[b]..block_use_offsets[b + 1]] {
                 let idx = all_names
                     .binary_search(name)
                     .expect("name collected in pass 1");
                 use_bits[base + (idx / 64)] |= 1u64 << (idx % 64);
             }
-            for name in defs {
+            for name in &block_def_names[block_def_offsets[b]..block_def_offsets[b + 1]] {
                 let idx = all_names
                     .binary_search(name)
                     .expect("name collected in pass 1");
@@ -371,14 +380,27 @@ impl BlockLiveness {
         }
         succ_offsets.push(succ_targets.len());
 
-        // Pass 2: word-packed backward fixpoint with zero heap allocations.
-        let mut entering = vec![0u64; block_count * words];
+        // Fast exit when no CFG edges exist: `entering == use_bits` directly.
+        if succ_targets.is_empty() {
+            return Self {
+                names: all_names,
+                words,
+                entering: use_bits,
+            };
+        }
+
+        // Pass 2: word-packed backward fixpoint seeded from `use_bits`.
+        let mut entering = use_bits.clone();
         let mut live_out = vec![0u64; words];
         loop {
             let mut changed = false;
             for b in (0..block_count).rev() {
+                let succ_slice = &succ_targets[succ_offsets[b]..succ_offsets[b + 1]];
+                if succ_slice.is_empty() {
+                    continue;
+                }
                 live_out.fill(0);
-                for &succ in &succ_targets[succ_offsets[b]..succ_offsets[b + 1]] {
+                for &succ in succ_slice {
                     let succ_base = succ * words;
                     for w in 0..words {
                         live_out[w] |= entering[succ_base + w];

@@ -158,8 +158,53 @@ public machine compute_live_in(
         && num_blocks <= succ_masks.length
         && num_blocks <= live_in.length
 {
-    let init_unset: u64 = total_unset_bits(num_blocks, @live_in[..], 0u64, 0u64);
-    let _iters: u64 = iterate(num_blocks, block_uses, block_defs, succ_masks, live_in, init_unset);
+    // Seed `live_in` from `block_uses` and fast-exit when no CFG edges exist.
+    seed_live_in_from_uses(num_blocks, block_uses, live_in, 0u64);
+    match has_any_successor_edge(num_blocks, succ_masks, 0u64) {
+        false -> {
+        },
+        true -> {
+            let init_unset: u64 = total_unset_bits(num_blocks, @live_in[..], 0u64, 0u64);
+            let _iters: u64 = iterate(num_blocks, block_uses, block_defs, succ_masks, live_in, init_unset);
+        }
+    };
+
+    machine seed_live_in_from_uses(
+        num_blocks: u64,
+        block_uses: @[u64],
+        live_in: @mutable [u64],
+        block_index: u64
+    )
+        requires num_blocks <= block_uses.length && num_blocks <= live_in.length && block_index <= num_blocks
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            false -> {
+            },
+            true -> {
+                live_in[block_index] = block_uses[block_index];
+                seed_live_in_from_uses(num_blocks, block_uses, live_in, block_index + 1u64)
+            }
+        }
+    }
+
+    machine has_any_successor_edge(
+        num_blocks: u64,
+        succ_masks: @[u64],
+        block_index: u64
+    ) -> bool
+        requires num_blocks <= succ_masks.length && block_index <= num_blocks
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            false -> false,
+            true ->
+                match succ_masks[block_index] != 0u64 {
+                    true -> true,
+                    false -> has_any_successor_edge(num_blocks, succ_masks, block_index + 1u64)
+                }
+        }
+    }
 
     machine unset_bits_u64(
         mask: u64,
