@@ -378,3 +378,19 @@ public machine test_policy_and_root_validation()
     );
     require_ok(bad_pol.status == |pc|::PRES_ERR_UNSUPPORTED_POLICY && bad_root.status == |pc|::PRES_ERR_ROOT_MISMATCH && bad_roster.status == |pc|::PRES_ERR_FUNCTION_ROSTER_MISMATCH);
 }
+
+public machine test_csr_write_units_mark_used_preserved_views()
+    satisfies PreservationComputeTests::run
+    crashes? Trap
+{
+    // Mirrors wide CSR test in `preservation_preference.rs`:
+    // view 0 (not preserved, unit 1), view 1 (preserved, [1, 2]),
+    // view 2 (preserved, [2, 3]), view 3 (preserved, [4]).
+    let write_unit_offsets: [u64; 5] = [0u64, 1u64, 3u64, 5u64, 6u64];
+    let write_units: [u16; 6] = [1u16, 1u16, 2u16, 2u16, 3u16, 4u16];
+    let preserved_views: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable used_flags: [bool; 4] = [false, false, false, false];
+
+    |pc|::mark_used_preserved_views_csr(1u64, @write_unit_offsets[..], @write_units[..], @preserved_views[..], @mutable used_flags[..]);
+    require_ok(!used_flags[0u64] && used_flags[1u64] && used_flags[2u64] && !used_flags[3u64]);
+}

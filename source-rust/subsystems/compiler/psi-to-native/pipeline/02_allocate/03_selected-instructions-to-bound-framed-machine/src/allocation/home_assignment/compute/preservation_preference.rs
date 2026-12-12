@@ -56,7 +56,9 @@ pub(crate) static NEUTRAL: PreservationPreference = PreservationPreference {
     alias_view_count: 0,
     avoid_mask: 0,
     static_cost: Vec::new(),
+    write_unit_offsets: Vec::new(),
     write_units: Vec::new(),
+    preserved_views: Vec::new(),
 };
 
 /// The preservation preference and the callee-saved views already marked
@@ -105,9 +107,15 @@ pub(crate) struct PreservationPreference {
     /// Per-view static cost (`0`, `1`, `3` or `4`) when the physical model has
     /// more than 128 views; empty on the <=128-view bitmask path.
     static_cost: Vec<u8>,
-    /// Per-view written units, populated only when the physical model has more
-    /// than 128 views.
-    write_units: Vec<Vec<register_model::RegisterUnitId>>,
+    /// Flat CSR offsets into `write_units`, populated only when the physical
+    /// model has more than 128 views.
+    write_unit_offsets: Vec<usize>,
+    /// Flat per-view sorted written units, populated only when the physical
+    /// model has more than 128 views.
+    write_units: Vec<register_model::RegisterUnitId>,
+    /// View indices with `static_cost >= 3` on the >128-view path so `mark_used`
+    /// only checks callee-saved views.
+    preserved_views: Vec<usize>,
 }
 
 impl PreservationPreference {
@@ -138,7 +146,9 @@ impl PreservationPreference {
                 alias_view_count: base.alias_view_count,
                 avoid_mask,
                 static_cost: Vec::new(),
+                write_unit_offsets: Vec::new(),
                 write_units: Vec::new(),
+                preserved_views: Vec::new(),
             };
         }
         Self::compute_wide(model, avoid_mask, avoid_views)
@@ -284,10 +294,14 @@ impl PreservationPreference {
         let mut view_unit_masks = [0u128; 128];
         let mut view_has_high_unit = [false; 128];
         let mut any_high_unit_below_128 = false;
+        let total_write_units: usize = model.views.iter().map(|view| view.write_units.len()).sum();
         let mut static_cost = Vec::with_capacity(view_count);
-        let mut write_units = Vec::with_capacity(view_count);
+        let mut write_unit_offsets = Vec::with_capacity(view_count + 1);
+        let mut write_units = Vec::with_capacity(total_write_units);
+        let mut preserved_views = Vec::new();
         let mut preserved_somewhere_mask = 0u128;
         let mut preserved_everywhere_mask = 0u128;
+        write_unit_offsets.push(0);
 
         for (index, view) in model.views.iter().enumerate() {
             let mut unit_mask = 0u128;
@@ -347,9 +361,15 @@ impl PreservationPreference {
                 3
             };
             static_cost.push(cost);
-            let mut units = view.write_units.clone();
-            units.sort_unstable();
-            write_units.push(units);
+            if cost >= 3 {
+                preserved_views.push(index);
+            }
+            let unit_start = write_units.len();
+            write_units.extend_from_slice(&view.write_units);
+            if write_units.len() - unit_start > 1 {
+                write_units[unit_start..].sort_unstable();
+            }
+            write_unit_offsets.push(write_units.len());
         }
 
         let mut preserved_aliases = [0u128; 128];
@@ -384,7 +404,9 @@ impl PreservationPreference {
             alias_view_count,
             avoid_mask,
             static_cost,
+            write_unit_offsets,
             write_units,
+            preserved_views,
         }
     }
 
@@ -456,7 +478,7 @@ impl PreservationPreference {
     /// `view` (slice path).
     pub(crate) fn mark_used(&self, view: RegisterViewId, used: &mut [bool]) {
         let index = usize::from(view.0);
-        if self.write_units.is_empty() {
+        if self.write_unit_offsets.is_empty() {
             let mut aliases = self.aliases_of(view);
             while aliases != 0 {
                 let other = aliases.trailing_zeros() as usize;
@@ -467,20 +489,41 @@ impl PreservationPreference {
             }
             return;
         }
-        let Some(units) = self.write_units.get(index) else {
+        if index + 1 >= self.write_unit_offsets.len() {
             return;
-        };
-        for (other, other_units) in self.write_units.iter().enumerate() {
-            if self.static_cost[other] >= 3
-                && other_units
-                    .iter()
-                    .any(|unit| units.binary_search(unit).is_ok())
+        }
+        let units =
+            &self.write_units[self.write_unit_offsets[index]..self.write_unit_offsets[index + 1]];
+        if units.is_empty() {
+            return;
+        }
+        for &other in &self.preserved_views {
+            let other_units = &self.write_units
+                [self.write_unit_offsets[other]..self.write_unit_offsets[other + 1]];
+            if sorted_units_overlap(units, other_units)
                 && let Some(slot) = used.get_mut(other)
             {
                 *slot = true;
             }
         }
     }
+}
+
+#[inline]
+fn sorted_units_overlap(
+    left: &[register_model::RegisterUnitId],
+    right: &[register_model::RegisterUnitId],
+) -> bool {
+    let mut left_index = 0usize;
+    let mut right_index = 0usize;
+    while left_index < left.len() && right_index < right.len() {
+        match left[left_index].cmp(&right[right_index]) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Less => left_index += 1,
+            std::cmp::Ordering::Greater => right_index += 1,
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -502,7 +545,9 @@ mod bitmask_preference_tests {
             alias_view_count: 8,
             avoid_mask: 1u128 << 1,
             static_cost: Vec::new(),
+            write_unit_offsets: Vec::new(),
             write_units: Vec::new(),
+            preserved_views: Vec::new(),
         };
         let mut used = [false; 8];
         assert_eq!(pref.slice_cost(RegisterViewId(0), &used), 0);
@@ -513,5 +558,32 @@ mod bitmask_preference_tests {
         assert!(used[2] && used[3] && !used[0]);
         assert_eq!(pref.slice_cost(RegisterViewId(2), &used), 2);
         assert_eq!(pref.slice_cost(RegisterViewId(3), &used), 2);
+
+        // Wide CSR path: view 0 (cost 0, unit 1), view 1 (cost 3, units [1, 2]),
+        // view 2 (cost 4, units [2, 3]), view 3 (cost 4, units [4]).
+        let wide = PreservationPreference {
+            preserved_somewhere_mask: 0,
+            preserved_everywhere_mask: 0,
+            preserved_aliases: [0; 128],
+            alias_view_count: 0,
+            avoid_mask: 0,
+            static_cost: vec![0, 3, 4, 4],
+            write_unit_offsets: vec![0, 1, 3, 5, 6],
+            write_units: vec![
+                register_model::RegisterUnitId(1),
+                register_model::RegisterUnitId(1),
+                register_model::RegisterUnitId(2),
+                register_model::RegisterUnitId(2),
+                register_model::RegisterUnitId(3),
+                register_model::RegisterUnitId(4),
+            ],
+            preserved_views: vec![1, 2, 3],
+        };
+        let mut wide_used = [false; 4];
+        wide.mark_used(RegisterViewId(1), &mut wide_used);
+        assert!(!wide_used[0] && wide_used[1] && wide_used[2] && !wide_used[3]);
+        assert_eq!(wide.slice_cost(RegisterViewId(1), &wide_used), 2);
+        assert_eq!(wide.slice_cost(RegisterViewId(2), &wide_used), 2);
+        assert_eq!(wide.slice_cost(RegisterViewId(3), &wide_used), 4);
     }
 }
