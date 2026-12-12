@@ -36,7 +36,7 @@ fn foreign_call_replay_keeps_the_callback_placement() {
         0,
         &bytes,
         section_offset,
-        fixup.clone(),
+        &fixup,
         &bytes,
     )
     .unwrap();
