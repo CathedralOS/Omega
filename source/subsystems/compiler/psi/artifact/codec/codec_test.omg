@@ -630,10 +630,19 @@ public machine test_scalar_leaf_program(
         @mutable bufs.parameters[..],
         @mutable bufs.operations[..]
     );
+    mutable profile: [u8; 125];
     require_ok(
         match inspected {
-            |si|::Inspection::Program { summary, fingerprint as _ } ->
-                (summary.count == 1 && summary.machines[0].body.operation_count == 8 && summary.machines[0].body.result.id == 10),
+            |si|::Inspection::Program { summary } -> {
+                let short: u64 = |si|::observation_profile(@summary, @bufs.parameters[..], @mutable profile[0..124]);
+                let length: u64 = |si|::observation_profile(@summary, @bufs.parameters[..], @mutable profile[..]);
+                summary.count == 1 && summary.machines[0].body.operation_count == 8 && summary.machines[0].body.result.id == 10 && short == 0
+                    && length == 125 && profile[37] == 2 && profile[41] == published.fingerprint[0] && profile[73] == 1 && profile[77] == 1 && profile[78] == 1
+                    && profile[86] == 2
+                    // Two exact integer inputs (u13, i64), a Boolean result and five empty groups.
+                    && profile[90] == 1 && profile[91] == 1 && profile[92] == 2 && profile[93] == 2 && profile[94] == 13 && profile[99] == 1 && profile[100] == 64
+                    && profile[102] == 2 && profile[103] == 1 && profile[104] == 1 && profile[124] == 0
+            },
             _ -> false
         }
     );
@@ -709,7 +718,7 @@ public machine test_scalar_leaf_program(
                     @mutable bufs.arguments[..]
                 );
                 transition inspected {
-                    |si|::Inspection::Program { summary, fingerprint as _ } ->
+                    |si|::Inspection::Program { summary } ->
                         (summary.count == 1 && summary.blocks.count == 3 && summary.blocks.param_count == 2 && summary.blocks.params[1].id == 12
                             && summary.machines[0].body.result.id == 13 && summary.blocks.rows[2].op_count == 0),
                     _ -> false
@@ -853,9 +862,9 @@ public machine test_canonical_publish_roundtrip(
     );
     require_ok(
         match inspected {
-            |si|::Inspection::Program { summary, fingerprint } ->
+            |si|::Inspection::Program { summary } ->
                 (summary.count == 2u64 && summary.machines[0u64].id == 1u64 && summary.machines[1u64].id == 2u64 && summary.machines[0u64].body.operation_count == 1u64
-                    && summary.machines[1u64].body.operation_count == 2u64 && fingerprint[0u64] == pub_res.fingerprint[0u64]),
+                    && summary.machines[1u64].body.operation_count == 2u64 && summary.identity.program_fingerprint[0u64] == pub_res.fingerprint[0u64]),
             _ -> false
         }
     );
@@ -870,7 +879,7 @@ public machine test_canonical_publish_roundtrip(
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
             ) {
-            |si|::Inspection::Program { summary as _, fingerprint as _ } -> false,
+            |si|::Inspection::Program { summary as _ } -> false,
             _ -> true
         }
     );
@@ -923,7 +932,7 @@ public machine test_canonical_publish_roundtrip(
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
             ) {
-            |si|::Inspection::Program { summary, fingerprint as _ } ->
+            |si|::Inspection::Program { summary } ->
                 (summary.blocks.count == 3 && summary.blocks.rows[1].op_count == 1 && summary.machines[1].body.first_block == 2),
             _ -> false
         }
@@ -957,6 +966,7 @@ public machine test_canonical_publish_roundtrip(
     bufs.input.machine_count = 1u64;
     let unit_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(unit_res.ok && unit_res.written > 35u64 && unit_res.written <= 8192u64);
+    mutable unit_profile: [u8; 111];
     let unit_len: u64 = match unit_res.written <= 8192u64 {
         true -> unit_res.written,
         _ -> 0u64
@@ -969,7 +979,12 @@ public machine test_canonical_publish_roundtrip(
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
             ) {
-            |si|::Inspection::Program { summary, fingerprint as _ } -> (summary.count == 1u64 && summary.machines[0u64].body.result.id == 0u64),
+            |si|::Inspection::Program { summary } ->
+                (summary.count == 1u64 && summary.machines[0u64].body.result.id == 0u64 && |si|::observation_profile(
+                    @summary,
+                    @bufs.parameters[..],
+                    @mutable unit_profile[..]
+                ) == 111 && unit_profile[86] == 0 && unit_profile[90] == 1),
             _ -> false
         }
     );
@@ -991,7 +1006,7 @@ public machine test_canonical_publish_roundtrip(
     let roundtrip: bool = match wide.ok && used <= 8192 {
         true ->
             match |si|::read(@bufs.artifact[0..used], |cm|::default_load_limits(), @mutable bufs.parameters[..], @mutable bufs.operations[..]) {
-                |si|::Inspection::Program { summary, fingerprint as _ } ->
+                |si|::Inspection::Program { summary } ->
                     summary.count == 1 && summary.machines[0].body.entry_block == 4294967299u64 && match summary.blocks.rows[0].exit {
                         |scalar|::ScalarExit::ReturnUnit { edge } -> (edge == 8589934595u64),
                         _ -> false

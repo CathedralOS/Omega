@@ -38,6 +38,19 @@ public machine begin(
     blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 {
+    transition blocks? begin_staged(path, stage) {
+        true -> true,
+        _ -> blocks? fallback_create(path, stage)
+    }
+}
+
+machine begin_staged(
+    path: @[u8] in |paths|::Path,
+    stage: @mutable StagedImage
+) -> bool
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
     let raw: @[u8] = path as - |paths|::Path;
     let posix: u64 = directory_end(raw, raw.length, false);
     let windows: u64 = directory_end(raw, raw.length, true);
@@ -46,45 +59,8 @@ public machine begin(
         _ -> posix
     };
     transition split < path.length && split <= MAX_PATH_PREFIX {
-        true -> blocks? try_staged_or_direct(path, stage, split),
-        _ -> blocks? fallback_create(path, stage)
-    }
-    machine try_staged_or_direct(
-        path: @[u8] in |paths|::Path,
-        stage: @mutable StagedImage,
-        split: u64
-    ) -> bool
-        requires split < path.length, split <= MAX_PATH_PREFIX
-        blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    {
-        transition blocks? prepare(path as - |paths|::Path, stage, split) {
-            true -> true,
-            _ -> blocks? fallback_create(path, stage)
-        }
-    }
-    machine fallback_create(
-        path: @[u8] in |paths|::Path,
-        stage: @mutable StagedImage
-    ) -> bool
-        blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    {
-        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path);
-        transition opened {
-            |fs|::OpenResult::Ok { file } -> fallback_ok(stage, file),
-            _ -> false
-        }
-    }
-    machine fallback_ok(
-        stage: @mutable StagedImage,
-        file: |fs|::File
-    ) -> bool
-        reaches none
-    {
-        stage.file = file;
-        stage.len = 0;
-        true
+        true -> blocks? prepare(raw, stage, split),
+        _ -> false
     }
     // A backslash can be a literal POSIX filename byte. Consult the host's
     // permission representation only when Windows and POSIX parse differently.
@@ -265,6 +241,81 @@ public machine begin(
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
         blocks? |fs|::Filesystem::create_new(temp as + |paths|::Path)
+    }
+}
+
+machine fallback_create(
+    path: @[u8] in |paths|::Path,
+    stage: @mutable StagedImage
+) -> bool
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    match blocks? |fs|::Filesystem::create(path) {
+        |fs|::OpenResult::Ok { file } -> {
+            stage.file = file;
+            stage.len = 0;
+            true
+        },
+        _ -> false
+    }
+}
+
+// Publish a complete record without replacing an existing file. Never use
+// the executable writer's direct-create fallback or change permissions.
+public machine write_new_record(
+    path: @[u8] in |paths|::Path,
+    data: @[u8]
+) -> bool
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    mutable stage: StagedImage;
+    transition blocks? begin_staged(path, @mutable stage) {
+        true -> {
+            let length: u64 = stage.len;
+            let published: bool = length > 0 && length <= STAGED_NAME_CAP && blocks? write_bytes(stage.file, data) && blocks? publish(
+                stage.file,
+                @stage.name[0..length],
+                path
+            );
+            let removed: bool = blocks? discard(@stage);
+            published && removed
+        },
+        _ -> false
+    }
+
+    machine publish(
+        file: |fs|::File,
+        name: @[u8],
+        path: @[u8] in |paths|::Path
+    ) -> bool
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        match blocks? |fs|::Filesystem::sync(file) {
+            |fs|::UnitResult::Ok -> {
+                transition |bytes|::no_nul(name) {
+                    true -> blocks? link(name, path),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine link(
+        name: @[u8],
+        path: @[u8] in |paths|::Path
+    ) -> bool
+        requires |bytes|::no_nul(name)
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation
+    {
+        match blocks? |fs|::Filesystem::hard_link(name as + |paths|::Path, path) {
+            |fs|::UnitResult::Ok -> true,
+            _ -> false
+        }
     }
 }
 

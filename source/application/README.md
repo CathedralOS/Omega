@@ -20,8 +20,9 @@ with two standalone companion applications (`construction/` and `ocreq/`).
 portable PSIART v3/v4 envelopes through EOF. The current Omega inspector supports
 a selected scalar machine and its acyclic graph of direct calls. It also reads
 ordinary Package and SharedLibrary products containing scalar machines and no
-process entry, including empty packages. Each machine
-has one effect-free block with a return. Parameters and results may be
+process entry, including empty packages. The reader checks effect-free
+scalar control flow with typed block arguments, jumps, branches and returns.
+Parameters and results may be
 booleans or unqualified signed and unsigned integers with fixed widths from 1 to
 64 bits. Integer equality compares operands across widths and signs and returns
 a boolean. Wrapping addition preserves the common integer type of its operands.
@@ -32,10 +33,24 @@ bodies must be reachable when an entry is selected. Without an entry, the
 reader validates every component of the call graph, including disconnected
 exports. The reader checks the
 optimization record, publication declaration owners, semantic fingerprint
-and empty operation evidence roster before printing the program. Other semantic shapes, debug
-companions, nonempty evidence rosters, and observation profiles for portable
-artifacts currently return a refusal. The older interpreter module format retains
-its own inspection and observation-profile reader.
+and empty operation evidence roster before printing the program. Other semantic
+shapes, debug companions and nonempty evidence rosters currently return a refusal.
+
+For a saved scalar program with a machine entry, choose one profile action.
+
+```sh
+omega psi inspect --artifact app.psi --emit-observation-profile app.profile
+omega psi inspect --artifact app.psi --verify-observation-profile app.profile
+```
+
+Both actions derive the [canonical observation profile](../../wiki/spec/terminal-psi/observations.md)
+from the validated module. The profile binds the vocabulary, program fingerprint
+and selected entry's ordered inputs and result. The five site groups are empty
+for this effect-free subset. Emission requires a new file. Verification reads
+the supplied file through EOF and requires exact canonical bytes. The input
+limit applies independently to the artifact and supplied profile. A failed
+action prints no program summary. The private interpreter format still supports
+ordinary inspection and rejects profile actions.
 
 The scalar reader provides workspace for 4,096 interned identities, 128
 machines, 1,024 direct call sites, 1,024 total parameters, 1,024 total call

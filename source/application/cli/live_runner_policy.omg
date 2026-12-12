@@ -46,6 +46,7 @@ use {system}/stderr.omg as stderr_svc;
 use {system}/time_host.omg;
 use cli/live_runner_helpers.omg as lr_hlp;
 use cli/saved_psi_inspection.omg as saved;
+use cli/saved_psi_profile.omg as profile;
 use cli/scalar_psi_report.omg as report;
 use {psi_artifact_codec}/scalar_inspection.omg as inspect;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
@@ -2083,7 +2084,6 @@ public machine os_handle_emit_psi_loaded(
 
 public machine os_handle_psi_inspect_machine_loaded(
     path: @[u8],
-    plan: @|cli_spec|::SpecCliPlan,
     src: @[u8],
     want_name: @[u8],
     ts: @mutable |lex|::TokenStream,
@@ -2094,7 +2094,7 @@ public machine os_handle_psi_inspect_machine_loaded(
 {
     let did: u64 = |lr_hlp|::find_machine_decl_by_name(src, prog, want_name);
     transition did > 0 {
-        true -> inspect_leaf(path, plan, src, want_name, did, ts, prog),
+        true -> inspect_leaf(path, src, want_name, did, ts, prog),
         _ -> {
             |lr_hlp|::report_err_simple("psi inspect", want_name, "machine not found in program");
             1
@@ -2102,7 +2102,6 @@ public machine os_handle_psi_inspect_machine_loaded(
     }
     machine inspect_leaf(
         path: @[u8],
-        plan: @|cli_spec|::SpecCliPlan,
         src: @[u8],
         want_name: @[u8],
         did: u64,
@@ -2123,7 +2122,7 @@ public machine os_handle_psi_inspect_machine_loaded(
         cs.err_pos = 0;
         let ok: bool = |cli|::cli_inspect_loaded_machine_psi(src, did, ts, prog, @mutable ir, @mutable cs, @mutable pm);
         transition ok {
-            true -> print_summary(plan, want_name, did, @pm),
+            true -> print_summary(want_name, did, @pm),
             _ -> {
                 |lr_hlp|::report_err_compiler_fail("psi inspect", path, "psi", ts, prog, @ir, @cs);
                 1
@@ -2131,7 +2130,6 @@ public machine os_handle_psi_inspect_machine_loaded(
         }
     }
     machine print_summary(
-        plan: @|cli_spec|::SpecCliPlan,
         want_name: @[u8],
         did: u64,
         pm: @|pw_cod|::PsiModule
@@ -2153,7 +2151,7 @@ public machine os_handle_psi_inspect_machine_loaded(
         |console|::Console::write("ops: ");
         |lr_hlp|::write_u64(pm.op_count);
         |console|::Console::write_line("");
-        |lr_hlp|::emit_or_verify_obs_profile(plan, pm)
+        0
     }
 }
 
@@ -2670,6 +2668,7 @@ public machine os_handle_build_loaded(
 
 public machine os_handle_psi_inspect_artifact(
     art_path: @[u8],
+    arguments: @|cli_spec|::CliArgv,
     plan: @|cli_spec|::SpecCliPlan
 ) -> i32
     blocks?
@@ -2679,12 +2678,13 @@ public machine os_handle_psi_inspect_artifact(
     crashes? Abort
 {
     transition |bytes|::no_nul(art_path) {
-        true -> blocks? read_art(art_path, plan),
+        true -> blocks? read_art(art_path, arguments, plan),
         _ -> reject(art_path, "artifact path contains NUL")
     }
 
     machine read_art(
         art_path: @[u8],
+        argv: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan
     ) -> i32
         requires |bytes|::no_nul(art_path)
@@ -2710,17 +2710,18 @@ public machine os_handle_psi_inspect_artifact(
         match input {
             |saved|::SavedInput::InterpreterModule { used } -> {
                 mutable pm: |pw_cod|::PsiModule;
-                match used <= |psi_wire|::PSI_MAX_BYTES {
+                match used <= |psi_wire|::PSI_MAX_BYTES && plan.profile_len == 0 {
                     true -> decode_and_print(art_path, plan, used, @mutable psi_buf, @mutable pm),
-                    _ -> reject(art_path, "invalid interpreter module")
+                    _ -> reject(art_path, "invalid interpreter module or unsupported profile request")
                 }
             },
             |saved|::SavedInput::Saved { inspection } ->
                 match inspection {
-                    |inspect|::Inspection::Program { summary, fingerprint as fp } -> {
+                    |inspect|::Inspection::Program { summary } -> {
+                        let profile_ok: bool = blocks? |profile|::apply(argv, plan, @summary, @parameters[..]);
                         transition {
-                            plan.emit_obs_profile || plan.verify_obs_profile -> reject(art_path, "observation profile unavailable for saved scalar Psi"),
-                            |report|::write_program(@summary, @parameters[..], @operations[..], @arguments[..], @fp) -> 0,
+                            !profile_ok -> reject(art_path, "cannot emit or verify observation profile"),
+                            |report|::write_program(@summary, @parameters[..], @operations[..], @arguments[..], @summary.identity.program_fingerprint) -> 0,
                             _ -> reject(art_path, "saved Psi exceeds inspector resources")
                         }
                     },
@@ -2774,7 +2775,7 @@ public machine os_handle_psi_inspect_artifact(
             _ -> |psi_wire|::PSI_MAX_BYTES
         };
         transition |psi_wire|::decode_psi_module(psi_buf, max_in, pm) {
-            true -> print_art(art_path, plan, count, pm, dig),
+            true -> print_art(art_path, count, pm, dig),
             _ -> {
                 |lr_hlp|::report_err_simple("psi inspect", art_path, "invalid .psi artifact");
                 1
@@ -2783,7 +2784,6 @@ public machine os_handle_psi_inspect_artifact(
     }
     machine print_art(
         art_path: @[u8],
-        plan: @|cli_spec|::SpecCliPlan,
         count: u64,
         pm: @|pw_cod|::PsiModule,
         dig: |pkey|::Digest32
@@ -2811,7 +2811,7 @@ public machine os_handle_psi_inspect_artifact(
         |console|::Console::write("blake3: ");
         |lr_hlp|::write_hex_digest(dig);
         |console|::Console::write_line("");
-        |lr_hlp|::emit_or_verify_obs_profile(plan, pm)
+        0
     }
 }
 

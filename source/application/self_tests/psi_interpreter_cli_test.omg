@@ -9,7 +9,7 @@ Layer 20 (M27 — Full Byte-Addressable Psi Interpreter, Host Services & Complet
   - G4: Runtime storage-access authorization (`psi_authorize_field_access`: Read/Take/Write/Compound/11 Atomics, ordering legality, region projection).
   - G5: Cooperative suspension `ParkOccurrence { namespace, visit }` + `psi_exec_resume_parked`.
   - G6: Host services `PsiHostEnv` (console ceilings, monotonic clock & wait budget, VFS readonly/readwrite & escape refusal, env, dynamic extent alloc/free, IEEE-754 f32/f64 FMA + 5-case Classify).
-  - G7: `omega psi inspect` (`--machine`, `--artifact`, `--emit-observation-profile` / `--verify-observation-profile` `TerminalTraceV1` SHA-256 & row groups, retired `inspect-terminal` -> 64).
+  - G7: `omega psi inspect` (`--machine`, `--artifact`, `--emit-observation-profile` / `--verify-observation-profile` canonical profile paths, retired `inspect-terminal` -> 64).
   - G8: `omega source parse` (0/1/2), `omega source rewrite` (explicit refusal 64), and `omega packages` (`install`/`update`/`audit`, retired flat commands -> 64, review gate).
   - G9: Saved `.psi` trust & containment (`--trusted-artifact <hex64>`, `--max-psi-input-bytes`, `--max-psi-output-bytes`) & `omega run` batch runner (`results.tsv`/`termination.tsv`, `--psi-work-budget`, `--keep`).
   - G10: Compile-control & Build-grant flags (`--floor-only`, `--verify`, `--timings`, `--report-file`, `--disable-optimization`, `--compare-tests`, `--allow Network/ProgramLaunch`, `--network-peer`, `--program*`) & exact `0/1/2/3/64` exit codes.
@@ -427,52 +427,46 @@ machine test_g6_host_services(
         && neg_cap_num == |phost|::CHK_HOST_DENIED
 }
 
-// --- G7: `omega psi inspect` + `TerminalTraceV1` SHA-256 Observation Profile ---
+// --- G7: saved Psi profile actions consume a path and require an artifact. ---
 
 machine test_g7_psi_inspect_and_profile(
     av: @mutable |cspec|::CliArgv
 ) -> bool
     terminates?
 {
-    mutable pm: |pw_cod|::PsiModule;
-    build_tiny_psi_mod(@mutable pm, 42);
-
-    // Parse `omega psi inspect --machine app::main --emit-observation-profile main.omg`
-    |cspec|::argv_reset(av);
-    let a0: [u8; 3] = "psi";
-    let a1: [u8; 7] = "inspect";
-    let a2: [u8; 9] = "--machine";
-    let a3: [u8; 9] = "app::main";
-    let a4: [u8; 26] = "--emit-observation-profile";
-    let a5: [u8; 8] = "main.omg";
-    _ = |cspec|::argv_push(av, @a0[..]);
-    _ = |cspec|::argv_push(av, @a1[..]);
-    _ = |cspec|::argv_push(av, @a2[..]);
-    _ = |cspec|::argv_push(av, @a3[..]);
-    _ = |cspec|::argv_push(av, @a4[..]);
-    _ = |cspec|::argv_push(av, @a5[..]);
     mutable plan: |cspec|::SpecCliPlan;
-    let rc_p: u8 = |cspec|::parse_spec_cli(av, @mutable plan);
-
-    // Emit and verify TerminalTraceV1 observation profile
-    mutable prof: |cspec|::TerminalTraceProfile;
-    let e_rc: u8 = |cspec|::psi_inspect_emit_profile(@pm, @mutable prof);
-    let v_ok: u8 = |cspec|::psi_inspect_verify_profile(@pm, @prof);
-
-    // Negative twin 1: tamper op_imm -> verify must fail with EXIT_REJECT (1)
-    pm.op_imm[1] = 43;
-    let v_neg: u8 = |cspec|::psi_inspect_verify_profile(@pm, @prof);
-
-    // Negative twin 2: retired flat `inspect-terminal` rejected with EXIT_USAGE_ERROR (64)
     |cspec|::argv_reset(av);
-    let r_old: [u8; 16] = "inspect-terminal";
-    _ = |cspec|::argv_push(av, @r_old[..]);
-    mutable plan_old: |cspec|::SpecCliPlan;
-    let rc_old: u8 = |cspec|::parse_spec_cli(av, @mutable plan_old);
+    _ = |cspec|::argv_push(av, "psi");
+    _ = |cspec|::argv_push(av, "inspect");
+    _ = |cspec|::argv_push(av, "--artifact");
+    _ = |cspec|::argv_push(av, "main.psi");
+    _ = |cspec|::argv_push(av, "--emit-observation-profile");
+    let missing: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
+    _ = |cspec|::argv_push(av, "profile");
+    let emit: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_COMPLETE && plan.cmd == |cspec|::SCMD_PSI_INSPECT && plan.inspect_artifact_len == 8
+        && plan.input_len == 0 && !plan.verify_obs_profile && plan.profile_start == av.arg_start[5] && plan.profile_len == 7;
+    _ = |cspec|::argv_push(av, "--verify-observation-profile");
+    _ = |cspec|::argv_push(av, "other");
+    let conflicting: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
 
-    rc_p == |cspec|::EXIT_COMPLETE && plan.cmd == |cspec|::SCMD_PSI_INSPECT && plan.inspect_machine_len == 9 && plan.emit_obs_profile && e_rc == |cspec|::EXIT_COMPLETE
-        && prof.ok && prof.header_rows == 1 && prof.machine_rows == 1 && prof.block_rows == 1 && prof.op_rows == 1 && v_ok == |cspec|::EXIT_COMPLETE
-        && v_neg == |cspec|::EXIT_REJECT && rc_old == |cspec|::EXIT_USAGE_ERROR
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, "psi");
+    _ = |cspec|::argv_push(av, "inspect");
+    _ = |cspec|::argv_push(av, "--verify-observation-profile");
+    _ = |cspec|::argv_push(av, "other");
+    let no_artifact: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
+    _ = |cspec|::argv_push(av, "--artifact");
+    _ = |cspec|::argv_push(av, "main.psi");
+    let verify: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_COMPLETE && plan.verify_obs_profile && plan.profile_start == av.arg_start[3]
+        && plan.profile_len == 5 && plan.input_len == 0;
+    _ = |cspec|::argv_push(av, "--machine");
+    _ = |cspec|::argv_push(av, "app::main");
+    let mixed: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
+
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, "inspect-terminal");
+    let retired: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
+    missing && emit && conflicting && no_artifact && verify && mixed && retired
 }
 
 // --- G8: `omega source parse/rewrite` & `omega packages` ---
