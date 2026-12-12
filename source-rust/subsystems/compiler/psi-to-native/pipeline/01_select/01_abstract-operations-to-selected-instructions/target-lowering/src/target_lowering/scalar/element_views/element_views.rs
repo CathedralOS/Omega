@@ -178,7 +178,7 @@ impl<'a> ElementViewBackings<'a> {
         })?;
         let descriptor_access = terminal_semantics::descriptor_parameter_access(
             parameter,
-            structural_types.values().copied(),
+            structural_types.declarations(),
         )?;
         if entry.block == function.entry
             || !structural_storage_queries::address_joins::is_descriptor_join(
@@ -187,7 +187,7 @@ impl<'a> ElementViewBackings<'a> {
             )
             || !source.access.admits_referent(descriptor_access)
             || !terminal_semantics::view_descriptor_projected_qualifications(
-                structural_types.values().copied(),
+                structural_types.declarations(),
                 parameter.structural_type,
                 &parameter.projected_qualifications,
             )
@@ -208,7 +208,7 @@ pub(crate) fn is_element_view_parameter(
     parameter: &StructuralParameterDeclaration,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> bool {
-    terminal_semantics::view_descriptor_parameter(parameter, structural_types.values().copied())
+    terminal_semantics::view_descriptor_parameter(parameter, structural_types.declarations())
         && parameter.qualifications.is_empty()
         && structural_types
             .get(parameter.structural_type)
@@ -538,7 +538,7 @@ pub(crate) fn resolve_element_view(
                 structural_type: result.structural_type,
             },
             result.structural_type,
-            result_access(structural_types.values().copied(), result).ok_or_else(invalid)?,
+            result_access(structural_types.declarations(), result).ok_or_else(invalid)?,
         ));
     }
     if let Some(AbstractOperation::EstablishElementView {
@@ -657,7 +657,7 @@ pub(crate) fn resolve_element_view(
             .structural_parameter(place)
             .map(|parameter| (entry, parameter))
     }) {
-        let access = descriptor_parameter_access(parameter, structural_types.values().copied())
+        let access = descriptor_parameter_access(parameter, structural_types.declarations())
             .ok_or_else(invalid)?;
         if entry.block == function.entry
             || !structural_types
@@ -681,7 +681,7 @@ pub(crate) fn resolve_element_view(
             .iter()
             .find(|parameter| parameter.place == place)
             .ok_or_else(invalid)?;
-        let access = descriptor_parameter_access(semantic, structural_types.values().copied())
+        let access = descriptor_parameter_access(semantic, structural_types.declarations())
             .ok_or_else(invalid)?;
         let referent = structural_types
             .formal_storage_shape(semantic.structural_type, semantic.access)

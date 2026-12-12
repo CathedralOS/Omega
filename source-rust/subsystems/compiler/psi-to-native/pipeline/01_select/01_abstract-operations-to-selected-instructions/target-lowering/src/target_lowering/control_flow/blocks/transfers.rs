@@ -187,7 +187,7 @@ fn address_join_argument(
     }
     let accessible = |root, multiplicity, access| {
         terminal_semantics::reference_source_projection_accessible(
-            structural_types.values().copied(),
+            structural_types.declarations(),
             root,
             multiplicity,
             access,
@@ -234,7 +234,7 @@ fn address_join_argument(
                     .operations()
                     .find(|operation| operation.psi_operation() == Some(*producer))?
                     .structural_result()?;
-                let access = result_access(structural_types.values().copied(), result)?;
+                let access = result_access(structural_types.declarations(), result)?;
                 (result.structural_type == *structural_type
                     && accessible(*structural_type, result.multiplicity, access))
                 .then_some(*structural_type)
@@ -407,14 +407,14 @@ pub(crate) fn validate_successors(
                         if parameter.access == terminal_psi::StructuralAccess::Owned {
                             actual == parameter.structural_type
                                 || terminal_semantics::descriptor_value_transfer_matches(
-                                    structural_types.values().copied(),
+                                    structural_types.declarations(),
                                     actual,
                                     parameter.structural_type,
                                     parameter.multiplicity,
                                 )
                         } else {
                             terminal_semantics::borrowed_referent_matches(
-                                structural_types.values().copied(),
+                                structural_types.declarations(),
                                 actual,
                                 parameter.structural_type,
                             )

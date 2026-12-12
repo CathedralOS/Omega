@@ -545,7 +545,7 @@ pub(crate) fn lower_terminator(
                     .filter(|home| {
                         home.multiplicity() == result.multiplicity
                             && terminal_semantics::view_descriptor_projected_qualifications(
-                                structural_types.values().copied(),
+                                structural_types.declarations(),
                                 home.structural_type(),
                                 home.projected_qualifications(),
                             )
@@ -588,7 +588,7 @@ pub(crate) fn lower_terminator(
                                             && parameter.multiplicity
                                                 == StructuralMultiplicity::Unrestricted)
                                     && terminal_semantics::view_descriptor_projected_qualifications(
-                                        structural_types.values().copied(),
+                                        structural_types.declarations(),
                                         parameter.structural_type,
                                         &parameter.projected_qualifications,
                                     )
@@ -612,7 +612,7 @@ pub(crate) fn lower_terminator(
                     return Err(invalid("descriptor return requires nonlinear custody"));
                 }
                 if !terminal_semantics::view_descriptor_projected_qualifications(
-                    structural_types.values().copied(),
+                    structural_types.declarations(),
                     result.structural_type,
                     &result.projected_qualifications,
                 ) {

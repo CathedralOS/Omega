@@ -3,6 +3,7 @@ use descriptor_coverage.omg as dc;
 use dominance_and_transfers.omg as dt;
 use reference_storage_table.omg as rst;
 use coordination_and_signatures.omg as cs;
+use scalar_operations.omg as so;
 
 public data TlTestBufs {
     rep_rows: [|dc|::PrefixRepetitionRow; 4];
@@ -569,4 +570,296 @@ public machine test_settlement_roster_installed_calls_and_signatures(
     require_ok(|cs|::lookup_borrowed_layout(@blayouts[..], true, 12u64) == 1u64);
     require_ok(|cs|::lookup_borrowed_layout(@blayouts[..], true, 99u64) == 3u64);
     require_ok(|cs|::lookup_borrowed_layout(@blayouts[..], false, 40u64) == 2u64);
+}
+
+public machine test_scalar_integer_lowering_folding_and_byte_views(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    let u8_t: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 8u16);
+    let i8_t: |so|::IntType = |so|::int_type(|so|::SIGN_SIGNED, 8u16);
+    let i16_t: |so|::IntType = |so|::int_type(|so|::SIGN_SIGNED, 16u16);
+    let u32_t: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 32u16);
+    let u64_t: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 64u16);
+
+    mutable vals: [|so|::ScalarSlot; 16] = [
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot(),
+        |so|::empty_slot()
+    ];
+
+    // 1. Constants: u8(250), u8(10), i8(-16), u8(2), u32(0x1234_5678), u64(0x0000_0000_0000_0040).
+    let op_c0: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_CONST,
+        psi_op: 1u64,
+        result_idx: 0u64,
+        ty: u8_t,
+        aux_ty: u8_t,
+        const_is_int: true,
+        const_val: |so|::int_val_u(250u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: false
+    };
+    let op_c1: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_CONST,
+        psi_op: 2u64,
+        result_idx: 1u64,
+        ty: u8_t,
+        aux_ty: u8_t,
+        const_is_int: true,
+        const_val: |so|::int_val_u(10u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: false
+    };
+    let op_c2: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_CONST,
+        psi_op: 3u64,
+        result_idx: 2u64,
+        ty: i8_t,
+        aux_ty: i8_t,
+        const_is_int: true,
+        const_val: |so|::int_val_s(-16i64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: false
+    };
+    let op_c3: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_CONST,
+        psi_op: 4u64,
+        result_idx: 3u64,
+        ty: u8_t,
+        aux_ty: u8_t,
+        const_is_int: true,
+        const_val: |so|::int_val_u(2u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: false
+    };
+    let op_c4: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_CONST,
+        psi_op: 5u64,
+        result_idx: 4u64,
+        ty: u32_t,
+        aux_ty: u32_t,
+        const_is_int: true,
+        const_val: |so|::int_val_u(0x1234_5678u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: false
+    };
+    let op_c5: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_CONST,
+        psi_op: 6u64,
+        result_idx: 5u64,
+        ty: u64_t,
+        aux_ty: u64_t,
+        const_is_int: true,
+        const_val: |so|::int_val_u(0x40u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: false
+    };
+    require_ok(|so|::lower_integer_operation(op_c0, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(|so|::lower_integer_operation(op_c1, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(|so|::lower_integer_operation(op_c2, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(|so|::lower_integer_operation(op_c3, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(|so|::lower_integer_operation(op_c4, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(|so|::lower_integer_operation(op_c5, @mutable vals[..]).error == |so|::SC_OK);
+
+    // Out-of-range u8(300) rejected.
+    mutable bad_c: |so|::IntegerOpSpec = op_c0;
+    bad_c.result_idx = 15u64;
+    bad_c.const_val = |so|::int_val_u(300u64);
+    require_ok(|so|::lower_integer_operation(bad_c, @mutable vals[..]).error == |so|::SC_ERR_CONST_OUTSIDE_TYPE);
+
+    // 2. Wrapping u8 add: 250 + 10 == 4 (folded to immediate).
+    let op_wadd: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_ARITH,
+        psi_op: 7u64,
+        result_idx: 6u64,
+        ty: u8_t,
+        aux_ty: u8_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 1u64,
+        policy: |so|::POLICY_WRAPPING,
+        sub_op: |so|::ARITH_ADD,
+        has_obligation: false
+    };
+    require_ok(|so|::lower_integer_operation(op_wadd, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(vals[6u64].kind == |so|::VAL_INT_IMM && vals[6u64].imm.unsigned_val == 4u64);
+
+    // 3. Proof-bearing mixed-width exact add (u8 + u8 -> i16) stays VAL_INT_RUNTIME!
+    let op_eadd: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_ARITH,
+        psi_op: 8u64,
+        result_idx: 7u64,
+        ty: i16_t,
+        aux_ty: i16_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 1u64,
+        policy: |so|::POLICY_EXACT,
+        sub_op: |so|::ARITH_ADD,
+        has_obligation: true
+    };
+    require_ok(|so|::lower_integer_operation(op_eadd, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(vals[7u64].kind == |so|::VAL_INT_RUNTIME && vals[7u64].expr_kind == |so|::EXPR_ARITH);
+
+    // 4. Wrapping signed right shift: (-16i8) >> 2u8 == -4i8; exact shift stays runtime.
+    let op_wshr: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_SHIFT,
+        psi_op: 9u64,
+        result_idx: 8u64,
+        ty: i8_t,
+        aux_ty: u8_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 2u64,
+        right_idx: 3u64,
+        policy: |so|::SHIFT_POLICY_WRAPPING,
+        sub_op: |so|::SHIFT_RIGHT,
+        has_obligation: false
+    };
+    require_ok(|so|::lower_integer_operation(op_wshr, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(vals[8u64].kind == |so|::VAL_INT_IMM && vals[8u64].imm.is_signed && vals[8u64].imm.signed_val == -4i64);
+
+    // 5. Bit ops: bswap32(0x12345678) == 0x78563412, ctz64(0x40) == 6, clz64(0x40) == 57.
+    let op_bswap: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_BIT_OP,
+        psi_op: 10u64,
+        result_idx: 9u64,
+        ty: u32_t,
+        aux_ty: u32_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 4u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: |so|::BIT_OP_SWAP_BYTES,
+        has_obligation: false
+    };
+    let op_ctz: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_BIT_OP,
+        psi_op: 11u64,
+        result_idx: 10u64,
+        ty: u64_t,
+        aux_ty: u64_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 5u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: |so|::BIT_OP_TRAILING_ZEROS,
+        has_obligation: false
+    };
+    let op_clz: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_BIT_OP,
+        psi_op: 12u64,
+        result_idx: 11u64,
+        ty: u64_t,
+        aux_ty: u64_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 5u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: |so|::BIT_OP_LEADING_ZEROS,
+        has_obligation: false
+    };
+    require_ok(|so|::lower_integer_operation(op_bswap, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(|so|::lower_integer_operation(op_ctz, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(|so|::lower_integer_operation(op_clz, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(vals[9u64].kind == |so|::VAL_INT_IMM && vals[9u64].imm.unsigned_val == 0x7856_3412u64);
+    require_ok(vals[10u64].kind == |so|::VAL_INT_IMM && vals[10u64].imm.unsigned_val == 6u64);
+    require_ok(vals[11u64].kind == |so|::VAL_INT_IMM && vals[11u64].imm.unsigned_val == 57u64);
+
+    // 6. Widen u8(250) -> i16(250) folds; exact cast u8 -> i8 stays runtime; bitwise not u8(250) == 5.
+    let op_wid: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_WIDEN,
+        psi_op: 13u64,
+        result_idx: 12u64,
+        ty: i16_t,
+        aux_ty: u8_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: false
+    };
+    let op_ecast: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_EXACT_CAST,
+        psi_op: 14u64,
+        result_idx: 13u64,
+        ty: i8_t,
+        aux_ty: u8_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: true
+    };
+    let op_not: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_BITWISE_NOT,
+        psi_op: 15u64,
+        result_idx: 14u64,
+        ty: u8_t,
+        aux_ty: u8_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: false
+    };
+    require_ok(|so|::lower_integer_operation(op_wid, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(|so|::lower_integer_operation(op_ecast, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(|so|::lower_integer_operation(op_not, @mutable vals[..]).error == |so|::SC_OK);
+    require_ok(vals[12u64].kind == |so|::VAL_INT_IMM && vals[12u64].imm.is_signed && vals[12u64].imm.signed_val == 250i64);
+    require_ok(vals[13u64].kind == |so|::VAL_INT_RUNTIME && vals[13u64].expr_kind == |so|::EXPR_EXACT_CAST);
+    require_ok(vals[14u64].kind == |so|::VAL_INT_IMM && vals[14u64].imm.unsigned_val == 5u64);
+
+    // 7. Byte-view referent sizing.
+    let bv1: |so|::OptU32Val = |so|::byte_view_referent_size(|so|::CARRIER_BORROWED_VIEW, 0u64);
+    let bv2: |so|::OptU32Val = |so|::byte_view_referent_size(|so|::CARRIER_BOUNDED_VIEW, 0u64);
+    let bv3: |so|::OptU32Val = |so|::byte_view_referent_size(|so|::CARRIER_BOUNDED_OWNED, 100u64);
+    let bv4: |so|::OptU32Val = |so|::byte_view_referent_size(|so|::CARRIER_BOUNDED_OWNED, 4294967295u64);
+    require_ok(bv1.some && bv1.value == 16u32 && bv2.some && bv2.value == 8u32 && bv3.some && bv3.value == 108u32 && !bv4.some);
+    require_ok(bufs.doms.length == 8u64);
 }

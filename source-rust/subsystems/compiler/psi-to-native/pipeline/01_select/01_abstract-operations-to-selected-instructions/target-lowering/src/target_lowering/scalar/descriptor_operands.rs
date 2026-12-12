@@ -139,7 +139,7 @@ fn descriptor_projection_access(
     };
     let accessible = if source.access == StructuralAccess::WriteOnlyBorrow {
         terminal_semantics::reference_source_projection_accessible(
-            structural_types.values().copied(),
+            structural_types.declarations(),
             root,
             multiplicity,
             access,
@@ -148,7 +148,7 @@ fn descriptor_projection_access(
         )
     } else {
         terminal_semantics::descriptor_source_projection_accessible(
-            structural_types.values().copied(),
+            structural_types.declarations(),
             root,
             multiplicity,
             access,
@@ -267,8 +267,7 @@ pub(crate) fn storage_backs_view_parameter(
     parameter: &StructuralParameterDeclaration,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> bool {
-    if !terminal_semantics::view_descriptor_parameter(parameter, structural_types.values().copied())
-    {
+    if !terminal_semantics::view_descriptor_parameter(parameter, structural_types.declarations()) {
         return false;
     }
     let Some(declaration) = structural_types.get(parameter.structural_type).copied() else {
@@ -287,8 +286,7 @@ pub(crate) fn storage_backs_view_parameter(
                 if Ok(integer) == IntegerType::new(IntegerSign::Unsigned, 8)))
             .then_some(declaration.id)
             .filter(|element| {
-                collection_backing(structural_types.values().copied(), collection, *element)
-                    .is_some()
+                collection_backing(structural_types.declarations(), collection, *element).is_some()
             })
         })
     });
@@ -296,7 +294,7 @@ pub(crate) fn storage_backs_view_parameter(
         return false;
     };
     let Some(backing) = terminal_semantics::collection_backing(
-        structural_types.values().copied(),
+        structural_types.declarations(),
         collection,
         element,
     ) else {

@@ -305,7 +305,7 @@ pub(crate) fn lower_structural_argument(
     } else {
         matches!(
             terminal_semantics::borrowed_referent_presentation(
-                structural_types.values().copied(),
+                structural_types.declarations(),
                 projected_type,
                 callee_parameter.structural_type
             ),
@@ -429,7 +429,7 @@ pub(crate) fn fixed_array_view_argument(
     let too_large = || LoweringError::StructuralTypeTooLarge(root.structural_type);
     let (source_byte_offset, length, stride, backing_end) = if let Some(window) =
         terminal_semantics::fixed_byte_array_window(
-            structural_types.values().copied(),
+            structural_types.declarations(),
             root,
             argument,
             callee_parameter,
@@ -464,7 +464,7 @@ pub(crate) fn fixed_array_view_argument(
         let end = u64::from(backing_offset).checked_add(stored_extent);
         (offset, window.length, 1, end)
     } else if let Some(length) = terminal_semantics::fixed_element_array_extent(
-        structural_types.values().copied(),
+        structural_types.declarations(),
         root,
         argument,
         callee_parameter,
@@ -504,7 +504,7 @@ pub(crate) fn fixed_array_view_argument(
     }
     let unchanged = argument.path.is_empty()
         && terminal_semantics::borrowed_referent_presentation(
-            structural_types.values().copied(),
+            structural_types.declarations(),
             root.structural_type,
             callee_parameter.structural_type,
         ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged);
