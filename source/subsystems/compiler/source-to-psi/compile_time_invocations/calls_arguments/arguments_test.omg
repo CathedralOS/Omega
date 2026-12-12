@@ -1,0 +1,198 @@
+use arguments.omg as args;
+
+public trait CompileTimeCallsArgumentsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_member_selection_binding_modes_and_cases()
+    satisfies CompileTimeCallsArgumentsTests::run
+    crashes? Trap
+{
+    // Binding mode dispatch.
+    assert_eq_u8(|args|::classify_argument_binding_mode(false, false, true, true, 0u64), |args|::BIND_OWNED_SCHEMA);
+    assert_eq_u8(|args|::classify_argument_binding_mode(false, false, true, true, 1u64), |args|::BIND_DIRECT_LITERAL);
+    assert_eq_u8(|args|::classify_argument_binding_mode(true, true, false, false, 0u64), |args|::BIND_SEQUENCE_INPUT);
+    assert_eq_u8(|args|::classify_argument_binding_mode(true, false, false, false, 0u64), |args|::BIND_LOCAL_BORROW);
+
+    // Member identity matching (bare name vs ordinal-qualified).
+    let f0: |args|::MemberIdentity = |args|::MemberIdentity { name_id: 10u32, has_ordinal: true, ordinal: 0u32 };
+    let f1: |args|::MemberIdentity = |args|::MemberIdentity { name_id: 10u32, has_ordinal: true, ordinal: 1u32 };
+    let bare10: |args|::MemberIdentity = |args|::MemberIdentity { name_id: 10u32, has_ordinal: false, ordinal: 0u32 };
+    let f2: |args|::MemberIdentity = |args|::MemberIdentity { name_id: 20u32, has_ordinal: true, ordinal: 2u32 };
+
+    assert_true(|args|::selects_member(bare10, f0));
+    assert_true(|args|::selects_member(f1, f1));
+    assert_true(!|args|::selects_member(f0, f1));
+
+    // Field matching: erased, unique, missing, duplicate.
+    let supplied: [|args|::MemberIdentity; 2] = [f0, f2];
+    let r_erased: |args|::FieldMatchOutcome = |args|::find_field_argument(true, f0, @supplied[..]);
+    assert_eq_u8(r_erased.status, |args|::FIELD_ERR_ERASED);
+
+    let r_ok: |args|::FieldMatchOutcome = |args|::find_field_argument(false, f2, @supplied[..]);
+    assert_eq_u8(r_ok.status, |args|::FIELD_OK);
+    assert_eq_u64(r_ok.supplied_index, 1u64);
+
+    let r_miss: |args|::FieldMatchOutcome = |args|::find_field_argument(false, f1, @supplied[..]);
+    assert_eq_u8(r_miss.status, |args|::FIELD_ERR_MISSING);
+
+    let dup_supplied: [|args|::MemberIdentity; 2] = [bare10, f0];
+    let r_dup: |args|::FieldMatchOutcome = |args|::find_field_argument(false, f0, @dup_supplied[..]);
+    assert_eq_u8(r_dup.status, |args|::FIELD_ERR_DUPLICATE);
+
+    // Case selection: unique, ambiguous, not declared.
+    let cases: [|args|::MemberIdentity; 3] = [f0, f1, f2];
+    let c_ok: |args|::CaseMatchOutcome = |args|::select_case_member(@cases[..], f1);
+    assert_eq_u8(c_ok.status, |args|::CASE_OK);
+    assert_eq_u64(c_ok.case_index, 1u64);
+
+    let c_ambig: |args|::CaseMatchOutcome = |args|::select_case_member(@cases[..], bare10);
+    assert_eq_u8(c_ambig.status, |args|::CASE_ERR_AMBIGUOUS);
+
+    let c_miss: |args|::CaseMatchOutcome = |args|::select_case_member(@cases[..], |args|::MemberIdentity { name_id: 99u32, has_ordinal: false, ordinal: 0u32 });
+    assert_eq_u8(c_miss.status, |args|::CASE_ERR_NOT_DECLARED);
+}
+
+public machine test_owned_literals_array_runs_and_decimal_digits()
+    satisfies CompileTimeCallsArgumentsTests::run
+    crashes? Trap
+{
+    // Value tree: 0 (Struct -> [1, 2]), 1 (Int), 2 (Array -> [1, 3]), 3 (Int), 4 (NonLiteral)
+    let nodes: [|args|::ValueNode; 5] = [
+        |args|::ValueNode {
+            kind: |args|::VAL_STRUCT_OR_CASE,
+            child_start: 0u32,
+            child_count: 2u32
+        },
+        |args|::ValueNode {
+            kind: |args|::VAL_INT_OR_BOOL,
+            child_start: 0u32,
+            child_count: 0u32
+        },
+        |args|::ValueNode {
+            kind: |args|::VAL_ARRAY,
+            child_start: 2u32,
+            child_count: 2u32
+        },
+        |args|::ValueNode {
+            kind: |args|::VAL_INT_OR_BOOL,
+            child_start: 0u32,
+            child_count: 0u32
+        },
+        |args|::ValueNode {
+            kind: |args|::VAL_NON_LITERAL,
+            child_start: 0u32,
+            child_count: 0u32
+        }
+    ];
+    let children_ok: [u32; 4] = [1u32, 2u32, 1u32, 3u32];
+    let children_bad: [u32; 4] = [1u32, 2u32, 1u32, 4u32];
+    assert_true(|args|::is_owned_literal_tree(@nodes[..], @children_ok[..], 0u32));
+    assert_true(!|args|::is_owned_literal_tree(@nodes[..], @children_bad[..], 0u32));
+
+    // Array run sharing: [10, 10, 10] (shareable) -> shared; [20] (shareable) -> inline; [30, 30] (not shareable) -> inline.
+    let keys: [u64; 6] = [10u64, 10u64, 10u64, 20u64, 30u64, 30u64];
+    let shareable: [bool; 6] = [true, true, true, true, false, false];
+    let empty_run: |args|::ArrayRunPlan = |args|::ArrayRunPlan { start: 0u64, len: 0u64, shared_constructor: false };
+    mutable runs: [|args|::ArrayRunPlan; 6] = [
+        empty_run,
+        empty_run,
+        empty_run,
+        empty_run,
+        empty_run,
+        empty_run
+    ];
+    let rp: |args|::RunPlanOutcome = |args|::plan_array_element_runs(@keys[..], @shareable[..], @mutable runs[..]);
+    assert_true(rp.ok);
+    assert_eq_u64(rp.run_count, 3u64);
+    assert_eq_u64(runs[0u64].len, 3u64);
+    assert_true(runs[0u64].shared_constructor);
+    assert_eq_u64(runs[1u64].len, 1u64);
+    assert_true(!runs[1u64].shared_constructor);
+    assert_eq_u64(runs[2u64].len, 2u64);
+    assert_true(!runs[2u64].shared_constructor);
+
+    // Zero-alloc decimal formatting: 0, 4096, u64::MAX (18446744073709551615).
+    mutable digits: [u8; 20] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let n0: u64 = |args|::format_u64_decimal_digits(0u64, @mutable digits[..]);
+    assert_eq_u64(n0, 1u64);
+    assert_eq_u8(digits[0u64], 48u8);
+
+    let n1: u64 = |args|::format_u64_decimal_digits(4096u64, @mutable digits[..]);
+    assert_eq_u64(n1, 4u64);
+    assert_eq_u8(digits[0u64], 52u8);
+    assert_eq_u8(digits[1u64], 48u8);
+    assert_eq_u8(digits[2u64], 57u8);
+    assert_eq_u8(digits[3u64], 54u8);
+
+    let n2: u64 = |args|::format_u64_decimal_digits(18446744073709551615u64, @mutable digits[..]);
+    assert_eq_u64(n2, 20u64);
+    assert_eq_u8(digits[0u64], 49u8);
+    assert_eq_u8(digits[19u64], 53u8);
+}
