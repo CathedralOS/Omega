@@ -51,7 +51,7 @@ impl WordFolder<'_> {
             && inst.implicit_defs.is_empty()
             && inst.clobbers.is_empty()
             && inst.provenance.edges.is_empty()
-            && self.memory.binary_search(&inst.id).is_err()
+            && (self.memory.is_empty() || self.memory.binary_search(&inst.id).is_err())
     }
     fn single(&self, r: VirtualRegisterId) -> bool {
         let i = r.0 as usize;
@@ -154,7 +154,7 @@ impl WordFolder<'_> {
         if tested.access != RegisterOperandAccess::Use
             || tested.class != self.class
             || !self.single(tested.virtual_register)
-            || self.memory.binary_search(&cmp.id).is_ok()
+            || (!self.memory.is_empty() && self.memory.binary_search(&cmp.id).is_ok())
         {
             return None;
         }
@@ -191,7 +191,7 @@ impl WordFolder<'_> {
         let [lhs, rhs] = cmp.operands.as_slice() else {
             return None;
         };
-        if self.memory.binary_search(&cmp.id).is_ok()
+        if (!self.memory.is_empty() && self.memory.binary_search(&cmp.id).is_ok())
             || cmp.operands.iter().any(|op| {
                 op.class != self.class
                     || op.access != RegisterOperandAccess::Use
