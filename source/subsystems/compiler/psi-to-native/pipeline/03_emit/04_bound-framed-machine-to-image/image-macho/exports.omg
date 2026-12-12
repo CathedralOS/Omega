@@ -29,6 +29,7 @@ public data TrieNode [copy] {
     address: u64;
     first_edge: u64;
     edge_count: u64;
+    fixed_len: u8;
 }
 
 public data TrieEdge [copy] {
@@ -165,7 +166,8 @@ public machine encode_export_trie(
         has_address: false,
         address: 0u64,
         first_edge: EDGE_NONE,
-        edge_count: 0u64
+        edge_count: 0u64,
+        fixed_len: 2u8
     };
     let built: BuildState = insert_all(name_pool, exports, scratch, 0u64, 1u64, 0u64);
     match built.status != EXPORT_OK {
@@ -261,7 +263,8 @@ public machine encode_export_trie(
                                             has_address: false,
                                             address: 0u64,
                                             first_edge: EDGE_NONE,
-                                            edge_count: 0u64
+                                            edge_count: 0u64,
+                                            fixed_len: 2u8
                                         };
                                         let prev_head: u64 = scratch.nodes[cur_node].first_edge;
                                         scratch.edges[new_edge] = TrieEdge { byte: b, child: new_node, next_edge: prev_head };
@@ -305,8 +308,11 @@ public machine encode_export_trie(
                                 match scratch.nodes[r.node].has_address {
                                     true -> BuildState { status: EXPORT_ERR_DUPLICATE_NAME, node_count: r.node_count },
                                     false -> {
+                                        let term_len: u64 = 1u64 + uleb128_encoded_len(e.address);
+                                        let hdr_len: u64 = uleb128_encoded_len(term_len) + term_len + 1u64;
                                         scratch.nodes[r.node].has_address = true;
                                         scratch.nodes[r.node].address = e.address;
+                                        scratch.nodes[r.node].fixed_len = hdr_len as u8;
                                         insert_all(pool, exports, scratch, idx + 1u64, r.node_count, r.edge_count)
                                     }
                                 }
@@ -345,11 +351,7 @@ public machine encode_export_trie(
         reaches none
     {
         let node: TrieNode = scratch.nodes[node_idx];
-        let term_len: u64 = match node.has_address {
-            true -> 1u64 + uleb128_encoded_len(node.address),
-            false -> 0u64
-        };
-        let header: u64 = uleb128_encoded_len(term_len) + term_len + 1u64;
+        let header: u64 = node.fixed_len as u64;
         edge_bytes(scratch, node.first_edge, 128u64, header)
 
         machine edge_bytes(

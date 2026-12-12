@@ -95,21 +95,32 @@ pub fn validate_macho_object_fixups(
         );
     }
     let layout = output.final_image_layout;
-    let referenced_symbols: arena::HandleSet<_> = relocations
-        .records()
-        .map(|(_, relocation)| relocation.symbol_handle)
-        .collect();
-    let mut referenced_import_handles = Vec::new();
-    let mut import_ordinals: Vec<Option<usize>> = Vec::new();
-    for (handle, symbol) in object.layout.symbols.iter() {
-        if symbol.kind == SymbolKind::Import && referenced_symbols.contains(&handle) {
-            let ordinal = referenced_import_handles.len();
-            referenced_import_handles.push(handle);
+    let mut import_ordinals: Vec<usize> = Vec::new();
+    let mut any_referenced_import = false;
+    for (_, relocation) in relocations.records() {
+        let handle = relocation.symbol_handle;
+        if object.layout.symbols.is_valid(handle)
+            && object.layout.symbols.get(handle).kind == SymbolKind::Import
+        {
             let slot = handle.arena_index() as usize;
             if import_ordinals.len() <= slot {
-                import_ordinals.resize(slot + 1, None);
+                import_ordinals.resize(slot + 1, usize::MAX);
             }
-            import_ordinals[slot] = Some(ordinal);
+            import_ordinals[slot] = usize::MAX - 1;
+            any_referenced_import = true;
+        }
+    }
+    let mut referenced_import_handles = Vec::new();
+    if any_referenced_import {
+        for (handle, symbol) in object.layout.symbols.iter() {
+            if symbol.kind == SymbolKind::Import {
+                let slot = handle.arena_index() as usize;
+                if slot < import_ordinals.len() && import_ordinals[slot] == usize::MAX - 1 {
+                    let ordinal = referenced_import_handles.len();
+                    referenced_import_handles.push(handle);
+                    import_ordinals[slot] = ordinal;
+                }
+            }
         }
     }
     let mut rebases = Vec::new();
@@ -132,7 +143,7 @@ pub fn validate_macho_object_fixups(
             let ordinal = import_ordinals
                 .get(relocation.symbol_handle.arena_index() as usize)
                 .copied()
-                .flatten()
+                .filter(|&ord| ord < referenced_import_handles.len())
                 .ok_or_else(invalid)?;
             let offset = ordinal
                 .checked_mul(isa.import_thunk_size())
