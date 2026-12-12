@@ -396,29 +396,49 @@ pub(super) fn derive_normalized_foreign_child(
         _ => return Err("normalized foreign D41 child changed its callback-plan custody"),
     };
     let mut callback_ordinals = Vec::with_capacity(callbacks.len());
+    let mut callbacks_strictly_increasing = true;
     for callback in callbacks {
         if !matches!(callback.target.destination, NativePlace::Parameter(_)) {
             continue;
         }
         let ordinal = usize::try_from(callback.target.application.native_ordinal)
             .map_err(|_| "normalized foreign D41 callback ordinal does not fit this target")?;
-        if ordinal >= foreign.binding.boundary_entry_plan.call.parameters.len()
-            || callback_ordinals.contains(&ordinal)
-        {
+        if ordinal >= foreign.binding.boundary_entry_plan.call.parameters.len() {
             return Err("normalized foreign D41 callback ordinal is outside its native signature");
+        }
+        if let Some(&previous) = callback_ordinals.last() {
+            if previous == ordinal {
+                return Err(
+                    "normalized foreign D41 callback ordinal is outside its native signature",
+                );
+            }
+            if previous > ordinal {
+                callbacks_strictly_increasing = false;
+                if callback_ordinals.contains(&ordinal) {
+                    return Err(
+                        "normalized foreign D41 callback ordinal is outside its native signature",
+                    );
+                }
+            }
         }
         callback_ordinals.push(ordinal);
     }
-    callback_ordinals.sort_unstable();
+    if !callbacks_strictly_increasing {
+        callback_ordinals.sort_unstable();
+    }
     // Native-only callbacks occupy ABI slots, not semantic formals. Walk the
     // complete operand roster once so consecutive callbacks and callbacks after
     // the last semantic argument retain the same correspondence as lowering.
     let operand_placements = foreign.binding.operand_placements();
     let operand_count = operand_placements.len();
-    let private_positions = callback_ordinals
-        .iter()
-        .map(|&ordinal| foreign.binding.operand_for_native_ordinal(ordinal))
-        .collect::<Vec<_>>();
+    let private_positions = if callback_ordinals.is_empty() {
+        Vec::new()
+    } else {
+        callback_ordinals
+            .iter()
+            .map(|&ordinal| foreign.binding.operand_for_native_ordinal(ordinal))
+            .collect::<Vec<_>>()
+    };
     let semantic_positions = operand_placements
         .semantic_positions(&private_positions)
         .ok_or("normalized foreign D41 callback has no distinct native position")?;
@@ -432,27 +452,23 @@ pub(super) fn derive_normalized_foreign_child(
     {
         let native_position = semantic_positions[semantic_position];
         if usize::try_from(physical.parameter_index).ok() != Some(native_position)
-            || foreign.binding.operand_placements().get(native_position)
-                != Some(&physical.placement)
+            || operand_placements.get(native_position) != Some(&physical.placement)
         {
             return Err("normalized foreign D41 child changed a scalar argument position");
         }
     }
+    let mut native_parameter_shapes = vec![None; operand_count];
     let mut scalar_shapes = parameter_shapes.into_iter();
     let mut structural_shapes = structural_parameter_shapes.into_iter().flatten();
-    let semantic_shapes = declaration
-        .parameter_order
-        .iter()
-        .map(|kind| {
-            match kind {
-                terminal_psi::BoundaryParameterKind::Scalar => scalar_shapes.next(),
-                terminal_psi::BoundaryParameterKind::Structural => structural_shapes.next(),
-            }
-            .ok_or("normalized foreign D41 child changed its parameter order")
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut native_parameter_shapes = vec![None; operand_count];
-    for (position, shape) in semantic_positions.into_iter().zip(semantic_shapes) {
+    for (position, kind) in semantic_positions
+        .into_iter()
+        .zip(&declaration.parameter_order)
+    {
+        let shape = match kind {
+            terminal_psi::BoundaryParameterKind::Scalar => scalar_shapes.next(),
+            terminal_psi::BoundaryParameterKind::Structural => structural_shapes.next(),
+        }
+        .ok_or("normalized foreign D41 child changed its parameter order")?;
         native_parameter_shapes[position] = Some(shape);
     }
     for callback in callbacks {
@@ -1245,19 +1261,24 @@ impl CoveredInvocationIntervals {
     fn contains_object_span(&self, offset: usize, count: usize) -> bool {
         count != 0
             && offset.checked_add(count).is_some_and(|end| {
-                self.object.iter().any(|span| {
-                    span.offset() <= offset
-                        && span
-                            .offset()
-                            .checked_add(span.byte_count())
-                            .is_some_and(|span_end| end <= span_end)
+                let candidate = self.object.partition_point(|span| span.offset() <= offset);
+                candidate.checked_sub(1).is_some_and(|index| {
+                    let span = self.object[index];
+                    span.offset()
+                        .checked_add(span.byte_count())
+                        .is_some_and(|span_end| end <= span_end)
                 })
             })
     }
 
     fn overlaps_object_span(&self, offset: usize, count: usize) -> bool {
         offset.checked_add(count).is_some_and(|end| {
-            self.object.iter().any(|span| {
+            let index = self.object.partition_point(|span| {
+                span.offset()
+                    .checked_add(span.byte_count())
+                    .is_some_and(|span_end| span_end <= offset)
+            });
+            self.object.get(index).is_some_and(|span| {
                 span.offset()
                     .checked_add(span.byte_count())
                     .is_some_and(|span_end| ranges_overlap(span.offset(), span_end, offset, end))
@@ -1350,28 +1371,28 @@ impl CoveredInvocationIntervals {
             if before_machine != before_object {
                 return Err("normalized foreign call changed before object custody");
             }
-            if mutable_offsets.is_empty() {
-                if before_object != after_image {
+            if before_object != after_image {
+                if mutable_offsets.is_empty() {
                     return Err(
                         "normalized foreign bytes changed outside their exact relocation set",
                     );
                 }
-            } else {
                 for (byte_index, (before, after)) in
                     before_object.iter().zip(after_image).enumerate()
                 {
-                    let offset = object_span
-                        .offset()
-                        .checked_add(byte_index)
-                        .ok_or("normalized foreign covered byte offset overflow")?;
-                    if before != after
-                        && !mutable_offsets
+                    if before != after {
+                        let offset = object_span
+                            .offset()
+                            .checked_add(byte_index)
+                            .ok_or("normalized foreign covered byte offset overflow")?;
+                        if !mutable_offsets
                             .iter()
                             .any(|(start, end)| offset >= *start && offset < *end)
-                    {
-                        return Err(
-                            "normalized foreign bytes changed outside their exact relocation set",
-                        );
+                        {
+                            return Err(
+                                "normalized foreign bytes changed outside their exact relocation set",
+                            );
+                        }
                     }
                 }
             }

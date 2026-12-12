@@ -94,28 +94,43 @@ public machine validate_covered_invocation_intervals(
     }
 }
 
-machine intervals_contain_loop(
+machine partition_point_offset_le(
     spans: @[ByteSpan],
     offset: u64,
-    end: u64,
-    index: u64
-) -> bool
-    requires index <= spans.length
-    terminates by spans.length - index
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= spans.length && span <= spans.length - lo
+    ensures result <= spans.length
+    terminates by span
 {
-    match index >= spans.length {
-        true -> false,
-        false -> {
-            let s: ByteSpan = spans[index];
-            let contains: bool = s.offset <= offset && s.offset <= MAX_U64 - s.byte_count && end <= s.offset + s.byte_count;
-            match contains {
-                true -> true,
-                false -> intervals_contain_loop(spans, offset, end, index + 1u64)
+    let half: u64 = span >> 1u64;
+    match half < span && half < spans.length - lo {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + half;
+            let rem: u64 = span - half;
+            match mid < spans.length && rem >= 1u64 {
+                false -> lo,
+                true -> {
+                    let right_lo: u64 = mid + 1u64;
+                    let right_span: u64 = rem - 1u64;
+                    match right_lo <= spans.length && right_span <= spans.length - right_lo {
+                        false -> lo,
+                        true ->
+                            match spans[mid].offset <= offset {
+                                true -> partition_point_offset_le(spans, offset, right_lo, right_span),
+                                false -> partition_point_offset_le(spans, offset, lo, half)
+                            }
+                    }
+                }
             }
         }
     }
 }
 
+// Requires `spans` to be strictly ascending and disjoint, matching
+// `CoveredInvocationIntervals::derive`.
 public machine intervals_contain_span(
     spans: @[ByteSpan],
     offset: u64,
@@ -123,32 +138,60 @@ public machine intervals_contain_span(
 ) -> bool {
     match count > 0u64 && offset <= MAX_U64 - count {
         false -> false,
-        true -> intervals_contain_loop(spans, offset, offset + count, 0u64)
-    }
-}
-
-machine intervals_intersect_loop(
-    spans: @[ByteSpan],
-    offset: u64,
-    end: u64,
-    index: u64
-) -> bool
-    requires index <= spans.length
-    terminates by spans.length - index
-{
-    match index >= spans.length {
-        true -> false,
-        false -> {
-            let s: ByteSpan = spans[index];
-            let hit: bool = s.offset <= MAX_U64 - s.byte_count && spans_intersect(s.offset, s.offset + s.byte_count, offset, end);
-            match hit {
-                true -> true,
-                false -> intervals_intersect_loop(spans, offset, end, index + 1u64)
+        true -> {
+            let end: u64 = offset + count;
+            let candidate: u64 = partition_point_offset_le(spans, offset, 0u64, spans.length);
+            match candidate > 0u64 {
+                false -> false,
+                true -> {
+                    let s: ByteSpan = spans[candidate - 1u64];
+                    s.offset <= offset && s.offset <= MAX_U64 - s.byte_count && end <= s.offset + s.byte_count
+                }
             }
         }
     }
 }
 
+machine partition_point_end_le(
+    spans: @[ByteSpan],
+    offset: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= spans.length && span <= spans.length - lo
+    ensures result <= spans.length
+    terminates by span
+{
+    let half: u64 = span >> 1u64;
+    match half < span && half < spans.length - lo {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + half;
+            let rem: u64 = span - half;
+            match mid < spans.length && rem >= 1u64 {
+                false -> lo,
+                true -> {
+                    let right_lo: u64 = mid + 1u64;
+                    let right_span: u64 = rem - 1u64;
+                    match right_lo <= spans.length && right_span <= spans.length - right_lo {
+                        false -> lo,
+                        true -> {
+                            let s: ByteSpan = spans[mid];
+                            let ends_before_or_at: bool = s.offset <= MAX_U64 - s.byte_count && s.offset + s.byte_count <= offset;
+                            match ends_before_or_at {
+                                true -> partition_point_end_le(spans, offset, right_lo, right_span),
+                                false -> partition_point_end_le(spans, offset, lo, half)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Requires `spans` to be strictly ascending and disjoint, matching
+// `CoveredInvocationIntervals::derive`.
 public machine intervals_intersect_span(
     spans: @[ByteSpan],
     offset: u64,
@@ -156,7 +199,17 @@ public machine intervals_intersect_span(
 ) -> bool {
     match offset <= MAX_U64 - count {
         false -> false,
-        true -> intervals_intersect_loop(spans, offset, offset + count, 0u64)
+        true -> {
+            let end: u64 = offset + count;
+            let index: u64 = partition_point_end_le(spans, offset, 0u64, spans.length);
+            match index < spans.length {
+                false -> false,
+                true -> {
+                    let s: ByteSpan = spans[index];
+                    s.offset <= MAX_U64 - s.byte_count && spans_intersect(s.offset, s.offset + s.byte_count, offset, end)
+                }
+            }
+        }
     }
 }
 
