@@ -451,6 +451,7 @@ pub fn target_register_environment_identity(
         selected_keys.store64_pair,
         selected_keys.packed_load128_pair,
         selected_keys.packed_store128_pair,
+        selected_keys.multiply_i64_immediate,
         selected_keys.multiply_add_i64,
         selected_keys.vzeroupper,
         selected_keys.packed_load_512,

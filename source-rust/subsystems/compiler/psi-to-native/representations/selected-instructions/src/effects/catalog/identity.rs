@@ -965,6 +965,8 @@ macro_rules! effect_tag_arms {
             $enum::BranchIfNonZeroI64 => 566,
             $enum::BranchIfZeroI64 => 567,
             $enum::ReturnScalar => 7,
+            $enum::ExactMultiplyI64Immediate => 1951,
+            $enum::WrappingMultiplyI64Immediate => 1952,
             $enum::ExactSubtractI64Immediate => 8,
             $enum::WrappingSubtractI64Immediate => 607,
             $enum::ReturnUnit => 9,

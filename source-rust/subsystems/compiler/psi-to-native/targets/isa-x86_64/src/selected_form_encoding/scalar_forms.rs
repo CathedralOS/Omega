@@ -788,6 +788,19 @@ pub(crate) fn encode_unchecked(
                 bytes.extend(mask.to_le_bytes());
             }
         }
+        Kind::ExactMultiplyI64Immediate { immediate, .. }
+        | Kind::WrappingMultiplyI64Immediate { immediate } => {
+            let source = regs[0];
+            let destination = regs[1];
+            let prefix = rex64(destination, 0, source);
+            let operands = modrm(3, destination, source);
+            if let Ok(short) = i8::try_from(immediate) {
+                bytes.extend([prefix, 0x6b, operands, short as u8]);
+            } else {
+                bytes.extend([prefix, 0x69, operands]);
+                bytes.extend(immediate.to_le_bytes());
+            }
+        }
         Kind::BitwiseAndI64Immediate { mask }
         | Kind::BitwiseOrI64Immediate { mask }
         | Kind::BitwiseXorI64Immediate { mask } => {
@@ -984,6 +997,8 @@ pub(crate) fn footprint(
         | Kind::RotateRightI64Immediate { .. }
         | Kind::RotateRightI32Immediate { .. }
         | Kind::BitwiseAndI64Mask { .. }
+        | Kind::ExactMultiplyI64Immediate { .. }
+        | Kind::WrappingMultiplyI64Immediate { .. }
         | Kind::BitwiseAndI64Immediate { .. }
         | Kind::BitwiseOrI64Immediate { .. }
         | Kind::BitwiseXorI64Immediate { .. } => (vec![0], vec![1], true),

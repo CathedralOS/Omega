@@ -581,6 +581,8 @@ fn encoded_effects(
         | Semantic::RotateRightI64Immediate
         | Semantic::RotateRightI32Immediate
         | Semantic::BitwiseAndI64Mask
+        | Semantic::ExactMultiplyI64Immediate
+        | Semantic::WrappingMultiplyI64Immediate
         | Semantic::BitwiseAndI64Immediate
         | Semantic::BitwiseOrI64Immediate
         | Semantic::BitwiseXorI64Immediate => clobber_flags(vec![0], vec![1]),
@@ -1390,6 +1392,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::ShiftRightU64Immediate
         | Semantic::ShiftRightI64Immediate
         | Semantic::RotateRightI64Immediate => crate::encoder_resolved(4, Some(7)),
+        Semantic::ExactMultiplyI64Immediate | Semantic::WrappingMultiplyI64Immediate => {
+            crate::encoder_resolved(4, Some(7))
+        }
         Semantic::RotateRightI32Immediate => crate::encoder_resolved(3, Some(7)),
         Semantic::BitwiseAndI64Mask
         | Semantic::BitwiseAndI64Immediate

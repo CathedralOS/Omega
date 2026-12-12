@@ -571,6 +571,17 @@ machine test_scalar_integer_forms(
     assert_true(sub2.ok && sub2.next_len == 6u64 && bufs.sel_buf[1u64] == 247u8 && bufs.sel_buf[4u64] == 1u8);
     let mul3: |sfe|::AppendResult = |sff|::encode_multiply_i64(3u8, 1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
     assert_true(mul3.ok && mul3.next_len == 7u64 && bufs.sel_buf[5u64] == 175u8);
+    let short_product: |sfe|::AppendResult = |sff|::encode_multiply_i64_immediate(9u8, 10u8, -128i64, @mutable bufs.sel_buf[..]);
+    assert_true(short_product.ok && short_product.next_len == 4u64 && bufs.sel_buf[0u64] == 77u8 && bufs.sel_buf[1u64] == 107u8 && bufs.sel_buf[2u64] == 209u8
+        && bufs.sel_buf[3u64] == 128u8);
+    let same_register: |sfe|::AppendResult = |sff|::encode_multiply_i64_immediate(1u8, 1u8, 127i64, @mutable bufs.sel_buf[..]);
+    assert_true(same_register.ok && same_register.next_len == 4u64 && bufs.sel_buf[2u64] == 201u8 && bufs.sel_buf[3u64] == 127u8);
+    let wide_product: |sfe|::AppendResult = |sff|::encode_multiply_i64_immediate(2u8, 0u8, -129i64, @mutable bufs.sel_buf[..]);
+    assert_true(wide_product.ok && wide_product.next_len == 7u64 && bufs.sel_buf[1u64] == 105u8 && bufs.sel_buf[2u64] == 194u8 && bufs.sel_buf[3u64] == 127u8
+        && bufs.sel_buf[6u64] == 255u8);
+    assert_true(!|sff|::encode_multiply_i64_immediate(2u8, 0u8, 2147483648i64, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_multiply_i64_immediate(2u8, 0u8, -2147483649i64, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_multiply_i64_immediate(2u8, 0u8, 128i64, @mutable bufs.sel_buf[0u64..6u64]).ok);
     let bi: |sfe|::AppendResult = |sff|::encode_bitwise_imm(|sff|::BIT_AND, 7u8, 0u8, 255i32, @mutable bufs.sel_buf[..]);
     assert_true(bi.ok && bi.next_len == 10u64 && bufs.sel_buf[4u64] == 129u8);
     let ror32: |sfe|::AppendResult = |sff|::encode_rotate_right_i32_imm(7u8, 0u8, 7u8, @mutable bufs.sel_buf[..]);

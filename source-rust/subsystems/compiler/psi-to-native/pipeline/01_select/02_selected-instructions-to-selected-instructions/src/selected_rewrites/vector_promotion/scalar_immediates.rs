@@ -156,7 +156,8 @@ impl BvaCache {
     }
 }
 
-/// Intra-block scalar constant and u12 immediate folding for three-address targets (AArch64):
+/// Fold scalar constants and target-specific immediates.
+/// - Exact and wrapping products with a signed i32 constant -> x86-64 IMUL
 /// - `MultiplyI64` / `WrappingAddI64` / `WrappingSubtractI64` / `ByteViewAddress` on two constants -> `MaterializeI64`
 /// - `WrappingAddI64` / `ByteViewAddress` with u12 constant -> `CopyI64` (0) or `AddressOffset`
 /// - `WrappingSubtractI64` with u12 constant -> `CopyI64` (0) or `WrappingSubtractI64Immediate`
@@ -176,6 +177,9 @@ pub(super) fn fold_scalar_immediates(
     let ext_row = environment.constraint(keys.extend_integer_word);
     let ao_key = keys.address_offset;
     let ao_row = ao_key.and_then(|k| environment.constraint(k));
+    let multiply_immediate_row = keys
+        .multiply_i64_immediate
+        .and_then(|key| environment.constraint(key));
     let add_imm_row = environment.constraint(keys.add_i64_immediate);
     let sub_imm_row = environment.constraint(keys.subtract_i64_immediate);
     let cmp0_row = environment.constraint(keys.compare_i64_zero);
@@ -1621,8 +1625,10 @@ pub(super) fn fold_scalar_immediates(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        if let (Some(&a), Some(&b), Some(row)) =
-                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                        let left_constant = get_const(lhs, &consts);
+                        let right_constant = get_const(rhs, &consts);
+                        if let (Some(a), Some(b), Some(row)) =
+                            (left_constant, right_constant, mat_row)
                             && is_untied(row, 1)
                         {
                             let prod = a.wrapping_mul(b);
@@ -1640,43 +1646,51 @@ pub(super) fn fold_scalar_immediates(
                             }
                             continue;
                         }
-                        let pair = consts
-                            .get(&rhs)
-                            .copied()
-                            .map(|c| (lhs, c))
-                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
-                        if let Some((base, c)) = pair
-                            && let Some(row) = copy_row
-                            && is_untied(row, 2)
-                        {
-                            if c == 1 {
-                                rewrite(
-                                    inst,
-                                    SelectedInstructionKind::CopyI64,
-                                    keys.copy_i64,
-                                    row,
-                                    &[base, dst],
-                                );
-                                consts.remove(&dst);
-                                u8_clean.remove(&dst);
-                                u16_clean.remove(&dst);
-                                u32_clean.remove(&dst);
-                                continue;
-                            } else if c >= 2
-                                && c.is_power_of_two()
-                                && let Some(erow) = ext_row
-                                && is_untied(erow, 2)
+                        let pair = right_constant
+                            .map(|factor| (lhs, factor))
+                            .or_else(|| left_constant.map(|factor| (rhs, factor)));
+                        if let Some((base, factor)) = pair {
+                            let replacement = if factor == 1 {
+                                copy_row.map(|row| (SelectedInstructionKind::CopyI64, row))
+                            } else if factor.is_power_of_two() {
+                                ext_row.map(|row| {
+                                    (
+                                        SelectedInstructionKind::ShiftLeftI64Immediate {
+                                            shift: factor.trailing_zeros() as u8,
+                                        },
+                                        row,
+                                    )
+                                })
+                            } else if let Some(row) = multiply_immediate_row
+                                && let Ok(immediate) = i32::try_from(factor as i64)
                             {
-                                rewrite(
-                                    inst,
-                                    SelectedInstructionKind::ShiftLeftI64Immediate {
-                                        shift: c.trailing_zeros() as u8,
-                                    },
-                                    keys.extend_integer_word,
-                                    erow,
-                                    &[base, dst],
-                                );
+                                // IMUL sign-extends the immediate. Unsigned carriers
+                                // must reproduce all 64 bits, including the high half.
+                                let kind = if let SelectedInstructionKind::ExactMultiplyI64 {
+                                    obligation,
+                                    accepted_fact,
+                                } = inst.kind
+                                {
+                                    SelectedInstructionKind::ExactMultiplyI64Immediate {
+                                        immediate,
+                                        obligation,
+                                        accepted_fact,
+                                    }
+                                } else {
+                                    SelectedInstructionKind::WrappingMultiplyI64Immediate {
+                                        immediate,
+                                    }
+                                };
+                                Some((kind, row))
+                            } else {
+                                None
+                            };
+                            if let Some((kind, row)) = replacement
+                                && is_untied(row, 2)
+                            {
+                                rewrite(inst, kind, row.key, row, &[base, dst]);
                                 consts.remove(&dst);
+                                clean_bits.remove(&dst);
                                 u8_clean.remove(&dst);
                                 u16_clean.remove(&dst);
                                 u32_clean.remove(&dst);

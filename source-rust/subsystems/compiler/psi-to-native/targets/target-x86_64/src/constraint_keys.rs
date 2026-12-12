@@ -398,6 +398,7 @@ fn build_x86_64_selected_constraint_keys(
             store64_pair: None,
             packed_load128_pair: None,
             packed_store128_pair: None,
+            multiply_i64_immediate: Some(crate::X86_64_EXTEND_INTEGER_WORD),
             multiply_add_i64: None,
             vzeroupper: Some(crate::X86_64_VZEROUPPER),
             packed_load_512: Some(crate::X86_64_PACKED_LOAD_512),
