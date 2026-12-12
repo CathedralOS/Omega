@@ -194,6 +194,12 @@ impl SelectedFunctions {
     }
 
     pub fn function(&self, machine: MachineId) -> Option<&SelectedFunction> {
+        let probe = machine.get().saturating_sub(1) as usize;
+        if let Some(function) = self.entry(probe)
+            && function.machine == machine
+        {
+            return Some(function);
+        }
         self.iter().find(|function| function.machine == machine)
     }
 
