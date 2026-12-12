@@ -81,7 +81,7 @@ pub(crate) fn declare(
     let sources = program.exact_toolchain_sources();
     // A service is committed to by its portable identity, never by its
     // module-local number.
-    let services: Vec<(semantic_vocabulary::ServiceId, String)> = elaboration
+    let mut services: Vec<(semantic_vocabulary::ServiceId, String)> = elaboration
         .module
         .interfaces
         .services
@@ -98,25 +98,45 @@ pub(crate) fn declare(
             )
         })
         .collect();
+    if services.len() > 1 {
+        services.sort_unstable_by_key(|(id, _)| *id);
+    }
+    let service_identity = |service: semantic_vocabulary::ServiceId| {
+        services
+            .binary_search_by_key(&service, |(id, _)| *id)
+            .ok()
+            .map(|pos| services[pos].1.as_str())
+    };
     let identities_of = |row: &[semantic_vocabulary::ServiceId]| {
-        row.iter()
-            .map(|service| {
-                services
-                    .iter()
-                    .find(|(id, _)| id == service)
-                    .map(|(_, identity)| identity.as_str())
-                    .filter(|identity| !identity.is_empty())
-                    .ok_or("a published service has no identity")
-            })
-            .collect::<Result<Vec<_>, _>>()
+        if row.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::with_capacity(row.len());
+        for &service in row {
+            let identity = service_identity(service)
+                .filter(|identity| !identity.is_empty())
+                .ok_or("a published service has no identity")?;
+            out.push(identity);
+        }
+        Ok(out)
+    };
+    let sorted_requirements: Vec<MachineId> = if elaboration.requirements.is_empty() {
+        Vec::new()
+    } else {
+        let mut reqs = elaboration.requirements.clone();
+        if reqs.len() > 1 {
+            reqs.sort_unstable();
+        }
+        reqs
+    };
+    let is_requirement = |id: MachineId| {
+        !sorted_requirements.is_empty() && sorted_requirements.binary_search(&id).is_ok()
     };
     if program.is_generic_check_form()
         || !elaboration.static_reach_parameters.is_empty()
         || !elaboration.static_reach_applications.is_empty()
     {
-        let mut requirements = elaboration.requirements.clone();
-        requirements.sort_unstable();
-        if requirements
+        if sorted_requirements
             .iter()
             .any(|id| elaboration.requirement_ceilings.get(*id).is_none())
         {
@@ -127,15 +147,17 @@ pub(crate) fn declare(
             &elaboration.static_reach_parameters,
             &elaboration.static_reach_applications,
             |id| {
-                requirements.binary_search(&id).ok().and_then(|_| {
-                    elaboration
-                        .requirement_ceilings
-                        .get(id)
-                        .map(|row| match &row.reaches {
-                            crate::Ceiling::Inferred => None,
-                            crate::Ceiling::Authored(reach) => Some(reach.as_slice()),
-                        })
-                })
+                is_requirement(id)
+                    .then(|| {
+                        elaboration
+                            .requirement_ceilings
+                            .get(id)
+                            .map(|row| match &row.reaches {
+                                crate::Ceiling::Inferred => None,
+                                crate::Ceiling::Authored(reach) => Some(reach.as_slice()),
+                            })
+                    })
+                    .flatten()
             },
             |header| {
                 let (_, selection) = selected::source_selection(program, header.id).ok()?;
@@ -152,7 +174,6 @@ pub(crate) fn declare(
         sources => sources,
     };
     let mut prepared = Vec::new();
-    let requirements_list = &elaboration.requirements;
     let static_reach_summaries = &elaboration.static_reach_summaries;
     let static_reach_parameters = &elaboration.static_reach_parameters;
     let declare_machine = |machine: &TerminalMachine,
@@ -241,11 +262,15 @@ pub(crate) fn declare(
                     if let Some(application) = &mut application {
                         application.authored_terminates =
                             crate::read::services::enclosing_authored_terminates(typed, *symbol);
-                        if let Some(calls) = forwarded_calls.get(machine.id) {
+                        if let Some(calls) = forwarded_calls.get(machine.id)
+                            && !calls.is_empty()
+                        {
                             application.forwarded_calls = calls.clone();
-                            application
-                                .forwarded_calls
-                                .sort_unstable_by_key(|call| call.site);
+                            if application.forwarded_calls.len() > 1 {
+                                application
+                                    .forwarded_calls
+                                    .sort_unstable_by_key(|call| call.site);
+                            }
                         }
                     }
                     return Ok(PreparedDeclaration::Runtime(declaration, application));
@@ -344,9 +369,9 @@ pub(crate) fn declare(
                     &None,
                     |id| {
                         services
-                            .iter()
-                            .find(|(service, _)| *service == id)
-                            .map(|(_, identity)| identity.as_str())
+                            .binary_search_by_key(&id, |(service, _)| *service)
+                            .ok()
+                            .map(|pos| services[pos].1.as_str())
                     },
                 )?;
                 Ok(PreparedDeclaration::Generic(
@@ -409,7 +434,7 @@ pub(crate) fn declare(
             .par_iter()
             .with_max_len(1)
             .map(|machine| {
-                if requirements_list.contains(&machine.id) {
+                if is_requirement(machine.id) {
                     return None;
                 }
                 let mut local_identities = TerminalIdentityTableBuilder::default();
@@ -418,9 +443,10 @@ pub(crate) fn declare(
                 Some((machine.id, stated, local_identities))
             })
             .collect();
+        let mut remap = Vec::new();
         for entry in per_machine.into_iter().flatten() {
             let (id, mut stated, local_identities) = entry;
-            let remap = build_identity_remap(&local_identities, &mut identities);
+            build_identity_remap_into(&local_identities, &mut identities, &mut remap);
             match &mut stated {
                 Ok(PreparedDeclaration::Runtime(declaration, application)) => {
                     remap_machine_declaration(&remap, declaration);
@@ -444,7 +470,7 @@ pub(crate) fn declare(
         }
     } else {
         for machine in &elaboration.module.machines {
-            if requirements_list.contains(&machine.id) {
+            if is_requirement(machine.id) {
                 continue;
             }
             let stated = declare_machine(machine, None, None, &mut identities);
@@ -454,7 +480,7 @@ pub(crate) fn declare(
     let mut outcome_cursor = 0;
     for machine in &mut elaboration.module.machines {
         // A requirement stands for a contract, not a source-produced body.
-        if elaboration.requirements.contains(&machine.id) {
+        if is_requirement(machine.id) {
             continue;
         }
         let (owner, stated) = &mut outcomes_list[outcome_cursor];
@@ -510,23 +536,33 @@ pub(crate) fn declare(
                     .filter(|span| *span != source_text::SourceSpan::default()),
             });
         }
-        elaboration
-            .module
-            .scalars
-            .scalar_predicate_definitions
-            .sort_unstable_by_key(|definition| definition.declaration);
         if elaboration
             .module
             .scalars
             .scalar_predicate_definitions
-            .windows(2)
-            .any(|pair| pair[0].declaration == pair[1].declaration)
+            .len()
+            > 1
         {
-            return Err("mathematical definitions share one declaration identity".into());
+            elaboration
+                .module
+                .scalars
+                .scalar_predicate_definitions
+                .sort_unstable_by_key(|definition| definition.declaration);
+            if elaboration
+                .module
+                .scalars
+                .scalar_predicate_definitions
+                .windows(2)
+                .any(|pair| pair[0].declaration == pair[1].declaration)
+            {
+                return Err("mathematical definitions share one declaration identity".into());
+            }
         }
-        elaboration
-            .predicate_sources
-            .sort_unstable_by_key(|source| source.declaration);
+        if elaboration.predicate_sources.len() > 1 {
+            elaboration
+                .predicate_sources
+                .sort_unstable_by_key(|source| source.declaration);
+        }
         if elaboration
             .module
             .execution
@@ -613,27 +649,35 @@ pub(crate) fn declare(
             contract.selected_application = Some(dispatch);
             contract.result_lifetimes = result_lifetimes;
         }
-        elaboration
+        if elaboration
             .module
             .proofs
             .closed_conformance_applications
-            .sort_unstable_by(|left, right| {
-                (
-                    left.owner,
-                    identities.text(left.declaration_identity),
-                    left.report_fingerprint,
-                )
-                    .cmp(&(
-                        right.owner,
-                        identities.text(right.declaration_identity),
-                        right.report_fingerprint,
-                    ))
-            });
-        elaboration
-            .module
-            .proofs
-            .closed_conformance_applications
-            .dedup();
+            .len()
+            > 1
+        {
+            elaboration
+                .module
+                .proofs
+                .closed_conformance_applications
+                .sort_unstable_by(|left, right| {
+                    (
+                        left.owner,
+                        identities.text(left.declaration_identity),
+                        left.report_fingerprint,
+                    )
+                        .cmp(&(
+                            right.owner,
+                            identities.text(right.declaration_identity),
+                            right.report_fingerprint,
+                        ))
+                });
+            elaboration
+                .module
+                .proofs
+                .closed_conformance_applications
+                .dedup();
+        }
         Ok(())
     })();
     elaboration.module.identities = identities.build();
@@ -848,17 +892,18 @@ impl CallbackBounds {
     }
 }
 
-fn build_identity_remap(
+fn build_identity_remap_into(
     local: &TerminalIdentityTableBuilder,
     global: &mut TerminalIdentityTableBuilder,
-) -> Vec<terminal_psi::TerminalIdentityIndex> {
-    let mut remap = vec![terminal_psi::TerminalIdentityIndex::ABSENT];
+    remap: &mut Vec<terminal_psi::TerminalIdentityIndex>,
+) {
+    remap.clear();
+    remap.push(terminal_psi::TerminalIdentityIndex::ABSENT);
     let mut index = 1u32;
     while let Some(text) = local.text(terminal_psi::TerminalIdentityIndex(index)) {
         remap.push(global.intern(text));
         index += 1;
     }
-    remap
 }
 
 fn remap_index(
