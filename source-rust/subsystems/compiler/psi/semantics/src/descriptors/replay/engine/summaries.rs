@@ -1055,19 +1055,30 @@ impl<'a> Replay<'a> {
             .filter_map(|position| completed.get(position))
             .any(|state| !state.contents.is_empty());
         if has_exit_contents {
-            let contents = machine
-                .normal_exits
-                .iter()
-                .filter_map(|position| completed.get(position))
-                .flat_map(|state| state.contents.keys().cloned())
-                .collect::<BTreeSet<_>>();
-            let mut written_index: Option<BTreeMap<(usize, Vec<DescriptorContentsStep>), usize>> =
+            let mut contents: Vec<DescriptorContentsQuery> = Vec::new();
+            let mut contributing_exits = 0usize;
+            for position in &machine.normal_exits {
+                if let Some(state) = completed.get(position)
+                    && !state.contents.is_empty()
+                {
+                    contributing_exits += 1;
+                    contents.extend(state.contents.keys().cloned());
+                }
+            }
+            if contributing_exits > 1 && contents.len() > 1 {
+                contents.sort();
+                contents.dedup();
+            }
+            let mut written_index: Option<Vec<usize>> =
                 (!contents.is_empty() && written.len() > 16).then(|| {
-                    written
-                        .iter()
-                        .enumerate()
-                        .map(|(idx, (position, steps, _))| ((*position, steps.clone()), idx))
-                        .collect()
+                    let mut indices: Vec<usize> = (0..written.len()).collect();
+                    indices.sort_unstable_by(|&left, &right| {
+                        written[left]
+                            .0
+                            .cmp(&written[right].0)
+                            .then_with(|| written[left].1.cmp(&written[right].1))
+                    });
+                    indices
                 });
             for query in contents {
                 let (parameter, _, root_type) = self.parameter(machine, query.root)?;
@@ -1085,13 +1096,18 @@ impl<'a> Replay<'a> {
                 // readings: a caller refuses two effects of one call that
                 // write the same storage, since nothing orders them.
                 if let Some(index) = &mut written_index {
-                    let key = (parameter, query.steps);
-                    if let Some(&idx) = index.get(&key) {
-                        written[idx].2.extend(origins);
-                    } else {
-                        let idx = written.len();
-                        written.push((key.0, key.1.clone(), origins));
-                        index.insert(key, idx);
+                    match index.binary_search_by(|&idx| {
+                        written[idx]
+                            .0
+                            .cmp(&parameter)
+                            .then_with(|| written[idx].1.as_slice().cmp(query.steps.as_slice()))
+                    }) {
+                        Ok(pos) => written[index[pos]].2.extend(origins),
+                        Err(pos) => {
+                            let idx = written.len();
+                            written.push((parameter, query.steps, origins));
+                            index.insert(pos, idx);
+                        }
                     }
                 } else {
                     match written.iter_mut().find(|(position, steps, _)| {

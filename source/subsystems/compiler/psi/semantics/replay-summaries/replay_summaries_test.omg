@@ -108,3 +108,34 @@ machine test_input_debts_symbolic_array_and_provider_chain()
         && write_only.add_direct_parameter_debt && !write_only.collect_borrowed_contents && sym_expand == |idp|::SYM_EXPAND_ELEMENT && sym_mut_bad == |idp|::SYM_REJECT
         && extended.len == 3u64 && extended.sites[0u64] == 10u64 && extended.sites[1u64] == 20u64 && extended.sites[2u64] == 30u64 && extended.dep_mask == 5u64);
 }
+
+machine test_written_effect_ordinal_index()
+    satisfies PsiSemanticsReplaySummariesTests::run
+    crashes? Trap
+{
+    let empty_row: |ms|::WrittenEffectRow = |ms|::WrittenEffectRow { parameter: 0u64, path_tag: 0u64, origins_mask: 0u64 };
+    mutable written: [|ms|::WrittenEffectRow; 3] = [empty_row, empty_row, empty_row];
+    mutable order: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable len: u64 = 0u64;
+
+    // Insert out-of-order effects, then merge origins into an existing destination.
+    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 2u64, 10u64, 1u64));
+    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 1u64, 20u64, 2u64));
+    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 1u64, 5u64, 4u64));
+    assert_true(len == 3u64);
+    assert_true(|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 1u64, 20u64, 8u64));
+    assert_true(len == 3u64);
+
+    // Discovery order preserved in `written` while `order` indexes in sorted key order.
+    assert_true(order[0u64] == 2u64 && order[1u64] == 1u64 && order[2u64] == 0u64);
+    let hit1: |ms|::WrittenEffectHit = |ms|::written_effect_index_find(@written[..], @order[..], len, 1u64, 20u64);
+    assert_true(hit1.found && hit1.row_index == 1u64 && hit1.origins_mask == 10u64);
+    let hit2: |ms|::WrittenEffectHit = |ms|::written_effect_index_find(@written[..], @order[..], len, 2u64, 10u64);
+    assert_true(hit2.found && hit2.row_index == 0u64 && hit2.origins_mask == 1u64);
+
+    // Negative twins: absent destination misses, and inserting into full table fails closed.
+    let miss: |ms|::WrittenEffectHit = |ms|::written_effect_index_find(@written[..], @order[..], len, 3u64, 0u64);
+    assert_true(!miss.found);
+    assert_true(!|ms|::written_effect_index_merge(@mutable written[..], @mutable order[..], @mutable len, 3u64, 0u64, 16u64));
+    assert_true(len == 3u64);
+}

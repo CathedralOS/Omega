@@ -385,7 +385,7 @@ impl<'a> Replay<'a> {
         machine: &DescriptorMachine,
         resolutions: impl IntoIterator<Item = StorageResolution>,
     ) -> Option<StorageResolution> {
-        let mut origins = BTreeSet::new();
+        let mut origins = Vec::new();
         let mut unavailable = None;
         for resolution in resolutions {
             unavailable = unavailable.or(resolution.unavailable());
@@ -393,32 +393,30 @@ impl<'a> Replay<'a> {
                 StorageResolution::Unique(location)
                 | StorageResolution::CapturedEntry { location, .. }
                 | StorageResolution::OpaqueLocation(location, _) => {
-                    origins.insert(self.storage_projection(machine, &location)?);
+                    origins.push(self.storage_projection(machine, &location)?);
                 }
                 StorageResolution::Projected(origin)
                 | StorageResolution::OpaqueProjection(origin, _) => {
-                    origins.insert(origin);
+                    origins.push(origin);
                 }
                 StorageResolution::Alternatives(alternatives)
                 | StorageResolution::OpaqueAlternatives(alternatives, _) => {
-                    origins.extend(alternatives)
+                    origins.extend(alternatives);
                 }
             }
         }
+        if origins.len() > 1 {
+            origins.sort();
+            origins.dedup();
+        }
         match (origins.len(), unavailable) {
             (0, _) => None,
-            (1, None) => origins.into_iter().next().map(StorageResolution::Projected),
+            (1, None) => origins.pop().map(StorageResolution::Projected),
             (1, Some(reason)) => origins
-                .into_iter()
-                .next()
+                .pop()
                 .map(|origin| StorageResolution::OpaqueProjection(origin, reason)),
-            (_, None) => Some(StorageResolution::Alternatives(
-                origins.into_iter().collect(),
-            )),
-            (_, Some(reason)) => Some(StorageResolution::OpaqueAlternatives(
-                origins.into_iter().collect(),
-                reason,
-            )),
+            (_, None) => Some(StorageResolution::Alternatives(origins)),
+            (_, Some(reason)) => Some(StorageResolution::OpaqueAlternatives(origins, reason)),
         }
     }
 

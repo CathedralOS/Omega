@@ -563,7 +563,7 @@ impl<'a> Replay<'a> {
                     return None;
                 };
                 let mut origins = OriginSet::new();
-                let mut forwarded = BTreeSet::new();
+                let mut forwarded = Vec::new();
                 let mut forwarded_exact = *exact_parameters;
                 let mut opaque = *opaque;
                 let mut needs_formation = false;
@@ -590,6 +590,10 @@ impl<'a> Replay<'a> {
                     }
                     forwarded.extend(actual.parameters.iter().copied());
                 }
+                if forwarded.len() > 1 {
+                    forwarded.sort_unstable();
+                    forwarded.dedup();
+                }
                 if origins.is_empty() || opaque || needs_formation || !forwarded.is_empty() {
                     origins.insert(Origin::Backing(DescriptorCallOrigin::NativeAddress {
                         machine: *formed_in,
@@ -598,7 +602,7 @@ impl<'a> Replay<'a> {
                         carrier: *carrier,
                         exact_parameters: forwarded_exact,
                         opaque,
-                        parameters: forwarded.into_iter().collect(),
+                        parameters: forwarded,
                         projection: projection.clone(),
                     }));
                 }
