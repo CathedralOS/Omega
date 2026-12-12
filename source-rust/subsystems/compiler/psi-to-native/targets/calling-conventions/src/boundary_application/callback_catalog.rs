@@ -149,12 +149,28 @@ impl BoundaryCallbackLayout {
         let mut offset = 0u64;
         let mut path_matches = field_path.len() == inline_fields.len() + 1;
         if !inline_fields.is_empty() {
-            let mut seen = Vec::with_capacity(inline_fields.len() + 1);
-            seen.push(parent.identity.as_str());
+            let mut seen_vec: Vec<&str> = Vec::new();
+            let mut seen_set: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            let use_hash_set = inline_fields.len() > 8;
+            if use_hash_set {
+                seen_set.reserve(inline_fields.len() + 1);
+                seen_set.insert(parent.identity.as_str());
+            } else {
+                seen_vec.reserve(inline_fields.len() + 1);
+                seen_vec.push(parent.identity.as_str());
+            }
             for (field_index, field) in inline_fields.iter().enumerate() {
+                let duplicate_identity = if use_hash_set {
+                    !seen_set.insert(field.child.identity.as_str())
+                } else if seen_vec.contains(&field.child.identity.as_str()) {
+                    true
+                } else {
+                    seen_vec.push(field.child.identity.as_str());
+                    false
+                };
                 if field.identity.is_empty()
                     || !field.child.valid()
-                    || seen.contains(&field.child.identity.as_str())
+                    || duplicate_identity
                     || !parent.contains(field.offset, field.child.size, field.child.alignment)
                 {
                     return Err("callback catalog inline field geometry is invalid".to_owned());
@@ -170,7 +186,6 @@ impl BoundaryCallbackLayout {
                     .checked_add(field.offset)
                     .ok_or("callback offset overflow")?;
                 parent = &field.child;
-                seen.push(parent.identity.as_str());
             }
         }
         let terminal = &self.terminal;
@@ -344,6 +359,38 @@ pub fn encode_private_callback_placements(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UniqueSortedLookupError {
+    Absent,
+    Ambiguous,
+}
+
+fn unique_sorted_index<K: Ord>(
+    sorted: &[(K, usize)],
+    key: &K,
+) -> Result<usize, UniqueSortedLookupError> {
+    let pos = sorted.partition_point(|(candidate, _)| candidate < key);
+    let Some((matched, index)) = sorted.get(pos) else {
+        return Err(UniqueSortedLookupError::Absent);
+    };
+    if matched != key {
+        return Err(UniqueSortedLookupError::Absent);
+    }
+    if sorted
+        .get(pos + 1)
+        .is_some_and(|(next_key, _)| next_key == key)
+    {
+        return Err(UniqueSortedLookupError::Ambiguous);
+    }
+    Ok(*index)
+}
+
+fn has_unique_sorted_key<K: Ord>(sorted: &[K], key: &K) -> bool {
+    let pos = sorted.partition_point(|candidate| candidate < key);
+    sorted.get(pos).is_some_and(|matched| matched == key)
+        && sorted.get(pos + 1).is_none_or(|next_key| next_key != key)
+}
+
 impl BoundaryCallingApplication {
     pub fn authenticated_callback_placements(
         &self,
@@ -378,14 +425,77 @@ impl BoundaryCallingApplication {
                 "callback context changed its authenticated application coverage".to_owned(),
             );
         }
+        let index_rows = rows.len() > 8;
+        let native_by_id: Option<Vec<(crate::NativeParameterId, usize)>> =
+            (index_rows && native.len() > 8).then(|| {
+                let mut entries: Vec<_> = native
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| (entry.identity, index))
+                    .collect();
+                if !entries.is_sorted_by_key(|(id, _)| *id) {
+                    entries.sort_unstable_by_key(|(id, _)| *id);
+                }
+                entries
+            });
+        let catalog_by_dest: Option<Vec<(&NativePlace, usize)>> = (index_rows && catalog.len() > 8)
+            .then(|| {
+                let mut entries: Vec<_> = catalog
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| (&entry.destination, index))
+                    .collect();
+                if !entries.is_sorted_by_key(|(left, _)| *left) {
+                    entries.sort_unstable_by_key(|(left, _)| *left);
+                }
+                entries
+            });
+        let binders_sorted: Option<Vec<(StaticMachineBinderId, CallbackRequirementId)>> =
+            index_rows.then(|| {
+                let mut keys: Vec<_> = context
+                    .binders
+                    .iter()
+                    .map(|entry| (entry.binder, entry.requirement))
+                    .collect();
+                if !keys.is_sorted() {
+                    keys.sort_unstable();
+                }
+                keys
+            });
+        let demands_sorted: Option<Vec<(&NativePlace, CallbackRequirementId)>> =
+            index_rows.then(|| {
+                let mut keys: Vec<_> = context
+                    .demands
+                    .iter()
+                    .map(|entry| (&entry.destination, entry.requirement))
+                    .collect();
+                if !keys.is_sorted() {
+                    keys.sort_unstable();
+                }
+                keys
+            });
         for row in rows {
             let requirement = match &row.destination {
                 NativePlace::Parameter(identity) => {
-                    let mut matching = native.iter().filter(|entry| entry.identity == *identity);
-                    let entry = matching.next().ok_or("callback parameter is absent")?;
-                    if matching.next().is_some() {
-                        return Err("callback parameter is ambiguous".to_owned());
-                    }
+                    let entry = if let Some(indexed) = &native_by_id {
+                        match unique_sorted_index(indexed, identity) {
+                            Ok(index) => &native[index],
+                            Err(UniqueSortedLookupError::Absent) => {
+                                return Err("callback parameter is absent".to_owned());
+                            }
+                            Err(UniqueSortedLookupError::Ambiguous) => {
+                                return Err("callback parameter is ambiguous".to_owned());
+                            }
+                        }
+                    } else {
+                        let mut matching =
+                            native.iter().filter(|entry| entry.identity == *identity);
+                        let entry = matching.next().ok_or("callback parameter is absent")?;
+                        if matching.next().is_some() {
+                            return Err("callback parameter is ambiguous".to_owned());
+                        }
+                        entry
+                    };
                     match entry.origin {
                         BoundaryNativeParameterOrigin::PrivateCallback {
                             binder,
@@ -395,33 +505,61 @@ impl BoundaryCallingApplication {
                     }
                 }
                 NativePlace::Field { .. } => {
-                    let mut matching = catalog
-                        .iter()
-                        .filter(|entry| entry.destination == row.destination);
-                    let entry = matching
-                        .next()
-                        .ok_or("callback destination has no authenticated catalog entry")?;
-                    if matching.next().is_some() {
-                        return Err("callback catalog destination is ambiguous".to_owned());
-                    }
+                    let entry = if let Some(indexed) = &catalog_by_dest {
+                        match unique_sorted_index(indexed, &&row.destination) {
+                            Ok(index) => &catalog[index],
+                            Err(UniqueSortedLookupError::Absent) => {
+                                return Err(
+                                    "callback destination has no authenticated catalog entry"
+                                        .to_owned(),
+                                );
+                            }
+                            Err(UniqueSortedLookupError::Ambiguous) => {
+                                return Err("callback catalog destination is ambiguous".to_owned());
+                            }
+                        }
+                    } else {
+                        let mut matching = catalog
+                            .iter()
+                            .filter(|entry| entry.destination == row.destination);
+                        let entry = matching
+                            .next()
+                            .ok_or("callback destination has no authenticated catalog entry")?;
+                        if matching.next().is_some() {
+                            return Err("callback catalog destination is ambiguous".to_owned());
+                        }
+                        entry
+                    };
                     entry.terminal.requirement
                 }
             };
-            if context
-                .binders
-                .iter()
-                .filter(|entry| entry.binder == row.binder && entry.requirement == requirement)
-                .count()
-                != 1
-                || context
-                    .demands
-                    .iter()
-                    .filter(|entry| {
-                        entry.destination == row.destination && entry.requirement == requirement
-                    })
-                    .count()
-                    != 1
-            {
+            let binder_unique = match &binders_sorted {
+                Some(indexed) => has_unique_sorted_key(indexed, &(row.binder, requirement)),
+                None => {
+                    context
+                        .binders
+                        .iter()
+                        .filter(|entry| {
+                            entry.binder == row.binder && entry.requirement == requirement
+                        })
+                        .count()
+                        == 1
+                }
+            };
+            let demand_unique = match &demands_sorted {
+                Some(indexed) => has_unique_sorted_key(indexed, &(&row.destination, requirement)),
+                None => {
+                    context
+                        .demands
+                        .iter()
+                        .filter(|entry| {
+                            entry.destination == row.destination && entry.requirement == requirement
+                        })
+                        .count()
+                        == 1
+                }
+            };
+            if !binder_unique || !demand_unique {
                 return Err(
                     "callback context changed an authenticated binder or requirement".to_owned(),
                 );
@@ -444,15 +582,29 @@ impl BoundaryCallingApplication {
                 ..
             } => identity,
         };
-        let mut matching = native.iter().filter(|entry| entry.identity == *identity);
-        let entry = matching
-            .next()
-            .ok_or("callback root has no native parameter")?;
+        let (entry, native_ambiguous) = if let Some(indexed) = &native_by_id {
+            match unique_sorted_index(indexed, identity) {
+                Ok(index) => (&native[index], false),
+                Err(UniqueSortedLookupError::Absent) => {
+                    return Err("callback root has no native parameter".to_owned());
+                }
+                Err(UniqueSortedLookupError::Ambiguous) => {
+                    let pos = indexed.partition_point(|(candidate, _)| candidate < identity);
+                    (&native[indexed[pos].1], true)
+                }
+            }
+        } else {
+            let mut matching = native.iter().filter(|entry| entry.identity == *identity);
+            let entry = matching
+                .next()
+                .ok_or("callback root has no native parameter")?;
+            (entry, matching.next().is_some())
+        };
         let ordinal = self
             .call_projection()?
             .parameter_ordinal(entry.native_ordinal)?
             .ok_or("dispatch-only formal cannot carry a native callback")?;
-        if matching.next().is_some()
+        if native_ambiguous
             || entry.identity != parameter.parameter
             || usize::try_from(parameter.native_ordinal).ok() != Some(ordinal)
             || self.plan.plan().call.parameters.get(ordinal) != Some(&parameter.placement)
@@ -470,10 +622,18 @@ impl BoundaryCallingApplication {
                 Ok(None)
             }
             NativePlace::Field { .. } => {
-                let layout = catalog
-                    .iter()
-                    .find(|layout| layout.destination == *destination)
-                    .ok_or("callback field has no authenticated geometry")?;
+                let layout = if let Some(indexed) = &catalog_by_dest {
+                    let pos = indexed.partition_point(|(candidate, _)| *candidate < destination);
+                    indexed
+                        .get(pos)
+                        .filter(|(candidate, _)| *candidate == destination)
+                        .map(|&(_, index)| &catalog[index])
+                } else {
+                    catalog
+                        .iter()
+                        .find(|layout| layout.destination == *destination)
+                }
+                .ok_or("callback field has no authenticated geometry")?;
                 if entry.origin
                     != (BoundaryNativeParameterOrigin::SemanticFormal {
                         formal_ordinal: layout.formal_ordinal,
@@ -582,4 +742,130 @@ pub fn callback_destination_slot<'module>(
         return Err("installed callback layout differs from its selected slot demand".into());
     }
     Ok(slot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field_place(param: u64, layout: u64, slots: &[u64]) -> NativePlace {
+        NativePlace::Field {
+            parameter: crate::NativeParameterId::new(param).unwrap(),
+            layout: LayoutPlanId::new(layout).unwrap(),
+            field_path: slots
+                .iter()
+                .map(|&s| LayoutSlotId::new(s).unwrap())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn sorted_unique_lookup_and_key_helpers_match_linear_semantics() {
+        let places = [
+            field_place(1, 10, &[1, 2]),
+            field_place(1, 10, &[1, 3]),
+            field_place(2, 10, &[1, 2]),
+            field_place(1, 10, &[1, 3]),
+            NativePlace::Parameter(crate::NativeParameterId::new(5).unwrap()),
+        ];
+        let mut indexed: Vec<(&NativePlace, usize)> =
+            places.iter().enumerate().map(|(i, p)| (p, i)).collect();
+        indexed.sort_unstable_by_key(|(a, _)| *a);
+
+        let keys: Vec<&NativePlace> = indexed.iter().map(|&(p, _)| p).collect();
+        let absent = field_place(9, 10, &[1]);
+
+        assert_eq!(unique_sorted_index(&indexed, &&places[0]), Ok(0));
+        assert_eq!(
+            unique_sorted_index(&indexed, &&places[1]),
+            Err(UniqueSortedLookupError::Ambiguous)
+        );
+        assert_eq!(unique_sorted_index(&indexed, &&places[2]), Ok(2));
+        assert_eq!(unique_sorted_index(&indexed, &&places[4]), Ok(4));
+        assert_eq!(
+            unique_sorted_index(&indexed, &&absent),
+            Err(UniqueSortedLookupError::Absent)
+        );
+
+        assert!(has_unique_sorted_key(&keys, &&places[0]));
+        assert!(!has_unique_sorted_key(&keys, &&places[1]));
+        assert!(has_unique_sorted_key(&keys, &&places[2]));
+        assert!(has_unique_sorted_key(&keys, &&places[4]));
+        assert!(!has_unique_sorted_key(&keys, &&absent));
+    }
+
+    #[test]
+    fn field_placements_rejects_duplicate_inline_record_identity_above_hash_threshold() {
+        let root_layout = LayoutPlanId::new(1).unwrap();
+        let root = CallbackDataGeometry {
+            identity: "Root".into(),
+            policy: None,
+            layout: root_layout,
+            size: 16,
+            alignment: 8,
+        };
+        let mut fields = Vec::new();
+        for i in 0..10u64 {
+            let child_name = if i == 9 {
+                "Nested3".to_owned()
+            } else {
+                format!("Nested{i}")
+            };
+            fields.push(CallbackInlineFieldGeometry {
+                identity: format!("f{i}"),
+                offset: 0,
+                child: CallbackDataGeometry {
+                    identity: child_name,
+                    policy: (i == 9).then(|| "pol".to_owned()),
+                    layout: LayoutPlanId::new(i + 2).unwrap(),
+                    size: 16,
+                    alignment: 8,
+                },
+            });
+        }
+        let terminal_layout = LayoutPlanId::new(11).unwrap();
+        let terminal_slot = callback_layout_slot_id(terminal_layout, "slot");
+        let mut field_path: Vec<LayoutSlotId> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let parent_layout = if i == 0 {
+                    root_layout
+                } else {
+                    fields[i - 1].child.layout
+                };
+                callback_layout_field_slot_id(parent_layout, &f.identity)
+            })
+            .collect();
+        field_path.push(terminal_slot);
+        let layout = BoundaryCallbackLayout::new(
+            0,
+            0,
+            NativePlace::Field {
+                parameter: crate::NativeParameterId::new(1).unwrap(),
+                layout: root_layout,
+                field_path,
+            },
+            root,
+            &fields,
+            CallbackSlotGeometry {
+                identity: "slot".into(),
+                policy: "pol".into(),
+                requirement_identity: "req".into(),
+                layout: terminal_layout,
+                slot: terminal_slot,
+                requirement: callback_requirement_id("req"),
+                conformance_commitment: [1; 32],
+                placements: PrivateCallbackPlacements::new(&[LayoutPlacementReport::At {
+                    offset: 0,
+                }]),
+                size: 8,
+                alignment: 8,
+            },
+        );
+        let err = layout
+            .field_placements(target::TargetProfile::MacosArm64.native_target())
+            .expect_err("duplicate inline record identity must be rejected");
+        assert_eq!(err, "callback catalog inline field geometry is invalid");
+    }
 }
