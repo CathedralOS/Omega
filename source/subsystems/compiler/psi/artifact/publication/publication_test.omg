@@ -88,6 +88,115 @@ machine bytes_eq_slice(
     }
 }
 
+// Inspection re-encodes provenance without allocating a name or caller table.
+public machine test_provenance_replay(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    |rw|::rw_init(@mutable bufs.writer, limits);
+    require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], 65).code == |rlim|::REC_OK);
+    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], 65, false));
+    require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], 65).code == |rlim|::REC_OK);
+    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], 65, true));
+    let length: u64 = bufs.writer.pos;
+    require_true(|rr|::rr_init(@mutable bufs.reader, length, limits).code == |rlim|::REC_OK);
+    require_true(|mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[..], @mutable bufs.prov_a).code == |rlim|::REC_ERR_BUFFER_CAP);
+    require_true(|rr|::rr_init(@mutable bufs.reader, length, limits).code == |rlim|::REC_OK);
+    |rw|::rw_init(@mutable bufs.writer, limits);
+    require_true(|mp|::prov_replay(@mutable bufs.reader, @bufs.wire_a[..], @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(bufs.reader.position == length && bufs.writer.pos == length && same_prefix(@bufs.wire_a[..], @bufs.wire_b[..], length));
+
+    machine write_rows(
+        writer: @mutable |rw|::RecordWriter,
+        bytes: @mutable [u8],
+        remaining: u64,
+        callers: bool
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            |rw|::rw_write_nonzero_u64(writer, bytes, 66 -% remaining).code != |rlim|::REC_OK -> false,
+            callers && |rw|::rw_write_nonzero_u64(writer, bytes, 1).code != |rlim|::REC_OK -> false,
+            !callers && |rw|::rw_write_str(writer, bytes, "run").code != |rlim|::REC_OK -> false,
+            !callers && |rw|::rw_write_u8(writer, bytes, 0).code != |rlim|::REC_OK -> false,
+            _ -> write_rows(writer, bytes, remaining - 1, callers)
+        }
+    }
+
+    machine same_prefix(
+        left: @[u8],
+        right: @[u8],
+        count: u64
+    ) -> bool {
+        match count <= left.length && count <= right.length {
+            true -> bytes_eq_slice(@left[..count], @right[..count]),
+            false -> false
+        }
+    }
+}
+
+public machine test_provenance_replay_validation(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    // A source span ending at 131 exercises the multibyte varint path.
+    let valid: @[u8] = "\x01\x01\0\0\0\0\0\0\0\x01\x61\x01\x01\x02\x83\x01\0";
+    check(bufs, valid, |rlim|::REC_OK);
+    require_true(bufs.writer.pos == 17 && bytes_eq_slice(valid, @bufs.wire_b[..17]));
+    check(bufs, "\x01\x01\0\0\0\0\0\0\0\x01\x61\x02\0", |rlim|::REC_ERR_INVALID_TAG);
+    check(bufs, "\x01\x01\0\0\0\0\0\0\0\x01\x61\x01\x01\x02\x83", |rlim|::REC_ERR_TRUNCATED);
+    check(bufs, "\x01\x01\0\0\0\0\0\0\0\x01\xff\0\0", |rlim|::REC_ERR_INVALID_UTF8);
+    check(bufs, "\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |rlim|::REC_ERR_ZERO_NONZERO);
+    // The reader accepts an overlong count. Inspection must see the shorter
+    // canonical spelling so the full record comparison can reject the input.
+    check(bufs, "\x80\0\0", |rlim|::REC_OK);
+    require_true(bufs.writer.pos == 2 && bufs.wire_b[0] == 0 && bufs.wire_b[1] == 0);
+
+    machine check(
+        scratch: @mutable PublicationTestBufs,
+        input: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
+        require_true(|rr|::rr_init(@mutable scratch.reader, input.length, limits).code == |rlim|::REC_OK);
+        |rw|::rw_init(@mutable scratch.writer, limits);
+        let status: |rlim|::RecordStatus = |mp|::prov_replay(@mutable scratch.reader, input, @mutable scratch.writer, @mutable scratch.wire_b[..]);
+        require_true(status.code == expected && scratch.reader.remaining_depth == limits.depth && scratch.writer.remaining_depth == limits.depth);
+    }
+}
+
+public machine test_package_custody_record(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    // Rust codegen_heavy entry owner with empty provenance and calling lists.
+    let bytes: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0";
+    let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    require_true(|rr|::rr_init(@mutable bufs.reader, bytes.length, limits).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, bytes, @mutable bufs.pub_b).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, bytes).code == |rlim|::REC_OK);
+    require_true(bufs.pub_b.entry_custody_count == 1 && bufs.pub_b.entry_custody[0].custody.kind == |pe|::CUSTODY_PACKAGE);
+    |rw|::rw_init(@mutable bufs.writer, limits);
+    require_true(|pe|::pub_write(@bufs.pub_b, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(bufs.writer.pos == 46 && bytes_eq_slice(bytes, @bufs.wire_b[..46]));
+    bufs.wire_b[10] = 31;
+    require_true(|rr|::rr_init(@mutable bufs.reader, bytes.length, limits).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bufs.wire_b[..46], @mutable bufs.pub_a).code == |rlim|::REC_ERR_INVALID_TAG);
+    bufs.pub_b.entry_custody[0].custody = |pe|::custody_simple(|pe|::CUSTODY_PACKAGE);
+    |rw|::rw_init(@mutable bufs.writer, limits);
+    require_true(|pe|::pub_write(@bufs.pub_b, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_ERR_ZERO_NONZERO);
+}
+
 public machine test_machine_provenance_root_attribution_and_wire(
     bufs: @mutable PublicationTestBufs
 )
@@ -314,8 +423,7 @@ machine make_digest(
                 digest_bytes[byte_index] = fill_byte;
                 fill(digest_bytes, fill_byte, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

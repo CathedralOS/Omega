@@ -175,8 +175,7 @@ public machine pub_push_bytes(
                 m.pool[base + byte_index] = bytes[byte_index];
                 copy_in(m, base, bytes, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -333,14 +332,12 @@ public machine pub_canonicalize(
     let ec: u64 = m.entry_custody_count;
     match ec > 1u64 && ec <= PUB_MAX_OWNERS {
         true -> sort_entry_owners(m, ec, 1u64),
-        _ -> {
-        }
+        _ -> {}
     };
     let cc: u64 = m.calling_custody_count;
     match m.calling_custody_ok && cc > 1u64 && cc <= PUB_MAX_OWNERS {
         true -> sort_calling_owners(m, cc, 1u64),
-        _ -> {
-        }
+        _ -> {}
     };
     let lc: u64 = m.calling_location_count;
     match lc > 1u64 && lc <= PUB_MAX_LOCATIONS {
@@ -348,8 +345,7 @@ public machine pub_canonicalize(
             sort_locations(m, lc, 1u64);
             m.calling_location_count = dedup_locations(m, lc, 1u64, 1u64);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let xc: u64 = m.exported_data_count;
     match xc <= PUB_MAX_EXPORTS {
@@ -357,12 +353,10 @@ public machine pub_canonicalize(
             sort_all_export_relocs(m, xc, 0u64);
             match xc > 1u64 {
                 true -> sort_exports(m, xc, 1u64),
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine sort_entry_owners(
@@ -379,8 +373,7 @@ public machine pub_canonicalize(
                 insert_entry(m, row_index, key);
                 sort_entry_owners(m, row_count, row_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -417,8 +410,7 @@ public machine pub_canonicalize(
                 insert_calling(m, row_index, key);
                 sort_calling_owners(m, row_count, row_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -455,8 +447,7 @@ public machine pub_canonicalize(
                 insert_loc(m, row_index, key);
                 sort_locations(m, row_count, row_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -517,13 +508,11 @@ public machine pub_canonicalize(
                 let relocation_count: u64 = m.exported_data[export_index].reloc_len as u64;
                 match relocation_count > 1u64 && relocation_start <= PUB_MAX_RELOCS && relocation_count <= PUB_MAX_RELOCS - relocation_start {
                     true -> sort_reloc_slice(m, relocation_start, relocation_count, 1u64),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 sort_all_export_relocs(m, export_count, export_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -542,8 +531,7 @@ public machine pub_canonicalize(
                 insert_reloc(m, base, base + relocation_index, key);
                 sort_reloc_slice(m, base, relocation_count, relocation_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -581,8 +569,7 @@ public machine pub_canonicalize(
                 insert_export(m, export_index, key);
                 sort_exports(m, export_count, export_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1119,35 +1106,41 @@ public machine pub_write(
     let st0: |rlim|::RecordStatus = |mp|::prov_write(@m.provenance, w, out);
     match st0.code != |rlim|::REC_OK {
         true -> st0,
+        _ -> write_declarations(m, w, out)
+    }
+}
+
+machine write_declarations(
+    m: @PublishedEntryMetadata,
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8]
+) -> |rlim|::RecordStatus {
+    let st1: |rlim|::RecordStatus = |rw|::rw_write_bool(w, out, m.has_bound_applications);
+    match st1.code != |rlim|::REC_OK {
+        true -> st1,
         _ -> {
-            let st1: |rlim|::RecordStatus = |rw|::rw_write_bool(w, out, m.has_bound_applications);
-            match st1.code != |rlim|::REC_OK {
-                true -> st1,
+            let st2: |rlim|::RecordStatus = write_owner_vec(@m.entry_custody, m.entry_custody_count, @m.pool, w, out);
+            match st2.code != |rlim|::REC_OK {
+                true -> st2,
                 _ -> {
-                    let st2: |rlim|::RecordStatus = write_owner_vec(@m.entry_custody, m.entry_custody_count, @m.pool, w, out);
-                    match st2.code != |rlim|::REC_OK {
-                        true -> st2,
+                    let st3: |rlim|::RecordStatus = write_calling_custody(m, w, out);
+                    match st3.code != |rlim|::REC_OK {
+                        true -> st3,
                         _ -> {
-                            let st3: |rlim|::RecordStatus = write_calling_custody(m, w, out);
-                            match st3.code != |rlim|::REC_OK {
-                                true -> st3,
-                                _ -> {
-                                    let st4: |rlim|::RecordStatus = write_locations(m, w, out);
-                                    match st4.code != |rlim|::REC_OK {
-                                        true -> st4,
-                                        _ ->
-                                            match m.exported_data_count > 0u64 {
-                                                true -> {
-                                                    let st5: |rlim|::RecordStatus = |rw|::rw_write_u8(w, out, EXPORTED_DATA_EXTENSION_TAG);
-                                                    match st5.code != |rlim|::REC_OK {
-                                                        true -> st5,
-                                                        _ -> write_exports(m, w, out)
-                                                    }
-                                                },
-                                                _ -> |rlim|::status_ok(w.pos)
+                            let st4: |rlim|::RecordStatus = write_locations(m, w, out);
+                            match st4.code != |rlim|::REC_OK {
+                                true -> st4,
+                                _ ->
+                                    match m.exported_data_count > 0u64 {
+                                        true -> {
+                                            let st5: |rlim|::RecordStatus = |rw|::rw_write_u8(w, out, EXPORTED_DATA_EXTENSION_TAG);
+                                            match st5.code != |rlim|::REC_OK {
+                                                true -> st5,
+                                                _ -> write_exports(m, w, out)
                                             }
+                                        },
+                                        _ -> |rlim|::status_ok(w.pos)
                                     }
-                                }
                             }
                         }
                     }
@@ -1200,7 +1193,19 @@ public machine pub_write(
             true -> st_k,
             _ ->
                 match c.kind == CUSTODY_PACKAGE {
-                    true -> |rw|::rw_extend(w, out, @c.package_digest[..]),
+                    true -> {
+                        // PackageKeyIdentity delegates to Record for [u8; 32].
+                        match digest_is_nonzero(@c.package_digest) {
+                            false -> |rlim|::status_err(|rlim|::REC_ERR_ZERO_NONZERO, w.pos),
+                            true -> {
+                                let count: |rlim|::RecordStatus = |rw|::rw_sequence(w, out, 32);
+                                match count.code == |rlim|::REC_OK {
+                                    false -> count,
+                                    true -> |rw|::rw_extend(w, out, @c.package_digest[..])
+                                }
+                            }
+                        }
+                    },
                     _ -> |rlim|::status_ok(w.pos)
                 }
         }
@@ -1481,67 +1486,73 @@ public machine pub_read(
         true -> st_rec,
         _ -> {
             let st0: |rlim|::RecordStatus = |mp|::prov_read(r, bytes, @mutable out.provenance);
-            match st0.code != |rlim|::REC_OK {
-                true -> {
-                    |rr|::rr_leave_record(r);
-                    st0
-                },
+            let status: |rlim|::RecordStatus = match st0.code == |rlim|::REC_OK {
+                true -> read_declarations(r, bytes, out),
+                false -> st0
+            };
+            |rr|::rr_leave_record(r);
+            status
+        }
+    }
+}
+
+// Inspection retains only the declaration fields. Provenance stays in the
+// original publication slice and is replayed into the same canonical output.
+// The caller must check exhaustion and compare the entire output with bytes.
+public machine pub_replay_declarations(
+    reader: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    writer: @mutable |rw|::RecordWriter,
+    output: @mutable [u8],
+    declarations: @mutable PublishedEntryMetadata
+) -> |rlim|::RecordStatus {
+    pub_init(declarations, false);
+    let opened: |rlim|::RecordStatus = |rr|::rr_enter_record(reader);
+    match opened.code == |rlim|::REC_OK {
+        false -> opened,
+        true -> {
+            let provenance: |rlim|::RecordStatus = |mp|::prov_replay(reader, bytes, writer, output);
+            let status: |rlim|::RecordStatus = match provenance.code == |rlim|::REC_OK {
+                false -> provenance,
+                true -> read_declarations(reader, bytes, declarations)
+            };
+            |rr|::rr_leave_record(reader);
+            match status.code == |rlim|::REC_OK {
+                false -> status,
+                true -> write_declarations(declarations, writer, output)
+            }
+        }
+    }
+}
+
+machine read_declarations(
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    out: @mutable PublishedEntryMetadata
+) -> |rlim|::RecordStatus {
+    let bound: |rr|::ReadBoolRes = |rr|::rr_read_bool(r, bytes);
+    match bound.status.code == |rlim|::REC_OK {
+        false -> bound.status,
+        true -> {
+            out.has_bound_applications = bound.value;
+            let entries: |rlim|::RecordStatus = read_entry_owners(r, bytes, out);
+            let calling: |rlim|::RecordStatus = match entries.code == |rlim|::REC_OK {
+                false -> entries,
+                true -> read_calling_custody(r, bytes, out)
+            };
+            let locations: |rlim|::RecordStatus = match calling.code == |rlim|::REC_OK {
+                false -> calling,
+                true -> read_locations(r, bytes, out)
+            };
+            transition {
+                locations.code != |rlim|::REC_OK -> locations,
+                r.position == bytes.length -> |rlim|::status_ok(r.position),
                 _ -> {
-                    let hba: |rr|::ReadBoolRes = |rr|::rr_read_bool(r, bytes);
-                    match hba.status.code != |rlim|::REC_OK {
-                        true -> {
-                            |rr|::rr_leave_record(r);
-                            hba.status
-                        },
-                        _ -> {
-                            out.has_bound_applications = hba.value;
-                            let st1: |rlim|::RecordStatus = read_entry_owners(r, bytes, out);
-                            match st1.code != |rlim|::REC_OK {
-                                true -> {
-                                    |rr|::rr_leave_record(r);
-                                    st1
-                                },
-                                _ -> {
-                                    let st2: |rlim|::RecordStatus = read_calling_custody(r, bytes, out);
-                                    match st2.code != |rlim|::REC_OK {
-                                        true -> {
-                                            |rr|::rr_leave_record(r);
-                                            st2
-                                        },
-                                        _ -> {
-                                            let st3: |rlim|::RecordStatus = read_locations(r, bytes, out);
-                                            match st3.code != |rlim|::REC_OK {
-                                                true -> {
-                                                    |rr|::rr_leave_record(r);
-                                                    st3
-                                                },
-                                                _ -> {
-                                                    let ext: |rr|::TakeResult = |rr|::rr_take(r, bytes, 1u64);
-                                                    match ext.status.code != |rlim|::REC_OK {
-                                                        true -> {
-                                                            |rr|::rr_leave_record(r);
-                                                            |rlim|::status_ok(r.position)
-                                                        },
-                                                        _ ->
-                                                            match ext.start < bytes.length && bytes[ext.start] == EXPORTED_DATA_EXTENSION_TAG {
-                                                                true -> {
-                                                                    let st4: |rlim|::RecordStatus = read_exports(r, bytes, out);
-                                                                    |rr|::rr_leave_record(r);
-                                                                    st4
-                                                                },
-                                                                _ -> {
-                                                                    |rr|::rr_leave_record(r);
-                                                                    |rlim|::status_err(|rlim|::REC_ERR_INVALID_TAG, r.position)
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let extension: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
+                    transition {
+                        extension.status.code != |rlim|::REC_OK -> extension.status,
+                        extension.value != EXPORTED_DATA_EXTENSION_TAG -> |rlim|::status_err(|rlim|::REC_ERR_INVALID_TAG, r.position),
+                        _ -> read_exports(r, bytes, out)
                     }
                 }
             }
@@ -1559,7 +1570,7 @@ public machine pub_read(
             _ ->
                 match tag.value == CUSTODY_PACKAGE {
                     true -> {
-                        let dtk: |rr|::TakeResult = |rr|::rr_take(r, bytes, 32u64);
+                        let dtk: |rr|::TakeResult = read_package_digest(r, bytes);
                         match dtk.status.code != |rlim|::REC_OK {
                             true -> dtk.status,
                             _ ->
@@ -1589,6 +1600,22 @@ public machine pub_read(
         }
     }
 
+    machine read_package_digest(
+        reader: @mutable |rr|::RecordReader,
+        bytes: @[u8]
+    ) -> |rr|::TakeResult {
+        let count: |rr|::ReadU64Res = |rr|::rr_sequence(reader, bytes, 1);
+        transition {
+            count.status.code != |rlim|::REC_OK -> |rr|::TakeResult { status: count.status, start: 0, end: 0 },
+            count.value != 32 -> |rr|::TakeResult {
+                    status: |rlim|::status_err(|rlim|::REC_ERR_INVALID_TAG, reader.position),
+                    start: 0,
+                    end: 0
+                },
+            _ -> |rr|::rr_take(reader, bytes, 32)
+        }
+    }
+
     machine copy_digest(
         out: @mutable DeclarationCustody,
         src: @[u8],
@@ -1602,8 +1629,7 @@ public machine pub_read(
                 out.package_digest[byte_index] = src[byte_index];
                 copy_digest(out, src, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
