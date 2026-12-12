@@ -1108,3 +1108,78 @@ public machine stable_accessor_needs_custody(
     accessor_match.found && (accessor_match.accessor_kind == ACCESSOR_KIND_TAKE || accessor_match.accessor_kind == ACCESSOR_KIND_SWAP || has_structural_result
         || structural_argument_count > 1u64)
 }
+
+/// 1:1 mirror of Rust `Analysis::residences_at` + block-entry pinned query
+/// over one flat sorted `residences` table (`place_id` ascending).
+machine lower_bound_residence_place(
+    residences: @[ResidenceRecord],
+    target_place_id: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= residences.length
+    ensures result <= high_index
+    reaches none
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> low_index,
+                true -> {
+                    transition residences[mid_index].owner_place < target_place_id {
+                        true -> lower_bound_residence_place(residences, target_place_id, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> lower_bound_residence_place(residences, target_place_id, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_place_residences_pinned(
+    residences: @[ResidenceRecord],
+    target_place_id: u64,
+    entry_position: DescriptorPosition,
+    cursor_index: u64
+) -> bool
+    requires cursor_index <= residences.length
+    reaches none
+    terminates by residences.length - cursor_index
+{
+    transition cursor_index >= residences.length {
+        true -> false,
+        false -> {
+            transition residences[cursor_index].owner_place != target_place_id {
+                true -> false,
+                false -> {
+                    transition residence_is_live_at(@residences[cursor_index], entry_position) {
+                        true -> true,
+                        false -> scan_place_residences_pinned(residences, target_place_id, entry_position, cursor_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine residence_is_pinned_at_block_entry(
+    residences: @[ResidenceRecord],
+    target_place_id: u64,
+    target_block_id: u64
+) -> bool
+    reaches none
+{
+    transition residences.length == 0u64 {
+        true -> false,
+        false -> {
+            let start_index: u64 = lower_bound_residence_place(residences, target_place_id, 0u64, residences.length, residences.length);
+            let entry_position: DescriptorPosition = DescriptorPosition { block_id: target_block_id, operation_ordinal: 0u32 };
+            scan_place_residences_pinned(residences, target_place_id, entry_position, start_index)
+        }
+    }
+}
