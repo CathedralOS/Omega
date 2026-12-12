@@ -29,6 +29,16 @@ pub fn for_adapters<'a>(
     })
 }
 
+const INSTALL_COMMAND_TAG: u8 = 1;
+const MAX_SPONSOR_TIMEOUT: Duration = Duration::from_secs(3600);
+const WORKER_CPU_SECONDS: u64 = 120;
+const WORKER_ADDRESS_SPACE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const WORKER_FILE_SIZE_BYTES: u64 = 64 * 1024 * 1024;
+const WORKER_OPEN_FILES: u64 = 128;
+const WORKER_PROCESS_LIMIT: u64 = 16;
+const WORKER_DATA_BYTES: u64 = 1024 * 1024 * 1024;
+const WORKER_VIRTUAL_MEMORY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
 fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
@@ -79,15 +89,12 @@ fn install_image(
     ordinal: u64,
     storage: &[u8],
 ) -> io::Result<Vec<u8>> {
-    let payload_capacity = 8
-        + 8
-        + image.export().len()
-        + 8
-        + image.contents().len()
-        + 8
-        + image.image_digest().len()
-        + storage.len();
-    let mut packet = Packet::with_capacity(1, payload_capacity);
+    let payload_capacity = 32usize
+        .saturating_add(image.export().len())
+        .saturating_add(image.contents().len())
+        .saturating_add(image.image_digest().len())
+        .saturating_add(storage.len());
+    let mut packet = Packet::with_capacity(INSTALL_COMMAND_TAG, payload_capacity);
     packet.number(ordinal);
     packet.text(image.export())?;
     packet.bytes(image.contents())?;
@@ -114,7 +121,7 @@ fn spawn_worker(
     command: Command,
     timeout: Duration,
 ) -> Result<(BoundedProcessChild, Box<dyn Duplex>, std::path::PathBuf), io::Error> {
-    if timeout.is_zero() || timeout > Duration::from_secs(3600) {
+    if timeout.is_zero() || timeout > MAX_SPONSOR_TIMEOUT {
         return Err(invalid("native sponsor deadline is out of range"));
     }
     static NEXT_ERA: AtomicU64 = AtomicU64::new(1);
@@ -127,9 +134,9 @@ fn spawn_worker(
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_nanos();
+    let parent_process_id = std::process::id();
     let directory = std::env::temp_dir().join(format!(
-        "omega-native-provider-{}-{instant}-{era}",
-        std::process::id()
+        "omega-native-provider-{parent_process_id}-{instant}-{era}"
     ));
     let builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
@@ -145,20 +152,20 @@ fn spawn_worker(
         let mut prepared = BoundedProcessPrepared::new(
             command,
             BoundedProcessLimits::new(
-                120,
-                8 * 1024 * 1024 * 1024,
-                64 * 1024 * 1024,
-                128,
-                16,
-                1024 * 1024 * 1024,
-                2 * 1024 * 1024 * 1024,
+                WORKER_CPU_SECONDS,
+                WORKER_ADDRESS_SPACE_BYTES,
+                WORKER_FILE_SIZE_BYTES,
+                WORKER_OPEN_FILES,
+                WORKER_PROCESS_LIMIT,
+                WORKER_DATA_BYTES,
+                WORKER_VIRTUAL_MEMORY_BYTES,
             ),
             "isolated native provider",
         )?;
         prepared.stdin_null().stdout_null().stderr_null();
         prepared
             .env(transport::ROOT_ENV, &directory)
-            .env(transport::PARENT_ENV, std::process::id().to_string())
+            .env(transport::PARENT_ENV, parent_process_id.to_string())
             .env(
                 transport::TIMEOUT_ENV,
                 timeout.as_millis().max(1).to_string(),
@@ -264,7 +271,10 @@ pub mod test_support {
         }
 
         pub fn exchange(&mut self, operation: &[u8]) -> io::Result<Vec<u8>> {
-            if operation.first().is_none_or(|tag| *tag == 1) {
+            if operation
+                .first()
+                .is_none_or(|tag| *tag == INSTALL_COMMAND_TAG)
+            {
                 return Err(invalid("worker installation requires a published adapter"));
             }
             transport::exchange(self.channel.as_mut(), operation)

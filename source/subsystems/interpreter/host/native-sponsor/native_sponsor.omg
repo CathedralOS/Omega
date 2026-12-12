@@ -1,0 +1,238 @@
+/*
+native_sponsor.omg:
+1:1 Omega port of the native provider sponsor protocol, roster identity matching,
+install-packet framing, deadline & bounded-process limit policy, monotonic era
+allocation, and raw-install-probe rejection from:
+`source-rust/subsystems/interpreter/host/native-sponsor/native_sponsor.rs`.
+
+Zero `terminates?`.
+*/
+
+use {native_worker}/ipc_wire.omg as wire;
+
+public const INSTALL_COMMAND_TAG: u8 = 1u8;
+public const MAX_SPONSOR_TIMEOUT_MILLIS: u64 = 3600000u64; // 3600 seconds
+
+// Canonical `BoundedProcessLimits` configured in `spawn_worker`.
+public const WORKER_CPU_SECONDS: u64 = 120u64;
+public const WORKER_ADDRESS_SPACE_BYTES: u64 = 8589934592u64; // 8 GiB
+public const WORKER_FILE_SIZE_BYTES: u64 = 67108864u64; // 64 MiB
+public const WORKER_OPEN_FILES: u64 = 128u64;
+public const WORKER_PROCESS_LIMIT: u64 = 16u64;
+public const WORKER_DATA_BYTES: u64 = 1073741824u64; // 1 GiB
+public const WORKER_VIRTUAL_MEMORY_BYTES: u64 = 2147483648u64; // 2 GiB
+
+public data SponsorLimits [copy] {
+    cpu_seconds: u64;
+    address_space_bytes: u64;
+    file_size_bytes: u64;
+    open_files: u64;
+    process_limit: u64;
+    data_bytes: u64;
+    virtual_memory_bytes: u64;
+}
+
+public data AdapterRuntimeIdentity [copy] {
+    target_code: u32;
+    image_digest: [u8; 32];
+    application_digest: [u8; 32];
+    locator_digest: [u8; 32];
+    foreign_abi_digest: [u8; 32];
+}
+
+public data RosterLookupResult [copy] {
+    found: bool;
+    roster_index: u64;
+}
+
+public data EraAllocationResult [copy] {
+    exhausted: bool;
+    issued_era: u64;
+    next_era: u64;
+}
+
+public data TimeoutPolicyResult [copy] {
+    valid: bool;
+    effective_timeout_millis: u64;
+}
+
+public machine canonical_worker_limits(
+) -> SponsorLimits {
+    SponsorLimits {
+        cpu_seconds: WORKER_CPU_SECONDS,
+        address_space_bytes: WORKER_ADDRESS_SPACE_BYTES,
+        file_size_bytes: WORKER_FILE_SIZE_BYTES,
+        open_files: WORKER_OPEN_FILES,
+        process_limit: WORKER_PROCESS_LIMIT,
+        data_bytes: WORKER_DATA_BYTES,
+        virtual_memory_bytes: WORKER_VIRTUAL_MEMORY_BYTES
+    }
+}
+
+// Mirrors `spawn_worker` deadline validation (`!timeout.is_zero() && timeout <= 3600s`)
+// and `timeout.as_millis().max(1)`.
+public machine validate_sponsor_timeout_nanos(
+    timeout_nanos: u64
+) -> TimeoutPolicyResult {
+    let max_nanos: u64 = MAX_SPONSOR_TIMEOUT_MILLIS * 1000000u64;
+    match timeout_nanos == 0u64 || timeout_nanos > max_nanos {
+        true -> TimeoutPolicyResult { valid: false, effective_timeout_millis: 0u64 },
+        false -> {
+            let raw_millis: u64 = timeout_nanos / 1000000u64;
+            let effective_millis: u64 = match raw_millis == 0u64 {
+                true -> 1u64,
+                false -> raw_millis
+            };
+            TimeoutPolicyResult { valid: true, effective_timeout_millis: effective_millis }
+        }
+    }
+}
+
+// Mirrors `NEXT_ERA.try_update(|era| era.checked_add(1))` in `spawn_worker`.
+public machine allocate_next_sponsor_era(
+    current_era: u64
+) -> EraAllocationResult {
+    match current_era == 18446744073709551615u64 {
+        true -> EraAllocationResult { exhausted: true, issued_era: 0u64, next_era: current_era },
+        false -> EraAllocationResult {
+                exhausted: false,
+                issued_era: current_era,
+                next_era: current_era + 1u64
+            }
+    }
+}
+
+// Mirrors `FixtureWorker::exchange`: rejects empty packets and raw tag-1 install probes.
+public machine allow_fixture_exchange_operation(
+    operation_bytes: @[u8]
+) -> bool {
+    match operation_bytes.length == 0u64 {
+        true -> false,
+        false -> operation_bytes[0u64] != INSTALL_COMMAND_TAG
+    }
+}
+
+machine digest_equals_loop(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    match byte_index < 32u64 {
+        false -> true,
+        true ->
+            match left[byte_index] == right[byte_index] {
+                false -> false,
+                true -> digest_equals_loop(left, right, byte_index + 1u64)
+            }
+    }
+}
+
+public machine adapter_runtime_identity_matches(
+    candidate: @AdapterRuntimeIdentity,
+    requested: @AdapterRuntimeIdentity
+) -> bool {
+    candidate.target_code == requested.target_code && digest_equals_loop(@candidate.image_digest, @requested.image_digest, 0u64) && digest_equals_loop(
+        @candidate.application_digest,
+        @requested.application_digest,
+        0u64
+    ) && digest_equals_loop(@candidate.locator_digest, @requested.locator_digest, 0u64) && digest_equals_loop(
+        @candidate.foreign_abi_digest,
+        @requested.foreign_abi_digest,
+        0u64
+    )
+}
+
+machine lookup_adapter_loop(
+    roster: @[AdapterRuntimeIdentity],
+    requested: @AdapterRuntimeIdentity,
+    entry_index: u64
+) -> RosterLookupResult
+    requires entry_index <= roster.length
+    terminates by roster.length - entry_index
+{
+    match entry_index < roster.length {
+        false -> RosterLookupResult { found: false, roster_index: 0u64 },
+        true ->
+            match adapter_runtime_identity_matches(@roster[entry_index], requested) {
+                true -> RosterLookupResult { found: true, roster_index: entry_index },
+                false -> lookup_adapter_loop(roster, requested, entry_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `native_sponsor.rs::lookup_adapter`.
+public machine lookup_published_adapter(
+    roster: @[AdapterRuntimeIdentity],
+    requested: @AdapterRuntimeIdentity
+) -> RosterLookupResult {
+    lookup_adapter_loop(roster, requested, 0u64)
+}
+
+// Mirrors `install_image` exact payload capacity calculation (excluding the 1-byte tag).
+public machine install_packet_payload_size(
+    export_length: u64,
+    contents_length: u64,
+    digest_length: u64,
+    storage_length: u64
+) -> u64 {
+    let max_budget: u64 = |wire|::MAXIMUM_PACKET_BYTES;
+    transition {
+        export_length > max_budget || contents_length > max_budget || digest_length > max_budget || storage_length > max_budget -> {
+            max_budget + 1u64
+        },
+        _ -> {
+            32u64 + export_length + contents_length + digest_length + storage_length
+        }
+    }
+}
+
+machine append_raw_bytes_loop(
+    destination: @mutable [u8],
+    source: @[u8],
+    byte_index: u64
+)
+    requires byte_index <= source.length && source.length <= destination.length
+    terminates by source.length - byte_index
+{
+    match byte_index < source.length {
+        false -> {
+        },
+        true -> {
+            destination[byte_index] = source[byte_index];
+            append_raw_bytes_loop(destination, source, byte_index + 1u64)
+        }
+    }
+}
+
+// Mirrors `native_sponsor.rs::install_image`:
+// `[tag=1][ordinal:u64][export:bytes][contents:bytes][image_digest:bytes][storage:raw]`.
+public machine encode_install_image_packet(
+    ordinal: u64,
+    export_name: @[u8],
+    image_contents: @[u8],
+    image_digest: @[u8],
+    storage_bytes: @[u8],
+    output: @mutable [u8]
+) -> |wire|::PacketWriter {
+    let w0: |wire|::PacketWriter = |wire|::packet_new(output, INSTALL_COMMAND_TAG);
+    let w1: |wire|::PacketWriter = |wire|::packet_number(w0, output, ordinal);
+    let w2: |wire|::PacketWriter = |wire|::packet_bytes(w1, output, export_name);
+    let w3: |wire|::PacketWriter = |wire|::packet_bytes(w2, output, image_contents);
+    let w4: |wire|::PacketWriter = |wire|::packet_bytes(w3, output, image_digest);
+    match w4.err != |wire|::WIRE_OK {
+        true -> w4,
+        false -> {
+            let max_bytes: u64 = |wire|::MAXIMUM_PACKET_BYTES;
+            match w4.len <= max_bytes && w4.len <= output.length && storage_bytes.length <= max_bytes - w4.len && storage_bytes.length <= output.length - w4.len {
+                false -> |wire|::PacketWriter { len: w4.len, err: |wire|::WIRE_ERR_BUDGET },
+                true -> {
+                    append_raw_bytes_loop(@mutable output[w4.len..w4.len + storage_bytes.length], storage_bytes, 0u64);
+                    |wire|::PacketWriter { len: w4.len + storage_bytes.length, err: |wire|::WIRE_OK }
+                }
+            }
+        }
+    }
+}
