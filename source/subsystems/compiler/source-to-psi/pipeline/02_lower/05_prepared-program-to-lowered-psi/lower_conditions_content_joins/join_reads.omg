@@ -1,0 +1,278 @@
+// Stage 05 join-point storage reads across diverging branch writes.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/join_reads.rs
+
+public data BeforeArms [copy] {
+    roots: u64;
+    values: u64;
+    writes: u64;
+}
+
+public data JoinReadsState [copy] {
+    active: bool;
+    block_id: u64;
+    before: BeforeArms;
+    arrival_count: u64;
+    arrival_blocks: [u64; 4];
+    arrival_jump_arg_counts: [u64; 4];
+    split: bool;
+    join_param_count: u64;
+    next_block_id: u64;
+    next_value_id: u64;
+}
+
+public machine join_reads_new(
+    block_id: u64,
+    before: BeforeArms,
+    writes_after: u64,
+    arrival_blocks: [u64; 4],
+    arrival_count: u64,
+    next_block_id: u64,
+    next_value_id: u64
+) -> JoinReadsState {
+    mutable arg_counts: [u64; 4];
+    let active: bool = (arrival_count > 1u64) && (arrival_count <= 4u64) && (writes_after > before.writes);
+    JoinReadsState {
+        active: active,
+        block_id: block_id,
+        before: before,
+        arrival_count: arrival_count,
+        arrival_blocks: arrival_blocks,
+        arrival_jump_arg_counts: arg_counts,
+        split: false,
+        join_param_count: 0u64,
+        next_block_id: next_block_id,
+        next_value_id: next_value_id
+    }
+}
+
+// Place table row: is_root == true means PlaceOrigin::Root, else Projection { parent_place }.
+public data PlaceRow [copy] {
+    is_root: bool;
+    parent_place: u64;
+}
+
+// Step selector: is_dynamic_index == true means Step::Index { selector, fixed: None }.
+public data ReadStep [copy] {
+    is_dynamic_index: bool;
+    selector_value_id: u64;
+}
+
+// Join block op kind: 1 = IntConst, 2 = BoolConst, 3 = FloatConst, 4 = EffectfulOp
+public data JoinBlockInfo [copy] {
+    structural_param_count: u64;
+    op_count: u64;
+    op_kinds: [u64; 4];
+}
+
+public data IncomingReadResult [copy] {
+    emitted: bool;
+    value_id: u64;
+    cleared_join_reads: bool;
+    splits_performed: u64;
+}
+
+machine has_post_split_selector(
+    steps: @[ReadStep; 4],
+    step_count: u64,
+    before_values: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < step_count) && (idx < 4u64) {
+        false -> false,
+        true -> {
+            let s: ReadStep = steps[idx];
+            match s.is_dynamic_index && (s.selector_value_id > before_values) {
+                true -> true,
+                false -> has_post_split_selector(steps, step_count, before_values, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine block_has_non_constant_op(
+    info: @JoinBlockInfo,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < info.op_count) && (idx < 4u64) {
+        false -> false,
+        true -> {
+            let k: u64 = info.op_kinds[idx];
+            let is_const: bool = (k == 1u64) || (k == 2u64) || (k == 3u64);
+            match !is_const {
+                true -> true,
+                false -> block_has_non_constant_op(info, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine slice_contains_place(
+    writes: @[u64; 8],
+    start: u64,
+    end: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < end) && (idx < 8u64) && (idx >= start) {
+        false -> false,
+        true ->
+            match writes[idx] == target {
+                true -> true,
+                false -> slice_contains_place(writes, start, end, target, idx + 1u64)
+            }
+    }
+}
+
+// Walk leaf -> parent projection chain until a branch write hits or a Root is reached.
+machine ancestor_written_in_branches(
+    places: @[PlaceRow; 8],
+    place_count: u64,
+    writes: @[u64; 8],
+    writes_before: u64,
+    writes_total: u64,
+    leaf: u64,
+    steps: u64
+) -> bool
+    terminates?
+{
+    match (steps < 8u64) && (leaf > 0u64) && (leaf <= place_count) && (leaf <= 8u64) {
+        false -> false,
+        true ->
+            match slice_contains_place(writes, writes_before, writes_total, leaf, writes_before) {
+                true -> true,
+                false -> {
+                    let row: PlaceRow = places[leaf - 1u64];
+                    match row.is_root {
+                        true -> false,
+                        false -> ancestor_written_in_branches(places, place_count, writes, writes_before, writes_total, row.parent_place, steps + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine append_arrival_reads_loop(
+    join: @mutable JoinReadsState,
+    idx: u64,
+    splits_done: @mutable u64
+) -> bool
+    terminates?
+{
+    match (idx < join.arrival_count) && (idx < 4u64) {
+        false -> true,
+        true -> {
+            match !join.split {
+                true -> {
+                    // Split arrival edge once into a fresh observation block so arm-local loans end.
+                    let obs_block: u64 = join.next_block_id;
+                    match join.next_block_id < 10000u64 {
+                        true -> {
+                            join.next_block_id = obs_block + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    join.arrival_blocks[idx] = obs_block;
+                    match $splits_done < 1000u64 {
+                        true -> {
+                            $splits_done = $splits_done + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            let cur_args: u64 = join.arrival_jump_arg_counts[idx];
+            match cur_args < 1000u64 {
+                true -> {
+                    join.arrival_jump_arg_counts[idx] = cur_args + 1u64;
+                },
+                false -> {
+                }
+            };
+            append_arrival_reads_loop(join, idx + 1u64, splits_done)
+        }
+    }
+}
+
+public machine incoming_read(
+    join: @mutable JoinReadsState,
+    current_block: u64,
+    is_integer_carrier: bool,
+    root_place: u64,
+    leaf_place: u64,
+    steps: @[ReadStep; 4],
+    step_count: u64,
+    block_info: @JoinBlockInfo,
+    places: @[PlaceRow; 8],
+    place_count: u64,
+    writes: @[u64; 8],
+    writes_total: u64
+) -> IncomingReadResult
+    terminates?
+{
+    match (!join.active) || (!is_integer_carrier) || (current_block != join.block_id) || (root_place > join.before.roots) || (join.before.writes >= writes_total)
+            || has_post_split_selector(steps, step_count, join.before.values, 0u64) {
+        true -> IncomingReadResult {
+                emitted: false,
+                value_id: 0u64,
+                cleared_join_reads: false,
+                splits_performed: 0u64
+            },
+        false ->
+            match (block_info.structural_param_count != 0u64) || block_has_non_constant_op(block_info, 0u64) {
+                true -> {
+                    join.active = false;
+                    IncomingReadResult {
+                        emitted: false,
+                        value_id: 0u64,
+                        cleared_join_reads: true,
+                        splits_performed: 0u64
+                    }
+                },
+                false ->
+                    match !ancestor_written_in_branches(places, place_count, writes, join.before.writes, writes_total, leaf_place, 0u64) {
+                        true -> IncomingReadResult {
+                                emitted: false,
+                                value_id: 0u64,
+                                cleared_join_reads: false,
+                                splits_performed: 0u64
+                            },
+                        false -> {
+                            mutable splits_done: u64 = 0u64;
+                            _ = append_arrival_reads_loop(join, 0u64, @mutable splits_done);
+                            join.split = true;
+                            let val_id: u64 = join.next_value_id;
+                            match join.next_value_id < 10000u64 {
+                                true -> {
+                                    join.next_value_id = val_id + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            match join.join_param_count < 1000u64 {
+                                true -> {
+                                    join.join_param_count = join.join_param_count + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            IncomingReadResult {
+                                emitted: true,
+                                value_id: val_id,
+                                cleared_join_reads: false,
+                                splits_performed: splits_done
+                            }
+                        }
+                    }
+            }
+    }
+}

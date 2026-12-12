@@ -1,0 +1,332 @@
+// Stage 05 content conservation equation qualification and structural projection binding.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/content_equations.rs
+
+public data StructuralProjectionRow [copy] {
+    domain_id: u64;
+    carrier_id: u64;
+    algebra_id: u64;
+    expression_id: u64;
+    projection_identity: u64;
+}
+
+// ProjectedContent node: kind 1 = Projection, kind 2 = Separate (2 children for compact test form)
+public data ContentOperand [copy] {
+    domain_id: u64;
+    carrier_id: u64;
+    expression_id: u64;
+    subject_id: u64;
+}
+
+public data ContentEquationSpec [copy] {
+    algebra_id: u64;
+    left_is_separate: bool;
+    left_a: ContentOperand;
+    left_b: ContentOperand;
+    right_is_separate: bool;
+    right_a: ContentOperand;
+    right_b: ContentOperand;
+}
+
+public data QualifiedEnsureClause [copy] {
+    obligation_id: u64;
+    is_content_conservation: bool;
+    algebra_id: u64;
+    left_sig: u64;
+    right_sig: u64;
+}
+
+// Error codes: 0 = ok, 1 = Violation (duplicate guarantee / non-distinct separation),
+//              2 = ForeignIdentity (existing conservation / missing projection / missing published obligation)
+public data QualifyContentResult [copy] {
+    error_code: u64;
+    ensures_count: u64;
+    scanned_existing_ensures: bool;
+    computed_max_obligation: bool;
+}
+
+machine find_projection_loop(
+    rows: @[StructuralProjectionRow; 8],
+    row_count: u64,
+    algebra_id: u64,
+    op: ContentOperand,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < row_count) && (idx < 8u64) {
+        false -> 0u64,
+        true -> {
+            let row: StructuralProjectionRow = rows[idx];
+            match (row.domain_id == op.domain_id) && (row.carrier_id == op.carrier_id) && (row.algebra_id == algebra_id) && (row.expression_id == op.expression_id) {
+                true -> row.projection_identity,
+                false -> find_projection_loop(rows, row_count, algebra_id, op, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine resolve_side(
+    rows: @[StructuralProjectionRow; 8],
+    row_count: u64,
+    algebra_id: u64,
+    is_separate: bool,
+    a: ContentOperand,
+    b: ContentOperand,
+    out_sig: @mutable u64
+) -> u64
+    terminates?
+{
+    let proj_a: u64 = find_projection_loop(rows, row_count, algebra_id, a, 0u64);
+    match proj_a == 0u64 {
+        true -> 2u64,
+        false -> {
+            let key_a: u64 = ((proj_a % 1000u64) * 1000u64) + (a.subject_id % 1000u64);
+            match !is_separate {
+                true -> {
+                    $out_sig = key_a;
+                    0u64
+                },
+                false -> {
+                    let proj_b: u64 = find_projection_loop(rows, row_count, algebra_id, b, 0u64);
+                    match proj_b == 0u64 {
+                        true -> 2u64,
+                        false -> {
+                            let key_b: u64 = ((proj_b % 1000u64) * 1000u64) + (b.subject_id % 1000u64);
+                            // ContentTerm::separate refuses duplicate operands with Violation.
+                            match key_a == key_b {
+                                true -> 1u64,
+                                false -> {
+                                    // Canonical commutative hash for distinct pair.
+                                    let lo: u64 = match key_a < key_b {
+                                        true -> key_a,
+                                        false -> key_b
+                                    };
+                                    let hi: u64 = match key_a < key_b {
+                                        true -> key_b,
+                                        false -> key_a
+                                    };
+                                    $out_sig = 1000000000u64 + (lo * 1000000u64) + hi;
+                                    0u64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_existing_conservation(
+    ensures: @[QualifiedEnsureClause; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < count) && (idx < 8u64) {
+        false -> false,
+        true ->
+            match ensures [idx].is_content_conservation {
+                true -> true,
+                false -> has_existing_conservation(ensures, count, idx + 1u64)
+            }
+    }
+}
+
+machine max_obligation_loop(
+    ensures: @[QualifiedEnsureClause; 8],
+    count: u64,
+    idx: u64,
+    best: u64
+) -> u64
+    terminates?
+{
+    match (idx < count) && (idx < 8u64) {
+        false -> best,
+        true -> {
+            let cur: u64 = ensures [idx].obligation_id;
+            let next_best: u64 = match cur > best {
+                true -> cur,
+                false -> best
+            };
+            max_obligation_loop(ensures, count, idx + 1u64, next_best)
+        }
+    }
+}
+
+machine has_duplicate_guarantee(
+    ensures: @[QualifiedEnsureClause; 8],
+    count: u64,
+    algebra_id: u64,
+    left_sig: u64,
+    right_sig: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < count) && (idx < 8u64) {
+        false -> false,
+        true -> {
+            let clause: QualifiedEnsureClause = ensures [idx];
+            match clause.is_content_conservation && (clause.algebra_id == algebra_id) && (clause.left_sig == left_sig) && (clause.right_sig == right_sig) {
+                true -> true,
+                false -> has_duplicate_guarantee(ensures, count, algebra_id, left_sig, right_sig, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine qualify_equations_loop(
+    equations: @[ContentEquationSpec; 4],
+    eq_count: u64,
+    rows: @[StructuralProjectionRow; 8],
+    row_count: u64,
+    published: @[u64; 8],
+    published_count: u64,
+    ensures: @mutable [QualifiedEnsureClause; 8],
+    ensures_count: @mutable u64,
+    last_ob: @mutable u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < eq_count) && (idx < 4u64) {
+        false -> 0u64,
+        true -> {
+            let eq: ContentEquationSpec = equations[idx];
+            mutable left_sig: u64 = 0u64;
+            mutable right_sig: u64 = 0u64;
+            let l_err: u64 = resolve_side(rows, row_count, eq.algebra_id, eq.left_is_separate, eq.left_a, eq.left_b, @mutable left_sig);
+            match l_err != 0u64 {
+                true -> l_err,
+                false -> {
+                    let r_err: u64 = resolve_side(rows, row_count, eq.algebra_id, eq.right_is_separate, eq.right_a, eq.right_b, @mutable right_sig);
+                    match r_err != 0u64 {
+                        true -> r_err,
+                        false ->
+                            match has_duplicate_guarantee(@$ensures, $ensures_count, eq.algebra_id, left_sig, right_sig, 0u64) {
+                                true -> 1u64,
+                                false -> {
+                                    mutable ob: u64 = 0u64;
+                                    mutable ob_err: u64 = 0u64;
+                                    match published_count == 0u64 {
+                                        true -> {
+                                            match $last_ob < 1000000u64 {
+                                                true -> {
+                                                    ob = $last_ob + 1u64;
+                                                    $last_ob = ob;
+                                                },
+                                                false -> {
+                                                    ob_err = 2u64;
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                            match ($ensures_count < published_count) && ($ensures_count < 8u64) {
+                                                true -> {
+                                                    let pos: u64 = $ensures_count;
+                                                    ob = published[pos];
+                                                },
+                                                false -> {
+                                                    ob_err = 2u64;
+                                                }
+                                            };
+                                        }
+                                    };
+                                    match ob_err != 0u64 {
+                                        true -> ob_err,
+                                        false ->
+                                            match $ensures_count < 8u64 {
+                                                false -> 2u64,
+                                                true -> {
+                                                    let pos: u64 = $ensures_count;
+                                                    ensures [pos] = QualifiedEnsureClause {
+                                                        obligation_id: ob,
+                                                        is_content_conservation: true,
+                                                        algebra_id: eq.algebra_id,
+                                                        left_sig: left_sig,
+                                                        right_sig: right_sig
+                                                    };
+                                                    $ensures_count = pos + 1u64;
+                                                    qualify_equations_loop(
+                                                        equations,
+                                                        eq_count,
+                                                        rows,
+                                                        row_count,
+                                                        published,
+                                                        published_count,
+                                                        ensures,
+                                                        ensures_count,
+                                                        last_ob,
+                                                        idx + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fast-path skips all ensures scans when content_ensures is empty, and only
+// scans max obligation when published obligations are empty.
+public machine qualify_content_equations(
+    equations: @[ContentEquationSpec; 4],
+    eq_count: u64,
+    rows: @[StructuralProjectionRow; 8],
+    row_count: u64,
+    published: @[u64; 8],
+    published_count: u64,
+    ensures: @mutable [QualifiedEnsureClause; 8],
+    ensures_count: @mutable u64
+) -> QualifyContentResult
+    terminates?
+{
+    match eq_count == 0u64 {
+        true -> QualifyContentResult {
+                error_code: 0u64,
+                ensures_count: $ensures_count,
+                scanned_existing_ensures: false,
+                computed_max_obligation: false
+            },
+        false ->
+            match has_existing_conservation(@$ensures, $ensures_count, 0u64) {
+                true -> QualifyContentResult {
+                        error_code: 2u64,
+                        ensures_count: $ensures_count,
+                        scanned_existing_ensures: true,
+                        computed_max_obligation: false
+                    },
+                false -> {
+                    let need_max: bool = published_count == 0u64;
+                    mutable last_ob: u64 = match need_max {
+                        true -> max_obligation_loop(@$ensures, $ensures_count, 0u64, 0u64),
+                        false -> 0u64
+                    };
+                    let err: u64 = qualify_equations_loop(
+                        equations,
+                        eq_count,
+                        rows,
+                        row_count,
+                        published,
+                        published_count,
+                        ensures,
+                        ensures_count,
+                        @mutable last_ob,
+                        0u64
+                    );
+                    QualifyContentResult {
+                        error_code: err,
+                        ensures_count: $ensures_count,
+                        scanned_existing_ensures: true,
+                        computed_max_obligation: need_max
+                    }
+                }
+            }
+    }
+}
