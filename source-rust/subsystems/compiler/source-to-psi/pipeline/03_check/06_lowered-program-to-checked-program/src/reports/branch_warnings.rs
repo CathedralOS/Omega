@@ -236,16 +236,27 @@ impl<'machine> Analysis<'machine> {
                 full_checked: false,
             })
             .collect();
-        self.points.sort_unstable_by_key(|query| query.point);
-        self.points.dedup_by_key(|query| query.point);
+        if self.points.is_empty() {
+            return Vec::new();
+        }
+        if self.points.len() > 1 {
+            if !self.points.is_sorted_by_key(|query| query.point) {
+                self.points.sort_unstable_by_key(|query| query.point);
+            }
+            self.points.dedup_by_key(|query| query.point);
+        }
         let pool = KnowledgeIndexPool::new(self.graph, self.tables).ok();
         if worker_budget::current_workers() > 1 && branches.len() >= 2 {
             let mut entry_queries: Vec<(usize, BlockId)> = branches
                 .iter()
                 .filter_map(|branch| Some((self.query(branch.block, false)?, branch.block)))
                 .collect();
-            entry_queries.sort_unstable_by_key(|(idx, _)| *idx);
-            entry_queries.dedup_by_key(|(idx, _)| *idx);
+            if entry_queries.len() > 1 {
+                if !entry_queries.is_sorted_by_key(|(idx, _)| *idx) {
+                    entry_queries.sort_unstable_by_key(|(idx, _)| *idx);
+                }
+                entry_queries.dedup_by_key(|(idx, _)| *idx);
+            }
             if entry_queries.len() >= 2 {
                 use worker_budget::prelude::*;
                 let context = self.context;
