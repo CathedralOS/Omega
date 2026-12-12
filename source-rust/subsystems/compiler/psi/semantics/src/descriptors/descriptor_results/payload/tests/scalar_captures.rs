@@ -10,7 +10,6 @@ use semantic_vocabulary::{
     BlockId, ContractId, EdgeId, MachineId, OperationId, PlaceId, ScalarQualificationSetId,
     StructuralTypeId,
 };
-use std::collections::BTreeSet;
 use terminal_psi::{
     Block, ByteSequenceCarrier, OperationResult, StructuralAccess, StructuralMultiplicity,
     StructuralParameterDeclaration, StructuralPathSegment, StructuralTypeDeclaration,
