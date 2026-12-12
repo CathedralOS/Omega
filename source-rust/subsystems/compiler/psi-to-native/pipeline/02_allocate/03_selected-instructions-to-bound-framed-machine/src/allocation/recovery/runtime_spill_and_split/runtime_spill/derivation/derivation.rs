@@ -1,11 +1,13 @@
 //! Runtime spill derivation orchestrating use scanning, constraint verification,
 //! reload-span planning, structural chunk-load matching, and slot assignment.
 
+mod call_boundary;
 mod constraints;
 mod reload_spans;
 mod structural_uses;
 mod uses;
 
+pub(crate) use call_boundary::HoistedLoopReload;
 pub(crate) use constraints::{SpillAccessConstraints, SpillTransferKind, verify_spill_constraints};
 pub(crate) use uses::is_foreign_call_return_transport;
 
@@ -31,6 +33,8 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub crossed_unit_write: bool,
     pub has_established_store_retains: bool,
     pub retained_uses: Vec<(SelectedInstructionId, u16)>,
+    pub retained_end_of_block: Vec<bool>,
+    pub hoisted_loop_reloads: Vec<HoistedLoopReload>,
     pub victim: VirtualRegister,
     pub lineage: VictimLineage,
     pub address_scalar_type: ScalarType,
@@ -255,6 +259,30 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
             &mut scanned.retained_uses,
         );
     }
+    let call_boundary = if span_policy != RuntimeSpillSpanPolicy::PerUse
+        && !store_writes_victim_class
+        && !checked.has_access_clobbers
+        && checked.direct_frame_load
+        && checked.direct_frame_store
+        && checked.bits_conversion.is_none()
+        && scanned.self_pass_edges.is_empty()
+        && scanned.structural_uses.is_empty()
+        && scanned.resident_bindings.is_empty()
+    {
+        call_boundary::plan_call_boundary_and_loop_hoists(
+            function,
+            register,
+            scanned.victim,
+            &scanned.definitions,
+            &definition_anchors,
+            &scanned.dedicated_tie_uses,
+            dominance,
+            &mut scanned.use_positions,
+            &mut scanned.retained_uses,
+        )
+    } else {
+        call_boundary::CallBoundaryPlan::empty()
+    };
     unit_effects::preserve_or_defer_live_units(
         function_index,
         function,
@@ -295,6 +323,8 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         crossed_unit_write: spans.crossed_unit_write,
         has_established_store_retains,
         retained_uses: scanned.retained_uses,
+        retained_end_of_block: call_boundary.retained_end_of_block,
+        hoisted_loop_reloads: call_boundary.hoisted_loop_reloads,
         victim: scanned.victim.clone(),
         lineage: scanned.lineage,
         address_scalar_type: ScalarType::Integer(unsigned),

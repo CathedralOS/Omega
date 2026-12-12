@@ -7558,3 +7558,275 @@ fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
     assign(&environment, &remat_in)
         .expect("home assignment succeeds after Incoming FrameAddress remat");
 }
+
+#[test]
+fn x86_call_boundary_split_and_call_free_loop_preheader_hoist_eliminate_loop_reloads() {
+    let env = environment();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let call_key = keys.call_unit[0];
+    let make_inst = |id, kind, key, regs: &[VirtualRegisterId]| {
+        crate::allocation::rewrites::instruction(
+            SelectedInstructionId(id),
+            kind,
+            env.constraint(key).unwrap(),
+            regs,
+        )
+    };
+    let succ = |id: u32, edge: u64| SelectedSuccessor {
+        role: SelectedSuccessorRole::Semantic,
+        psi_edge: Some(EdgeId::new(edge).unwrap()),
+        block: SelectedBlockId(id),
+        source_target: BlockId::new(u64::from(id) + 1).unwrap(),
+        bindings: vec![],
+        structural_bindings: vec![],
+        structural_case: None,
+        work: vec![],
+    };
+    let count_frame_loads = |block: &SelectedBlock| -> usize {
+        block
+            .instructions
+            .iter()
+            .filter(|inst| matches!(inst.kind, SelectedInstructionKind::Load64Frame { .. }))
+            .count()
+    };
+
+    // Case 1: `B0 (def v0) -> B1 (call-free loop using v0) -> B2 (call; use v0; ret)`.
+    // Call-boundary split must retain `v0` in B1 (0 reloads in loop) and reload only in B2.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let def_id = body.push(
+            SelectedInstructionKind::WrappingAddI64Immediate { offset: 7 },
+            keys.add_i64_immediate,
+            &[1, 0],
+        );
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: def_id,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, gpr_class, unsigned(64)),
+            scratch(3, gpr_class, unsigned(64)),
+        ];
+        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
+        let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
+        let ret_term = std::mem::replace(
+            &mut function.blocks[0].terminator,
+            SelectedTerminator::Jump {
+                instruction: make_inst(100, SelectedInstructionKind::Jump, keys.jump, &[]),
+                successor: succ(1, 2),
+            },
+        );
+        let loop_block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![
+                make_inst(
+                    101,
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+                    keys.add_i64_immediate,
+                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                ),
+                make_inst(
+                    102,
+                    SelectedInstructionKind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    &[VirtualRegisterId(2)],
+                ),
+            ],
+            terminator: SelectedTerminator::ConditionalBranchZero {
+                instruction: make_inst(
+                    103,
+                    SelectedInstructionKind::ConditionalBranchZero,
+                    keys.conditional_branch,
+                    &[],
+                ),
+                when_nonzero: succ(1, 3),
+                when_zero: succ(2, 4),
+            },
+        };
+        let call_block = SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: vec![
+                make_inst(
+                    104,
+                    SelectedInstructionKind::CallUnit {
+                        target: selected_instructions::SelectedCallTarget::Machine(
+                            MachineId::new(2).unwrap(),
+                        ),
+                    },
+                    call_key,
+                    &[],
+                ),
+                make_inst(
+                    105,
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 2 },
+                    keys.add_i64_immediate,
+                    &[VirtualRegisterId(0), VirtualRegisterId(3)],
+                ),
+            ],
+            terminator: ret_term,
+        };
+        function.blocks.push(loop_block);
+        function.blocks.push(call_block);
+
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("call-boundary split spill succeeds");
+        let f = &spilled.selected_plan().functions[0];
+        assert_eq!(
+            count_frame_loads(&f.blocks[1]),
+            0,
+            "hot call-free loop B1 must have ZERO stack reloads under call-boundary split"
+        );
+        assert_eq!(
+            count_frame_loads(&f.blocks[2]),
+            1,
+            "cold post-call block B2 must reload v0 once after the call"
+        );
+        assign(&env, &spilled).expect("home assignment succeeds after call-boundary split");
+    }
+
+    // Case 2: `B0 (def v0; call; jmp B1) -> B1 (call-free loop using v0) -> B2 (ret)`.
+    // Loop-preheader hoist must emit 1 Load64Frame at end of B0 and 0 reloads inside B1.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let def_id = body.push(
+            SelectedInstructionKind::WrappingAddI64Immediate { offset: 7 },
+            keys.add_i64_immediate,
+            &[1, 0],
+        );
+        body.push(
+            SelectedInstructionKind::CallUnit {
+                target: selected_instructions::SelectedCallTarget::Machine(
+                    MachineId::new(2).unwrap(),
+                ),
+            },
+            call_key,
+            &[],
+        );
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: def_id,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, gpr_class, unsigned(64)),
+        ];
+        let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
+        let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
+        let ret_term = std::mem::replace(
+            &mut function.blocks[0].terminator,
+            SelectedTerminator::Jump {
+                instruction: make_inst(100, SelectedInstructionKind::Jump, keys.jump, &[]),
+                successor: succ(1, 2),
+            },
+        );
+        let loop_block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![
+                make_inst(
+                    101,
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+                    keys.add_i64_immediate,
+                    &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                ),
+                make_inst(
+                    102,
+                    SelectedInstructionKind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    &[VirtualRegisterId(2)],
+                ),
+            ],
+            terminator: SelectedTerminator::ConditionalBranchZero {
+                instruction: make_inst(
+                    103,
+                    SelectedInstructionKind::ConditionalBranchZero,
+                    keys.conditional_branch,
+                    &[],
+                ),
+                when_nonzero: succ(1, 3),
+                when_zero: succ(2, 4),
+            },
+        };
+        let exit_block = SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: Vec::new(),
+            terminator: ret_term,
+        };
+        function.blocks.push(loop_block);
+        function.blocks.push(exit_block);
+
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&selected),
+        )
+        .expect("call-free loop preheader hoist spill succeeds");
+        let f = &spilled.selected_plan().functions[0];
+        assert_eq!(
+            count_frame_loads(&f.blocks[0]),
+            1,
+            "preheader B0 must hoist exactly 1 Load64Frame after the call"
+        );
+        assert_eq!(
+            count_frame_loads(&f.blocks[1]),
+            0,
+            "hot call-free loop B1 must have ZERO stack reloads after preheader hoisting"
+        );
+        assign(&env, &spilled).expect("home assignment succeeds after preheader hoist");
+    }
+}
