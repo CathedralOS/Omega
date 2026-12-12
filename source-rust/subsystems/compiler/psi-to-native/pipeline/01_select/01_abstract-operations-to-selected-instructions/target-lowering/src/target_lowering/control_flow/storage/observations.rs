@@ -65,84 +65,76 @@ pub(crate) fn lower(
             }
             lower_byte_observation(operation, &mut values, &mut provenance.operations)?;
         }
-        AbstractOperation::ElementViewLength { .. }
-        | AbstractOperation::ByteSequenceLength { .. }
-        | AbstractOperation::ByteSequenceSubslice { .. }
-        | AbstractOperation::ElementViewSubslice { .. } => match operation {
-            AbstractOperation::ElementViewLength { .. } => {
-                lower_element_observation(operation, &mut values, &mut provenance.operations)?;
-            }
-            AbstractOperation::ByteSequenceLength { .. } => {
-                lower_byte_observation(operation, &mut values, &mut provenance.operations)?;
-            }
-            _ => {}
-        },
+        AbstractOperation::ElementViewLength { .. } => {
+            lower_element_observation(operation, &mut values, &mut provenance.operations)?;
+        }
+        AbstractOperation::ByteSequenceLength { .. } => {
+            lower_byte_observation(operation, &mut values, &mut provenance.operations)?;
+        }
+        AbstractOperation::ByteSequenceSubslice {
+            psi_operation,
+            result,
+            ..
+        } => {
+            let (view, _) = byte_views::resolve_byte_view(
+                function,
+                structural_types,
+                &prepared.parameters,
+                live.element_view_backings(),
+                &values,
+                &live.lengths,
+                result.place,
+                &mut Vec::new(),
+            )?;
+            record_view_result(
+                live,
+                function.machine,
+                structural_types,
+                provenance,
+                *psi_operation,
+                result,
+            )?;
+            operations.push(TargetUnitOperation::ByteSequenceSubslice {
+                result: result.clone(),
+                view,
+            });
+            return Ok(());
+        }
+        AbstractOperation::ElementViewSubslice {
+            psi_operation,
+            result,
+            ..
+        } => {
+            let (view, _, _) = element_views::resolve_element_view(
+                function,
+                structural_types,
+                &prepared.parameters,
+                live.element_view_backings(),
+                &values,
+                &live.lengths,
+                result.place,
+                &mut Vec::new(),
+            )?;
+            record_view_result(
+                live,
+                function.machine,
+                structural_types,
+                provenance,
+                *psi_operation,
+                result,
+            )?;
+            operations.push(TargetUnitOperation::ElementViewSubslice {
+                result: result.clone(),
+                view,
+            });
+            return Ok(());
+        }
         AbstractOperation::ElementViewRead { result, .. }
             if matches!(result.scalar_type, ScalarType::IeeeFloat(_)) => {}
         AbstractOperation::ElementViewRead { .. } => {
             lower_element_observation(operation, &mut values, &mut provenance.operations)?;
         }
         _ => {}
-    }
-    if let AbstractOperation::ByteSequenceSubslice {
-        psi_operation,
-        result,
-        ..
-    } = operation
-    {
-        let (view, _) = byte_views::resolve_byte_view(
-            function,
-            structural_types,
-            &prepared.parameters,
-            live.element_view_backings(),
-            &values,
-            &live.lengths,
-            result.place,
-            &mut Vec::new(),
-        )?;
-        record_view_result(
-            live,
-            function.machine,
-            structural_types,
-            provenance,
-            *psi_operation,
-            result,
-        )?;
-        operations.push(TargetUnitOperation::ByteSequenceSubslice {
-            result: result.clone(),
-            view,
-        });
-        return Ok(());
-    }
-    if let AbstractOperation::ElementViewSubslice {
-        psi_operation,
-        result,
-        ..
-    } = operation
-    {
-        let (view, _, _) = element_views::resolve_element_view(
-            function,
-            structural_types,
-            &prepared.parameters,
-            live.element_view_backings(),
-            &values,
-            &live.lengths,
-            result.place,
-            &mut Vec::new(),
-        )?;
-        record_view_result(
-            live,
-            function.machine,
-            structural_types,
-            provenance,
-            *psi_operation,
-            result,
-        )?;
-        operations.push(TargetUnitOperation::ElementViewSubslice {
-            result: result.clone(),
-            view,
-        });
-        return Ok(());
     }
     let (psi_operation, result, scalar_type, expression) = match operation {
         AbstractOperation::IntegerArithmetic {
@@ -316,13 +308,8 @@ pub(crate) fn lower(
             psi_operation,
             result,
             source,
-        } => {
-            let expression =
-                removed_scalar_expression(&mut values, function.machine, result.value)?;
-            live.lengths.insert(result.value, source.clone());
-            (*psi_operation, result.value, result.scalar_type, expression)
         }
-        AbstractOperation::ElementViewLength {
+        | AbstractOperation::ElementViewLength {
             psi_operation,
             result,
             source,
@@ -710,13 +697,6 @@ fn byte_sequence_operand_gate(
             )?;
             if source.access != terminal_psi::StructuralAccess::SharedBorrow
                 || authority.access == terminal_psi::StructuralAccess::WriteOnlyBorrow
-                || !function.operations().any(|candidate| {
-                    matches!(candidate,
-                AbstractOperation::StructuralByteSequenceFieldLength {
-                    source: measured, path, field: measured_field, result, ..
-                } if *measured == source.place && *path == source.path
-                    && measured_field == field && result.value == *length)
-                })
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
@@ -728,6 +708,13 @@ fn byte_sequence_operand_gate(
             if scalar.sign() != IntegerSign::Unsigned
                 || scalar.bits() != Some(64)
                 || scalar.is_address()
+                || !function.operations().any(|candidate| {
+                    matches!(candidate,
+                        AbstractOperation::StructuralByteSequenceFieldLength {
+                            source: measured, path, field: measured_field, result, ..
+                        } if *measured == source.place && *path == source.path
+                            && measured_field == field && result.value == *length)
+                })
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
