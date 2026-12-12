@@ -1,0 +1,326 @@
+// 1:1 port of instruction-selection `selection/scalar_graph/arithmetic/integer_conversion.rs`:
+//   - `ConversionAliasPlan` dense 2-bit alias state (`ALIAS_SAME_TYPE_BIT`,
+//     `ALIAS_CROSS_TYPE_BIT`, `ALIAS_BOTH_BITS`)
+//   - Candidate admission (`is_alias_candidate`)
+//   - Consumer restriction rules (pure scalar ALU/indexed reads allow both;
+//     indexed stores reject cross-type on stored value only; calls/record/array
+//     stores reject cross-type on all operands; terminators/other ops reject both)
+//   - Early exit when all candidates have been rejected (`remaining_aliasable == 0`)
+
+use arithmetic_policies_and_shifts.omg as aps;
+
+public const ALIAS_NONE: u8 = 0u8;
+public const ALIAS_SAME_TYPE_BIT: u8 = 1u8;
+public const ALIAS_CROSS_TYPE_BIT: u8 = 2u8;
+public const ALIAS_BOTH_BITS: u8 = 3u8;
+
+public const DEF_KIND_OTHER: u8 = 0u8;
+public const DEF_KIND_DIRECT_LENGTH_OR_READ: u8 = 1u8;
+public const DEF_KIND_INTEGER_WIDEN: u8 = 2u8;
+public const DEF_KIND_INTEGER_EXACT_CAST: u8 = 3u8;
+
+public const CONSUMER_ALLOW_BOTH: u8 = 0u8;
+public const CONSUMER_REJECT_CROSS_TYPE_STORED_VALUE: u8 = 1u8;
+public const CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS: u8 = 2u8;
+public const CONSUMER_REJECT_BOTH_ALL_OPERANDS: u8 = 3u8;
+
+public data AliasDefinitionRow [copy] {
+    is_dead_elidable_scalar: bool;
+    has_ownership_events: bool;
+    has_result: bool;
+    result_value_id: u64;
+    definition_kind: u8;
+    has_empty_path_or_indices: bool;
+    has_case_filter: bool;
+    source_type: |aps|::ScalarTypeDesc;
+    result_type: |aps|::ScalarTypeDesc;
+}
+
+public data AliasConsumerRow [copy] {
+    is_dead_elidable_scalar: bool;
+    consumer_policy: u8;
+    stored_value_id: u64;
+    operand_start: u64;
+    operand_count: u64;
+}
+
+public machine is_alias_candidate(
+    row: AliasDefinitionRow
+) -> bool {
+    match row.is_dead_elidable_scalar || row.has_ownership_events || !row.has_result {
+        true -> false,
+        false ->
+            match row.definition_kind == DEF_KIND_DIRECT_LENGTH_OR_READ {
+                true -> row.has_empty_path_or_indices && !row.has_case_filter,
+                false ->
+                    match row.definition_kind == DEF_KIND_INTEGER_WIDEN {
+                        true -> |aps|::conversion_normalization(|aps|::CONV_WIDEN, row.source_type, row.result_type) == |aps|::NORM_COPY_I64,
+                        false ->
+                            match row.definition_kind == DEF_KIND_INTEGER_EXACT_CAST {
+                                true -> |aps|::conversion_normalization(|aps|::CONV_EXACT_CAST, row.source_type, row.result_type) == |aps|::NORM_COPY_I64,
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+public machine can_alias(
+    states: @[u8],
+    value_id: u64
+) -> bool {
+    transition (value_id < states.length) {
+        true -> (states[value_id] & ALIAS_CROSS_TYPE_BIT) != 0u8,
+        false -> false
+    }
+}
+
+public machine can_alias_same_type(
+    states: @[u8],
+    value_id: u64
+) -> bool {
+    transition (value_id < states.length) {
+        true -> (states[value_id] & ALIAS_SAME_TYPE_BIT) != 0u8,
+        false -> false
+    }
+}
+
+machine reject_cross_type(
+    states: @mutable [u8],
+    value_id: u64
+) {
+    transition (value_id < states.length) {
+        false -> {
+        },
+        true -> {
+            states[value_id] = states[value_id] & ALIAS_SAME_TYPE_BIT;
+        }
+    }
+}
+
+machine reject_both_and_count(
+    states: @mutable [u8],
+    value_id: u64,
+    remaining_aliasable: u64
+) -> u64 {
+    transition (value_id < states.length) {
+        false -> remaining_aliasable,
+        true -> {
+            let previous: u8 = states[value_id];
+            states[value_id] = ALIAS_NONE;
+            match previous != ALIAS_NONE && remaining_aliasable > 0u64 {
+                true -> remaining_aliasable - 1u64,
+                false -> remaining_aliasable
+            }
+        }
+    }
+}
+
+// Returns the remaining number of aliasable values (either same-type or cross-type).
+public machine analyze_conversion_alias_plan(
+    definitions: @[AliasDefinitionRow],
+    pinned_values: @[u64],
+    consumers: @[AliasConsumerRow],
+    operand_pool: @[u64],
+    terminator_values: @[u64],
+    states: @mutable [u8]
+) -> u64 {
+    clear_states(states, 0u64);
+    let candidate_count: u64 = collect_candidates(definitions, states, 0u64, 0u64);
+    transition (candidate_count == 0u64) {
+        true -> 0u64,
+        false -> {
+            let after_pinned: u64 = reject_value_list(pinned_values, states, 0u64, candidate_count);
+            transition (after_pinned == 0u64) {
+                true -> 0u64,
+                false -> {
+                    let after_consumers: u64 = apply_consumers(consumers, operand_pool, states, 0u64, after_pinned);
+                    transition (after_consumers == 0u64) {
+                        true -> 0u64,
+                        false -> reject_value_list(terminator_values, states, 0u64, after_consumers)
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_states(
+        buf: @mutable [u8],
+        slot_index: u64
+    )
+        requires slot_index <= buf.length
+        terminates by buf.length - slot_index
+    {
+        transition (slot_index < buf.length) {
+            false -> {
+            },
+            true -> {
+                buf[slot_index] = ALIAS_NONE;
+                clear_states(buf, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine mark_candidate(
+        buf: @mutable [u8],
+        value_id: u64,
+        count: u64,
+        limit: u64
+    ) -> u64
+        requires count <= limit
+        ensures result <= limit
+    {
+        transition (value_id < buf.length) {
+            false -> count,
+            true -> {
+                let was_zero: bool = buf[value_id] == ALIAS_NONE;
+                buf[value_id] = ALIAS_BOTH_BITS;
+                match was_zero && count < limit {
+                    true -> count + 1u64,
+                    false -> count
+                }
+            }
+        }
+    }
+
+    machine collect_candidates(
+        rows: @[AliasDefinitionRow],
+        buf: @mutable [u8],
+        row_index: u64,
+        count: u64
+    ) -> u64
+        requires row_index <= rows.length
+        requires count <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - row_index
+    {
+        transition (row_index < rows.length) {
+            false -> count,
+            true -> {
+                let row: AliasDefinitionRow = rows[row_index];
+                let next_count: u64 = match is_alias_candidate(row) {
+                    true -> mark_candidate(buf, row.result_value_id, count, rows.length),
+                    false -> count
+                };
+                collect_candidates(rows, buf, row_index + 1u64, next_count)
+            }
+        }
+    }
+
+    machine reject_value_list(
+        values: @[u64],
+        buf: @mutable [u8],
+        value_index: u64,
+        remaining: u64
+    ) -> u64
+        requires value_index <= values.length
+        terminates by values.length - value_index
+    {
+        transition (value_index < values.length && remaining > 0u64) {
+            false -> remaining,
+            true -> {
+                let next_remaining: u64 = reject_both_and_count(buf, values[value_index], remaining);
+                reject_value_list(values, buf, value_index + 1u64, next_remaining)
+            }
+        }
+    }
+
+    machine reject_cross_type_operands(
+        pool: @[u64],
+        start: u64,
+        count: u64,
+        buf: @mutable [u8],
+        offset: u64
+    )
+        requires offset <= count
+        terminates by count - offset
+    {
+        transition (offset < count) {
+            false -> {
+            },
+            true -> {
+                let in_bounds: bool = start < pool.length && offset < pool.length - start;
+                transition in_bounds {
+                    false -> {
+                    },
+                    true -> {
+                        reject_cross_type(buf, pool[start + offset]);
+                        reject_cross_type_operands(pool, start, count, buf, offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine reject_both_operands(
+        pool: @[u64],
+        start: u64,
+        count: u64,
+        buf: @mutable [u8],
+        offset: u64,
+        remaining: u64
+    ) -> u64
+        requires offset <= count
+        terminates by count - offset
+    {
+        transition (offset < count && remaining > 0u64) {
+            false -> remaining,
+            true -> {
+                let in_bounds: bool = start < pool.length && offset < pool.length - start;
+                transition in_bounds {
+                    false -> remaining,
+                    true -> {
+                        let next_remaining: u64 = reject_both_and_count(buf, pool[start + offset], remaining);
+                        reject_both_operands(pool, start, count, buf, offset + 1u64, next_remaining)
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_consumers(
+        rows: @[AliasConsumerRow],
+        pool: @[u64],
+        buf: @mutable [u8],
+        consumer_index: u64,
+        remaining: u64
+    ) -> u64
+        requires consumer_index <= rows.length
+        terminates by rows.length - consumer_index
+    {
+        transition (consumer_index < rows.length && remaining > 0u64) {
+            false -> remaining,
+            true -> {
+                let row: AliasConsumerRow = rows[consumer_index];
+                transition row.is_dead_elidable_scalar {
+                    true -> apply_consumers(rows, pool, buf, consumer_index + 1u64, remaining),
+                    false -> {
+                        transition (row.consumer_policy == CONSUMER_ALLOW_BOTH) {
+                            true -> apply_consumers(rows, pool, buf, consumer_index + 1u64, remaining),
+                            false -> {
+                                transition (row.consumer_policy == CONSUMER_REJECT_CROSS_TYPE_STORED_VALUE) {
+                                    true -> {
+                                        reject_cross_type(buf, row.stored_value_id);
+                                        apply_consumers(rows, pool, buf, consumer_index + 1u64, remaining)
+                                    },
+                                    false -> {
+                                        transition (row.consumer_policy == CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS) {
+                                            true -> {
+                                                reject_cross_type_operands(pool, row.operand_start, row.operand_count, buf, 0u64);
+                                                apply_consumers(rows, pool, buf, consumer_index + 1u64, remaining)
+                                            },
+                                            false -> {
+                                                let next_remaining: u64 = reject_both_operands(pool, row.operand_start, row.operand_count, buf, 0u64, remaining);
+                                                apply_consumers(rows, pool, buf, consumer_index + 1u64, next_remaining)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
