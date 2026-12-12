@@ -571,6 +571,23 @@ public machine main() crashes? Trap {
         || stage("selected-indexed-field-view", main),
         &["build.omg"],
     );
+
+    let disjoint = main
+        .replace("table: @Table", "table: @mutable Table")
+        .replace("show(@table,", "show(@mutable table,")
+        .replace("    read(path)", "    table.count = 2;\n    read(path)");
+    observations::assert_silent_return(
+        || stage("selected-view-disjoint-write", &disjoint),
+        &["build.omg"],
+    );
+    let overlap = disjoint.replacen("table.count = 2;", "table.rows[1].key.bytes[0] = 9;", 1);
+    let scratch = stage("selected-view-overlap", &overlap);
+    let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("storage is changed while a conflicting reference remains live"),
+        "{report}"
+    );
 }
 
 #[test]

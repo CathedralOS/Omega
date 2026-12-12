@@ -796,26 +796,41 @@ impl Backing {
         {
             return false;
         }
-        if matches!(comparison, CaptureComparison::CheckedReborrow)
-            && parent.origin.is_none()
-            && child.origin.is_none()
-        {
-            return true;
+        match (&parent.origin, &child.origin) {
+            (None, None) => matches!(comparison, CaptureComparison::CheckedReborrow),
+            // The lender may name an indexed field directly while a helper
+            // returning a view records the same selectors at the call. Only
+            // descriptor-proven reborrows can use this correspondence.
+            (None, Some(DescriptorCallOrigin::Argument { source, projection })) => {
+                matches!(comparison, CaptureComparison::CheckedReborrow)
+                    && child.place_is_exact
+                    && !child.native_storage
+                    && *source == parent.place.root
+                    && !child.index_can_change_on_reentry
+                    && !projection.indirect
+                    && !child.place.segments.contains(&Segment::Referent)
+                    && Self::retains_indices(&child.place, projection)
+            }
+            (
+                Some(DescriptorCallOrigin::Argument {
+                    source: a,
+                    projection: left,
+                }),
+                Some(DescriptorCallOrigin::Argument {
+                    source: b,
+                    projection: right,
+                }),
+            ) => {
+                a == b
+                    && Self::retains_indices(&parent.place, left)
+                    && left.captured_address_is_prefix_of(right)
+            }
+            _ => false,
         }
-        let (
-            Some(DescriptorCallOrigin::Argument {
-                source: a,
-                projection: left,
-            }),
-            Some(DescriptorCallOrigin::Argument {
-                source: b,
-                projection: right,
-            }),
-        ) = (&parent.origin, &child.origin)
-        else {
-            return false;
-        };
-        let Some(address) = left.captured_address_path().ok() else {
+    }
+
+    fn retains_indices(place: &Lineage, projection: &Projection) -> bool {
+        let Ok(address) = projection.captured_address_path() else {
             return false;
         };
         // A suffix added after the replay query has no capture account yet.
@@ -823,14 +838,14 @@ impl Backing {
         let retained = address
             .iter()
             .filter_map(|step| step.runtime_index().map(|(index, _)| index));
-        let physical = parent.place.segments.iter().filter_map(|step| {
+        let physical = place.segments.iter().filter_map(|step| {
             if let Segment::RuntimeIndex { selector } = step {
                 Some(*selector)
             } else {
                 None
             }
         });
-        a == b && retained.eq(physical) && left.captured_address_is_prefix_of(right)
+        retained.eq(physical)
     }
 
     pub(in crate::storage::places) fn strictly_contains(&self, selected: &Self) -> bool {
@@ -2182,6 +2197,37 @@ mod address_comparison_tests {
         let other_root = place(root(4), vec![field(1)]);
         assert!(!overlap(&Default::default(), &other_root, &left));
         assert!(!overlap(&Default::default(), &left, &other_root));
+    }
+
+    #[test]
+    fn selected_view_requires_the_direct_lenders_stable_index() {
+        let root = PlaceId::new(1).unwrap();
+        let index = ValueId::new(1).unwrap();
+        let row = Lineage {
+            root,
+            segments: vec![Segment::RuntimeIndex { selector: index }],
+        };
+        let lender = Backing::direct(row.clone());
+        let captured = |source, selector, changes| {
+            let path = [StructuralPathSegment::RuntimeIndex {
+                index: selector,
+                obligation: ObligationId::new(1).unwrap(),
+            }];
+            let mut view = Backing::direct(row.clone());
+            view.regions[0].origin = Some(DescriptorCallOrigin::Argument {
+                source,
+                projection: Projection::new(&path).at((BlockId::new(1).unwrap(), 0)),
+            });
+            view.regions[0].index_can_change_on_reentry = changes;
+            view
+        };
+        let view = captured(root, index, false);
+        let projects = |child: &Backing| child.projections_from(std::iter::once(&lender));
+        assert!(projects(&view));
+        assert!(!lender.definitely_contains(&view));
+        assert!(!projects(&captured(root, ValueId::new(2).unwrap(), false)));
+        assert!(!projects(&captured(PlaceId::new(2).unwrap(), index, false)));
+        assert!(!projects(&captured(root, index, true)));
     }
 
     #[test]
