@@ -218,3 +218,17 @@ fn scale_traversals_including_early_return() {
         }
     }
 }
+
+#[test]
+fn mutually_exclusive_calls_share_analysis_but_pay_for_execution() {
+    let shared = Path::new(FIXTURE).with_file_name("shared");
+    let report = |machine: &str| {
+        omega(&shared, &["source", "complexity", "--machine", machine, "--analysis-limit", "2000"])
+    };
+    let shallow = report("layer_8");
+    let deep = report("layer_16");
+    // Each layer pays for the branch, one call and its return. Both
+    // alternative sites must be explored, but only one runs on any path.
+    assert_eq!(ceiling(&shallow), 33);
+    assert_eq!(ceiling(&deep), 65);
+}

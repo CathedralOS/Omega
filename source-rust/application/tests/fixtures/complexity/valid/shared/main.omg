@@ -1,0 +1,23 @@
+machine layer_0(flag: bool) -> bool { flag }
+machine layer_1(flag: bool) -> bool { transition flag { true -> layer_0(!flag), _ -> layer_0(flag) } }
+machine layer_2(flag: bool) -> bool { transition flag { true -> layer_1(!flag), _ -> layer_1(flag) } }
+machine layer_3(flag: bool) -> bool { transition flag { true -> layer_2(!flag), _ -> layer_2(flag) } }
+machine layer_4(flag: bool) -> bool { transition flag { true -> layer_3(!flag), _ -> layer_3(flag) } }
+machine layer_5(flag: bool) -> bool { transition flag { true -> layer_4(!flag), _ -> layer_4(flag) } }
+machine layer_6(flag: bool) -> bool { transition flag { true -> layer_5(!flag), _ -> layer_5(flag) } }
+machine layer_7(flag: bool) -> bool { transition flag { true -> layer_6(!flag), _ -> layer_6(flag) } }
+machine layer_8(flag: bool) -> bool { transition flag { true -> layer_7(!flag), _ -> layer_7(flag) } }
+machine layer_9(flag: bool) -> bool { transition flag { true -> layer_8(!flag), _ -> layer_8(flag) } }
+machine layer_10(flag: bool) -> bool { transition flag { true -> layer_9(!flag), _ -> layer_9(flag) } }
+machine layer_11(flag: bool) -> bool { transition flag { true -> layer_10(!flag), _ -> layer_10(flag) } }
+machine layer_12(flag: bool) -> bool { transition flag { true -> layer_11(!flag), _ -> layer_11(flag) } }
+machine layer_13(flag: bool) -> bool { transition flag { true -> layer_12(!flag), _ -> layer_12(flag) } }
+machine layer_14(flag: bool) -> bool { transition flag { true -> layer_13(!flag), _ -> layer_13(flag) } }
+machine layer_15(flag: bool) -> bool { transition flag { true -> layer_14(!flag), _ -> layer_14(flag) } }
+machine layer_16(flag: bool) -> bool { transition flag { true -> layer_15(!flag), _ -> layer_15(flag) } }
+machine main() crashes? Trap {
+    transition layer_16(false) {
+        true -> { crash Trap; },
+        _ -> {}
+    }
+}
