@@ -38,9 +38,8 @@ pub(in crate::planning::package_review) fn nominal_identity(
     symbol: SymbolHandle,
 ) -> Result<PackageReviewNominalIdentity, Vec<Diagnostic>> {
     compiler::reviewed_nominal_identity(typed, symbol, |file| {
-        let position = toolchain_sources
-            .binary_search_by_key(&file.source_id.0, |(source, _)| source.0)
-            .map_err(|_| "toolchain declaration without its exact source".to_string())?;
+        let position = lookup_sorted_toolchain_source(toolchain_sources, file.source_id.0)
+            .ok_or_else(|| "toolchain declaration without its exact source".to_string())?;
         Ok(toolchain_sources[position].1)
     })
 }
@@ -625,5 +624,33 @@ impl<'a> PolicySource<'a> {
                 }
             })
         })
+    }
+}
+
+fn lookup_sorted_toolchain_source(
+    toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    target: usize,
+) -> Option<usize> {
+    let first = toolchain_sources.first()?;
+    match first.0.0.cmp(&target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = toolchain_sources.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match toolchain_sources[last_index].0.0.cmp(&target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                toolchain_sources[1..last_index]
+                    .binary_search_by_key(&target, |(source, _)| source.0)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
     }
 }

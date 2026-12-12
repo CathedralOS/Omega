@@ -289,6 +289,64 @@ machine scan_plan_range(
     }
 }
 
+machine plan_precedes_query(
+    plan: NumericProviderPlanRow,
+    plan_pool: @[u8],
+    query_name: @[u8],
+    strict: bool
+) -> bool {
+    let sp: NameSpan = plan.plan_name;
+    match sp.start <= plan_pool.length && sp.len <= plan_pool.length - sp.start {
+        true -> {
+            let cmp: i8 = bytes_cmp(@plan_pool[sp.start..sp.start + sp.len], query_name);
+            match strict {
+                true -> cmp < 0i8,
+                _ -> cmp <= 0i8
+            }
+        },
+        _ -> false
+    }
+}
+
+machine partition_point_plans_fast(
+    plans: @[NumericProviderPlanRow],
+    plan_pool: @[u8],
+    query_name: @[u8],
+    strict: bool,
+    start: u64
+) -> u64
+    requires start <= plans.length
+{
+    match start == plans.length {
+        true -> start,
+        false ->
+            match plan_precedes_query(plans[start], plan_pool, query_name, strict) {
+                false -> start,
+                true -> {
+                    let last_index: u64 = plans.length - 1u64;
+                    match last_index == start {
+                        true -> plans.length,
+                        false ->
+                            match plan_precedes_query(plans[last_index], plan_pool, query_name, strict) {
+                                true -> plans.length,
+                                false -> {
+                                    let next_start: u64 = start + 1u64;
+                                    match last_index > next_start {
+                                        false -> last_index,
+                                        true ->
+                                            match plan_precedes_query(plans[last_index - 1u64], plan_pool, query_name, strict) {
+                                                true -> last_index,
+                                                false -> partition_point_plans(plans, plan_pool, query_name, strict, next_start, last_index - next_start)
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
 // Mirrors `numeric.rs::Application::finish`.
 public machine finish_numeric_application(
     plans: @[NumericProviderPlanRow],
@@ -300,8 +358,11 @@ public machine finish_numeric_application(
     match qsp.start <= query_pool.length && qsp.len <= query_pool.length - qsp.start {
         true -> {
             let qname: @[u8] = @query_pool[qsp.start..qsp.start + qsp.len];
-            let begin: u64 = partition_point_plans(plans, plan_pool, qname, true, 0u64, plans.length);
-            let end: u64 = partition_point_plans(plans, plan_pool, qname, false, 0u64, plans.length);
+            let begin: u64 = partition_point_plans_fast(plans, plan_pool, qname, true, 0u64);
+            let end: u64 = match begin <= plans.length {
+                true -> partition_point_plans_fast(plans, plan_pool, qname, false, begin),
+                _ -> begin
+            };
             match begin <= end && end <= plans.length {
                 true -> {
                     let scan: PlanRangeScan = scan_plan_range(plans, query, begin, end, 0u64, 0u64);
@@ -359,6 +420,42 @@ public data PrepareNumericOutcome [copy] {
     declaration_count: u64;
     demanded_count: u64;
     target_profile: u8;
+}
+
+machine contains_sorted_u32_fast(
+    sorted: @[u32],
+    target: u32
+) -> bool {
+    match sorted.length == 0u64 {
+        true -> false,
+        false -> {
+            let first: u32 = sorted[0u64];
+            match first == target {
+                true -> true,
+                false ->
+                    match target < first {
+                        true -> false,
+                        false -> {
+                            let last_index: u64 = sorted.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let last: u32 = sorted[last_index];
+                                    match last == target {
+                                        true -> true,
+                                        false ->
+                                            match last < target {
+                                                true -> false,
+                                                false -> last_index > 1u64 && binary_search_u32(sorted, target, 1u64, last_index - 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 machine binary_search_u32(
@@ -468,7 +565,7 @@ public machine prepare_numeric_declarations(
                             _ ->
                                 match out_len < dst.length {
                                     true -> {
-                                        let is_dem: bool = binary_search_u32(demanded, row.boundary_id, 0u64, demanded.length);
+                                        let is_dem: bool = contains_sorted_u32_fast(demanded, row.boundary_id);
                                         dst[out_len] = PreparedNumericRow {
                                             boundary_id: row.boundary_id,
                                             is_demanded: is_dem,
@@ -555,6 +652,59 @@ public data RealizeLeafOutcome [copy] {
     status: u8;
     realization_kind: u8;
     policy_intrinsic_kind: u8;
+}
+
+machine lookup_sorted_leaf_fast(
+    leaves: @[NumericLeafRow],
+    leaf_pool: @[u8],
+    needle: @[u8]
+) -> LeafLookup {
+    match leaves.length == 0u64 {
+        true -> LeafLookup { found: false, index: 0u64 },
+        false -> {
+            let first_sp: NameSpan = leaves[0u64].callable_identity_span;
+            match first_sp.start <= leaf_pool.length && first_sp.len <= leaf_pool.length - first_sp.start {
+                true -> {
+                    let first_cmp: i8 = bytes_cmp(@leaf_pool[first_sp.start..first_sp.start + first_sp.len], needle);
+                    match first_cmp == 0i8 {
+                        true -> LeafLookup { found: true, index: 0u64 },
+                        false ->
+                            match first_cmp > 0i8 {
+                                true -> LeafLookup { found: false, index: 0u64 },
+                                false -> {
+                                    let last_index: u64 = leaves.length - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> LeafLookup { found: false, index: 1u64 },
+                                        false -> {
+                                            let last_sp: NameSpan = leaves[last_index].callable_identity_span;
+                                            match last_sp.start <= leaf_pool.length && last_sp.len <= leaf_pool.length - last_sp.start {
+                                                true -> {
+                                                    let last_cmp: i8 = bytes_cmp(@leaf_pool[last_sp.start..last_sp.start + last_sp.len], needle);
+                                                    match last_cmp == 0i8 {
+                                                        true -> LeafLookup { found: true, index: last_index },
+                                                        false ->
+                                                            match last_cmp < 0i8 {
+                                                                true -> LeafLookup { found: false, index: leaves.length },
+                                                                false ->
+                                                                    match last_index > 1u64 {
+                                                                        true -> binary_search_leaf(leaves, leaf_pool, needle, 1u64, last_index - 1u64),
+                                                                        false -> LeafLookup { found: false, index: 1u64 }
+                                                                    }
+                                                            }
+                                                    }
+                                                },
+                                                false -> LeafLookup { found: false, index: last_index }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                false -> LeafLookup { found: false, index: 0u64 }
+            }
+        }
+    }
 }
 
 machine binary_search_leaf(
@@ -776,7 +926,7 @@ public machine finish_prepared_numeric(
                         let sp: NameSpan = row.callable_identity_span;
                         match sp.start <= dpool.length && sp.len <= dpool.length - sp.start {
                             true -> {
-                                let lk: LeafLookup = binary_search_leaf(lvs, lpool, @dpool[sp.start..sp.start + sp.len], 0u64, lvs.length);
+                                let lk: LeafLookup = lookup_sorted_leaf_fast(lvs, lpool, @dpool[sp.start..sp.start + sp.len]);
                                 match lk.found && lk.index < lvs.length {
                                     true -> {
                                         let leaf: NumericLeafRow = lvs[lk.index];

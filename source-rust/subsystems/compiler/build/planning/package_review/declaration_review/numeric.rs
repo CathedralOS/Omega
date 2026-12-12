@@ -38,7 +38,7 @@ impl Application {
         self,
         plans: &[PackagePolicyProviderPlan],
     ) -> Result<PackagePolicyBoundaryApplicationRealization, Vec<Diagnostic>> {
-        let begin = plans.partition_point(|plan| plan.plan_name < self.plan_name);
+        let begin = first_sorted_index_by(plans, |plan| plan.plan_name < self.plan_name);
         let mut matching = plans[begin..]
             .iter()
             .take_while(|plan| plan.plan_name == self.plan_name)
@@ -183,7 +183,7 @@ pub(in crate::planning::package_review) fn prepare(
             exposure: review_evidence::record::PackageReviewSemanticDependencyExposure::PrivateImplementation,
             kind: review_evidence::record::PackageReviewSemanticDependencyKind::NominalIdentity,
         };
-        if demanded.binary_search(&boundary.id).is_err() {
+        if !contains_sorted(&demanded, &boundary.id) {
             declarations.push(NumericDeclaration {
                 boundary: boundary.id,
                 dependency,
@@ -270,13 +270,10 @@ impl PreparedNumeric {
                     .method
                     .as_ref()
                     .map(|method| {
-                        let index = leaves
-                            .binary_search_by(|binding| {
-                                binding.leaf().callable_identity.cmp(&method.identity)
-                            })
-                            .map_err(|_| {
-                                unavailable("the numeric declaration's target realization")
-                            })?;
+                        let index = lookup_sorted_by(leaves, |binding| {
+                            binding.leaf().callable_identity.cmp(&method.identity)
+                        })
+                        .map_err(|_| unavailable("the numeric declaration's target realization"))?;
                         let binding = &leaves[index];
                         if binding.boundary() != row.boundary
                             || binding.leaf().plan.target != target.target_name()
@@ -454,4 +451,60 @@ fn numeric_execution(
         Source::BuiltinFunction(function) => Policy::BuiltinFunction(function),
         _ => return Err(unavailable("a supported numeric intrinsic policy")),
     })
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by(compare) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
+}
+
+fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
+    lookup_sorted_by(slice, |entry| entry.cmp(target)).is_ok()
 }
