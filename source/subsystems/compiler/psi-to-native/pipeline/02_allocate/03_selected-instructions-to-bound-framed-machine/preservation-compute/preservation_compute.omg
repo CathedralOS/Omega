@@ -1458,3 +1458,136 @@ public machine derive_callee_saved_requirements(
         }
     }
 }
+
+// 1:1 port of `sorted_units_overlap` in `preservation_preference.rs`:
+// two-pointer overlap check on sorted unit spans within a flat CSR array.
+public machine sorted_units_overlap_csr(
+    write_units: @[u16],
+    left_start: u64,
+    left_end: u64,
+    right_start: u64,
+    right_end: u64
+) -> bool
+    requires left_start <= left_end
+        && left_end <= write_units.length
+        && right_start <= right_end
+        && right_end <= write_units.length
+        && write_units.length <= 1048576u64
+{
+    let total_steps: u64 = (left_end - left_start) + (right_end - right_start);
+    scan_overlap(write_units, left_start, left_end, right_start, right_end, total_steps)
+
+    machine scan_overlap(
+        write_units: @[u16],
+        left_index: u64,
+        left_end: u64,
+        right_index: u64,
+        right_end: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires left_index <= left_end
+            && left_end <= write_units.length
+            && right_index <= right_end
+            && right_end <= write_units.length
+            && write_units.length <= 1048576u64
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && left_index < left_end && right_index < right_end {
+            false -> false,
+            true -> {
+                let left_unit: u16 = write_units[left_index];
+                let right_unit: u16 = write_units[right_index];
+                match left_unit == right_unit {
+                    true -> true,
+                    false ->
+                        match left_unit < right_unit {
+                            true -> scan_overlap(write_units, left_index + 1u64, left_end, right_index, right_end, remaining_steps - 1u64),
+                            false -> scan_overlap(write_units, left_index, left_end, right_index + 1u64, right_end, remaining_steps - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `PreservationPreference::mark_used` wide CSR path:
+// scans only `preserved_views` and marks every preserved view whose written
+// unit span overlaps `selected_view`'s span.
+public machine mark_used_preserved_views_csr(
+    selected_view: u64,
+    write_unit_offsets: @[u64],
+    write_units: @[u16],
+    preserved_views: @[u64],
+    used_out: @mutable [bool]
+)
+    requires write_units.length <= 1048576u64
+{
+    match selected_view < write_unit_offsets.length && write_unit_offsets.length > 0u64 && selected_view < write_unit_offsets.length - 1u64 {
+        false -> {
+        },
+        true -> {
+            let selected_start: u64 = write_unit_offsets[selected_view];
+            let selected_end: u64 = write_unit_offsets[selected_view + 1u64];
+            match selected_start < selected_end && selected_end <= write_units.length {
+                false -> {
+                },
+                true -> {
+                    mark_preserved_loop(write_unit_offsets, write_units, preserved_views, selected_start, selected_end, 0u64, used_out);
+                }
+            };
+        }
+    };
+
+    machine mark_preserved_loop(
+        write_unit_offsets: @[u64],
+        write_units: @[u16],
+        preserved_views: @[u64],
+        selected_start: u64,
+        selected_end: u64,
+        preserved_cursor: u64,
+        used_out: @mutable [bool]
+    )
+        requires selected_start <= selected_end
+            && selected_end <= write_units.length
+            && write_units.length <= 1048576u64
+            && preserved_cursor <= preserved_views.length
+        terminates by preserved_views.length - preserved_cursor
+    {
+        transition preserved_cursor < preserved_views.length {
+            false -> {
+            },
+            true -> {
+                let other_view: u64 = preserved_views[preserved_cursor];
+                match other_view < 1048576u64 && other_view < write_unit_offsets.length && other_view < used_out.length {
+                    true -> {
+                        let next_view: u64 = other_view + 1u64;
+                        match next_view < write_unit_offsets.length {
+                            true -> {
+                                let other_start: u64 = write_unit_offsets[other_view];
+                                let other_end: u64 = write_unit_offsets[next_view];
+                                match other_start <= other_end && other_end <= write_units.length {
+                                    true -> {
+                                        match sorted_units_overlap_csr(write_units, selected_start, selected_end, other_start, other_end) {
+                                            true -> {
+                                                used_out[other_view] = true;
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                    },
+                                    false -> {
+                                    }
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                mark_preserved_loop(write_unit_offsets, write_units, preserved_views, selected_start, selected_end, preserved_cursor + 1u64, used_out)
+            }
+        }
+    }
+}
