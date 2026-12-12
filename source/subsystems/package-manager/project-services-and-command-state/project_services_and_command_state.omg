@@ -770,6 +770,286 @@ public machine check_unique_supplied_aliases(
     }
 }
 
+machine lower_bound_u64(
+    sorted: @[u64],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> u64
+    requires lo <= sorted.length
+    requires span <= sorted.length - lo
+    ensures result <= sorted.length
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < sorted.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match sorted[mid] < target {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_lo <= sorted.length && rem <= sorted.length - next_lo {
+                                true -> lower_bound_u64(sorted, next_lo, rem, target),
+                                false -> sorted.length
+                            }
+                        },
+                        false -> lower_bound_u64(sorted, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    buf: @mutable [u64],
+    dst: u64,
+    slot: u64
+)
+    requires slot <= dst, dst < buf.length
+    terminates by dst - slot
+{
+    transition dst > slot {
+        true -> {
+            let prev: u64 = dst - 1u64;
+            buf[dst] = buf[prev];
+            shift_u64_right(buf, prev, slot)
+        },
+        false -> {
+        }
+    }
+}
+
+machine copy_u64_prefix(
+    dst: @mutable [u64],
+    src: @[u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= dst.length, count <= src.length, idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            dst[idx] = src[idx];
+            copy_u64_prefix(dst, src, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+data InsertUniqueResult [copy] {
+    inserted: bool;
+    new_len: u64;
+}
+
+machine insert_sorted_u64_unique(
+    sorted: @mutable [u64],
+    len: u64,
+    key: u64
+) -> InsertUniqueResult
+    requires len <= sorted.length
+    ensures result.new_len <= sorted.length
+{
+    let slot: u64 = lower_bound_u64(@sorted[..], 0u64, len, key);
+    transition slot < len && slot < sorted.length {
+        true -> {
+            match sorted[slot] == key {
+                true -> InsertUniqueResult { inserted: false, new_len: len },
+                false -> {
+                    transition len < sorted.length {
+                        true -> {
+                            shift_u64_right(sorted, len, slot);
+                            sorted[slot] = key;
+                            InsertUniqueResult { inserted: true, new_len: len + 1u64 }
+                        },
+                        false -> InsertUniqueResult { inserted: false, new_len: len }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition len < sorted.length {
+                true -> {
+                    sorted[len] = key;
+                    InsertUniqueResult { inserted: true, new_len: len + 1u64 }
+                },
+                false -> InsertUniqueResult { inserted: false, new_len: len }
+            }
+        }
+    }
+}
+
+machine check_unique_aliases_sorted_tail(
+    aliases: @[u64],
+    idx: u64,
+    seen: @mutable [u64],
+    seen_len: u64
+) -> bool
+    requires idx <= aliases.length
+    requires seen_len <= seen.length
+    terminates by aliases.length - idx
+{
+    transition idx < aliases.length {
+        true -> {
+            let res: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, aliases[idx]);
+            match res.inserted {
+                true -> check_unique_aliases_sorted_tail(aliases, idx + 1u64, seen, res.new_len),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine check_unique_aliases_indexed_loop(
+    aliases: @[u64],
+    idx: u64,
+    previous_alias: u64,
+    seen: @mutable [u64]
+) -> bool
+    requires aliases.length <= seen.length
+    requires idx <= aliases.length
+    terminates by aliases.length - idx
+{
+    transition idx < aliases.length {
+        true -> {
+            let current_alias: u64 = aliases[idx];
+            match current_alias > previous_alias {
+                true -> check_unique_aliases_indexed_loop(aliases, idx + 1u64, current_alias, seen),
+                false -> {
+                    match current_alias == previous_alias {
+                        true -> false,
+                        false -> {
+                            // `aliases[..idx]` is already strictly ascending.
+                            copy_u64_prefix(seen, aliases, idx, 0u64);
+                            let res: InsertUniqueResult = insert_sorted_u64_unique(seen, idx, current_alias);
+                            match res.inserted {
+                                true -> check_unique_aliases_sorted_tail(aliases, idx + 1u64, seen, res.new_len),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> true
+    }
+}
+
+// Mirrors `services.rs::validate_unique_supplied_aliases`: O(1)-space strictly ascending
+// fast path with flat sorted scratch binary-search fallback on out-of-order input.
+public machine check_unique_supplied_aliases_indexed(
+    aliases: @[u64],
+    seen_scratch: @mutable [u64]
+) -> bool
+    requires aliases.length <= seen_scratch.length
+{
+    transition aliases.length <= 1u64 {
+        true -> true,
+        false -> check_unique_aliases_indexed_loop(aliases, 1u64, aliases[0], seen_scratch)
+    }
+}
+
+machine seed_sorted_seen_keys(
+    frame: @[u64],
+    frame_len: u64,
+    idx: u64,
+    seen: @mutable [u64],
+    seen_len: u64
+) -> u64
+    requires frame_len <= frame.length
+    requires idx <= frame_len
+    requires seen_len <= seen.length
+    ensures result <= seen.length
+    terminates by frame_len - idx
+{
+    transition idx < frame_len {
+        true -> {
+            let res: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, frame[idx]);
+            seed_sorted_seen_keys(frame, frame_len, idx + 1u64, seen, res.new_len)
+        },
+        false -> seen_len
+    }
+}
+
+data MergeFrameResult [copy] {
+    frame_len: u64;
+    seen_len: u64;
+}
+
+machine merge_keys_indexed_loop(
+    frame: @mutable [u64],
+    frame_len: u64,
+    keys: @[u64],
+    idx: u64,
+    seen: @mutable [u64],
+    seen_len: u64
+) -> MergeFrameResult
+    requires frame_len <= frame.length
+    requires idx <= keys.length
+    requires seen_len <= seen.length
+    ensures result.frame_len <= frame.length
+    ensures result.seen_len <= seen.length
+    terminates by keys.length - idx
+{
+    transition idx < keys.length {
+        true -> {
+            let key: u64 = keys[idx];
+            let res: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, key);
+            match res.inserted {
+                true -> {
+                    transition frame_len < frame.length {
+                        true -> {
+                            frame[frame_len] = key;
+                            merge_keys_indexed_loop(frame, frame_len + 1u64, keys, idx + 1u64, seen, res.new_len)
+                        },
+                        false -> MergeFrameResult { frame_len: frame_len, seen_len: res.new_len }
+                    }
+                },
+                false -> merge_keys_indexed_loop(frame, frame_len, keys, idx + 1u64, seen, res.new_len)
+            }
+        },
+        false -> MergeFrameResult { frame_len: frame_len, seen_len: seen_len }
+    }
+}
+
+// Mirrors `services.rs::merge_bundled_children_into_frame` large-frame path using
+// flat sorted binary-search deduplication over `seen_scratch`.
+public machine merge_bundled_child_frame_indexed(
+    frame: @mutable [u64],
+    frame_len: u64,
+    transitive_keys: @[u64],
+    self_key: u64,
+    seen_scratch: @mutable [u64]
+) -> u64
+    requires frame_len <= frame.length
+    ensures result <= frame.length
+{
+    let seeded_len: u64 = seed_sorted_seen_keys(@frame[..], frame_len, 0u64, seen_scratch, 0u64);
+    let merged: MergeFrameResult = merge_keys_indexed_loop(frame, frame_len, transitive_keys, 0u64, seen_scratch, seeded_len);
+    let self_res: InsertUniqueResult = insert_sorted_u64_unique(seen_scratch, merged.seen_len, self_key);
+    match self_res.inserted {
+        true -> {
+            transition merged.frame_len < frame.length {
+                true -> {
+                    frame[merged.frame_len] = self_key;
+                    merged.frame_len + 1u64
+                },
+                false -> merged.frame_len
+            }
+        },
+        false -> merged.frame_len
+    }
+}
+
 public machine needs_all_settled_live(
     has_accepted_lock: bool,
     root_has_dep_validation: bool,

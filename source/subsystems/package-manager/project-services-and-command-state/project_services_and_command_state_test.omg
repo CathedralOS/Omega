@@ -15,6 +15,11 @@ public data Bufs {
     out_targets: [u64; 6];
     rev_ids: [u64; 3];
     rev_targets: [u64; 3];
+    alias_scratch: [u64; 4];
+    aliases4: [u64; 4];
+    large_frame: [u64; 10];
+    large_trans: [u64; 6];
+    seen_scratch: [u64; 12];
 }
 
 public trait ProjectServicesAndCommandStateTests {
@@ -195,6 +200,43 @@ machine test_services_requests_handoffs_and_frames(
     require_true(|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
     bufs.aliases[2] = 3;
     require_true(!|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
+
+    // Flat sorted scratch alias validation: sorted, unsorted unique, adjacent dup, out-of-order dup
+    bufs.aliases4[0] = 10u64;
+    bufs.aliases4[1] = 20u64;
+    bufs.aliases4[2] = 30u64;
+    bufs.aliases4[3] = 40u64;
+    require_true(|ps|::check_unique_supplied_aliases_indexed(@bufs.aliases4[..], @mutable bufs.alias_scratch[..]));
+    bufs.aliases4[0] = 30u64;
+    bufs.aliases4[1] = 10u64;
+    bufs.aliases4[2] = 20u64;
+    bufs.aliases4[3] = 40u64;
+    require_true(|ps|::check_unique_supplied_aliases_indexed(@bufs.aliases4[..], @mutable bufs.alias_scratch[..]));
+    bufs.aliases4[3] = 10u64;
+    require_true(!|ps|::check_unique_supplied_aliases_indexed(@bufs.aliases4[..], @mutable bufs.alias_scratch[..]));
+    bufs.aliases4[0] = 10u64;
+    bufs.aliases4[1] = 30u64;
+    bufs.aliases4[2] = 10u64;
+    bufs.aliases4[3] = 40u64;
+    require_true(!|ps|::check_unique_supplied_aliases_indexed(@bufs.aliases4[..], @mutable bufs.alias_scratch[..]));
+
+    // Large-frame indexed deduplication preserves arrival order and drops duplicate transitive/self keys
+    bufs.large_frame[0] = 9u64;
+    bufs.large_frame[1] = 3u64;
+    bufs.large_frame[2] = 7u64;
+    bufs.large_frame[3] = 1u64;
+    bufs.large_frame[4] = 5u64;
+    bufs.large_trans[0] = 7u64;
+    bufs.large_trans[1] = 2u64;
+    bufs.large_trans[2] = 9u64;
+    bufs.large_trans[3] = 8u64;
+    bufs.large_trans[4] = 2u64;
+    bufs.large_trans[5] = 4u64;
+    let m1: u64 = |ps|::merge_bundled_child_frame_indexed(@mutable bufs.large_frame[..], 5u64, @bufs.large_trans[..], 6u64, @mutable bufs.seen_scratch[..]);
+    require_true(m1 == 9u64 && bufs.large_frame[0] == 9u64 && bufs.large_frame[1] == 3u64 && bufs.large_frame[2] == 7u64 && bufs.large_frame[3] == 1u64
+        && bufs.large_frame[4] == 5u64 && bufs.large_frame[5] == 2u64 && bufs.large_frame[6] == 8u64 && bufs.large_frame[7] == 4u64 && bufs.large_frame[8] == 6u64);
+    let m2: u64 = |ps|::merge_bundled_child_frame_indexed(@mutable bufs.large_frame[..], m1, @bufs.large_trans[0..1], 3u64, @mutable bufs.seen_scratch[..]);
+    require_true(m2 == 9u64);
 }
 
 machine test_command_admission_targets_and_completion(

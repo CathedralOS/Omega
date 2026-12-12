@@ -412,29 +412,89 @@ public machine verify_envelope(
     }
 }
 
-// In-memory retention upsert (`retain_in_memory`).
+// Flat sorted in-memory retention table (`RetainedEntries`, `load_record`, `retain_in_memory`).
 public data RetainedEntry [copy] {
     key_tag: u64;
     revision: u64;
 }
 
-machine find_retained_loop(
+public data RetainedLookup [copy] {
+    found: bool;
+    revision: u64;
+}
+
+machine lower_bound_retained(
     entries: @[RetainedEntry],
-    len: u64,
-    key_tag: u64,
-    idx: u64
+    lo: u64,
+    span: u64,
+    key_tag: u64
 ) -> u64
-    requires len <= entries.length, idx <= len
-    terminates by len - idx
+    requires lo <= entries.length
+    requires span <= entries.length - lo
+    ensures result <= entries.length
+    terminates by span
 {
-    transition idx < len {
+    transition span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match entries[mid].key_tag < key_tag {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            match next_lo <= entries.length && rem <= entries.length - next_lo {
+                                true -> lower_bound_retained(entries, next_lo, rem, key_tag),
+                                false -> entries.length
+                            }
+                        },
+                        false -> lower_bound_retained(entries, lo, half, key_tag)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine shift_retained_right(
+    entries: @mutable [RetainedEntry; 16],
+    dst: u64,
+    slot: u64
+)
+    requires slot <= dst, dst < MAX_RETAINED
+    terminates by dst - slot
+{
+    transition dst > slot {
         true -> {
-            match entries[idx].key_tag == key_tag {
-                true -> idx,
-                false -> find_retained_loop(entries, len, key_tag, idx + 1u64)
+            let prev: u64 = dst - 1u64;
+            entries[dst] = entries[prev];
+            shift_retained_right(entries, prev, slot)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine load_retained_revision(
+    entries: @[RetainedEntry; 16],
+    len: u64,
+    key_tag: u64
+) -> RetainedLookup
+    requires len <= MAX_RETAINED
+{
+    let slot: u64 = lower_bound_retained(@entries[..], 0u64, len, key_tag);
+    transition slot < len && slot < MAX_RETAINED {
+        true -> {
+            match entries[slot].key_tag == key_tag {
+                true -> RetainedLookup { found: true, revision: entries[slot].revision },
+                false -> RetainedLookup { found: false, revision: 0u64 }
             }
         },
-        false -> len
+        false -> RetainedLookup { found: false, revision: 0u64 }
     }
 }
 
@@ -445,12 +505,27 @@ public machine retain_in_memory(
     revision: u64
 ) -> u64
     requires len <= MAX_RETAINED
+    ensures result <= MAX_RETAINED
 {
-    let pos: u64 = find_retained_loop(@entries[..], len, key_tag, 0u64);
-    transition pos < len && pos < MAX_RETAINED {
+    let slot: u64 = lower_bound_retained(@entries[..], 0u64, len, key_tag);
+    transition slot < len && slot < MAX_RETAINED {
         true -> {
-            entries[pos] = RetainedEntry { key_tag: key_tag, revision: revision };
-            len
+            match entries[slot].key_tag == key_tag {
+                true -> {
+                    entries[slot] = RetainedEntry { key_tag: key_tag, revision: revision };
+                    len
+                },
+                false -> {
+                    transition len < MAX_RETAINED {
+                        true -> {
+                            shift_retained_right(entries, len, slot);
+                            entries[slot] = RetainedEntry { key_tag: key_tag, revision: revision };
+                            len + 1u64
+                        },
+                        false -> len
+                    }
+                }
+            }
         },
         false -> {
             transition len < MAX_RETAINED {
