@@ -11,6 +11,22 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as cown;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_relations.omg as crel;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_arith.omg as cari;
 
+public machine direct_field_base(
+    cs: @|cst|::CheckState,
+    projection: |psi|::Inst,
+    root: u64,
+    parent: u64
+) -> u64
+    terminates?
+{
+    let anchored: bool = (projection.op == |psi|::OP_BORROW_FIELD && parent == 0) || (projection.op == |psi|::OP_REBORROW && parent > 0 && parent < 32
+        && cs.loan_parent[parent] == 0 && cs.loan_root[parent] as u64 == root && cs.loan_carrier[parent] as u64 == root && cs.loan_root_is_recast[parent] == 0);
+    match anchored && projection.arg0 == root && projection.arg1 != |psi|::FIELD_WHOLE {
+        true -> (projection.imm & 4294967295),
+        _ -> |cint|::U64_MAX
+    }
+}
+
 machine atomic_type_size(
     prog: @|pops|::ProgramArena,
     ty: u16
@@ -1281,16 +1297,21 @@ public machine check_recast_inst(
                 _ -> 0
             };
             let lo_ok: bool = lo_v > 0 && lo_v < 1024 && cs.val_known[lo_v] == 1 && cs.val_lo_neg[lo_v] == 0 && cs.val_hi_neg[lo_v] == 0 && cs.val_lo[lo_v] == cs.val_hi[lo_v];
-            let lo_bytes: u64 = match lo_ok && lo_v < 1024 && cs.val_lo[lo_v] <= 1000000000 && esz <= 1000000000 {
-                true -> cs.val_lo[lo_v] * esz,
-                _ -> 0
-            };
             let src_lid: u64 = cs.place_loan_id[src_pid] as u64;
-            let root_pid: u64 = match src_lid > 0 && src_lid < 32 && cs.loan_root_is_recast[src_lid] == 0 {
+            let root_pid: u64 = match src_lid > 0 && src_lid < 32 && cs.loan_active[src_lid] != 0 && cs.loan_alias_mask[src_lid] == 0 && cs.loan_root_is_recast[src_lid] == 0 {
                 true -> cs.loan_root[src_lid] as u64,
                 _ -> 0
             };
-            let root_align: u64 = match root_pid > 0 && root_pid < |psi|::MAX_PLACES && dst_al > 0 && (cs.loan_byte_lo[src_lid] % dst_al) == 0 {
+            // A loan with no recorded byte range does not establish offset zero.
+            let projection: u64 = match src_lid > 0 && src_lid < 32 && root_pid > 0 {
+                true -> |psi|::defining_inst(ir, cs.loan_val[src_lid] as u64, idx),
+                _ -> 0
+            };
+            let field_offset: u64 = match projection > 0 && projection < |psi|::MAX_INSTS && src_lid < 32 {
+                true -> direct_field_base(cs, ir.insts[projection], root_pid, cs.loan_parent[src_lid] as u64),
+                _ -> |cint|::U64_MAX
+            };
+            let root_align: u64 = match root_pid > 0 && root_pid < |psi|::MAX_PLACES && field_offset != |cint|::U64_MAX && dst_al > 0 && field_offset % dst_al == 0 {
                 true -> place_pointee_info(prog, ir, root_pid).align,
                 _ -> 1
             };
@@ -1306,8 +1327,9 @@ public machine check_recast_inst(
                 true -> |cari|::const_mod_residue(ir, cs, lo_v, lo_mod_need, idx),
                 _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
             };
-            let lo_aligned: bool = (lo_ok && dst_al > 0 && (lo_bytes % dst_al) == 0) || (lo_mod_res.ok && lo_mod_res.val.mag == 0);
-            let align_ok: bool = dst_al <= base_align && (dst_al <= esz || (is_sub && lo_aligned));
+            let lo_aligned: bool = (lo_ok && lo_v < |psi|::MAX_VALS && lo_mod_need > 0 && cs.val_lo[lo_v] % lo_mod_need == 0) || (lo_mod_res.ok
+                && lo_mod_res.val.mag == 0);
+            let align_ok: bool = dst_al <= base_align && ((dst_al > 0 && esz % dst_al == 0) || (is_sub && lo_aligned));
             let geom_ok: bool = si.ok && dst_sz > 0 && want_el > 0 && slice_len_proved_eq(ir, di, want_el, cs) && align_ok;
             let same_ty: bool = ei.tid != 0 && ei.tid == dst_pt;
             let is_mut: bool = dst_acc == |psi|::ACCESS_MUT;
@@ -1408,8 +1430,8 @@ public machine check_recast_inst(
                 true -> ir.insts[ldi].arg0,
                 _ -> 0
             };
-            transition hdi > 0 && hdi < 1024 && ir.insts[hdi].op == |psi|::OP_ADD_TRAP {
-                true -> chk_add(ir, lo_eff, lo_pid, ir.insts[hdi].arg0, ir.insts[hdi].arg1, want_n, cs),
+            transition hdi > 0 && hdi < 1024 && ir.insts[hdi].op == |psi|::OP_ADD_TRAP && ir.insts[hdi].imm == |psi|::ARITH_EXACT {
+                true -> chk_add(ir, lo_eff, lo_pid, peel_cast_nn(ir, ir.insts[hdi].arg0), ir.insts[hdi].arg1, want_n, cs),
                 _ -> false
             }
             machine peel_cast_nn(
@@ -1423,7 +1445,15 @@ public machine check_recast_inst(
                     _ -> 0
                 };
                 match d > 0 && d < |psi|::MAX_INSTS && ir.insts[d].op == |psi|::OP_CAST && ir.insts[d].arg0 > 0 && ir.insts[d].arg0 < |psi|::MAX_VALS {
-                    true -> ir.insts[d].arg0,
+                    true -> {
+                        let source: u64 = ir.insts[d].arg0;
+                        let destination: u16 = ir.insts[d].type_id;
+                        match source < |psi|::MAX_VALS && !|psi|::is_signed_type(destination) && !|psi|::is_signed_type(ir.vals[source].type_id)
+                                && |psi|::int_bit_width(ir.vals[source].type_id) > 0 && |psi|::int_bit_width(ir.vals[source].type_id) <= |psi|::int_bit_width(destination) {
+                            true -> source,
+                            _ -> v
+                        }
+                    },
                     _ -> v
                 }
             }
@@ -3124,7 +3154,8 @@ machine erased_byte_binding(
                 true -> ir.insts[peeled_di],
                 _ -> loan0
             };
-            let whole_ref: bool = (loan.op == |psi|::OP_REBORROW && loan.arg1 == |psi|::FIELD_WHOLE) || loan.op == |psi|::OP_READ || loan.op == |psi|::OP_MOVE;
+            let whole_ref: bool = (loan.op == |psi|::OP_REBORROW && loan.arg1 == |psi|::FIELD_WHOLE) || loan.op == |psi|::OP_READ || (loan.op == |psi|::OP_MOVE
+                && loan.arg1 == |psi|::FIELD_WHOLE);
             match whole_ref && loan.arg0 > 0 && loan.arg0 < |psi|::MAX_PLACES && ir.borrowed_array_params[loan.arg0] {
                 true -> loan.arg0,
                 _ -> place
@@ -3207,7 +3238,11 @@ public machine update_byte_inputs(
             true -> ir.insts[obs_idx],
             _ -> ir.insts[idx]
         };
-        let input: u64 = match obs.op == |psi|::OP_BYTE_OBS && obs.dst == value && (obs.imm == 1 || obs.imm == 4) {
+        let input: u64 = match obs.op == |psi|::OP_BYTE_OBS && obs.dst == value && (obs.imm == 1 || obs.imm == 4) && obs_idx <= idx && |psi|::observed_place_unchanged(
+                ir,
+                obs_idx,
+                idx + 1
+            ) {
             true -> exclusive_byte_input(prog, ir, obs.arg0, obs_idx, true),
             _ -> 0
         };

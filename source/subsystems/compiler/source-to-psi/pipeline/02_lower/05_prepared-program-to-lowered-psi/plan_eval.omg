@@ -4700,12 +4700,17 @@ public machine eval_and_commit_layout_plan_code(
             match decl.first_member <= |arena|::MAX_MEMBERS && decl.member_count <= 64 && decl.first_member + decl.member_count <= |arena|::MAX_MEMBERS
                     && record_has_layout_field(prog, decl.first_member, decl.member_count, 0) {
                 true ->
-                    walk_rec_fields(
+                    walk_bp(
                         prog,
                         type_index,
+                        0,
+                        0,
                         record_decl,
                         decl.first_member,
                         decl.member_count,
+                        0,
+                        0,
+                        0,
                         0,
                         0,
                         1,
@@ -4741,130 +4746,6 @@ public machine eval_and_commit_layout_plan_code(
                 },
                 _ -> false
             }
-        }
-        machine walk_rec_fields(
-            prog: @mutable |pops|::ProgramArena,
-            type_index: u64,
-            record_decl: u64,
-            first_member: u64,
-            member_count: u64,
-            field_index: u64,
-            cur_off: u64,
-            max_al: u64,
-            leaf_sum: u64,
-            acc_lfl: u8
-        )
-            requires type_index < |arena|::MAX_TYPES, record_decl < |arena|::MAX_DECLS, first_member <= |arena|::MAX_MEMBERS, member_count <= 64, first_member + member_count <= |arena|::MAX_MEMBERS
-            terminates?
-        {
-            transition field_index < member_count && first_member + field_index < |arena|::MAX_MEMBERS {
-                true ->
-                    step_rec_field(
-                        prog,
-                        type_index,
-                        record_decl,
-                        first_member,
-                        member_count,
-                        field_index,
-                        first_member + field_index,
-                        cur_off,
-                        max_al,
-                        leaf_sum,
-                        acc_lfl
-                    ),
-                _ -> finish_rec(prog, type_index, record_decl, cur_off, max_al, leaf_sum, acc_lfl)
-            }
-        }
-        machine step_rec_field(
-            prog: @mutable |pops|::ProgramArena,
-            type_index: u64,
-            record_decl: u64,
-            first_member: u64,
-            member_count: u64,
-            field_index: u64,
-            member_slot: u64,
-            cur_off: u64,
-            max_al: u64,
-            leaf_sum: u64,
-            acc_lfl: u8
-        )
-            requires type_index < |arena|::MAX_TYPES, record_decl < |arena|::MAX_DECLS, first_member <= |arena|::MAX_MEMBERS, member_count <= 64, first_member + member_count <= |arena|::MAX_MEMBERS, member_slot < |arena|::MAX_MEMBERS
-            terminates?
-        {
-            let is_erased: bool = vm_member_is_erased(prog, member_slot);
-            let field_type: u64 = prog.members[member_slot].type_id as u64;
-            let field_size: u64 = match !is_erased && field_type > 0 && field_type < |arena|::MAX_TYPES {
-                true -> prog.types[field_type].byte_size,
-                _ -> 0
-            };
-            let field_align: u64 = match !is_erased && field_type > 0 && field_type < |arena|::MAX_TYPES && prog.types[field_type].align > 0 {
-                true -> prog.types[field_type].align,
-                _ -> 1
-            };
-            let field_lfl: u8 = match !is_erased && field_type > 0 && field_type < |arena|::MAX_TYPES {
-                true -> prog.types[field_type].layout_flags,
-                _ -> (|arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID)
-            };
-            let aligned_off: u64 = match cur_off <= 1000000 && field_align <= 64 {
-                true -> |arena|::align_up(cur_off, field_align),
-                _ -> cur_off
-            };
-            let next_al: u64 = match field_align > max_al {
-                true -> field_align,
-                _ -> max_al
-            };
-            match !is_erased {
-                true -> {
-                    prog.members[member_slot].byte_offset = aligned_off;
-                },
-                _ -> {
-                }
-            };
-            let next_off: u64 = match !is_erased && aligned_off <= 1000000 && field_size <= 1000000 {
-                true -> aligned_off + field_size,
-                _ -> cur_off
-            };
-            let next_leaf: u64 = match !is_erased && leaf_sum <= 1000000 && field_size <= 1000000 {
-                true -> leaf_sum + field_size,
-                _ -> leaf_sum
-            };
-            walk_rec_fields(prog, type_index, record_decl, first_member, member_count, field_index + 1, next_off, next_al, next_leaf, acc_lfl & field_lfl)
-        }
-        machine finish_rec(
-            prog: @mutable |pops|::ProgramArena,
-            type_index: u64,
-            record_decl: u64,
-            cur_off: u64,
-            max_al: u64,
-            leaf_sum: u64,
-            acc_lfl: u8
-        )
-            requires type_index < |arena|::MAX_TYPES, record_decl < |arena|::MAX_DECLS
-            terminates?
-        {
-            let total: u64 = match cur_off <= 1000000 && max_al > 0 && max_al <= 64 {
-                true -> |arena|::align_up(cur_off, max_al),
-                _ -> cur_off
-            };
-            let has_inv: bool = prog.decls[record_decl].contract_count > 0 || prog.decls[record_decl].req_count > 0;
-            let no_pad: bool = leaf_sum == total && (acc_lfl & |arena|::TYF_NO_PADDING) != 0;
-            let all_bits: bool = !has_inv && (acc_lfl & |arena|::TYF_ALL_BITS_VALID) != 0;
-            let final_lfl: u8 = (
-                match no_pad {
-                    true -> |arena|::TYF_NO_PADDING,
-                    _ -> 0
-                }
-            ) | (
-                match all_bits {
-                    true -> |arena|::TYF_ALL_BITS_VALID,
-                    _ -> 0
-                }
-            );
-            prog.decls[record_decl].byte_size = total;
-            prog.decls[record_decl].align = max_al;
-            prog.types[type_index].byte_size = total;
-            prog.types[type_index].align = max_al;
-            prog.types[type_index].layout_flags = final_lfl;
         }
         machine walk_t(
             prog: @mutable |pops|::ProgramArena,
@@ -4968,13 +4849,15 @@ public machine eval_and_commit_layout_plan_code(
             let fe: u64 = prog.layout_plans.plan_first_entry[bp] as u64;
             let ec: u64 = prog.layout_plans.plan_entry_count[bp] as u64;
             match fe > 0 && fe < 256 && ec < 256 && fe + ec < 256 && d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= 64 && d.first_member + d.member_count <= |arena|::MAX_MEMBERS {
-                true -> walk_bp(prog, bp, pk, btd, d.first_member, d.member_count, fe, ec, 0, 0, 0, 1, 0, |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID),
+                true ->
+                    walk_bp(prog, 0, bp, pk, btd, d.first_member, d.member_count, fe, ec, 0, 0, 0, 1, 0, |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID),
                 _ -> {
                 }
             }
         }
         machine walk_bp(
             prog: @mutable |pops|::ProgramArena,
+            record_type: u64,
             bp: u64,
             pk: u16,
             btd: u64,
@@ -4989,16 +4872,17 @@ public machine eval_and_commit_layout_plan_code(
             leaf_sum: u64,
             acc_lfl: u8
         )
-            requires bp < 64, btd < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256, ec < 256, fe + ec < 256
+            requires record_type < |arena|::MAX_TYPES, bp < 64, btd < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256, ec < 256, fe + ec < 256
             terminates?
         {
             transition k < mc && fm + k < |arena|::MAX_MEMBERS {
-                true -> step_bp(prog, bp, pk, btd, fm, mc, fe, ec, k, fm + k, ei, cur_off, max_al, leaf_sum, acc_lfl),
-                _ -> finish_bp(prog, bp, pk, btd, cur_off, max_al, leaf_sum, acc_lfl)
+                true -> step_bp(prog, record_type, bp, pk, btd, fm, mc, fe, ec, k, fm + k, ei, cur_off, max_al, leaf_sum, acc_lfl),
+                _ -> finish_bp(prog, record_type, bp, pk, btd, cur_off, max_al, leaf_sum, acc_lfl)
             }
         }
         machine step_bp(
             prog: @mutable |pops|::ProgramArena,
+            record_type: u64,
             bp: u64,
             pk: u16,
             btd: u64,
@@ -5014,7 +4898,7 @@ public machine eval_and_commit_layout_plan_code(
             leaf_sum: u64,
             acc_lfl: u8
         )
-            requires bp < 64, btd < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256, ec < 256, fe + ec < 256, k < 64, mslot < |arena|::MAX_MEMBERS
+            requires record_type < |arena|::MAX_TYPES, bp < 64, btd < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= 64, fm + mc <= |arena|::MAX_MEMBERS, fe < 256, ec < 256, fe + ec < 256, k < 64, mslot < |arena|::MAX_MEMBERS
             terminates?
         {
             let is_er: bool = vm_member_is_erased(prog, mslot);
@@ -5047,8 +4931,11 @@ public machine eval_and_commit_layout_plan_code(
                         _ -> max_al
                     }
             };
-            match !is_er && ei < ec && fe + ei < 256 {
-                true -> {
+            match {
+                !is_er && record_type != 0 -> {
+                    prog.members[mslot].byte_offset = off;
+                },
+                !is_er && ei < ec && fe + ei < 256 -> {
                     prog.layout_plans.entry_offset[fe + ei] = off;
                 },
                 _ -> {
@@ -5066,10 +4953,11 @@ public machine eval_and_commit_layout_plan_code(
                 true -> leaf_sum + fsz,
                 _ -> leaf_sum
             };
-            walk_bp(prog, bp, pk, btd, fm, mc, fe, ec, k + 1, n_ei, n_off, next_al, n_ls, acc_lfl & flfl)
+            walk_bp(prog, record_type, bp, pk, btd, fm, mc, fe, ec, k + 1, n_ei, n_off, next_al, n_ls, acc_lfl & flfl)
         }
         machine finish_bp(
             prog: @mutable |pops|::ProgramArena,
+            record_type: u64,
             bp: u64,
             pk: u16,
             btd: u64,
@@ -5078,7 +4966,7 @@ public machine eval_and_commit_layout_plan_code(
             leaf_sum: u64,
             acc_lfl: u8
         )
-            requires bp < 64, btd < |arena|::MAX_DECLS
+            requires record_type < |arena|::MAX_TYPES, bp < 64, btd < |arena|::MAX_DECLS
             terminates?
         {
             let eff_al: u64 = match pk == 2 {
@@ -5123,11 +5011,22 @@ public machine eval_and_commit_layout_plan_code(
                     _ -> 0
                 }
             );
-            prog.layout_plans.plan_size_fixed[bp] = total;
-            prog.layout_plans.plan_align[bp] = eff_al;
-            prog.layout_plans.plan_flags[bp] = bfl;
-            walk_t(prog, bp, total, eff_al, blfl, 1);
-            walk_arr(prog, total, eff_al, 1);
+            match record_type != 0 {
+                true -> {
+                    prog.decls[btd].byte_size = total;
+                    prog.decls[btd].align = eff_al;
+                    prog.types[record_type].byte_size = total;
+                    prog.types[record_type].align = eff_al;
+                    prog.types[record_type].layout_flags = blfl;
+                },
+                _ -> {
+                    prog.layout_plans.plan_size_fixed[bp] = total;
+                    prog.layout_plans.plan_align[bp] = eff_al;
+                    prog.layout_plans.plan_flags[bp] = bfl;
+                    walk_t(prog, bp, total, eff_al, blfl, 1);
+                    walk_arr(prog, total, eff_al, 1);
+                }
+            };
         }
     }
 }

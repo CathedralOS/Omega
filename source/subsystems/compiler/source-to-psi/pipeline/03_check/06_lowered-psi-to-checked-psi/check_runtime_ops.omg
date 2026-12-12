@@ -940,8 +940,7 @@ machine scalar_arguments(
         remaining == 0 -> true,
         slot > 0 && slot < |psi|::MAX_CALL_ARGS -> {
             let value: u64 = body.call_args[slot];
-            transition value > 0 && value < |psi|::MAX_VALS && (|psi|::is_uint_width(body.vals[value].type_id) || |psi|::is_sint_width(body.vals[value].type_id)
-                    || body.vals[value].type_id == |psi|::TY_BOOL) {
+            transition value > 0 && value < |psi|::MAX_VALS && |psi|::int_bit_width(body.vals[value].type_id) > 0 {
                 true -> scalar_arguments(body, slot + 1, remaining - 1),
                 _ -> false
             }
