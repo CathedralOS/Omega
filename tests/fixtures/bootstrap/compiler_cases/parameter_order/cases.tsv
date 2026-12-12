@@ -39,3 +39,5 @@ order-cross-file-swapped	refuse	2	0	|
 saved-sum-order	exit	42
 stale-sum-order	refuse	2	0	check(base, sum)
 stale-sum-base	refuse	2	0	check(base, sum)
+order-u16-commuted-successor	exit	42
+order-u16-commuted-inclusive	refuse	2	0	+ position
