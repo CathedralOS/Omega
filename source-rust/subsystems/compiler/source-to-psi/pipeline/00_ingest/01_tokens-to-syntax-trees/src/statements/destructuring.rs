@@ -167,6 +167,9 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
 /// A `;` after at most one name tells them from a positional pattern, whose
 /// components are separated by commas.
 fn opens_proof_output_binding(input: Input<'_, '_>) -> bool {
+    if !input.at_punctuation(PunctuationKind::LeftParen) {
+        return false;
+    }
     let Ok(rest) = input.take_punctuation(PunctuationKind::LeftParen, "(") else {
         return false;
     };
@@ -254,16 +257,16 @@ fn named_rows<'tokens, 'source>(
         } else {
             (MatchFieldAction::Bind(field.clone()), after_field)
         };
-        if let MatchFieldAction::Bind(binding) = &action
-            && rows.iter().any(|row| {
+        if let MatchFieldAction::Bind(binding) = &action {
+            let binding_name = binding.as_str(syntax_trees);
+            if rows.iter().any(|row| {
                 matches!(&row.action, MatchFieldAction::Bind(other)
-                    if other.as_str(syntax_trees) == binding.as_str(syntax_trees))
-            })
-        {
-            return Err(row_start.error_here(format!(
-                "pattern binding `{}` is introduced more than once in this pattern",
-                binding.as_str(syntax_trees)
-            )));
+                    if other.as_str(syntax_trees) == binding_name)
+            }) {
+                return Err(row_start.error_here(format!(
+                    "pattern binding `{binding_name}` is introduced more than once in this pattern"
+                )));
+            }
         }
         rows.push(TableMatchField {
             component: language_core::PatternComponent::Fields,
@@ -293,8 +296,14 @@ pub(crate) fn try_parse_proof_output_binding<'tokens, 'source>(
     use syntax_trees::expression::ExpressionNode;
     use syntax_trees::statement::{TableProofOutputBindingStatement, TableProofOutputSelector};
 
-    let mut rest = input.take_keyword(KeywordKind::Let, "let").ok()?;
-    rest = rest
+    if !input.at_keyword(KeywordKind::Let) {
+        return None;
+    }
+    let rest = input.take_keyword(KeywordKind::Let, "let").ok()?;
+    if !rest.at_punctuation(PunctuationKind::LeftParen) {
+        return None;
+    }
+    let mut rest = rest
         .take_punctuation(PunctuationKind::LeftParen, "(")
         .ok()?;
     let mut bindings = Vec::new();
@@ -307,12 +316,18 @@ pub(crate) fn try_parse_proof_output_binding<'tokens, 'source>(
         });
         rest = next;
     }
+    if !rest.at_punctuation(PunctuationKind::Semicolon) {
+        return None;
+    }
     rest = rest
         .take_punctuation(PunctuationKind::Semicolon, ";")
         .ok()?;
 
     while !rest.at_punctuation(PunctuationKind::RightParen) {
         let (output_field, next) = rest.take_identifier().ok()?;
+        if !next.at_punctuation(PunctuationKind::Colon) {
+            return None;
+        }
         rest = next.take_punctuation(PunctuationKind::Colon, ":").ok()?;
         let (binding, next) = rest.take_identifier().ok()?;
         bindings.push(TableProofOutputSelector {
@@ -330,7 +345,7 @@ pub(crate) fn try_parse_proof_output_binding<'tokens, 'source>(
     rest = rest
         .take_punctuation(PunctuationKind::RightParen, ")")
         .ok()?;
-    if bindings.is_empty() {
+    if bindings.is_empty() || !rest.at_punctuation(PunctuationKind::Equal) {
         return None;
     }
     rest = rest.take_punctuation(PunctuationKind::Equal, "=").ok()?;
@@ -339,6 +354,9 @@ pub(crate) fn try_parse_proof_output_binding<'tokens, 'source>(
         syntax_trees.expressions.expression(call),
         ExpressionNode::Call(_)
     ) {
+        return None;
+    }
+    if !next.at_punctuation(PunctuationKind::Semicolon) {
         return None;
     }
     rest = next
@@ -357,9 +375,15 @@ pub(crate) fn try_parse_proof_output_binding<'tokens, 'source>(
 }
 
 pub(crate) fn reject_retired_proof_output_binding(input: Input<'_, '_>) -> Result<(), ParseError> {
+    if !input.at_keyword(KeywordKind::Let) {
+        return Ok(());
+    }
     let Ok(rest) = input.take_keyword(KeywordKind::Let, "let") else {
         return Ok(());
     };
+    if !rest.at_punctuation(PunctuationKind::LeftBrace) {
+        return Ok(());
+    }
     let Ok(rest) = rest.take_punctuation(PunctuationKind::LeftBrace, "{") else {
         return Ok(());
     };
