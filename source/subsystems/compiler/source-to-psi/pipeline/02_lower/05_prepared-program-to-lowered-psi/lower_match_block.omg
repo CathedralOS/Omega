@@ -1,3 +1,4 @@
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/storage_cleanup.omg as storage;
 // Pass 2 nested match, block expression, and match-arm lowering.
 use {omega_source}/lexer.omg as lex;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/statement_calls.omg as calls;
@@ -1087,19 +1088,15 @@ public machine lower_nested_match(
                     true -> lower_pratt_or_ack(src, prog, mono, prov, ts, c + 3, base, tgt_ty, ir),
                     _ -> |lcor|::err_expr_d(ir, 176, pos)
                 };
-                let ok: bool = rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |psi|::push_inst(
-                    ir,
-                    |psi|::Inst {
-                        op: |psi|::OP_DEREF_WRITE,
-                        type_id: tgt_ty,
-                        dst: pid,
-                        arg0: rhs.val_id,
-                        arg1: 0,
-                        imm: 0,
-                        src_tok: pos
-                    },
-                    pos
-                ) > 0;
+                let ok: bool = rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |storage|::write_referent(
+                    src,
+                    prog,
+                    pid,
+                    tgt_ty,
+                    rhs.val_id,
+                    pos,
+                    ir
+                );
                 transition ok && rhs.next_tok + 1 > c {
                     true -> walk_nb(src, prog, mono, prov, ts, rhs.next_tok + 1, base, res_ty, pos, ir),
                     _ -> |lcor|::err_expr_d(ir, 176, pos)
@@ -3027,19 +3024,15 @@ public machine lower_block_expr(
                         true -> lower_nested_match(src, prog, mono, prov, ts, cur + 3, base, ety, ir),
                         _ -> |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, cur + 3, base, ety, ir)
                     };
-                    let ok: bool = rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |psi|::push_inst(
-                        ir,
-                        |psi|::Inst {
-                            op: |psi|::OP_DEREF_WRITE,
-                            type_id: ety,
-                            dst: pid,
-                            arg0: rhs.val_id,
-                            arg1: 0,
-                            imm: 0,
-                            src_tok: pos
-                        },
-                        pos
-                    ) > 0;
+                    let ok: bool = rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |storage|::write_referent(
+                        src,
+                        prog,
+                        pid,
+                        ety,
+                        rhs.val_id,
+                        pos,
+                        ir
+                    );
                     cont(
                         src,
                         prog,
@@ -4029,19 +4022,15 @@ public machine lower_block_expr(
                         },
                     _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
                 };
-                let ok: bool = rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |psi|::push_inst(
-                    ir,
-                    |psi|::Inst {
-                        op: |psi|::OP_DEREF_WRITE,
-                        type_id: ety,
-                        dst: pid,
-                        arg0: rhs.val_id,
-                        arg1: 0,
-                        imm: 0,
-                        src_tok: pos
-                    },
-                    pos
-                ) > 0;
+                let ok: bool = rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |storage|::write_referent(
+                    src,
+                    prog,
+                    pid,
+                    ety,
+                    rhs.val_id,
+                    pos,
+                    ir
+                );
                 transition ok && rhs.next_tok + 1 > c {
                     true -> walk_ublk(src, prog, mono, prov, ts, rhs.next_tok + 1, pos, base, ir),
                     _ -> 0

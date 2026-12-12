@@ -2906,3 +2906,42 @@ machine lower_specialized_call_const_contract(
         @mutable check_state
     ));
 }
+
+machine lower_displaced_storage(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let replace: @[u8] = "data G [linear] dropped by rel { id:u64; } machine rel(g:G){ let G{id}=g; } machine replace(v:@mutable G) { $v = G { id:9 }; }";
+    require_true(|index|::scan_file(replace, ts, prog) && lower_plain(replace, prog, mono, 3, ts, ir));
+    require_true(repaired_before_cleanup(ir, 1) && |chk|::check_machine(prog, ir, @mutable cs));
+    let unowned: @[u8] = "data G [linear] { id:u64; } machine replace(v:@mutable G) { $v = G { id:9 }; }";
+    require_true(|index|::scan_file(unowned, ts, prog) && lower_plain(unowned, prog, mono, 2, ts, ir));
+    require_true(!|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_LINEAR_UNCONSUMED);
+
+    machine repaired_before_cleanup(
+        ir: @|psi|::TerminalMachine,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < |psi|::MAX_INSTS - 4 && i + 4 <= ir.inst_count {
+            true -> {
+                transition ir.insts[i].op == |psi|::OP_DEREF_READ {
+                    true -> {
+                        ir.insts[i + 1].op == |psi|::OP_STORE && ir.insts[i + 2].op == |psi|::OP_DEREF_WRITE && ir.insts[i + 3].op == |psi|::OP_MOVE
+                            && ir.insts[i + 4].op == |psi|::OP_CALL && ir.insts[i + 4].arg0 == 2
+                    },
+                    _ -> repaired_before_cleanup(ir, i + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
