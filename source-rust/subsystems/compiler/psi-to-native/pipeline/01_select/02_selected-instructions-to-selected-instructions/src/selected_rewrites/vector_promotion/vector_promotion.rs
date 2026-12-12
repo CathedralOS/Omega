@@ -2376,14 +2376,8 @@ fn promote_function(
     );
     all_non_escaping.extend(split_forwarded_slots);
     let mut all_edge_reads = slot_analysis.structural_edge_read_slots.clone();
-    for (b_idx, slots) in vec256_edge_reads
-        .into_iter()
-        .enumerate()
-        .chain(wide_edge_reads.into_iter().enumerate())
-    {
-        if !slots.is_empty() {
-            all_edge_reads.entry(b_idx).or_default().extend(slots);
-        }
+    for (b_idx, slot) in vec256_edge_reads.into_iter().chain(wide_edge_reads) {
+        all_edge_reads.entry(b_idx).or_default().insert(slot);
     }
 
     let mut folded_ext_load_ids = InstSet::new();

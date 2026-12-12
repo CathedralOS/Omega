@@ -253,8 +253,125 @@ fn sorted_map_remove<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K) -> Option<
 struct WideSlotAnalysis {
     non_escaping_slots: Vec<LocalStorageSlotId>,
     ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)>,
-    structural_edge_read_slots: Vec<Vec<LocalStorageSlotId>>,
-    structural_edge_written_slots: Vec<Vec<LocalStorageSlotId>>,
+    structural_edge_read_slots: Vec<(usize, LocalStorageSlotId)>,
+    structural_edge_written_slots: Vec<(usize, LocalStorageSlotId)>,
+}
+
+impl WideSlotAnalysis {
+    #[inline]
+    fn edge_read_slots_for_block(&self, block_index: usize) -> &[(usize, LocalStorageSlotId)] {
+        if self.structural_edge_read_slots.is_empty() {
+            return &[];
+        }
+        let start = self
+            .structural_edge_read_slots
+            .partition_point(|&(b, _)| b < block_index);
+        let mut end = start;
+        while end < self.structural_edge_read_slots.len()
+            && self.structural_edge_read_slots[end].0 == block_index
+        {
+            end += 1;
+        }
+        &self.structural_edge_read_slots[start..end]
+    }
+
+    #[inline]
+    fn is_edge_read_slot(&self, block_index: usize, slot: LocalStorageSlotId) -> bool {
+        !self.structural_edge_read_slots.is_empty()
+            && self
+                .structural_edge_read_slots
+                .binary_search(&(block_index, slot))
+                .is_ok()
+    }
+
+    #[inline]
+    fn is_edge_written_slot(&self, block_index: usize, slot: LocalStorageSlotId) -> bool {
+        !self.structural_edge_written_slots.is_empty()
+            && self
+                .structural_edge_written_slots
+                .binary_search(&(block_index, slot))
+                .is_ok()
+    }
+}
+
+struct WideBlockParameterTable {
+    params: Vec<WideBlockParameter>,
+    block_ranges: Vec<(usize, usize, usize)>,
+}
+
+impl WideBlockParameterTable {
+    fn empty() -> Self {
+        Self {
+            params: Vec::new(),
+            block_ranges: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn block_slice(&self, block_index: usize) -> &[WideBlockParameter] {
+        match self.block_ranges.as_slice() {
+            [] => &[],
+            [(single_block, start, end)] => {
+                if *single_block == block_index {
+                    &self.params[*start..*end]
+                } else {
+                    &[]
+                }
+            }
+            ranges => match ranges.binary_search_by_key(&block_index, |&(b, _, _)| b) {
+                Ok(position) => {
+                    let (_, start, end) = ranges[position];
+                    &self.params[start..end]
+                }
+                Err(_) => &[],
+            },
+        }
+    }
+
+    #[inline]
+    fn block_range(&self, block_index: usize) -> std::ops::Range<usize> {
+        match self.block_ranges.as_slice() {
+            [] => 0..0,
+            [(single_block, start, end)] => {
+                if *single_block == block_index {
+                    *start..*end
+                } else {
+                    0..0
+                }
+            }
+            ranges => match ranges.binary_search_by_key(&block_index, |&(b, _, _)| b) {
+                Ok(position) => {
+                    let (_, start, end) = ranges[position];
+                    start..end
+                }
+                Err(_) => 0..0,
+            },
+        }
+    }
+
+    #[inline]
+    fn begin_block(&self) -> usize {
+        self.params.len()
+    }
+
+    #[inline]
+    fn push_param(&mut self, param: WideBlockParameter) {
+        self.params.push(param);
+    }
+
+    #[inline]
+    fn finish_block(&mut self, block_index: usize, block_start: usize) {
+        let block_end = self.params.len();
+        if block_end > block_start {
+            debug_assert!(
+                self.block_ranges
+                    .last()
+                    .is_none_or(|&(prev_block, _, _)| prev_block < block_index)
+            );
+            self.block_ranges
+                .push((block_index, block_start, block_end));
+        }
+    }
 }
 
 fn lookup_block_pos(
@@ -292,8 +409,8 @@ fn analyze_wide_slots(
     let n = function.blocks.len();
     let mut touched_slots: Vec<LocalStorageSlotId> = Vec::new();
     let mut escaped: Vec<LocalStorageSlotId> = Vec::new();
-    let mut structural_edge_read_slots: Vec<Vec<LocalStorageSlotId>> = vec![Vec::new(); n];
-    let mut structural_edge_written_slots: Vec<Vec<LocalStorageSlotId>> = vec![Vec::new(); n];
+    let mut structural_edge_read_slots: Vec<(usize, LocalStorageSlotId)> = Vec::new();
+    let mut structural_edge_written_slots: Vec<(usize, LocalStorageSlotId)> = Vec::new();
     let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
     let mut block_id_to_idx: StampMap<usize> = StampMap::new();
     if !blocks_sorted {
@@ -404,9 +521,9 @@ fn analyze_wide_slots(
                         destination,
                         ..
                     } => {
-                        sorted_set_insert(&mut structural_edge_read_slots[block_idx], s);
+                        structural_edge_read_slots.push((block_idx, s));
                         if let Some(t) = target_idx {
-                            sorted_set_insert(&mut structural_edge_written_slots[t], destination);
+                            structural_edge_written_slots.push((t, destination));
                         } else {
                             sorted_set_insert(&mut escaped, destination);
                         }
@@ -424,7 +541,7 @@ fn analyze_wide_slots(
                         ..
                     } => {
                         if let Some(t) = target_idx {
-                            sorted_set_insert(&mut structural_edge_written_slots[t], destination);
+                            structural_edge_written_slots.push((t, destination));
                         } else {
                             sorted_set_insert(&mut escaped, destination);
                         }
@@ -570,6 +687,19 @@ fn analyze_wide_slots(
         }
     }
 
+    if structural_edge_read_slots.len() > 1 {
+        if !structural_edge_read_slots.is_sorted() {
+            structural_edge_read_slots.sort_unstable();
+        }
+        structural_edge_read_slots.dedup();
+    }
+    if structural_edge_written_slots.len() > 1 {
+        if !structural_edge_written_slots.is_sorted() {
+            structural_edge_written_slots.sort_unstable();
+        }
+        structural_edge_written_slots.dedup();
+    }
+
     let non_escaping_slots: Vec<LocalStorageSlotId> = touched_slots
         .into_iter()
         .filter(|slot| !sorted_set_contains(&escaped, *slot))
@@ -698,7 +828,7 @@ fn compute_wide_chunk_liveness(
     for (b_idx, block) in function.blocks.iter().enumerate() {
         written_mask.fill(0);
         let row_base = b_idx * words_per_block;
-        for &s in &analysis.structural_edge_read_slots[b_idx] {
+        for &(_, s) in analysis.edge_read_slots_for_block(b_idx) {
             if let Some(range) = chunk_range_for(s) {
                 for ci in range {
                     edge_read_bits[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
@@ -936,7 +1066,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     next_vreg_id: &mut u32,
     next_value_id: &mut u64,
     mem_delete: &mut InstSet,
-) -> Result<(Vec<LocalStorageSlotId>, Vec<Vec<LocalStorageSlotId>>), StructuralRewriteError> {
+) -> Result<(Vec<LocalStorageSlotId>, Vec<(usize, LocalStorageSlotId)>), StructuralRewriteError> {
     let use_zmm = WORDS == 8;
     let vector_bytes = (WORDS * 8) as u32;
     let vector_type = if use_zmm {
@@ -1007,12 +1137,27 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
         }
     }
 
-    let (chunks, chunk_live_in) =
-        compute_wide_chunk_liveness(vector_bytes, function, slot_sizes, &analysis, &cfg);
+    let any_param_candidate_block = analysis.ptr_to_slot_global.len() > 0
+        && (0..n).any(|block_index| {
+            cfg.reachable[block_index]
+                && block_index != entry_idx
+                && inherits_from_pred[block_index].is_none()
+                && !cfg.incoming_edges(block_index).is_empty()
+                && !cfg.in_call_cycle[block_index]
+                && matches!(
+                    function.blocks[block_index].origin,
+                    SelectedBlockOrigin::Source(_)
+                )
+        });
+    let (chunks, chunk_live_in) = if any_param_candidate_block {
+        compute_wide_chunk_liveness(vector_bytes, function, slot_sizes, &analysis, &cfg)
+    } else {
+        (Vec::new(), ChunkLiveBitset::empty())
+    };
 
     let initial_next_vreg_id = *next_vreg_id;
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
-    let mut block_vector_parameters: Vec<Vec<WideBlockParameter>> = vec![Vec::new(); n];
+    let mut block_vector_parameters = WideBlockParameterTable::empty();
     let mut param_chunk_by_vreg: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> = Vec::new();
 
     if !chunks.is_empty() {
@@ -1085,13 +1230,14 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 continue;
             }
 
-            let written_on_entry = &analysis.structural_edge_written_slots[b];
+            let param_block_start = block_vector_parameters.begin_block();
+            let mut block_param_count = 0usize;
             let mut param_idx = base_len;
             for (ci, &(slot, offset)) in chunks.iter().enumerate() {
-                if block_vector_parameters[b].len() >= MAX_WIDE_PARAMETERS_PER_BLOCK {
+                if block_param_count >= MAX_WIDE_PARAMETERS_PER_BLOCK {
                     break;
                 }
-                if !chunk_live_in.is_live(b, ci) || sorted_set_contains(written_on_entry, slot) {
+                if !chunk_live_in.is_live(b, ci) || analysis.is_edge_written_slot(b, slot) {
                     continue;
                 }
                 let param_vreg = VirtualRegisterId(*next_vreg_id);
@@ -1114,7 +1260,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     }),
                     entry_fixed_view: None,
                 });
-                block_vector_parameters[b].push(WideBlockParameter {
+                block_vector_parameters.push_param(WideBlockParameter {
                     slot,
                     offset,
                     param_vreg,
@@ -1122,13 +1268,15 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     parameter_index: param_idx,
                 });
                 param_chunk_by_vreg.push((param_vreg, (slot, offset)));
+                block_param_count += 1;
                 param_idx += 1;
             }
+            block_vector_parameters.finish_block(b, param_block_start);
         }
     }
 
     let mut const_gprs: StampMap<u64> = StampMap::new();
-    if !use_zmm {
+    if !use_zmm && !analysis.non_escaping_slots.is_empty() {
         for block in &function.blocks {
             for inst in &block.instructions {
                 if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
@@ -1160,6 +1308,11 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     let mut flush_offsets_scratch: Vec<u32> = Vec::new();
     let mut pending_scratch: Vec<(LocalStorageSlotId, u32)> = Vec::new();
     let mut inheriting_succs: Vec<usize> = Vec::new();
+    let mut resolved_edge_spans: Vec<(usize, usize, usize)> = Vec::new();
+    let mut resolved_edge_pairs: Vec<(usize, VirtualRegisterId)> = Vec::new();
+    let mut chunk_final_arg: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
+    let mut used_arg_chunk: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> = Vec::new();
+    let mut final_bindings_scratch: Vec<(usize, VirtualRegisterId, ValueId)> = Vec::new();
 
     for &block_idx in &cfg.rpo {
         let mut slot_vectors: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
@@ -1182,13 +1335,15 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             pending_flush = saved.pending_flush;
             ptr_origin = saved.ptr_origin;
         } else {
-            for (vreg, &(def_b, slot, offset)) in analysis.ptr_to_slot_global.iter() {
-                if def_b != block_idx && cfg.dom.dominates(def_b, block_idx) {
-                    // `VregMap::iter()` yields keys in strictly ascending `VirtualRegisterId` order.
-                    ptr_origin.push((vreg, (slot, offset)));
+            if block_idx != entry_idx && analysis.ptr_to_slot_global.len() > 0 {
+                for (vreg, &(def_b, slot, offset)) in analysis.ptr_to_slot_global.iter() {
+                    if def_b != block_idx && cfg.dom.dominates(def_b, block_idx) {
+                        // `VregMap::iter()` yields keys in strictly ascending `VirtualRegisterId` order.
+                        ptr_origin.push((vreg, (slot, offset)));
+                    }
                 }
             }
-            for vp in &block_vector_parameters[block_idx] {
+            for vp in block_vector_parameters.block_slice(block_idx) {
                 sorted_map_insert(&mut slot_vectors, (vp.slot, vp.offset), vp.param_vreg);
                 sorted_set_insert(&mut pending_flush, (vp.slot, vp.offset));
             }
@@ -2033,18 +2188,20 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             }
         } else {
             // 1. Resolve incoming vector BlockParameter arguments for every promoted successor.
-            let mut resolved_edges: Vec<(usize, Vec<(&WideBlockParameter, VirtualRegisterId)>)> =
-                Vec::new();
+            resolved_edge_spans.clear();
+            resolved_edge_pairs.clear();
             for &(edge_ord, succ_idx) in cfg.succs(block_idx) {
-                if block_vector_parameters[succ_idx].is_empty() {
+                let param_range = block_vector_parameters.block_range(succ_idx);
+                if param_range.is_empty() {
                     continue;
                 }
-                let mut pairs = Vec::with_capacity(block_vector_parameters[succ_idx].len());
-                for vp in &block_vector_parameters[succ_idx] {
-                    let arg_vreg = if let Some(&cached) =
+                let pair_start = resolved_edge_pairs.len();
+                for param_pos in param_range {
+                    let vp = &block_vector_parameters.params[param_pos];
+                    let arg_vreg = if let Some(&existing_vreg) =
                         sorted_map_get(&slot_vectors, (vp.slot, vp.offset))
                     {
-                        cached
+                        existing_vreg
                     } else {
                         let address = emit_local_addr(
                             vp.slot,
@@ -2080,9 +2237,9 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         sorted_map_insert(&mut slot_vectors, (vp.slot, vp.offset), vreg);
                         vreg
                     };
-                    pairs.push((vp, arg_vreg));
+                    resolved_edge_pairs.push((param_pos, arg_vreg));
                 }
-                resolved_edges.push((edge_ord, pairs));
+                resolved_edge_spans.push((edge_ord, pair_start, resolved_edge_pairs.len()));
             }
 
             // 2. Flush any pending BlockParameter chunks that may be observed in memory by an
@@ -2091,9 +2248,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             if !pending_flush.is_empty() {
                 pending_scratch.clear();
                 pending_scratch.extend_from_slice(&pending_flush);
-                let edge_read_slots = &analysis.structural_edge_read_slots[block_idx];
                 for &(slot, offset) in &pending_scratch {
-                    let mut needs_flush = sorted_set_contains(edge_read_slots, slot);
+                    let mut needs_flush = analysis.is_edge_read_slot(block_idx, slot);
                     if !needs_flush {
                         if let Ok(ci) = chunks.binary_search(&(slot, offset)) {
                             for &(_, succ_idx) in cfg.succs(block_idx) {
@@ -2101,7 +2257,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                     continue;
                                 }
                                 if chunk_live_in.is_live(succ_idx, ci)
-                                    && !block_vector_parameters[succ_idx]
+                                    && !block_vector_parameters
+                                        .block_slice(succ_idx)
                                         .iter()
                                         .any(|vp| vp.slot == slot && vp.offset == offset)
                                 {
@@ -2137,7 +2294,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             //    `(slot, offset)` chunk across all outgoing edges when needed to avoid
             //    duplicate edge arguments, `early_clobber`, or `SameHomeComponents`
             //    interference.
-            if !resolved_edges.is_empty() {
+            if !resolved_edge_spans.is_empty() {
                 def_info.clear();
                 last_use.clear();
                 for (inst_idx, inst) in out.iter().enumerate() {
@@ -2156,15 +2313,14 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         }
                     }
                 }
-                let block_params = &block_vector_parameters[block_idx];
-                let mut chunk_final_arg: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> =
-                    Vec::new();
-                let mut used_arg_chunk: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> =
-                    Vec::new();
+                let block_params = block_vector_parameters.block_slice(block_idx);
+                chunk_final_arg.clear();
+                used_arg_chunk.clear();
 
-                for (edge_ord, pairs) in resolved_edges {
-                    let mut final_bindings = Vec::with_capacity(pairs.len());
-                    for (vp, raw_arg_vreg) in pairs {
+                for &(edge_ord, pair_start, pair_end) in &resolved_edge_spans {
+                    final_bindings_scratch.clear();
+                    for &(param_pos, raw_arg_vreg) in &resolved_edge_pairs[pair_start..pair_end] {
+                        let vp = &block_vector_parameters.params[param_pos];
                         let chunk_key = (vp.slot, vp.offset);
                         let arg_vreg = if let Some(&chosen) =
                             sorted_map_get(&chunk_final_arg, chunk_key)
@@ -2256,7 +2412,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             next_value_id,
                         )
                         .ok_or_else(StructuralRewriteError::custody)?;
-                        final_bindings.push((vp, arg_vreg, arg_sv));
+                        final_bindings_scratch.push((param_pos, arg_vreg, arg_sv));
                     }
                     let succ_edge = selected_instructions::terminator_successors_mut(
                         &mut function.blocks[block_idx].terminator,
@@ -2264,7 +2420,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     .into_iter()
                     .nth(edge_ord)
                     .ok_or_else(StructuralRewriteError::custody)?;
-                    for (vp, arg_vreg, arg_sv) in final_bindings {
+                    for &(param_pos, arg_vreg, arg_sv) in &final_bindings_scratch {
+                        let vp = &block_vector_parameters.params[param_pos];
                         // An edge transfer has already emitted its copies. If a ZMM
                         // parameter now carries the entire destination, the old
                         // descriptor would keep a redundant frame address live.
