@@ -69,9 +69,7 @@ public data PsiOptStats [copy] {
 }
 
 public machine empty_opt_stats(
-) -> PsiOptStats
-    terminates?
-{
+) -> PsiOptStats {
     PsiOptStats {
         ok: false,
         err_code: 0,
@@ -89,9 +87,7 @@ public machine empty_opt_stats(
 
 public machine validate_opt_mask(
     req_mask: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (req_mask & (~63u32)) != 0 {
         true -> |cst|::CHK_OPT_UNSUPPORTED,
         _ -> |cst|::CHK_OK
@@ -103,9 +99,7 @@ public machine validate_opt_mask(
 machine mask_u64_for_ty(
     ty: u16,
     v: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match ty {
         2 -> v & 1,
         3 -> v & 255,
@@ -118,9 +112,7 @@ machine mask_u64_for_ty(
 
 machine max_u64_for_ty(
     ty: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition ty {
         2 -> 1,
         3 -> 255,
@@ -135,9 +127,7 @@ machine max_u64_for_ty(
 
 machine shift_width_for_ty(
     ty: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition ty {
         3 -> 8,
         9 -> 16,
@@ -151,32 +141,27 @@ machine shift_width_for_ty(
 
 machine is_unsigned_scalar(
     ty: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     ty == |psi|::TY_BOOL || ty == |psi|::TY_U8 || ty == |psi|::TY_U16 || ty == |psi|::TY_U32 || ty == |psi|::TY_U64 || ty == |psi|::TY_U32_WRAP
         || ty == |psi|::TY_U64_WRAP
 }
 
 machine is_exact_unsigned_int(
     ty: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     ty == |psi|::TY_U8 || ty == |psi|::TY_U16 || ty == |psi|::TY_U32 || ty == |psi|::TY_U64
 }
 
 machine pow2_log2(
     v: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk(v, 0)
     machine walk(
         x: u64,
         k: u64
     ) -> u64
-        terminates?
+        requires k <= 64
+        terminates by 64u64 - k
     {
         transition x > 1 && k < 64 {
             true -> walk(x >> 1, k + 1),
@@ -191,9 +176,7 @@ machine pow2_log2(
 machine is_single_use_val(
     ir: @|psi|::TerminalMachine,
     vid: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let ic_refs: u64 = scan_insts(ir, vid, 1, 0);
     transition ic_refs <= 1 {
         true -> (scan_call_args(ir, vid, 1, ic_refs) == 1),
@@ -205,41 +188,32 @@ machine is_single_use_val(
         idx: u64,
         acc: u64
     ) -> u64
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS && acc <= 1 {
-            true -> step_si(ir, vid, idx, acc),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                let op: u8 = ins.op;
+                let skip: bool = op == |psi|::OP_NOP || op == |psi|::OP_CONST_INT || op == |psi|::OP_JUMP;
+                let n1: u64 = match !skip && op != |psi|::OP_READ && op != |psi|::OP_BORROW && op != |psi|::OP_CALL && ins.arg0 == vid {
+                    true -> acc + 1,
+                    _ -> acc
+                };
+                let n2: u64 = match !skip && op != |psi|::OP_BRANCH && op != |psi|::OP_CALL && op != |psi|::OP_RETURN && op != |psi|::OP_STORE
+                        && ins.arg1 == vid {
+                    true -> n1 + 1,
+                    _ -> n1
+                };
+                let n3: u64 = match !skip && ((op == |psi|::OP_SELECT && ins.imm == vid) || (op == |psi|::OP_FFMA && ins.imm == vid) || (op == |psi|::OP_SIMD_PACKED
+                        && |psi|::simd_pk_shape(ins.imm & 255) == 4 && (ins.imm >> 8) == vid) || (op == |psi|::OP_MAKE_SUBSLICE && (((ins.imm >> 16) & 65535) == vid
+                        || (ins.imm & 65535) == vid))) {
+                    true -> n2 + 1,
+                    _ -> n2
+                };
+                scan_insts(ir, vid, idx + 1, n3)
+            },
             _ -> acc
-        }
-    }
-    machine step_si(
-        ir: @|psi|::TerminalMachine,
-        vid: u64,
-        idx: u64,
-        acc: u64
-    ) -> u64
-        requires idx < |psi|::MAX_INSTS, acc <= 1
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        let op: u8 = ins.op;
-        let skip: bool = op == |psi|::OP_NOP || op == |psi|::OP_CONST_INT || op == |psi|::OP_JUMP;
-        let n1: u64 = match !skip && op != |psi|::OP_READ && op != |psi|::OP_BORROW && op != |psi|::OP_CALL && ins.arg0 == vid {
-            true -> acc + 1,
-            _ -> acc
-        };
-        let n2: u64 = match !skip && op != |psi|::OP_BRANCH && op != |psi|::OP_CALL && op != |psi|::OP_RETURN && op != |psi|::OP_STORE && ins.arg1 == vid {
-            true -> n1 + 1,
-            _ -> n1
-        };
-        let n3: u64 = match !skip && ((op == |psi|::OP_SELECT && ins.imm == vid) || (op == |psi|::OP_FFMA && ins.imm == vid) || (op == |psi|::OP_SIMD_PACKED
-                && |psi|::simd_pk_shape(ins.imm & 255) == 4 && (ins.imm >> 8) == vid) || (op == |psi|::OP_MAKE_SUBSLICE && (((ins.imm >> 16) & 65535) == vid
-                || (ins.imm & 65535) == vid))) {
-            true -> n2 + 1,
-            _ -> n2
-        };
-        transition {
-            _ -> scan_insts(ir, vid, idx + 1, n3)
         }
     }
     machine scan_call_args(
@@ -248,37 +222,25 @@ machine is_single_use_val(
         ca: u64,
         acc: u64
     ) -> u64
-        terminates?
+        requires ca <= |psi|::MAX_CALL_ARGS
+        terminates by |psi|::MAX_CALL_ARGS - ca
     {
         transition ca <= ir.call_arg_count && ca < |psi|::MAX_CALL_ARGS && acc <= 1 {
-            true -> step_ca(ir, vid, ca, acc),
+            true -> {
+                let next_acc: u64 = match ir.call_args[ca] == vid {
+                    true -> acc + 1,
+                    _ -> acc
+                };
+                scan_call_args(ir, vid, ca + 1, next_acc)
+            },
             _ -> acc
-        }
-    }
-    machine step_ca(
-        ir: @|psi|::TerminalMachine,
-        vid: u64,
-        ca: u64,
-        acc: u64
-    ) -> u64
-        requires ca < |psi|::MAX_CALL_ARGS, acc <= 1
-        terminates?
-    {
-        let next_acc: u64 = match ir.call_args[ca] == vid {
-            true -> acc + 1,
-            _ -> acc
-        };
-        transition {
-            _ -> scan_call_args(ir, vid, ca + 1, next_acc)
         }
     }
 }
 
 machine is_pure_dce_op(
     op: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op {
         1 -> true, // OP_CONST_INT
         2 -> true, // OP_READ
@@ -305,17 +267,13 @@ machine is_pure_dce_op(
 
 machine is_pure_dce_inst(
     ins: |psi|::Inst
-) -> bool
-    terminates?
-{
+) -> bool {
     is_pure_dce_op(ins.op) || ((ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR) && (ins.imm == 0 || ins.imm == |psi|::ARITH_WRAP || ins.imm == |psi|::ARITH_SAT))
 }
 
 machine is_gvn_pure_op(
     op: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op {
         4 -> true, // OP_ADD_TRAP
         5 -> true, // OP_SUB_TRAP
@@ -341,9 +299,7 @@ machine is_gvn_pure_op(
 
 machine is_commutative_op(
     op: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     op == |psi|::OP_ADD_TRAP || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_MUL_TRAP || op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR || op == |psi|::OP_BIT_XOR
         || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR
 }
@@ -352,33 +308,24 @@ machine is_commutative_op(
 machine resolve_alias(
     alias: @[u16],
     v: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk(alias, v, 0)
     machine walk(
         alias: @[u16],
         cur: u64,
         steps: u64
     ) -> u64
-        terminates?
+        requires steps <= 16
+        terminates by 16u64 - steps
     {
         transition cur > 0 && cur < alias.length && steps < 16 {
-            true -> step(alias, cur, steps),
-            _ -> cur
-        }
-    }
-    machine step(
-        alias: @[u16],
-        cur: u64,
-        steps: u64
-    ) -> u64
-        requires cur < alias.length, steps < 16
-        terminates?
-    {
-        let nxt: u64 = alias[cur] as u64;
-        transition nxt > 0 && nxt != cur {
-            true -> walk(alias, nxt, steps + 1),
+            true -> {
+                let nxt: u64 = alias[cur] as u64;
+                match nxt > 0 && nxt != cur {
+                    true -> walk(alias, nxt, steps + 1),
+                    _ -> cur
+                }
+            },
             _ -> cur
         }
     }
@@ -388,37 +335,32 @@ machine rewrite_inst_uses(
     ir: @mutable |psi|::TerminalMachine,
     alias: @[u16],
     start_idx: u64
-) -> u32
-    terminates?
-{
-    walk_i(ir, alias, start_idx, 0)
+) -> u32 {
+    let cnt0: u32 = match start_idx <= |psi|::MAX_INSTS {
+        true -> walk_i(ir, alias, start_idx, 0),
+        _ -> 0
+    };
+    rewrite_call_args(ir, alias, 1, cnt0)
     machine walk_i(
         ir: @mutable |psi|::TerminalMachine,
         alias: @[u16],
         idx: u64,
         cnt: u32
     ) -> u32
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_i(ir, alias, idx, cnt),
-            _ -> rewrite_call_args(ir, alias, 1, cnt)
-        }
-    }
-    machine step_i(
-        ir: @mutable |psi|::TerminalMachine,
-        alias: @[u16],
-        idx: u64,
-        cnt: u32
-    ) -> u32
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        let op: u8 = ins.op;
-        transition op == 0 || op == |psi|::OP_CONST_INT || op == |psi|::OP_JUMP {
-            true -> walk_i(ir, alias, idx + 1, cnt),
-            _ -> step_live(ir, alias, idx, ins, op, cnt)
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                let op: u8 = ins.op;
+                let next_cnt: u32 = match op == 0 || op == |psi|::OP_CONST_INT || op == |psi|::OP_JUMP {
+                    true -> cnt,
+                    _ -> step_live(ir, alias, idx, ins, op, cnt)
+                };
+                walk_i(ir, alias, idx + 1, next_cnt)
+            },
+            _ -> cnt
         }
     }
     machine step_live(
@@ -430,7 +372,6 @@ machine rewrite_inst_uses(
         cnt: u32
     ) -> u32
         requires idx < |psi|::MAX_INSTS
-        terminates?
     {
         let a0_is_val: bool = op == |psi|::OP_STORE || op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_RETURN || op == |psi|::OP_CMP_LT
             || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_BRANCH || op == |psi|::OP_MUL_TRAP
@@ -498,12 +439,9 @@ machine rewrite_inst_uses(
             _ -> {
             }
         };
-        let ncnt: u32 = match cnt < 1000000 && delta <= 3 {
+        match cnt < 1000000 && delta <= 3 {
             true -> cnt + delta,
             _ -> cnt
-        };
-        transition {
-            _ -> walk_i(ir, alias, idx + 1, ncnt)
         }
     }
     machine rewrite_call_args(
@@ -512,41 +450,31 @@ machine rewrite_inst_uses(
         ca: u64,
         cnt: u32
     ) -> u32
-        terminates?
+        requires ca <= |psi|::MAX_CALL_ARGS
+        terminates by |psi|::MAX_CALL_ARGS - ca
     {
         transition ca <= ir.call_arg_count && ca < |psi|::MAX_CALL_ARGS {
-            true -> step_ca(ir, alias, ca, cnt),
-            _ -> cnt
-        }
-    }
-    machine step_ca(
-        ir: @mutable |psi|::TerminalMachine,
-        alias: @[u16],
-        ca: u64,
-        cnt: u32
-    ) -> u32
-        requires ca < |psi|::MAX_CALL_ARGS
-        terminates?
-    {
-        let old_v: u64 = ir.call_args[ca];
-        let new_v: u64 = resolve_alias(alias, old_v);
-        let chg: u32 = match new_v != old_v {
-            true -> 1,
-            _ -> 0
-        };
-        match chg > 0 {
             true -> {
-                ir.call_args[ca] = new_v;
+                let old_v: u64 = ir.call_args[ca];
+                let new_v: u64 = resolve_alias(alias, old_v);
+                let chg: u32 = match new_v != old_v {
+                    true -> 1,
+                    _ -> 0
+                };
+                match chg > 0 {
+                    true -> {
+                        ir.call_args[ca] = new_v;
+                    },
+                    _ -> {
+                    }
+                };
+                let ncnt: u32 = match cnt < 1000000 && chg <= 1 {
+                    true -> cnt + chg,
+                    _ -> cnt
+                };
+                rewrite_call_args(ir, alias, ca + 1, ncnt)
             },
-            _ -> {
-            }
-        };
-        let ncnt: u32 = match cnt < 1000000 && chg <= 1 {
-            true -> cnt + chg,
             _ -> cnt
-        };
-        transition {
-            _ -> rewrite_call_args(ir, alias, ca + 1, ncnt)
         }
     }
 }
@@ -557,25 +485,27 @@ machine clr_u8_slice(
     arr: @mutable [u8],
     i: u64,
     lim: u64
-)
-    terminates?
-{
-    transition i <= lim && i < arr.length {
-        true -> step(arr, i, lim),
+) {
+    transition i <= arr.length {
+        true -> loop_clr(arr, i, lim),
         _ -> {
         }
     }
-    machine step(
+    machine loop_clr(
         arr: @mutable [u8],
         i: u64,
         lim: u64
     )
-        requires i < arr.length
-        terminates?
+        requires i <= arr.length
+        terminates by arr.length - i
     {
-        arr[i] = 0;
-        transition {
-            _ -> clr_u8_slice(arr, i + 1, lim)
+        transition i <= lim && i < arr.length {
+            true -> {
+                arr[i] = 0;
+                loop_clr(arr, i + 1, lim)
+            },
+            _ -> {
+            }
         }
     }
 }
@@ -584,25 +514,27 @@ machine clr_u16_slice(
     arr: @mutable [u16],
     i: u64,
     lim: u64
-)
-    terminates?
-{
-    transition i <= lim && i < arr.length {
-        true -> step(arr, i, lim),
+) {
+    transition i <= arr.length {
+        true -> loop_clr(arr, i, lim),
         _ -> {
         }
     }
-    machine step(
+    machine loop_clr(
         arr: @mutable [u16],
         i: u64,
         lim: u64
     )
-        requires i < arr.length
-        terminates?
+        requires i <= arr.length
+        terminates by arr.length - i
     {
-        arr[i] = 0;
-        transition {
-            _ -> clr_u16_slice(arr, i + 1, lim)
+        transition i <= lim && i < arr.length {
+            true -> {
+                arr[i] = 0;
+                loop_clr(arr, i + 1, lim)
+            },
+            _ -> {
+            }
         }
     }
 }
@@ -613,9 +545,7 @@ public machine opt_pass_cfg_cleanup_buf(
     is_const: @mutable [u8],
     cval: @mutable [u64],
     reached: @mutable [u8]
-)
-    terminates?
-{
+) {
     transition ir.block_count <= 1 || reached.length <= 1 {
         true -> {
         },
@@ -629,7 +559,6 @@ public machine opt_pass_cfg_cleanup_buf(
         reached: @mutable [u8]
     )
         requires reached.length > 1
-        terminates?
     {
         clr_u8_slice(is_const, 1, ir.val_count);
         clr_u8_slice(reached, 1, ir.block_count);
@@ -648,31 +577,21 @@ public machine opt_pass_cfg_cleanup_buf(
         cv: @mutable [u64],
         idx: u64
     )
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_sc(ir, ic, cv, idx),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                match ins.op == |psi|::OP_CONST_INT && ins.dst > 0 && ins.dst < ic.length && ins.dst < cv.length {
+                    true -> set_c(ic, cv, ins.dst, ins.imm),
+                    _ -> {
+                    }
+                };
+                seed_consts(ir, ic, cv, idx + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_sc(
-        ir: @|psi|::TerminalMachine,
-        ic: @mutable [u8],
-        cv: @mutable [u64],
-        idx: u64
-    )
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        match ins.op == |psi|::OP_CONST_INT && ins.dst > 0 && ins.dst < ic.length && ins.dst < cv.length {
-            true -> set_c(ic, cv, ins.dst, ins.imm),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> seed_consts(ir, ic, cv, idx + 1)
         }
     }
     machine set_c(
@@ -682,7 +601,6 @@ public machine opt_pass_cfg_cleanup_buf(
         v: u64
     )
         requires dst < ic.length, dst < cv.length
-        terminates?
     {
         ic[dst] = 1;
         cv[dst] = v;
@@ -694,32 +612,21 @@ public machine opt_pass_cfg_cleanup_buf(
         stats: @mutable PsiOptStats,
         idx: u64
     )
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_fb(ir, ic, cv, stats, idx),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                match ins.op == |psi|::OP_BRANCH {
+                    true -> try_fold_br(ir, ic, cv, stats, idx, ins),
+                    _ -> {
+                    }
+                };
+                fold_branches(ir, ic, cv, stats, idx + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_fb(
-        ir: @mutable |psi|::TerminalMachine,
-        ic: @[u8],
-        cv: @[u64],
-        stats: @mutable PsiOptStats,
-        idx: u64
-    )
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        match ins.op == |psi|::OP_BRANCH {
-            true -> try_fold_br(ir, ic, cv, stats, idx, ins),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> fold_branches(ir, ic, cv, stats, idx + 1)
         }
     }
     machine try_fold_br(
@@ -731,7 +638,6 @@ public machine opt_pass_cfg_cleanup_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS
-        terminates?
     {
         let same_tgt: bool = ins.arg1 == ins.imm && ins.arg1 > 0;
         let cond_const: bool = ins.arg0 > 0 && is_c(ic, ins.arg0);
@@ -765,9 +671,7 @@ public machine opt_pass_cfg_cleanup_buf(
     machine is_c(
         ic: @[u8],
         v: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition v < ic.length {
             true -> rd(ic, v),
             _ -> false
@@ -777,7 +681,6 @@ public machine opt_pass_cfg_cleanup_buf(
             v: u64
         ) -> bool
             requires v < ic.length
-            terminates?
         {
             ic[v] != 0
         }
@@ -785,9 +688,7 @@ public machine opt_pass_cfg_cleanup_buf(
     machine get_c(
         cv: @[u64],
         v: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition v < cv.length {
             true -> rd(cv, v),
             _ -> 0
@@ -797,7 +698,6 @@ public machine opt_pass_cfg_cleanup_buf(
             v: u64
         ) -> u64
             requires v < cv.length
-            terminates?
         {
             cv[v]
         }
@@ -808,26 +708,17 @@ public machine opt_pass_cfg_cleanup_buf(
         stats: @mutable PsiOptStats,
         idx: u64
     )
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_tt(ir, stats, idx),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                do_tt(ir, stats, idx, ins);
+                thread_trampolines(ir, stats, idx + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_tt(
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64
-    )
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        do_tt(ir, stats, idx, ins);
-        transition {
-            _ -> thread_trampolines(ir, stats, idx + 1)
         }
     }
     machine do_tt(
@@ -837,7 +728,6 @@ public machine opt_pass_cfg_cleanup_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS
-        terminates?
     {
         transition {
             ins.op == |psi|::OP_JUMP && ins.imm == 0 -> {
@@ -890,34 +780,24 @@ public machine opt_pass_cfg_cleanup_buf(
         cur: u64,
         depth: u64
     ) -> u64
-        terminates?
+        requires depth <= 16
+        terminates by 16u64 - depth
     {
         transition depth < 16 {
-            true -> step_rt(ir, orig, cur, depth),
-            _ -> cur
-        }
-    }
-    machine step_rt(
-        ir: @|psi|::TerminalMachine,
-        orig: u64,
-        cur: u64,
-        depth: u64
-    ) -> u64
-        requires depth < 16
-        terminates?
-    {
-        let nxt: u64 = empty_jump_target(ir, cur);
-        transition nxt > 0 && nxt != cur && nxt != orig {
-            true -> resolve_trampoline(ir, orig, nxt, depth + 1),
+            true -> {
+                let nxt: u64 = empty_jump_target(ir, cur);
+                match nxt > 0 && nxt != cur && nxt != orig {
+                    true -> resolve_trampoline(ir, orig, nxt, depth + 1),
+                    _ -> cur
+                }
+            },
             _ -> cur
         }
     }
     machine empty_jump_target(
         ir: @|psi|::TerminalMachine,
         b: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition b > 1 && b <= ir.block_count && b < 256 {
             true -> chk_empty_blk(ir, b),
             _ -> 0
@@ -928,7 +808,6 @@ public machine opt_pass_cfg_cleanup_buf(
         b: u64
     ) -> u64
         requires b < 256
-        terminates?
     {
         let blk: |psi|::Block = ir.blocks[b];
         let tidx: u64 = blk.term_inst;
@@ -945,8 +824,7 @@ public machine opt_pass_cfg_cleanup_buf(
         end_i: u64,
         tidx: u64
     ) -> u64
-        requires b < |psi|::MAX_BLOCKS, tidx < |psi|::MAX_INSTS
-        terminates?
+        requires b < |psi|::MAX_BLOCKS, fi <= |psi|::MAX_INSTS, tidx < |psi|::MAX_INSTS
     {
         let t: |psi|::Inst = ir.insts[tidx];
         let tgt: u64 = t.arg0;
@@ -966,26 +844,18 @@ public machine opt_pass_cfg_cleanup_buf(
         end_i: u64,
         tidx: u64
     ) -> bool
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i < end_i && i < |psi|::MAX_INSTS {
-            true -> step_an(ir, i, end_i, tidx),
+            true -> {
+                let skip: bool = i == tidx || ir.insts[i].op == |psi|::OP_NOP;
+                match skip {
+                    true -> all_nop_except(ir, i + 1, end_i, tidx),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step_an(
-        ir: @|psi|::TerminalMachine,
-        i: u64,
-        end_i: u64,
-        tidx: u64
-    ) -> bool
-        requires i < |psi|::MAX_INSTS
-        terminates?
-    {
-        let skip: bool = i == tidx || ir.insts[i].op == |psi|::OP_NOP;
-        transition skip {
-            true -> all_nop_except(ir, i + 1, end_i, tidx),
-            _ -> false
         }
     }
     machine mark_reach_rounds(
@@ -993,10 +863,18 @@ public machine opt_pass_cfg_cleanup_buf(
         reached: @mutable [u8],
         round: u64
     )
-        terminates?
+        requires round <= 128
+        terminates by 128u64 - round
     {
         transition round < 128 {
-            true -> walk_blks_r(ir, reached, 1, false, round),
+            true -> {
+                let chg: bool = walk_blks_r(ir, reached, 1, false);
+                match chg {
+                    true -> mark_reach_rounds(ir, reached, round + 1),
+                    _ -> {
+                    }
+                }
+            },
             _ -> {
             }
         }
@@ -1005,44 +883,27 @@ public machine opt_pass_cfg_cleanup_buf(
         ir: @|psi|::TerminalMachine,
         reached: @mutable [u8],
         b: u64,
-        chg: bool,
-        round: u64
-    )
-        requires round < 128
-        terminates?
+        chg: bool
+    ) -> bool
+        requires b <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - b
     {
-        transition {
-            b <= ir.block_count && b < |psi|::MAX_BLOCKS && b < reached.length -> step_br(ir, reached, b, chg, round),
-            chg -> mark_reach_rounds(ir, reached, round + 1),
-            _ -> {
-            }
-        }
-    }
-    machine step_br(
-        ir: @|psi|::TerminalMachine,
-        reached: @mutable [u8],
-        b: u64,
-        chg: bool,
-        round: u64
-    )
-        requires b < |psi|::MAX_BLOCKS, b < reached.length, round < 128
-        terminates?
-    {
-        let nchg: bool = match reached[b] != 0 {
-            true -> prop_blk_succs(ir, reached, ir.blocks[b].term_inst),
-            _ -> false
-        };
-        transition {
-            _ -> walk_blks_r(ir, reached, b + 1, chg || nchg, round)
+        transition b <= ir.block_count && b < |psi|::MAX_BLOCKS && b < reached.length {
+            true -> {
+                let nchg: bool = match reached[b] != 0 {
+                    true -> prop_blk_succs(ir, reached, ir.blocks[b].term_inst),
+                    _ -> false
+                };
+                walk_blks_r(ir, reached, b + 1, chg || nchg)
+            },
+            _ -> chg
         }
     }
     machine prop_blk_succs(
         ir: @|psi|::TerminalMachine,
         reached: @mutable [u8],
         tidx: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition tidx > 0 && tidx < |psi|::MAX_INSTS {
             true -> do_ps(ir, reached, tidx),
             _ -> false
@@ -1054,7 +915,6 @@ public machine opt_pass_cfg_cleanup_buf(
         tidx: u64
     ) -> bool
         requires tidx < |psi|::MAX_INSTS
-        terminates?
     {
         let t: |psi|::Inst = ir.insts[tidx];
         transition t.op {
@@ -1067,9 +927,7 @@ public machine opt_pass_cfg_cleanup_buf(
         reached: @mutable [u8],
         a: u64,
         b: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let c1: bool = mark_one(reached, a);
         let c2: bool = mark_one(reached, b);
         c1 || c2
@@ -1077,9 +935,7 @@ public machine opt_pass_cfg_cleanup_buf(
     machine mark_one(
         reached: @mutable [u8],
         b: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition b > 0 && b < reached.length {
             true -> set_r(reached, b),
             _ -> false
@@ -1090,7 +946,6 @@ public machine opt_pass_cfg_cleanup_buf(
         b: u64
     ) -> bool
         requires b < reached.length
-        terminates?
     {
         let prev: u8 = reached[b];
         reached[b] = 1;
@@ -1102,40 +957,28 @@ public machine opt_pass_cfg_cleanup_buf(
         stats: @mutable PsiOptStats,
         b: u64
     )
-        terminates?
+        requires b <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - b
     {
         transition b <= ir.block_count && b < |psi|::MAX_BLOCKS && b < reached.length {
-            true -> step_cu(ir, reached, stats, b),
+            true -> {
+                let blk: |psi|::Block = ir.blocks[b];
+                match reached[b] == 0 {
+                    true -> nop_blk(ir, blk, stats),
+                    _ -> {
+                    }
+                };
+                clean_unreachable_blks(ir, reached, stats, b + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_cu(
-        ir: @mutable |psi|::TerminalMachine,
-        reached: @[u8],
-        stats: @mutable PsiOptStats,
-        b: u64
-    )
-        requires b < |psi|::MAX_BLOCKS, b < reached.length
-        terminates?
-    {
-        let blk: |psi|::Block = ir.blocks[b];
-        match reached[b] == 0 {
-            true -> nop_blk(ir, blk, stats),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> clean_unreachable_blks(ir, reached, stats, b + 1)
         }
     }
     machine nop_blk(
         ir: @mutable |psi|::TerminalMachine,
         blk: |psi|::Block,
         stats: @mutable PsiOptStats
-    )
-        terminates?
-    {
+    ) {
         let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
         match ok_rng {
             true -> walk_nop(ir, blk.first_inst, blk.first_inst + blk.inst_count, blk.term_inst, stats),
@@ -1150,37 +993,26 @@ public machine opt_pass_cfg_cleanup_buf(
         tidx: u64,
         stats: @mutable PsiOptStats
     )
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i < end_i && i < |psi|::MAX_INSTS {
-            true -> step_nop(ir, i, end_i, tidx, stats),
-            _ -> {
-            }
-        }
-    }
-    machine step_nop(
-        ir: @mutable |psi|::TerminalMachine,
-        i: u64,
-        end_i: u64,
-        tidx: u64,
-        stats: @mutable PsiOptStats
-    )
-        requires i < |psi|::MAX_INSTS
-        terminates?
-    {
-        match i != tidx && ir.insts[i].op != |psi|::OP_NOP {
             true -> {
-                ir.insts[i].op = |psi|::OP_NOP;
-                stats.cfg_cleaned = match stats.cfg_cleaned < 1000000 {
-                    true -> stats.cfg_cleaned + 1,
-                    _ -> stats.cfg_cleaned
+                match i != tidx && ir.insts[i].op != |psi|::OP_NOP {
+                    true -> {
+                        ir.insts[i].op = |psi|::OP_NOP;
+                        stats.cfg_cleaned = match stats.cfg_cleaned < 1000000 {
+                            true -> stats.cfg_cleaned + 1,
+                            _ -> stats.cfg_cleaned
+                        };
+                    },
+                    _ -> {
+                    }
                 };
+                walk_nop(ir, i + 1, end_i, tidx, stats)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> walk_nop(ir, i + 1, end_i, tidx, stats)
         }
     }
 }
@@ -1198,9 +1030,7 @@ machine eval_const_binop(
     imm: u64,
     a: u64,
     b: u64
-) -> FoldRes
-    terminates?
-{
+) -> FoldRes {
     let lim: u64 = max_u64_for_ty(ty);
     let sw: u64 = shift_width_for_ty(ty);
     transition {
@@ -1285,9 +1115,7 @@ public machine opt_pass_sccp_buf(
     stats: @mutable PsiOptStats,
     is_const: @mutable [u8],
     cval: @mutable [u64]
-)
-    terminates?
-{
+) {
     transition is_const.length >= |psi|::MAX_VALS && cval.length >= |psi|::MAX_VALS {
         true -> run_sccp(ir, stats, is_const, cval),
         _ -> {
@@ -1300,7 +1128,6 @@ public machine opt_pass_sccp_buf(
         cval: @mutable [u64]
     )
         requires is_const.length >= |psi|::MAX_VALS, cval.length >= |psi|::MAX_VALS
-        terminates?
     {
         clr_u8_slice(is_const, 1, ir.val_count);
         walk_i(ir, is_const, cval, stats, 1);
@@ -1313,34 +1140,22 @@ public machine opt_pass_sccp_buf(
         stats: @mutable PsiOptStats,
         idx: u64
     )
-        requires ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
+        requires idx <= |psi|::MAX_INSTS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_i(ir, ic, cv, stats, idx),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+                match !is_er {
+                    true -> handle_inst(ir, ic, cv, stats, idx, ins),
+                    _ -> {
+                    }
+                };
+                walk_i(ir, ic, cv, stats, idx + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_i(
-        ir: @mutable |psi|::TerminalMachine,
-        ic: @mutable [u8],
-        cv: @mutable [u64],
-        stats: @mutable PsiOptStats,
-        idx: u64
-    )
-        requires idx < |psi|::MAX_INSTS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-        match !is_er {
-            true -> handle_inst(ir, ic, cv, stats, idx, ins),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> walk_i(ir, ic, cv, stats, idx + 1)
         }
     }
     machine handle_inst(
@@ -1352,7 +1167,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         transition {
             ins.op == |psi|::OP_CONST_INT && ins.dst > 0 && ins.dst < |psi|::MAX_VALS -> record_c(ic, cv, ins.dst, ins.imm),
@@ -1380,7 +1194,6 @@ public machine opt_pass_sccp_buf(
         v: u64
     )
         requires dst < ic.length, dst < cv.length
-        terminates?
     {
         ic[dst] = 1;
         cv[dst] = v;
@@ -1394,7 +1207,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         transition ic[ins.arg0] != 0 {
             true -> {
@@ -1414,7 +1226,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS
-        terminates?
     {
         let di: u64 = ir.vals[ins.arg0].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS && ir.vals[ins.dst].type_id == |psi|::TY_BOOL {
@@ -1430,7 +1241,6 @@ public machine opt_pass_sccp_buf(
         di: u64
     )
         requires idx < |psi|::MAX_INSTS, di < |psi|::MAX_INSTS
-        terminates?
     {
         let def: |psi|::Inst = ir.insts[di];
         let is_er: bool = (ir.inst_flags[di] & |psi|::INST_ERASED) != 0;
@@ -1462,7 +1272,6 @@ public machine opt_pass_sccp_buf(
         def: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, def.arg0 < |psi|::MAX_VALS, def.arg1 < |psi|::MAX_VALS
-        terminates?
     {
         let aty: u16 = ir.vals[def.arg0].type_id;
         let bty: u16 = ir.vals[def.arg1].type_id;
@@ -1492,7 +1301,6 @@ public machine opt_pass_sccp_buf(
         inner: u64
     )
         requires idx < |psi|::MAX_INSTS, inner < |psi|::MAX_VALS
-        terminates?
     {
         match ir.vals[inner].type_id == |psi|::TY_BOOL {
             true -> rewrite_to_copy(ir, stats, idx, inner),
@@ -1509,7 +1317,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         transition ic[ins.arg0] != 0 {
             true -> {
@@ -1526,7 +1333,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS
-        terminates?
     {
         let di: u64 = ir.vals[ins.arg0].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
@@ -1543,7 +1349,6 @@ public machine opt_pass_sccp_buf(
         di: u64
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, di < |psi|::MAX_INSTS
-        terminates?
     {
         let def: |psi|::Inst = ir.insts[di];
         let is_er: bool = (ir.inst_flags[di] & |psi|::INST_ERASED) != 0;
@@ -1561,7 +1366,6 @@ public machine opt_pass_sccp_buf(
         inner: u64
     )
         requires idx < |psi|::MAX_INSTS, dst < |psi|::MAX_VALS, inner < |psi|::MAX_VALS
-        terminates?
     {
         match ir.vals[inner].type_id == ir.vals[dst].type_id {
             true -> rewrite_to_copy(ir, stats, idx, inner),
@@ -1578,7 +1382,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         transition {
             ic[ins.arg0] != 0 -> {
@@ -1598,7 +1401,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS
-        terminates?
     {
         let di: u64 = ir.vals[ins.arg0].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
@@ -1615,7 +1417,6 @@ public machine opt_pass_sccp_buf(
         di: u64
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, di < |psi|::MAX_INSTS
-        terminates?
     {
         let def: |psi|::Inst = ir.insts[di];
         let is_er: bool = (ir.inst_flags[di] & |psi|::INST_ERASED) != 0;
@@ -1634,7 +1435,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let v: u64 = cv[ins.arg0];
         match ic[ins.arg0] != 0 && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id {
@@ -1652,7 +1452,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         transition {
             ic[ins.arg0] != 0 -> {
@@ -1681,7 +1480,6 @@ public machine opt_pass_sccp_buf(
         chosen: u64
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, chosen < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let v: u64 = cv[chosen];
         transition {
@@ -1700,7 +1498,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.arg0 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         match ic[ins.arg0] != 0 {
             true -> {
@@ -1730,7 +1527,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS, ins.arg1 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let c0: bool = ic[ins.arg0] != 0;
         let c1: bool = ic[ins.arg1] != 0;
@@ -1762,7 +1558,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS, ins.arg1 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let comb_ok: bool = ins.op == |psi|::OP_BIT_OR || ins.op == |psi|::OP_BIT_XOR || ins.op == |psi|::OP_ADD_WRAP || (ins.op == |psi|::OP_ADD_TRAP
             && (ins.imm == 0 || ins.imm == |psi|::ARITH_WRAP));
@@ -1793,7 +1588,6 @@ public machine opt_pass_sccp_buf(
         di1: u64
     )
         requires idx < |psi|::MAX_INSTS, di0 < |psi|::MAX_INSTS, di1 < |psi|::MAX_INSTS, width <= 64, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let er0: bool = (ir.inst_flags[di0] & |psi|::INST_ERASED) != 0;
         let er1: bool = (ir.inst_flags[di1] & |psi|::INST_ERASED) != 0;
@@ -1835,7 +1629,6 @@ public machine opt_pass_sccp_buf(
         r_vid: u64
     )
         requires idx < |psi|::MAX_INSTS, base_v < |psi|::MAX_VALS, l_vid < |psi|::MAX_VALS, r_vid < |psi|::MAX_VALS, width <= 64, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let ok_c: bool = ir.vals[base_v].type_id == ty && ic[l_vid] != 0 && ic[r_vid] != 0;
         let l_cnt: u64 = cv[l_vid];
@@ -1864,7 +1657,6 @@ public machine opt_pass_sccp_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let op: u8 = ins.op;
         let aty: u16 = ir.vals[ins.arg0].type_id;
@@ -1891,7 +1683,6 @@ public machine opt_pass_sccp_buf(
         v1: u64
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS, ins.arg1 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let op: u8 = ins.op;
         let same_ty: bool = ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id;
@@ -1925,7 +1716,6 @@ public machine opt_pass_sccp_buf(
         v0: u64
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.arg0 < |psi|::MAX_VALS, ins.arg1 < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let op: u8 = ins.op;
         let same_ty: bool = ir.vals[ins.dst].type_id == ir.vals[ins.arg1].type_id;
@@ -1957,7 +1747,6 @@ public machine opt_pass_sccp_buf(
         new_imm: u64
     )
         requires idx < |psi|::MAX_INSTS, val_arg < |psi|::MAX_VALS, const_arg < |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let def_idx: u64 = ir.vals[const_arg].def_inst;
         let ty_ok: bool = ir.vals[const_arg].type_id == ir.insts[idx].type_id;
@@ -1981,7 +1770,6 @@ public machine opt_pass_sccp_buf(
         new_imm: u64
     )
         requires idx < |psi|::MAX_INSTS, def_idx < |psi|::MAX_INSTS, const_arg < |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         let def: |psi|::Inst = ir.insts[def_idx];
         let is_er: bool = (ir.inst_flags[def_idx] & |psi|::INST_ERASED) != 0;
@@ -2010,7 +1798,6 @@ public machine opt_pass_sccp_buf(
         src: u64
     )
         requires idx < |psi|::MAX_INSTS
-        terminates?
     {
         ir.insts[idx].op = |psi|::OP_CAST;
         ir.insts[idx].arg0 = src;
@@ -2031,7 +1818,6 @@ public machine opt_pass_sccp_buf(
         val: u64
     )
         requires idx < |psi|::MAX_INSTS, dst < |psi|::MAX_VALS, ic.length >= |psi|::MAX_VALS, cv.length >= |psi|::MAX_VALS
-        terminates?
     {
         ir.insts[idx].op = |psi|::OP_CONST_INT;
         ir.insts[idx].arg0 = 0;
@@ -2054,9 +1840,7 @@ public machine opt_pass_copy_prop_buf(
     stats: @mutable PsiOptStats,
     alias: @mutable [u16],
     place_val: @mutable [u16]
-)
-    terminates?
-{
+) {
     clr_u16_slice(alias, 1, ir.val_count);
     mutable any_alias: bool = false;
     walk_blks(ir, alias, place_val, @mutable any_alias, 1);
@@ -2079,34 +1863,23 @@ public machine opt_pass_copy_prop_buf(
         any_a: @mutable bool,
         b: u64
     )
-        terminates?
+        requires b <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - b
     {
         transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
-            true -> step_b(ir, alias, pv, any_a, b),
+            true -> {
+                clr_u16_slice(pv, 1, ir.place_count);
+                let blk: |psi|::Block = ir.blocks[b];
+                let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
+                match ok_rng {
+                    true -> walk_i(ir, alias, pv, any_a, blk.first_inst, blk.first_inst + blk.inst_count),
+                    _ -> {
+                    }
+                };
+                walk_blks(ir, alias, pv, any_a, b + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_b(
-        ir: @|psi|::TerminalMachine,
-        alias: @mutable [u16],
-        pv: @mutable [u16],
-        any_a: @mutable bool,
-        b: u64
-    )
-        requires b < |psi|::MAX_BLOCKS
-        terminates?
-    {
-        clr_u16_slice(pv, 1, ir.place_count);
-        let blk: |psi|::Block = ir.blocks[b];
-        let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
-        match ok_rng {
-            true -> walk_i(ir, alias, pv, any_a, blk.first_inst, blk.first_inst + blk.inst_count),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> walk_blks(ir, alias, pv, any_a, b + 1)
         }
     }
     machine walk_i(
@@ -2117,40 +1890,28 @@ public machine opt_pass_copy_prop_buf(
         idx: u64,
         end_i: u64
     )
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx < end_i && idx < |psi|::MAX_INSTS {
-            true -> step_i(ir, alias, pv, any_a, idx, end_i),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+                match !is_er {
+                    true -> handle_cp(ir, alias, pv, any_a, ins),
+                    _ ->
+                        match ins.op == |psi|::OP_STORE && ins.dst > 0 && ins.dst < pv.length {
+                            true -> {
+                                pv[ins.dst] = 0;
+                            },
+                            _ -> {
+                            }
+                        }
+                };
+                walk_i(ir, alias, pv, any_a, idx + 1, end_i)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_i(
-        ir: @|psi|::TerminalMachine,
-        alias: @mutable [u16],
-        pv: @mutable [u16],
-        any_a: @mutable bool,
-        idx: u64,
-        end_i: u64
-    )
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-        match !is_er {
-            true -> handle_cp(ir, alias, pv, any_a, ins),
-            _ ->
-                match ins.op == |psi|::OP_STORE && ins.dst > 0 && ins.dst < pv.length {
-                    true -> {
-                        pv[ins.dst] = 0;
-                    },
-                    _ -> {
-                    }
-                }
-        };
-        transition {
-            _ -> walk_i(ir, alias, pv, any_a, idx + 1, end_i)
         }
     }
     machine handle_cp(
@@ -2159,9 +1920,7 @@ public machine opt_pass_copy_prop_buf(
         pv: @mutable [u16],
         any_a: @mutable bool,
         ins: |psi|::Inst
-    )
-        terminates?
-    {
+    ) {
         let is_agg_store: bool = |psi|::is_data_type(ins.type_id) || ins.type_id == |psi|::TY_ARRAY || ins.type_id == |psi|::TY_SLICE || |psi|::is_simd_type(ins.type_id);
         let op: u8 = ins.op;
         let is_local_agg_wr: bool = op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_INDEX_WRITE || op == |psi|::OP_MAKE_CASE;
@@ -2197,7 +1956,6 @@ public machine opt_pass_copy_prop_buf(
         v2: u64
     )
         requires dst < |psi|::MAX_VALS, dst < alias.length, v1 < |psi|::MAX_VALS, v2 < |psi|::MAX_VALS
-        terminates?
     {
         let r1: u64 = resolve_alias(alias, v1);
         let r2: u64 = resolve_alias(alias, v2);
@@ -2214,7 +1972,6 @@ public machine opt_pass_copy_prop_buf(
         vid: u64
     )
         requires pid < pv.length, vid < |psi|::MAX_VALS
-        terminates?
     {
         let root: u64 = resolve_alias(alias, vid);
         pv[pid] = (root & 65535) as u16;
@@ -2225,7 +1982,6 @@ public machine opt_pass_copy_prop_buf(
         cur: u64
     ) -> bool
         requires cur < |psi|::MAX_VALS
-        terminates?
     {
         let immut_dst: bool = pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].mutable_flag == 0;
         let di: u64 = ir.vals[cur].def_inst;
@@ -2239,7 +1995,6 @@ public machine opt_pass_copy_prop_buf(
             di: u64
         ) -> bool
             requires di < |psi|::MAX_INSTS
-            terminates?
         {
             let src_ins: |psi|::Inst = ir.insts[di];
             let src_pid: u64 = src_ins.arg0;
@@ -2255,7 +2010,6 @@ public machine opt_pass_copy_prop_buf(
         pid: u64
     )
         requires dst < |psi|::MAX_VALS, dst < alias.length, pid < pv.length
-        terminates?
     {
         let cur: u64 = pv[pid] as u64;
         transition {
@@ -2275,7 +2029,6 @@ public machine opt_pass_copy_prop_buf(
         src: u64
     )
         requires dst < alias.length, src < |psi|::MAX_VALS
-        terminates?
     {
         let root: u64 = resolve_alias(alias, src);
         match root > 0 && root < |psi|::MAX_VALS && root != dst {
@@ -2322,9 +2075,7 @@ machine gvn_resolve_op(
     ir: @|psi|::TerminalMachine,
     alias: @[u16],
     v: u64
-) -> GvnOp
-    terminates?
-{
+) -> GvnOp {
     let r: u64 = resolve_alias(alias, v);
     transition r > 0 && r < |psi|::MAX_VALS {
         true -> check_const(ir, r),
@@ -2335,7 +2086,6 @@ machine gvn_resolve_op(
         r: u64
     ) -> GvnOp
         requires r < |psi|::MAX_VALS
-        terminates?
     {
         let di: u64 = ir.vals[r].def_inst;
         transition di > 0 && di < |psi|::MAX_INSTS {
@@ -2349,7 +2099,6 @@ machine gvn_resolve_op(
         di: u64
     ) -> GvnOp
         requires di < |psi|::MAX_INSTS
-        terminates?
     {
         let def: |psi|::Inst = ir.insts[di];
         let is_er: bool = (ir.inst_flags[di] & |psi|::INST_ERASED) != 0;
@@ -2363,18 +2112,14 @@ machine gvn_resolve_op(
 machine gvn_op_lt(
     a: GvnOp,
     b: GvnOp
-) -> bool
-    terminates?
-{
+) -> bool {
     a.is_const < b.is_const || (a.is_const == b.is_const && a.ty < b.ty) || (a.is_const == b.is_const && a.ty == b.ty && a.val < b.val)
 }
 
 machine gvn_resolve_imm(
     alias: @[u16],
     ins: |psi|::Inst
-) -> u64
-    terminates?
-{
+) -> u64 {
     let pk: u64 = ins.imm & 255;
     let aux: u64 = ins.imm >> 8;
     transition ins.op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(pk) == 4 {
@@ -2394,9 +2139,7 @@ machine gvn_resolve_imm(
 machine gvn_dag_idom(
     ir: @|psi|::TerminalMachine,
     idom: @mutable [u16; 256]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition ir.block_count >= 1 && ir.block_count < 256 {
         true -> {
             idom[1] = 1;
@@ -2409,42 +2152,35 @@ machine gvn_dag_idom(
         idom: @mutable [u16; 256],
         u: u64
     ) -> bool
-        terminates?
+        requires u <= 256
+        terminates by 256u64 - u
     {
         transition u <= ir.block_count && u < 256 {
-            true -> step_u(ir, idom, u),
+            true -> {
+                let reached: bool = u == 1 || idom[u] != 0;
+                let blk: |psi|::Block = ir.blocks[u];
+                let ti: u64 = match blk.term_inst > 0 && blk.term_inst < |psi|::MAX_INSTS {
+                    true -> blk.term_inst,
+                    _ ->
+                        match blk.inst_count > 0 && blk.first_inst < |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS - blk.first_inst {
+                            true -> (blk.first_inst + blk.inst_count - 1),
+                            _ -> 0
+                        }
+                };
+                let ok: bool = match !reached {
+                    true -> true,
+                    _ ->
+                        match ti > 0 && ti < |psi|::MAX_INSTS {
+                            true -> apply_term(ir, idom, u, ti),
+                            _ -> (ir.block_count == 1)
+                        }
+                };
+                match ok {
+                    true -> scan_u(ir, idom, u + 1),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step_u(
-        ir: @|psi|::TerminalMachine,
-        idom: @mutable [u16; 256],
-        u: u64
-    ) -> bool
-        requires u < 256
-        terminates?
-    {
-        let reached: bool = u == 1 || idom[u] != 0;
-        let blk: |psi|::Block = ir.blocks[u];
-        let ti: u64 = match blk.term_inst > 0 && blk.term_inst < |psi|::MAX_INSTS {
-            true -> blk.term_inst,
-            _ ->
-                match blk.inst_count > 0 && blk.first_inst < |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS - blk.first_inst {
-                    true -> (blk.first_inst + blk.inst_count - 1),
-                    _ -> 0
-                }
-        };
-        let ok: bool = match !reached {
-            true -> true,
-            _ ->
-                match ti > 0 && ti < |psi|::MAX_INSTS {
-                    true -> apply_term(ir, idom, u, ti),
-                    _ -> (ir.block_count == 1)
-                }
-        };
-        transition ok {
-            true -> scan_u(ir, idom, u + 1),
-            _ -> false
         }
     }
     machine apply_term(
@@ -2454,7 +2190,6 @@ machine gvn_dag_idom(
         ti: u64
     ) -> bool
         requires u < 256, ti < |psi|::MAX_INSTS
-        terminates?
     {
         let ins: |psi|::Inst = ir.insts[ti];
         let erased: bool = (ir.inst_flags[ti] & |psi|::INST_ERASED) != 0;
@@ -2478,7 +2213,6 @@ machine gvn_dag_idom(
         tgt: u64
     ) -> bool
         requires u < 256
-        terminates?
     {
         transition {
             tgt == 0 -> false,
@@ -2493,7 +2227,6 @@ machine gvn_dag_idom(
         tgt: u64
     ) -> bool
         requires u < 256, tgt < 256
-        terminates?
     {
         let cur: u64 = idom[tgt] as u64;
         let lca: u64 = dag_lca(idom, cur, u, 0);
@@ -2513,10 +2246,21 @@ machine gvn_dag_idom(
         b: u64,
         steps: u64
     ) -> u64
-        terminates?
+        requires steps <= 256
+        terminates by 256u64 - steps
     {
         transition a != b && a > 0 && a < 256 && b > 0 && b < 256 && steps < 256 {
-            true -> step_lca(idom, a, b, steps),
+            true -> {
+                let na: u64 = match a > b {
+                    true -> (idom[a] as u64),
+                    _ -> a
+                };
+                let nb: u64 = match b > a {
+                    true -> (idom[b] as u64),
+                    _ -> b
+                };
+                dag_lca(idom, na, nb, steps + 1)
+            },
             _ ->
                 match a == b {
                     true -> a,
@@ -2524,34 +2268,13 @@ machine gvn_dag_idom(
                 }
         }
     }
-    machine step_lca(
-        idom: @[u16; 256],
-        a: u64,
-        b: u64,
-        steps: u64
-    ) -> u64
-        requires a < 256, b < 256, steps < 256
-        terminates?
-    {
-        let na: u64 = match a > b {
-            true -> (idom[a] as u64),
-            _ -> a
-        };
-        let nb: u64 = match b > a {
-            true -> (idom[b] as u64),
-            _ -> b
-        };
-        dag_lca(idom, na, nb, steps + 1)
-    }
 }
 
 public machine opt_pass_gvn_buf(
     ir: @mutable |psi|::TerminalMachine,
     stats: @mutable PsiOptStats,
     alias: @mutable [u16]
-)
-    terminates?
-{
+) {
     clr_u16_slice(alias, 1, ir.val_count);
     mutable tbl: GvnTable;
     mutable idom: [u16; 256];
@@ -2585,40 +2308,26 @@ public machine opt_pass_gvn_buf(
         stats: @mutable PsiOptStats,
         steps: u64
     )
-        terminates?
+        requires steps <= 1024
+        terminates by 1024u64 - steps
     {
         transition stk.sp > 0 && stk.sp <= 512 && steps < 1024 {
-            true -> step_dfs(ir, alias, idom, stk, tbl, any_e, stats, steps),
+            true -> {
+                let top: u64 = stk.sp - 1;
+                stk.sp = top;
+                let k: u8 = stk.kind[top];
+                let b: u64 = stk.blk[top] as u64;
+                let m: u64 = stk.mark[top] as u64;
+                match k == 0 && b > 0 && b <= ir.block_count && b < |psi|::MAX_BLOCKS {
+                    true -> enter_blk(ir, alias, idom, stk, tbl, any_e, stats, b),
+                    _ -> {
+                        tbl.count = m;
+                    }
+                };
+                walk_dfs(ir, alias, idom, stk, tbl, any_e, stats, steps + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_dfs(
-        ir: @mutable |psi|::TerminalMachine,
-        alias: @mutable [u16],
-        idom: @[u16; 256],
-        stk: @mutable GvnDfsStack,
-        tbl: @mutable GvnTable,
-        any_e: @mutable bool,
-        stats: @mutable PsiOptStats,
-        steps: u64
-    )
-        requires stk.sp > 0, stk.sp <= 512, steps < 1024
-        terminates?
-    {
-        let top: u64 = stk.sp - 1;
-        stk.sp = top;
-        let k: u8 = stk.kind[top];
-        let b: u64 = stk.blk[top] as u64;
-        let m: u64 = stk.mark[top] as u64;
-        match k == 0 && b > 0 && b <= ir.block_count && b < |psi|::MAX_BLOCKS {
-            true -> enter_blk(ir, alias, idom, stk, tbl, any_e, stats, b),
-            _ -> {
-                tbl.count = m;
-            }
-        };
-        transition {
-            _ -> walk_dfs(ir, alias, idom, stk, tbl, any_e, stats, steps + 1)
         }
     }
     machine enter_blk(
@@ -2632,7 +2341,6 @@ public machine opt_pass_gvn_buf(
         b: u64
     )
         requires b < |psi|::MAX_BLOCKS
-        terminates?
     {
         let mark: u64 = tbl.count;
         let sp0: u64 = stk.sp;
@@ -2666,36 +2374,25 @@ public machine opt_pass_gvn_buf(
         parent: u64,
         c: u64
     )
-        terminates?
+        terminates by c
     {
         transition c > parent && c < 256 {
-            true -> step_ch(idom, stk, parent, c),
-            _ -> {
-            }
-        }
-    }
-    machine step_ch(
-        idom: @[u16; 256],
-        stk: @mutable GvnDfsStack,
-        parent: u64,
-        c: u64
-    )
-        requires c > parent, c < 256
-        terminates?
-    {
-        let sp: u64 = stk.sp;
-        match (idom[c] as u64) == parent && sp < 512 {
             true -> {
-                stk.kind[sp] = 0;
-                stk.blk[sp] = c as u16;
-                stk.mark[sp] = 0;
-                stk.sp = sp + 1;
+                let sp: u64 = stk.sp;
+                match (idom[c] as u64) == parent && sp < 512 {
+                    true -> {
+                        stk.kind[sp] = 0;
+                        stk.blk[sp] = c as u16;
+                        stk.mark[sp] = 0;
+                        stk.sp = sp + 1;
+                    },
+                    _ -> {
+                    }
+                };
+                push_children(idom, stk, parent, c - 1)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> push_children(idom, stk, parent, c - 1)
         }
     }
     machine walk_blks(
@@ -2706,35 +2403,23 @@ public machine opt_pass_gvn_buf(
         stats: @mutable PsiOptStats,
         b: u64
     )
-        terminates?
+        requires b <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - b
     {
         transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
-            true -> step_b(ir, alias, tbl, any_e, stats, b),
+            true -> {
+                tbl.count = 0;
+                let blk: |psi|::Block = ir.blocks[b];
+                let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
+                match ok_rng {
+                    true -> walk_i(ir, alias, tbl, any_e, stats, blk.first_inst, blk.first_inst + blk.inst_count),
+                    _ -> {
+                    }
+                };
+                walk_blks(ir, alias, tbl, any_e, stats, b + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_b(
-        ir: @mutable |psi|::TerminalMachine,
-        alias: @mutable [u16],
-        tbl: @mutable GvnTable,
-        any_e: @mutable bool,
-        stats: @mutable PsiOptStats,
-        b: u64
-    )
-        requires b < |psi|::MAX_BLOCKS
-        terminates?
-    {
-        tbl.count = 0;
-        let blk: |psi|::Block = ir.blocks[b];
-        let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
-        match ok_rng {
-            true -> walk_i(ir, alias, tbl, any_e, stats, blk.first_inst, blk.first_inst + blk.inst_count),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> walk_blks(ir, alias, tbl, any_e, stats, b + 1)
         }
     }
     machine walk_i(
@@ -2746,35 +2431,22 @@ public machine opt_pass_gvn_buf(
         idx: u64,
         end_i: u64
     )
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx < end_i && idx < |psi|::MAX_INSTS {
-            true -> step_i(ir, alias, tbl, any_e, stats, idx, end_i),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+                match !is_er && is_gvn_pure_op(ins.op) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ins.dst < alias.length {
+                    true -> handle_gvn(ir, alias, tbl, any_e, stats, idx, ins),
+                    _ -> {
+                    }
+                };
+                walk_i(ir, alias, tbl, any_e, stats, idx + 1, end_i)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_i(
-        ir: @mutable |psi|::TerminalMachine,
-        alias: @mutable [u16],
-        tbl: @mutable GvnTable,
-        any_e: @mutable bool,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        end_i: u64
-    )
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-        match !is_er && is_gvn_pure_op(ins.op) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ins.dst < alias.length {
-            true -> handle_gvn(ir, alias, tbl, any_e, stats, idx, ins),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> walk_i(ir, alias, tbl, any_e, stats, idx + 1, end_i)
         }
     }
     machine handle_gvn(
@@ -2787,7 +2459,6 @@ public machine opt_pass_gvn_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < |psi|::MAX_VALS, ins.dst < alias.length
-        terminates?
     {
         let o0: GvnOp = gvn_resolve_op(ir, alias, ins.arg0);
         let o1: GvnOp = gvn_resolve_op(ir, alias, ins.arg1);
@@ -2816,29 +2487,17 @@ public machine opt_pass_gvn_buf(
         imm_k: u64,
         i: u64
     ) -> u64
-        terminates?
+        requires i <= 64
+        terminates by 64u64 - i
     {
         transition i < tbl.count && i < 64 {
-            true -> step_lk(tbl, op, ty, c0, c1, imm_k, i),
+            true ->
+                match tbl.op[i] == op && tbl.ty[i] == ty && tbl.imm[i] == imm_k && tbl.k0[i] == c0.is_const && tbl.ty0[i] == c0.ty && tbl.a0[i] == c0.val
+                        && tbl.k1[i] == c1.is_const && tbl.ty1[i] == c1.ty && tbl.a1[i] == c1.val {
+                    true -> (tbl.dst[i] as u64),
+                    _ -> lookup_gvn(tbl, op, ty, c0, c1, imm_k, i + 1)
+                },
             _ -> 0
-        }
-    }
-    machine step_lk(
-        tbl: @GvnTable,
-        op: u8,
-        ty: u16,
-        c0: GvnOp,
-        c1: GvnOp,
-        imm_k: u64,
-        i: u64
-    ) -> u64
-        requires i < 64
-        terminates?
-    {
-        transition tbl.op[i] == op && tbl.ty[i] == ty && tbl.imm[i] == imm_k && tbl.k0[i] == c0.is_const && tbl.ty0[i] == c0.ty && tbl.a0[i] == c0.val
-                && tbl.k1[i] == c1.is_const && tbl.ty1[i] == c1.ty && tbl.a1[i] == c1.val {
-            true -> (tbl.dst[i] as u64),
-            _ -> lookup_gvn(tbl, op, ty, c0, c1, imm_k, i + 1)
         }
     }
     machine elim_dup(
@@ -2851,7 +2510,6 @@ public machine opt_pass_gvn_buf(
         canon: u64
     )
         requires idx < |psi|::MAX_INSTS, dst < alias.length, canon < |psi|::MAX_VALS
-        terminates?
     {
         alias[dst] = canon as u16;
         ir.insts[idx].op = |psi|::OP_NOP;
@@ -2871,7 +2529,6 @@ public machine opt_pass_gvn_buf(
         dst: u64
     )
         requires dst < |psi|::MAX_VALS
-        terminates?
     {
         let n: u64 = tbl.count;
         transition n < 64 {
@@ -2891,7 +2548,6 @@ public machine opt_pass_gvn_buf(
         dst: u64
     )
         requires n < 64, dst < |psi|::MAX_VALS
-        terminates?
     {
         tbl.op[n] = op;
         tbl.ty[n] = ty;
@@ -2913,9 +2569,7 @@ public machine opt_pass_dead_pure_buf(
     ir: @mutable |psi|::TerminalMachine,
     stats: @mutable PsiOptStats,
     uses: @mutable [u16]
-)
-    terminates?
-{
+) {
     clr_u16_slice(uses, 1, ir.val_count);
     count_all_uses(ir, uses, 1);
     count_call_arg_uses(ir, uses, 1);
@@ -2925,9 +2579,7 @@ public machine opt_pass_dead_pure_buf(
     machine inc_u(
         uses: @mutable [u16],
         v: u64
-    )
-        terminates?
-    {
+    ) {
         transition v > 0 && v < uses.length {
             true -> do_inc(uses, v),
             _ -> {
@@ -2939,7 +2591,6 @@ public machine opt_pass_dead_pure_buf(
         v: u64
     )
         requires v < uses.length
-        terminates?
     {
         let c: u16 = uses[v];
         match c < 65000 {
@@ -2953,9 +2604,7 @@ public machine opt_pass_dead_pure_buf(
     machine dec_u(
         uses: @mutable [u16],
         v: u64
-    )
-        terminates?
-    {
+    ) {
         transition v > 0 && v < uses.length {
             true -> do_dec(uses, v),
             _ -> {
@@ -2967,7 +2616,6 @@ public machine opt_pass_dead_pure_buf(
         v: u64
     )
         requires v < uses.length
-        terminates?
     {
         let c: u16 = uses[v];
         match c > 0 {
@@ -2983,62 +2631,53 @@ public machine opt_pass_dead_pure_buf(
         uses: @mutable [u16],
         idx: u64
     )
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_cu(ir, uses, idx),
-            _ -> {
-            }
-        }
-    }
-    machine step_cu(
-        ir: @|psi|::TerminalMachine,
-        uses: @mutable [u16],
-        idx: u64
-    )
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        let op: u8 = ins.op;
-        match op != |psi|::OP_NOP && op != |psi|::OP_CONST_INT && op != |psi|::OP_JUMP {
             true -> {
-                // Conservatively count arg0/arg1 (and imm for OP_SELECT) for all non-NOP ops,
-                // protecting every proof/assert/assume/call/store/branch/return operand:
-                match op != |psi|::OP_READ && op != |psi|::OP_BORROW && op != |psi|::OP_CALL {
-                    true -> inc_u(uses, ins.arg0),
-                    _ -> {
-                    }
-                };
-                match op != |psi|::OP_BRANCH && op != |psi|::OP_CALL && op != |psi|::OP_RETURN && op != |psi|::OP_STORE {
-                    true -> inc_u(uses, ins.arg1),
-                    _ -> {
-                    }
-                };
-                match op == |psi|::OP_SELECT {
-                    true -> inc_u(uses, ins.imm),
-                    _ -> {
-                    }
-                };
-                match op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4 {
-                    true -> inc_u(uses, ins.imm >> 8),
-                    _ -> {
-                    }
-                };
-                match op == |psi|::OP_MAKE_SUBSLICE {
+                let ins: |psi|::Inst = ir.insts[idx];
+                let op: u8 = ins.op;
+                match op != |psi|::OP_NOP && op != |psi|::OP_CONST_INT && op != |psi|::OP_JUMP {
                     true -> {
-                        inc_u(uses, (ins.imm >> 16) & 65535);
-                        inc_u(uses, ins.imm & 65535);
+                        // Conservatively count arg0/arg1 (and imm for OP_SELECT) for all non-NOP ops,
+                        // protecting every proof/assert/assume/call/store/branch/return operand:
+                        match op != |psi|::OP_READ && op != |psi|::OP_BORROW && op != |psi|::OP_CALL {
+                            true -> inc_u(uses, ins.arg0),
+                            _ -> {
+                            }
+                        };
+                        match op != |psi|::OP_BRANCH && op != |psi|::OP_CALL && op != |psi|::OP_RETURN && op != |psi|::OP_STORE {
+                            true -> inc_u(uses, ins.arg1),
+                            _ -> {
+                            }
+                        };
+                        match op == |psi|::OP_SELECT {
+                            true -> inc_u(uses, ins.imm),
+                            _ -> {
+                            }
+                        };
+                        match op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4 {
+                            true -> inc_u(uses, ins.imm >> 8),
+                            _ -> {
+                            }
+                        };
+                        match op == |psi|::OP_MAKE_SUBSLICE {
+                            true -> {
+                                inc_u(uses, (ins.imm >> 16) & 65535);
+                                inc_u(uses, ins.imm & 65535);
+                            },
+                            _ -> {
+                            }
+                        };
                     },
                     _ -> {
                     }
                 };
+                count_all_uses(ir, uses, idx + 1)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> count_all_uses(ir, uses, idx + 1)
         }
     }
     machine count_call_arg_uses(
@@ -3046,25 +2685,16 @@ public machine opt_pass_dead_pure_buf(
         uses: @mutable [u16],
         ca: u64
     )
-        terminates?
+        requires ca <= |psi|::MAX_CALL_ARGS
+        terminates by |psi|::MAX_CALL_ARGS - ca
     {
         transition ca <= ir.call_arg_count && ca < |psi|::MAX_CALL_ARGS {
-            true -> step_ca(ir, uses, ca),
+            true -> {
+                inc_u(uses, ir.call_args[ca]);
+                count_call_arg_uses(ir, uses, ca + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_ca(
-        ir: @|psi|::TerminalMachine,
-        uses: @mutable [u16],
-        ca: u64
-    )
-        requires ca < |psi|::MAX_CALL_ARGS
-        terminates?
-    {
-        inc_u(uses, ir.call_args[ca]);
-        transition {
-            _ -> count_call_arg_uses(ir, uses, ca + 1)
         }
     }
     machine sweep_dead(
@@ -3073,32 +2703,23 @@ public machine opt_pass_dead_pure_buf(
         stats: @mutable PsiOptStats,
         idx: u64
     )
-        terminates?
+        terminates by idx
     {
         transition idx >= 1 && idx < |psi|::MAX_INSTS {
-            true -> step_sw(ir, uses, stats, idx),
-            _ -> {
-            }
-        }
-    }
-    machine step_sw(
-        ir: @mutable |psi|::TerminalMachine,
-        uses: @mutable [u16],
-        stats: @mutable PsiOptStats,
-        idx: u64
-    )
-        requires idx >= 1, idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-        match !is_er && is_pure_dce_inst(ins) && ins.dst > 0 && ins.dst < uses.length {
-            true -> try_elim(ir, uses, stats, idx, ins),
-            _ -> {
-            }
-        };
-        transition idx > 1 {
-            true -> sweep_dead(ir, uses, stats, idx - 1),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                let is_er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+                match !is_er && is_pure_dce_inst(ins) && ins.dst > 0 && ins.dst < uses.length {
+                    true -> try_elim(ir, uses, stats, idx, ins),
+                    _ -> {
+                    }
+                };
+                match idx > 1 {
+                    true -> sweep_dead(ir, uses, stats, idx - 1),
+                    _ -> {
+                    }
+                }
+            },
             _ -> {
             }
         }
@@ -3111,7 +2732,6 @@ public machine opt_pass_dead_pure_buf(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS, ins.dst < uses.length
-        terminates?
     {
         match uses[ins.dst] == 0 {
             true -> {
@@ -3154,9 +2774,7 @@ public machine opt_pass_proof_elision(
     ir: @mutable |psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     stats: @mutable PsiOptStats
-)
-    terminates?
-{
+) {
     transition cs.ok {
         true -> walk_i(ir, cs, stats, 1),
         _ -> {
@@ -3168,27 +2786,17 @@ public machine opt_pass_proof_elision(
         stats: @mutable PsiOptStats,
         idx: u64
     )
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_i(ir, cs, stats, idx),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                try_elide(ir, cs, stats, idx, ins);
+                walk_i(ir, cs, stats, idx + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_i(
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        stats: @mutable PsiOptStats,
-        idx: u64
-    )
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        try_elide(ir, cs, stats, idx, ins);
-        transition {
-            _ -> walk_i(ir, cs, stats, idx + 1)
         }
     }
     machine try_elide(
@@ -3199,7 +2807,6 @@ public machine opt_pass_proof_elision(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS
-        terminates?
     {
         transition {
             (ins.op == |psi|::OP_ASSERT_REQ || ins.op == |psi|::OP_ASSERT_ENS) && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS ->
@@ -3217,7 +2824,6 @@ public machine opt_pass_proof_elision(
         pred_v: u64
     )
         requires idx < |psi|::MAX_INSTS, pred_v < 1024
-        terminates?
     {
         match cs.val_known[pred_v] == 1 && cs.val_lo[pred_v] == 1 && cs.val_hi[pred_v] == 1 && cs.val_lo_neg[pred_v] == 0 && cs.val_hi_neg[pred_v] == 0 {
             true -> {
@@ -3239,7 +2845,6 @@ public machine opt_pass_proof_elision(
         guard_v: u64
     )
         requires idx < |psi|::MAX_INSTS, guard_v < 1024
-        terminates?
     {
         match cs.val_known[guard_v] == 1 && cs.val_lo[guard_v] == 0 && cs.val_hi[guard_v] == 0 && cs.val_lo_neg[guard_v] == 0 && cs.val_hi_neg[guard_v] == 0 {
             true -> {
@@ -3260,47 +2865,34 @@ public machine opt_pass_proof_elision(
 public machine opt_pass_simd_fusion(
     ir: @mutable |psi|::TerminalMachine,
     stats: @mutable PsiOptStats
-)
-    terminates?
-{
+) {
     walk_f(ir, stats, 1)
     machine walk_f(
         ir: @mutable |psi|::TerminalMachine,
         stats: @mutable PsiOptStats,
         idx: u64
     )
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_f(ir, stats, idx),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[idx];
+                match ins.op == |psi|::OP_SIMD_PACKED {
+                    true -> try_fuse(ir, stats, idx, ins),
+                    _ -> {
+                    }
+                };
+                walk_f(ir, stats, idx + 1)
+            },
             _ -> {
             }
-        }
-    }
-    machine step_f(
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64
-    )
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[idx];
-        match ins.op == |psi|::OP_SIMD_PACKED {
-            true -> try_fuse(ir, stats, idx, ins),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> walk_f(ir, stats, idx + 1)
         }
     }
     machine def_of(
         ir: @|psi|::TerminalMachine,
         v: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition v > 0 && v < |psi|::MAX_VALS {
             true -> ir.vals[v].def_inst,
             _ -> 0
@@ -3313,7 +2905,6 @@ public machine opt_pass_simd_fusion(
         ins: |psi|::Inst
     )
         requires idx < |psi|::MAX_INSTS
-        terminates?
     {
         let pk: u64 = ins.imm & 255;
         let d0: u64 = def_of(ir, ins.arg0);
@@ -3336,7 +2927,6 @@ public machine opt_pass_simd_fusion(
         d1: u64
     )
         requires idx < |psi|::MAX_INSTS, d0 < 1024, d1 < 1024
-        terminates?
     {
         let i0: |psi|::Inst = ir.insts[d0];
         let i1: |psi|::Inst = ir.insts[d1];
@@ -3380,7 +2970,6 @@ public machine opt_pass_simd_fusion(
         d1: u64
     )
         requires idx < |psi|::MAX_INSTS
-        terminates?
     {
         transition {
             d1 > 0 && d1 < 1024 -> try_mla_side(ir, stats, idx, a0, d1),
@@ -3397,7 +2986,6 @@ public machine opt_pass_simd_fusion(
         mul_di: u64
     )
         requires idx < |psi|::MAX_INSTS, mul_di < 1024
-        terminates?
     {
         let mi: |psi|::Inst = ir.insts[mul_di];
         match mi.op == |psi|::OP_SIMD_PACKED && (mi.imm & 255) == |psi|::SIMD_PK_VPMULLD {
@@ -3422,7 +3010,6 @@ public machine opt_pass_simd_fusion(
         d1: u64
     )
         requires idx < |psi|::MAX_INSTS, d0 < 1024, d1 < 1024
-        terminates?
     {
         let i0: |psi|::Inst = ir.insts[d0];
         let i1: |psi|::Inst = ir.insts[d1];
@@ -3452,7 +3039,6 @@ public machine opt_pass_simd_fusion(
         d1: u64
     )
         requires idx < |psi|::MAX_INSTS, d0 < 1024, d1 < 1024
-        terminates?
     {
         let i0: |psi|::Inst = ir.insts[d0];
         let i1: |psi|::Inst = ir.insts[d1];
@@ -3481,7 +3067,6 @@ public machine opt_pass_simd_fusion(
         d0: u64
     )
         requires idx < |psi|::MAX_INSTS, d0 < 1024
-        terminates?
     {
         let i0: |psi|::Inst = ir.insts[d0];
         let c0: u64 = i0.imm >> 8;
@@ -3507,9 +3092,7 @@ public machine opt_pass_inline_leaf_call(
     caller: @mutable |psi|::TerminalMachine,
     callee: @|psi|::TerminalMachine,
     stats: @mutable PsiOptStats
-) -> u64
-    terminates?
-{
+) -> u64 {
     let eligible: bool = callee.ok && callee.block_count == 1 && callee.inst_count >= 1 && callee.inst_count <= 24 && callee.decl_id > 0 && callee.decl_id != caller.decl_id
         && is_acyclic_leaf(callee, 1);
     transition eligible {
@@ -3520,25 +3103,19 @@ public machine opt_pass_inline_leaf_call(
         c: @|psi|::TerminalMachine,
         idx: u64
     ) -> bool
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= c.inst_count && idx < |psi|::MAX_INSTS {
-            true -> chk_leaf_i(c, idx),
+            true -> {
+                let op: u8 = c.insts[idx].op;
+                let bad: bool = op == |psi|::OP_CALL || op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_BRANCH || op == |psi|::OP_JUMP;
+                match bad {
+                    true -> false,
+                    _ -> is_acyclic_leaf(c, idx + 1)
+                }
+            },
             _ -> true
-        }
-    }
-    machine chk_leaf_i(
-        c: @|psi|::TerminalMachine,
-        idx: u64
-    ) -> bool
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let op: u8 = c.insts[idx].op;
-        let bad: bool = op == |psi|::OP_CALL || op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_BRANCH || op == |psi|::OP_JUMP;
-        transition bad {
-            true -> false,
-            _ -> is_acyclic_leaf(c, idx + 1)
         }
     }
     machine scan_calls(
@@ -3548,29 +3125,21 @@ public machine opt_pass_inline_leaf_call(
         idx: u64,
         inlined: u64
     ) -> u64
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= caller.inst_count && idx < |psi|::MAX_INSTS && inlined < 16 {
-            true -> step_call(caller, callee, stats, idx, inlined),
+            true -> {
+                let ins: |psi|::Inst = caller.insts[idx];
+                let is_hit: bool = ins.op == |psi|::OP_CALL && ins.arg0 == callee.decl_id && caller.inst_count < 1000 && callee.inst_count < 1000 - caller.inst_count
+                    && caller.val_count < 1000 && callee.val_count < 1000 - caller.val_count;
+                let next_in: u64 = match is_hit {
+                    true -> do_inline(caller, callee, stats, idx, ins, inlined),
+                    _ -> inlined
+                };
+                scan_calls(caller, callee, stats, idx + 1, next_in)
+            },
             _ -> inlined
-        }
-    }
-    machine step_call(
-        caller: @mutable |psi|::TerminalMachine,
-        callee: @|psi|::TerminalMachine,
-        stats: @mutable PsiOptStats,
-        idx: u64,
-        inlined: u64
-    ) -> u64
-        requires idx < |psi|::MAX_INSTS, inlined < 16
-        terminates?
-    {
-        let ins: |psi|::Inst = caller.insts[idx];
-        let is_hit: bool = ins.op == |psi|::OP_CALL && ins.arg0 == callee.decl_id && caller.inst_count < 1000 && callee.inst_count < 1000 - caller.inst_count
-            && caller.val_count < 1000 && callee.val_count < 1000 - caller.val_count;
-        transition is_hit {
-            true -> do_inline(caller, callee, stats, idx, ins, inlined),
-            _ -> scan_calls(caller, callee, stats, idx + 1, inlined)
         }
     }
     machine do_inline(
@@ -3582,13 +3151,12 @@ public machine opt_pass_inline_leaf_call(
         inlined: u64
     ) -> u64
         requires idx < |psi|::MAX_INSTS, inlined < 16
-        terminates?
     {
         // Inline single-instruction packed-SIMD / pure leaf callees directly in-place at `idx`:
         let pk_idx: u64 = find_single_packed(callee, 1, 0);
         transition pk_idx > 0 && pk_idx < 1024 {
             true -> rewrite_packed_call(caller, callee, stats, idx, call_ins, pk_idx, inlined),
-            _ -> scan_calls(caller, callee, stats, idx + 1, inlined)
+            _ -> inlined
         }
     }
     machine find_single_packed(
@@ -3596,26 +3164,22 @@ public machine opt_pass_inline_leaf_call(
         idx: u64,
         found: u64
     ) -> u64
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= c.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_fp(c, idx, found),
+            true -> {
+                let op: u8 = c.insts[idx].op;
+                match op == |psi|::OP_SIMD_PACKED {
+                    true ->
+                        match found == 0 {
+                            true -> find_single_packed(c, idx + 1, idx),
+                            _ -> 0
+                        },
+                    _ -> find_single_packed(c, idx + 1, found)
+                }
+            },
             _ -> found
-        }
-    }
-    machine step_fp(
-        c: @|psi|::TerminalMachine,
-        idx: u64,
-        found: u64
-    ) -> u64
-        requires idx < |psi|::MAX_INSTS
-        terminates?
-    {
-        let op: u8 = c.insts[idx].op;
-        transition {
-            op == |psi|::OP_SIMD_PACKED && found == 0 -> find_single_packed(c, idx + 1, idx),
-            op == |psi|::OP_SIMD_PACKED -> 0,
-            _ -> find_single_packed(c, idx + 1, found)
         }
     }
     machine rewrite_packed_call(
@@ -3628,7 +3192,6 @@ public machine opt_pass_inline_leaf_call(
         inlined: u64
     ) -> u64
         requires idx < |psi|::MAX_INSTS, pk_idx < 1024, inlined < 16
-        terminates?
     {
         let pk_ins: |psi|::Inst = callee.insts[pk_idx];
         let pk: u64 = pk_ins.imm & 255;
@@ -3668,12 +3231,9 @@ public machine opt_pass_inline_leaf_call(
             _ -> {
             }
         };
-        let next_in: u64 = match ok {
+        match ok {
             true -> (inlined + 1),
             _ -> inlined
-        };
-        transition {
-            _ -> scan_calls(caller, callee, stats, idx + 1, next_in)
         }
     }
 }
@@ -3685,9 +3245,7 @@ machine opt_span_eq(
     start: u64,
     len: u64,
     lit: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition len == lit.length && start <= buf.length && len <= buf.length - start {
         true -> walk(buf, start, len, lit, 0),
         _ -> false
@@ -3699,27 +3257,16 @@ machine opt_span_eq(
         lit: @[u8],
         i: u64
     ) -> bool
-        requires start <= buf.length, len <= buf.length - start, len == lit.length
-        terminates?
+        requires start <= buf.length, len <= buf.length - start, len == lit.length, i <= len
+        terminates by len - i
     {
         transition i < len {
-            true -> step(buf, start, len, lit, i),
+            true ->
+                match buf[start + i] == lit[i] {
+                    true -> walk(buf, start, len, lit, i + 1),
+                    _ -> false
+                },
             _ -> true
-        }
-    }
-    machine step(
-        buf: @[u8],
-        start: u64,
-        len: u64,
-        lit: @[u8],
-        i: u64
-    ) -> bool
-        requires start <= buf.length, len <= buf.length - start, len == lit.length, i < len
-        terminates?
-    {
-        transition buf[start + i] == lit[i] {
-            true -> walk(buf, start, len, lit, i + 1),
-            _ -> false
         }
     }
 }
@@ -3728,9 +3275,7 @@ machine opt_bit_psi(
     buf: @[u8],
     start: u64,
     len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n0: [u8; 18] = "ControlFlowCleanup";
     let n1: [u8; 36] = "SparseConditionalConstantPropagation";
     let n2: [u8; 15] = "CopyPropagation";
@@ -3764,9 +3309,7 @@ machine opt_bit_backend_a(
     buf: @[u8],
     start: u64,
     len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n12: [u8; 36] = "SelectedIncomingU12ExactAddImmediate";
     let n13: [u8; 33] = "X86RelaxConditionalBranchesToRel8";
     let n14: [u8; 41] = "SelectedIncomingU12ExactSubtractImmediate";
@@ -3800,9 +3343,7 @@ machine opt_bit_backend_b(
     buf: @[u8],
     start: u64,
     len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n24: [u8; 54] = "Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand";
     let n25: [u8; 55] = "Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand";
     let n26: [u8; 35] = "SelectedIncomingU12CompareImmediate";
@@ -3836,9 +3377,7 @@ machine opt_bit_backend_c(
     buf: @[u8],
     start: u64,
     len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n36: [u8; 42] = "SelectedIncomingBitwiseAndOnesIdentityCopy";
     let n37: [u8; 64] = "SelectedIncomingWrappingRemainderZeroDividendZeroMaterialization";
     let n38: [u8; 58] = "SelectedIncomingExactDivideZeroDividendZeroMaterialization";
@@ -3870,9 +3409,7 @@ machine opt_bit_backend_d(
     buf: @[u8],
     start: u64,
     len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n47: [u8; 31] = "SelectedSameBlockCopyI64Removal";
     let n48: [u8; 33] = "SelectedRedundantExtensionRemoval";
     let n49: [u8; 25] = "SelectedAddressOffsetFold";
@@ -3908,9 +3445,7 @@ public machine psi_opt_pass_bit_span(
     buf: @[u8],
     start: u64,
     len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let b0: u64 = opt_bit_psi(buf, start, len);
     transition b0 != 0 {
         true -> b0,
@@ -3920,9 +3455,7 @@ public machine psi_opt_pass_bit_span(
         buf: @[u8],
         start: u64,
         len: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let b1: u64 = opt_bit_backend_a(buf, start, len);
         transition b1 != 0 {
             true -> b1,
@@ -3933,9 +3466,7 @@ public machine psi_opt_pass_bit_span(
         buf: @[u8],
         start: u64,
         len: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let b2: u64 = opt_bit_backend_b(buf, start, len);
         transition b2 != 0 {
             true -> b2,
@@ -3946,9 +3477,7 @@ public machine psi_opt_pass_bit_span(
         buf: @[u8],
         start: u64,
         len: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let b3: u64 = opt_bit_backend_c(buf, start, len);
         transition b3 != 0 {
             true -> b3,
@@ -3959,18 +3488,14 @@ public machine psi_opt_pass_bit_span(
 
 public machine psi_opt_pass_bit(
     name: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     psi_opt_pass_bit_span(name, 0, name.length)
 }
 
 public machine psi_opt_effective_mask(
     req_mask: u32,
     disable_mask: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     let dis_lo: u32 = (disable_mask & 4294967295u64) as u32;
     req_mask & (~dis_lo)
 }
@@ -3983,9 +3508,7 @@ public machine psi_opt_effective_mask(
 
 public machine opt_stats_needs_recheck(
     st: PsiOptStats
-) -> bool
-    terminates?
-{
+) -> bool {
     (st.cfg_cleaned | st.sccp_folded | st.copies_propagated | st.gvn_eliminated) != 0
 }
 
@@ -3995,9 +3518,7 @@ public machine optimize_checked_ir(
     cs: @mutable |cst|::CheckState,
     req_mask: u32,
     disable_mask: u64
-) -> PsiOptStats
-    terminates?
-{
+) -> PsiOptStats {
     mutable st: PsiOptStats = empty_opt_stats();
     let v_err: u8 = validate_opt_mask(req_mask);
     transition v_err != |cst|::CHK_OK {
@@ -4008,9 +3529,7 @@ public machine optimize_checked_ir(
     machine fail_st(
         st: @mutable PsiOptStats,
         code: u8
-    ) -> PsiOptStats
-        terminates?
-    {
+    ) -> PsiOptStats {
         st.ok = false;
         st.err_code = code;
         PsiOptStats {
@@ -4035,9 +3554,7 @@ public machine optimize_checked_ir(
         req_mask: u32,
         disable_mask: u64,
         st: @mutable PsiOptStats
-    ) -> PsiOptStats
-        terminates?
-    {
+    ) -> PsiOptStats {
         let eff_mask: u32 = psi_opt_effective_mask(req_mask, disable_mask);
         let did16: u16 = (ir.decl_id & 65535) as u16;
         st.preopt_slot = |arena|::push_preopt_summary(prog, did16, cs.derived_crashes, cs.derived_reaches, 0, eff_mask, 1);
@@ -4051,9 +3568,7 @@ public machine optimize_checked_ir(
     machine finish_identity(
         rolled: bool,
         st: @mutable PsiOptStats
-    ) -> PsiOptStats
-        terminates?
-    {
+    ) -> PsiOptStats {
         st.ok = true;
         st.err_code = |cst|::CHK_OK;
         st.rolled_back = rolled;
@@ -4079,9 +3594,7 @@ public machine optimize_checked_ir(
         eff_mask: u32,
         disable_mask: u64,
         st: @mutable PsiOptStats
-    ) -> PsiOptStats
-        terminates?
-    {
+    ) -> PsiOptStats {
         let simd_disabled: bool = (disable_mask & OPT_SIMD_FUSION) != 0;
         st.rolled_back = (eff_mask != req_mask) || simd_disabled;
         match (eff_mask & OPT_CFG_CLEANUP) != 0 {
