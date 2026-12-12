@@ -26,7 +26,6 @@ public machine read(
     operations: @mutable [|scalar|::ScalarOperation]
 ) -> SavedInput
     blocks?
-    terminates?
     crashes? Trap
     crashes? Abort
     reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
@@ -45,7 +44,6 @@ public machine read_with_arguments(
     arguments: @mutable [u64]
 ) -> SavedInput
     blocks?
-    terminates?
     crashes? Trap
     crashes? Abort
     reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
@@ -75,9 +73,7 @@ machine classify(
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
-) -> SavedInput
-    terminates?
-{
+) -> SavedInput {
     // The interpreter also writes a private module with no interned identities.
     // It predates saved PSIART and has its own bounded decoder.
     transition data.length <= interpreter_buffer.length && interpreter_header(data) {

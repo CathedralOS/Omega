@@ -9,7 +9,6 @@ public machine resolve_elf_image(
 ) -> u64
     blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-    terminates?
 {
     transition object.length > 0 && object.length < 256 && |bytes|::no_nul(object) {
         true -> blocks? resolve_name(object, output),
@@ -23,7 +22,6 @@ public machine resolve_elf_image(
         requires object.length > 0, object.length < 256, |bytes|::no_nul(object)
         blocks?
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-        terminates?
     {
         transition {
             object[0] == 47 -> blocks? probe_candidate("", object, output),
@@ -37,7 +35,8 @@ machine contains_slash(
     name: @[u8],
     index: u64
 ) -> bool
-    terminates?
+    requires index <= name.length
+    terminates by name.length - index
 {
     transition {
         index >= name.length -> false,
@@ -52,7 +51,6 @@ machine read_search_path(
 ) -> u64
     blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-    terminates?
 {
     mutable environment: [u8; 16384];
     let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open("/proc/self/environ" as + |paths|::Path);
@@ -61,7 +59,7 @@ machine read_search_path(
         _ -> 0
     };
     let found: u64 = match count > 0 && count <= 16384 {
-        true -> blocks? search_environment(@environment[..count], name, output, 0),
+        true -> blocks? search_environment(@environment[..count], name, output, 0, count),
         _ -> 0
     };
     transition found > 0 {
@@ -81,7 +79,6 @@ machine read_search_path(
     ) -> u64
         blocks?
         reaches |authority|::FilesystemContentRead
-        terminates?
     {
         let result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable output[..], 16384);
         _ = blocks? |filesystem|::Filesystem::close(file);
@@ -96,19 +93,21 @@ machine search_environment(
     environment: @[u8],
     name: @[u8],
     output: @mutable [u8; 256],
-    entry_start: u64
+    entry_start: u64,
+    steps: u64
 ) -> u64
+    requires entry_start <= environment.length
     blocks?
     reaches |authority|::FilesystemMetadataQuery
-    terminates?
+    terminates by steps
 {
     let entry_end: u64 = delimiter(environment, entry_start, 0);
     let key: @[u8] = "LD_LIBRARY_PATH=";
     transition {
-        entry_start >= entry_end || entry_end >= environment.length -> 0,
+        steps == 0 || entry_start >= entry_end || entry_end >= environment.length -> 0,
         entry_end - entry_start >= 16 && environment[entry_start..entry_start + 16] == key ->
-            blocks? search_directories(@environment[entry_start + 16..entry_end], name, output, 0),
-        _ -> blocks? search_environment(environment, name, output, entry_end + 1)
+            blocks? search_directories(@environment[entry_start + 16..entry_end], name, output, 0, entry_end - (entry_start + 16)),
+        _ -> blocks? search_environment(environment, name, output, entry_end + 1, steps - 1)
     }
 }
 
@@ -116,19 +115,21 @@ machine search_directories(
     directories: @[u8],
     name: @[u8],
     output: @mutable [u8; 256],
-    directory_start: u64
+    directory_start: u64,
+    steps: u64
 ) -> u64
+    requires directory_start <= directories.length
     blocks?
     reaches |authority|::FilesystemMetadataQuery
-    terminates?
+    terminates by steps
 {
     let directory_end: u64 = delimiter(directories, directory_start, 58);
     let found: u64 = match directory_start < directory_end && directory_end <= directories.length && directories[directory_start] == 47 {
         true -> blocks? probe_candidate(@directories[directory_start..directory_end], name, output),
         _ -> 0
     };
-    transition found == 0 && directory_end < directories.length {
-        true -> blocks? search_directories(directories, name, output, directory_end + 1),
+    transition found == 0 && directory_end < directories.length && steps > 0 {
+        true -> blocks? search_directories(directories, name, output, directory_end + 1, steps - 1),
         _ -> found
     }
 }
@@ -138,8 +139,8 @@ machine delimiter(
     index: u64,
     separator: u8
 ) -> u64
-    ensures result >= index
-    terminates?
+    requires index <= input.length
+    terminates by input.length - index
 {
     transition {
         index >= input.length || input[index] == separator -> index,
@@ -154,7 +155,6 @@ machine probe_candidate(
 ) -> u64
     blocks?
     reaches |authority|::FilesystemMetadataQuery
-    terminates?
 {
     let separator: u64 = match directory.length > 0 && directory[directory.length - 1] != 47 {
         true -> 1,
@@ -189,7 +189,6 @@ machine check_path(
 ) -> u64
     blocks?
     reaches |authority|::FilesystemMetadataQuery
-    terminates?
 {
     let found: u64 = match |bytes|::no_nul(path) {
         true -> blocks? stat_regular_file(path),
@@ -204,7 +203,6 @@ machine stat_regular_file(
     requires |bytes|::no_nul(path)
     blocks?
     reaches |authority|::FilesystemMetadataQuery
-    terminates?
 {
     let metadata: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path(path as + |paths|::Path);
     transition metadata {
@@ -223,8 +221,8 @@ machine copy_path(
     base: u64,
     index: u64
 )
-    requires base <= 256, input.length <= 256 - base
-    terminates?
+    requires base <= 256, input.length <= 256 - base, index <= input.length
+    terminates by input.length - index
 {
     transition index < input.length {
         true -> {
