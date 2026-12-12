@@ -11,6 +11,56 @@ pub(crate) struct Summary {
     pub(crate) storage_frame: StorageFrame,
 }
 
+/// One unknown observation on any return is enough to withhold a slot's
+/// backing. Positions stay in inventory order until all returns are checked.
+#[derive(Default)]
+struct UnknownResultSlots {
+    first: u64,
+    additional: Box<[u64]>,
+    count: usize,
+}
+
+impl UnknownResultSlots {
+    fn mark(&mut self, position: usize, slot_count: usize) {
+        debug_assert!(position < slot_count);
+        let word = if position < 64 {
+            &mut self.first
+        } else {
+            if self.additional.is_empty() {
+                self.additional = vec![0; slot_count.div_ceil(64) - 1].into_boxed_slice();
+            }
+            &mut self.additional[position / 64 - 1]
+        };
+        let mask = 1u64 << (position % 64);
+        if *word & mask == 0 {
+            *word |= mask;
+            self.count += 1;
+        }
+    }
+
+    fn separate(self, slots: &mut Vec<DescriptorResultSlot>) -> Vec<Vec<DescriptorPathSegment>> {
+        if self.count == 0 {
+            return Vec::new();
+        }
+        let mut paths = Vec::with_capacity(self.count);
+        let mut position = 0;
+        slots.retain_mut(|slot| {
+            let word = if position < 64 {
+                self.first
+            } else {
+                self.additional.get(position / 64 - 1).copied().unwrap_or(0)
+            };
+            let unknown = word & (1u64 << (position % 64)) != 0;
+            position += 1;
+            if unknown {
+                paths.push(std::mem::take(&mut slot.path));
+            }
+            !unknown
+        });
+        paths
+    }
+}
+
 /// The header declares which references a caller may receive. For a selected
 /// implementation, preserve any native formation's actual scalar backing so
 /// forwarding it cannot erase a known address in this call.
@@ -709,12 +759,11 @@ impl<'a> DescriptorDataflow<'a> {
             return Some((summary, true));
         }
         let mut result_cases: Option<super::super::case_flow::ResultCases> = None;
-        let mut unknown_results: Vec<Vec<DescriptorPathSegment>> = Vec::new();
         let mut result_contents: Option<Vec<DescriptorResultSlot>> = None;
         let mut has_borrow_source: Option<bool> = None;
-        let result = if let Some(returns) = &machine.returns {
+        let (result, unknown_results) = if let Some(returns) = &machine.returns {
             let mut slots: Option<Vec<DescriptorResultSlot>> = None;
-            let mut unknown_slot_flags: Vec<bool> = Vec::new();
+            let mut unknown_slots = UnknownResultSlots::default();
             let mut result_type = None;
             for (position, location) in returns {
                 if !location.path.is_empty() {
@@ -800,7 +849,6 @@ impl<'a> DescriptorDataflow<'a> {
                 }
                 let returned = inventory.slots;
                 let accumulated = slots.get_or_insert_with(|| {
-                    unknown_slot_flags.resize(returned.len(), false);
                     returned
                         .iter()
                         .map(|slot| DescriptorResultSlot {
@@ -809,10 +857,12 @@ impl<'a> DescriptorDataflow<'a> {
                         })
                         .collect()
                 });
-                if accumulated.len() != returned.len() {
+                let slot_count = returned.len();
+                if accumulated.len() != slot_count {
                     return None;
                 }
-                for (slot_idx, (slot, location)) in accumulated.iter_mut().zip(returned).enumerate()
+                for (slot_index, (slot, location)) in
+                    accumulated.iter_mut().zip(returned).enumerate()
                 {
                     if slot.path != location.path {
                         return None;
@@ -823,7 +873,7 @@ impl<'a> DescriptorDataflow<'a> {
                     // of the body: its effects are known, and only what
                     // backs this one slot is not.
                     let Some(origins) = self.read(machine, state, &location) else {
-                        unknown_slot_flags[slot_idx] = true;
+                        unknown_slots.mark(slot_index, slot_count);
                         continue;
                     };
                     if origins.is_empty() {
@@ -872,17 +922,7 @@ impl<'a> DescriptorDataflow<'a> {
                 return None;
             }
             let mut slots = slots?;
-            if unknown_slot_flags.iter().any(|&unknown| unknown) {
-                let mut kept = Vec::with_capacity(slots.len());
-                for (slot, unknown) in slots.into_iter().zip(unknown_slot_flags) {
-                    if unknown {
-                        unknown_results.push(slot.path);
-                    } else {
-                        kept.push(slot);
-                    }
-                }
-                slots = kept;
-            }
+            let unknown_results = unknown_slots.separate(&mut slots);
             for slot in &mut slots {
                 if slot.origins.is_empty() {
                     if !result_type
@@ -897,9 +937,9 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
             DescriptorResultSlot::canonicalize(&mut slots)?;
-            Some(slots)
+            (Some(slots), unknown_results)
         } else {
-            None
+            (None, Vec::new())
         };
         let mut written: Vec<(usize, Vec<DescriptorContentsStep>, OriginSet)> = Vec::new();
         let mut unobserved = Vec::new();
@@ -1329,4 +1369,36 @@ fn selected_target_retains_native_backing_only_at_exact_invocation_paths() {
     assert!(slots[4] == body_slots[0]);
     assert!(selected.invalidates_contents && selected.effects.observed().is_none());
     assert!(direct_target_summary(&public).unwrap().result.slots() == Some(&declared));
+}
+
+#[test]
+fn unknown_results_preserve_inventory_order_across_returns() {
+    let path = |position: usize| vec![DescriptorPathSegment::FixedIndex((130 - position) as u64)];
+    let inventory = || {
+        (0..130)
+            .map(|position| DescriptorResultSlot {
+                path: path(position),
+                origins: vec![DescriptorStoredOrigin::Empty],
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for positions in [&[][..], &[63], &[129, 64, 0, 63, 64, 129]] {
+        let mut slots = inventory();
+        let mut unknown = UnknownResultSlots::default();
+        for &position in positions {
+            unknown.mark(position, slots.len());
+        }
+        let paths = unknown.separate(&mut slots);
+        let expected = (0..130)
+            .filter(|position| positions.contains(position))
+            .map(path);
+        assert!(paths.into_iter().eq(expected));
+        let known = inventory()
+            .into_iter()
+            .enumerate()
+            .filter(|(position, _)| !positions.contains(position))
+            .map(|(_, slot)| slot);
+        assert!(slots.into_iter().eq(known));
+    }
 }

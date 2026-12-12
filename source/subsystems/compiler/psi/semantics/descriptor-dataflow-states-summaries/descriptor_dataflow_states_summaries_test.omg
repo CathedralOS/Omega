@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -187,8 +186,7 @@ public machine test_boolean_argument_masks()
                 formals[index] = 10u64 + 3u64 * index;
                 fill_formals(formals, index + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }
@@ -229,6 +227,48 @@ machine slot(
     origins: u64
 ) -> |ss|::ResultSlotMask {
     |ss|::ResultSlotMask { path_id: path, origin_mask: origins }
+}
+
+public machine test_unknown_result_slots()
+    satisfies DescriptorDataflowStatesSummariesTests::run
+    crashes? Trap
+{
+    mutable slots: [|ss|::ResultSlotMask; 130];
+    mutable paths: [u64; 130];
+    mutable words: [u64; 3] = [0u64, 0u64, 0u64];
+    fill(@mutable slots[..], 0u64);
+    assert_true(|ss|::separate_unknown_results(@mutable slots[..], @words[..0u64], @mutable paths[..0u64]) == 0u64);
+    |ss|::mark_unknown_result(@mutable words[..], 63u64);
+    assert_true(|ss|::separate_unknown_results(@mutable slots[..], @words[..1u64], @mutable paths[..]) == 1u64);
+    assert_true(paths[0u64] == 67u64 && slots[63u64].path_id == 66u64 && slots[128u64].path_id == 1u64);
+
+    fill(@mutable slots[..], 0u64);
+    |ss|::mark_unknown_result(@mutable words[..], 129u64);
+    |ss|::mark_unknown_result(@mutable words[..], 64u64);
+    |ss|::mark_unknown_result(@mutable words[..], 0u64);
+    |ss|::mark_unknown_result(@mutable words[..], 64u64);
+    let unknown: u64 = |ss|::separate_unknown_results(@mutable slots[..], @words[..], @mutable paths[..]);
+    assert_true(unknown == 4u64);
+    assert_true(paths[0u64] == 130u64 && paths[1u64] == 67u64 && paths[2u64] == 66u64 && paths[3u64] == 1u64);
+    assert_true(slots[0u64].path_id == 129u64 && slots[61u64].path_id == 68u64);
+    assert_true(slots[62u64].path_id == 65u64 && slots[62u64].origin_mask == 66u64);
+    assert_true(slots[125u64].path_id == 2u64);
+
+    machine fill(
+        slots: @mutable [|ss|::ResultSlotMask],
+        position: u64
+    )
+        requires slots.length == 130u64 && position <= 130u64
+        terminates by 130u64 - position
+    {
+        transition position < 130u64 {
+            true -> {
+                slots[position] = slot(130u64 - position, position + 1u64);
+                fill(slots, position + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine test_selected_target_origins()
