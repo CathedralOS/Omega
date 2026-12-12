@@ -106,6 +106,8 @@ impl<'p> Converter<'p, '_> {
         relation: u32,
     ) -> Checked<[u32; 4]> {
         let program = self.program;
+        let ty = self.constant(carrier);
+        let related = self.constant(relation);
         let mut entries = [0u32; 4];
         for (slot, (name, count)) in [
             ("proofs_agree", 2u32),
@@ -136,7 +138,6 @@ impl<'p> Converter<'p, '_> {
                     "row of a quotient's equivalence that states other than one law",
                 ));
             };
-            let ty = self.constant(carrier);
             let stated = &self.signature.laws[law as usize];
             // A row may also take the binders of the relation's arrow, after
             // the values it relates (`pointwise`).
@@ -153,7 +154,6 @@ impl<'p> Converter<'p, '_> {
             }
             let binders = binders.unwrap_or(0) as u32;
             entries[slot] = stated.statement;
-            let related = self.constant(relation);
             let holds = |converter: &mut Self, left: u32, right: u32| {
                 let left = converter.variable(count - 1 - left);
                 let right = converter.variable(count - 1 - right);
@@ -192,16 +192,16 @@ impl<'p> Converter<'p, '_> {
                     holds(self, 0, 2),
                 ),
             };
-            let refusal = format!(
-                "the proved equality is not the `{name}` law that the quotient `{}` needs of `{}`",
-                self.name(quotient.declaration),
-                quotient.relation_name,
-            );
             if binders > 0 {
                 entries[slot] =
                     self.pointwise(id, law, vec![ty; count as usize], premises, goal, binders)?;
                 continue;
             }
+            let refusal = format!(
+                "the proved equality is not the `{name}` law that the quotient `{}` needs of `{}`",
+                self.name(quotient.declaration),
+                quotient.relation_name,
+            );
             self.signature.laws[law as usize].declared = Some(DeclaredLaw {
                 premises,
                 goal,
