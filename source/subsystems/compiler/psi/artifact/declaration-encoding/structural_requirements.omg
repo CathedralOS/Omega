@@ -1,0 +1,161 @@
+// Structural requirements use List<Proposition> in structural_type_wire.rs.
+// Preserve the entire ordered list, including the count, in the input buffer.
+// Successful framing does not establish the truth or semantic order of a clause.
+
+use error.omg as err;
+use wire.omg as w;
+use terms_table_and_fields.omg as table;
+use integer_term_leaves.omg as leaf;
+use structural_fields.omg as sf;
+
+public data ReadRequirements [copy] {
+    status: u8;
+    start: u64;
+    end: u64;
+    clause_count: u64;
+}
+
+public machine decode_structural_requirements(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable [|sf|::CanonicalStructuralSegment]
+) -> ReadRequirements {
+    let start: u64 = reader.offset;
+    let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1);
+    let status: u8 = match count.status == |err|::CODEC_OK {
+        false -> count.status,
+        true ->
+            match count.value == 0 {
+                true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                false -> clauses(reader, bytes, scratch, count.value)
+            }
+    };
+    match status == |err|::CODEC_OK {
+        true -> ReadRequirements {
+                status: status,
+                start: start,
+                end: reader.offset,
+                clause_count: count.value
+            },
+        false -> ReadRequirements { status: status, start: 0, end: 0, clause_count: 0 }
+    }
+}
+
+machine clauses(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable [|sf|::CanonicalStructuralSegment],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    match remaining == 0 {
+        true -> |err|::CODEC_OK,
+        false -> {
+            let begin: |table|::TermTableBeginResult = |table|::term_table_begin(reader, bytes, 1);
+            match begin.status != |err|::CODEC_OK {
+                true -> begin.status,
+                false -> {
+                    mutable stack: |table|::TermTableStack = begin.stack;
+                    let status: u8 = rows(reader, bytes, scratch, @mutable stack, begin.stack.row_count);
+                    match status == |err|::CODEC_OK {
+                        false -> status,
+                        true -> clauses(reader, bytes, scratch, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Each table must reduce to exactly one root. Child handles name the
+// unconsumed rows at the top of this clause's own stack, in wire order.
+machine rows(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable [|sf|::CanonicalStructuralSegment],
+    stack: @mutable |table|::TermTableStack,
+    remaining: u32
+) -> u8
+    terminates by remaining
+{
+    match remaining == 0 {
+        true -> |table|::term_table_finish_single_root(stack),
+        false -> {
+            let tag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+            let body: u8 = match tag.status == |err|::CODEC_OK {
+                false -> tag.status,
+                true -> read_row(reader, bytes, scratch, stack, tag.value)
+            };
+            match body != |err|::CODEC_OK {
+                true -> body,
+                false -> {
+                    let pushed: u8 = |table|::term_table_push_row(stack);
+                    match pushed != |err|::CODEC_OK {
+                        true -> pushed,
+                        false -> rows(reader, bytes, scratch, stack, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tags and field order follow terms/proposition.rs. Each scalar operand
+// carries its own term table. Unsupported operand families fail closed.
+machine read_row(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable [|sf|::CanonicalStructuralSegment],
+    stack: @mutable |table|::TermTableStack,
+    tag: u8
+) -> u8 {
+    transition {
+        tag == 1 || tag == 2 -> |err|::CODEC_OK,
+        tag == 3 -> |w|::read_id(reader, bytes).status,
+        tag >= 4 && tag <= 6 -> {
+            mutable operand: |leaf|::IntegerLeaf;
+            let left: u8 = |leaf|::decode_integer_leaf(reader, bytes, scratch, @mutable operand);
+            match left == |err|::CODEC_OK {
+                false -> left,
+                true -> |leaf|::decode_integer_leaf(reader, bytes, scratch, @mutable operand)
+            }
+        },
+        tag == 7 || tag == 10 -> {
+            let members: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4);
+            match members.status == |err|::CODEC_OK {
+                false -> members.status,
+                true -> |table|::term_table_take_n(stack, reader, bytes, members.value)
+            }
+        },
+        tag == 8 -> |table|::term_table_take_n(stack, reader, bytes, 2),
+        tag == 13 -> {
+            let root: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+            match root.status == |err|::CODEC_OK {
+                false -> root.status,
+                true -> {
+                    let path: |w|::ReadU64Result = |sf|::decode_canonical_structural_path(reader, bytes, scratch);
+                    match path.status == |err|::CODEC_OK {
+                        false -> path.status,
+                        true -> |w|::read_id(reader, bytes).status
+                    }
+                }
+            }
+        },
+        tag == 24 || tag == 26 || tag == 27 -> |table|::term_table_take_n(stack, reader, bytes, 1),
+        tag == 25 -> {
+            let carrier: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+            match carrier.status == |err|::CODEC_OK {
+                false -> carrier.status,
+                true -> {
+                    let binder: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    match binder.status == |err|::CODEC_OK {
+                        false -> binder.status,
+                        true -> |table|::term_table_take_n(stack, reader, bytes, 1)
+                    }
+                }
+            }
+        },
+        _ -> |err|::CODEC_ERR_INVALID_TAG
+    }
+}

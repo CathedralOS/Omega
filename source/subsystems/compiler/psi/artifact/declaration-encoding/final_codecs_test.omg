@@ -7,6 +7,7 @@ use structural_fields.omg as sf;
 use quotients.omg as qt;
 use content_projections.omg as cp;
 use integer_term_leaves.omg as leaf;
+use structural_requirements.omg as clauses;
 
 public data FinalCodecsTestBufs {
     wire_a: [u8; 512];
@@ -169,6 +170,86 @@ public machine test_integer_leaf_paths_and_refusals(
         mutable r: |w|::WireReader = |w|::reader_new();
         mutable row: |leaf|::IntegerLeaf;
         assert_check(|leaf|::decode_integer_leaf(@mutable r, bytes, @mutable scratch.field_out.segments[..], @mutable row) == expected);
+    }
+}
+
+public machine test_structural_requirements_preserve_order_and_extent(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    // Truth and Falsehood are distinct tables in the Rust record fixture.
+    let bytes: @[u8] = "\xff\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x02\xaa";
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    reader.offset = 1;
+    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable bufs.field_out.segments[..]);
+    assert_check(span.status == |err|::CODEC_OK && span.clause_count == 2);
+    assert_check(span.start == 1 && span.end == 15 && reader.offset == span.end);
+    assert_check(|w|::read_u8(@mutable reader, bytes).value == 170);
+}
+
+public machine test_requirement_connectives_and_membership(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    // Rows 1 and 2 form a conjunction. The disjunction consumes rows 0 and 3.
+    let nested: @[u8] = "\x01\0\0\0\x05\0\0\0\x02\x01\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x0b\0\0\0\0\0\0\0\x07\x02\0\0\0\x01\0\0\0\x02\0\0\0\x0a\x02\0\0\0\0\0\0\0\x03\0\0\0";
+    // Atom implies truth. Wrap it with IsMere, Squash, Boxed and Universal.
+    let unary: @[u8] = "\x01\0\0\0\x07\0\0\0\x03\x01\0\0\0\0\0\0\0\x01\x08\0\0\0\0\x01\0\0\0\x18\x02\0\0\0\x1a\x03\0\0\0\x1b\x04\0\0\0\x19\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x05\0\0\0";
+    check_list(bufs, nested);
+    check_list(bufs, unary);
+    // One LessOrEqual with a projected current field and a compact integer.
+    check_list(
+        bufs,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x48\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    );
+
+    machine check_list(
+        scratch: @mutable FinalCodecsTestBufs,
+        bytes: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable reader: |w|::WireReader = |w|::reader_new();
+        let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.field_out.segments[..]);
+        assert_check(span.status == |err|::CODEC_OK && span.clause_count == 1 && span.start == 0 && span.end == bytes.length);
+    }
+}
+
+public machine test_requirement_table_refusals(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    let noncanonical: u8 = |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE;
+    reject(bufs, "\0\0\0\0", |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    reject(bufs, "\x01\0\0\0\0\0\0\0", noncanonical);
+    reject(bufs, "\x01\0\0\0\x02\0\0\0\x01\x02", noncanonical);
+    // The second clause cannot consume the first clause's root.
+    reject(bufs, "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x18\0\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    // Swapped, reused and forward child handles.
+    reject(bufs, "\x01\0\0\0\x03\0\0\0\x01\x02\x08\x01\0\0\0\0\0\0\0", noncanonical);
+    reject(bufs, "\x01\0\0\0\x03\0\0\0\x01\x02\x07\x02\0\0\0\0\0\0\0\0\0\0\0", noncanonical);
+    reject(bufs, "\x01\0\0\0\x02\0\0\0\x01\x0a\x01\0\0\0\x01\0\0\0", |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_ZERO_IDENTITY);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x06\0\0\0\0", noncanonical);
+    reject(bufs, "\x01\0\0\0\x01\0\0\0\x07\x01\0\0\0", |err|::CODEC_ERR_UNEXPECTED_END);
+    reject(bufs, "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+
+    machine reject(
+        scratch: @mutable FinalCodecsTestBufs,
+        bytes: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable reader: |w|::WireReader = |w|::reader_new();
+        let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch.field_out.segments[..]);
+        assert_check(span.status == expected && span.clause_count == 0 && span.start == 0 && span.end == 0);
     }
 }
 
