@@ -136,23 +136,20 @@ fn requirements_satisfy<Node: RequirementNode>(
         .enumerate()
         .map(|(position, row)| ((row.carrier(), row.semantic_domain()), position))
         .collect();
-    if !index.is_sorted_by_key(|row| row.0) {
+    if index.len() > 1 && !index.is_sorted_by_key(|row| row.0) {
         index.sort_unstable_by_key(|row| row.0);
     }
     let mut answers: Vec<_> = rows.iter().map(&local).collect();
+    for pair in index.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            answers[pair[0].1] = false;
+            answers[pair[1].1] = false;
+        }
+    }
     let mut remaining = vec![0usize; rows.len()];
     let mut dependents = vec![Vec::new(); rows.len()];
+    let last_index = index.len() - 1;
     for (position, row) in rows.iter().enumerate() {
-        let own = index
-            .binary_search_by_key(&(row.carrier(), row.semantic_domain()), |row| row.0)
-            .expect("the index contains each input declaration");
-        if (own > 0 && index[own - 1].0 == index[own].0)
-            || index
-                .get(own + 1)
-                .is_some_and(|next| next.0 == index[own].0)
-        {
-            answers[position] = false;
-        }
         let Some(required) = row
             .required()
             .filter(|required| required.windows(2).all(|pair| pair[0] < pair[1]))
@@ -160,12 +157,37 @@ fn requirements_satisfy<Node: RequirementNode>(
             answers[position] = false;
             continue;
         };
-        for required in required {
-            let key = (row.carrier(), *required);
-            let Ok(found) = index.binary_search_by_key(&key, |row| row.0) else {
+        if required.is_empty() {
+            continue;
+        }
+        let carrier = row.carrier();
+        let mut dep_cursor = 0usize;
+        for &req in required {
+            let key = (carrier, req);
+            let found = if dep_cursor > last_index || key > index[last_index].0 {
+                answers[position] = false;
+                break;
+            } else if key <= index[dep_cursor].0 {
+                if key == index[dep_cursor].0 {
+                    Some(dep_cursor)
+                } else {
+                    None
+                }
+            } else if key == index[last_index].0 {
+                Some(last_index)
+            } else if dep_cursor + 1 >= last_index {
+                None
+            } else {
+                index[dep_cursor + 1..last_index]
+                    .binary_search_by_key(&key, |entry| entry.0)
+                    .ok()
+                    .map(|offset| dep_cursor + 1 + offset)
+            };
+            let Some(found) = found else {
                 answers[position] = false;
                 continue;
             };
+            dep_cursor = found + 1;
             if (found > 0 && index[found - 1].0 == key)
                 || index.get(found + 1).is_some_and(|next| next.0 == key)
             {
@@ -207,7 +229,9 @@ impl StructuralDomainDeclaration {
         }
         if domains.len() > 1 && !domains.windows(2).all(|pair| pair[0].id < pair[1].id) {
             let mut identities: Vec<_> = domains.iter().map(|row| row.id).collect();
-            identities.sort_unstable();
+            if !identities.is_sorted() {
+                identities.sort_unstable();
+            }
             if identities.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Vec::new();
             }
@@ -228,7 +252,7 @@ impl StructuralDomainDeclaration {
             .zip(answers)
             .filter_map(|(row, holds)| holds.then_some(row.id))
             .collect();
-        if !held.is_sorted() {
+        if held.len() > 1 && !held.is_sorted() {
             held.sort_unstable();
         }
         held

@@ -234,8 +234,33 @@ machine test_folded_constant_closure_validation_and_plan_inputs(
 
     require_true(|fc|::validate_folded_constant_closure(true, 1u64, @bufs.deps[..], 2u64, @bufs.req_non_empty[..], @bufs.cands[..], 1u64) == |fc|::FC_OK);
 
-    // Duplicate provider candidate rejected
-    bufs.cands[1u64] = bufs.cands[0u64];
+    // Multi-candidate sorted table (head/interior/tail) and unsorted fallback both resolve uniquely.
+    bufs.cands[0u64] = |fc|::ProviderCandidate {
+        boundary_id: 5u64,
+        machine_id: 1u64,
+        decl_id: 2u64,
+        requirement_id: 2u64
+    };
+    bufs.cands[1u64] = |fc|::ProviderCandidate {
+        boundary_id: 10u64,
+        machine_id: 20u64,
+        decl_id: 30u64,
+        requirement_id: 1u64
+    };
+    bufs.cands[2u64] = |fc|::ProviderCandidate {
+        boundary_id: 25u64,
+        machine_id: 99u64,
+        decl_id: 88u64,
+        requirement_id: 2u64
+    };
+    require_true(|fc|::validate_folded_constant_closure(true, 1u64, @bufs.deps[..], 2u64, @bufs.req_non_empty[..], @bufs.cands[..], 3u64) == |fc|::FC_OK);
+    let tmp_cand: |fc|::ProviderCandidate = bufs.cands[0u64];
+    bufs.cands[0u64] = bufs.cands[2u64];
+    bufs.cands[2u64] = tmp_cand;
+    require_true(|fc|::validate_folded_constant_closure(true, 1u64, @bufs.deps[..], 2u64, @bufs.req_non_empty[..], @bufs.cands[..], 3u64) == |fc|::FC_OK);
+
+    // Duplicate provider candidate rejected (on both sorted and unsorted candidate tables)
+    bufs.cands[0u64] = bufs.cands[1u64];
     require_true(|fc|::validate_folded_constant_closure(true, 1u64, @bufs.deps[..], 2u64, @bufs.req_non_empty[..], @bufs.cands[..], 2u64) == |fc|::FC_ERR_BAD_CANDIDATE);
 
     // validate_plan_inputs: exact match (in reversed order) succeeds

@@ -36,6 +36,39 @@ impl OpaqueStorageShapes {
     }
 }
 
+fn find_structural_type_sorted(
+    types: &[crate::StructuralTypeDeclaration],
+    id: semantic_vocabulary::StructuralTypeId,
+) -> Option<usize> {
+    if types.is_empty() {
+        return None;
+    }
+    if let Some(slot) = id
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && types.get(slot).is_some_and(|row| row.id == id)
+    {
+        return Some(slot);
+    }
+    let first = types[0].id;
+    if id <= first {
+        return (id == first).then_some(0);
+    }
+    let last_index = types.len() - 1;
+    let last = types[last_index].id;
+    if id >= last {
+        return (id == last).then_some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    types[1..last_index]
+        .binary_search_by_key(&id, |row| row.id)
+        .ok()
+        .map(|offset| 1 + offset)
+}
+
 impl Psi {
     /// The wire retains physical storage on both members of a selected pair.
     /// The guest may transport the opaque member, but only the carrier's own
@@ -45,11 +78,8 @@ impl Psi {
     pub fn take_opaque_storage_shapes(&mut self) -> Result<OpaqueStorageShapes, &'static str> {
         let mut shapes = Vec::with_capacity(self.types.opaque_representations.len());
         for relation in &self.types.opaque_representations {
-            let index = self
-                .types
-                .structural_types
-                .binary_search_by_key(&relation.opaque, |row| row.id)
-                .map_err(|_| "opaque representation lost its storage declaration")?;
+            let index = find_structural_type_sorted(&self.types.structural_types, relation.opaque)
+                .ok_or("opaque representation lost its storage declaration")?;
             let row = &self.types.structural_types[index];
             if shapes
                 .last()

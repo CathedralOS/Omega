@@ -37,17 +37,28 @@ impl FoldedConstantClosure {
             .filter(|dependency| dependency.target == target)
             .map(|dependency| dependency.plan)
             .collect();
-        expected.sort_unstable();
-        expected.dedup();
+        if expected.len() > 1 {
+            if !expected.is_sorted() {
+                expected.sort_unstable();
+            }
+            expected.dedup();
+        }
         if inputs.len() != expected.len() {
             return Err("folded constant selected realization closure is incomplete or repeated");
+        }
+        if inputs.is_empty() {
+            return Ok(());
         }
         let mut supplied: Vec<[u8; 32]> = inputs
             .iter()
             .map(|preimage| crate::digest_encoder::content_identity(preimage))
             .collect();
-        supplied.sort_unstable();
-        supplied.dedup();
+        if supplied.len() > 1 {
+            if !supplied.is_sorted() {
+                supplied.sort_unstable();
+            }
+            supplied.dedup();
+        }
         if supplied.len() != inputs.len() || supplied != expected {
             return Err(
                 "folded constant normalized plan input differs from its retained commitment",
@@ -70,6 +81,9 @@ impl FoldedConstantClosure {
         if self.dependencies.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err("folded constant dependencies are repeated or out of canonical order");
         }
+        let candidates = &module.interfaces.provider_candidates;
+        let candidates_sorted =
+            candidates.len() > 8 && candidates.is_sorted_by_key(|candidate| candidate.boundary);
         for dependency in &self.dependencies {
             if dependency.target.is_empty()
                 || dependency.plan == [0; 32]
@@ -83,18 +97,41 @@ impl FoldedConstantClosure {
             let Some(association) = &dependency.candidate else {
                 continue;
             };
-            let count = module
-                .interfaces
-                .provider_candidates
-                .iter()
-                .filter(|candidate| {
-                    candidate.boundary == association.boundary
-                        && candidate.candidate == association.machine
-                        && candidate.provider_declaration == association.declaration
-                        && candidate.source_requirement_identity == dependency.requirement
-                })
-                .take(2)
-                .count();
+            let count = if candidates_sorted {
+                if association.boundary < candidates[0].boundary
+                    || association.boundary > candidates[candidates.len() - 1].boundary
+                {
+                    0
+                } else {
+                    let start = if association.boundary == candidates[0].boundary {
+                        0
+                    } else {
+                        1 + candidates[1..]
+                            .partition_point(|candidate| candidate.boundary < association.boundary)
+                    };
+                    candidates[start..]
+                        .iter()
+                        .take_while(|candidate| candidate.boundary == association.boundary)
+                        .filter(|candidate| {
+                            candidate.candidate == association.machine
+                                && candidate.provider_declaration == association.declaration
+                                && candidate.source_requirement_identity == dependency.requirement
+                        })
+                        .take(2)
+                        .count()
+                }
+            } else {
+                candidates
+                    .iter()
+                    .filter(|candidate| {
+                        candidate.boundary == association.boundary
+                            && candidate.candidate == association.machine
+                            && candidate.provider_declaration == association.declaration
+                            && candidate.source_requirement_identity == dependency.requirement
+                    })
+                    .take(2)
+                    .count()
+            };
             if count != 1 {
                 return Err(
                     "folded constant dependency lost its exact checked candidate association",

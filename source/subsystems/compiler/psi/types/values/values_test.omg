@@ -226,7 +226,22 @@ machine signatures_and_opaque_storage_roundtrip_test()
     opq_ids[1u64] = 1u64;
     let bad_order: |opq|::SavedOpaqueShapes = |opq|::take_opaque_storage_shapes(@mutable types[..], 3u64, @opq_ids[..], 2u64);
 
+    // Reject missing opaque declaration (out-of-range high and interior gap on sparse ids)
+    mutable sparse_types: [|opq|::StructuralTypeRow; 3];
+    sparse_types[0u64] = types[0u64];
+    sparse_types[0u64].id = 10u64;
+    sparse_types[1u64] = types[1u64];
+    sparse_types[1u64].id = 20u64;
+    sparse_types[2u64] = types[1u64];
+    sparse_types[2u64].id = 30u64;
+    opq_ids[0u64] = 10u64;
+    opq_ids[1u64] = 20u64;
+    let sparse_ok: |opq|::SavedOpaqueShapes = |opq|::take_opaque_storage_shapes(@mutable sparse_types[..], 3u64, @opq_ids[..], 2u64);
+    let sparse_restored: u8 = |opq|::restore_opaque_storage_shapes(sparse_ok, @mutable sparse_types[..], 3u64);
+    opq_ids[0u64] = 25u64;
+    let bad_missing: |opq|::SavedOpaqueShapes = |opq|::take_opaque_storage_shapes(@mutable sparse_types[..], 3u64, @opq_ids[..], 1u64);
+
     require_true(|sig|::find_param_by_place(@params[..], 2u64, 20u64) == 1u64 && |sig|::param_is_unqualified_root(params[0u64]) && !|sig|::param_is_unqualified_root(params[1u64])
         && |sig|::ref_origin_has_parameter(up) && |sig|::ref_origin_access(up) == |sig|::ACCESS_MUTABLE && hidden_ok && restored_ok && bad_req.status == |opq|::OPAQUE_ERR_VISIBLE_CARRIER_OR_PRED
-        && bad_order.status == |opq|::OPAQUE_ERR_REORDERED);
+        && bad_order.status == |opq|::OPAQUE_ERR_REORDERED && sparse_ok.status == |opq|::OPAQUE_OK && sparse_restored == |opq|::OPAQUE_OK && bad_missing.status == |opq|::OPAQUE_ERR_MISSING_DECL);
 }

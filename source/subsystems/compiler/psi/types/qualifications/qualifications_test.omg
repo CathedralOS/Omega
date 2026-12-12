@@ -161,8 +161,12 @@ machine requirement_closure_and_content_independence_test()
     mutable out_ids: [u64; 8];
     let indep_count: u64 = |req|::content_independent_memberships(@rows[..], 6u64, @req_pool[..], @mutable out_ids[..]);
 
+    // Duplicate local domain id falls back from ascending fast path and rejects with 0.
+    rows[5u64].id = 1u64;
+    let dup_count: u64 = |req|::content_independent_memberships(@rows[..], 6u64, @req_pool[..], @mutable out_ids[..]);
+
     require_true(cl_d3.ok && cl_d3.complete && cl_d3.node_count == 3u64 && cl_d3_pruned.ok && cl_d3_pruned.complete && cl_d3_pruned.node_count == 2u64
-        && !cl_cycle.ok && !cl_unsorted.ok && indep_count == 2u64 && out_ids[0u64] == 1u64 && out_ids[1u64] == 2u64);
+        && !cl_cycle.ok && !cl_unsorted.ok && indep_count == 2u64 && out_ids[0u64] == 1u64 && out_ids[1u64] == 2u64 && dup_count == 0u64);
 }
 
 machine scalar_ranges_test()
