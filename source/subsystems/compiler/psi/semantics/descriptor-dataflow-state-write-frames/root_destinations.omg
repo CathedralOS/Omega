@@ -150,42 +150,6 @@ public machine rank_table_get(
     }
 }
 
-public data WeakParams [copy] {
-    case None;
-    case One(parameter: u64);
-    case Multiple;
-}
-
-public machine weak_params_insert(
-    previous: WeakParams,
-    parameter: u64
-) -> WeakParams
-    reaches none
-{
-    match previous {
-        WeakParams::None -> WeakParams::One { parameter: parameter },
-        WeakParams::One { parameter as existing } ->
-            match existing == parameter {
-                true -> previous,
-                false -> WeakParams::Multiple
-            },
-        WeakParams::Multiple -> previous
-    }
-}
-
-public machine weak_params_has_other_than(
-    previous: WeakParams,
-    parameter: u64
-) -> bool
-    reaches none
-{
-    match previous {
-        WeakParams::None -> false,
-        WeakParams::One { parameter as existing } -> existing != parameter,
-        WeakParams::Multiple -> true
-    }
-}
-
 public data DestPath [copy] {
     len: u64;
     segs: [u64; 4];
@@ -320,8 +284,11 @@ public machine dest_path_starts_with(
     }
 }
 
+// A strong write subsumes any weak alternatives of its own parameter.
+// Parameter zero is valid. Only rows inside the active prefix have writes.
 public data DestinationWrites [copy] {
-    case Weak(parameters: WeakParams);
+    case Weak(parameter: u64);
+    case MultipleWeak;
     case Strong(parameter: u64);
 }
 
@@ -387,8 +354,12 @@ public machine root_destinations_insert(
                 true -> DestinationWrites::Strong { parameter: parameter },
                 false ->
                     match previous {
-                        DestinationWrites::Strong { parameter as existing } -> previous,
-                        DestinationWrites::Weak { parameters as weak } -> DestinationWrites::Weak { parameters: weak_params_insert(weak, parameter) }
+                        DestinationWrites::Weak { parameter as existing } ->
+                            match existing == parameter {
+                                true -> previous,
+                                false -> DestinationWrites::MultipleWeak
+                            },
+                        _ -> previous
                     }
             };
             DestinationInsert { inserted: true, count: count }
@@ -397,7 +368,7 @@ public machine root_destinations_insert(
         _ -> {
             let writes: DestinationWrites = match strong {
                 true -> DestinationWrites::Strong { parameter: parameter },
-                false -> DestinationWrites::Weak { parameters: WeakParams::One { parameter: parameter } }
+                false -> DestinationWrites::Weak { parameter: parameter }
             };
             shift_right(rows, position, count);
             rows[position] = Destination { path: path, writes: writes };
@@ -433,8 +404,8 @@ machine overlaps_strict_path(
     reaches none
 {
     match writes {
-        DestinationWrites::Strong { parameter as existing } -> true,
-        DestinationWrites::Weak { parameters as weak } -> strong
+        DestinationWrites::Strong { parameter as _parameter } -> true,
+        _ -> strong
     }
 }
 
@@ -456,7 +427,8 @@ public machine root_destinations_accepts(
             let current: DestinationWrites = rows[position].writes;
             let compatible: bool = match current {
                 DestinationWrites::Strong { parameter as existing } -> !strong && existing == parameter,
-                DestinationWrites::Weak { parameters as weak } -> !strong || !weak_params_has_other_than(weak, parameter)
+                DestinationWrites::Weak { parameter as existing } -> !strong || existing == parameter,
+                DestinationWrites::MultipleWeak -> !strong
             };
             compatible && !descendant_conflict(rows, path, strong, position + 1u64)
         },
