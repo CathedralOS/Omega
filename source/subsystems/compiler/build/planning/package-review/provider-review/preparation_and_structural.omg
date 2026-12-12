@@ -157,3 +157,341 @@ public machine published_domains_match_declared(
             }
     }
 }
+
+public data DomainDefinitionEntry [copy] {
+    coordinate: u64;
+    is_public: bool;
+    package_id: u64;
+    is_alias: bool;
+    child_start: u64;
+    child_count: u64;
+}
+
+public data ExpandDomainsOutcome [copy] {
+    ok: bool;
+    declared_count: u64;
+}
+
+data SortedInsertOutcome [copy] {
+    inserted: bool;
+    overflow: bool;
+    new_len: u64;
+}
+
+machine lower_bound_u64(
+    values: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= values.length
+    ensures result >= lo && result <= hi
+    terminates by hi - lo
+{
+    match lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match values[mid] < target {
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> lower_bound_u64(values, next_lo, hi, target),
+                        false -> hi
+                    }
+                },
+                false ->
+                    match mid - lo < hi - lo {
+                        true -> lower_bound_u64(values, lo, mid, target),
+                        false -> lo
+                    }
+            }
+        }
+    }
+}
+
+machine shift_right_u64(
+    values: @mutable [u64],
+    slot: u64,
+    cursor: u64
+) -> u64
+    requires slot <= cursor
+    requires cursor < values.length
+    terminates by cursor - slot
+{
+    match cursor > slot {
+        true -> {
+            values[cursor] = values[cursor - 1u64];
+            shift_right_u64(values, slot, cursor - 1u64)
+        },
+        false -> slot
+    }
+}
+
+machine insert_sorted_unique_u64(
+    values: @mutable [u64],
+    count: u64,
+    key: u64
+) -> SortedInsertOutcome
+    requires count <= values.length
+    ensures result.new_len <= values.length
+    ensures result.new_len >= count
+{
+    match count > 0u64 {
+        true -> {
+            let last_val: u64 = values[count - 1u64];
+            match last_val < key {
+                true ->
+                    match count < values.length {
+                        true -> {
+                            values[count] = key;
+                            SortedInsertOutcome { inserted: true, overflow: false, new_len: count + 1u64 }
+                        },
+                        false -> SortedInsertOutcome { inserted: false, overflow: true, new_len: count }
+                    },
+                false ->
+                    match last_val == key {
+                        true -> SortedInsertOutcome { inserted: false, overflow: false, new_len: count },
+                        false -> {
+                            let slot: u64 = lower_bound_u64(@values[..], 0u64, count, key);
+                            match slot < count && values[slot] == key {
+                                true -> SortedInsertOutcome { inserted: false, overflow: false, new_len: count },
+                                false ->
+                                    match count < values.length {
+                                        true -> {
+                                            let _: u64 = shift_right_u64(values, slot, count);
+                                            values[slot] = key;
+                                            SortedInsertOutcome { inserted: true, overflow: false, new_len: count + 1u64 }
+                                        },
+                                        false -> SortedInsertOutcome { inserted: false, overflow: true, new_len: count }
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
+        false ->
+            match values.length > 0u64 {
+                true -> {
+                    values[0u64] = key;
+                    SortedInsertOutcome { inserted: true, overflow: false, new_len: 1u64 }
+                },
+                false -> SortedInsertOutcome { inserted: false, overflow: true, new_len: 0u64 }
+            }
+    }
+}
+
+machine find_domain_def_index(
+    defs: @[DomainDefinitionEntry],
+    def_count: u64,
+    coordinate: u64,
+    index: u64
+) -> u64
+    requires def_count <= defs.length
+    requires index <= def_count
+    ensures result <= def_count
+    terminates by def_count - index
+{
+    match index < def_count {
+        true ->
+            match defs[index].coordinate == coordinate {
+                true -> index,
+                false -> find_domain_def_index(defs, def_count, coordinate, index + 1u64)
+            },
+        false -> def_count
+    }
+}
+
+machine copy_slice_to_stack(
+    source: @[u64],
+    src_start: u64,
+    stack: @mutable [u64],
+    dst_start: u64,
+    count: u64,
+    idx: u64
+) -> u64
+    requires src_start <= source.length
+    requires count <= source.length - src_start
+    requires dst_start <= stack.length
+    requires count <= stack.length - dst_start
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        true -> {
+            stack[dst_start + idx] = source[src_start + idx];
+            copy_slice_to_stack(source, src_start, stack, dst_start, count, idx + 1u64)
+        },
+        false -> dst_start + count
+    }
+}
+
+machine expand_declared_domains_loop(
+    defs: @[DomainDefinitionEntry],
+    def_count: u64,
+    edges: @[u64],
+    has_private_owner: bool,
+    private_owner_pkg: u64,
+    work_stack: @mutable [u64],
+    stack_len: u64,
+    visited_sorted: @mutable [u64],
+    visited_len: u64,
+    declared_sorted: @mutable [u64],
+    declared_len: u64,
+    step_budget: u64
+) -> ExpandDomainsOutcome
+    requires def_count <= defs.length
+    requires stack_len <= work_stack.length
+    requires visited_len <= visited_sorted.length
+    requires declared_len <= declared_sorted.length
+    terminates by step_budget
+{
+    match stack_len == 0u64 {
+        true -> ExpandDomainsOutcome { ok: true, declared_count: declared_len },
+        false ->
+            match step_budget == 0u64 {
+                true -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                false -> {
+                    let next_stack_len: u64 = stack_len - 1u64;
+                    let coordinate: u64 = work_stack[next_stack_len];
+                    let visit: SortedInsertOutcome = insert_sorted_unique_u64(visited_sorted, visited_len, coordinate);
+                    match visit.overflow {
+                        true -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                        false ->
+                            match !visit.inserted {
+                                true ->
+                                    expand_declared_domains_loop(
+                                        defs,
+                                        def_count,
+                                        edges,
+                                        has_private_owner,
+                                        private_owner_pkg,
+                                        work_stack,
+                                        next_stack_len,
+                                        visited_sorted,
+                                        visit.new_len,
+                                        declared_sorted,
+                                        declared_len,
+                                        step_budget - 1u64
+                                    ),
+                                false -> {
+                                    let def_idx: u64 = find_domain_def_index(defs, def_count, coordinate, 0u64);
+                                    match def_idx == def_count {
+                                        true -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                                        false -> {
+                                            let def: DomainDefinitionEntry = defs[def_idx];
+                                            let visible: bool = def.is_public || (has_private_owner && def.package_id == private_owner_pkg);
+                                            match !visible {
+                                                true -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                                                false -> {
+                                                    let cs: u64 = def.child_start;
+                                                    let cc: u64 = def.child_count;
+                                                    match next_stack_len <= work_stack.length && cs <= edges.length && cc <= edges.length - cs
+                                                            && cc <= work_stack.length - next_stack_len {
+                                                        false -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                                                        true -> {
+                                                            let pushed_len: u64 = copy_slice_to_stack(edges, cs, work_stack, next_stack_len, cc, 0u64);
+                                                            match pushed_len <= work_stack.length {
+                                                                false -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                                                                true ->
+                                                                    match def.is_alias {
+                                                                        true ->
+                                                                            expand_declared_domains_loop(
+                                                                                defs,
+                                                                                def_count,
+                                                                                edges,
+                                                                                has_private_owner,
+                                                                                private_owner_pkg,
+                                                                                work_stack,
+                                                                                pushed_len,
+                                                                                visited_sorted,
+                                                                                visit.new_len,
+                                                                                declared_sorted,
+                                                                                declared_len,
+                                                                                step_budget - 1u64
+                                                                            ),
+                                                                        false -> {
+                                                                            let decl_ins: SortedInsertOutcome = insert_sorted_unique_u64(
+                                                                                declared_sorted,
+                                                                                declared_len,
+                                                                                coordinate
+                                                                            );
+                                                                            match decl_ins.overflow {
+                                                                                true -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                                                                                false ->
+                                                                                    expand_declared_domains_loop(
+                                                                                        defs,
+                                                                                        def_count,
+                                                                                        edges,
+                                                                                        has_private_owner,
+                                                                                        private_owner_pkg,
+                                                                                        work_stack,
+                                                                                        pushed_len,
+                                                                                        visited_sorted,
+                                                                                        visit.new_len,
+                                                                                        declared_sorted,
+                                                                                        decl_ins.new_len,
+                                                                                        step_budget - 1u64
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `structural_data.rs::expand_declared_domains`: expands declared domain
+// roots through transparent aliases and inherited refinement parents while
+// checking visibility and emitting sorted, deduplicated non-alias coordinates.
+public machine expand_declared_domains(
+    defs: @[DomainDefinitionEntry],
+    def_count: u64,
+    edges: @[u64],
+    roots: @[u64],
+    root_count: u64,
+    has_private_owner: bool,
+    private_owner_pkg: u64,
+    work_stack: @mutable [u64],
+    visited_sorted: @mutable [u64],
+    declared_sorted: @mutable [u64]
+) -> ExpandDomainsOutcome
+    requires def_count <= defs.length
+    requires root_count <= roots.length
+{
+    match root_count <= work_stack.length {
+        false -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
+        true -> {
+            let _: u64 = copy_slice_to_stack(roots, 0u64, work_stack, 0u64, root_count, 0u64);
+            let budget: u64 = match root_count <= 18446744073709551615u64 - edges.length {
+                true -> root_count + edges.length,
+                false -> 18446744073709551615u64
+            };
+            expand_declared_domains_loop(
+                defs,
+                def_count,
+                edges,
+                has_private_owner,
+                private_owner_pkg,
+                work_stack,
+                root_count,
+                visited_sorted,
+                0u64,
+                declared_sorted,
+                0u64,
+                budget
+            )
+        }
+    }
+}

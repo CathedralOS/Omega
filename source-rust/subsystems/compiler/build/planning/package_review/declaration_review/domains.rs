@@ -679,9 +679,13 @@ impl PolicySource<'_> {
         let mut included: Vec<(u32, u32, semantic_vocabulary::SemanticDomainId)> = Vec::new();
         while let Some((symbol, identity)) = pending.pop() {
             let key = (symbol.arena_index(), symbol.generation(), identity);
-            match included.binary_search(&key) {
-                Ok(_) => continue,
-                Err(slot) => included.insert(slot, key),
+            if included.last().is_some_and(|last| *last < key) {
+                included.push(key);
+            } else {
+                match included.binary_search(&key) {
+                    Ok(_) => continue,
+                    Err(slot) => included.insert(slot, key),
+                }
             }
             let declaration = typed
                 .domain_definition(symbol)

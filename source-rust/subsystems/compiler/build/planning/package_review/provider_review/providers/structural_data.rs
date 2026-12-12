@@ -187,9 +187,13 @@ fn expand_declared_domains(
     let mut visited: Vec<(u32, u32, u32)> = Vec::new();
     while let Some((symbol, identity)) = pending.pop() {
         let coordinate = (symbol.arena_index(), symbol.generation(), identity.0);
-        match visited.binary_search(&coordinate) {
-            Ok(_) => continue,
-            Err(slot) => visited.insert(slot, coordinate),
+        if visited.last().is_some_and(|last| *last < coordinate) {
+            visited.push(coordinate);
+        } else {
+            match visited.binary_search(&coordinate) {
+                Ok(_) => continue,
+                Err(slot) => visited.insert(slot, coordinate),
+            }
         }
         let Some(definition) = source.domain_definition(symbol) else {
             return false;
@@ -225,8 +229,10 @@ fn expand_declared_domains(
             ),
         );
     }
-    declared.sort_unstable();
-    declared.dedup();
+    if declared.len() > 1 {
+        declared.sort_unstable();
+        declared.dedup();
+    }
     true
 }
 
@@ -295,9 +301,11 @@ pub(super) fn result_domains_retained(
         };
         published.push(origin.application.coordinates());
     }
-    published.sort_unstable();
-    if published.windows(2).any(|pair| pair[0] == pair[1]) {
-        return false;
+    if published.len() > 1 {
+        published.sort_unstable();
+        if published.windows(2).any(|pair| pair[0] == pair[1]) {
+            return false;
+        }
     }
     declared == published
 }

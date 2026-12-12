@@ -361,11 +361,19 @@ fn project_opaque_uses(
                 "the calling application's exact selected opaque representation",
             ));
         };
-        let slot = match grouped.binary_search_by(|entry| entry.0.cmp(&record.selection.opaque)) {
-            Ok(slot) => slot,
-            Err(slot) => {
-                grouped.insert(slot, (&record.selection.opaque, record, Vec::new()));
-                slot
+        let slot = if grouped
+            .last()
+            .is_some_and(|entry| *entry.0 < record.selection.opaque)
+        {
+            grouped.push((&record.selection.opaque, record, Vec::new()));
+            grouped.len() - 1
+        } else {
+            match grouped.binary_search_by(|entry| entry.0.cmp(&record.selection.opaque)) {
+                Ok(slot) => slot,
+                Err(slot) => {
+                    grouped.insert(slot, (&record.selection.opaque, record, Vec::new()));
+                    slot
+                }
             }
         };
         if grouped[slot].1.selected_application_commitment != record.selected_application_commitment
