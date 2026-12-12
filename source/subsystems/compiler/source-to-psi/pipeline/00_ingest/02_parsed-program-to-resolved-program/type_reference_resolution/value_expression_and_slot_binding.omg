@@ -1,0 +1,363 @@
+// Port of Stage 02 type-reference value-expression traversal, named-slot binding,
+// and type-bound index subject resolution from:
+// - source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/types/type_references/value_expressions.rs
+// - source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/types/type_references/assignment.rs
+//
+// Pure tail-recursive Omega over flat dense tables (zero dynamic allocation).
+
+public const SYM_INVALID: u32 = 4294967295u32;
+
+public const SYM_KIND_OTHER: u8 = 0u8;
+public const SYM_KIND_MACHINE: u8 = 1u8;
+public const SYM_KIND_STATE: u8 = 2u8;
+public const SYM_KIND_TRAIT: u8 = 3u8;
+public const SYM_KIND_DATA: u8 = 4u8;
+public const SYM_KIND_VARIANT: u8 = 5u8;
+public const SYM_KIND_FIELD: u8 = 6u8;
+public const SYM_KIND_MODULE: u8 = 7u8;
+public const SYM_KIND_BUILTIN_TYPE: u8 = 8u8;
+public const SYM_KIND_CONST: u8 = 9u8;
+
+public const BINDER_ROLE_TYPE: u8 = 0u8;
+public const BINDER_ROLE_VALUE: u8 = 1u8;
+public const BINDER_ROLE_CALLABLE: u8 = 2u8;
+public const BINDER_ROLE_IMPLEMENTATION: u8 = 3u8;
+public const BINDER_ROLE_DECLARATION: u8 = 4u8;
+
+public const PARAM_KIND_TYPE: u8 = 0u8;
+public const PARAM_KIND_CONST: u8 = 1u8;
+public const PARAM_KIND_VALUE: u8 = 2u8;
+public const PARAM_KIND_MACHINE: u8 = 3u8;
+public const PARAM_KIND_PROOF: u8 = 4u8;
+public const PARAM_KIND_IMPLEMENTATION: u8 = 5u8;
+
+public const TYPE_REF_NAMED: u8 = 0u8;
+public const TYPE_REF_UNIT: u8 = 1u8;
+public const TYPE_REF_CALLABLE: u8 = 2u8;
+public const TYPE_REF_GENERIC: u8 = 3u8;
+public const TYPE_REF_FIXED_ARRAY: u8 = 4u8;
+public const TYPE_REF_CONSTRAINED: u8 = 5u8;
+public const TYPE_REF_CONST_EXPR: u8 = 6u8;
+public const TYPE_REF_ALIAS_USE: u8 = 7u8;
+public const TYPE_REF_REFERENCE: u8 = 8u8;
+public const TYPE_REF_SLICE: u8 = 9u8;
+
+public data LocalBinderRow [copy] {
+    symbol: u32;
+    name_hash: u64;
+    kind: u8;
+}
+
+public data FormalSlotRow [copy] {
+    role: u8;
+    is_requirement_identity: bool;
+}
+
+public data ActualArgRow [copy] {
+    node_kind: u8;
+    symbol: u32;
+    name_hash: u64;
+    has_qualifier: bool;
+    is_source_backed: bool;
+    is_declaration_ref: bool;
+    supplied_owner: u32;
+    value_lookup_sym: u32;
+    static_arg_sym: u32;
+    static_arg_kind: u8;
+    static_arg_parent: u32;
+    static_arg_parent_kind: u8;
+}
+
+public data IndexSubjectInput [copy] {
+    scope_symbol: u32;
+    scope_kind: u8;
+    head_name_hash: u64;
+    has_suffix: bool;
+    declared_sym: u32;
+    declared_kind: u8;
+    declared_parent: u32;
+    frontier_sym: u32;
+    path_tail_from_lexical: u32;
+    path_tail_from_declared: u32;
+    static_value_sym: u32;
+    static_value_kind: u8;
+}
+
+// Fast-path check matching `value_expressions.rs::type_reference_needs_value_resolution`.
+// Plain `Named` (with no supplied operand owner), `Unit`, and `Callable` never contain
+// value expressions and can skip deep traversal and cloning on declaration fields/aliases.
+public machine type_reference_needs_value_resolution(
+    node_kind: u8,
+    supplied_owner: u32
+) -> bool {
+    match supplied_owner != SYM_INVALID {
+        true -> true,
+        false -> !(node_kind == TYPE_REF_NAMED || node_kind == TYPE_REF_UNIT || node_kind == TYPE_REF_CALLABLE)
+    }
+}
+
+// Mirrors `value_expressions.rs::machine_declaration_for_type_slot`:
+// Maps a machine's entry `State` symbol back to its parent `Machine` declaration while
+// leaving trait requirement states (parent kind == Trait) untouched.
+public machine machine_declaration_for_type_slot(
+    selected: u32,
+    selected_kind: u8,
+    parent: u32,
+    parent_kind: u8
+) -> u32 {
+    match selected != SYM_INVALID && selected_kind == SYM_KIND_STATE {
+        false -> selected,
+        true ->
+            match parent != SYM_INVALID && parent_kind == SYM_KIND_MACHINE {
+                true -> parent,
+                false -> selected
+            }
+    }
+}
+
+machine find_local_non_value_binder_rev(
+    binders: @[LocalBinderRow],
+    idx: u64,
+    name_hash: u64,
+    role: u8
+) -> u32
+    requires idx <= binders.length
+    terminates by idx
+{
+    match idx == 0u64 {
+        true -> SYM_INVALID,
+        false -> {
+            let cur: u64 = idx - 1u64;
+            let row: LocalBinderRow = binders[cur];
+            let role_matches: bool = (role == BINDER_ROLE_CALLABLE && (row.kind == PARAM_KIND_MACHINE || row.kind == PARAM_KIND_PROOF)) || (role == BINDER_ROLE_IMPLEMENTATION
+                && (row.kind == PARAM_KIND_IMPLEMENTATION || row.kind == PARAM_KIND_CONST));
+            match row.name_hash == name_hash && role_matches {
+                true -> row.symbol,
+                false -> find_local_non_value_binder_rev(binders, cur, name_hash, role)
+            }
+        }
+    }
+}
+
+// Mirrors `value_expressions.rs::resolve_non_value_slot_argument`:
+// Single-segment names check local type parameters in reverse order with zero path splitting;
+// qualified or unmatched names fall back to static machine argument resolution.
+public machine resolve_non_value_slot_argument(
+    local_binders: @[LocalBinderRow],
+    role: u8,
+    name_hash: u64,
+    has_qualifier: bool,
+    static_fallback: u32
+) -> u32 {
+    match has_qualifier {
+        true -> static_fallback,
+        false -> {
+            let local: u32 = find_local_non_value_binder_rev(local_binders, local_binders.length, name_hash, role);
+            match local != SYM_INVALID {
+                true -> local,
+                false -> static_fallback
+            }
+        }
+    }
+}
+
+machine bind_slots_loop(
+    local_binders: @[LocalBinderRow],
+    formals: @[FormalSlotRow],
+    actuals: @mutable [ActualArgRow],
+    idx: u64,
+    limit: u64
+) -> u64
+    requires limit <= formals.length
+    requires limit <= actuals.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> idx,
+        true -> {
+            let formal: FormalSlotRow = formals[idx];
+            let actual: ActualArgRow = actuals[idx];
+            match formal.role == BINDER_ROLE_VALUE {
+                true ->
+                    match actual.node_kind == TYPE_REF_NAMED && actual.value_lookup_sym != SYM_INVALID {
+                        true -> {
+                            actuals[idx] = ActualArgRow {
+                                node_kind: actual.node_kind,
+                                symbol: actual.value_lookup_sym,
+                                name_hash: actual.name_hash,
+                                has_qualifier: actual.has_qualifier,
+                                is_source_backed: actual.is_source_backed,
+                                is_declaration_ref: actual.is_declaration_ref,
+                                supplied_owner: actual.supplied_owner,
+                                value_lookup_sym: actual.value_lookup_sym,
+                                static_arg_sym: actual.static_arg_sym,
+                                static_arg_kind: actual.static_arg_kind,
+                                static_arg_parent: actual.static_arg_parent,
+                                static_arg_parent_kind: actual.static_arg_parent_kind
+                            };
+                            bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                        },
+                        false -> bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                    },
+                false ->
+                    match formal.role == BINDER_ROLE_CALLABLE {
+                        true ->
+                            match actual.node_kind == TYPE_REF_NAMED {
+                                false -> bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit),
+                                true -> {
+                                    let raw: u32 = resolve_non_value_slot_argument(
+                                        local_binders,
+                                        BINDER_ROLE_CALLABLE,
+                                        actual.name_hash,
+                                        actual.has_qualifier,
+                                        actual.static_arg_sym
+                                    );
+                                    let from_static: bool = raw == actual.static_arg_sym && actual.static_arg_sym != SYM_INVALID;
+                                    let adjusted: u32 = match !formal.is_requirement_identity && from_static {
+                                        true ->
+                                            machine_declaration_for_type_slot(
+                                                raw,
+                                                actual.static_arg_kind,
+                                                actual.static_arg_parent,
+                                                actual.static_arg_parent_kind
+                                            ),
+                                        false -> raw
+                                    };
+                                    match adjusted != SYM_INVALID {
+                                        true -> {
+                                            actuals[idx] = ActualArgRow {
+                                                node_kind: actual.node_kind,
+                                                symbol: adjusted,
+                                                name_hash: actual.name_hash,
+                                                has_qualifier: actual.has_qualifier,
+                                                is_source_backed: actual.is_source_backed,
+                                                is_declaration_ref: actual.is_declaration_ref,
+                                                supplied_owner: actual.supplied_owner,
+                                                value_lookup_sym: actual.value_lookup_sym,
+                                                static_arg_sym: actual.static_arg_sym,
+                                                static_arg_kind: actual.static_arg_kind,
+                                                static_arg_parent: actual.static_arg_parent,
+                                                static_arg_parent_kind: actual.static_arg_parent_kind
+                                            };
+                                            bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                                        },
+                                        false -> bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                                    }
+                                }
+                            },
+                        false ->
+                            match formal.role == BINDER_ROLE_IMPLEMENTATION && (actual.node_kind == TYPE_REF_NAMED || actual.node_kind == TYPE_REF_GENERIC) {
+                                false -> bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit),
+                                true -> {
+                                    let selected: u32 = resolve_non_value_slot_argument(
+                                        local_binders,
+                                        BINDER_ROLE_IMPLEMENTATION,
+                                        actual.name_hash,
+                                        actual.has_qualifier,
+                                        actual.static_arg_sym
+                                    );
+                                    match selected != SYM_INVALID {
+                                        true -> {
+                                            actuals[idx] = ActualArgRow {
+                                                node_kind: actual.node_kind,
+                                                symbol: selected,
+                                                name_hash: actual.name_hash,
+                                                has_qualifier: actual.has_qualifier,
+                                                is_source_backed: actual.is_source_backed,
+                                                is_declaration_ref: actual.is_declaration_ref,
+                                                supplied_owner: actual.supplied_owner,
+                                                value_lookup_sym: actual.value_lookup_sym,
+                                                static_arg_sym: actual.static_arg_sym,
+                                                static_arg_kind: actual.static_arg_kind,
+                                                static_arg_parent: actual.static_arg_parent,
+                                                static_arg_parent_kind: actual.static_arg_parent_kind
+                                            };
+                                            bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                                        },
+                                        false -> bind_slots_loop(local_binders, formals, actuals, idx + 1u64, limit)
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `value_expressions.rs::bind_named_slot_arguments`.
+public machine bind_named_slot_arguments(
+    local_binders: @[LocalBinderRow],
+    formals: @[FormalSlotRow],
+    actuals: @mutable [ActualArgRow]
+) -> u64 {
+    let limit: u64 = match formals.length <= actuals.length {
+        true -> formals.length,
+        false -> actuals.length
+    };
+    bind_slots_loop(local_binders, formals, actuals, 0u64, limit)
+}
+
+machine find_type_param_by_name(
+    binders: @[LocalBinderRow],
+    idx: u64,
+    name_hash: u64
+) -> u32
+    requires idx <= binders.length
+    terminates by binders.length - idx
+{
+    match idx < binders.length {
+        false -> SYM_INVALID,
+        true ->
+            match binders[idx].name_hash == name_hash {
+                true -> binders[idx].symbol,
+                false -> find_type_param_by_name(binders, idx + 1u64, name_hash)
+            }
+    }
+}
+
+machine is_namespace_kind(
+    kind: u8
+) -> bool {
+    kind == SYM_KIND_MODULE || kind == SYM_KIND_DATA || kind == SYM_KIND_MACHINE || kind == SYM_KIND_TRAIT || kind == SYM_KIND_BUILTIN_TYPE
+}
+
+// Mirrors `value_expressions.rs::resolve_index_subject`:
+// Active variant payload fields precede lexical frontier & type parameters; single-segment
+// paths return directly without path member traversal; multi-segment namespace heads fall
+// back to static const/variant argument lookup.
+public machine resolve_index_subject(
+    type_params: @[LocalBinderRow],
+    input: IndexSubjectInput
+) -> u32 {
+    let payload_subject: bool = input.scope_kind == SYM_KIND_VARIANT && input.declared_sym != SYM_INVALID && input.declared_kind == SYM_KIND_FIELD
+        && input.declared_parent == input.scope_symbol;
+    let lexical: u32 = match payload_subject {
+        true -> input.declared_sym,
+        false ->
+            match input.frontier_sym != SYM_INVALID {
+                true -> input.frontier_sym,
+                false -> find_type_param_by_name(type_params, 0u64, input.head_name_hash)
+            }
+    };
+    match lexical != SYM_INVALID {
+        true ->
+            match input.has_suffix {
+                false -> lexical,
+                true -> input.path_tail_from_lexical
+            },
+        false ->
+            match !input.has_suffix {
+                true -> input.declared_sym,
+                false ->
+                    match input.declared_sym != SYM_INVALID && !is_namespace_kind(input.declared_kind) {
+                        true -> input.path_tail_from_declared,
+                        false ->
+                            match input.static_value_sym != SYM_INVALID && (input.static_value_kind == SYM_KIND_CONST || input.static_value_kind == SYM_KIND_VARIANT) {
+                                true -> input.static_value_sym,
+                                false -> SYM_INVALID
+                            }
+                    }
+            }
+    }
+}

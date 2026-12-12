@@ -20,7 +20,15 @@ use crate::source_resolved::types::FixedArrayLength;
 use crate::source_resolved::types::TypeConstraint;
 use crate::source_resolved::types::TypeReference;
 use crate::source_resolved::wire::WireMember;
+use std::borrow::Cow;
 use std::mem::take;
+
+fn diagnostic_path_cow(members: &[DiagnosticName]) -> Cow<'_, str> {
+    match members {
+        [single] => Cow::Borrowed(single.as_str()),
+        _ => Cow::Owned(members.joined_path()),
+    }
+}
 
 /*
     An instantiated use and its retained application are separate type rows.
@@ -426,13 +434,15 @@ pub(in crate::names) fn assign_type_reference_symbols(
                 );
             }
         });
+    let mut type_parameters = Vec::new();
     program
         .roots
         .data_definitions
         .for_each_mut(|data_definition| {
-            let mut type_parameters = data_type_parameters
-                .span_or_empty(data_definition.type_parameters)
-                .to_vec();
+            type_parameters.clear();
+            type_parameters.extend_from_slice(
+                data_type_parameters.span_or_empty(data_definition.type_parameters),
+            );
             macro_rules! assign {
                 ($reference:expr) => {
                     assign_type_reference_symbol_with_locals_and_constraints(
@@ -480,7 +490,7 @@ pub(in crate::names) fn assign_type_reference_symbols(
             }
             if let Some(quotient) = &mut data_definition.quotient {
                 assign!(&mut quotient.carrier);
-                let relation_name = quotient.relation.joined_path();
+                let relation_name = diagnostic_path_cow(&quotient.relation);
                 quotient.relation_symbol = symbols
                     .find_top_level_by_name_and_kinds_from_source(
                         &relation_name,
@@ -496,7 +506,7 @@ pub(in crate::names) fn assign_type_reference_symbols(
                     quotient.relation_arguments,
                 );
                 if let Some(selection) = &mut quotient.equivalence {
-                    let relation_name = selection.relation.joined_path();
+                    let relation_name = diagnostic_path_cow(&selection.relation);
                     selection.relation_symbol = symbols
                         .find_top_level_by_name_and_kinds_from_source(
                             &relation_name,
@@ -578,31 +588,33 @@ pub(in crate::names) fn assign_type_reference_symbols(
             }
         });
 
-    let wire_field_handles: Vec<_> = program
-        .tables
-        .declarations
-        .wire_members
-        .iter()
-        .filter_map(|(handle, member)| matches!(member, WireMember::Field(_)).then_some(handle))
-        .collect();
-    for handle in wire_field_handles {
-        let WireMember::Field(field) = program.tables.declarations.wire_members.get_mut(handle)
-        else {
-            continue;
-        };
-        assign_type_reference_symbol_with_locals_and_constraints(
-            symbols,
-            child_type_references,
-            type_constraints,
-            &[],
-            &mut field.type_reference,
-        );
+    if !program.tables.declarations.wire_members.is_empty() {
+        let wire_field_handles: Vec<_> = program
+            .tables
+            .declarations
+            .wire_members
+            .iter()
+            .filter_map(|(handle, member)| matches!(member, WireMember::Field(_)).then_some(handle))
+            .collect();
+        for handle in wire_field_handles {
+            let WireMember::Field(field) = program.tables.declarations.wire_members.get_mut(handle)
+            else {
+                continue;
+            };
+            assign_type_reference_symbol_with_locals_and_constraints(
+                symbols,
+                child_type_references,
+                type_constraints,
+                &[],
+                &mut field.type_reference,
+            );
+        }
     }
 
     program.roots.domain_definitions.for_each_mut(|domain| {
-        let type_parameters = data_type_parameters
-            .span_or_empty(domain.type_parameters)
-            .to_vec();
+        type_parameters.clear();
+        type_parameters
+            .extend_from_slice(data_type_parameters.span_or_empty(domain.type_parameters));
         for selection in domain
             .cleanup_selection
             .iter_mut()
@@ -669,23 +681,25 @@ pub(in crate::names) fn assign_type_reference_symbols(
     let proposition_binders = &mut program.tables.declarations.proposition_binders;
     let state_parameters = &mut program.tables.declarations.state_parameters;
     program.roots.propositions.for_each_mut(|proposition| {
-        let local_binders = proposition_binders
-            .span_or_empty(proposition.binders)
-            .iter()
-            .map(|binder| TypeParameter {
-                symbol: binder.symbol,
-                name: binder.name.clone(),
-                kind: TypeParameterKind::Type,
-                bounds: binder.bounds,
-            })
-            .collect::<Vec<_>>();
+        type_parameters.clear();
+        type_parameters.extend(
+            proposition_binders
+                .span_or_empty(proposition.binders)
+                .iter()
+                .map(|binder| TypeParameter {
+                    symbol: binder.symbol,
+                    name: binder.name.clone(),
+                    kind: TypeParameterKind::Type,
+                    bounds: binder.bounds,
+                }),
+        );
         macro_rules! bind {
             ($reference:expr) => {
                 assign_type_reference_symbol_with_locals_and_constraints(
                     symbols,
                     child_type_references,
                     type_constraints,
-                    &local_binders,
+                    &type_parameters,
                     $reference,
                 )
             };
@@ -704,9 +718,9 @@ pub(in crate::names) fn assign_type_reference_symbols(
 
     let all_slots = SLOT_FLAG_IMPLEMENTATION | SLOT_FLAG_PROPOSITION | SLOT_FLAG_MACHINE_IDENTITY;
     program.roots.conformances.for_each_mut(|conformance| {
-        let local_type_parameters = data_type_parameters
-            .span_or_empty(conformance.type_parameters)
-            .to_vec();
+        type_parameters.clear();
+        type_parameters
+            .extend_from_slice(data_type_parameters.span_or_empty(conformance.type_parameters));
         conformance.trait_symbol =
             top_level_symbol_for_source(symbols, SymbolKind::Trait, &conformance.trait_name);
         for row in &mut conformance.rows {
@@ -722,20 +736,20 @@ pub(in crate::names) fn assign_type_reference_symbols(
             symbols,
             child_type_references,
             type_constraints,
-            &local_type_parameters,
+            &type_parameters,
             data_type_parameters.span_mut_or_empty(conformance.type_parameters),
         );
         assign_type_reference_argument_symbols_with_constraints(
             symbols,
             child_type_references,
             type_constraints,
-            &local_type_parameters,
+            &type_parameters,
             conformance.arguments,
         );
         assign_packed_trait_slot_arguments(
             symbols,
             child_type_references,
-            &local_type_parameters,
+            &type_parameters,
             conformance.trait_symbol,
             conformance.arguments,
             &slot_table,
