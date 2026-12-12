@@ -1,5 +1,6 @@
 use call_results_and_build_selections.omg as crb;
 use casts_and_domain_selections.omg as cds;
+use equality_lowering_and_folding.omg as elf;
 use equality_preparation.omg as eqp;
 use operator_calls.omg as opc;
 
@@ -447,4 +448,79 @@ public machine test_operator_occurrence_selection_and_core_binary_routing()
         has_core_signature: true
     };
     require_true(|opc|::classify_core_binary_meaning(core_int) == |opc|::CORE_MEANING_CORE_INT);
+}
+
+public machine test_equality_cohort_owner_fusion_and_consistency()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    // Single plain-builtin owner without synthesis skips immediately.
+    let single_builtin: [|elf|::OwnerSiteObservation; 1] = [|elf|::OwnerSiteObservation { has_left: true, left_identity: 10u64, left_is_plain_builtin: true, has_right: true, right_identity: 10u64, right_is_plain_builtin: true, has_own_synthesis: false, own_synthesis_identity: 0u64 }];
+    let skip_res: |elf|::CohortSiteCheck = |elf|::evaluate_cohort_equality_owners(@single_builtin[..]);
+    require_true(skip_res.status == |elf|::COHORT_SITE_SKIP_BUILTIN);
+
+    // Two consistent owners with non-builtin data types proceed.
+    let multi_ok: [|elf|::OwnerSiteObservation; 2] = [
+        |elf|::OwnerSiteObservation {
+            has_left: true,
+            left_identity: 42u64,
+            left_is_plain_builtin: false,
+            has_right: true,
+            right_identity: 42u64,
+            right_is_plain_builtin: false,
+            has_own_synthesis: true,
+            own_synthesis_identity: 42u64
+        },
+        |elf|::OwnerSiteObservation {
+            has_left: true,
+            left_identity: 42u64,
+            left_is_plain_builtin: false,
+            has_right: true,
+            right_identity: 42u64,
+            right_is_plain_builtin: false,
+            has_own_synthesis: true,
+            own_synthesis_identity: 42u64
+        }
+    ];
+    let ok_res: |elf|::CohortSiteCheck = |elf|::evaluate_cohort_equality_owners(@multi_ok[..]);
+    require_true(ok_res.status == |elf|::COHORT_SITE_PROCEED && ok_res.has_both_operands && ok_res.has_own_synthesis && ok_res.own_synthesis_identity == 42u64);
+
+    // Conflicting operand identity across owners refuses with CONFLICTING_OPERANDS.
+    let multi_bad: [|elf|::OwnerSiteObservation; 2] = [
+        multi_ok[0u64],
+        |elf|::OwnerSiteObservation {
+            has_left: true,
+            left_identity: 99u64,
+            left_is_plain_builtin: false,
+            has_right: true,
+            right_identity: 42u64,
+            right_is_plain_builtin: false,
+            has_own_synthesis: true,
+            own_synthesis_identity: 42u64
+        }
+    ];
+    require_true(|elf|::evaluate_cohort_equality_owners(@multi_bad[..]).status == |elf|::COHORT_SITE_ERR_CONFLICTING_OPERANDS);
+}
+
+public machine test_equality_hoisted_variant_prefilter_and_direct_fold()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    let variants: [|elf|::VariantCompareRow; 3] = [
+        |elf|::VariantCompareRow { variant_symbol: 1u32, non_erased_payload_count: 0u32 },
+        |elf|::VariantCompareRow { variant_symbol: 2u32, non_erased_payload_count: 2u32 },
+        |elf|::VariantCompareRow { variant_symbol: 3u32, non_erased_payload_count: 1u32 }
+    ];
+
+    // Both dynamic (0, 0): all 3 variants live; AND nodes = 1 + 3 + 2 = 6; OR nodes = 2.
+    let dyn_fold: |elf|::StructuralFoldSummary = |elf|::fold_structural_variants(@variants[..], 0u32, 0u32);
+    require_true(dyn_fold.live_variants == 3u32 && dyn_fold.and_nodes == 6u32 && dyn_fold.or_nodes == 2u32 && dyn_fold.emitted_any);
+
+    // Left literal case 2, right dynamic 0: only variant 2 survives; AND nodes = 1 + 2 = 3; OR nodes = 0.
+    let one_lit: |elf|::StructuralFoldSummary = |elf|::fold_structural_variants(@variants[..], 2u32, 0u32);
+    require_true(one_lit.live_variants == 1u32 && one_lit.and_nodes == 3u32 && one_lit.or_nodes == 0u32);
+
+    // Mismatched literal cases (1 vs 2): 0 live variants -> falls back to `false`.
+    let disj: |elf|::StructuralFoldSummary = |elf|::fold_structural_variants(@variants[..], 1u32, 2u32);
+    require_true(disj.live_variants == 0u32 && !disj.emitted_any && !disj.empty_fallback_bool);
 }

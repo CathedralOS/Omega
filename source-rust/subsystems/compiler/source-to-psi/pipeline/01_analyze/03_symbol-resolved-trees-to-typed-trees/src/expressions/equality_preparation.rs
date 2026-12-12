@@ -271,34 +271,41 @@ pub(crate) fn prepare_in_cohort(
                 .filter(|(symbol, _)| *symbol == owner)
                 .map(|(_, identity)| *identity)
         };
-        if second_owner.is_none() {
-            let own = own_for(first_owner);
-            let pair = (
-                types.get(preparation.program, first_owner, binary.left),
-                types.get(preparation.program, first_owner, binary.right),
-            );
-            if own.is_none()
-                && pair
-                    .0
-                    .is_none_or(|r| is_plain_builtin_primitive(preparation.program, r))
-                && pair
-                    .1
-                    .is_none_or(|r| is_plain_builtin_primitive(preparation.program, r))
-            {
-                continue;
-            }
+        let first_own = own_for(first_owner);
+        let first_pair = (
+            types.get(preparation.program, first_owner, binary.left),
+            types.get(preparation.program, first_owner, binary.right),
+        );
+        if second_owner.is_none()
+            && first_own.is_none()
+            && first_pair
+                .0
+                .is_none_or(|r| is_plain_builtin_primitive(preparation.program, r))
+            && first_pair
+                .1
+                .is_none_or(|r| is_plain_builtin_primitive(preparation.program, r))
+        {
+            continue;
         }
         let mut operands = None;
         let mut operand_identities = None;
         let mut own_synthesis = None;
-        for owner in std::iter::once(first_owner)
+        for (index, owner) in std::iter::once(first_owner)
             .chain(second_owner)
             .chain(owner_iter)
+            .enumerate()
         {
-            let pair = (
-                types.get(preparation.program, owner, binary.left),
-                types.get(preparation.program, owner, binary.right),
-            );
+            let (pair, own) = if index == 0 {
+                (first_pair, first_own)
+            } else {
+                (
+                    (
+                        types.get(preparation.program, owner, binary.left),
+                        types.get(preparation.program, owner, binary.right),
+                    ),
+                    own_for(owner),
+                )
+            };
             let identities = (
                 pair.0.map(|reference| {
                     cached_identity(preparation.program, &mut identities_by_slot, reference)
@@ -328,7 +335,6 @@ pub(crate) fn prepare_in_cohort(
             }
             operands = Some(pair);
             operand_identities = Some(identities);
-            let own = own_for(owner);
             if own_synthesis.is_some_and(|previous| previous != own) {
                 return Err(Diagnostic::error(
                     "equality occurrence has conflicting synthesis owners",
@@ -506,7 +512,7 @@ struct Preparation<'program> {
     family: &'program [PreparedSelection],
 }
 
-impl Preparation<'_> {
+impl<'program> Preparation<'program> {
     fn data(&self, reference: TypeReferenceHandle) -> Option<&DataDefinition> {
         self.program.closed_data_definition(
             self.program
@@ -548,7 +554,7 @@ impl Preparation<'_> {
         &self,
         reference: TypeReferenceHandle,
         site: source_text::SourceSpan,
-    ) -> Result<&Selection, Diagnostic> {
+    ) -> Result<&'program Selection, Diagnostic> {
         let identity = self.program.package_qualified_type_identity(reference);
         let first = self
             .family
@@ -831,14 +837,19 @@ impl Preparation<'_> {
                 .map(|p| (p.symbol, p.name.clone()))
                 .map(|(symbol, name)| self.named_operand(symbol, name));
             let mut statements = Vec::with_capacity(paths.len());
-            for (selected, path) in paths.drain(..) {
+            for (selected, law_requirement, path) in paths.drain(..) {
                 let mut operands = roots;
                 for field in &path {
                     for operand in &mut operands {
                         *operand = self.field(field, None, *operand)?;
                     }
                 }
-                let expression = self.selected_call(selected, requirement_name.clone(), operands);
+                let expression = self.selected_call(
+                    selected,
+                    law_requirement,
+                    requirement_name.clone(),
+                    operands,
+                );
                 statements.push(StatementNode::Evaluate {
                     expression,
                     discards_result: false,
@@ -858,7 +869,7 @@ impl Preparation<'_> {
         requirement: SymbolHandle,
         declaring_trait: SymbolHandle,
         path: &mut Vec<DataField>,
-        citations: &mut Vec<(Selection, Vec<DataField>)>,
+        citations: &mut Vec<(&'program Selection, SymbolHandle, Vec<DataField>)>,
     ) -> Result<(), Diagnostic> {
         let data = self.data(application).ok_or_else(|| {
             Diagnostic::error("structural equality law lost its data declaration")
@@ -897,12 +908,10 @@ impl Preparation<'_> {
                     })
                 })
             {
-                let mut operation = selected.clone();
-                operation.requirement = component_law.requirement;
                 let mut citation_path = Vec::with_capacity(path.len() + 1);
                 citation_path.extend(path.iter().cloned());
                 citation_path.push(field.clone());
-                citations.push((operation, citation_path));
+                citations.push((selected, component_law.requirement, citation_path));
             }
         }
         Ok(())
@@ -946,7 +955,6 @@ impl Preparation<'_> {
         if own_synthesis != Some(identity) {
             let selected = self.selection(application, site)?;
             if !selected.synthesized {
-                let selected = selected.clone();
                 return self.call(selected, left, right, already_borrowed);
             }
             // The inlined structural body selects its fields as its declaring
@@ -984,39 +992,53 @@ impl Preparation<'_> {
             let name = (!variants.is_empty()).then(|| data.name.clone());
             (data.symbol, name, fields, variants)
         };
-        let mut comparisons = self.fields(&fields, None, left, right, site)?;
+        let mut combined: Option<ExpressionHandle> = None;
+        self.fold_fields(&mut combined, &fields, None, left, right, site)?;
         if !variants.is_empty() {
             let name = name.as_ref().expect("variants present");
-            let mut alternatives = Vec::with_capacity(variants.len());
+            let left_case = self.literal_case(left);
+            let right_case = self.literal_case(right);
+            let mut alternatives: Option<ExpressionHandle> = None;
             for variant in variants {
-                if [left, right].into_iter().any(|value| {
-                    self.literal_case(value)
-                        .is_some_and(|case| case != variant.symbol)
-                }) {
+                if left_case.is_some_and(|case| case != variant.symbol)
+                    || right_case.is_some_and(|case| case != variant.symbol)
+                {
                     continue;
                 }
-                let payload_fields: Vec<DataField> = self
-                    .program
-                    .data_payload_fields(&variant)
-                    .iter()
-                    .filter(|field| !field.relevance.is_erased())
-                    .cloned()
-                    .collect();
-                let left_tag = self.tag(symbol, name, &variant, left);
-                let right_tag = self.tag(symbol, name, &variant, right);
-                if payload_fields.is_empty() {
-                    alternatives.push(self.binary(left_tag, BinaryOperator::And, right_tag));
+                let raw_payload = self.program.data_payload_fields(&variant);
+                let payload_fields: Vec<DataField> = if raw_payload.is_empty() {
+                    Vec::new()
                 } else {
-                    let mut same = Vec::with_capacity(2 + payload_fields.len());
-                    same.push(left_tag);
-                    same.push(right_tag);
-                    same.extend(self.fields(&payload_fields, Some(&variant), left, right, site)?);
-                    alternatives.push(self.fold(same, BinaryOperator::And, true));
+                    raw_payload
+                        .iter()
+                        .filter(|field| !field.relevance.is_erased())
+                        .cloned()
+                        .collect()
+                };
+                let left_tag = self.tag_with_case(symbol, name, &variant, left, left_case);
+                let right_tag = self.tag_with_case(symbol, name, &variant, right, right_case);
+                let mut same = Some(self.binary(left_tag, BinaryOperator::And, right_tag));
+                if !payload_fields.is_empty() {
+                    self.fold_fields(
+                        &mut same,
+                        &payload_fields,
+                        Some(&variant),
+                        left,
+                        right,
+                        site,
+                    )?;
                 }
+                self.fold_push(
+                    &mut alternatives,
+                    same.expect("tags seeded"),
+                    BinaryOperator::Or,
+                );
             }
-            comparisons.push(self.fold(alternatives, BinaryOperator::Or, false));
+            let variants_expr =
+                alternatives.unwrap_or_else(|| self.insert(ExpressionNode::Boolean(false)));
+            self.fold_push(&mut combined, variants_expr, BinaryOperator::And);
         }
-        Ok(self.fold(comparisons, BinaryOperator::And, true))
+        Ok(combined.unwrap_or_else(|| self.insert(ExpressionNode::Boolean(true))))
     }
 
     fn require_ordinary_equality(
@@ -1035,31 +1057,26 @@ impl Preparation<'_> {
         Ok(())
     }
 
-    fn fields(
+    fn fold_fields(
         &mut self,
+        acc: &mut Option<ExpressionHandle>,
         fields: &[DataField],
         variant: Option<&DataVariant>,
         left: ExpressionHandle,
         right: ExpressionHandle,
         site: source_text::SourceSpan,
-    ) -> Result<Vec<ExpressionHandle>, Diagnostic> {
-        let mut comparisons = Vec::with_capacity(fields.len());
+    ) -> Result<(), Diagnostic> {
         for field in fields {
             if field.relevance.is_erased() {
                 continue;
             }
             let left = self.field(field, variant, left)?;
             let right = self.field(field, variant, right)?;
-            comparisons.push(self.compare(
-                field.type_reference,
-                left,
-                right,
-                site,
-                None,
-                [false; 2],
-            )?);
+            let comparison =
+                self.compare(field.type_reference, left, right, site, None, [false; 2])?;
+            self.fold_push(acc, comparison, BinaryOperator::And);
         }
-        Ok(comparisons)
+        Ok(())
     }
 
     fn field(
@@ -1099,14 +1116,15 @@ impl Preparation<'_> {
         })))
     }
 
-    fn tag(
+    fn tag_with_case(
         &mut self,
         data: SymbolHandle,
         name: &crate::source_state::name::Identifier,
         variant: &DataVariant,
         value: ExpressionHandle,
+        literal_case: Option<SymbolHandle>,
     ) -> ExpressionHandle {
-        if let Some(case) = self.literal_case(value) {
+        if let Some(case) = literal_case {
             return self.insert(ExpressionNode::Boolean(case == variant.symbol));
         }
         let mut members = arena::HandleSpan::empty();
@@ -1151,7 +1169,7 @@ impl Preparation<'_> {
 
     fn call(
         &mut self,
-        selected: Selection,
+        selected: &Selection,
         left: ExpressionHandle,
         right: ExpressionHandle,
         already_borrowed: [bool; 2],
@@ -1176,6 +1194,7 @@ impl Preparation<'_> {
         );
         Ok(self.selected_call(
             selected,
+            selected.requirement,
             crate::source_state::name::Identifier::generated("equals"),
             arguments,
         ))
@@ -1183,7 +1202,8 @@ impl Preparation<'_> {
 
     fn selected_call(
         &mut self,
-        selected: Selection,
+        selected: &Selection,
+        requirement: SymbolHandle,
         member: crate::source_state::name::Identifier,
         arguments: [ExpressionHandle; 2],
     ) -> ExpressionHandle {
@@ -1191,11 +1211,11 @@ impl Preparation<'_> {
             .program
             .expression_table
             .insert_expression_handles(arguments);
-        let receiver = self.named_operand(selected.conformance, selected.name);
+        let receiver = self.named_operand(selected.conformance, selected.name.clone());
         self.insert(ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             receiver,
-            target_symbol: selected.requirement,
+            target_symbol: requirement,
             target: member,
             arguments,
             operational_acknowledgement: language_core::CallOperationalAcknowledgement {
@@ -1240,17 +1260,16 @@ impl Preparation<'_> {
             right,
         }))
     }
-    fn fold(
+    fn fold_push(
         &mut self,
-        expressions: Vec<ExpressionHandle>,
+        acc: &mut Option<ExpressionHandle>,
+        expr: ExpressionHandle,
         operator: BinaryOperator,
-        empty: bool,
-    ) -> ExpressionHandle {
-        let mut expressions = expressions.into_iter();
-        let Some(first) = expressions.next() else {
-            return self.insert(ExpressionNode::Boolean(empty));
-        };
-        expressions.fold(first, |left, right| self.binary(left, operator, right))
+    ) {
+        *acc = Some(match *acc {
+            Some(left) => self.binary(left, operator, expr),
+            None => expr,
+        });
     }
 }
 
