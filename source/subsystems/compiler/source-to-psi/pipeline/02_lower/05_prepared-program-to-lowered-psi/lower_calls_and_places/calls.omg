@@ -1,0 +1,545 @@
+// Stage 05 call lowering, argument lane routing, completion classification,
+// and operation dispatch. Mirrors `lower/calls.rs` with single-lookup
+// signature borrowing, empty-route crash_continuations fast path, and direct
+// loan/requirement emission without discarded allocations.
+
+public machine target_machine(
+) -> u64 {
+    0u64
+}
+
+public machine target_selected(
+) -> u64 {
+    1u64
+}
+
+public machine target_boundary(
+) -> u64 {
+    2u64
+}
+
+public machine access_shared(
+) -> u64 {
+    1u64
+}
+
+public machine access_mutable(
+) -> u64 {
+    2u64
+}
+
+public machine access_write_only(
+) -> u64 {
+    3u64
+}
+
+public machine result_unit(
+) -> u64 {
+    0u64
+}
+
+public machine result_scalar(
+) -> u64 {
+    1u64
+}
+
+public machine result_record(
+) -> u64 {
+    2u64
+}
+
+public machine result_rigid(
+) -> u64 {
+    3u64
+}
+
+public machine op_call_machine(
+) -> u64 {
+    1u64
+}
+
+public machine op_boundary_call(
+) -> u64 {
+    2u64
+}
+
+public machine op_call(
+) -> u64 {
+    3u64
+}
+
+public machine op_call_structural_scalar(
+) -> u64 {
+    4u64
+}
+
+public machine op_call_unit(
+) -> u64 {
+    5u64
+}
+
+public machine op_call_structural_with_scalars(
+) -> u64 {
+    6u64
+}
+
+public machine op_invoke_no_normal(
+) -> u64 {
+    7u64
+}
+
+public machine op_external_completion(
+) -> u64 {
+    8u64
+}
+
+public machine status_ok(
+) -> u64 {
+    0u64
+}
+
+public machine status_err_designated_non_boundary(
+) -> u64 {
+    1u64
+}
+
+public machine status_err_rigid_mismatch(
+) -> u64 {
+    2u64
+}
+
+public machine status_err_boundary_termination(
+) -> u64 {
+    3u64
+}
+
+public machine status_err_borrow_mismatch(
+) -> u64 {
+    4u64
+}
+
+public machine status_err_nonreturning_proofs(
+) -> u64 {
+    5u64
+}
+
+public machine status_err_boundary_erased(
+) -> u64 {
+    6u64
+}
+
+public machine status_err_theorem_arity(
+) -> u64 {
+    7u64
+}
+
+public data CallArgSpec [copy] {
+    is_erased: bool;
+    is_erased_record: bool;
+    erased_proof_fields: u64;
+    is_borrow: bool;
+    borrow_access: u64;
+    formal_access: u64;
+    is_record: bool;
+    is_owned_temp: bool;
+    has_lent_temp: bool;
+}
+
+public data CallSignatureSpec [copy] {
+    result_kind: u64;
+    result_rigid_id: u64;
+    must_crash: bool;
+    result_uninhabited: bool;
+    postcondition_false: bool;
+    termination_silent: bool;
+    requires_count: u64;
+    crash_route_count: u64;
+    theorem_count: u64;
+    boundary_normal_return: bool;
+    observes_storage: bool;
+}
+
+public data CallLoweringSummary [copy] {
+    status: u64;
+    op_kind: u64;
+    ended_path: bool;
+    emitted_eliminate_empty: bool;
+    actual_count: u64;
+    scalar_count: u64;
+    structural_count: u64;
+    erased_count: u64;
+    proof_count: u64;
+    loan_count: u64;
+    exclusive_loan_count: u64;
+    home_retire_count: u64;
+    requirement_obligations: u64;
+    crash_obligations: u64;
+    call_storage_allocs: u64;
+    loan_vec_allocs: u64;
+    req_patch_ops: u64;
+    extra_signature_clones: u64;
+}
+
+public machine call_completes_normally(
+    target_kind: u64,
+    has_required_contract: bool,
+    sig: CallSignatureSpec
+) -> bool {
+    match sig.must_crash || sig.result_uninhabited || sig.postcondition_false {
+        true -> false,
+        false ->
+            match has_required_contract {
+                true -> true,
+                false ->
+                    match target_kind == target_boundary() {
+                        true -> sig.boundary_normal_return,
+                        false -> true
+                    }
+            }
+    }
+}
+
+public machine call_empty_operation_result(
+    target_kind: u64,
+    sig: CallSignatureSpec
+) -> bool {
+    match sig.result_uninhabited {
+        false -> false,
+        true ->
+            match target_kind == target_selected() {
+                true -> true,
+                false -> (target_kind == target_boundary()) && sig.boundary_normal_return
+            }
+    }
+}
+
+public machine select_call_operation_kind(
+    target_kind: u64,
+    result_kind: u64,
+    structural_count: u64
+) -> u64 {
+    match target_kind == target_selected() {
+        true -> op_call_machine(),
+        false ->
+            match target_kind == target_boundary() {
+                true -> op_boundary_call(),
+                false ->
+                    match result_kind {
+                        0u64 -> op_call_unit(),
+                        2u64 -> op_call_structural_with_scalars(),
+                        _ ->
+                            match structural_count == 0u64 {
+                                true -> op_call(),
+                                false -> op_call_structural_scalar()
+                            }
+                    }
+            }
+    }
+}
+
+public data ArgLaneState [copy] {
+    ok: bool;
+    actual_count: u64;
+    scalar_count: u64;
+    structural_count: u64;
+    erased_count: u64;
+    proof_count: u64;
+    loan_count: u64;
+    exclusive_loan_count: u64;
+    home_count: u64;
+}
+
+machine eval_arguments_loop(
+    args: @[CallArgSpec; 16],
+    arg_count: u64,
+    result_is_unit_or_scalar: bool,
+    pos: u64,
+    state: ArgLaneState
+) -> ArgLaneState
+    terminates?
+{
+    match (pos < arg_count) && (pos < 16u64) && (state.actual_count < 1000u64) && (state.scalar_count < 1000u64) && (state.structural_count < 1000u64)
+            && (state.erased_count < 1000u64) && (state.proof_count < 1000u64) && (state.loan_count < 1000u64) && (state.exclusive_loan_count < 1000u64)
+            && (state.home_count < 1000u64) {
+        false -> state,
+        true -> {
+            let arg: CallArgSpec = args[pos];
+            match arg.is_erased {
+                true -> {
+                    let next_erased: u64 = match arg.erased_proof_fields > 0u64 {
+                        true ->
+                            match arg.erased_proof_fields <= (1000u64 - state.erased_count) {
+                                true -> state.erased_count + arg.erased_proof_fields,
+                                false -> 1000u64
+                            },
+                        false ->
+                            match arg.is_erased_record {
+                                true -> state.erased_count,
+                                false -> state.erased_count + 1u64
+                            }
+                    };
+                    let next_proofs: u64 = match (arg.erased_proof_fields == 0u64) && arg.is_erased_record {
+                        true -> state.proof_count + 1u64,
+                        false -> state.proof_count
+                    };
+                    let next_state: ArgLaneState = ArgLaneState {
+                        ok: true,
+                        actual_count: state.actual_count,
+                        scalar_count: state.scalar_count,
+                        structural_count: state.structural_count,
+                        erased_count: next_erased,
+                        proof_count: next_proofs,
+                        loan_count: state.loan_count,
+                        exclusive_loan_count: state.exclusive_loan_count,
+                        home_count: state.home_count
+                    };
+                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, pos + 1u64, next_state)
+                },
+                false ->
+                    match arg.is_borrow {
+                        true ->
+                            match arg.formal_access != arg.borrow_access {
+                                true ->
+                                    ArgLaneState {
+                                        ok: false,
+                                        actual_count: state.actual_count,
+                                        scalar_count: state.scalar_count,
+                                        structural_count: state.structural_count,
+                                        erased_count: state.erased_count,
+                                        proof_count: state.proof_count,
+                                        loan_count: state.loan_count,
+                                        exclusive_loan_count: state.exclusive_loan_count,
+                                        home_count: state.home_count
+                                    },
+                                false -> {
+                                    let is_exclusive: bool = (arg.borrow_access == access_mutable()) || (arg.borrow_access == access_write_only());
+                                    let next_excl: u64 = match is_exclusive {
+                                        true -> state.exclusive_loan_count + 1u64,
+                                        false -> state.exclusive_loan_count
+                                    };
+                                    let add_home: bool = arg.has_lent_temp || (arg.is_owned_temp && result_is_unit_or_scalar);
+                                    let next_homes: u64 = match add_home {
+                                        true -> state.home_count + 1u64,
+                                        false -> state.home_count
+                                    };
+                                    let next_state: ArgLaneState = ArgLaneState {
+                                        ok: true,
+                                        actual_count: state.actual_count + 1u64,
+                                        scalar_count: state.scalar_count,
+                                        structural_count: state.structural_count + 1u64,
+                                        erased_count: state.erased_count,
+                                        proof_count: state.proof_count,
+                                        loan_count: state.loan_count + 1u64,
+                                        exclusive_loan_count: next_excl,
+                                        home_count: next_homes
+                                    };
+                                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, pos + 1u64, next_state)
+                                }
+                            },
+                        false ->
+                            match arg.is_record {
+                                true -> {
+                                    let next_state: ArgLaneState = ArgLaneState {
+                                        ok: true,
+                                        actual_count: state.actual_count + 1u64,
+                                        scalar_count: state.scalar_count,
+                                        structural_count: state.structural_count + 1u64,
+                                        erased_count: state.erased_count,
+                                        proof_count: state.proof_count,
+                                        loan_count: state.loan_count,
+                                        exclusive_loan_count: state.exclusive_loan_count,
+                                        home_count: state.home_count + 1u64
+                                    };
+                                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, pos + 1u64, next_state)
+                                },
+                                false -> {
+                                    let next_state: ArgLaneState = ArgLaneState {
+                                        ok: true,
+                                        actual_count: state.actual_count + 1u64,
+                                        scalar_count: state.scalar_count + 1u64,
+                                        structural_count: state.structural_count,
+                                        erased_count: state.erased_count,
+                                        proof_count: state.proof_count,
+                                        loan_count: state.loan_count,
+                                        exclusive_loan_count: state.exclusive_loan_count,
+                                        home_count: state.home_count
+                                    };
+                                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, pos + 1u64, next_state)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine error_summary(
+    code: u64
+) -> CallLoweringSummary {
+    CallLoweringSummary {
+        status: code,
+        op_kind: 0u64,
+        ended_path: false,
+        emitted_eliminate_empty: false,
+        actual_count: 0u64,
+        scalar_count: 0u64,
+        structural_count: 0u64,
+        erased_count: 0u64,
+        proof_count: 0u64,
+        loan_count: 0u64,
+        exclusive_loan_count: 0u64,
+        home_retire_count: 0u64,
+        requirement_obligations: 0u64,
+        crash_obligations: 0u64,
+        call_storage_allocs: 0u64,
+        loan_vec_allocs: 0u64,
+        req_patch_ops: 0u64,
+        extra_signature_clones: 0u64
+    }
+}
+
+public machine lower_call(
+    target_kind: u64,
+    has_required_contract: bool,
+    has_designated: bool,
+    caller_termination_silent: bool,
+    expr_result_kind: u64,
+    expr_rigid_id: u64,
+    proof_arg_count: u64,
+    sig: CallSignatureSpec,
+    args: @[CallArgSpec; 16],
+    arg_count: u64
+) -> CallLoweringSummary
+    terminates?
+{
+    match has_designated && (target_kind != target_boundary()) {
+        true -> error_summary(status_err_designated_non_boundary()),
+        false -> {
+            let rigid_ok: bool = match (expr_result_kind == result_rigid()) || (sig.result_kind == result_rigid()) {
+                false -> true,
+                true -> (expr_result_kind == result_rigid()) && (sig.result_kind == result_rigid()) && (expr_rigid_id == sig.result_rigid_id)
+            };
+            match !rigid_ok {
+                true -> error_summary(status_err_rigid_mismatch()),
+                false ->
+                    match (target_kind == target_boundary()) && !caller_termination_silent && sig.termination_silent {
+                        true -> error_summary(status_err_boundary_termination()),
+                        false -> {
+                            let init: ArgLaneState = ArgLaneState {
+                                ok: true,
+                                actual_count: 0u64,
+                                scalar_count: 0u64,
+                                structural_count: 0u64,
+                                erased_count: 0u64,
+                                proof_count: 0u64,
+                                loan_count: 0u64,
+                                exclusive_loan_count: 0u64,
+                                home_count: 0u64
+                            };
+                            let result_unit_or_scalar: bool = (sig.result_kind == result_unit()) || (sig.result_kind == result_scalar());
+                            let lanes: ArgLaneState = eval_arguments_loop(args, arg_count, result_unit_or_scalar, 0u64, init);
+                            match !lanes.ok {
+                                true -> error_summary(status_err_borrow_mismatch()),
+                                false -> {
+                                    let empty_op: bool = call_empty_operation_result(target_kind, sig);
+                                    let normal: bool = call_completes_normally(target_kind, has_required_contract, sig);
+                                    let storage_allocs: u64 = match sig.crash_route_count > 0u64 {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    };
+                                    let req_patches: u64 = match sig.requires_count > 0u64 {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    };
+                                    match !empty_op && !normal {
+                                        true ->
+                                            match proof_arg_count > 0u64 {
+                                                true -> error_summary(status_err_nonreturning_proofs()),
+                                                false ->
+                                                    match has_designated {
+                                                        true -> error_summary(status_err_designated_non_boundary()),
+                                                        false -> {
+                                                            let term_kind: u64 = match target_kind == target_boundary() {
+                                                                true -> op_external_completion(),
+                                                                false -> op_invoke_no_normal()
+                                                            };
+                                                            let loan_allocs: u64 = match lanes.loan_count > 0u64 {
+                                                                true -> 1u64,
+                                                                false -> 0u64
+                                                            };
+                                                            CallLoweringSummary {
+                                                                status: status_ok(),
+                                                                op_kind: term_kind,
+                                                                ended_path: true,
+                                                                emitted_eliminate_empty: false,
+                                                                actual_count: lanes.actual_count,
+                                                                scalar_count: lanes.scalar_count,
+                                                                structural_count: lanes.structural_count,
+                                                                erased_count: lanes.erased_count,
+                                                                proof_count: lanes.proof_count,
+                                                                loan_count: lanes.loan_count,
+                                                                exclusive_loan_count: 0u64,
+                                                                home_retire_count: 0u64,
+                                                                requirement_obligations: sig.requires_count,
+                                                                crash_obligations: sig.crash_route_count,
+                                                                call_storage_allocs: storage_allocs,
+                                                                loan_vec_allocs: loan_allocs,
+                                                                req_patch_ops: req_patches,
+                                                                extra_signature_clones: 0u64
+                                                            }
+                                                        }
+                                                    }
+                                            },
+                                        false -> {
+                                            let expected_theorems: u64 = match target_kind == target_machine() {
+                                                true -> sig.theorem_count,
+                                                false -> 0u64
+                                            };
+                                            match expected_theorems != proof_arg_count {
+                                                true -> error_summary(status_err_theorem_arity()),
+                                                false ->
+                                                    match (target_kind == target_boundary()) && ((lanes.erased_count > 0u64) || (lanes.proof_count > 0u64)) {
+                                                        true -> error_summary(status_err_boundary_erased()),
+                                                        false -> {
+                                                            let final_result: u64 = match empty_op {
+                                                                true -> sig.result_kind,
+                                                                false -> expr_result_kind
+                                                            };
+                                                            let op_kind: u64 = select_call_operation_kind(target_kind, final_result, lanes.structural_count);
+                                                            let retire_count: u64 = match empty_op {
+                                                                true -> 0u64,
+                                                                false -> lanes.home_count
+                                                            };
+                                                            CallLoweringSummary {
+                                                                status: status_ok(),
+                                                                op_kind: op_kind,
+                                                                ended_path: empty_op,
+                                                                emitted_eliminate_empty: empty_op,
+                                                                actual_count: lanes.actual_count,
+                                                                scalar_count: lanes.scalar_count,
+                                                                structural_count: lanes.structural_count,
+                                                                erased_count: lanes.erased_count,
+                                                                proof_count: lanes.proof_count,
+                                                                loan_count: lanes.loan_count,
+                                                                exclusive_loan_count: lanes.exclusive_loan_count,
+                                                                home_retire_count: retire_count,
+                                                                requirement_obligations: sig.requires_count,
+                                                                crash_obligations: sig.crash_route_count,
+                                                                call_storage_allocs: storage_allocs,
+                                                                loan_vec_allocs: 0u64,
+                                                                req_patch_ops: req_patches,
+                                                                extra_signature_clones: 0u64
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

@@ -1,0 +1,368 @@
+// Stage 05 place read lowering, readability checks, view splitting, structural
+// equality planning, and collection length fast paths. Mirrors `lower/places/reads.rs`.
+
+public machine step_referent(
+) -> u64 {
+    1u64
+}
+
+public machine step_index(
+) -> u64 {
+    2u64
+}
+
+public machine step_field(
+) -> u64 {
+    3u64
+}
+
+public machine step_payload(
+) -> u64 {
+    4u64
+}
+
+public machine shape_plain_record(
+) -> u64 {
+    0u64
+}
+
+public machine shape_fixed_array(
+) -> u64 {
+    1u64
+}
+
+public machine shape_element_view(
+) -> u64 {
+    2u64
+}
+
+public machine shape_byte_borrowed_view(
+) -> u64 {
+    3u64
+}
+
+public machine shape_byte_bounded_view(
+) -> u64 {
+    4u64
+}
+
+public machine shape_reference(
+) -> u64 {
+    5u64
+}
+
+public machine access_owned(
+) -> u64 {
+    0u64
+}
+
+public machine access_shared(
+) -> u64 {
+    1u64
+}
+
+public machine access_mutable(
+) -> u64 {
+    2u64
+}
+
+public machine access_write_only(
+) -> u64 {
+    3u64
+}
+
+public data PathStep [copy] {
+    kind: u64;
+    owner_shape: u64;
+    owner_access: u64;
+    owner_copyable: bool;
+    has_fixed_extent: bool;
+    case_id: u64;
+    field_id: u64;
+}
+
+machine is_write_only_step(
+    step: PathStep
+) -> bool {
+    match (step.kind == step_referent()) || (step.kind == step_index()) {
+        false -> false,
+        true ->
+            match step.owner_access == access_write_only() {
+                false -> false,
+                true ->
+                    (step.owner_shape == shape_reference()) || (step.owner_shape == shape_element_view()) || (step.owner_shape == shape_byte_borrowed_view())
+                        || (step.owner_shape == shape_byte_bounded_view())
+            }
+    }
+}
+
+machine readable_steps_loop(
+    steps: @[PathStep; 16],
+    step_count: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos < step_count) && (pos < 16u64) {
+        false -> true,
+        true ->
+            match is_write_only_step(steps[pos]) {
+                true -> false,
+                false -> readable_steps_loop(steps, step_count, pos + 1u64)
+            }
+    }
+}
+
+public machine readable_contents(
+    root_access: u64,
+    steps: @[PathStep; 16],
+    step_count: u64
+) -> bool
+    terminates?
+{
+    match root_access == access_write_only() {
+        true -> false,
+        false -> readable_steps_loop(steps, step_count, 0u64)
+    }
+}
+
+public data ViewSplit [copy] {
+    found: bool;
+    position: u64;
+    has_copyable_referent_suffix: bool;
+    referent_rel_offset: u64;
+}
+
+machine find_copyable_referent_loop(
+    steps: @[PathStep; 16],
+    start: u64,
+    end: u64,
+    pos: u64
+) -> ViewSplit
+    terminates?
+{
+    match (pos < end) && (pos < 16u64) {
+        false -> ViewSplit {
+                found: true,
+                position: start,
+                has_copyable_referent_suffix: false,
+                referent_rel_offset: 0u64
+            },
+        true -> {
+            let st: PathStep = steps[pos];
+            match (st.kind == step_referent()) && st.owner_copyable {
+                true ->
+                    ViewSplit {
+                        found: true,
+                        position: start,
+                        has_copyable_referent_suffix: true,
+                        referent_rel_offset: match pos >= start {
+                            true -> pos - start,
+                            false -> 0u64
+                        }
+                    },
+                false -> find_copyable_referent_loop(steps, start, end, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine find_view_split_loop(
+    steps: @[PathStep; 16],
+    step_count: u64,
+    pos: u64
+) -> ViewSplit
+    terminates?
+{
+    match (pos < step_count) && (pos < 16u64) {
+        false -> ViewSplit {
+                found: false,
+                position: 0u64,
+                has_copyable_referent_suffix: false,
+                referent_rel_offset: 0u64
+            },
+        true -> {
+            let st: PathStep = steps[pos];
+            let is_view: bool = (st.owner_shape == shape_element_view()) || (st.owner_shape == shape_byte_borrowed_view()) || (st.owner_shape == shape_byte_bounded_view());
+            match (st.kind == step_index()) && is_view {
+                true -> {
+                    let suffix_start: u64 = pos + 1u64;
+                    let ref_hit: ViewSplit = find_copyable_referent_loop(steps, suffix_start, step_count, suffix_start);
+                    ViewSplit {
+                        found: true,
+                        position: pos,
+                        has_copyable_referent_suffix: ref_hit.has_copyable_referent_suffix,
+                        referent_rel_offset: ref_hit.referent_rel_offset
+                    }
+                },
+                false -> find_view_split_loop(steps, step_count, pos + 1u64)
+            }
+        }
+    }
+}
+
+public machine find_element_view_projection(
+    steps: @[PathStep; 16],
+    step_count: u64
+) -> ViewSplit
+    terminates?
+{
+    find_view_split_loop(steps, step_count, 0u64)
+}
+
+public machine check_element_view_static_suffix(
+    steps: @[PathStep; 16],
+    pos: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    match (pos < end) && (pos < 16u64) {
+        false -> true,
+        true -> {
+            let st: PathStep = steps[pos];
+            let ok: bool = (st.kind == step_field()) || ((st.kind == step_index()) && st.has_fixed_extent);
+            match ok {
+                false -> false,
+                true -> check_element_view_static_suffix(steps, pos + 1u64, end)
+            }
+        }
+    }
+}
+
+public machine payload_use_bound_param(
+) -> u64 {
+    1u64
+}
+
+public machine payload_read_projected(
+) -> u64 {
+    2u64
+}
+
+public machine payload_refuse_nested(
+) -> u64 {
+    3u64
+}
+
+machine path_has_payload_step(
+    steps: @[PathStep; 16],
+    step_count: u64,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos < step_count) && (pos < 16u64) {
+        false -> false,
+        true ->
+            match steps[pos].kind == step_payload() {
+                true -> true,
+                false -> path_has_payload_step(steps, step_count, pos + 1u64)
+            }
+    }
+}
+
+public machine plan_payload_read(
+    has_selected_param: bool,
+    steps: @[PathStep; 16],
+    step_count: u64
+) -> u64
+    terminates?
+{
+    match has_selected_param {
+        true -> payload_use_bound_param(),
+        false ->
+            match path_has_payload_step(steps, step_count, 0u64) {
+                true -> payload_refuse_nested(),
+                false -> payload_read_projected()
+            }
+    }
+}
+
+public machine eq_byte_sequence(
+) -> u64 {
+    1u64
+}
+
+public machine eq_single_case_membership(
+) -> u64 {
+    2u64
+}
+
+public machine eq_enum_dispatch(
+) -> u64 {
+    3u64
+}
+
+public data StructuralEqualPlan [copy] {
+    kind: u64;
+    membership_checks: u64;
+    stack_temp_homes: u64;
+    heap_vec_allocs: u64;
+}
+
+public machine plan_structural_equal(
+    case_count: u64,
+    rhs_payload_free_case: bool,
+    is_copyable: bool,
+    has_cleanup: bool,
+    left_fresh: bool,
+    right_fresh: bool
+) -> StructuralEqualPlan {
+    match case_count == 0u64 {
+        true -> StructuralEqualPlan {
+                kind: eq_byte_sequence(),
+                membership_checks: 0u64,
+                stack_temp_homes: 0u64,
+                heap_vec_allocs: 0u64
+            },
+        false ->
+            match rhs_payload_free_case && is_copyable && !has_cleanup {
+                true -> StructuralEqualPlan {
+                        kind: eq_single_case_membership(),
+                        membership_checks: 1u64,
+                        stack_temp_homes: 0u64,
+                        heap_vec_allocs: 0u64
+                    },
+                false -> {
+                    let left_cnt: u64 = match left_fresh {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let right_cnt: u64 = match right_fresh {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    StructuralEqualPlan {
+                        kind: eq_enum_dispatch(),
+                        membership_checks: case_count,
+                        stack_temp_homes: left_cnt + right_cnt,
+                        heap_vec_allocs: 0u64
+                    }
+                }
+            }
+    }
+}
+
+public data CollectionLengthPlan [copy] {
+    uses_field_length_op: bool;
+    path_clones: u64;
+    pops_final_segment: bool;
+}
+
+public machine plan_collection_length(
+    is_stored_view: bool,
+    last_is_field_or_payload: bool,
+    need_source_argument: bool
+) -> CollectionLengthPlan {
+    let field_op: bool = is_stored_view && last_is_field_or_payload;
+    let clones: u64 = match need_source_argument {
+        true -> 1u64,
+        false -> 0u64
+    };
+    CollectionLengthPlan {
+        uses_field_length_op: field_op,
+        path_clones: clones,
+        pops_final_segment: field_op
+    }
+}
