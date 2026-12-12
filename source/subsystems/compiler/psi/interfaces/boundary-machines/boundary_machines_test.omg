@@ -265,13 +265,59 @@ machine interface_queries_binary_search_and_uniqueness_test()
     let missing_res: |q|::BoundaryAbiLookup = |q|::boundary_calling_abi(@sigs[..], 5u64, @abis[..], 2u64, 50u64);
     expect(missing_res.status == |q|::ABI_LOOKUP_MISSING_OR_DUPLICATE);
 
-    // Service lookup
+    // Service lookup (sparse + dense 1-based)
     let svcs: [|q|::ServiceRow; 2] = [
         |q|::ServiceRow { id: 7u64, identity: 70u64 },
         |q|::ServiceRow { id: 14u64, identity: 140u64 }
     ];
     expect(|q|::find_service(@svcs[..], 2u64, 14u64) == 1u64);
     expect(|q|::find_service(@svcs[..], 2u64, 21u64) == 2u64);
+    let dense_svcs: [|q|::ServiceRow; 3] = [
+        |q|::ServiceRow { id: 1u64, identity: 10u64 },
+        |q|::ServiceRow { id: 2u64, identity: 20u64 },
+        |q|::ServiceRow { id: 3u64, identity: 30u64 }
+    ];
+    expect(|q|::find_service(@dense_svcs[..], 3u64, 1u64) == 0u64);
+    expect(|q|::find_service(@dense_svcs[..], 3u64, 3u64) == 2u64);
+    expect(|q|::find_service(@dense_svcs[..], 3u64, 0u64) == 3u64);
+
+    // Dense 0-based callbacks and dense 1-based calling signatures & ABIs
+    let dense_cbs: [|q|::CallbackApplicationRow; 2] = [
+        |q|::CallbackApplicationRow {
+            application_index: 0u32,
+            registrar_machine: 1u64,
+            static_machine_ordinal: 0u32,
+            entry_admitted: true
+        },
+        |q|::CallbackApplicationRow {
+            application_index: 1u32,
+            registrar_machine: 2u64,
+            static_machine_ordinal: 1u32,
+            entry_admitted: true
+        }
+    ];
+    let hit_dense_cb: |q|::CallbackLookup = |q|::find_callback_application(@dense_cbs[..], 2u64, @irqs[..], 0u64, @irq_cbs[..], 1u32);
+    expect(hit_dense_cb.found && !hit_dense_cb.from_interrupt && hit_dense_cb.index == 1u64);
+    let dense_sigs: [|q|::CallingSignatureRow; 2] = [
+        |q|::CallingSignatureRow { boundary: 1u64, has_application: true, application_id: 1u64 },
+        |q|::CallingSignatureRow { boundary: 2u64, has_application: true, application_id: 2u64 }
+    ];
+    let dense_abis: [|q|::CallingAbiRow; 2] = [
+        |q|::CallingAbiRow {
+            id: 1u64,
+            requirement_identity: 1u64,
+            declaring_application: 2u64,
+            default_eligible: true
+        },
+        |q|::CallingAbiRow {
+            id: 2u64,
+            requirement_identity: 3u64,
+            declaring_application: 4u64,
+            default_eligible: true
+        }
+    ];
+    let dense_abi_res: |q|::BoundaryAbiLookup = |q|::boundary_calling_abi(@dense_sigs[..], 2u64, @dense_abis[..], 2u64, 2u64);
+    expect(dense_abi_res.status == |q|::ABI_LOOKUP_OK && dense_abi_res.abi_index == 1u64);
 }
 
 machine root_introduction_report_identity_test()

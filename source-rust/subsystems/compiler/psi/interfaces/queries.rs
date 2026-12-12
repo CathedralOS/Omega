@@ -5,9 +5,15 @@ impl Psi {
     pub fn callback_application(&self, index: u32) -> Option<&crate::TerminalCallbackApplication> {
         self.interfaces
             .callback_applications
-            .binary_search_by_key(&index, |row| row.application_index)
-            .ok()
-            .map(|ordinal| &self.interfaces.callback_applications[ordinal])
+            .get(index as usize)
+            .filter(|row| row.application_index == index)
+            .or_else(|| {
+                self.interfaces
+                    .callback_applications
+                    .binary_search_by_key(&index, |row| row.application_index)
+                    .ok()
+                    .map(|ordinal| &self.interfaces.callback_applications[ordinal])
+            })
             .or_else(|| {
                 self.interfaces
                     .installed_interrupt_registrations
@@ -32,11 +38,23 @@ impl Psi {
         // Source publication sorts this roster; the receiving foundation check
         // requires increasing boundary IDs. Reuse that order for each demand.
         let missing = "boundary has no unique Terminal calling declaration";
-        let position = self
-            .interfaces
-            .calling_signatures
-            .binary_search_by_key(&boundary, |row| row.boundary)
-            .map_err(|_| missing.to_owned())?;
+        let position = boundary
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            .filter(|&slot| {
+                self.interfaces
+                    .calling_signatures
+                    .get(slot)
+                    .is_some_and(|row| row.boundary == boundary)
+            })
+            .or_else(|| {
+                self.interfaces
+                    .calling_signatures
+                    .binary_search_by_key(&boundary, |row| row.boundary)
+                    .ok()
+            })
+            .ok_or_else(|| missing.to_owned())?;
         if (position != 0 && self.interfaces.calling_signatures[position - 1].boundary == boundary)
             || self
                 .interfaces
@@ -63,18 +81,33 @@ impl Psi {
         &self,
         id: semantic_vocabulary::CallingSignatureId,
     ) -> Option<&crate::CallingAbiDeclaration> {
-        self.interfaces
-            .calling_abi_signatures
+        let signatures = &self.interfaces.calling_abi_signatures;
+        if let Some(slot) = usize::try_from(id.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && let Some(row) = signatures.get(slot)
+            && row.id == id
+        {
+            return Some(row);
+        }
+        signatures
             .binary_search_by_key(&id, |row| row.id)
             .ok()
-            .map(|position| &self.interfaces.calling_abi_signatures[position])
+            .map(|position| &signatures[position])
     }
 
     pub fn service(&self, id: ServiceId) -> Option<&ServiceDeclaration> {
-        self.interfaces
-            .services
-            .iter()
-            .find(|service| service.id == id)
+        let services = &self.interfaces.services;
+        if let Some(slot) = usize::try_from(id.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && let Some(service) = services.get(slot)
+            && service.id == id
+            && (slot == 0 || services[slot - 1].id < id)
+        {
+            return Some(service);
+        }
+        crate::find_by_identity(services, id, |service| service.id)
     }
 
     pub fn boundary_machine(

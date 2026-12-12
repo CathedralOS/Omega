@@ -527,7 +527,20 @@ public machine find_boundary_machine(
 ) -> u64
     requires declaration_count <= declarations.length
 {
-    find_boundary_step(declarations, 0u64, declaration_count, target_id)
+    match target_id > 0u64 {
+        true -> {
+            let probe: u64 = target_id - 1u64;
+            transition probe < declaration_count {
+                true ->
+                    match declarations[probe].id == target_id && (probe == 0u64 || declarations[probe - 1u64].id < target_id) {
+                        true -> probe,
+                        false -> find_boundary_step(declarations, 0u64, declaration_count, target_id)
+                    },
+                false -> find_boundary_step(declarations, 0u64, declaration_count, target_id)
+            }
+        },
+        false -> find_boundary_step(declarations, 0u64, declaration_count, target_id)
+    }
 }
 
 // --- FNV-1a streaming helpers mirroring `wire::fnv1a::Fnv1a` ---

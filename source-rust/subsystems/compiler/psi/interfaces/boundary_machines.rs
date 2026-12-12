@@ -838,7 +838,16 @@ pub fn find_boundary_machine(
     declarations: &[BoundaryMachineDeclaration],
     id: BoundaryMachineId,
 ) -> Option<&BoundaryMachineDeclaration> {
-    declarations.iter().find(|declaration| declaration.id == id)
+    if let Some(slot) = usize::try_from(id.get())
+        .ok()
+        .and_then(|value| value.checked_sub(1))
+        && let Some(declaration) = declarations.get(slot)
+        && declaration.id == id
+        && (slot == 0 || declarations[slot - 1].id < id)
+    {
+        return Some(declaration);
+    }
+    crate::find_by_identity(declarations, id, |declaration| declaration.id)
 }
 
 pub fn program_local_root_introduction_compatibility_report_identity(
