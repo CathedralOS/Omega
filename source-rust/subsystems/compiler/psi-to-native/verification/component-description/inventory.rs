@@ -299,40 +299,65 @@ pub fn derive_component_inventory(
             }
         }
     }
-    called_boundaries.sort_unstable();
+    if called_boundaries.len() > 1 && !called_boundaries.is_sorted() {
+        called_boundaries.sort_unstable();
+    }
     called_boundaries.dedup();
-    port_writes.sort_unstable();
+    if port_writes.len() > 1 && !port_writes.is_sorted() {
+        port_writes.sort_unstable();
+    }
     port_writes.dedup();
-    register_accesses.sort_unstable();
+    if register_accesses.len() > 1 && !register_accesses.is_sorted() {
+        register_accesses.sort_unstable();
+    }
     register_accesses.dedup();
 
     let mut called_requirement_identities = Vec::new();
     if !called_boundaries.is_empty() {
-        let mut declarations: Vec<(BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration)> =
-            module
-                .interfaces
-                .boundary_machines
+        let raw_declarations = &module.interfaces.boundary_machines;
+        let declarations_strictly_sorted = raw_declarations
+            .windows(2)
+            .all(|pair| pair[0].id < pair[1].id);
+        let sorted_declarations: Option<
+            Vec<(BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration)>,
+        > = (!declarations_strictly_sorted).then(|| {
+            let mut declarations: Vec<(
+                BoundaryMachineId,
+                &terminal_psi::BoundaryMachineDeclaration,
+            )> = raw_declarations
                 .iter()
                 .map(|declaration| (declaration.id, declaration))
                 .collect();
-        declarations.sort_by_key(|(id, _)| *id);
-        let mut write = 0;
-        for read in 0..declarations.len() {
-            if write > 0 && declarations[write - 1].0 == declarations[read].0 {
-                declarations[write - 1] = declarations[read];
-            } else {
-                declarations[write] = declarations[read];
-                write += 1;
+            if declarations.len() > 1 && !declarations.is_sorted_by_key(|(id, _)| *id) {
+                declarations.sort_by_key(|(id, _)| *id);
             }
-        }
-        declarations.truncate(write);
+            let mut write_index = 0;
+            for read_index in 0..declarations.len() {
+                if write_index > 0 && declarations[write_index - 1].0 == declarations[read_index].0
+                {
+                    declarations[write_index - 1] = declarations[read_index];
+                } else {
+                    declarations[write_index] = declarations[read_index];
+                    write_index += 1;
+                }
+            }
+            declarations.truncate(write_index);
+            declarations
+        });
 
         called_requirement_identities.reserve(called_boundaries.len());
         for boundary in &called_boundaries {
-            let index = declarations
-                .binary_search_by_key(boundary, |(id, _)| *id)
-                .map_err(|_| DescribeError::UndeclaredBoundary(*boundary))?;
-            let declaration = declarations[index].1;
+            let declaration = if let Some(declarations) = &sorted_declarations {
+                let declaration_index = declarations
+                    .binary_search_by_key(boundary, |(id, _)| *id)
+                    .map_err(|_| DescribeError::UndeclaredBoundary(*boundary))?;
+                declarations[declaration_index].1
+            } else {
+                let declaration_index = raw_declarations
+                    .binary_search_by_key(boundary, |declaration| declaration.id)
+                    .map_err(|_| DescribeError::UndeclaredBoundary(*boundary))?;
+                &raw_declarations[declaration_index]
+            };
             called_requirement_identities
                 .push(identity_text(module, declaration.identity).to_string());
             for schema in &declaration.program_local_root_introductions {
@@ -346,18 +371,20 @@ pub fn derive_component_inventory(
                     evidence: CustodyEvidence::ModuleDerived,
                 });
             }
-            for (index, _guarantee) in declaration.content_guarantees.iter().enumerate() {
+            for (guarantee_index, _guarantee) in declaration.content_guarantees.iter().enumerate() {
                 custody.push(CustodyConstraint {
                     kind: CustodyKind::BoundaryContentGuarantee,
                     identity: format!(
-                        "content-guarantee:{}:{index}",
+                        "content-guarantee:{}:{guarantee_index}",
                         identity_text(module, declaration.identity)
                     ),
                     evidence: CustodyEvidence::ModuleDerived,
                 });
             }
         }
-        called_requirement_identities.sort();
+        if called_requirement_identities.len() > 1 && !called_requirement_identities.is_sorted() {
+            called_requirement_identities.sort_unstable();
+        }
         called_requirement_identities.dedup();
     }
 
@@ -417,7 +444,9 @@ pub fn derive_component_inventory(
 
     let mut concrete_service_reach: Vec<ServiceId> =
         module.interfaces.root_service_reach.concrete.clone();
-    concrete_service_reach.sort_unstable();
+    if concrete_service_reach.len() > 1 && !concrete_service_reach.is_sorted() {
+        concrete_service_reach.sort_unstable();
+    }
     concrete_service_reach.dedup();
     let mut service_bounds: Vec<InstallationServiceBound> = module
         .interfaces
@@ -426,7 +455,9 @@ pub fn derive_component_inventory(
         .iter()
         .map(|dependency| {
             let mut bound = dependency.upper_bound.clone();
-            bound.sort();
+            if bound.len() > 1 && !bound.is_sorted() {
+                bound.sort_unstable();
+            }
             bound.dedup();
             InstallationServiceBound {
                 requirement_identity: identity_text(module, dependency.requirement_identity)
@@ -435,7 +466,9 @@ pub fn derive_component_inventory(
             }
         })
         .collect();
-    service_bounds.sort();
+    if service_bounds.len() > 1 && !service_bounds.is_sorted() {
+        service_bounds.sort_unstable();
+    }
     service_bounds.dedup();
 
     let mut export_contracts = Vec::new();
@@ -474,12 +507,18 @@ pub fn derive_component_inventory(
             )),
         });
     }
-    export_contracts.sort();
+    if export_contracts.len() > 1 && !export_contracts.is_sorted() {
+        export_contracts.sort_unstable();
+    }
     export_contracts.dedup();
 
-    custody.sort();
+    if custody.len() > 1 && !custody.is_sorted() {
+        custody.sort_unstable();
+    }
     custody.dedup();
-    entries.sort();
+    if entries.len() > 1 && !entries.is_sorted() {
+        entries.sort_unstable();
+    }
     entries.dedup();
 
     Ok(DerivedInventory {

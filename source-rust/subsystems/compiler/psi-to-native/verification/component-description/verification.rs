@@ -48,7 +48,9 @@ impl ComponentVerificationRequest {
         digest.raw(&self.expected_subject.vocabulary_marker.get().to_le_bytes());
         digest.raw(self.expected_subject.program_fingerprint.as_bytes());
         let mut schemas = self.accepted_schemas.clone();
-        schemas.sort_unstable();
+        if schemas.len() > 1 && !schemas.is_sorted() {
+            schemas.sort_unstable();
+        }
         schemas.dedup();
         digest.u64(schemas.len() as u64);
         for schema in &schemas {
@@ -58,7 +60,9 @@ impl ComponentVerificationRequest {
             AcceptedComponentAssumptions::Exact(accepted) => accepted.clone(),
             AcceptedComponentAssumptions::PendingConsumerAcceptance => roster.to_vec(),
         };
-        accepted.sort_unstable();
+        if accepted.len() > 1 && !accepted.is_sorted() {
+            accepted.sort_unstable();
+        }
         accepted.dedup();
         digest.u64(accepted.len() as u64);
         for assumption in &accepted {
@@ -342,7 +346,9 @@ impl VerifiedComponent {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
-        rows.sort_unstable_by_key(|row| row.0);
+        if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.0) {
+            rows.sort_unstable_by_key(|row| row.0);
+        }
         rows.dedup_by_key(|row| row.0);
         let closure = hex(self.closure());
         let mut bind = |digest, family, kind, identity: &str| {
@@ -495,12 +501,17 @@ pub fn verify_component(
 
 macro_rules! check_derived_roster {
     ($description:expr, $inventory:expr, $assumptions:expr, $rows:ident, $evidence:ident, $unexpected:ident, $missing:ident) => {{
+        if $inventory.$rows.is_empty() && $description.$rows.is_empty() {
+            return Ok(());
+        }
         let mut derived: Vec<(u8, &str)> = $inventory
             .$rows
             .iter()
             .map(|row| (row.kind.tag(), row.identity.as_str()))
             .collect();
-        derived.sort_unstable();
+        if derived.len() > 1 && !derived.is_sorted() {
+            derived.sort_unstable();
+        }
         derived.dedup();
         let mut seen = Vec::with_capacity($description.$rows.len());
         for row in &$description.$rows {
@@ -519,7 +530,9 @@ macro_rules! check_derived_roster {
             }
             seen.push(key);
         }
-        seen.sort_unstable();
+        if seen.len() > 1 && !seen.is_sorted() {
+            seen.sort_unstable();
+        }
         seen.dedup();
         for (tag, identity) in derived {
             if seen.binary_search(&(tag, identity)).is_err() {
@@ -552,12 +565,17 @@ fn check_exports(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
 ) -> Result<(), ComponentVerificationRejection> {
+    if inventory.export_contracts.is_empty() && description.exports.is_empty() {
+        return Ok(());
+    }
     let mut derived: Vec<&str> = inventory
         .export_contracts
         .iter()
         .map(|contract| contract.identity.as_str())
         .collect();
-    derived.sort_unstable();
+    if derived.len() > 1 && !derived.is_sorted() {
+        derived.sort_unstable();
+    }
     derived.dedup();
     for export in &description.exports {
         if derived.binary_search(&export.identity.as_str()).is_err() {
@@ -571,7 +589,9 @@ fn check_exports(
         .iter()
         .map(|export| export.identity.as_str())
         .collect();
-    described.sort_unstable();
+    if described.len() > 1 && !described.is_sorted() {
+        described.sort_unstable();
+    }
     described.dedup();
     for identity in derived {
         if described.binary_search(&identity).is_err() {
@@ -598,6 +618,14 @@ fn check_outgoing_with_roster(
     assumptions: &AssumptionRoster<'_>,
 ) -> Result<Vec<(String, [u8; 32])>, ComponentVerificationRejection> {
     use std::borrow::Cow;
+    if description.outgoing.is_empty()
+        && inventory.called_requirement_identities.is_empty()
+        && inventory.port_writes.is_empty()
+        && inventory.register_accesses.is_empty()
+        && inventory.concrete_service_reach.is_empty()
+    {
+        return Ok(Vec::new());
+    }
     let mut provider_requirements: Vec<([u8; 32], Vec<&str>)> = description
         .providers
         .iter()
@@ -607,25 +635,38 @@ fn check_outgoing_with_roster(
                 .iter()
                 .map(String::as_str)
                 .collect();
-            reqs.sort_unstable();
+            if reqs.len() > 1 && !reqs.is_sorted() {
+                reqs.sort_unstable();
+            }
             reqs.dedup();
             (provider.plan_digest, reqs)
         })
         .collect();
-    provider_requirements.sort_by_key(|(digest, _)| *digest);
-    // Keep last entry on duplicate plan_digest to match BTreeMap::from_iter.
-    let mut dedup_providers: Vec<([u8; 32], Vec<&str>)> =
-        Vec::with_capacity(provider_requirements.len());
-    for entry in provider_requirements {
-        if let Some(last) = dedup_providers.last_mut()
-            && last.0 == entry.0
+    if !provider_requirements
+        .windows(2)
+        .all(|pair| pair[0].0 < pair[1].0)
+    {
+        if provider_requirements.len() > 1
+            && !provider_requirements.is_sorted_by_key(|(digest, _)| *digest)
         {
-            *last = entry;
-        } else {
-            dedup_providers.push(entry);
+            provider_requirements.sort_by_key(|(digest, _)| *digest);
         }
+        // Keep last entry on duplicate plan_digest to match BTreeMap::from_iter.
+        let mut write_index = 0usize;
+        for read_index in 0..provider_requirements.len() {
+            if write_index > 0
+                && provider_requirements[write_index - 1].0 == provider_requirements[read_index].0
+            {
+                provider_requirements.swap(write_index - 1, read_index);
+            } else {
+                if write_index != read_index {
+                    provider_requirements.swap(write_index, read_index);
+                }
+                write_index += 1;
+            }
+        }
+        provider_requirements.truncate(write_index);
     }
-    let provider_requirements = dedup_providers;
 
     // Physical premises bind one exact operation derived from the module.
     let mut derived_keys: Vec<((OutgoingAuthorityClass, Cow<'_, str>), Option<[u8; 32]>)> =
@@ -673,8 +714,10 @@ fn check_outgoing_with_roster(
             None,
         ));
     }
-    derived_keys.sort_by(|a, b| a.0.cmp(&b.0));
-    derived_keys.dedup_by(|a, b| a.0 == b.0);
+    if derived_keys.len() > 1 && !derived_keys.is_sorted_by(|left, right| left.0 <= right.0) {
+        derived_keys.sort_by(|left, right| left.0.cmp(&right.0));
+    }
+    derived_keys.dedup_by(|left, right| left.0 == right.0);
 
     let mut sealed_by_identity: Vec<(String, [u8; 32])> = Vec::new();
     for row in &description.outgoing {
@@ -742,7 +785,9 @@ fn check_outgoing_with_roster(
         .iter()
         .map(|row| (row.class, row.identity.as_str()))
         .collect();
-    described_keys.sort_unstable();
+    if described_keys.len() > 1 && !described_keys.is_sorted() {
+        described_keys.sort_unstable();
+    }
     described_keys.dedup();
     for ((class, identity), _) in derived_keys {
         if described_keys
@@ -1045,7 +1090,7 @@ impl<'module> CheckedExportIndex<'module> {
                 Some(((req, provider, machine), candidate))
             })
             .collect::<Vec<_>>();
-        if by_key.len() > 1 {
+        if by_key.len() > 1 && !by_key.is_sorted_by_key(|&(key, _)| key) {
             by_key.sort_unstable_by_key(|&(key, _)| key);
         }
         Self { by_key }
@@ -1160,11 +1205,18 @@ fn check_service_bounds(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
 ) -> Result<(), ComponentVerificationRejection> {
+    if inventory.service_bounds.is_empty() && description.service_bounds.is_empty() {
+        return Ok(());
+    }
     let mut derived: Vec<&InstallationServiceBound> = inventory.service_bounds.iter().collect();
-    derived.sort_unstable();
+    if derived.len() > 1 && !derived.is_sorted() {
+        derived.sort_unstable();
+    }
     derived.dedup();
     let mut declared: Vec<&InstallationServiceBound> = description.service_bounds.iter().collect();
-    declared.sort_unstable();
+    if declared.len() > 1 && !declared.is_sorted() {
+        declared.sort_unstable();
+    }
     declared.dedup();
     for row in &derived {
         if declared.binary_search(row).is_err() {
@@ -1193,7 +1245,12 @@ fn check_imports(description: &ComponentDescription) -> Result<(), ComponentVeri
         })
         .map(|row| row.identity.as_str())
         .collect();
-    unsealed.sort_unstable();
+    if unsealed.is_empty() && description.imports.is_empty() {
+        return Ok(());
+    }
+    if unsealed.len() > 1 && !unsealed.is_sorted() {
+        unsealed.sort_unstable();
+    }
     unsealed.dedup();
     let mut slotted: Vec<&str> = Vec::with_capacity(description.imports.len());
     for slot in &description.imports {
@@ -1212,7 +1269,9 @@ fn check_imports(description: &ComponentDescription) -> Result<(), ComponentVeri
         }
         slotted.push(slot.requirement_identity.as_str());
     }
-    slotted.sort_unstable();
+    if slotted.len() > 1 && !slotted.is_sorted() {
+        slotted.sort_unstable();
+    }
     slotted.dedup();
     for requirement in unsealed {
         if slotted.binary_search(&requirement).is_err() {
@@ -1228,37 +1287,59 @@ fn check_obligations(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
 ) -> Result<(), ComponentVerificationRejection> {
+    let has_root_introduction = inventory
+        .custody
+        .iter()
+        .any(|row| row.kind == CustodyKind::ProgramLocalRootIntroduction);
+    if description.imports.is_empty() && description.providers.is_empty() && !has_root_introduction
+    {
+        return Ok(());
+    }
     let mut present: Vec<(u8, &str)> = description
         .obligations
         .iter()
         .map(|obligation| (obligation.kind.tag(), obligation.identity.as_str()))
         .collect();
-    present.sort_unstable();
+    if present.len() > 1 && !present.is_sorted() {
+        present.sort_unstable();
+    }
     present.dedup();
-    let require = |kind: ObligationKind, identity: String| {
-        if present
-            .binary_search(&(kind.tag(), identity.as_str()))
-            .is_err()
-        {
-            return Err(ComponentVerificationRejection::MissingObligation(identity));
+    let require = |kind: ObligationKind, identity: &str| {
+        if present.binary_search(&(kind.tag(), identity)).is_err() {
+            return Err(ComponentVerificationRejection::MissingObligation(
+                identity.to_owned(),
+            ));
         }
         Ok(())
     };
     for slot in &description.imports {
         require(
             ObligationKind::ImportBinding,
-            slot.requirement_identity.clone(),
+            slot.requirement_identity.as_str(),
         )?;
     }
-    for provider in &description.providers {
-        require(
-            ObligationKind::ProviderOccurrence,
-            format!("provider-occurrence:{}", hex(&provider.plan_digest)),
-        )?;
+    if !description.providers.is_empty() {
+        const PROVIDER_OCCURRENCE_PREFIX: &str = "provider-occurrence:";
+        let mut provider_occurrence = String::with_capacity(PROVIDER_OCCURRENCE_PREFIX.len() + 64);
+        provider_occurrence.push_str(PROVIDER_OCCURRENCE_PREFIX);
+        for provider in &description.providers {
+            provider_occurrence.truncate(PROVIDER_OCCURRENCE_PREFIX.len());
+            for byte in provider.plan_digest {
+                const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+                provider_occurrence.push(HEX_DIGITS[(byte >> 4) as usize] as char);
+                provider_occurrence.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
+            }
+            require(
+                ObligationKind::ProviderOccurrence,
+                provider_occurrence.as_str(),
+            )?;
+        }
     }
-    for row in &inventory.custody {
-        if row.kind == CustodyKind::ProgramLocalRootIntroduction {
-            require(ObligationKind::ResourceAdmission, row.identity.clone())?;
+    if has_root_introduction {
+        for row in &inventory.custody {
+            if row.kind == CustodyKind::ProgramLocalRootIntroduction {
+                require(ObligationKind::ResourceAdmission, row.identity.as_str())?;
+            }
         }
     }
     Ok(())

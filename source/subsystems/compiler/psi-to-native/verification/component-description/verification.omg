@@ -178,10 +178,15 @@ public machine verify_entries(
         true -> derived_desc.entry_count,
         _ -> |r|::CAP_ROSTER
     };
-    let fwd: u8 = check_described(desc, derived_desc, d_count, i_count, 0u64);
-    match fwd != VER_OK {
-        true -> fwd,
-        _ -> check_all_derived_present(desc, derived_desc, d_count, i_count, 0u64)
+    match d_count == 0u64 && i_count == 0u64 {
+        true -> VER_OK,
+        _ -> {
+            let fwd: u8 = check_described(desc, derived_desc, d_count, i_count, 0u64);
+            match fwd != VER_OK {
+                true -> fwd,
+                _ -> check_all_derived_present(desc, derived_desc, d_count, i_count, 0u64)
+            }
+        }
     }
 
     machine has_derived_entry(
@@ -296,10 +301,15 @@ public machine verify_exports(
         true -> derived_desc.export_count,
         _ -> |r|::CAP_ROSTER
     };
-    let fwd: u8 = check_described(desc, derived_desc, d_count, i_count, 0u64);
-    match fwd != VER_OK {
-        true -> fwd,
-        _ -> check_derived(desc, derived_desc, d_count, i_count, 0u64)
+    match d_count == 0u64 && i_count == 0u64 {
+        true -> VER_OK,
+        _ -> {
+            let fwd: u8 = check_described(desc, derived_desc, d_count, i_count, 0u64);
+            match fwd != VER_OK {
+                true -> fwd,
+                _ -> check_derived(desc, derived_desc, d_count, i_count, 0u64)
+            }
+        }
     }
 
     machine has_derived_export(
@@ -397,10 +407,15 @@ public machine verify_imports(
         true -> desc.import_count,
         _ -> |r|::CAP_ROSTER
     };
-    let fwd: u8 = check_slots_unsealed(desc, out_count, imp_count, 0u64);
-    match fwd != VER_OK {
-        true -> fwd,
-        _ -> check_unsealed_slotted(desc, out_count, imp_count, 0u64)
+    match out_count == 0u64 && imp_count == 0u64 {
+        true -> VER_OK,
+        _ -> {
+            let fwd: u8 = check_slots_unsealed(desc, out_count, imp_count, 0u64);
+            match fwd != VER_OK {
+                true -> fwd,
+                _ -> check_unsealed_slotted(desc, out_count, imp_count, 0u64)
+            }
+        }
     }
 
     machine is_unsealed_req(
@@ -510,10 +525,15 @@ public machine verify_obligations(
         true -> desc.obligation_count,
         _ -> |r|::CAP_ROSTER
     };
-    let imp_res: u8 = check_import_obls(desc, imp_count, obl_count, 0u64);
-    match imp_res != VER_OK {
-        true -> imp_res,
-        _ -> check_root_obls(desc, cust_count, obl_count, 0u64)
+    match imp_count == 0u64 && cust_count == 0u64 {
+        true -> VER_OK,
+        _ -> {
+            let imp_res: u8 = check_import_obls(desc, imp_count, obl_count, 0u64);
+            match imp_res != VER_OK {
+                true -> imp_res,
+                _ -> check_root_obls(desc, cust_count, obl_count, 0u64)
+            }
+        }
     }
 
     machine has_obligation(
@@ -654,25 +674,41 @@ public machine verify_provider_claims_disjoint(
         true -> desc.req_span_count,
         _ -> |r|::CAP_REQ_SPANS
     };
-    check_providers_loop(desc, p_count, req_cap, 0u64)
+    match p_count == 0u64 {
+        true -> VER_OK,
+        _ -> check_providers_loop(desc, p_count, req_cap, 0u64)
+    }
 
+    // Prior providers `0..p_idx` have already been verified to have strictly
+    // ascending `req_spans[lo..hi]` under `span_cmp`, so binary search is exact.
     machine provider_has_span(
         desc: @|r|::ComponentDescription,
-        start: u64,
-        end: u64,
-        needle: |r|::ByteSpan,
-        idx: u64
+        lo: u64,
+        hi: u64,
+        needle: |r|::ByteSpan
     ) -> bool
-        requires idx >= start && idx <= end && end <= |r|::CAP_REQ_SPANS
-        terminates by end - idx
+        requires lo <= hi && hi <= |r|::CAP_REQ_SPANS
+        terminates by hi - lo
     {
-        transition idx < end {
+        transition lo < hi {
             false -> false,
-            _ ->
-                match kind_span_eq(@desc.text_pool[..], 0u8, desc.req_spans[idx], @desc.text_pool[..], 0u8, needle) {
-                    true -> true,
-                    _ -> provider_has_span(desc, start, end, needle, idx + 1u64)
+            _ -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    true -> {
+                        let cmp: i8 = |r|::span_cmp(@desc.text_pool[..], desc.req_spans[mid], needle);
+                        match cmp == 0i8 {
+                            true -> true,
+                            _ ->
+                                match cmp < 0i8 {
+                                    true -> provider_has_span(desc, mid + 1u64, hi, needle),
+                                    _ -> provider_has_span(desc, lo, mid, needle)
+                                }
+                        }
+                    },
+                    _ -> false
                 }
+            }
         }
     }
 
@@ -696,7 +732,7 @@ public machine verify_provider_claims_disjoint(
                     true -> {
                         let e: u64 = s + l;
                         match e <= req_cap {
-                            true -> provider_has_span(desc, s, e, needle, s),
+                            true -> provider_has_span(desc, s, e, needle),
                             _ -> false
                         }
                     },
@@ -794,7 +830,10 @@ public machine verify_outgoing_boundary_evidence(
         true -> desc.req_span_count,
         _ -> |r|::CAP_REQ_SPANS
     };
-    check_loop(desc, out_count, p_count, imp_count, req_cap, 0u64)
+    match out_count == 0u64 {
+        true -> VER_OK,
+        _ -> check_loop(desc, out_count, p_count, imp_count, req_cap, 0u64)
+    }
 
     machine provider_claims_span(
         desc: @|r|::ComponentDescription,
