@@ -79,6 +79,8 @@ struct ProofEdge {
     reason: MergeReason,
 }
 
+const NO_LIST_NODE: u32 = u32::MAX;
+
 /// Proof-producing congruence closure for `ProofRule::FloatMeaningNormalization`.
 ///
 /// Mirrors the exact normalization rules checked by
@@ -95,7 +97,11 @@ struct FloatMeaningEGraph {
     raw_buckets: Vec<u32>,
     parents: Vec<usize>,
     sizes: Vec<usize>,
-    users: Vec<Vec<usize>>,
+    /// Flat intrusive singly-linked user lists per e-class root (mirrors
+    /// `propositions_float_meaning.omg::UserNode`), eliminating per-node Vecs.
+    user_head: Vec<u32>,
+    user_tail: Vec<u32>,
+    user_nodes: Vec<(usize, u32)>,
     literals: Vec<Option<(IeeeFloatValue, usize)>>,
     represented: Vec<bool>,
     /// Open-addressed power-of-two bucket table storing `id + 1` (0 = empty),
@@ -107,7 +113,10 @@ struct FloatMeaningEGraph {
     pending: VecDeque<usize>,
     queued: Vec<bool>,
     proof_edges: Vec<ProofEdge>,
-    adj: Vec<Vec<(usize, usize)>>,
+    /// Flat intrusive proof-forest adjacency lists (mirrors
+    /// `propositions_float_meaning.omg::AdjNode`), eliminating per-node Vecs.
+    adj_head: Vec<u32>,
+    adj_nodes: Vec<(usize, usize, u32)>,
     edge_proofs: Vec<Option<TermHandle>>,
     convert: FloatSemanticContractIdentity,
     multiply_then_add: FloatSemanticContractIdentity,
@@ -131,7 +140,9 @@ impl FloatMeaningEGraph {
             raw_buckets: Vec::new(),
             parents: Vec::new(),
             sizes: Vec::new(),
-            users: Vec::new(),
+            user_head: Vec::new(),
+            user_tail: Vec::new(),
+            user_nodes: Vec::new(),
             literals: Vec::new(),
             represented: Vec::new(),
             key_buckets: Vec::new(),
@@ -140,13 +151,35 @@ impl FloatMeaningEGraph {
             pending: VecDeque::new(),
             queued: Vec::new(),
             proof_edges: Vec::new(),
-            adj: Vec::new(),
+            adj_head: Vec::new(),
+            adj_nodes: Vec::new(),
             edge_proofs: Vec::new(),
             convert: lookup("convert", &[Format, Meaning])?,
             multiply_then_add: lookup("multiply_then_add", &[Format, Meaning, Meaning, Meaning])?,
             multiply: lookup("multiply", &[Format, Meaning, Meaning])?,
             add: lookup("add", &[Format, Meaning, Meaning])?,
         })
+    }
+
+    #[inline]
+    fn push_user(&mut self, class_root: usize, user_id: usize) {
+        let node_idx = self.user_nodes.len() as u32;
+        self.user_nodes.push((user_id, NO_LIST_NODE));
+        let prev_tail = self.user_tail[class_root];
+        if prev_tail == NO_LIST_NODE {
+            self.user_head[class_root] = node_idx;
+        } else {
+            self.user_nodes[prev_tail as usize].1 = node_idx;
+        }
+        self.user_tail[class_root] = node_idx;
+    }
+
+    #[inline]
+    fn push_adj(&mut self, from_value: usize, to_value: usize, proof_edge_index: usize) {
+        let node_idx = self.adj_nodes.len() as u32;
+        let next = self.adj_head[from_value];
+        self.adj_nodes.push((to_value, proof_edge_index, next));
+        self.adj_head[from_value] = node_idx;
     }
 
     fn root(&mut self, value_index: usize) -> usize {
@@ -183,8 +216,8 @@ impl FloatMeaningEGraph {
             reason,
         });
         self.edge_proofs.push(None);
-        self.adj[left_value_index].push((right_value_index, proof_edge_index));
-        self.adj[right_value_index].push((left_value_index, proof_edge_index));
+        self.push_adj(left_value_index, right_value_index, proof_edge_index);
+        self.push_adj(right_value_index, left_value_index, proof_edge_index);
 
         if self.sizes[left_root_index] < self.sizes[right_root_index] {
             std::mem::swap(&mut left_root_index, &mut right_root_index);
@@ -201,15 +234,31 @@ impl FloatMeaningEGraph {
         }
         self.represented[left_root_index] |= self.represented[right_root_index];
         if gains_literal || gains_representation {
-            for user_index in 0..self.users[left_root_index].len() {
-                let user = self.users[left_root_index][user_index];
+            let mut cursor = self.user_head[left_root_index];
+            while cursor != NO_LIST_NODE {
+                let (user, next) = self.user_nodes[cursor as usize];
                 self.queue(user);
+                cursor = next;
             }
         }
-        let users = std::mem::take(&mut self.users[right_root_index]);
-        for user in users {
-            self.queue(user);
-            self.users[left_root_index].push(user);
+        let right_head = self.user_head[right_root_index];
+        if right_head != NO_LIST_NODE {
+            let right_tail = self.user_tail[right_root_index];
+            self.user_head[right_root_index] = NO_LIST_NODE;
+            self.user_tail[right_root_index] = NO_LIST_NODE;
+            let mut cursor = right_head;
+            while cursor != NO_LIST_NODE {
+                let (user, next) = self.user_nodes[cursor as usize];
+                self.queue(user);
+                cursor = next;
+            }
+            let left_tail = self.user_tail[left_root_index];
+            if left_tail == NO_LIST_NODE {
+                self.user_head[left_root_index] = right_head;
+            } else {
+                self.user_nodes[left_tail as usize].1 = right_head;
+            }
+            self.user_tail[left_root_index] = right_tail;
         }
     }
 
@@ -424,10 +473,11 @@ impl FloatMeaningEGraph {
         let id = self.values.len();
         self.parents.push(id);
         self.sizes.push(1);
-        self.users.push(Vec::new());
+        self.user_head.push(NO_LIST_NODE);
+        self.user_tail.push(NO_LIST_NODE);
         self.queued.push(false);
         self.active_keys.push(None);
-        self.adj.push(Vec::new());
+        self.adj_head.push(NO_LIST_NODE);
         self.literals.push(match &value {
             RawValue::Literal(v) => Some((*v, id)),
             _ => None,
@@ -471,7 +521,7 @@ impl FloatMeaningEGraph {
                 .chain(overflow_srcs.iter())
             {
                 let r = self.root(src);
-                self.users[r].push(id);
+                self.push_user(r, id);
             }
             self.queue(id);
         } else if let Some(raw) = proj_lit {
@@ -670,7 +720,10 @@ impl FloatMeaningEGraph {
         parent[from] = Some((from, usize::MAX));
         queue.push_back(from);
         while let Some(u) = queue.pop_front() {
-            for &(v, edge_idx) in &self.adj[u] {
+            let mut adj_cursor = self.adj_head[u];
+            while adj_cursor != NO_LIST_NODE {
+                let (v, edge_idx, next_adj) = self.adj_nodes[adj_cursor as usize];
+                adj_cursor = next_adj;
                 if edge_idx >= max_time || parent[v].is_some() {
                     continue;
                 }
