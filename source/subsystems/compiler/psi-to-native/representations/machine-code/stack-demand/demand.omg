@@ -377,64 +377,84 @@ machine run_composition(
         peak_callee: NO_CALLEE
     };
 
-    // Total iterative DFS steps are bounded by 2 * (N + E) + 1: each node is pushed and
-    // popped at most once, and each internal call edge is inspected at most once!
-    let n: u64 = functions.length;
-    let e: u64 = internal_calls.length;
-    let max_steps: u64 = compute_step_bound(n, e);
-
-    let outcome: DfsOutcome = dfs_step(
-        1u64,
-        max_steps,
-        false,
-        false,
-        false,
-        program_target,
-        functions,
-        internal_calls,
-        foreign_calls,
-        callback_ids,
-        private_demands,
-        nodes,
-        stack
-    );
-    transition outcome.status != ERR_OK {
-        true -> make_error(outcome.status, outcome.error_machine, outcome.error_target, outcome.error_owner, program_target, entry),
+    let total_edges: u64 = sum_effective_calls(functions, internal_calls.length, 0u64, 0u64);
+    transition functions.length > DFS_BOUND || total_edges > DFS_BOUND {
+        true -> make_error(ERR_OVERFLOW, entry, 0u64, 0u64, program_target, entry),
         _ -> {
-            transition outcome.target_mismatch {
-                true -> make_error(ERR_CONFLICTING_EVIDENCE, entry, 0u64, 0u64, program_target, entry),
+            let outcome: DfsOutcome = dfs_step(
+                1u64,
+                functions.length - 1u64,
+                total_edges,
+                false,
+                false,
+                false,
+                program_target,
+                functions,
+                internal_calls,
+                foreign_calls,
+                callback_ids,
+                private_demands,
+                nodes,
+                stack
+            );
+            transition outcome.status != ERR_OK {
+                true -> make_error(outcome.status, outcome.error_machine, outcome.error_target, outcome.error_owner, program_target, entry),
                 _ -> {
-                    let path_len: u64 = build_peak_path(root, functions, nodes, peak_path_out, 0u64);
-                    let contrib_count: u64 = collect_contributing(functions, nodes, contributing_out, 0u64, 0u64);
-                    StackDemandResult {
-                        status: ERR_OK,
-                        error_machine: 0u64,
-                        error_target: 0u64,
-                        error_owner: 0u64,
-                        target_id: program_target,
-                        entry: entry,
-                        known_stack_bytes: outcome.ceiling_bytes,
-                        stack_alignment: 16u32,
-                        has_hosted_bindings: outcome.has_hosted_bindings,
-                        has_compiler_imports: outcome.has_compiler_imports,
-                        contributing_count: contrib_count,
-                        peak_path_len: path_len
+                    transition outcome.target_mismatch {
+                        true -> make_error(ERR_CONFLICTING_EVIDENCE, entry, 0u64, 0u64, program_target, entry),
+                        _ -> {
+                            let path_len: u64 = build_peak_path(root, functions, nodes, peak_path_out, 0u64);
+                            let contrib_count: u64 = collect_contributing(functions, nodes, contributing_out, 0u64, 0u64);
+                            StackDemandResult {
+                                status: ERR_OK,
+                                error_machine: 0u64,
+                                error_target: 0u64,
+                                error_owner: 0u64,
+                                target_id: program_target,
+                                entry: entry,
+                                known_stack_bytes: outcome.ceiling_bytes,
+                                stack_alignment: 16u32,
+                                has_hosted_bindings: outcome.has_hosted_bindings,
+                                has_compiler_imports: outcome.has_compiler_imports,
+                                contributing_count: contrib_count,
+                                peak_path_len: path_len
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    machine compute_step_bound(
-        n: u64,
-        e: u64
+    machine sum_effective_calls(
+        fns: @[|ps|::PhysicalStackFunction],
+        calls_len: u64,
+        idx: u64,
+        acc: u64
     ) -> u64
+        requires idx <= fns.length
         reaches none
+        terminates by fns.length - idx
     {
-        let cap: u64 = 1000000000u64;
-        transition n <= cap && e <= cap {
-            true -> (((n + e) * 4u64) + 4u64),
-            _ -> cap
+        transition idx < fns.length {
+            false -> acc,
+            true -> {
+                let f: |ps|::PhysicalStackFunction = fns[idx];
+                let eff: u64 = match f.call_start <= calls_len {
+                    false -> 0u64,
+                    true -> {
+                        let avail: u64 = calls_len - f.call_start;
+                        match f.call_count <= avail {
+                            true -> f.call_count,
+                            false -> avail
+                        }
+                    }
+                };
+                transition acc <= DFS_BOUND && eff <= DFS_BOUND - acc {
+                    true -> sum_effective_calls(fns, calls_len, idx + 1u64, acc + eff),
+                    false -> (DFS_BOUND + 1u64)
+                }
+            }
         }
     }
 
@@ -488,9 +508,12 @@ machine run_composition(
     }
 }
 
+const DFS_BOUND: u64 = 1000000000000u64;
+
 machine dfs_step(
     depth: u64,
-    fuel: u64,
+    rem_unvisited: u64,
+    rem_edges: u64,
     has_hosted: bool,
     has_imports: bool,
     target_mismatch: bool,
@@ -503,11 +526,16 @@ machine dfs_step(
     nodes: @mutable [VisitNode],
     stack: @mutable [DfsFrame]
 ) -> DfsOutcome
-    requires depth <= stack.length, nodes.length >= functions.length, stack.length >= functions.length
+    requires depth <= stack.length
+        && depth <= DFS_BOUND
+        && rem_unvisited <= DFS_BOUND
+        && rem_edges <= DFS_BOUND
+        && nodes.length >= functions.length
+        && stack.length >= functions.length
     reaches none
-    terminates by fuel
+    terminates by 2u64 * rem_unvisited + rem_edges + depth
 {
-    transition fuel == 0u64 || depth == 0u64 {
+    transition depth == 0u64 {
         true ->
             DfsOutcome {
                 status: ERR_CYCLE,
@@ -610,21 +638,36 @@ machine dfs_step(
                                                                 peak: next_peak,
                                                                 peak_callee: next_callee
                                                             };
-                                                            dfs_step(
-                                                                depth,
-                                                                fuel - 1u64,
-                                                                has_hosted,
-                                                                has_imports,
-                                                                target_mismatch,
-                                                                program_target,
-                                                                functions,
-                                                                internal_calls,
-                                                                foreign_calls,
-                                                                callback_ids,
-                                                                private_demands,
-                                                                nodes,
-                                                                stack
-                                                            )
+                                                            transition rem_edges > 0u64 {
+                                                                false ->
+                                                                    DfsOutcome {
+                                                                        status: ERR_CYCLE,
+                                                                        error_machine: call.target,
+                                                                        error_target: 0u64,
+                                                                        error_owner: 0u64,
+                                                                        ceiling_bytes: 0u64,
+                                                                        has_hosted_bindings: has_hosted,
+                                                                        has_compiler_imports: has_imports,
+                                                                        target_mismatch: target_mismatch
+                                                                    },
+                                                                true ->
+                                                                    dfs_step(
+                                                                        depth,
+                                                                        rem_unvisited,
+                                                                        rem_edges - 1u64,
+                                                                        has_hosted,
+                                                                        has_imports,
+                                                                        target_mismatch,
+                                                                        program_target,
+                                                                        functions,
+                                                                        internal_calls,
+                                                                        foreign_calls,
+                                                                        callback_ids,
+                                                                        private_demands,
+                                                                        nodes,
+                                                                        stack
+                                                                    )
+                                                            }
                                                         }
                                                     }
                                                 },
@@ -655,7 +698,7 @@ machine dfs_step(
                                                                 target_mismatch: target_mismatch
                                                             },
                                                         _ -> {
-                                                            transition depth < stack.length {
+                                                            transition depth < stack.length && depth < DFS_BOUND && rem_unvisited > 0u64 {
                                                                 false ->
                                                                     DfsOutcome {
                                                                         status: ERR_BUFFER_TOO_SMALL,
@@ -677,7 +720,8 @@ machine dfs_step(
                                                                     };
                                                                     dfs_step(
                                                                         depth + 1u64,
-                                                                        fuel - 1u64,
+                                                                        rem_unvisited - 1u64,
+                                                                        rem_edges,
                                                                         has_hosted,
                                                                         has_imports,
                                                                         target_mismatch,
@@ -750,7 +794,8 @@ machine dfs_step(
                                         _ ->
                                             dfs_step(
                                                 top_idx,
-                                                fuel - 1u64,
+                                                rem_unvisited,
+                                                rem_edges,
                                                 fsum.has_hosted_bindings,
                                                 fsum.has_compiler_imports,
                                                 fsum.target_mismatch,
