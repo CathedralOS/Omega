@@ -19,7 +19,28 @@ pub(super) struct Placement {
     pub(super) order: Vec<EClassId>,
     pub(super) inputs: Vec<Option<VirtualRegisterId>>,
     pub(super) deferred: Vec<bool>,
-    pub(super) literals: Vec<Option<u64>>,
+    replacements: Vec<Option<Replacement>>,
+}
+
+#[derive(Clone, Copy)]
+enum Replacement {
+    Constant(u64),
+    Equivalent(super::egraph::ENodeId),
+}
+
+impl Replacement {
+    fn node(self, graph: &AeGraph) -> ENode {
+        match self {
+            Self::Constant(value) => ENode::Const(value),
+            Self::Equivalent(id) => graph.node(id),
+        }
+    }
+}
+
+impl Placement {
+    pub(super) fn replacement(&self, graph: &AeGraph, class: EClassId) -> Option<ENode> {
+        self.replacements[graph.find_const(class).0 as usize].map(|choice| choice.node(graph))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -263,6 +284,29 @@ pub(super) fn schedule(
         actions[slot_of(root)?].destination.get_or_insert(position);
     }
 
+    // Existing and substituted nodes obey the same ordering and
+    // read-before-write constraints. An unavailable child would require
+    // another computation, so it cannot enter this placement.
+    let operands = |action: Action, node: ENode, actions: &[Action]| {
+        let mut updated = Action {
+            dependencies: 0,
+            rooted_inputs: 0,
+            raw_inputs: 0,
+            ..action
+        };
+        let (children, count) = node.children();
+        for &child in &children[..count] {
+            let dependency = slot_of(child)?;
+            if actions[dependency].input_last_use.is_none() {
+                updated.dependencies |= 1 << dependency;
+            } else if actions[dependency].destination.is_some() {
+                updated.rooted_inputs |= 1 << dependency;
+            } else {
+                updated.raw_inputs |= 1 << dependency;
+            }
+        }
+        Some(updated)
+    };
     let mut result = Vec::with_capacity(order.len());
     let mut pending = 0u64;
     let mut rematerializable = 0;
@@ -276,19 +320,11 @@ pub(super) fn schedule(
         if action.literal.is_some() {
             rematerializable |= 1 << index;
         }
-        let (children, count) = graph
-            .node(dp.class_cost(graph, class)?.best_node)
-            .children();
-        for &child in &children[..count] {
-            let dependency = slot_of(child)?;
-            if actions[dependency].input_last_use.is_none() {
-                actions[index].dependencies |= 1 << dependency;
-            } else if actions[dependency].destination.is_some() {
-                actions[index].rooted_inputs |= 1 << dependency;
-            } else {
-                actions[index].raw_inputs |= 1 << dependency;
-            }
-        }
+        actions[index] = operands(
+            action,
+            graph.node(dp.class_cost(graph, class)?.best_node),
+            &actions,
+        )?;
         if let Some(destination) = action.destination {
             let mut threatened = 0;
             for (reader, other) in actions.iter().enumerate() {
@@ -322,73 +358,70 @@ pub(super) fn schedule(
         search.best
     };
     let mut best = place(&actions, pending)?;
-    let mut replaced = 0;
-    // A cheap operation can cost more than the equivalent constant once
-    // its operands need protection. Removing the operation also removes
-    // private producers. Shared producers and all live outputs stay.
+    let mut replacements = vec![None::<Replacement>; graph.class_count()];
+    // A legal alternative can avoid a save by consuming an already
+    // available result. Keep all live roots and shared dependencies.
     for index in indices(pending) {
         if best.deferred == 0 && best.literals == 0 {
             break;
         }
-        let class = order[index];
         if pending & (1 << index) == 0 || actions[index].input_last_use.is_some() {
             continue;
         }
-        let Some(value) = graph.const_val(class) else {
-            continue;
-        };
-        let selected = graph.node(dp.class_cost(graph, class)?.best_node);
-        if !matches!(selected.reg_class(), super::RegFileClass::Gpr)
-            || matches!(selected, ENode::Const(_))
-        {
-            continue;
-        }
-        let Some(literal_bytes) = price(ENode::Const(value)) else {
-            continue;
-        };
-        let operation = actions[index];
-        actions[index] = Action {
-            dependencies: 0,
-            rooted_inputs: 0,
-            raw_inputs: 0,
-            ..operation
-        };
-        let required = live_actions(&actions);
-        let removed = (pending & !required) | (1 << index);
-        // Only changed computations and placement premiums differ.
-        // Missing encoder prices leave the previous schedule intact.
-        let old_bytes =
-            indices(removed).try_fold(best.cost(architecture, vectors).0, |sum, slot| {
-                let previous = if replaced & (1 << slot) != 0 {
-                    ENode::Const(graph.const_val(order[slot])?)
-                } else {
-                    graph.node(dp.class_cost(graph, order[slot])?.best_node)
-                };
-                sum.checked_add(price(previous)?)
-            });
-        if let Some(old_bytes) = old_bytes
-            && literal_bytes < old_bytes
-            && let Some(next) = place(&actions, required)
-            && literal_bytes + next.cost(architecture, vectors).0 < old_bytes
-        {
-            best = next;
-            pending = required;
-            replaced = (replaced | (1 << index)) & required;
-        } else {
-            actions[index] = operation;
+        let class = graph.find_const(order[index]);
+        let original = dp.class_cost(graph, class)?.best_node;
+        for &alternative in graph.class_nodes(class) {
+            let node = graph.node(alternative);
+            if alternative == original
+                || matches!(node, ENode::External(_) | ENode::ExternalVec(_))
+                || node.reg_class() != graph.node(original).reg_class()
+            {
+                continue;
+            }
+            let operation = actions[index];
+            let Some(candidate) = operands(operation, node, &actions) else {
+                continue;
+            };
+            if candidate.dependencies & !pending != 0 {
+                continue;
+            }
+            let Some(candidate_bytes) = price(node) else {
+                continue;
+            };
+            actions[index] = candidate;
+            let required = live_actions(&actions);
+            let removed = (pending & !required) | (1 << index);
+            // Only changed computations and placement premiums differ.
+            // Missing encoder prices leave the previous schedule intact.
+            let old_bytes =
+                indices(removed).try_fold(best.cost(architecture, vectors).0, |sum, slot| {
+                    let prior_class = graph.find_const(order[slot]);
+                    let previous = match replacements[prior_class.0 as usize] {
+                        Some(choice) => choice.node(graph),
+                        None => graph.node(dp.class_cost(graph, prior_class)?.best_node),
+                    };
+                    sum.checked_add(price(previous)?)
+                });
+            if let Some(old_bytes) = old_bytes
+                && candidate_bytes < old_bytes
+                && let Some(next) = place(&actions, required)
+                && candidate_bytes + next.cost(architecture, vectors).0 < old_bytes
+            {
+                best = next;
+                pending = required;
+                replacements[class.0 as usize] = Some(Replacement::Equivalent(alternative));
+            } else {
+                actions[index] = operation;
+            }
         }
     }
     let mut deferred = vec![false; graph.class_count()];
-    let mut literals = vec![None; graph.class_count()];
     for index in indices(best.deferred) {
         deferred[graph.find_const(order[index]).0 as usize] = true;
     }
-    for index in indices(replaced) {
-        let class = graph.find_const(order[index]);
-        literals[class.0 as usize] = Some(graph.const_val(class)?);
-    }
     for index in indices(best.literals) {
-        literals[graph.find_const(order[index]).0 as usize] = actions[index].literal;
+        replacements[graph.find_const(order[index]).0 as usize] =
+            Some(Replacement::Constant(actions[index].literal?));
     }
     for &index in &best.order[64 - pending.count_ones() as usize..] {
         result.push(order[index as usize]);
@@ -397,7 +430,7 @@ pub(super) fn schedule(
         order: result,
         inputs,
         deferred,
-        literals,
+        replacements,
     })
 }
 
@@ -606,7 +639,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(plan.order, [other, sum, input]);
-            assert_eq!(plan.literals[input.0 as usize], Some(1));
+            assert_eq!(plan.replacement(&graph, input), Some(ENode::Const(1)));
             assert!(!plan.deferred.contains(&true));
         }
     }
@@ -662,7 +695,7 @@ mod tests {
             |_, source| Some(([1, 2, 0][source.0 as usize], (source.0 == 0).then_some(0))),
         )
         .unwrap();
-        assert!(!plan.literals.iter().any(Option::is_some));
+        assert!(!plan.replacements.iter().any(Option::is_some));
         assert!(plan.deferred[third.0 as usize]);
         assert_eq!(plan.deferred.iter().filter(|&&saved| saved).count(), 1);
     }
@@ -758,7 +791,10 @@ mod tests {
                 plan.inputs[input.0 as usize],
                 Some(if available { late } else { early })
             );
-            assert_eq!(plan.literals[input.0 as usize], (!available).then_some(7));
+            assert_eq!(
+                plan.replacement(&graph, input),
+                (!available).then_some(ENode::Const(7))
+            );
             assert_eq!(plan.order, [other, input]);
             assert!(!plan.deferred.contains(&true));
         }
@@ -790,7 +826,7 @@ mod tests {
         .unwrap();
         assert_eq!(plan.order, [other, sum, input, difference]);
         assert!(!plan.deferred.contains(&true));
-        assert_eq!(plan.literals[input.0 as usize], Some(7));
+        assert_eq!(plan.replacement(&graph, input), Some(ENode::Const(7)));
     }
 
     #[test]
@@ -1077,6 +1113,106 @@ mod tests {
     }
 
     #[test]
+    fn reuse_the_live_sum_instead_of_reading_an_overwritten_source_twice() {
+        use super::super::*;
+        use register_environment::baseline_target_register_environment;
+        use target::NativeTarget;
+
+        for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment.selected_keys();
+            let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+            let register_class = environment
+                .constraint(keys.materialize_i64)
+                .unwrap()
+                .operands[0]
+                .class;
+            let row = |node, destination| {
+                rows.build_instruction(
+                    node,
+                    VirtualRegisterId(destination),
+                    SelectedInstructionId(destination - 2),
+                    SelectedInstructionProvenance::default(),
+                    |child| Some(VirtualRegisterId(child.0)),
+                )
+                .unwrap()
+            };
+            for (offset, known) in [(19, None), (8, Some(8))] {
+                let constant = if known.is_some() {
+                    rows.build_copy(
+                        VirtualRegisterId(1),
+                        VirtualRegisterId(2),
+                        SelectedInstructionId(0),
+                        SelectedInstructionProvenance::default(),
+                    )
+                } else {
+                    row(ENode::Const(offset as u64), 2)
+                };
+                let region = [
+                    constant,
+                    row(ENode::Const(1), 3),
+                    row(ENode::Add(EClassId(0), EClassId(3)), 4),
+                    row(ENode::Add(EClassId(4), EClassId(2)), 5),
+                    row(ENode::Const(255), 6),
+                ];
+                let mut scratch_registers = Vec::new();
+                let (output, _) = optimize_pure_region(
+                    &region,
+                    None,
+                    7,
+                    &[1, 1, 1, 1, 2, 1, 1],
+                    &[None, known, None, None, None, None, None],
+                    &[None; 7],
+                    &[false; 7],
+                    &rows,
+                    &TargetCostModel::for_architecture(target.architecture),
+                    register_class,
+                    &mut 5,
+                    &mut 7,
+                    &mut scratch_registers,
+                    &mut RegionScratch::new(7),
+                    #[cfg(feature = "dag-profile")]
+                    None,
+                    #[cfg(feature = "dag-bytes")]
+                    None,
+                )
+                .unwrap();
+                assert!(
+                    scratch_registers.is_empty(),
+                    "{:?} {offset}",
+                    target.architecture
+                );
+                let bytes = if target.architecture == Architecture::X86_64 {
+                    13
+                } else {
+                    12
+                };
+                assert_eq!(
+                    byte_cost::sequence_bytes(target.architecture, &output),
+                    Some(bytes)
+                );
+                for (destination, source, immediate) in [(4, 0, 1), (5, 4, offset)] {
+                    let result = output
+                        .iter()
+                        .find(|row| {
+                            row.operands.last().unwrap().virtual_register
+                                == VirtualRegisterId(destination)
+                        })
+                        .unwrap();
+                    assert_eq!(
+                        result.kind,
+                        SelectedInstructionKind::WrappingAddI64Immediate { offset: immediate }
+                    );
+                    assert_eq!(
+                        result.operands[0].virtual_register,
+                        VirtualRegisterId(source)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_replaced_add_can_discard_a_private_producer_but_not_a_live_output() {
         let mut graph = AeGraph::with_capacity(4);
         let first = graph.add(ENode::External(VirtualRegisterId(0)));
@@ -1123,13 +1259,12 @@ mod tests {
                 .unwrap();
                 assert_eq!(plan.order.contains(&low), shared);
                 let selected = graph.node(extraction.class_cost(&graph, sum).unwrap().best_node);
-                let result = if let ENode::Const(value) = selected {
-                    Some(value)
+                let result = plan.replacement(&graph, sum).unwrap_or(selected);
+                if shared {
+                    assert!(matches!(result, ENode::Add(..)));
                 } else {
-                    assert!(matches!(selected, ENode::Add(..)));
-                    plan.literals[sum.0 as usize]
-                };
-                assert_eq!(result, (!shared).then_some(4294983680));
+                    assert_eq!(result, ENode::Const(4294983680));
+                }
             }
         }
     }

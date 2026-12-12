@@ -2090,8 +2090,8 @@ fn optimize_pure_region(
     } else {
         None
     };
-    // Placement can replace a computed value with a proved literal
-    // and discard its private producers. Charge just the surviving work.
+    // Placement can replace a computation and discard its private
+    // producers. Charge just the surviving work.
     let mut new_cycles: u32 = 0;
     let mut new_inst_count: usize = 0;
     for &class in direct.as_ref().map_or(&schedule, |plan| &plan.order) {
@@ -2101,8 +2101,8 @@ fn optimize_pure_region(
         }
         let emitted = direct
             .as_ref()
-            .and_then(|plan| plan.literals[class.0 as usize])
-            .map_or(node, ENode::Const);
+            .and_then(|plan| plan.replacement(&eg, class))
+            .unwrap_or(node);
         new_cycles = new_cycles.saturating_add(model.node_latency(emitted));
         new_inst_count += 1;
     }
@@ -2176,12 +2176,12 @@ fn optimize_pure_region(
     {
         let root = eg.find_const(c);
         let cost = dp.class_cost(&eg, root)?;
-        // A one-instruction literal replaces the already charged output
-        // copy. Its destination still obeys the original write hazards.
+        // Emit the same alternatives whose dependencies and write
+        // hazards determined the order.
         let node = direct
             .as_ref()
-            .and_then(|placement| placement.literals[root.0 as usize])
-            .map_or_else(|| eg.node(cost.best_node), ENode::Const);
+            .and_then(|placement| placement.replacement(&eg, root))
+            .unwrap_or_else(|| eg.node(cost.best_node));
         if let ENode::External(source) | ENode::ExternalVec(source) = node {
             let v = class_vreg[root.0 as usize].unwrap_or(source);
             class_vreg[root.0 as usize] = Some(v);
