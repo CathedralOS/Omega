@@ -8,6 +8,7 @@ struct Node {
     address: Option<u64>,
     first_edge: u32,
     child_count: u16,
+    fixed_len: u8,
     edge_start: u32,
 }
 
@@ -17,6 +18,7 @@ impl Node {
             address: None,
             first_edge: NO_EDGE,
             child_count: 0,
+            fixed_len: 2,
             edge_start: 0,
         }
     }
@@ -95,6 +97,8 @@ pub(super) fn encode(exports: &[(&[u8], u64)]) -> Result<Vec<u8>, Diagnostic> {
         if nodes[node_index].address.replace(address).is_some() {
             return Err(invalid("duplicate exported name"));
         }
+        let terminal_len = 1 + uleb128_len(address);
+        nodes[node_index].fixed_len = (uleb128_len(terminal_len as u64) + terminal_len + 1) as u8;
     }
 
     let mut sorted_edges: Vec<(u8, u32)> = Vec::with_capacity(raw_edges.len());
@@ -124,8 +128,7 @@ pub(super) fn encode(exports: &[(&[u8], u64)]) -> Result<Vec<u8>, Diagnostic> {
         let mut cursor = 0usize;
         for (slot, node) in next.iter_mut().zip(&nodes) {
             *slot = cursor;
-            let terminal_len = node.address.map_or(0, |addr| 1 + uleb128_len(addr));
-            cursor += uleb128_len(terminal_len as u64) + terminal_len + 1;
+            cursor += usize::from(node.fixed_len);
             let start = node.edge_start as usize;
             let end = start + usize::from(node.child_count);
             for &(_, child) in &sorted_edges[start..end] {
@@ -205,8 +208,8 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
         edge_end: 0,
         parent_prefix_len: 0,
     }];
-    let mut prefix: Vec<u8> = Vec::new();
-    let mut extents = Vec::new();
+    let mut prefix: Vec<u8> = Vec::with_capacity(64);
+    let mut extents = Vec::with_capacity(expected.len().saturating_mul(2).max(1));
     let mut actual = Vec::with_capacity(expected.len());
     while let Some(frame) = pending.pop() {
         let offset = frame.offset;

@@ -143,7 +143,11 @@ public machine plan_macho_dylib_roster(
             false -> DylibPlanResult { status: IMPORT_OK, dylib_count: count },
             true -> {
                 let lib: TextSpan = libs[idx];
-                match contains (pool, @roster[0..count], count, lib, 0u64) {
+                let already_present: bool = match span_eq(pool, roster[count - 1u64], pool, lib) {
+                    true -> true,
+                    false -> contains (pool, @roster[0..count], count, lib, 0u64)
+                };
+                match already_present {
                     true -> loop (pool, libs, roster, idx + 1u64, count),
                     false ->
                         match count >= 15u64 {
