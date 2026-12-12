@@ -282,7 +282,7 @@ public machine os_handle_run_loaded(
     terminates?
 {
     mutable pm: |pw_cod|::PsiModule;
-    let disable_opt_mask: u64 = |lr_hlp|::eff_disable_opt_mask(plan);
+    let disable_opt_mask: u64 = plan.disable_opt_mask;
     let compiled: bool = compile_to_psi_leaf(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, plan.target, pol, ts, prog, @mutable pm);
     transition compiled {
         true -> {
@@ -3297,7 +3297,7 @@ machine run_nonbuild_passes(
     let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.prov.task_runtime_plan_mask != 0 || pol.prov.wcsu_limit_bytes != 0
         || pol.prov.task_runtime_authority_domain != 0 || pol.prov.task_runtime_wcsu_limit != 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0
         || pol.excl_targets.count > 0 || need_unsafe_stream;
-    let dis_opt: bool = plan.disable_optimization || plan.floor_only;
+    let dis_opt: bool = plan.disable_optimization;
     match use_pol {
         true ->
             blocks? stream_project_passes_pol(
@@ -3479,7 +3479,7 @@ machine link_build(
     |loader|::stream_link_init(@mutable link, code);
     let ok: bool = blocks? run_passes_build_leaf(
         eff_target,
-        plan.disable_optimization || plan.floor_only,
+        plan.disable_optimization,
         pool,
         sidx,
         pol,

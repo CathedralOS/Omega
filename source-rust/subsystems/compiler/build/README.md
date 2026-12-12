@@ -42,6 +42,18 @@ A project can read its own options from a [captured file](../../../../wiki/spec/
 
 `--stats` or the Build report request shows the recorded Psi passes, whether the semantic identity changed and the optimization record size. A native report lists selected native rules separately. A selected rule may have zero eligible candidates. Neither an unchanged identity nor a rule count proves an optimum.
 
-The [native driver](../psi-to-native/driver/request.rs) supplies fixed per-pass ceilings. [Work accounting](../psi-to-native/representations/optimization-records/src/budget.rs) scales them deterministically by input extent. They bound existing rewrites. The [bounded extraction experiment](../psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/noltis/README.md#qualification-on-windows-x86-64) reports 32 pairs on a shared host. Its whole-build and Native 06 intervals cross the respective overhead ceilings. The measurements do not establish a production resource allowance. The experiment's environment switch is confined to a feature build and must stay out of ordinary policy.
+The [native driver](../psi-to-native/driver/request.rs) supplies fixed per-pass ceilings. [Work accounting](../psi-to-native/representations/optimization-records/src/budget.rs) scales them deterministically by input extent. Selected lowering and pre-allocation budget errors report exceeded axes, demand and limits. These are separate from the [production extraction limits](../psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/noltis/README.md#production-extraction). The extractor limits extra minimization to 128 classes, 1,024 tiles, 4,096 conditional rows and 65,536 work units. The existing legal alternatives remain available. The audit switch only observes decisions.
 
-For a future selector handoff, reuse the phase projection and the compiler's fixed policy identity. Have the selector return measured usage with the existing execution evidence. Distinguish a verified optimum for the stated cost model and placement from a validated fallback with its reason. On exhaustion retain the specific limit and demand, even if an authorized fallback succeeds. Refuse when required realization or validation cannot complete. Zac and Jarod would need to authorize any new Build fields or fallback semantics after measurement. No public budget or automatic promotion follows from these experiments.
+[PR #14779](https://github.com/CathedralOS/Omega/pull/14779) reports 46,080,576 independently enumerated assignments at `45d2c7bbff64`. Production reached the additive byte minimum on the generated cases without fallback. This result covers the measured catalog and cost model before copies and placement. It says nothing about optimal final image size or the cost of changing those limits. The [earlier 32-pair timing run](../psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/noltis/README.md#historical-opt-in-qualification-on-windows-x86-64) measured an opt-in candidate. Neither experiment justifies exposing a project budget.
+
+### Proposed selector handoff
+
+Keep the existing phase projection as the request. Its complete effective identity and the compiler's fixed policy identify the requested effort. The selector can add one observation to its own execution evidence per attempted region.
+
+| Observation | Meaning |
+| --- | --- |
+| Usage | Logical demand on each measured axis, independent of host speed and available memory. |
+| Outcome | No choice, certified minimum for the named cost model and scope, validated fallback with reason, or refusal. |
+| Exhaustion | When known, the exhausted axis, its limit and the first demand that exceeded it. Preserve this even if an authorized fallback succeeds. |
+
+Keep placement and validation receipts separate. Refuse when required realization or validation cannot complete. Zac and Jarod would need to authorize any new Build fields or fallback semantics after measurement. No public budget or automatic promotion follows from these experiments.

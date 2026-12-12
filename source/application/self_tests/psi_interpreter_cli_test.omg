@@ -711,13 +711,14 @@ machine test_g10_compile_control_and_grants(
 ) -> bool
     terminates?
 {
-    // Positive: `omega build --floor-only --verify --timings --disable-optimization --compare-tests --report-file r.json --allow Network --network-peer 127.0.0.1:9000 --network-max-datagram 512 --allow ProgramLaunch --program git /usr/bin/git --program-read /in --program-write /out --program-timeout 5000 build.omg`
+    // Positive: `omega build --floor-only --verify --timings --disable-optimization ControlFlowCleanup --compare-tests --report-file r.json --allow Network --network-peer 127.0.0.1:9000 --network-max-datagram 512 --allow ProgramLaunch --program git /usr/bin/git --program-read /in --program-write /out --program-timeout 5000 build.omg`
     |cspec|::argv_reset(av);
     let a0: [u8; 5] = "build";
     let a1: [u8; 12] = "--floor-only";
     let a2: [u8; 8] = "--verify";
     let a3: [u8; 9] = "--timings";
     let a4: [u8; 22] = "--disable-optimization";
+    let rule: [u8; 18] = "ControlFlowCleanup";
     let a5: [u8; 15] = "--compare-tests";
     let a6: [u8; 13] = "--report-file";
     let a7: [u8; 6] = "r.json";
@@ -744,6 +745,7 @@ machine test_g10_compile_control_and_grants(
     _ = |cspec|::argv_push(av, @a2[..]);
     _ = |cspec|::argv_push(av, @a3[..]);
     _ = |cspec|::argv_push(av, @a4[..]);
+    _ = |cspec|::argv_push(av, @rule[..]);
     _ = |cspec|::argv_push(av, @a5[..]);
     _ = |cspec|::argv_push(av, @a6[..]);
     _ = |cspec|::argv_push(av, @a7[..]);
@@ -798,10 +800,10 @@ machine test_g10_compile_control_and_grants(
     let codes_ok: bool = |cspec|::EXIT_COMPLETE == 0 && |cspec|::EXIT_REJECT == 1 && |cspec|::EXIT_INCOMPLETE == 2 && |cspec|::EXIT_INTERNAL_FAILURE == 3
         && |cspec|::EXIT_USAGE_ERROR == 64;
 
-    ok_rc == 0 && plan.floor_only && plan.verify && plan.timings && plan.disable_optimization && plan.compare_tests && plan.report_len == 6 && (plan.grants & |cspec|::GRANT_NETWORK) != 0
-        && plan.has_network_peer && plan.network_max_datagram == 512 && (plan.grants & |cspec|::GRANT_PROGRAM_LAUNCH) != 0 && plan.has_program_binding
-        && plan.program_read_count == 1 && plan.program_write_count == 1 && plan.program_timeout_ms == 5000 && neg_net == 64 && neg_prg == 64
-        && neg_unk == 64 && codes_ok
+    ok_rc == 0 && plan.floor_only && plan.verify && plan.timings && plan.explicit_disable_opt && plan.disable_opt_mask == 1 && plan.compare_tests
+        && plan.report_len == 6 && (plan.grants & |cspec|::GRANT_NETWORK) != 0 && plan.has_network_peer && plan.network_max_datagram == 512 && (plan.grants & |cspec|::GRANT_PROGRAM_LAUNCH) != 0
+        && plan.has_program_binding && plan.program_read_count == 1 && plan.program_write_count == 1 && plan.program_timeout_ms == 5000 && neg_net == 64
+        && neg_prg == 64 && neg_unk == 64 && codes_ok
 }
 
 machine test_body_ast_leaf(
@@ -916,17 +918,51 @@ machine test_pipeline_debug_negatives(
     _ = |cspec|::argv_push(av, @inp_src[..]);
     let dup_dpub: u8 = |cspec|::parse_spec_cli(av, @mutable p);
 
-    // Conflict: --no-opt + --disable-optimization in both orders -> 64
+    let rule: [u8; 18] = "ControlFlowCleanup";
+    let native_rule: [u8; 27] = "SelectedAcyclicCallInlining";
+    let emit_psi: [u8; 10] = "--emit-psi";
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_bld[..]);
+    _ = |cspec|::argv_push(av, @f_dopt[..]);
+    _ = |cspec|::argv_push(av, @inp_src[..]);
+    let missing_rule: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_bld[..]);
+    _ = |cspec|::argv_push(av, @f_dopt[..]);
+    _ = |cspec|::argv_push(av, @rule[..]);
+    _ = |cspec|::argv_push(av, @f_dopt[..]);
+    _ = |cspec|::argv_push(av, @rule[..]);
+    _ = |cspec|::argv_push(av, @inp_src[..]);
+    let duplicate_rule: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
     |cspec|::argv_reset(av);
     _ = |cspec|::argv_push(av, @c_chk[..]);
     _ = |cspec|::argv_push(av, @f_nopt[..]);
+    _ = |cspec|::argv_push(av, @inp_src[..]);
+    let check_rollback: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_bld[..]);
     _ = |cspec|::argv_push(av, @f_dopt[..]);
+    _ = |cspec|::argv_push(av, @native_rule[..]);
+    _ = |cspec|::argv_push(av, @emit_psi[..]);
+    _ = |cspec|::argv_push(av, @inp_psi[..]);
+    _ = |cspec|::argv_push(av, @inp_src[..]);
+    let wrong_phase: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_bld[..]);
+    _ = |cspec|::argv_push(av, @f_nopt[..]);
+    _ = |cspec|::argv_push(av, @f_dopt[..]);
+    _ = |cspec|::argv_push(av, @rule[..]);
     _ = |cspec|::argv_push(av, @inp_src[..]);
     let conf1: u8 = |cspec|::parse_spec_cli(av, @mutable p);
 
     |cspec|::argv_reset(av);
-    _ = |cspec|::argv_push(av, @c_chk[..]);
+    _ = |cspec|::argv_push(av, @c_bld[..]);
     _ = |cspec|::argv_push(av, @f_dopt[..]);
+    _ = |cspec|::argv_push(av, @rule[..]);
     _ = |cspec|::argv_push(av, @f_nopt[..]);
     _ = |cspec|::argv_push(av, @inp_src[..]);
     let conf2: u8 = |cspec|::parse_spec_cli(av, @mutable p);
@@ -962,6 +998,10 @@ machine test_pipeline_debug_negatives(
         dup_nopt != 64 -> false,
         dup_dpsi != 64 -> false,
         dup_dpub != 64 -> false,
+        missing_rule != 64 -> false,
+        duplicate_rule != 64 -> false,
+        check_rollback != 64 -> false,
+        wrong_phase != 64 -> false,
         conf1 != 64 -> false,
         conf2 != 64 -> false,
         psi_sts != 64 -> false,
@@ -978,7 +1018,7 @@ machine test_pipeline_debug_cli(
     terminates?
 {
     |cspec|::argv_reset(av);
-    let c0: [u8; 5] = "check";
+    let c0: [u8; 5] = "build";
     let f1: [u8; 7] = "--stats";
     let f2: [u8; 8] = "--no-opt";
     let f3: [u8; 10] = "--dump-ast";

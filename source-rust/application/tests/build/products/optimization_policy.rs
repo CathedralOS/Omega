@@ -47,7 +47,7 @@ fn invalid_rollback_precedes_discovery_and_auxiliary_output() {
             request.emit_psi(directory.path().join("out.psi"), None)
         };
         request.optimization_rollback = OptimizationRollback::from_exact_names([name]).unwrap();
-        let failure = build_project(&request).err().expect("invalid scope");
+        let failure = build_project(&request).expect_err("invalid scope");
         let message = failure.to_string();
         assert!(
             message.contains(reason) && message.contains("rollback"),

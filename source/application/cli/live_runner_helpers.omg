@@ -7,7 +7,6 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as macho_c;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
@@ -1589,17 +1588,6 @@ public machine verify_direct_excl_and_unsafe(
             true -> |arena|::CHK_UNSAFE_NOT_ADMITTED,
             _ -> 0
         }
-    }
-}
-
-public machine eff_disable_opt_mask(
-    plan: @|cli_spec|::SpecCliPlan
-) -> u64
-    terminates?
-{
-    match plan.disable_optimization || plan.floor_only {
-        true -> |popt|::OPT_ALL_MASK,
-        _ -> plan.disable_opt_mask
     }
 }
 

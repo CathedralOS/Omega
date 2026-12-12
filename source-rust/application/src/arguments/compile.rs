@@ -503,6 +503,16 @@ mod tests {
         assert!(!parsed.timings);
         assert!(!parsed.optimization_rollback.is_empty());
 
+        let mut check = Arguments::new(
+            ["--check", "--stats", "--no-opt", "main.omg"]
+                .into_iter()
+                .map(OsString::from),
+        );
+        assert_eq!(
+            parse_arguments(&mut check).err().as_deref(),
+            Some("--check does not accept optimization rollback")
+        );
+
         let mut dup_stats = Arguments::new(
             ["--stats", "--stats", "main.omg"]
                 .into_iter()
