@@ -175,3 +175,184 @@ public machine validate_write_frames_summary(
         false -> check_machines_frames_loop(machines, 0u64)
     }
 }
+
+// =========================================================================
+// 1:1 Omega mirror of `write_frames.rs` 2-pass flat CSR SCC caller builder:
+// Given deduplicated `(dep_callee_sccs[edge], dep_caller_sccs[edge])` edges
+// across `0..scc_count`, builds `scc_caller_offsets[0..=scc_count]`,
+// `scc_caller_values[0..edge_count]`, and `remaining_callees[0..scc_count]`.
+// =========================================================================
+
+public machine build_scc_callers_csr(
+    scc_count: u64,
+    dep_callee_sccs: @[u64],
+    dep_caller_sccs: @[u64],
+    edge_count: u64,
+    scc_caller_offsets: @mutable [u64],
+    scc_caller_values: @mutable [u64],
+    remaining_callees: @mutable [u64],
+    write_cursors: @mutable [u64]
+) -> bool {
+    let valid_buffers: bool = edge_count <= dep_callee_sccs.length && edge_count <= dep_caller_sccs.length && edge_count <= scc_caller_values.length
+        && scc_count < scc_caller_offsets.length && scc_count <= remaining_callees.length && scc_count <= write_cursors.length;
+    transition valid_buffers {
+        false -> false,
+        true -> {
+            _ = zero_slice(scc_caller_offsets, scc_count + 1u64, 0u64);
+            _ = zero_slice(remaining_callees, scc_count, 0u64);
+            let counts_ok: bool = count_edges(scc_count, dep_callee_sccs, dep_caller_sccs, edge_count, scc_caller_offsets, remaining_callees, 0u64);
+            transition counts_ok {
+                false -> false,
+                true -> {
+                    _ = prefix_sum_offsets(scc_count, scc_caller_offsets, write_cursors, 0u64, 0u64);
+                    scatter_edges(scc_count, dep_callee_sccs, dep_caller_sccs, edge_count, write_cursors, scc_caller_values, 0u64)
+                }
+            }
+        }
+    }
+
+    machine zero_slice(
+        buffer: @mutable [u64],
+        clear_len: u64,
+        write_cursor: u64
+    ) -> u64
+        requires clear_len <= buffer.length && write_cursor <= clear_len
+        terminates by clear_len - write_cursor
+    {
+        transition write_cursor < clear_len {
+            false -> write_cursor,
+            true -> {
+                buffer[write_cursor] = 0u64;
+                zero_slice(buffer, clear_len, write_cursor + 1u64)
+            }
+        }
+    }
+
+    machine count_edges(
+        scc_count: u64,
+        dep_callee_sccs: @[u64],
+        dep_caller_sccs: @[u64],
+        edge_count: u64,
+        scc_caller_offsets: @mutable [u64],
+        remaining_callees: @mutable [u64],
+        edge_cursor: u64
+    ) -> bool
+        requires edge_count <= dep_callee_sccs.length && edge_count <= dep_caller_sccs.length
+        requires scc_count < scc_caller_offsets.length && scc_count <= remaining_callees.length
+        requires edge_cursor <= edge_count
+        terminates by edge_count - edge_cursor
+    {
+        transition edge_cursor < edge_count {
+            false -> true,
+            true -> {
+                let dep_scc: u64 = dep_callee_sccs[edge_cursor];
+                let caller_scc: u64 = dep_caller_sccs[edge_cursor];
+                transition dep_scc < scc_count && caller_scc < scc_count {
+                    false -> false,
+                    true -> {
+                        let next_slot: u64 = dep_scc + 1u64;
+                        transition next_slot < scc_caller_offsets.length && caller_scc < remaining_callees.length {
+                            false -> false,
+                            true -> {
+                                scc_caller_offsets[next_slot] = scc_caller_offsets[next_slot] +% 1u64;
+                                remaining_callees[caller_scc] = remaining_callees[caller_scc] +% 1u64;
+                                count_edges(scc_count, dep_callee_sccs, dep_caller_sccs, edge_count, scc_caller_offsets, remaining_callees, edge_cursor + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        scc_count: u64,
+        scc_caller_offsets: @mutable [u64],
+        write_cursors: @mutable [u64],
+        scc_cursor: u64,
+        running_total: u64
+    ) -> u64
+        requires scc_count < scc_caller_offsets.length && scc_count <= write_cursors.length
+        requires scc_cursor <= scc_count
+        terminates by scc_count - scc_cursor
+    {
+        transition scc_cursor < scc_count {
+            false -> running_total,
+            true -> {
+                let next_slot: u64 = scc_cursor + 1u64;
+                write_cursors[scc_cursor] = running_total;
+                let next_total: u64 = running_total +% scc_caller_offsets[next_slot];
+                scc_caller_offsets[next_slot] = next_total;
+                prefix_sum_offsets(scc_count, scc_caller_offsets, write_cursors, scc_cursor + 1u64, next_total)
+            }
+        }
+    }
+
+    machine scatter_edges(
+        scc_count: u64,
+        dep_callee_sccs: @[u64],
+        dep_caller_sccs: @[u64],
+        edge_count: u64,
+        write_cursors: @mutable [u64],
+        scc_caller_values: @mutable [u64],
+        edge_cursor: u64
+    ) -> bool
+        requires edge_count <= dep_callee_sccs.length && edge_count <= dep_caller_sccs.length
+        requires edge_count <= scc_caller_values.length && scc_count <= write_cursors.length
+        requires edge_cursor <= edge_count
+        terminates by edge_count - edge_cursor
+    {
+        transition edge_cursor < edge_count {
+            false -> true,
+            true -> {
+                let dep_scc: u64 = dep_callee_sccs[edge_cursor];
+                let caller_scc: u64 = dep_caller_sccs[edge_cursor];
+                transition dep_scc < scc_count && dep_scc < write_cursors.length {
+                    false -> false,
+                    true -> {
+                        let out_slot: u64 = write_cursors[dep_scc];
+                        transition out_slot < scc_caller_values.length {
+                            false -> false,
+                            true -> {
+                                scc_caller_values[out_slot] = caller_scc;
+                                write_cursors[dep_scc] = out_slot +% 1u64;
+                                scatter_edges(scc_count, dep_callee_sccs, dep_caller_sccs, edge_count, write_cursors, scc_caller_values, edge_cursor + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine count_initial_ready_sccs(
+    remaining_callees: @[u64],
+    scc_count: u64
+) -> u64 {
+    transition scc_count <= remaining_callees.length {
+        false -> 0u64,
+        true -> scan_ready(remaining_callees, scc_count, 0u64, 0u64)
+    }
+
+    machine scan_ready(
+        remaining_callees: @[u64],
+        scc_count: u64,
+        scc_cursor: u64,
+        ready_count: u64
+    ) -> u64
+        requires scc_count <= remaining_callees.length && scc_cursor <= scc_count
+        terminates by scc_count - scc_cursor
+    {
+        transition scc_cursor < scc_count {
+            false -> ready_count,
+            true -> {
+                let next_ready: u64 = match remaining_callees[scc_cursor] == 0u64 {
+                    true -> ready_count +% 1u64,
+                    false -> ready_count
+                };
+                scan_ready(remaining_callees, scc_count, scc_cursor + 1u64, next_ready)
+            }
+        }
+    }
+}

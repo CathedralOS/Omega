@@ -565,7 +565,9 @@ impl<'module> ModuleActivation<'module> {
         sort_dedup_if_needed(&mut known);
         let machine_count = known.len();
         let mut is_suspending = vec![false; machine_count];
-        let mut callers: Vec<Vec<usize>> = vec![Vec::new(); machine_count];
+        let mut caller_head = vec![usize::MAX; machine_count];
+        let mut caller_src: Vec<usize> = Vec::new();
+        let mut caller_next: Vec<usize> = Vec::new();
         let mut worklist: Vec<usize> = Vec::new();
         let mut machine_callees: Vec<usize> = Vec::new();
         for machine in &module.machines {
@@ -619,18 +621,25 @@ impl<'module> ModuleActivation<'module> {
                 worklist.push(caller_slot);
             } else {
                 for callee_slot in machine_callees.drain(..) {
-                    if callers[callee_slot].last() != Some(&caller_slot) {
-                        callers[callee_slot].push(caller_slot);
+                    let head = caller_head[callee_slot];
+                    if head == usize::MAX || caller_src[head] != caller_slot {
+                        let edge_index = caller_src.len();
+                        caller_src.push(caller_slot);
+                        caller_next.push(head);
+                        caller_head[callee_slot] = edge_index;
                     }
                 }
             }
         }
         while let Some(callee_slot) = worklist.pop() {
-            for &caller_slot in &callers[callee_slot] {
+            let mut edge_cursor = caller_head[callee_slot];
+            while edge_cursor != usize::MAX {
+                let caller_slot = caller_src[edge_cursor];
                 if !is_suspending[caller_slot] {
                     is_suspending[caller_slot] = true;
                     worklist.push(caller_slot);
                 }
+                edge_cursor = caller_next[edge_cursor];
             }
         }
         let mut suspending = Vec::new();
