@@ -9,6 +9,21 @@ use selected_instructions::SelectedInstructionPlan;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+// Preserve the defining opcode even at an excluded site. This is only
+// evidence for a later input. The roster still decides region admission.
+fn record_opcode(site: u8, kind: &SelectedInstructionKind) -> bool {
+    matches!(site, b'p' | b'c' | b'd' | b'r')
+        || matches!(
+            kind,
+            SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+                | SelectedInstructionKind::ZeroExtendU8
+                | SelectedInstructionKind::ZeroExtendU16
+                | SelectedInstructionKind::ZeroExtendU32
+        )
+}
+
 // Preserve the typed register census before any region rewrites. Include
 // successor transfers, which are not instruction operands.
 fn bindings(
@@ -49,12 +64,7 @@ fn bindings(
             .chain([terminator_instruction(&block.terminator)])
         {
             let site = roster.next().unwrap();
-            if matches!(site.as_bytes()[0], b'p' | b'c' | b'd' | b'r')
-                || matches!(
-                    instruction.kind,
-                    SelectedInstructionKind::MaterializeI64 { .. }
-                )
-            {
+            if record_opcode(site.as_bytes()[0], &instruction.kind) {
                 write!(result, "{:?}", instruction.kind).unwrap();
             }
             result.push('~');
@@ -93,6 +103,39 @@ fn bindings(
 fn next() -> usize {
     static SERIAL: AtomicUsize = AtomicUsize::new(0);
     SERIAL.fetch_add(1, Ordering::Relaxed)
+}
+
+#[test]
+fn excluded_producers_supply_evidence_without_joining_the_region() {
+    use super::byte_site_replay::Coverage;
+    let registers = (0..3)
+        .map(|index| format!("{index}~3~u64~ActivationOwner~None~None~;"))
+        .collect::<String>();
+    let read = |site: char, producer: &str, alternative: u64| {
+        let mut coverage = Coverage::default();
+        coverage.read(&format!(
+            "DAGPASS2 1 X86_64 7 b0,{site}1,t2,p3,t4, {registers}!MaterializeI64{{value:Signed(0)}}~~0,~;{producer}~0,~1,~;~~~;CopyI64~1,~2,~;~~~;!u2,"
+        ));
+        coverage.read(&format!(
+            "DAGBYTES4 X86_64 1 1 0 1 3![]!!3~CopyI64~1.3.Use,2.3.Def,~1~3~[]~[]~[]~;!1,!3~CopyI64~1.3.Use,2.3.Def,~0~3~[]~[]~[]~; rewrite 3 3 1/,0 0 Const({alternative})~1@5;input~0@0"
+        ));
+        assert_eq!(coverage.correspondence, [1, 0]);
+    };
+    for site in *b"bs" {
+        for kind in [
+            SelectedInstructionKind::CopyI64,
+            SelectedInstructionKind::BitwiseAndI64Mask { width: 2 },
+            SelectedInstructionKind::ZeroExtendU8,
+            SelectedInstructionKind::ZeroExtendU16,
+            SelectedInstructionKind::ZeroExtendU32,
+        ] {
+            assert!(record_opcode(site, &kind));
+        }
+        let site = char::from(site);
+        read(site, "CopyI64", 0);
+        assert!(std::panic::catch_unwind(|| read(site, "", 0)).is_err());
+        assert!(std::panic::catch_unwind(|| read(site, "CopyI64", 1)).is_err());
+    }
 }
 
 fn enabled() -> bool {
