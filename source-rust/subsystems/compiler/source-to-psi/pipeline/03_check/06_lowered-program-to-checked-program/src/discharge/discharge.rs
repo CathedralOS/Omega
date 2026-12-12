@@ -397,14 +397,36 @@ impl Discharge {
             }
         }
 
-        let type_index = work
+        let max_collection_machine_slot = work
             .iter()
-            .any(|item| matches!(item, SealWork::CollectionRequirement { .. }))
-            .then(|| {
-                terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-                    &elaboration.module.types.structural_types,
-                )
-            });
+            .filter_map(|item| match item {
+                SealWork::CollectionRequirement { machine, .. } => {
+                    usize::try_from(machine.get() - 1).ok()
+                }
+                SealWork::OperationSafety { .. } => None,
+            })
+            .max();
+        let mut collection_lookups: Vec<Option<CollectionSealLookup>> = max_collection_machine_slot
+            .map_or_else(Vec::new, |max_slot| (0..=max_slot).map(|_| None).collect());
+        for item in &work {
+            if let SealWork::CollectionRequirement {
+                machine,
+                tables,
+                lowered,
+                ..
+            } = item
+            {
+                let slot = usize::try_from(machine.get() - 1).expect("bounded machine id");
+                if collection_lookups[slot].is_none() {
+                    collection_lookups[slot] = Some(CollectionSealLookup::new(tables, lowered));
+                }
+            }
+        }
+        let type_index = (!collection_lookups.is_empty()).then(|| {
+            terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                &elaboration.module.types.structural_types,
+            )
+        });
 
         let build_seal = |item: SealWork<'_>| -> Checked<ObligationEvidenceSeal> {
             let (machine, tables, obligation, evidence, sealed_goal, mut sealed_proof_evidence) =
@@ -430,17 +452,18 @@ impl Discharge {
                         site,
                         evidence,
                     } => {
-                        let mut types = IdTable::default();
-                        for (_, value_row) in tables.values.iter() {
-                            types.push(value_row.scalar_type);
-                        }
+                        let machine_slot =
+                            usize::try_from(machine.get() - 1).expect("bounded machine id");
+                        let collection_lookup = collection_lookups[machine_slot]
+                            .as_ref()
+                            .expect("collection requirement builds machine lookup");
                         let canonical = canonical_collection_bound(
                             &elaboration.module,
                             type_index
                                 .as_ref()
                                 .expect("collection requirement builds type index"),
                             lowered,
-                            &types,
+                            collection_lookup,
                             machine,
                             site,
                             obligation,
@@ -468,6 +491,14 @@ impl Discharge {
                         )
                     }
                 };
+            // The published proof has its own premise ordinals. Compact rows
+            // after projection and before resolving propositions so unreferenced
+            // hypotheses are never materialized for the seal.
+            let (assumption_rows, axiom_rows) = verification::compact_premise_rows(
+                &mut sealed_proof_evidence,
+                &evidence.assumptions,
+                &evidence.axioms,
+            );
             let resolve = |rows: &[KnowledgeId]| {
                 rows.iter()
                     .map(|row| {
@@ -482,15 +513,8 @@ impl Discharge {
                     })
                     .collect::<Checked<Vec<_>>>()
             };
-            let mut assumptions = resolve(&evidence.assumptions)?;
-            let mut axioms = resolve(&evidence.axioms)?;
-            // The published proof has its own premise ordinals. Compact after
-            // projection so a collection proof carries only its terminal bound.
-            verification::compact_premises(
-                &mut sealed_proof_evidence,
-                &mut assumptions,
-                &mut axioms,
-            );
+            let assumptions = resolve(&assumption_rows)?;
+            let axioms = resolve(&axiom_rows)?;
             let axioms = formed_observation_axioms(&sealed_goal, axioms).into_owned();
             ObligationEvidenceSeal::seal(
                 machine,
@@ -514,7 +538,10 @@ impl Discharge {
 
         if worker_budget::current_workers() > 1 && work.len() >= 4 {
             use worker_budget::prelude::*;
-            work.into_par_iter().map(build_seal).collect()
+            work.into_par_iter()
+                .with_max_len(1)
+                .map(build_seal)
+                .collect()
         } else {
             work.into_iter().map(build_seal).collect()
         }
@@ -527,22 +554,43 @@ fn build_machine_seals(
     lowered: &TerminalMachine,
     machine: MachineId,
     tables: &MachineTables,
-    result: &MachineDischarge,
+    result: &mut MachineDischarge,
 ) -> Checked<Vec<ObligationEvidenceSeal>> {
-    let mut seals = Vec::new();
-    for (obligation, verdict) in result.verdicts.iter() {
-        let Ok(Discharged::ProofEvidence(evidence)) = verdict else {
+    enum MachineSealWork {
+        OperationSafety {
+            obligation: ObligationId,
+            evidence: Evidence,
+        },
+        CollectionRequirement {
+            obligation: ObligationId,
+            site: terminal_check_tables::obligations::ExecutionSite,
+            evidence: Evidence,
+        },
+    }
+
+    let mut seal_items = Vec::new();
+    let mut needs_collection_lookup = false;
+    for (obligation, verdict) in result.verdicts.iter_mut() {
+        if !matches!(verdict, Ok(Discharged::ProofEvidence(_))) {
             continue;
-        };
+        }
         let row = terminal_check_tables::row(
             &tables.obligations,
             obligation,
             machine,
             Construct::Obligation(obligation),
         )?;
-        let (sealed_goal, mut sealed_proof_evidence) = match row.kind {
+        match row.kind {
             ObligationKind::OperationSafety { .. } => {
-                (evidence.goal.clone(), evidence.proof_evidence.clone())
+                let Ok(Discharged::ProofEvidence(evidence)) =
+                    std::mem::replace(verdict, Ok(Discharged::Verified))
+                else {
+                    unreachable!("checked ProofEvidence above");
+                };
+                seal_items.push(MachineSealWork::OperationSafety {
+                    obligation,
+                    evidence,
+                });
             }
             ObligationKind::CollectionRequirement { contract, .. } => {
                 let contract_row = terminal_check_tables::row(
@@ -554,34 +602,74 @@ fn build_machine_seals(
                 if contract_row.terminal_obligation != Some(obligation) {
                     continue;
                 }
-                let mut types = IdTable::default();
-                for (_, value_row) in tables.values.iter() {
-                    types.push(value_row.scalar_type);
-                }
-                let canonical = canonical_collection_bound(
-                    module,
-                    type_index,
-                    lowered,
-                    &types,
-                    machine,
-                    contract_row.site,
+                let Ok(Discharged::ProofEvidence(evidence)) =
+                    std::mem::replace(verdict, Ok(Discharged::Verified))
+                else {
+                    unreachable!("checked ProofEvidence above");
+                };
+                needs_collection_lookup = true;
+                seal_items.push(MachineSealWork::CollectionRequirement {
                     obligation,
-                )?;
-                let proof =
-                    project_proof(&evidence.proof_evidence.proof, &canonical).ok_or_else(|| {
-                        refusal(
-                            RefusalReason::ForeignIdentity,
-                            machine,
-                            Construct::Obligation(obligation),
-                            "collection requirement proof does not cover its terminal bound",
-                        )
-                    })?;
-                let mut proof_evidence = evidence.proof_evidence.clone();
-                proof_evidence.proof = proof;
-                (canonical, proof_evidence)
+                    site: contract_row.site,
+                    evidence,
+                });
             }
             _ => continue,
-        };
+        }
+    }
+
+    let collection_lookup =
+        needs_collection_lookup.then(|| CollectionSealLookup::new(tables, lowered));
+
+    let build_seal = |item: MachineSealWork| -> Checked<ObligationEvidenceSeal> {
+        let (obligation, assumption_ids, axiom_ids, sealed_goal, mut sealed_proof_evidence) =
+            match item {
+                MachineSealWork::OperationSafety {
+                    obligation,
+                    evidence,
+                } => (
+                    obligation,
+                    evidence.assumptions,
+                    evidence.axioms,
+                    evidence.goal,
+                    evidence.proof_evidence,
+                ),
+                MachineSealWork::CollectionRequirement {
+                    obligation,
+                    site,
+                    evidence,
+                } => {
+                    let lookup = collection_lookup
+                        .as_ref()
+                        .expect("collection requirement builds machine lookup");
+                    let canonical = canonical_collection_bound(
+                        module, type_index, lowered, lookup, machine, site, obligation,
+                    )?;
+                    let proof = project_proof(&evidence.proof_evidence.proof, &canonical)
+                        .ok_or_else(|| {
+                            refusal(
+                                RefusalReason::ForeignIdentity,
+                                machine,
+                                Construct::Obligation(obligation),
+                                "collection requirement proof does not cover its terminal bound",
+                            )
+                        })?;
+                    let mut proof_evidence = evidence.proof_evidence;
+                    proof_evidence.proof = proof;
+                    (
+                        obligation,
+                        evidence.assumptions,
+                        evidence.axioms,
+                        canonical,
+                        proof_evidence,
+                    )
+                }
+            };
+        let (assumption_rows, axiom_rows) = verification::compact_premise_rows(
+            &mut sealed_proof_evidence,
+            &assumption_ids,
+            &axiom_ids,
+        );
         let resolve = |rows: &[KnowledgeId]| {
             rows.iter()
                 .map(|row| {
@@ -596,11 +684,10 @@ fn build_machine_seals(
                 })
                 .collect::<Checked<Vec<_>>>()
         };
-        let mut assumptions = resolve(&evidence.assumptions)?;
-        let mut axioms = resolve(&evidence.axioms)?;
-        verification::compact_premises(&mut sealed_proof_evidence, &mut assumptions, &mut axioms);
+        let assumptions = resolve(&assumption_rows)?;
+        let axioms = resolve(&axiom_rows)?;
         let axioms = formed_observation_axioms(&sealed_goal, axioms).into_owned();
-        let seal = ObligationEvidenceSeal::seal(
+        ObligationEvidenceSeal::seal(
             machine,
             obligation,
             sealed_goal,
@@ -617,10 +704,20 @@ fn build_machine_seals(
             source_span: None,
             detail: format!("evidence encoding {error:?}"),
             obligation: None,
-        })?;
-        seals.push(seal);
+        })
+    };
+
+    const PARALLEL_SEAL_THRESHOLD: usize = 16;
+    if worker_budget::current_workers() > 1 && seal_items.len() >= PARALLEL_SEAL_THRESHOLD {
+        use worker_budget::prelude::*;
+        seal_items
+            .into_par_iter()
+            .with_max_len(1)
+            .map(build_seal)
+            .collect()
+    } else {
+        seal_items.into_iter().map(build_seal).collect()
     }
-    Ok(seals)
 }
 
 fn release_machine_proof_evidence(result: &mut MachineDischarge) {
@@ -699,13 +796,71 @@ fn project_proof(
     None
 }
 
+/// Per-machine lookup tables built lazily when sealing `CollectionRequirement`
+/// obligations so each seal resolves its operation, block, and value types in O(1).
+struct CollectionSealLookup {
+    scalar_types: IdTable<ValueId, semantic_vocabulary::ScalarType>,
+    operation_locations: Vec<Option<(usize, usize)>>,
+    block_locations: Vec<Option<usize>>,
+}
+
+impl CollectionSealLookup {
+    fn new(tables: &MachineTables, lowered: &TerminalMachine) -> Self {
+        let mut scalar_types = IdTable::default();
+        for (_, value_row) in tables.values.iter() {
+            scalar_types.push(value_row.scalar_type);
+        }
+        let max_block_slot = lowered
+            .blocks
+            .iter()
+            .filter_map(|block| usize::try_from(block.id.get() - 1).ok())
+            .max();
+        let max_operation_slot = lowered
+            .blocks
+            .iter()
+            .flat_map(|block| block.operations.iter())
+            .filter_map(|operation| usize::try_from(operation.id.get() - 1).ok())
+            .max();
+        let mut block_locations = vec![None; max_block_slot.map_or(0, |slot| slot + 1)];
+        let mut operation_locations = vec![None; max_operation_slot.map_or(0, |slot| slot + 1)];
+        for (block_index, block) in lowered.blocks.iter().enumerate() {
+            if let Ok(block_slot) = usize::try_from(block.id.get() - 1) {
+                block_locations[block_slot] = Some(block_index);
+            }
+            for (operation_index, operation) in block.operations.iter().enumerate() {
+                if let Ok(operation_slot) = usize::try_from(operation.id.get() - 1) {
+                    operation_locations[operation_slot] = Some((block_index, operation_index));
+                }
+            }
+        }
+        Self {
+            scalar_types,
+            operation_locations,
+            block_locations,
+        }
+    }
+
+    fn operation_location(
+        &self,
+        operation_id: semantic_vocabulary::OperationId,
+    ) -> Option<(usize, usize)> {
+        let operation_slot = usize::try_from(operation_id.get() - 1).ok()?;
+        *self.operation_locations.get(operation_slot)?
+    }
+
+    fn block_location(&self, block_id: BlockId) -> Option<usize> {
+        let block_slot = usize::try_from(block_id.get() - 1).ok()?;
+        *self.block_locations.get(block_slot)?
+    }
+}
+
 /// Reconstruct the canonical Terminal Psi bound goal for a published
 /// `CollectionRequirement` seal.
 fn canonical_collection_bound(
     module: &TerminalModule,
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     lowered: &TerminalMachine,
-    types: &IdTable<ValueId, semantic_vocabulary::ScalarType>,
+    lookup: &CollectionSealLookup,
     machine: MachineId,
     site: terminal_check_tables::obligations::ExecutionSite,
     obligation: ObligationId,
@@ -714,32 +869,30 @@ fn canonical_collection_bound(
     let concerns = Construct::Obligation(obligation);
     let foreign = |detail: &str| refusal(RefusalReason::ForeignIdentity, machine, concerns, detail);
     let (projections, preceding) = match site {
-        ExecutionSite::Operation(id) => {
-            let Some((block, position, operation)) = lowered.blocks.iter().find_map(|block| {
-                block
-                    .operations
-                    .iter()
-                    .enumerate()
-                    .find(|(_, op)| op.id == id)
-                    .map(|(pos, op)| (block, pos, op))
-            }) else {
+        ExecutionSite::Operation(operation_id) => {
+            let Some((block_index, operation_index)) = lookup.operation_location(operation_id)
+            else {
                 return Err(foreign("collection requirement names no operation"));
             };
-            if let Some((owned, goal)) = terminal_semantics::operation_safety_goal(operation, types)
-                .map_err(semantics_refusal(machine, id))?
+            let block = &lowered.blocks[block_index];
+            let operation = &block.operations[operation_index];
+            if let Some((owned, goal)) =
+                terminal_semantics::operation_safety_goal(operation, &lookup.scalar_types)
+                    .map_err(semantics_refusal(machine, operation_id))?
                 && owned == obligation
             {
                 return Ok(goal);
             }
             (
                 operation.kind.structural_projections(),
-                &block.operations[..position],
+                &block.operations[..operation_index],
             )
         }
-        ExecutionSite::Block(id) => {
-            let Some(block) = lowered.blocks.iter().find(|block| block.id == id) else {
+        ExecutionSite::Block(block_id) => {
+            let Some(block_index) = lookup.block_location(block_id) else {
                 return Err(foreign("collection requirement names no block"));
             };
+            let block = &lowered.blocks[block_index];
             (block.terminator.storage_uses(), block.operations.as_slice())
         }
     };
@@ -759,7 +912,7 @@ fn canonical_collection_bound(
             |id| module.structural_type(id),
             root,
             projection.path,
-            types,
+            &lookup.scalar_types,
             |application| {
                 module
                     .scalars
@@ -1190,7 +1343,7 @@ pub(crate) fn finish_discharge<'m>(
                         lowered,
                         id,
                         tables,
-                        &result,
+                        &mut result,
                     )?;
                 }
                 release_machine_proof_evidence(&mut result);
