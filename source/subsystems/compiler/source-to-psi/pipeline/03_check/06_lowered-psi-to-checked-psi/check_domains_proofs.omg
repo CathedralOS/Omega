@@ -4669,9 +4669,15 @@ public machine check_assert_inst(
             true -> {
                 let left: u64 = body.insts[definition].arg0;
                 let right: u64 = body.insts[definition].arg1;
-                match left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && |psi|::is_uint_width(body.vals[left].type_id)
-                        && body.vals[left].type_id == body.vals[right].type_id && state.val_known[left] == 1 && state.val_known[right] == 1 && state.val_hi_neg[right] == 0
-                        && state.val_hi_neg[left] == 0 && state.val_lo_neg[left] == 0 && state.val_lo[left] <= state.val_hi[right] && state.val_hi[right] < state.val_hi[left] {
+                // A one-bit unsigned integer and a Boolean share a width, not a type.
+                let carrier: u16 = match left > 0 && left < |psi|::MAX_VALS {
+                    true -> body.vals[left].type_id,
+                    _ -> |psi|::TY_NONE
+                };
+                let unsigned: bool = carrier != |psi|::TY_BOOL && |psi|::int_bit_width(carrier) > 0 && !|psi|::is_signed_type(carrier);
+                match left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && unsigned && carrier == body.vals[right].type_id
+                        && state.val_known[left] == 1 && state.val_known[right] == 1 && state.val_hi_neg[right] == 0 && state.val_hi_neg[left] == 0
+                        && state.val_lo_neg[left] == 0 && state.val_lo[left] <= state.val_hi[right] && state.val_hi[right] < state.val_hi[left] {
                     true -> {
                         state.val_hi[left] = state.val_hi[right];
                     },
