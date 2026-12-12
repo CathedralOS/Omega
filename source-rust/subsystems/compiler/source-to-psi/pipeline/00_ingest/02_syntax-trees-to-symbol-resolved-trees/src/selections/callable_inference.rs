@@ -31,7 +31,7 @@ struct Use {
     receiving: Handle<TypeParameter>,
     forwarded: Handle<TypeParameter>,
     arguments: Vec<(SymbolHandle, TypeReference)>,
-    selections: Vec<(SymbolHandle, StaticMachineArgument)>,
+    selections: Vec<(SymbolHandle, Option<SymbolHandle>)>,
     source: SourceSpan,
 }
 
@@ -199,8 +199,8 @@ pub(crate) fn infer(
             let MachineParameterContract::Nominal {
                 trait_definition,
                 requirement,
-                authored_path,
                 trait_arguments,
+                ..
             } = contract
             else {
                 let message = match contract {
@@ -211,13 +211,8 @@ pub(crate) fn infer(
                 };
                 return Err(vec![error(usage.source, message)]);
             };
-            let (trait_definition, requirement, authored_path, trait_arguments) = (
-                *trait_definition,
-                *requirement,
-                authored_path.clone(),
-                *trait_arguments,
-            );
-            let trait_arguments = program.copy_type_arguments(trait_arguments, &usage.arguments);
+            let (trait_definition, requirement, trait_arguments) =
+                (*trait_definition, *requirement, *trait_arguments);
             let destination = program
                 .tables
                 .declarations
@@ -251,27 +246,54 @@ pub(crate) fn infer(
                     ));
                     continue;
                 }
+                let previous_arguments = *previous_arguments;
+                let compared_arguments = if usage.arguments.is_empty() {
+                    trait_arguments
+                } else {
+                    program.copy_type_arguments(trait_arguments, &usage.arguments)
+                };
                 match same_type_arguments(
                     program,
-                    *previous_arguments,
-                    trait_arguments,
+                    previous_arguments,
+                    compared_arguments,
                     usage.source,
                 ) {
                     Ok(true) => {}
-                    Ok(false) => diagnostics.push(error(
-                        usage.source,
-                        format!(
-                            "inferred callable parameter `{}` has conflicting substituted nominal arguments for `{}`: published [{}], required by this use [{}]",
-                            destination.name,
-                            program.symbols.display_path(requirement, "::"),
-                            argument_names(program, *previous_arguments),
-                            argument_names(program, trait_arguments),
-                        ),
-                    )),
+                    Ok(false) => {
+                        let destination_name = &program
+                            .tables
+                            .declarations
+                            .data_type_parameters
+                            .get(usage.forwarded)
+                            .name;
+                        diagnostics.push(error(
+                            usage.source,
+                            format!(
+                                "inferred callable parameter `{}` has conflicting substituted nominal arguments for `{}`: published [{}], required by this use [{}]",
+                                destination_name,
+                                program.symbols.display_path(requirement, "::"),
+                                argument_names(program, previous_arguments),
+                                argument_names(program, compared_arguments),
+                            ),
+                        ));
+                    }
                     Err(reason) => diagnostics.push(reason),
                 }
                 continue;
             }
+            let authored_path = match &program
+                .tables
+                .declarations
+                .data_type_parameters
+                .get(usage.receiving)
+                .kind
+            {
+                TypeParameterKind::Machine {
+                    contract: MachineParameterContract::Nominal { authored_path, .. },
+                } => authored_path.clone(),
+                _ => unreachable!("matched Nominal above"),
+            };
+            let trait_arguments = program.copy_type_arguments(trait_arguments, &usage.arguments);
             program
                 .tables
                 .declarations
@@ -308,9 +330,31 @@ fn collect_pending_contract_parameters(
     seen: &mut arena::HandleSet<TypeParameter>,
     pending: &mut Vec<Handle<TypeParameter>>,
 ) {
+    pending.clear();
+    match &program
+        .tables
+        .declarations
+        .data_type_parameters
+        .get(parameter)
+        .kind
+    {
+        TypeParameterKind::Machine {
+            contract: MachineParameterContract::Inferred,
+        } => {
+            pending.push(parameter);
+            return;
+        }
+        TypeParameterKind::Machine {
+            contract: MachineParameterContract::Structural(signature),
+        } => {
+            if signature.type_parameters.is_empty() {
+                return;
+            }
+        }
+        _ => return,
+    }
     visit.clear();
     seen.clear();
-    pending.clear();
     visit.push(parameter);
     while let Some(handle) = visit.pop() {
         if !seen.insert(handle) {
@@ -340,6 +384,25 @@ fn has_pending_contract_parameter(
     visit: &mut Vec<Handle<TypeParameter>>,
     seen: &mut arena::HandleSet<TypeParameter>,
 ) -> bool {
+    match &program
+        .tables
+        .declarations
+        .data_type_parameters
+        .get(parameter)
+        .kind
+    {
+        TypeParameterKind::Machine {
+            contract: MachineParameterContract::Inferred,
+        } => return true,
+        TypeParameterKind::Machine {
+            contract: MachineParameterContract::Structural(signature),
+        } => {
+            if signature.type_parameters.is_empty() {
+                return false;
+            }
+        }
+        _ => return false,
+    }
     visit.clear();
     seen.clear();
     visit.push(parameter);
@@ -372,16 +435,17 @@ fn infer_structural(
     usage: &Use,
     origins: &mut [Option<StructuralOrigin>],
 ) -> Result<bool, Diagnostic> {
-    let selections = usage.selections.iter().map(|(formal, actual)| {
-        if actual.symbol.is_valid() && actual.application.is_none()
-            && actual.evidence_projection.is_none() && !actual.type_reference.is_valid()
-        {
-            Ok((*formal, actual.symbol))
-        } else {
-            Err(error(usage.source,
-                "inferred structural callable types with applied static selections are not implemented"))
-        }
-    }).collect::<Result<Vec<_>, _>>()?;
+    let selections = usage
+        .selections
+        .iter()
+        .map(|&(formal, actual)| match actual {
+            Some(symbol) => Ok((formal, symbol)),
+            None => Err(error(
+                usage.source,
+                "inferred structural callable types with applied static selections are not implemented",
+            )),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let origin = match &origins[usage.receiving.arena_index() as usize] {
         Some(origin) => StructuralOrigin {
             parameter: origin.parameter,
@@ -484,7 +548,7 @@ fn infer_structural(
         let (combined, changed) = combine_structural_signatures(
             program,
             &destination_name,
-            &existing,
+            existing,
             &incoming,
             &origin.arguments,
             &origin.selections,
@@ -497,7 +561,7 @@ fn infer_structural(
                 .data_type_parameters
                 .get_mut(usage.forwarded)
                 .kind = TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(Box::new(combined)),
+                contract: MachineParameterContract::Structural(combined),
             };
             // A combined signature no longer tracks one single source parameter;
             // downstream forwarding reads the combined signature directly.
@@ -549,12 +613,12 @@ fn infer_structural(
 fn combine_structural_signatures(
     program: &mut SymbolResolvedTrees,
     destination_name: &crate::source_resolved::name::DiagnosticName,
-    existing: &crate::source_resolved::signature::StateSignature,
+    mut combined: Box<crate::source_resolved::signature::StateSignature>,
     incoming: &crate::source_resolved::signature::StateSignature,
     type_arguments: &[(SymbolHandle, TypeReference)],
     selections: &[(SymbolHandle, SymbolHandle)],
     source: SourceSpan,
-) -> Result<(crate::source_resolved::signature::StateSignature, bool), Diagnostic> {
+) -> Result<(Box<crate::source_resolved::signature::StateSignature>, bool), Diagnostic> {
     use crate::source_resolved::signature::SignatureContractKind;
     use language_core::{CrashAxis, CrashClauseBound, ReachAxis};
 
@@ -566,14 +630,14 @@ fn combine_structural_signatures(
             ),
         )
     };
-    if existing.lifetime_parameters.len() != incoming.lifetime_parameters.len()
-        || existing.type_parameters.count() != incoming.type_parameters.count()
-        || existing.parameters.count() != incoming.parameters.count()
+    if combined.lifetime_parameters.len() != incoming.lifetime_parameters.len()
+        || combined.type_parameters.count() != incoming.type_parameters.count()
+        || combined.parameters.count() != incoming.parameters.count()
     {
         return Err(incompatible_shape());
     }
     let target_param_symbols: Vec<SymbolHandle> = {
-        let existing_params = program.state_parameters(existing.parameters);
+        let existing_params = program.state_parameters(combined.parameters);
         let incoming_params = program.state_parameters(incoming.parameters);
         for (left, right) in existing_params.iter().zip(incoming_params.iter()) {
             if left.is_const != right.is_const
@@ -588,13 +652,13 @@ fn combine_structural_signatures(
     let (incoming_param_types, incoming_return, incoming_contracts) = program
         .copy_callable_contracts_into(
             incoming,
-            existing.symbol,
+            combined.symbol,
             &target_param_symbols,
             type_arguments,
             selections,
         );
     {
-        let existing_params = program.state_parameters(existing.parameters);
+        let existing_params = program.state_parameters(combined.parameters);
         if !same_type_refs_in_binders(
             program,
             existing_params.iter().map(|param| &param.type_reference),
@@ -606,7 +670,7 @@ fn combine_structural_signatures(
             return Err(incompatible_shape());
         }
     }
-    match (&existing.return_type, &incoming_return) {
+    match (&combined.return_type, &incoming_return) {
         (None, None) => {}
         (Some(left), Some(right)) => {
             if !same_type_refs_in_binders(
@@ -623,7 +687,6 @@ fn combine_structural_signatures(
         _ => return Err(incompatible_shape()),
     }
 
-    let mut combined = existing.clone();
     let mut changed = false;
 
     if !combined.terminates_guarantee && incoming.terminates_guarantee {
@@ -728,8 +791,17 @@ fn combine_structural_signatures(
         }
     }
 
-    let merged_contracts = {
-        let existing_contracts = program.signature_contracts(existing.contracts);
+    let merged_contracts = if combined.contracts.is_empty() && incoming_contracts.is_empty() {
+        if let (CrashAxis::Open, CrashAxis::Closed(bound)) = (
+            combined.contract_axes.crashes,
+            incoming.contract_axes.crashes,
+        ) {
+            combined.contract_axes.crashes = CrashAxis::Closed(bound);
+            changed = true;
+        }
+        None
+    } else {
+        let existing_contracts = program.signature_contracts(combined.contracts);
         let mut merged_refs: Vec<&crate::source_resolved::signature::SignatureContract> =
             Vec::with_capacity(existing_contracts.len() + incoming_contracts.len());
 
@@ -984,7 +1056,12 @@ fn collect_use(
             TypeParameterKind::Machine { .. }
             | TypeParameterKind::Implementation
             | TypeParameterKind::Proposition { .. } => {
-                selections.push((formal.symbol, actual.clone()))
+                let simple_symbol = (actual.symbol.is_valid()
+                    && actual.application.is_none()
+                    && actual.evidence_projection.is_none()
+                    && !actual.type_reference.is_valid())
+                .then_some(actual.symbol);
+                selections.push((formal.symbol, simple_symbol));
             }
         }
     }
@@ -1131,6 +1208,9 @@ fn same_type_refs_in_binders<'a>(
             })
     {
         return Ok(false);
+    }
+    if left.len() == 0 {
+        return Ok(true);
     }
     let mut pending: Vec<(&'a TypeReference, &'a TypeReference)> = left.zip(right).collect();
     fn span<'a>(
