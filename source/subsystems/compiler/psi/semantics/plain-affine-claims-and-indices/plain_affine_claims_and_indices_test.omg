@@ -235,4 +235,21 @@ public machine test_claims_plan_sorted_tables_and_assigned_roster()
     assert_true(|cpt|::roster_check_and_insert(@mutable roster, 0u64) == |cpt|::ROSTER_ERR_ZERO);
     assert_true(|cpt|::roster_check_and_insert(@mutable roster, |cpt|::U64_MAX_VAL) == |cpt|::ROSTER_ERR_OVERFLOW);
     assert_true(roster.len == 3u64 && roster.next_id == 10u64);
+
+    // Call transfers & completion receipts flat sorted site tables:
+    // ascending tail-push fast path, out-of-order insert, overwrite, and miss.
+    mutable transfers: |cpt|::ClaimsPlanSiteRows;
+    |cpt|::site_rows_reset(@mutable transfers);
+    assert_true(|cpt|::site_rows_record(@mutable transfers, s_op2, 1u64, 10u64, 0u32));
+    assert_true(|cpt|::site_rows_record(@mutable transfers, s_clean1, 2u64, 20u64, 1u32));
+    assert_true(|cpt|::site_rows_record(@mutable transfers, s_op10, 3u64, 30u64, 2u32));
+    assert_true(transfers.len == 3u64);
+    assert_true(|cpt|::site_rows_record(@mutable transfers, s_op2, 4u64, 40u64, 3u32));
+    assert_true(transfers.len == 3u64);
+    let th2: |cpt|::SiteRowsHit = |cpt|::site_rows_at(@transfers, s_op2);
+    assert_true(th2.found && th2.row_count == 4u64 && th2.first_claim_id == 40u64 && th2.first_arg_index == 3u32);
+    let th10: |cpt|::SiteRowsHit = |cpt|::site_rows_at(@transfers, s_op10);
+    assert_true(th10.found && th10.row_count == 3u64 && th10.first_claim_id == 30u64 && th10.first_arg_index == 2u32);
+    // Negative twin: absent site misses cleanly.
+    assert_true(!|cpt|::site_rows_at(@transfers, s_missing).found);
 }

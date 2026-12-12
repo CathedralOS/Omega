@@ -434,3 +434,186 @@ public machine roster_check_and_insert(
         }
     }
 }
+
+public data SiteRowsSummary [copy] {
+    site: InvocationSiteKey;
+    row_count: u64;
+    first_claim_id: u64;
+    first_arg_index: u32;
+}
+
+public data SiteRowsHit [copy] {
+    found: bool;
+    row_count: u64;
+    first_claim_id: u64;
+    first_arg_index: u32;
+}
+
+// Flat sorted invocation-site table mirroring `ClaimsPlan::call_transfers`
+// and `ClaimsPlan::completion_receipts` with O(1) ascending tail-push fast path.
+public data ClaimsPlanSiteRows [copy] {
+    rows: [SiteRowsSummary; 32];
+    len: u64;
+}
+
+public machine site_rows_reset(
+    table: @mutable ClaimsPlanSiteRows
+)
+    reaches none
+{
+    table.len = 0u64;
+}
+
+machine site_rows_lower_bound(
+    entries: @[SiteRowsSummary],
+    lo: u64,
+    span: u64,
+    target: InvocationSiteKey
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match site_cmp(entries[mid].site, target) < 0i8 {
+                        true -> site_rows_lower_bound(entries, mid + 1u64, span_m1 - half, target),
+                        false -> site_rows_lower_bound(entries, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine site_rows_shift_right(
+    table: @mutable ClaimsPlanSiteRows,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < PLAN_MAX_SITES
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            table.rows[cur] = table.rows[cur - 1u64];
+            site_rows_shift_right(table, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors Rust `ClaimsPlan::record_call_transfers` / `record_completion_receipts`.
+public machine site_rows_record(
+    table: @mutable ClaimsPlanSiteRows,
+    site: InvocationSiteKey,
+    row_count: u64,
+    first_claim_id: u64,
+    first_arg_index: u32
+) -> bool
+    reaches none
+{
+    let len: u64 = table.len;
+    transition len <= PLAN_MAX_SITES {
+        true -> {
+            let row: SiteRowsSummary = SiteRowsSummary {
+                site: site,
+                row_count: row_count,
+                first_claim_id: first_claim_id,
+                first_arg_index: first_arg_index
+            };
+            transition len > 0u64 && site_cmp(table.rows[len - 1u64].site, site) < 0i8 {
+                true -> {
+                    transition len < PLAN_MAX_SITES {
+                        true -> {
+                            table.rows[len] = row;
+                            table.len = len + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> {
+                    let pos: u64 = site_rows_lower_bound(@table.rows[0u64..len], 0u64, len, site);
+                    let hit: bool = match pos < len {
+                        true -> site_cmp(table.rows[pos].site, site) == 0i8,
+                        _ -> false
+                    };
+                    transition hit {
+                        true -> {
+                            table.rows[pos] = row;
+                            true
+                        },
+                        _ -> {
+                            transition len < PLAN_MAX_SITES && pos <= len {
+                                true -> {
+                                    site_rows_shift_right(table, pos, len);
+                                    table.rows[pos] = row;
+                                    table.len = len + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Mirrors Rust `ClaimsPlan::call_transfers_at` / `completion_receipts_at`.
+public machine site_rows_at(
+    table: @ClaimsPlanSiteRows,
+    site: InvocationSiteKey
+) -> SiteRowsHit
+    reaches none
+{
+    let len: u64 = table.len;
+    transition len > 0u64 && len <= PLAN_MAX_SITES {
+        true -> {
+            let pos: u64 = site_rows_lower_bound(@table.rows[0u64..len], 0u64, len, site);
+            transition pos < len {
+                true -> {
+                    let row: SiteRowsSummary = table.rows[pos];
+                    transition site_cmp(row.site, site) == 0i8 {
+                        true -> SiteRowsHit {
+                                found: true,
+                                row_count: row.row_count,
+                                first_claim_id: row.first_claim_id,
+                                first_arg_index: row.first_arg_index
+                            },
+                        _ -> SiteRowsHit {
+                                found: false,
+                                row_count: 0u64,
+                                first_claim_id: 0u64,
+                                first_arg_index: 0u32
+                            }
+                    }
+                },
+                _ -> SiteRowsHit {
+                        found: false,
+                        row_count: 0u64,
+                        first_claim_id: 0u64,
+                        first_arg_index: 0u32
+                    }
+            }
+        },
+        _ -> SiteRowsHit {
+                found: false,
+                row_count: 0u64,
+                first_claim_id: 0u64,
+                first_arg_index: 0u32
+            }
+    }
+}

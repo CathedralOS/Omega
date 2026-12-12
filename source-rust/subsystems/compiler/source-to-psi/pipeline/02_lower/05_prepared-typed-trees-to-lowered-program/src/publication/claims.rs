@@ -922,7 +922,7 @@ mod tests {
         );
         let mut machine = unit_machine(1, vec![call]);
         let mut transferring = terminal_semantics::plain_affine::ClaimsPlan::default();
-        transferring.call_transfers.insert(
+        transferring.record_call_transfers(
             semantic_vocabulary::InvocationSite::Operation(id(1)),
             vec![terminal_psi::ClaimTransfer {
                 claim: id(1),
