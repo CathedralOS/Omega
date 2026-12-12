@@ -101,18 +101,16 @@ impl<'a> PreparedHelperCohort<'a> {
             })),
             requirements: Vec::new(),
         };
-        result.requirements = result
-            .helpers
-            .groups()
-            .iter()
-            .filter_map(|(operation, helpers)| {
-                let first = helpers.first()?;
-                Some((
+        let mut requirements = Vec::with_capacity(result.helpers.groups().len());
+        for (operation, helpers) in result.helpers.groups() {
+            if let Some(first) = helpers.first() {
+                requirements.push((
                     *operation,
-                    (first.kind(), result.validate(*operation, first.kind())),
-                ))
-            })
-            .collect();
+                    (first.kind(), result.validate_group(helpers, first.kind())),
+                ));
+            }
+        }
+        result.requirements = requirements;
         result
     }
 
@@ -157,15 +155,14 @@ impl<'a> PreparedHelperCohort<'a> {
         require_answer(&self.requirements, operation, kind)
     }
 
-    fn validate(
+    fn validate_group(
         &self,
-        operation: OperationSite,
+        helpers: &[&AdmittedInstalledInterruptHelper],
         kind: StaticInterruptOperation,
     ) -> Result<(), &'static str> {
         if kind == StaticInterruptOperation::Install {
             return Err("an installation operation is not an arrival token helper");
         }
-        let helpers = self.helpers.get(operation);
         if helpers.is_empty() {
             return Err("interrupt helper has no admitted installation association");
         }
@@ -173,20 +170,35 @@ impl<'a> PreparedHelperCohort<'a> {
             return Err("interrupt helper association has a changed kind or duplicate root");
         }
         if helpers.len() > 1 {
-            let mut roots: Vec<_> = helpers
-                .iter()
-                .map(|helper| {
-                    (
-                        (helper.installation_machine(), helper.installation()),
-                        helper.callback_application(),
-                    )
-                })
-                .collect();
-            if !roots.is_sorted() {
-                roots.sort_unstable();
+            let root_key = |helper: &AdmittedInstalledInterruptHelper| {
+                (
+                    (helper.installation_machine(), helper.installation()),
+                    helper.callback_application(),
+                )
+            };
+            let mut unsorted = false;
+            for pair in helpers.windows(2) {
+                match root_key(pair[0]).cmp(&root_key(pair[1])) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => {
+                        return Err(
+                            "interrupt helper association has a changed kind or duplicate root",
+                        );
+                    }
+                    std::cmp::Ordering::Greater => {
+                        unsorted = true;
+                        break;
+                    }
+                }
             }
-            if roots.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err("interrupt helper association has a changed kind or duplicate root");
+            if unsorted {
+                let mut roots: Vec<_> = helpers.iter().map(|helper| root_key(helper)).collect();
+                roots.sort_unstable();
+                if roots.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(
+                        "interrupt helper association has a changed kind or duplicate root",
+                    );
+                }
             }
         }
         for helper in helpers {
