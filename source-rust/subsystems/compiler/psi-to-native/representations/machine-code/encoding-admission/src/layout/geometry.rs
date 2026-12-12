@@ -36,6 +36,9 @@ pub struct BaselineBranchTargets {
 
 impl BaselineBranchTargets {
     pub fn resolve(&self, block: SelectedBlockId) -> SelectedBlockId {
+        if self.resolved.is_empty() {
+            return block;
+        }
         self.resolved
             .binary_search_by_key(&block, |(id, _)| *id)
             .map_or(block, |resolved_block_lookup_index| {
@@ -47,6 +50,9 @@ impl BaselineBranchTargets {
         &self,
         instruction: SelectedInstructionId,
     ) -> Option<SelectedBlockId> {
+        if self.elided_jumps.is_empty() {
+            return None;
+        }
         self.elided_jumps
             .binary_search_by_key(&instruction, |(id, _)| *id)
             .ok()
@@ -98,6 +104,12 @@ impl<T> BlockTable<T> {
     }
 
     pub fn get(&self, block: SelectedBlockId) -> Option<&T> {
+        let direct = block.0 as usize;
+        if let Some((identity, value)) = self.entries.get(direct)
+            && *identity == block
+        {
+            return Some(value);
+        }
         self.entries
             .binary_search_by_key(&block, |(identity, _)| *identity)
             .ok()
@@ -133,6 +145,12 @@ impl<T> InstructionTable<T> {
     }
 
     pub fn get(&self, instruction: SelectedInstructionId) -> Option<&T> {
+        let direct = instruction.0 as usize;
+        if let Some((identity, value)) = self.entries.get(direct)
+            && *identity == instruction
+        {
+            return Some(value);
+        }
         self.entries
             .binary_search_by_key(&instruction, |(identity, _)| *identity)
             .ok()
@@ -152,10 +170,21 @@ impl WidenedBranches {
     }
 
     pub fn contains(&self, instruction: SelectedInstructionId) -> bool {
+        if self.instructions.is_empty() {
+            return false;
+        }
         self.instructions.binary_search(&instruction).is_ok()
     }
 
     pub fn insert(&mut self, instruction: SelectedInstructionId) {
+        if self
+            .instructions
+            .last()
+            .is_none_or(|&last| last < instruction)
+        {
+            self.instructions.push(instruction);
+            return;
+        }
         if let Err(position) = self.instructions.binary_search(&instruction) {
             self.instructions.insert(position, instruction);
         }
@@ -194,6 +223,12 @@ impl<'rows, Row> InstructionRows<'rows, Row> {
     }
 
     pub fn get(&self, instruction: SelectedInstructionId) -> Option<&'rows Row> {
+        let direct = instruction.0 as usize;
+        if let Some(&(identity, row)) = self.rows.get(direct)
+            && identity == instruction
+        {
+            return Some(row);
+        }
         self.rows
             .binary_search_by_key(&instruction, |(identity, _)| *identity)
             .ok()

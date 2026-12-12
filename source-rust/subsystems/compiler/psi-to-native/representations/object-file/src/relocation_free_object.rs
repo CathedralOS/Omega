@@ -333,8 +333,88 @@ pub fn validate_relocation_free_object(
         }
     }
 
-    let mut machines: Vec<MachineId> = Vec::with_capacity(object.symbols.len());
-    let mut names: Vec<&str> = Vec::with_capacity(object.symbols.len());
+    fn hash_machine_id(machine: MachineId) -> usize {
+        let mut mixed = machine.get().wrapping_add(0x9e37_79b9_7f4a_7c15);
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (mixed ^ (mixed >> 31)) as usize
+    }
+
+    fn hash_symbol_name(name: &str) -> usize {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in name.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        hash as usize
+    }
+
+    struct FlatUniqueSet<K> {
+        entries: Vec<K>,
+        buckets: Vec<usize>,
+    }
+
+    impl<K: Copy + Eq> FlatUniqueSet<K> {
+        fn with_capacity(expected: usize) -> Self {
+            let buckets = if expected > 8 {
+                vec![0usize; (expected * 2).next_power_of_two()]
+            } else {
+                Vec::new()
+            };
+            Self {
+                entries: Vec::with_capacity(expected),
+                buckets,
+            }
+        }
+
+        fn insert(&mut self, key: K, hash_of: impl Fn(K) -> usize) -> bool {
+            if self.buckets.is_empty() {
+                if self.entries.contains(&key) {
+                    return false;
+                }
+                self.entries.push(key);
+                if self.entries.len() > 8 {
+                    self.rehash(32, &hash_of);
+                }
+                return true;
+            }
+            if (self.entries.len() + 1) * 2 > self.buckets.len() {
+                self.rehash(self.buckets.len() * 2, &hash_of);
+            }
+            let mask = self.buckets.len() - 1;
+            let mut slot = hash_of(key) & mask;
+            loop {
+                let entry = self.buckets[slot];
+                if entry == 0 {
+                    self.entries.push(key);
+                    self.buckets[slot] = self.entries.len();
+                    return true;
+                }
+                if self.entries[entry - 1] == key {
+                    return false;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        fn rehash(&mut self, bucket_count: usize, hash_of: &impl Fn(K) -> usize) {
+            let mask = bucket_count - 1;
+            let mut buckets = vec![0usize; bucket_count];
+            for (entry_index, &entry_key) in self.entries.iter().enumerate() {
+                let mut slot = hash_of(entry_key) & mask;
+                while buckets[slot] != 0 {
+                    slot = (slot + 1) & mask;
+                }
+                buckets[slot] = entry_index + 1;
+            }
+            self.buckets = buckets;
+        }
+    }
+
+    let mut machines = FlatUniqueSet::<MachineId>::with_capacity(object.symbols.len());
+    let mut names = FlatUniqueSet::<&str>::with_capacity(
+        object.symbols.len() + object.normalized_imports.len(),
+    );
     let mut cursor = 0_u64;
     let mut entry_count = 0_u64;
     for (index, symbol) in object.symbols.iter().enumerate() {
@@ -347,13 +427,11 @@ pub fn validate_relocation_free_object(
         if symbol.source_function_index != ordinal - 1 {
             return Err(RelocationFreeObjectError::NonCanonicalSourceFunctionIndex);
         }
-        match machines.binary_search(&symbol.machine) {
-            Ok(_) => return Err(RelocationFreeObjectError::DuplicateMachine),
-            Err(insert_pos) => machines.insert(insert_pos, symbol.machine),
+        if !machines.insert(symbol.machine, hash_machine_id) {
+            return Err(RelocationFreeObjectError::DuplicateMachine);
         }
-        match names.binary_search(&symbol.name.as_str()) {
-            Ok(_) => return Err(RelocationFreeObjectError::DuplicateSymbolName),
-            Err(insert_pos) => names.insert(insert_pos, symbol.name.as_str()),
+        if !names.insert(symbol.name.as_str(), hash_symbol_name) {
+            return Err(RelocationFreeObjectError::DuplicateSymbolName);
         }
         if !matches_canonical_private_machine_symbol_name(&symbol.name, symbol.machine) {
             return Err(RelocationFreeObjectError::NonCanonicalSymbolName);
@@ -418,9 +496,8 @@ pub fn validate_relocation_free_object(
         ) {
             return Err(RelocationFreeObjectError::NonCanonicalForeignImportName);
         }
-        match names.binary_search(&import.name.as_str()) {
-            Ok(_) => return Err(RelocationFreeObjectError::DuplicateSymbolName),
-            Err(insert_pos) => names.insert(insert_pos, import.name.as_str()),
+        if !names.insert(import.name.as_str(), hash_symbol_name) {
+            return Err(RelocationFreeObjectError::DuplicateSymbolName);
         }
     }
     if !object.unresolved_fixed_activation_calls.is_empty() {
