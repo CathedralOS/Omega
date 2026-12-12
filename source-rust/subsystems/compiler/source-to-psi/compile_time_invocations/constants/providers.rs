@@ -11,8 +11,28 @@ use checked_program_to_psi::{
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use provider_choice_inputs::ProviderSelection;
 
+fn collapse_last_by_boundary<T>(
+    rows: &mut Vec<(semantic_vocabulary::BoundaryMachineId, usize, T)>,
+) {
+    if rows.len() <= 1 {
+        return;
+    }
+    rows.sort_unstable_by_key(|&(b, order, _)| (b, order));
+    let mut write = 0usize;
+    for read in 0..rows.len() {
+        let is_last_for_boundary = read + 1 == rows.len() || rows[read].0 != rows[read + 1].0;
+        if is_last_for_boundary {
+            if write != read {
+                rows.swap(write, read);
+            }
+            write += 1;
+        }
+    }
+    rows.truncate(write);
+}
+
 fn choices(
-    subject: &str,
+    constant_name: &str,
     accepted: &AcceptedTerminalSource,
     inputs: ConstantProviderInputs<'_>,
 ) -> Result<Vec<ProviderSelection>, Vec<Diagnostic>> {
@@ -61,7 +81,7 @@ fn choices(
             {
                 return Err(vec![
                     Diagnostic::error(format!(
-                        "{subject} requires a checked implementation; provider `{}` on `{target}` requires separate component approval",
+                        "constant `{constant_name}` requires a checked implementation; provider `{}` on `{target}` requires separate component approval",
                         provider.provider_type.authored_path,
                     ))
                     .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
@@ -76,47 +96,25 @@ fn choices(
                 selections.push(provider.clone());
             }
         }
-        selected.sort_unstable_by_key(|&(b, order, _)| (b, order));
-        // Retain the last (highest-order) entry per boundary, matching prior overwrite semantics.
-        let mut collapsed_selected: Vec<(semantic_vocabulary::BoundaryMachineId, _)> =
-            Vec::with_capacity(selected.len());
-        for (boundary, _, provider_type) in selected {
-            if let Some(last) = collapsed_selected.last_mut()
-                && last.0 == boundary
-            {
-                last.1 = provider_type;
-            } else {
-                collapsed_selected.push((boundary, provider_type));
-            }
-        }
-        targets.push((target, collapsed_selected));
+        collapse_last_by_boundary(&mut selected);
+        targets.push((target, selected));
     }
-    boundaries.sort_unstable_by_key(|&(b, order, _)| (b, order));
-    let mut collapsed_boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, String)> =
-        Vec::with_capacity(boundaries.len());
-    for (boundary, _, name) in boundaries {
-        if let Some(last) = collapsed_boundaries.last_mut()
-            && last.0 == boundary
-        {
-            last.1 = name;
-        } else {
-            collapsed_boundaries.push((boundary, name));
-        }
-    }
-    for (boundary, requirement) in collapsed_boundaries {
+    collapse_last_by_boundary(&mut boundaries);
+    let source = accepted.source();
+    for (boundary, _, requirement) in boundaries {
         let (anchor, anchor_row) = &targets[0];
         let first = anchor_row
-            .binary_search_by_key(&boundary, |&(b, _)| b)
+            .binary_search_by_key(&boundary, |&(b, _, _)| b)
             .ok()
-            .map(|slot| &anchor_row[slot].1);
+            .map(|slot| &anchor_row[slot].2);
+        let first_head = first.map(|left| source.implementation_value_head(left.symbol));
         for (target, row) in &targets[1..] {
             let choice = row
-                .binary_search_by_key(&boundary, |&(b, _)| b)
+                .binary_search_by_key(&boundary, |&(b, _, _)| b)
                 .ok()
-                .map(|slot| &row[slot].1);
+                .map(|slot| &row[slot].2);
             let agrees = first.zip(choice).is_some_and(|(left, right)| {
-                accepted.source().implementation_value_head(left.symbol)
-                    == accepted.source().implementation_value_head(right.symbol)
+                first_head == Some(source.implementation_value_head(right.symbol))
                     && left.package == right.package
                     && left.applied == right.applied
                     && left.application_identity == right.application_identity
@@ -124,7 +122,7 @@ fn choices(
             if !agrees {
                 return Err(vec![
                     Diagnostic::error(format!(
-                        "{subject} requires one checked provider for `{requirement}`: `{}` selects `{}` and `{}` selects `{}`",
+                        "constant `{constant_name}` requires one checked provider for `{requirement}`: `{}` selects `{}` and `{}` selects `{}`",
                         anchor,
                         first.map_or("<no unique checked provider>", |provider| provider
                             .authored_path
@@ -141,7 +139,7 @@ fn choices(
         if first.is_none() {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "{subject} requires a checked provider for `{requirement}`; `{anchor}` has no unique checked implementation",
+                    "constant `{constant_name}` requires a checked provider for `{requirement}`; `{anchor}` has no unique checked implementation",
                 ))
                 .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
             ]);
@@ -170,7 +168,7 @@ impl<'target> Dispatch<'target> {
 /// them. A newly reached provider body can call another boundary. The source
 /// target's finite row roster bounds this loop.
 pub(super) fn bind<'target>(
-    subject: &str,
+    constant_name: &str,
     program: &PreparedBuildMachineProgram,
     entry: &mut PreparedBuildMachineEntry,
     inputs: ConstantProviderInputs<'target>,
@@ -183,7 +181,7 @@ pub(super) fn bind<'target>(
     };
     let mut supplied = Vec::new();
     loop {
-        let reached = choices(subject, entry.accepted(), inputs)?;
+        let reached = choices(constant_name, entry.accepted(), inputs)?;
         if reached.is_empty() {
             return Ok(Dispatch::Independent);
         }

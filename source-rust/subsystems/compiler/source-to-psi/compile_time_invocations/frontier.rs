@@ -58,8 +58,10 @@ pub(super) fn refresh_evaluated_requests(typed: &mut TypedTrees) -> Result<(), V
         .filter(|(_, request)| written(*request))
         .map(|&(declaration, request)| key(typed.refusal_declaration(declaration), request))
         .collect::<Vec<_>>();
-    current.sort_unstable();
-    current.dedup();
+    if current.len() > 1 {
+        current.sort_unstable();
+        current.dedup();
+    }
     typed.deferred_refusals.retain(|row| {
         row.request != DeferredRequest::LayoutPolicyStorage
             && (!written(row.request)
@@ -254,16 +256,14 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
     // has no reader that could raise it, so it still refuses the program.
     let owners =
         typed_trees::source_state::references::collect_source_evaluation_operand_owners(typed);
-    expressions.retain(|(expression, _)| owners.expression_owners(*expression).next().is_some());
-    types.retain(|(reference, _)| owners.type_owners(*reference).next().is_some());
-    if expressions.is_empty() && types.is_empty() {
-        return Ok(jobs);
-    }
     for (expression, request) in expressions {
+        let mut raw_owners = owners.expression_owners(expression).peekable();
+        if raw_owners.peek().is_none() {
+            continue;
+        }
         let before = jobs.len();
         jobs.extend(
-            owners
-                .expression_owners(expression)
+            raw_owners
                 .filter(|owner| owner.is_valid())
                 .map(|owner| (owner, request)),
         );
@@ -275,10 +275,11 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
         }
     }
     for (reference, request) in types {
-        let mut declarations = owners
-            .type_owners(reference)
-            .filter(|owner| owner.is_valid())
-            .peekable();
+        let mut raw_owners = owners.type_owners(reference).peekable();
+        if raw_owners.peek().is_none() {
+            continue;
+        }
+        let mut declarations = raw_owners.filter(|owner| owner.is_valid()).peekable();
         if declarations.peek().is_none() {
             return Err(unsupported(&format!(
                 "outside every declaration, one {}",
@@ -357,33 +358,14 @@ fn require_no_unevaluated_constant_use(typed: &TypedTrees) -> Result<(), Vec<Dia
     if unevaluated.is_empty() {
         return Ok(());
     }
-    // Constants and the derived machines that would compute them, sorted.
-    // Their own bodies are declarations, not uses.
-    let key = |symbol: symbols::SymbolHandle| (symbol.arena_index(), symbol.generation());
-    let mut constant_owned = typed
-        .const_declarations()
-        .iter()
-        .flat_map(|declaration| {
-            let entry = typed
-                .tables
-                .machines
-                .is_valid(declaration.evaluation_entry)
-                .then(|| {
-                    typed
-                        .tables
-                        .machines
-                        .get(declaration.evaluation_entry)
-                        .symbol
-                });
-            [Some(declaration.symbol), entry].into_iter().flatten()
-        })
-        .collect::<Vec<_>>();
-    constant_owned.sort_unstable_by_key(|symbol| key(*symbol));
+    // Constants and the derived machines that would compute them are
+    // declarations, not uses.
     let mut uses =
         typed_trees::source_state::references::ConstantUses::new(unevaluated, |declaration| {
-            constant_owned
-                .binary_search_by_key(&key(declaration), |symbol| key(*symbol))
-                .is_err()
+            typed.const_declaration_by_symbol(declaration).is_none()
+                && typed
+                    .const_declaration_for_evaluation_entry(declaration)
+                    .is_none()
         });
     typed_trees::source_state::references::visit_program(typed, &mut uses);
     for argument in typed.designated_static_type_arguments() {
