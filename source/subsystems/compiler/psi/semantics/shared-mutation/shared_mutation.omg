@@ -38,12 +38,18 @@ public data SharedMutFieldRow [copy] {
 
 data MutFrame [copy] {
     type_id: u32;
+    type_pos: u64;
     promote_nonzero: bool;
     single_child_pending: bool;
     single_child_id: u32;
     next_field: u64;
     end_field: u64;
     best: u8;
+}
+
+data PushFrameOutcome [copy] {
+    ok: bool;
+    edges: u64;
 }
 
 machine max_mut(
@@ -125,16 +131,18 @@ machine leaf_type_mutation(
 
 machine push_composite_frame(
     row: SharedMutTypeRow,
+    type_pos: u64,
     fields_len_cap: u64,
     frames: @mutable [MutFrame],
     sp: u64
-) -> bool
+) -> PushFrameOutcome
     requires sp < frames.length
 {
     transition row.shape == SM_SHAPE_REF_SHARED || row.shape == SM_SHAPE_ELEMENT_VIEW {
         true -> {
             frames[sp] = MutFrame {
                 type_id: row.type_id,
+                type_pos: type_pos,
                 promote_nonzero: true,
                 single_child_pending: true,
                 single_child_id: row.child_type_id,
@@ -142,13 +150,14 @@ machine push_composite_frame(
                 end_field: 0u64,
                 best: MUT_NONE
             };
-            true
+            PushFrameOutcome { ok: true, edges: 1u64 }
         },
         false -> {
             transition row.shape == SM_SHAPE_FIXED_ARRAY {
                 true -> {
                     frames[sp] = MutFrame {
                         type_id: row.type_id,
+                        type_pos: type_pos,
                         promote_nonzero: false,
                         single_child_pending: true,
                         single_child_id: row.child_type_id,
@@ -156,17 +165,18 @@ machine push_composite_frame(
                         end_field: 0u64,
                         best: MUT_NONE
                     };
-                    true
+                    PushFrameOutcome { ok: true, edges: 1u64 }
                 },
                 false -> {
                     transition row.fields_start <= fields_len_cap {
-                        false -> false,
+                        false -> PushFrameOutcome { ok: false, edges: 0u64 },
                         true -> {
                             transition row.fields_len <= fields_len_cap - row.fields_start {
-                                false -> false,
+                                false -> PushFrameOutcome { ok: false, edges: 0u64 },
                                 true -> {
                                     frames[sp] = MutFrame {
                                         type_id: row.type_id,
+                                        type_pos: type_pos,
                                         promote_nonzero: false,
                                         single_child_pending: false,
                                         single_child_id: 0u32,
@@ -174,7 +184,7 @@ machine push_composite_frame(
                                         end_field: row.fields_start + row.fields_len,
                                         best: MUT_NONE
                                     };
-                                    true
+                                    PushFrameOutcome { ok: true, edges: row.fields_len }
                                 }
                             }
                         }
@@ -200,48 +210,68 @@ machine mut_dfs_step(
     fields: @[SharedMutFieldRow],
     frames: @mutable [MutFrame],
     sp: u64,
-    has_child_res: bool,
+    done_flag: @mutable [bool],
+    done_val: @mutable [u8],
+    ret_phase: u64,
     child_res: u8,
-    fuel: u64
+    rem_edges: u64,
+    rem_unpushed: u64
 ) -> u8
     requires types_len <= types.length
-    requires sp <= frames.length
-    terminates by fuel
+    requires sp <= frames.length && sp <= 32u64
+    requires done_flag.length == 128u64 && done_val.length == 128u64
+    requires ret_phase <= 1u64
+    requires rem_edges <= 16000u64
+    requires rem_unpushed <= 128u64
+    terminates by 65537u64 * rem_unpushed + 4u64 * rem_edges + 2u64 * sp + ret_phase
 {
-    transition fuel == 0u64 {
-        true -> MUT_UNBOUNDED,
+    transition sp == 0u64 {
+        true -> child_res,
         false -> {
-            transition sp == 0u64 {
-                true -> child_res,
-                false -> {
-                    let top_idx: u64 = sp - 1u64;
-                    let top: MutFrame = frames[top_idx];
-                    transition has_child_res {
+            let top_idx: u64 = sp - 1u64;
+            let top: MutFrame = frames[top_idx];
+            transition ret_phase == 1u64 {
+                true -> {
+                    let merged: u8 = max_mut(top.best, child_res);
+                    let done_early: bool = merged == MUT_UNBOUNDED || (top.promote_nonzero && merged != MUT_NONE);
+                    transition done_early {
                         true -> {
-                            let merged: u8 = max_mut(top.best, child_res);
-                            let done_early: bool = merged == MUT_UNBOUNDED || (top.promote_nonzero && merged != MUT_NONE);
-                            transition done_early {
-                                true -> mut_dfs_step(types, types_len, fields, frames, top_idx, true, MUT_UNBOUNDED, fuel - 1u64),
+                            match top.type_pos < 128u64 {
+                                true -> {
+                                    done_flag[top.type_pos] = true;
+                                    done_val[top.type_pos] = MUT_UNBOUNDED;
+                                },
                                 false -> {
-                                    frames[top_idx] = MutFrame {
-                                        type_id: top.type_id,
-                                        promote_nonzero: top.promote_nonzero,
-                                        single_child_pending: top.single_child_pending,
-                                        single_child_id: top.single_child_id,
-                                        next_field: top.next_field,
-                                        end_field: top.end_field,
-                                        best: merged
-                                    };
-                                    mut_dfs_step(types, types_len, fields, frames, sp, false, MUT_NONE, fuel - 1u64)
                                 }
-                            }
+                            };
+                            mut_dfs_step(types, types_len, fields, frames, top_idx, done_flag, done_val, 1u64, MUT_UNBOUNDED, rem_edges, rem_unpushed)
                         },
                         false -> {
-                            transition top.single_child_pending {
-                                true -> {
+                            frames[top_idx] = MutFrame {
+                                type_id: top.type_id,
+                                type_pos: top.type_pos,
+                                promote_nonzero: top.promote_nonzero,
+                                single_child_pending: top.single_child_pending,
+                                single_child_id: top.single_child_id,
+                                next_field: top.next_field,
+                                end_field: top.end_field,
+                                best: merged
+                            };
+                            mut_dfs_step(types, types_len, fields, frames, sp, done_flag, done_val, 0u64, MUT_NONE, rem_edges, rem_unpushed)
+                        }
+                    }
+                },
+                false -> {
+                    transition top.single_child_pending {
+                        true -> {
+                            transition rem_edges == 0u64 {
+                                true -> MUT_UNBOUNDED,
+                                false -> {
+                                    let next_edges: u64 = rem_edges - 1u64;
                                     let cid: u32 = top.single_child_id;
                                     frames[top_idx] = MutFrame {
                                         type_id: top.type_id,
+                                        type_pos: top.type_pos,
                                         promote_nonzero: top.promote_nonzero,
                                         single_child_pending: false,
                                         single_child_id: 0u32,
@@ -250,34 +280,110 @@ machine mut_dfs_step(
                                         best: top.best
                                     };
                                     transition active_contains_step(frames, 0u64, sp, cid) {
-                                        true -> mut_dfs_step(types, types_len, fields, frames, sp, true, MUT_NONE, fuel - 1u64),
+                                        true ->
+                                            mut_dfs_step(types, types_len, fields, frames, sp, done_flag, done_val, 1u64, MUT_NONE, next_edges, rem_unpushed),
                                         false -> {
                                             let pos: u64 = find_first_type_step(types, 0u64, types_len, cid);
                                             transition pos < types.length {
-                                                false -> mut_dfs_step(types, types_len, fields, frames, sp, true, MUT_UNBOUNDED, fuel - 1u64),
+                                                false ->
+                                                    mut_dfs_step(
+                                                        types,
+                                                        types_len,
+                                                        fields,
+                                                        frames,
+                                                        sp,
+                                                        done_flag,
+                                                        done_val,
+                                                        1u64,
+                                                        MUT_UNBOUNDED,
+                                                        next_edges,
+                                                        rem_unpushed
+                                                    ),
                                                 true -> {
-                                                    let child: SharedMutTypeRow = types[pos];
-                                                    let leaf: u8 = leaf_type_mutation(child);
-                                                    transition leaf < 3u8 {
-                                                        true -> mut_dfs_step(types, types_len, fields, frames, sp, true, leaf, fuel - 1u64),
+                                                    transition pos < 128u64 && done_flag[pos] {
+                                                        true ->
+                                                            mut_dfs_step(
+                                                                types,
+                                                                types_len,
+                                                                fields,
+                                                                frames,
+                                                                sp,
+                                                                done_flag,
+                                                                done_val,
+                                                                1u64,
+                                                                done_val[pos],
+                                                                next_edges,
+                                                                rem_unpushed
+                                                            ),
                                                         false -> {
-                                                            transition sp < frames.length {
-                                                                false -> MUT_UNBOUNDED,
-                                                                true -> {
-                                                                    transition push_composite_frame(child, fields.length, frames, sp) {
-                                                                        false ->
-                                                                            mut_dfs_step(types, types_len, fields, frames, sp, true, MUT_UNBOUNDED, fuel - 1u64),
-                                                                        true ->
-                                                                            mut_dfs_step(
-                                                                                types,
-                                                                                types_len,
-                                                                                fields,
+                                                            let child: SharedMutTypeRow = types[pos];
+                                                            let leaf: u8 = leaf_type_mutation(child);
+                                                            transition leaf < 3u8 {
+                                                                true ->
+                                                                    mut_dfs_step(
+                                                                        types,
+                                                                        types_len,
+                                                                        fields,
+                                                                        frames,
+                                                                        sp,
+                                                                        done_flag,
+                                                                        done_val,
+                                                                        1u64,
+                                                                        leaf,
+                                                                        next_edges,
+                                                                        rem_unpushed
+                                                                    ),
+                                                                false -> {
+                                                                    transition sp < frames.length && sp < 32u64 && rem_unpushed > 0u64 {
+                                                                        false -> MUT_UNBOUNDED,
+                                                                        true -> {
+                                                                            let pf: PushFrameOutcome = push_composite_frame(
+                                                                                child,
+                                                                                pos,
+                                                                                fields.length,
                                                                                 frames,
-                                                                                sp + 1u64,
-                                                                                false,
-                                                                                MUT_NONE,
-                                                                                fuel - 1u64
-                                                                            )
+                                                                                sp
+                                                                            );
+                                                                            let pf_edges: u64 = pf.edges;
+                                                                            transition pf.ok && pf_edges <= 16000u64 - next_edges {
+                                                                                false ->
+                                                                                    mut_dfs_step(
+                                                                                        types,
+                                                                                        types_len,
+                                                                                        fields,
+                                                                                        frames,
+                                                                                        sp,
+                                                                                        done_flag,
+                                                                                        done_val,
+                                                                                        1u64,
+                                                                                        MUT_UNBOUNDED,
+                                                                                        next_edges,
+                                                                                        rem_unpushed
+                                                                                    ),
+                                                                                true -> {
+                                                                                    let pushed_edges: u64 = next_edges + pf_edges;
+                                                                                    let next_unpushed: u64 = rem_unpushed - 1u64;
+                                                                                    let next_sp: u64 = sp + 1u64;
+                                                                                    transition 65537u64 * next_unpushed + 4u64 * pushed_edges + 2u64 * next_sp + 0u64 < 65537u64 * rem_unpushed + 4u64 * rem_edges + 2u64 * sp + ret_phase {
+                                                                                        false -> MUT_UNBOUNDED,
+                                                                                        true ->
+                                                                                            mut_dfs_step(
+                                                                                                types,
+                                                                                                types_len,
+                                                                                                fields,
+                                                                                                frames,
+                                                                                                next_sp,
+                                                                                                done_flag,
+                                                                                                done_val,
+                                                                                                0u64,
+                                                                                                MUT_NONE,
+                                                                                                pushed_edges,
+                                                                                                next_unpushed
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -287,20 +393,48 @@ machine mut_dfs_step(
                                             }
                                         }
                                     }
-                                },
-                                false -> {
-                                    transition top.next_field >= top.end_field {
+                                }
+                            }
+                        },
+                        false -> {
+                            transition top.next_field >= top.end_field {
+                                true -> {
+                                    let res: u8 = finalize_frame_result(top);
+                                    match top.type_pos < 128u64 {
                                         true -> {
-                                            let res: u8 = finalize_frame_result(top);
-                                            mut_dfs_step(types, types_len, fields, frames, top_idx, true, res, fuel - 1u64)
+                                            done_flag[top.type_pos] = true;
+                                            done_val[top.type_pos] = res;
                                         },
                                         false -> {
-                                            transition top.next_field < fields.length {
-                                                false -> mut_dfs_step(types, types_len, fields, frames, top_idx, true, MUT_UNBOUNDED, fuel - 1u64),
-                                                true -> {
+                                        }
+                                    };
+                                    mut_dfs_step(types, types_len, fields, frames, top_idx, done_flag, done_val, 1u64, res, rem_edges, rem_unpushed)
+                                },
+                                false -> {
+                                    transition top.next_field < fields.length {
+                                        false ->
+                                            mut_dfs_step(
+                                                types,
+                                                types_len,
+                                                fields,
+                                                frames,
+                                                top_idx,
+                                                done_flag,
+                                                done_val,
+                                                1u64,
+                                                MUT_UNBOUNDED,
+                                                rem_edges,
+                                                rem_unpushed
+                                            ),
+                                        true -> {
+                                            transition rem_edges == 0u64 {
+                                                true -> MUT_UNBOUNDED,
+                                                false -> {
+                                                    let next_edges: u64 = rem_edges - 1u64;
                                                     let f: SharedMutFieldRow = fields[top.next_field];
                                                     frames[top_idx] = MutFrame {
                                                         type_id: top.type_id,
+                                                        type_pos: top.type_pos,
                                                         promote_nonzero: top.promote_nonzero,
                                                         single_child_pending: false,
                                                         single_child_id: 0u32,
@@ -309,14 +443,52 @@ machine mut_dfs_step(
                                                         best: top.best
                                                     };
                                                     transition f.is_erased || f.kind == SM_FIELD_SCALAR || f.kind == SM_FIELD_BYTE_SHARED {
-                                                        true -> mut_dfs_step(types, types_len, fields, frames, sp, false, MUT_NONE, fuel - 1u64),
+                                                        true ->
+                                                            mut_dfs_step(
+                                                                types,
+                                                                types_len,
+                                                                fields,
+                                                                frames,
+                                                                sp,
+                                                                done_flag,
+                                                                done_val,
+                                                                0u64,
+                                                                MUT_NONE,
+                                                                next_edges,
+                                                                rem_unpushed
+                                                            ),
                                                         false -> {
                                                             transition f.kind == SM_FIELD_ATOMIC {
-                                                                true -> mut_dfs_step(types, types_len, fields, frames, sp, true, MUT_INLINE, fuel - 1u64),
+                                                                true ->
+                                                                    mut_dfs_step(
+                                                                        types,
+                                                                        types_len,
+                                                                        fields,
+                                                                        frames,
+                                                                        sp,
+                                                                        done_flag,
+                                                                        done_val,
+                                                                        1u64,
+                                                                        MUT_INLINE,
+                                                                        next_edges,
+                                                                        rem_unpushed
+                                                                    ),
                                                                 false -> {
                                                                     transition f.kind == SM_FIELD_BYTE_MUT_VIEW {
                                                                         true ->
-                                                                            mut_dfs_step(types, types_len, fields, frames, sp, true, MUT_UNBOUNDED, fuel - 1u64),
+                                                                            mut_dfs_step(
+                                                                                types,
+                                                                                types_len,
+                                                                                fields,
+                                                                                frames,
+                                                                                sp,
+                                                                                done_flag,
+                                                                                done_val,
+                                                                                1u64,
+                                                                                MUT_UNBOUNDED,
+                                                                                next_edges,
+                                                                                rem_unpushed
+                                                                            ),
                                                                         false -> {
                                                                             let cid: u32 = f.structural_type_id;
                                                                             transition active_contains_step(frames, 0u64, sp, cid) {
@@ -327,9 +499,12 @@ machine mut_dfs_step(
                                                                                         fields,
                                                                                         frames,
                                                                                         sp,
-                                                                                        true,
+                                                                                        done_flag,
+                                                                                        done_val,
+                                                                                        1u64,
                                                                                         MUT_NONE,
-                                                                                        fuel - 1u64
+                                                                                        next_edges,
+                                                                                        rem_unpushed
                                                                                     ),
                                                                                 false -> {
                                                                                     let pos: u64 = find_first_type_step(types, 0u64, types_len, cid);
@@ -341,14 +516,15 @@ machine mut_dfs_step(
                                                                                                 fields,
                                                                                                 frames,
                                                                                                 sp,
-                                                                                                true,
+                                                                                                done_flag,
+                                                                                                done_val,
+                                                                                                1u64,
                                                                                                 MUT_UNBOUNDED,
-                                                                                                fuel - 1u64
+                                                                                                next_edges,
+                                                                                                rem_unpushed
                                                                                             ),
                                                                                         true -> {
-                                                                                            let child: SharedMutTypeRow = types[pos];
-                                                                                            let leaf: u8 = leaf_type_mutation(child);
-                                                                                            transition leaf < 3u8 {
+                                                                                            transition pos < 128u64 && done_flag[pos] {
                                                                                                 true ->
                                                                                                     mut_dfs_step(
                                                                                                         types,
@@ -356,42 +532,83 @@ machine mut_dfs_step(
                                                                                                         fields,
                                                                                                         frames,
                                                                                                         sp,
-                                                                                                        true,
-                                                                                                        leaf,
-                                                                                                        fuel - 1u64
+                                                                                                        done_flag,
+                                                                                                        done_val,
+                                                                                                        1u64,
+                                                                                                        done_val[pos],
+                                                                                                        next_edges,
+                                                                                                        rem_unpushed
                                                                                                     ),
                                                                                                 false -> {
-                                                                                                    transition sp < frames.length {
-                                                                                                        false -> MUT_UNBOUNDED,
-                                                                                                        true -> {
-                                                                                                            transition push_composite_frame(
-                                                                                                                    child,
-                                                                                                                    fields.length,
-                                                                                                                    frames,
-                                                                                                                    sp
-                                                                                                                ) {
-                                                                                                                false ->
-                                                                                                                    mut_dfs_step(
-                                                                                                                        types,
-                                                                                                                        types_len,
-                                                                                                                        fields,
+                                                                                                    let child: SharedMutTypeRow = types[pos];
+                                                                                                    let leaf: u8 = leaf_type_mutation(child);
+                                                                                                    transition leaf < 3u8 {
+                                                                                                        true ->
+                                                                                                            mut_dfs_step(
+                                                                                                                types,
+                                                                                                                types_len,
+                                                                                                                fields,
+                                                                                                                frames,
+                                                                                                                sp,
+                                                                                                                done_flag,
+                                                                                                                done_val,
+                                                                                                                1u64,
+                                                                                                                leaf,
+                                                                                                                next_edges,
+                                                                                                                rem_unpushed
+                                                                                                            ),
+                                                                                                        false -> {
+                                                                                                            transition sp < frames.length && sp < 32u64
+                                                                                                                    && rem_unpushed > 0u64 {
+                                                                                                                false -> MUT_UNBOUNDED,
+                                                                                                                true -> {
+                                                                                                                    let pf: PushFrameOutcome = push_composite_frame(
+                                                                                                                        child,
+                                                                                                                        pos,
+                                                                                                                        fields.length,
                                                                                                                         frames,
-                                                                                                                        sp,
-                                                                                                                        true,
-                                                                                                                        MUT_UNBOUNDED,
-                                                                                                                        fuel - 1u64
-                                                                                                                    ),
-                                                                                                                true ->
-                                                                                                                    mut_dfs_step(
-                                                                                                                        types,
-                                                                                                                        types_len,
-                                                                                                                        fields,
-                                                                                                                        frames,
-                                                                                                                        sp + 1u64,
-                                                                                                                        false,
-                                                                                                                        MUT_NONE,
-                                                                                                                        fuel - 1u64
-                                                                                                                    )
+                                                                                                                        sp
+                                                                                                                    );
+                                                                                                                    let pf_edges: u64 = pf.edges;
+                                                                                                                    transition pf.ok && pf_edges <= 16000u64 - next_edges {
+                                                                                                                        false ->
+                                                                                                                            mut_dfs_step(
+                                                                                                                                types,
+                                                                                                                                types_len,
+                                                                                                                                fields,
+                                                                                                                                frames,
+                                                                                                                                sp,
+                                                                                                                                done_flag,
+                                                                                                                                done_val,
+                                                                                                                                1u64,
+                                                                                                                                MUT_UNBOUNDED,
+                                                                                                                                next_edges,
+                                                                                                                                rem_unpushed
+                                                                                                                            ),
+                                                                                                                        true -> {
+                                                                                                                            let pushed_edges: u64 = next_edges + pf_edges;
+                                                                                                                            let next_unpushed: u64 = rem_unpushed - 1u64;
+                                                                                                                            let next_sp: u64 = sp + 1u64;
+                                                                                                                            transition 65537u64 * next_unpushed + 4u64 * pushed_edges + 2u64 * next_sp + 0u64 < 65537u64 * rem_unpushed + 4u64 * rem_edges + 2u64 * sp + ret_phase {
+                                                                                                                                false -> MUT_UNBOUNDED,
+                                                                                                                                true ->
+                                                                                                                                    mut_dfs_step(
+                                                                                                                                        types,
+                                                                                                                                        types_len,
+                                                                                                                                        fields,
+                                                                                                                                        frames,
+                                                                                                                                        next_sp,
+                                                                                                                                        done_flag,
+                                                                                                                                        done_val,
+                                                                                                                                        0u64,
+                                                                                                                                        MUT_NONE,
+                                                                                                                                        pushed_edges,
+                                                                                                                                        next_unpushed
+                                                                                                                                    )
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
                                                                                                             }
                                                                                                         }
                                                                                                     }
@@ -440,9 +657,31 @@ public machine shared_mutation_for_type(
                 true -> leaf,
                 false -> {
                     mutable frames: [MutFrame; 32];
-                    transition push_composite_frame(root, fields.length, @mutable frames[..], 0u64) {
+                    mutable done_flag: [bool; 128];
+                    mutable done_val: [u8; 128];
+                    let pf: PushFrameOutcome = push_composite_frame(root, pos, fields.length, @mutable frames[..], 0u64);
+                    let pf_edges: u64 = pf.edges;
+                    transition pf.ok && pf_edges <= 16000u64 {
                         false -> MUT_UNBOUNDED,
-                        true -> mut_dfs_step(types, types_len, fields, @mutable frames[..], 1u64, false, MUT_NONE, 1024u64)
+                        true -> {
+                            let rem_types: u64 = match types_len <= 128u64 {
+                                true -> types_len,
+                                false -> 128u64
+                            };
+                            mut_dfs_step(
+                                types,
+                                types_len,
+                                fields,
+                                @mutable frames[..],
+                                1u64,
+                                @mutable done_flag[..],
+                                @mutable done_val[..],
+                                0u64,
+                                MUT_NONE,
+                                pf_edges,
+                                rem_types
+                            )
+                        }
                     }
                 }
             }

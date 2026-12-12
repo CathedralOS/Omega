@@ -166,9 +166,39 @@ public machine mark_with_whole_parents(
         false -> shared_mask,
         true -> {
             let seed: u64 = bit_set(shared_mask, root_place);
-            parent_closure_fixpoint(edges, seed, 32u64)
+            parent_closure_fixpoint(edges, seed, unset_bits_32(seed))
         }
     }
+}
+
+machine unset_bits_32_loop(
+    mask: u64,
+    bit: u64,
+    acc: u64
+) -> u64
+    requires bit <= 32u64
+    requires acc <= bit
+    ensures result <= 32u64
+    terminates by 32u64 - bit
+{
+    transition (bit < 32u64) {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match bit_get(mask, bit) {
+                true -> acc,
+                false -> acc + 1u64
+            };
+            unset_bits_32_loop(mask, bit + 1u64, next_acc)
+        }
+    }
+}
+
+machine unset_bits_32(
+    mask: u64
+) -> u64
+    ensures result <= 32u64
+{
+    unset_bits_32_loop(mask, 0u64, 0u64)
 }
 
 machine parent_closure_step(
@@ -201,17 +231,19 @@ machine parent_closure_step(
 machine parent_closure_fixpoint(
     edges: @[ParentEdge],
     mask: u64,
-    fuel: u64
+    rem_unset: u64
 ) -> u64
-    terminates by fuel
+    requires rem_unset <= 32u64
+    terminates by rem_unset
 {
-    transition (fuel == 0u64) {
+    transition (rem_unset == 0u64) {
         true -> mask,
         false -> {
             let nxt: u64 = parent_closure_step(edges, 0u64, mask);
-            transition (nxt == mask) {
-                true -> mask,
-                false -> parent_closure_fixpoint(edges, nxt, fuel - 1u64)
+            let next_unset: u64 = unset_bits_32(nxt);
+            transition (nxt == mask || next_unset >= rem_unset) {
+                true -> nxt,
+                false -> parent_closure_fixpoint(edges, nxt, next_unset)
             }
         }
     }

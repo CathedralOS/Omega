@@ -385,26 +385,21 @@ public machine orbit_additive_decide(
 machine msb_mask_loop(
     v: u64,
     bit: u64,
-    best: u64,
-    fuel: u64
+    best: u64
 ) -> u64
-    terminates by fuel
+    requires bit <= 63u64
+    terminates by 63u64 - bit
 {
-    transition (fuel == 0u64) {
-        true -> best,
-        false -> {
-            transition (bit < 63u64) {
-                false -> best,
+    transition (bit < 63u64) {
+        false -> best,
+        true -> {
+            let b: u64 = 1u64 << bit;
+            transition ((v & b) != 0u64) {
                 true -> {
-                    let b: u64 = 1u64 << bit;
-                    transition ((v & b) != 0u64) {
-                        true -> {
-                            msb_mask_loop(v, bit + 1u64, b, fuel - 1u64)
-                        },
-                        false -> {
-                            msb_mask_loop(v, bit + 1u64, best, fuel - 1u64)
-                        }
-                    }
+                    msb_mask_loop(v, bit + 1u64, b)
+                },
+                false -> {
+                    msb_mask_loop(v, bit + 1u64, best)
                 }
             }
         }
@@ -454,7 +449,7 @@ public machine orbit_xor_decide(
         false -> {
             let minimum: u64 = bit_clear(sign, m);
             let maximum: u64 = minimum | m;
-            let high: u64 = msb_mask_loop(changed, 0u64, 0u64, 64u64);
+            let high: u64 = msb_mask_loop(changed, 0u64, 0u64);
             let accepts_less: bool = cond_accepts(cond.order, cond.positive, ORD_LESS);
             transition (accepts_less) {
                 true -> {

@@ -314,21 +314,24 @@ public machine spin_sole_blocked_value(
 // Mirrors SpinCondition::excluded_by in condition.rs (iterative conjunction stack)
 machine push_children(
     stack: @mutable [u64],
+    cap: u64,
     sp: u64,
     start: u64,
     len: u64,
     offset: u64
 ) -> u64
     requires offset <= len
+    requires cap <= stack.length && sp <= cap
+    ensures result <= cap
     terminates by len - offset
 {
     match offset == len {
         true -> sp,
         false ->
-            match sp < stack.length && start <= ALL_ONES - offset {
+            match sp < cap && start <= ALL_ONES - offset {
                 true -> {
                     stack[sp] = start + offset;
-                    push_children(stack, sp + 1u64, start, len, offset + 1u64)
+                    push_children(stack, cap, sp + 1u64, start, len, offset + 1u64)
                 },
                 false -> sp
             }
@@ -340,71 +343,80 @@ machine excluded_by_loop(
     input_id: u64,
     clauses: @[BoundClause],
     stack: @mutable [u64],
+    cap: u64,
     sp: u64,
     top_idx: u64,
     top_len: u64,
-    fuel: u64
+    visited: @mutable [bool],
+    rem_unvisited: u64
 ) -> bool
-    requires top_idx <= top_len && top_len <= clauses.length
-    terminates by fuel
+    requires top_idx <= top_len && top_len <= 256u64 && top_len <= clauses.length
+    requires cap <= 256u64 && cap <= stack.length && sp <= cap
+    requires visited.length == 256u64 && rem_unvisited <= 256u64
+    terminates by 513u64 * rem_unvisited + sp + (top_len - top_idx)
 {
-    match fuel == 0u64 {
+    let has_item: bool = sp > 0u64 || top_idx < top_len;
+    match !has_item {
         true -> false,
         false -> {
-            let has_item: bool = sp > 0u64 || top_idx < top_len;
-            match !has_item {
-                true -> false,
-                false -> {
-                    let from_stack: bool = sp > 0u64;
-                    let next_sp: u64 = match from_stack {
-                        true -> sp - 1u64,
-                        false -> sp
-                    };
-                    let next_top: u64 = match from_stack {
-                        true -> top_idx,
-                        false -> top_idx + 1u64
-                    };
-                    let clause_idx: u64 = match from_stack {
-                        true ->
-                            match next_sp < stack.length {
-                                true -> stack[next_sp],
-                                false -> clauses.length
-                            },
-                        false -> top_idx
-                    };
-                    match clause_idx < clauses.length {
-                        false -> excluded_by_loop(cond, input_id, clauses, stack, next_sp, next_top, top_len, fuel - 1u64),
-                        true -> {
-                            let c: BoundClause = clauses[clause_idx];
-                            match c.is_conjunction {
-                                true -> {
-                                    let pushed_sp: u64 = push_children(stack, next_sp, c.child_start, c.child_len, 0u64);
-                                    excluded_by_loop(cond, input_id, clauses, stack, pushed_sp, next_top, top_len, fuel - 1u64)
-                                },
-                                false ->
-                                    match c.value_id == input_id {
-                                        false -> excluded_by_loop(cond, input_id, clauses, stack, next_sp, next_top, top_len, fuel - 1u64),
+            let from_stack: bool = sp > 0u64;
+            let next_sp: u64 = match from_stack {
+                true -> sp - 1u64,
+                false -> sp
+            };
+            let next_top: u64 = match from_stack {
+                true -> top_idx,
+                false -> top_idx + 1u64
+            };
+            let clause_idx: u64 = match from_stack {
+                true -> stack[next_sp],
+                false -> top_idx
+            };
+            match clause_idx < clauses.length && clause_idx < 256u64 {
+                false -> excluded_by_loop(cond, input_id, clauses, stack, cap, next_sp, next_top, top_len, visited, rem_unvisited),
+                true ->
+                    match visited[clause_idx] {
+                        true -> excluded_by_loop(cond, input_id, clauses, stack, cap, next_sp, next_top, top_len, visited, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> false,
+                                false -> {
+                                    visited[clause_idx] = true;
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    let c: BoundClause = clauses[clause_idx];
+                                    match c.is_conjunction {
                                         true -> {
-                                            let req_cond: SpinCondition = SpinCondition {
-                                                pivot: c.bound_val,
-                                                order: c.order,
-                                                has_mask: false,
-                                                mask: 0u64,
-                                                positive: c.positive,
-                                                width: cond.width,
-                                                is_signed: cond.is_signed,
-                                                is_bool: cond.is_bool
-                                            };
-                                            match spin_disjoint(cond, req_cond) {
-                                                true -> true,
-                                                false -> excluded_by_loop(cond, input_id, clauses, stack, next_sp, next_top, top_len, fuel - 1u64)
+                                            let pushed_sp: u64 = push_children(stack, cap, next_sp, c.child_start, c.child_len, 0u64);
+                                            match 513u64 * next_rem + pushed_sp + (top_len - next_top) < 513u64 * rem_unvisited + sp + (top_len - top_idx) {
+                                                false -> false,
+                                                true -> excluded_by_loop(cond, input_id, clauses, stack, cap, pushed_sp, next_top, top_len, visited, next_rem)
                                             }
-                                        }
+                                        },
+                                        false ->
+                                            match c.value_id == input_id {
+                                                false -> excluded_by_loop(cond, input_id, clauses, stack, cap, next_sp, next_top, top_len, visited, next_rem),
+                                                true -> {
+                                                    let req_cond: SpinCondition = SpinCondition {
+                                                        pivot: c.bound_val,
+                                                        order: c.order,
+                                                        has_mask: false,
+                                                        mask: 0u64,
+                                                        positive: c.positive,
+                                                        width: cond.width,
+                                                        is_signed: cond.is_signed,
+                                                        is_bool: cond.is_bool
+                                                    };
+                                                    match spin_disjoint(cond, req_cond) {
+                                                        true -> true,
+                                                        false ->
+                                                            excluded_by_loop(cond, input_id, clauses, stack, cap, next_sp, next_top, top_len, visited, next_rem)
+                                                    }
+                                                }
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
-                }
             }
         }
     }
@@ -419,7 +431,22 @@ public machine spin_excluded_by(
 ) -> bool {
     match top_len <= clauses.length {
         false -> false,
-        true -> excluded_by_loop(cond, input_id, clauses, scratch_stack, 0u64, 0u64, top_len, 64u64)
+        true -> {
+            let cap: u64 = match scratch_stack.length <= 256u64 {
+                true -> scratch_stack.length,
+                false -> 256u64
+            };
+            let eff_top: u64 = match top_len <= 256u64 {
+                true -> top_len,
+                false -> 256u64
+            };
+            let rem: u64 = match clauses.length <= 256u64 {
+                true -> clauses.length,
+                false -> 256u64
+            };
+            mutable visited: [bool; 256];
+            excluded_by_loop(cond, input_id, clauses, scratch_stack, cap, 0u64, 0u64, eff_top, @mutable visited[..], rem)
+        }
     }
 }
 

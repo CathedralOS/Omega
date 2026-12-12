@@ -26,19 +26,22 @@ machine simulate_three_bit(
     cond: |suo|::OrbitCondition,
     step: u64,
     cur: u64,
-    fuel: u64
+    seen_mask: u64,
+    rem_states: u64
 ) -> bool
-    terminates by fuel
+    requires rem_states <= 8u64
+    terminates by rem_states
 {
-    // Returns true if loop STUCK (never exits within 8 steps on a 3-bit word).
-    transition (fuel == 0u64) {
-        true -> true,
+    // Returns true if loop STUCK (repeats a state within the 8-state 3-bit domain without exiting).
+    transition (!|suo|::condition_matches_word(cond, cur)) {
+        true -> false,
         false -> {
-            transition (!|suo|::condition_matches_word(cond, cur)) {
-                true -> false,
+            let bit: u64 = 1u64 << (cur & 7u64);
+            transition ((seen_mask & bit) != 0u64 || rem_states == 0u64) {
+                true -> true,
                 false -> {
                     let nxt: u64 = |suo|::rmw_step_word(rmw_op, 3u64, cur, step);
-                    simulate_three_bit(rmw_op, cond, step, nxt, fuel - 1u64)
+                    simulate_three_bit(rmw_op, cond, step, nxt, seen_mask | bit, rem_states - 1u64)
                 }
             }
         }
@@ -49,27 +52,21 @@ machine verify_all_seeds(
     rmw_op: u64,
     cond: |suo|::OrbitCondition,
     step: u64,
-    seed: u64,
-    fuel: u64
+    seed: u64
 ) -> bool
-    terminates by fuel
+    requires seed <= 8u64
+    terminates by 8u64 - seed
 {
-    transition (fuel == 0u64) {
-        true -> true,
-        false -> {
-            transition (seed < 8u64) {
-                false -> true,
+    transition (seed < 8u64) {
+        false -> true,
+        true -> {
+            let oracle_stuck: bool = simulate_three_bit(rmw_op, cond, step, seed, 0u64, 8u64);
+            let trip: |suo|::TripResult = |suo|::orbit_trip(rmw_op, cond, step, true, seed);
+            let ok: bool = (oracle_stuck && trip.kind == |suo|::TRIP_STUCK) || (!oracle_stuck && (trip.kind == |suo|::TRIP_RETURNS_VALUE || trip.kind == |suo|::TRIP_RETURNS_UNKNOWN));
+            transition (ok) {
+                false -> false,
                 true -> {
-                    let oracle_stuck: bool = simulate_three_bit(rmw_op, cond, step, seed, 9u64);
-                    let trip: |suo|::TripResult = |suo|::orbit_trip(rmw_op, cond, step, true, seed);
-                    let ok: bool = (oracle_stuck && trip.kind == |suo|::TRIP_STUCK) || (!oracle_stuck && (trip.kind == |suo|::TRIP_RETURNS_VALUE
-                        || trip.kind == |suo|::TRIP_RETURNS_UNKNOWN));
-                    transition (ok) {
-                        false -> false,
-                        true -> {
-                            verify_all_seeds(rmw_op, cond, step, seed + 1u64, fuel - 1u64)
-                        }
-                    }
+                    verify_all_seeds(rmw_op, cond, step, seed + 1u64)
                 }
             }
         }
@@ -116,7 +113,7 @@ public machine test_three_bit_additive_and_xor_orbits_against_oracle()
         order: |suo|::ORD_EQUAL,
         positive: false
     };
-    assert_true(verify_all_seeds(|suo|::RMW_ADD, c_ne3, 2u64, 0u64, 9u64));
+    assert_true(verify_all_seeds(|suo|::RMW_ADD, c_ne3, 2u64, 0u64));
     let t_odd: |suo|::TripResult = |suo|::orbit_trip(|suo|::RMW_ADD, c_ne3, 2u64, true, 1u64);
     assert_true(t_odd.kind == |suo|::TRIP_RETURNS_VALUE && t_odd.post_value == 5u64);
     let t_even: |suo|::TripResult = |suo|::orbit_trip(|suo|::RMW_ADD, c_ne3, 2u64, true, 0u64);
@@ -134,9 +131,9 @@ public machine test_three_bit_additive_and_xor_orbits_against_oracle()
         order: |suo|::ORD_LESS,
         positive: true
     };
-    assert_true(verify_all_seeds(|suo|::RMW_SUB, c_s_lt0, 2u64, 0u64, 9u64));
-    assert_true(verify_all_seeds(|suo|::RMW_ADD, c_s_lt0, 3u64, 0u64, 9u64));
-    assert_true(verify_all_seeds(|suo|::RMW_XOR, c_s_lt0, 4u64, 0u64, 9u64));
+    assert_true(verify_all_seeds(|suo|::RMW_SUB, c_s_lt0, 2u64, 0u64));
+    assert_true(verify_all_seeds(|suo|::RMW_ADD, c_s_lt0, 3u64, 0u64));
+    assert_true(verify_all_seeds(|suo|::RMW_XOR, c_s_lt0, 4u64, 0u64));
     // XOR with sign bit (4) on signed x < 0 always flips sign => unknown seed returns!
     let t_xor_flip: |suo|::TripResult = |suo|::orbit_trip(|suo|::RMW_XOR, c_s_lt0, 4u64, false, 0u64);
     assert_true(t_xor_flip.kind == |suo|::TRIP_RETURNS_UNKNOWN);

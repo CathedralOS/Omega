@@ -100,7 +100,7 @@ machine swap_remove_at(
 ) -> ActiveCondSet
     requires s.len <= 16u64
     requires idx < s.len
-    ensures result.len <= 16u64
+    ensures result.len == s.len - 1u64
 {
     let last: u64 = s.len - 1u64;
     mutable np: [u64; 16] = s.pos;
@@ -139,22 +139,22 @@ public machine witness_include(
 {
     transition (is_empty_conj(when)) {
         true -> push_conj(unrestricted_conds(), when),
-        false -> witness_include_loop(s, when, 0u64, 128u64)
+        false -> witness_include_loop(s, when, s.len, 0u64)
     }
 }
 
 machine witness_include_loop(
     s: ActiveCondSet,
     when: GuardConj,
-    idx: u64,
-    fuel: u64
+    cur_len: u64,
+    idx: u64
 ) -> ActiveCondSet
-    requires s.len <= 16u64
-    requires idx <= s.len
+    requires s.len == cur_len && cur_len <= 16u64
+    requires idx <= cur_len
     ensures result.len <= 16u64
-    terminates by fuel
+    terminates by 17u64 * cur_len + (cur_len - idx)
 {
-    transition (fuel == 0u64 || idx == s.len) {
+    transition (idx == cur_len) {
         true -> push_conj(s, when),
         false -> {
             let row: GuardConj = GuardConj { pos_mask: s.pos[idx], neg_mask: s.neg[idx] };
@@ -164,9 +164,10 @@ machine witness_include_loop(
                     transition (subsumes(when, row)) {
                         true -> {
                             let shrunk: ActiveCondSet = swap_remove_at(s, idx);
-                            transition (idx <= shrunk.len) {
-                                true -> witness_include_loop(shrunk, when, idx, fuel - 1u64),
-                                false -> witness_include_loop(shrunk, when, shrunk.len, fuel - 1u64)
+                            let next_len: u64 = cur_len - 1u64;
+                            transition (17u64 * next_len + (next_len - idx) < 17u64 * cur_len + (cur_len - idx)) {
+                                true -> witness_include_loop(shrunk, when, next_len, idx),
+                                false -> push_conj(shrunk, when)
                             }
                         },
                         false -> {
@@ -178,9 +179,13 @@ machine witness_include_loop(
                                         neg_mask: when.neg_mask & (when.neg_mask ^ diff_bit)
                                     };
                                     let shrunk: ActiveCondSet = swap_remove_at(s, idx);
-                                    witness_include_loop(shrunk, resolved, 0u64, fuel - 1u64)
+                                    let next_len: u64 = cur_len - 1u64;
+                                    transition (17u64 * next_len + (next_len - 0u64) < 17u64 * cur_len + (cur_len - idx)) {
+                                        true -> witness_include_loop(shrunk, resolved, next_len, 0u64),
+                                        false -> push_conj(shrunk, resolved)
+                                    }
                                 },
-                                false -> witness_include_loop(s, when, idx + 1u64, fuel - 1u64)
+                                false -> witness_include_loop(s, when, cur_len, idx + 1u64)
                             }
                         }
                     }

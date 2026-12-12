@@ -311,12 +311,13 @@ machine zero_init_dfs_loop(
     stack_len: u64,
     active: @mutable [bool],
     verified: @mutable [bool],
-    fuel: u64
+    rem_unvisited: u64
 ) -> u64
-    requires stack_len <= stack_ty.length && stack_ty.length == stack_exit.length
-    terminates by fuel
+    requires stack_ty.length <= 4096u64 && stack_len <= stack_ty.length && stack_ty.length == stack_exit.length
+    requires rem_unvisited <= 4096u64
+    terminates by 4097u64 * rem_unvisited + stack_len
 {
-    match fuel == 0u64 || stack_len == 0u64 {
+    match stack_len == 0u64 {
         true -> ERR_OK,
         false -> {
             let top_idx: u64 = stack_len - 1u64;
@@ -329,112 +330,82 @@ machine zero_init_dfs_loop(
                         true -> {
                             active[cur] = false;
                             verified[cur] = true;
-                            zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, fuel - 1u64)
+                            zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, rem_unvisited)
                         },
                         false ->
                             match verified[cur] {
-                                true -> zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, fuel - 1u64),
+                                true -> zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, rem_unvisited),
                                 false ->
                                     match active[cur] {
                                         true -> ERR_ZERO_CYCLE,
-                                        false -> {
-                                            let d: RunTypeRow = types[cur];
-                                            let restricted: bool = d.multiplicity == MULT_LINEAR || d.owns_linear_claim || d.has_nominal_cleanup
-                                                || !d.no_code_affine_cleanup || d.has_erased_lifetimes || d.has_requires || d.has_quotient || d.has_scalar_restriction;
-                                            match restricted {
-                                                true -> ERR_ZERO_RESTRICTED,
-                                                false ->
-                                                    match d.shape == SHAPE_PRIMITIVE_ZEROABLE {
-                                                        true -> {
-                                                            verified[cur] = true;
-                                                            zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, fuel - 1u64)
-                                                        },
+                                        false ->
+                                            match rem_unvisited == 0u64 {
+                                                true -> ERR_ZERO_CYCLE,
+                                                false -> {
+                                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                                    let d: RunTypeRow = types[cur];
+                                                    let restricted: bool = d.multiplicity == MULT_LINEAR || d.owns_linear_claim || d.has_nominal_cleanup
+                                                        || !d.no_code_affine_cleanup || d.has_erased_lifetimes || d.has_requires || d.has_quotient
+                                                        || d.has_scalar_restriction;
+                                                    match restricted {
+                                                        true -> ERR_ZERO_RESTRICTED,
                                                         false ->
-                                                            match d.shape == SHAPE_PRIMITIVE_CALLABLE {
-                                                                true -> ERR_ZERO_BAD_SCALAR,
-                                                                false -> {
-                                                                    active[cur] = true;
-                                                                    stack_ty[top_idx] = cur;
-                                                                    stack_exit[top_idx] = true;
-                                                                    let base_len: u64 = top_idx + 1u64;
-                                                                    match d.shape == SHAPE_FIXED_ARRAY {
-                                                                        true ->
-                                                                            match base_len < stack_ty.length {
-                                                                                false -> ERR_ZERO_CYCLE,
-                                                                                true -> {
-                                                                                    stack_ty[base_len] = d.child_type;
-                                                                                    stack_exit[base_len] = false;
-                                                                                    zero_init_dfs_loop(
-                                                                                        types,
-                                                                                        fields,
-                                                                                        stack_ty,
-                                                                                        stack_exit,
-                                                                                        base_len + 1u64,
-                                                                                        active,
-                                                                                        verified,
-                                                                                        fuel - 1u64
-                                                                                    )
-                                                                                }
-                                                                            },
-                                                                        false ->
-                                                                            match d.shape == SHAPE_RECORD {
-                                                                                true -> {
-                                                                                    let sc: u64 = check_zero_init_fields_scalars_loop(
-                                                                                        fields,
-                                                                                        d.field_start,
-                                                                                        d.field_len,
-                                                                                        0u64
-                                                                                    );
-                                                                                    match sc != ERR_OK {
-                                                                                        true -> sc,
-                                                                                        false -> {
-                                                                                            let next_len: u64 = validate_zero_init_fields_loop(
-                                                                                                fields,
-                                                                                                d.field_start,
-                                                                                                d.field_len,
-                                                                                                0u64,
-                                                                                                stack_ty,
-                                                                                                stack_exit,
-                                                                                                base_len
-                                                                                            );
+                                                            match d.shape == SHAPE_PRIMITIVE_ZEROABLE {
+                                                                true -> {
+                                                                    verified[cur] = true;
+                                                                    zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, next_rem)
+                                                                },
+                                                                false ->
+                                                                    match d.shape == SHAPE_PRIMITIVE_CALLABLE {
+                                                                        true -> ERR_ZERO_BAD_SCALAR,
+                                                                        false -> {
+                                                                            active[cur] = true;
+                                                                            stack_ty[top_idx] = cur;
+                                                                            stack_exit[top_idx] = true;
+                                                                            let base_len: u64 = top_idx + 1u64;
+                                                                            match d.shape == SHAPE_FIXED_ARRAY {
+                                                                                true ->
+                                                                                    match base_len < stack_ty.length {
+                                                                                        false -> ERR_ZERO_CYCLE,
+                                                                                        true -> {
+                                                                                            stack_ty[base_len] = d.child_type;
+                                                                                            stack_exit[base_len] = false;
                                                                                             zero_init_dfs_loop(
                                                                                                 types,
                                                                                                 fields,
                                                                                                 stack_ty,
                                                                                                 stack_exit,
-                                                                                                next_len,
+                                                                                                base_len + 1u64,
                                                                                                 active,
                                                                                                 verified,
-                                                                                                fuel - 1u64
+                                                                                                next_rem
                                                                                             )
                                                                                         }
-                                                                                    }
-                                                                                },
+                                                                                    },
                                                                                 false ->
-                                                                                    match d.shape == SHAPE_SUM {
-                                                                                        false -> ERR_ZERO_BAD_SHAPE,
-                                                                                        true ->
-                                                                                            match !d.first_case_valid {
-                                                                                                true -> ERR_ZERO_EMPTY_SUM,
+                                                                                    match d.shape == SHAPE_RECORD {
+                                                                                        true -> {
+                                                                                            let sc: u64 = check_zero_init_fields_scalars_loop(
+                                                                                                fields,
+                                                                                                d.field_start,
+                                                                                                d.field_len,
+                                                                                                0u64
+                                                                                            );
+                                                                                            match sc != ERR_OK {
+                                                                                                true -> sc,
                                                                                                 false -> {
-                                                                                                    let sc: u64 = check_zero_init_fields_scalars_loop(
+                                                                                                    let next_len: u64 = validate_zero_init_fields_loop(
                                                                                                         fields,
-                                                                                                        d.first_case_field_start,
-                                                                                                        d.first_case_field_len,
-                                                                                                        0u64
+                                                                                                        d.field_start,
+                                                                                                        d.field_len,
+                                                                                                        0u64,
+                                                                                                        stack_ty,
+                                                                                                        stack_exit,
+                                                                                                        base_len
                                                                                                     );
-                                                                                                    match sc != ERR_OK {
-                                                                                                        true -> sc,
-                                                                                                        false -> {
-                                                                                                            let next_len: u64 = validate_zero_init_fields_loop(
-                                                                                                                fields,
-                                                                                                                d.first_case_field_start,
-                                                                                                                d.first_case_field_len,
-                                                                                                                0u64,
-                                                                                                                stack_ty,
-                                                                                                                stack_exit,
-                                                                                                                base_len
-                                                                                                            );
+                                                                                                    match 4097u64 * next_rem + next_len < 4097u64 * rem_unvisited + stack_len {
+                                                                                                        false -> ERR_ZERO_CYCLE,
+                                                                                                        true ->
                                                                                                             zero_init_dfs_loop(
                                                                                                                 types,
                                                                                                                 fields,
@@ -443,20 +414,64 @@ machine zero_init_dfs_loop(
                                                                                                                 next_len,
                                                                                                                 active,
                                                                                                                 verified,
-                                                                                                                fuel - 1u64
+                                                                                                                next_rem
                                                                                                             )
-                                                                                                        }
                                                                                                     }
                                                                                                 }
                                                                                             }
+                                                                                        },
+                                                                                        false ->
+                                                                                            match d.shape == SHAPE_SUM {
+                                                                                                false -> ERR_ZERO_BAD_SHAPE,
+                                                                                                true ->
+                                                                                                    match !d.first_case_valid {
+                                                                                                        true -> ERR_ZERO_EMPTY_SUM,
+                                                                                                        false -> {
+                                                                                                            let sc: u64 = check_zero_init_fields_scalars_loop(
+                                                                                                                fields,
+                                                                                                                d.first_case_field_start,
+                                                                                                                d.first_case_field_len,
+                                                                                                                0u64
+                                                                                                            );
+                                                                                                            match sc != ERR_OK {
+                                                                                                                true -> sc,
+                                                                                                                false -> {
+                                                                                                                    let next_len: u64 = validate_zero_init_fields_loop(
+                                                                                                                        fields,
+                                                                                                                        d.first_case_field_start,
+                                                                                                                        d.first_case_field_len,
+                                                                                                                        0u64,
+                                                                                                                        stack_ty,
+                                                                                                                        stack_exit,
+                                                                                                                        base_len
+                                                                                                                    );
+                                                                                                                    match 4097u64 * next_rem + next_len < 4097u64 * rem_unvisited + stack_len {
+                                                                                                                        false -> ERR_ZERO_CYCLE,
+                                                                                                                        true ->
+                                                                                                                            zero_init_dfs_loop(
+                                                                                                                                types,
+                                                                                                                                fields,
+                                                                                                                                stack_ty,
+                                                                                                                                stack_exit,
+                                                                                                                                next_len,
+                                                                                                                                active,
+                                                                                                                                verified,
+                                                                                                                                next_rem
+                                                                                                                            )
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
                                                                                     }
                                                                             }
+                                                                        }
                                                                     }
-                                                                }
                                                             }
                                                     }
+                                                }
                                             }
-                                        }
                                     }
                             }
                     }
@@ -477,9 +492,22 @@ public machine validate_zero_initializable_type(
 ) -> u64
     requires stack_ty.length > 0u64 && stack_ty.length == stack_exit.length
 {
-    stack_ty[0u64] = root;
-    stack_exit[0u64] = false;
-    zero_init_dfs_loop(types, fields, stack_ty, stack_exit, 1u64, active, verified, fuel)
+    match fuel == 0u64 {
+        true -> ERR_OK,
+        false ->
+            match stack_ty.length <= 4096u64 {
+                false -> ERR_ZERO_CYCLE,
+                true -> {
+                    let rem_types: u64 = match types.length <= 4096u64 {
+                        true -> types.length,
+                        false -> 4096u64
+                    };
+                    stack_ty[0u64] = root;
+                    stack_exit[0u64] = false;
+                    zero_init_dfs_loop(types, fields, stack_ty, stack_exit, 1u64, active, verified, rem_types)
+                }
+            }
+    }
 }
 
 // =========================================================================
