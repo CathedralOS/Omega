@@ -15,3 +15,10 @@ mixed-opt-out	refuse	2
 wrong-view	refuse	2
 stalled-subcycle	refuse	2
 non-tail	refuse	2
+saved-divisor	exit	42
+stale-divisor	refuse	2	0	step(next)
+stale-shift	refuse	2	0	step(next)
+stale-decrement	refuse	2	0	step(next)
+stale-increment	refuse	2	0	step(next)
+stale-nested-increment	refuse	2	0	step(next)
+stale-limit	refuse	2	0	step(i, next)
