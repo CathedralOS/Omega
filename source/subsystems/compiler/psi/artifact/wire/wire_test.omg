@@ -547,3 +547,64 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
     trailer[40] = 1;
     require_true(!|scalar_scope|::complete_tail(@trailer[0..44], 0));
 }
+
+public machine test_dense_and_sparse_wire_lookups()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+{
+    let dense_callables: [u64; 3] = [1u64, 2u64, 3u64];
+    require_true(|ver|::closed_callable_contains(@dense_callables[..], 1u64));
+    require_true(|ver|::closed_callable_contains(@dense_callables[..], 2u64));
+    require_true(|ver|::closed_callable_contains(@dense_callables[..], 3u64));
+    require_true(!|ver|::closed_callable_contains(@dense_callables[..], 0u64));
+    require_true(!|ver|::closed_callable_contains(@dense_callables[..], 4u64));
+    require_true(!|ver|::closed_callable_contains(@dense_callables[0..0], 1u64));
+
+    let sparse_callables: [u64; 3] = [2u64, 5u64, 9u64];
+    require_true(|ver|::closed_callable_contains(@sparse_callables[..], 2u64));
+    require_true(|ver|::closed_callable_contains(@sparse_callables[..], 5u64));
+    require_true(|ver|::closed_callable_contains(@sparse_callables[..], 9u64));
+    require_true(!|ver|::closed_callable_contains(@sparse_callables[..], 1u64));
+    require_true(!|ver|::closed_callable_contains(@sparse_callables[..], 3u64));
+    require_true(!|ver|::closed_callable_contains(@sparse_callables[..], 10u64));
+
+    let dense_files: [|wire|::DebugSourceFileEntry; 3] = [
+        |wire|::DebugSourceFileEntry { id: 1u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 10u64 },
+        |wire|::DebugSourceFileEntry { id: 2u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 20u64 },
+        |wire|::DebugSourceFileEntry {
+            id: 3u32,
+            origin: |wire|::DEBUG_ORIGIN_TOOLCHAIN,
+            byte_len: 30u64
+        }
+    ];
+    let df1: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 1u32);
+    require_true(df1.found && df1.index == 0u64);
+    let df3: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 3u32);
+    require_true(df3.found && df3.index == 2u64);
+    let df0: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 0u32);
+    require_true(!df0.found);
+    let df4: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 4u32);
+    require_true(!df4.found);
+    let dfe: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[0..0], 1u32);
+    require_true(!dfe.found);
+
+    let sparse_files: [|wire|::DebugSourceFileEntry; 3] = [
+        |wire|::DebugSourceFileEntry { id: 2u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 12u64 },
+        |wire|::DebugSourceFileEntry { id: 5u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 25u64 },
+        |wire|::DebugSourceFileEntry {
+            id: 9u32,
+            origin: |wire|::DEBUG_ORIGIN_TOOLCHAIN,
+            byte_len: 39u64
+        }
+    ];
+    let sf2: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 2u32);
+    require_true(sf2.found && sf2.index == 0u64);
+    let sf5: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 5u32);
+    require_true(sf5.found && sf5.index == 1u64);
+    let sf9: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 9u32);
+    require_true(sf9.found && sf9.index == 2u64);
+    let sf1: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 1u32);
+    require_true(!sf1.found);
+    let sf6: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 6u32);
+    require_true(!sf6.found);
+}
