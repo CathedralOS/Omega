@@ -144,11 +144,13 @@ impl BoundaryCallbackLayout {
         if *layout != self.root.layout || !self.root.valid() {
             return Err("callback catalog root identity is invalid".to_owned());
         }
+        let inline_fields = self.fields()?;
         let mut parent = &self.root;
         let mut offset = 0u64;
-        let mut path = Vec::new();
-        let mut seen = vec![parent.identity.as_str()];
-        for field in self.fields()? {
+        let mut path = Vec::with_capacity(inline_fields.len() + 1);
+        let mut seen = Vec::with_capacity(inline_fields.len() + 1);
+        seen.push(parent.identity.as_str());
+        for field in inline_fields {
             if field.identity.is_empty()
                 || !field.child.valid()
                 || seen.contains(&field.child.identity.as_str())

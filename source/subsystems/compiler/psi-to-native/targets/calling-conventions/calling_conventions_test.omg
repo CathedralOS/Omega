@@ -17,6 +17,7 @@ use plans.omg as pl;
 use boundary_values.omg as bv;
 use terminal_layout.omg as tl;
 use borrowed_storage.omg as bs;
+use boundary_application.omg as ba;
 
 public data CallingConvBufs {
     hasher: |pi|::PlanHasher;
@@ -1366,5 +1367,210 @@ machine test_terminal_layout_and_borrowed_storage(
         @mutable out_r[..]
     );
     assert_true(!zs_res.ok);
+    assert_true(bufs.clobbers.length == 48u64);
+}
+
+machine test_boundary_application_telescopes_projection_and_callbacks(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    // 1. NativeParameterTelescope::close mixed order + direct callback demands + rejections.
+    let sem_in: [|ba|::NativeParamGeometry; 2] = [
+        |ba|::semantic_param(1u64, 1u32, 0u32, 0u16),
+        |ba|::semantic_param(2u64, 3u32, 1u32, 1u16)
+    ];
+    let cb_in: [|ba|::DirectCallbackInput; 3] = [
+        |ba|::DirectCallbackInput {
+            identity: 102u64,
+            native_ordinal: 4u32,
+            binder: 1102u64,
+            requirement: 2102u64
+        },
+        |ba|::DirectCallbackInput {
+            identity: 100u64,
+            native_ordinal: 0u32,
+            binder: 1100u64,
+            requirement: 2100u64
+        },
+        |ba|::DirectCallbackInput {
+            identity: 101u64,
+            native_ordinal: 2u32,
+            binder: 1101u64,
+            requirement: 2101u64
+        }
+    ];
+    mutable closed: [|ba|::NativeParamGeometry; 5];
+    let tr: |ba|::TelescopeResult = |ba|::close_native_parameter_telescope(@sem_in[..], @cb_in[..], 8u16, 8u16, @mutable closed[..]);
+    assert_true(tr.error == |ba|::BA_OK && tr.count == 5u64);
+    assert_true(closed[0u64].identity == 100u64 && closed[1u64].identity == 1u64 && closed[2u64].identity == 101u64 && closed[3u64].identity == 2u64
+        && closed[4u64].identity == 102u64);
+
+    mutable demands: [|cm|::NativeCallbackDemand; 4];
+    let dcnt: u64 = |ba|::extract_direct_callback_demands(@closed[..], @mutable demands[..]);
+    assert_true(dcnt == 3u64);
+    assert_true(demands[0u64].destination.parameter == 100u64 && demands[0u64].requirement == 2100u64);
+    assert_true(demands[1u64].destination.parameter == 101u64 && demands[1u64].requirement == 2101u64);
+    assert_true(demands[2u64].destination.parameter == 102u64 && demands[2u64].requirement == 2102u64);
+
+    // Reject duplicate ID, ordinal gap, duplicate ordinal, and non-8/8 pointer shape.
+    let dup_sem: [|ba|::NativeParamGeometry; 1] = [|ba|::semantic_param(1u64, 0u32, 0u32, 0u16)];
+    let dup_cb: [|ba|::DirectCallbackInput; 1] = [|ba|::DirectCallbackInput { identity: 1u64, native_ordinal: 1u32, binder: 10u64, requirement: 20u64 }];
+    let gap_sem: [|ba|::NativeParamGeometry; 1] = [|ba|::semantic_param(1u64, 1u32, 0u32, 0u16)];
+    let no_cbs: [|ba|::DirectCallbackInput; 0] = [];
+    let no_sems: [|ba|::NativeParamGeometry; 0] = [];
+    let ord_cb: [|ba|::DirectCallbackInput; 1] = [|ba|::DirectCallbackInput { identity: 2u64, native_ordinal: 0u32, binder: 10u64, requirement: 20u64 }];
+    assert_true(|ba|::close_native_parameter_telescope(@dup_sem[..], @dup_cb[..], 8u16, 8u16, @mutable closed[..]).error == |ba|::BA_ERR_DUPLICATE_PARAM_ID);
+    assert_true(|ba|::close_native_parameter_telescope(@gap_sem[..], @no_cbs[..], 8u16, 8u16, @mutable closed[..]).error == |ba|::BA_ERR_NON_CONTIGUOUS_ORDINAL);
+    assert_true(|ba|::close_native_parameter_telescope(@dup_sem[..], @ord_cb[..], 8u16, 8u16, @mutable closed[..]).error == |ba|::BA_ERR_NON_CONTIGUOUS_ORDINAL);
+    assert_true(|ba|::close_native_parameter_telescope(@no_sems[..], @ord_cb[..], 4u16, 8u16, @mutable closed[..]).error == |ba|::BA_ERR_INVALID_FN_PTR_SHAPE);
+
+    // 2. NativeCallProjection: O(1) dispatch-only omission and passed-table preservation.
+    let proj_rows: [|ba|::NativeParamGeometry; 4] = [
+        |ba|::semantic_param(1u64, 0u32, 0u32, 0u16),
+        |ba|::callback_param(2u64, 1u32, 11u64, 12u64, 8u16, 8u16),
+        |ba|::semantic_param(3u64, 2u32, 1u32, 0u16),
+        |ba|::semantic_param(4u64, 3u32, 2u32, 1u16)
+    ];
+    mutable seen_s: [bool; 4];
+    let proj: |ba|::NativeCallProjectionInfo = |ba|::validate_native_call_projection(@proj_rows[..], 3u64, true, 1u32, @mutable seen_s[..]);
+    assert_true(proj.error == |ba|::BA_OK && proj.has_dispatch_only_native && proj.dispatch_only_native_ordinal == 2u64);
+    let op1: |voc|::OptU32 = |ba|::projection_operand_for_formal(@proj_rows[..], 1u32);
+    assert_true(op1.some && op1.value == 2u32);
+    assert_true(!|ba|::projection_operand_for_formal(@proj_rows[..], 3u32).some);
+    let p0: |tl|::OptU64Idx = |ba|::projection_parameter_ordinal(proj, 0u32);
+    let p1: |tl|::OptU64Idx = |ba|::projection_parameter_ordinal(proj, 1u32);
+    let p2: |tl|::OptU64Idx = |ba|::projection_parameter_ordinal(proj, 2u32);
+    let p3: |tl|::OptU64Idx = |ba|::projection_parameter_ordinal(proj, 3u32);
+    assert_true(p0.some && p0.value == 0u64 && p1.some && p1.value == 1u64 && !p2.some && p3.some && p3.value == 2u64);
+
+    assert_true(|ba|::validate_native_call_projection(@proj_rows[..], 3u64, true, 3u32, @mutable seen_s[..]).error == |ba|::BA_ERR_DISPATCH_OUT_OF_RANGE);
+    assert_true(|ba|::validate_native_call_projection(@proj_rows[0u64..3u64], 3u64, true, 1u32, @mutable seen_s[..]).error == |ba|::BA_ERR_MISSING_SEMANTIC_FORMAL);
+
+    // 3. Foreign scalar parameter mapping.
+    let fformals: [|ba|::ForeignScalarFormal; 2] = [
+        |ba|::ForeignScalarFormal { formal_ordinal: 0u64, scalar_tag: 11u32 },
+        |ba|::ForeignScalarFormal { formal_ordinal: 2u64, scalar_tag: 22u32 }
+    ];
+    mutable nseen: [bool; 4];
+    mutable sseen: [bool; 2];
+    mutable ohas: [bool; 4];
+    mutable otag: [u32; 4];
+    let f_err: u8 = |ba|::project_foreign_scalar_parameters(
+        @proj_rows[..],
+        4u64,
+        3u64,
+        @fformals[..],
+        @mutable nseen[..],
+        @mutable sseen[..],
+        @mutable ohas[..],
+        @mutable otag[..]
+    );
+    assert_true(f_err == |ba|::BA_OK && ohas[0u64] && otag[0u64] == 11u32 && !ohas[1u64] && !ohas[2u64] && ohas[3u64] && otag[3u64] == 22u32);
+    assert_true(|ba|::project_foreign_scalar_parameters(
+        @proj_rows[..],
+        3u64,
+        3u64,
+        @fformals[..],
+        @mutable nseen[..],
+        @mutable sseen[..],
+        @mutable ohas[..],
+        @mutable otag[..]
+    ) == |ba|::BA_ERR_SCALAR_COUNT_MISMATCH);
+
+    // 4. Callback layout path containment & nominal slot/requirement checks.
+    // Bytes: "Root" [0..4], "inner" [4..9], "Child" [9..14], "Pol" [14..17], "slot" [17..21], "pkg::Cb::run" [21..33]
+    let text: [u8; 33] = "RootinnerChildPolslotpkg::Cb::run";
+    let root_g: |ba|::CallbackDataGeom = |ba|::CallbackDataGeom {
+        identity: |pi|::SliceRange { start: 0u64, end: 4u64 },
+        has_policy: false,
+        policy: |pi|::SliceRange { start: 0u64, end: 0u64 },
+        layout: 700u64,
+        size: 32u64,
+        alignment: 8u64
+    };
+    let child_g: |ba|::CallbackDataGeom = |ba|::CallbackDataGeom {
+        identity: |pi|::SliceRange { start: 9u64, end: 14u64 },
+        has_policy: true,
+        policy: |pi|::SliceRange { start: 14u64, end: 17u64 },
+        layout: 701u64,
+        size: 16u64,
+        alignment: 8u64
+    };
+    let inline_f: [|ba|::CallbackInlineFieldGeom; 1] = [|ba|::CallbackInlineFieldGeom { identity: |pi|::SliceRange { start: 4u64, end: 9u64 }, offset: 8u64, child: child_g }];
+    let f_slot_id: u64 = |cm|::callback_layout_field_slot_id(700u64, @text[4u64..9u64]);
+    let t_slot_id: u64 = |cm|::callback_layout_slot_id(701u64, @text[17u64..21u64]);
+    let t_req_id: u64 = |cm|::callback_requirement_id(@text[21u64..33u64]);
+    let dest_slots: [u64; 2] = [f_slot_id, t_slot_id];
+    let dest_place: |cm|::NativePlaceRef = |cm|::place_field(1u64, 700u64, |pi|::SliceRange { start: 0u64, end: 2u64 });
+    let term_g: |ba|::CallbackSlotGeom = |ba|::CallbackSlotGeom {
+        identity: |pi|::SliceRange { start: 17u64, end: 21u64 },
+        policy: |pi|::SliceRange { start: 14u64, end: 17u64 },
+        requirement_identity: |pi|::SliceRange { start: 21u64, end: 33u64 },
+        layout: 701u64,
+        slot: t_slot_id,
+        requirement: t_req_id,
+        has_nonzero_commitment: true,
+        size: 8u64,
+        alignment: 8u64
+    };
+    let cpr: |ba|::CallbackPathResult = |ba|::validate_callback_layout_path(@text[..], dest_place, @dest_slots[..], root_g, @inline_f[..], term_g, 8u64, 8u64);
+    assert_true(cpr.error == |ba|::BA_OK && cpr.composed_offset == 8u64);
+
+    // Reject misaligned inline offset and cyclic child identity.
+    mutable bad_inline: [|ba|::CallbackInlineFieldGeom; 1] = inline_f;
+    bad_inline[0u64].offset = 4u64;
+    assert_true(|ba|::validate_callback_layout_path(@text[..], dest_place, @dest_slots[..], root_g, @bad_inline[..], term_g, 8u64, 8u64).error == |ba|::BA_ERR_CB_INVALID_INLINE_FIELD);
+    bad_inline[0u64].offset = 8u64;
+    bad_inline[0u64].child.identity = root_g.identity;
+    assert_true(|ba|::validate_callback_layout_path(@text[..], dest_place, @dest_slots[..], root_g, @bad_inline[..], term_g, 8u64, 8u64).error == |ba|::BA_ERR_CB_INVALID_INLINE_FIELD);
+
+    // 5. Opaque applications & callback binder correspondence.
+    let valid_opq: |ba|::OpaqueApplicationRow = |ba|::OpaqueApplicationRow {
+        shape_root: 0u16,
+        report_fingerprint: 42u64,
+        selected_nonzero: true,
+        selected_hash: 111u64,
+        conformance_nonzero: true,
+        conformance_hash: 222u64,
+        schema_version: 1u16,
+        checked_semantic_copy: false
+    };
+    let opq1: [|ba|::OpaqueApplicationRow; 1] = [valid_opq];
+    let opq2: [|ba|::OpaqueApplicationRow; 2] = [valid_opq, valid_opq];
+    assert_true(|ba|::validate_opaque_applications(@opq1[..], 2u64) == |ba|::BA_OK);
+    assert_true(|ba|::validate_opaque_applications(@opq1[..], 0u64) == |ba|::BA_ERR_OPAQUE_ROOT_OUT_OF_RANGE);
+    assert_true(|ba|::validate_opaque_applications(@opq2[..], 2u64) == |ba|::BA_ERR_OPAQUE_DUPLICATE);
+
+    let bind_ok: [|ba|::CallbackBindingRow; 1] = [|ba|::CallbackBindingRow { binder: 11u64, requirement: t_req_id, static_machine_ordinal: 0u32, requirement_identity: |pi|::SliceRange { start: 21u64, end: 33u64 }, invokes_synchronously: true }];
+    let ctx_ok: [|cm|::CallbackBinderRequirement; 1] = [|cm|::CallbackBinderRequirement { binder: 11u64, requirement: t_req_id }];
+    let ctx_empty: [|cm|::CallbackBinderRequirement; 0] = [];
+    assert_true(|ba|::validate_callback_bindings(@text[..], @bind_ok[..], @ctx_ok[..]) == |ba|::BA_OK);
+    assert_true(|ba|::validate_callback_bindings(@text[..], @bind_ok[..], @ctx_empty[..]) == |ba|::BA_ERR_BINDING_COVERAGE_MISMATCH);
+
+    // 6. Candidate parameter classification & dispatch-only projection.
+    let bv_shapes: [|bv|::BoundaryValueShape; 2] = [
+        |bv|::bshape_integer(4u16, 4u16),
+        |bv|::bshape_float(8u16, 8u16)
+    ];
+    let bv_fields: [|bv|::BoundaryValueField; 0] = [];
+    let sem_roots: [u16; 3] = [0u16, 0u16, 1u16];
+    mutable call_params: [|voc|::ValueShape; 4];
+    let cparam: |ba|::CandidateParamResult = |ba|::validate_candidate_parameter_shapes(
+        @bv_shapes[..],
+        @bv_fields[..],
+        @sem_roots[..],
+        @proj_rows[..],
+        proj,
+        |voc|::POLICY_SYSTEM_V_AMD64,
+        8u16,
+        8u16,
+        @mutable call_params[..]
+    );
+    assert_true(cparam.error == |ba|::BA_OK && cparam.emitted_count == 3u64);
+    assert_true(|voc|::shape_eq(call_params[0u64], |voc|::shape_integer(4u32, 4u16)));
+    assert_true(|voc|::shape_eq(call_params[1u64], |voc|::shape_integer(8u32, 8u16)));
+    assert_true(|voc|::shape_eq(call_params[2u64], |voc|::shape_float(8u16)));
     assert_true(bufs.clobbers.length == 48u64);
 }
