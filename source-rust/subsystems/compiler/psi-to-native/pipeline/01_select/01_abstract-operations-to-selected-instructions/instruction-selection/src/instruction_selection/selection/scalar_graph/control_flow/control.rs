@@ -1124,32 +1124,266 @@ fn project_block_storage(
     Ok((transport, source_indices.to_vec()))
 }
 
-fn terminator_requires_value(
-    terminator: &LegalizedScalarTerminator,
-    value: semantic_vocabulary::ValueId,
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum InstructionUseState {
+    #[default]
+    None,
+    One {
+        block: semantic_vocabulary::BlockId,
+        instruction_index: usize,
+    },
+    Multiple,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum TerminatorUseState {
+    #[default]
+    None,
+    One(semantic_vocabulary::BlockId),
+    Multiple,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ValueUseSummary {
+    instructions: InstructionUseState,
+    terminators: TerminatorUseState,
+}
+
+pub(crate) struct BranchUseSummary {
+    by_value: Vec<ValueUseSummary>,
+}
+
+impl BranchUseSummary {
+    pub(crate) fn analyze(
+        source: &legalized_operations::LegalizedScalarFunction,
+        is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
+    ) -> Self {
+        if !source.blocks.iter().any(|block| {
+            matches!(
+                block.terminator,
+                LegalizedScalarTerminator::Conditional { .. }
+            )
+        }) {
+            return Self {
+                by_value: Vec::new(),
+            };
+        }
+        let mut summary = Self {
+            by_value: Vec::new(),
+        };
+        for owner in &source.blocks {
+            for (instruction_index, consumer) in owner.instructions.iter().enumerate() {
+                if !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
+                    consumer,
+                    &is_required,
+                ) {
+                    consumer.visit_scalar_operands(|value| {
+                        summary.record_instruction_use(value, owner.id, instruction_index);
+                    });
+                }
+            }
+            visit_terminator_required_values(&owner.terminator, &is_required, |value| {
+                summary.record_terminator_use(value, owner.id);
+            });
+        }
+        summary
+    }
+
+    fn slot_mut(&mut self, value: semantic_vocabulary::ValueId) -> &mut ValueUseSummary {
+        let value_index = value.get() as usize;
+        if value_index >= self.by_value.len() {
+            self.by_value
+                .resize(value_index + 1, ValueUseSummary::default());
+        }
+        &mut self.by_value[value_index]
+    }
+
+    fn record_instruction_use(
+        &mut self,
+        value: semantic_vocabulary::ValueId,
+        block: semantic_vocabulary::BlockId,
+        instruction_index: usize,
+    ) {
+        let slot = self.slot_mut(value);
+        slot.instructions = match slot.instructions {
+            InstructionUseState::None => InstructionUseState::One {
+                block,
+                instruction_index,
+            },
+            InstructionUseState::One {
+                block: existing_block,
+                instruction_index: existing_index,
+            } if existing_block == block && existing_index == instruction_index => {
+                slot.instructions
+            }
+            InstructionUseState::One { .. } | InstructionUseState::Multiple => {
+                InstructionUseState::Multiple
+            }
+        };
+    }
+
+    fn record_terminator_use(
+        &mut self,
+        value: semantic_vocabulary::ValueId,
+        block: semantic_vocabulary::BlockId,
+    ) {
+        let slot = self.slot_mut(value);
+        slot.terminators = match slot.terminators {
+            TerminatorUseState::None => TerminatorUseState::One(block),
+            TerminatorUseState::One(existing_block) if existing_block == block => slot.terminators,
+            TerminatorUseState::One(_) | TerminatorUseState::Multiple => {
+                TerminatorUseState::Multiple
+            }
+        };
+    }
+
+    fn has_external_live_use(
+        &self,
+        value: semantic_vocabulary::ValueId,
+        block: semantic_vocabulary::BlockId,
+        next_live_position: usize,
+        plan_starts_at_end: bool,
+    ) -> bool {
+        let Some(slot) = self.by_value.get(value.get() as usize) else {
+            return false;
+        };
+        let has_other_instruction = match slot.instructions {
+            InstructionUseState::None => false,
+            InstructionUseState::One {
+                block: use_block,
+                instruction_index,
+            } => use_block != block || instruction_index != next_live_position,
+            InstructionUseState::Multiple => true,
+        };
+        if has_other_instruction {
+            return true;
+        }
+        match slot.terminators {
+            TerminatorUseState::None => false,
+            TerminatorUseState::One(use_block) => !(plan_starts_at_end && use_block == block),
+            TerminatorUseState::Multiple => true,
+        }
+    }
+
+    fn value_only_consumed_by(
+        &self,
+        block: semantic_vocabulary::BlockId,
+        consumer_index: usize,
+        value: semantic_vocabulary::ValueId,
+    ) -> bool {
+        let Some(slot) = self.by_value.get(value.get() as usize) else {
+            return true;
+        };
+        if slot.terminators != TerminatorUseState::None {
+            return false;
+        }
+        match slot.instructions {
+            InstructionUseState::None => true,
+            InstructionUseState::One {
+                block: use_block,
+                instruction_index,
+            } => use_block == block && instruction_index == consumer_index,
+            InstructionUseState::Multiple => false,
+        }
+    }
+}
+
+fn visit_successor_required_values(
+    successor: &LegalizedScalarSuccessor,
     is_required: &impl Fn(semantic_vocabulary::ValueId) -> bool,
-) -> bool {
-    let successor_requires = |successor: &LegalizedScalarSuccessor| {
-        successor
-            .bindings
-            .iter()
-            .any(|binding| is_required(binding.parameter) && binding.argument == value)
-            || successor.structural_bindings.iter().any(|binding| {
-                binding
-                    .indices
-                    .iter()
-                    .any(|index| index.operand.value == value)
-            })
-    };
+    visit: &mut impl FnMut(semantic_vocabulary::ValueId),
+) {
+    for binding in &successor.bindings {
+        if is_required(binding.parameter) {
+            visit(binding.argument);
+        }
+    }
+    for binding in &successor.structural_bindings {
+        for index in &binding.indices {
+            visit(index.operand.value);
+        }
+    }
+}
+
+fn visit_terminator_required_values(
+    terminator: &LegalizedScalarTerminator,
+    is_required: &impl Fn(semantic_vocabulary::ValueId) -> bool,
+    mut visit: impl FnMut(semantic_vocabulary::ValueId),
+) {
     match terminator {
-        LegalizedScalarTerminator::Jump { successor, .. } => successor_requires(successor),
+        LegalizedScalarTerminator::Jump { successor, .. } => {
+            visit_successor_required_values(successor, is_required, &mut visit);
+        }
         LegalizedScalarTerminator::Conditional {
             condition,
             when_true,
             when_false,
             ..
-        } => *condition == value || successor_requires(when_true) || successor_requires(when_false),
-        _ => terminator.references_value(value),
+        } => {
+            visit(*condition);
+            visit_successor_required_values(when_true, is_required, &mut visit);
+            visit_successor_required_values(when_false, is_required, &mut visit);
+        }
+        LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
+            for argument in &call.arguments {
+                if let Some(value) = argument.scalar_source() {
+                    visit(value);
+                }
+                if let legalized_operations::LegalizedScalarArgument::Structural {
+                    indices, ..
+                } = argument
+                {
+                    for index in indices {
+                        visit(index.operand.value);
+                    }
+                }
+            }
+        }
+        LegalizedScalarTerminator::ExternalCompletion { arguments, .. } => {
+            for argument in arguments {
+                visit(argument.source.source_value());
+            }
+        }
+        LegalizedScalarTerminator::EliminateEmpty { path, .. } => {
+            for segment in path {
+                if let terminal_psi::StructuralPathSegment::RuntimeIndex { index, .. } = segment {
+                    visit(*index);
+                }
+            }
+        }
+        LegalizedScalarTerminator::Crash { .. } => {}
+        LegalizedScalarTerminator::PrivilegeExit {
+            operands,
+            restored_registers,
+            ..
+        } => {
+            for &operand in operands {
+                visit(operand);
+            }
+            if let Some(regs) = restored_registers {
+                for index in &regs.indices {
+                    visit(index.operand.value);
+                }
+            }
+        }
+        LegalizedScalarTerminator::StructuralCase { cases, indices, .. } => {
+            for index in indices {
+                visit(index.operand.value);
+            }
+            for case in cases {
+                for binding in &case.structural_bindings {
+                    for index in &binding.indices {
+                        visit(index.operand.value);
+                    }
+                }
+            }
+        }
+        LegalizedScalarTerminator::Return(returned)
+        | LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
+            if let LegalizedScalarReturnValue::Value { value, .. } = returned.value {
+                visit(value);
+            }
+        }
     }
 }
 
@@ -1174,30 +1408,6 @@ pub(crate) fn branch_suffix_start(
     .start
 }
 
-fn value_only_consumed_by(
-    source: &legalized_operations::LegalizedScalarFunction,
-    consumer_block: semantic_vocabulary::BlockId,
-    consumer_index: usize,
-    value: semantic_vocabulary::ValueId,
-    is_required: &impl Fn(semantic_vocabulary::ValueId) -> bool,
-) -> bool {
-    !source.blocks.iter().any(|owner| {
-        owner
-            .instructions
-            .iter()
-            .enumerate()
-            .any(|(index, consumer)| {
-                (owner.id != consumer_block || index != consumer_index)
-                    && !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
-                        consumer,
-                        is_required,
-                    )
-                    && consumer.references_value(value)
-            })
-            || terminator_requires_value(&owner.terminator, value, is_required)
-    })
-}
-
 /// The choice of which operations a branch absorbs depends on the complete
 /// live-use set. Keep that decision with the polarity and original rows so
 /// neither instruction selection nor provenance emission repeats the proof.
@@ -1211,9 +1421,38 @@ pub(crate) struct BranchPlan<'a> {
     guards: Vec<&'a legalized_operations::LegalizedScalarInstruction>,
 }
 
+#[cfg(test)]
 pub(crate) fn plan_branch<'a>(
     guards: &BooleanGuards,
     source: &legalized_operations::LegalizedScalarFunction,
+    block: &'a LegalizedScalarBlock,
+    float_branch_target: Option<target::NativeTarget>,
+    is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
+    absorbed_constants: &mut Vec<semantic_vocabulary::OperationId>,
+) -> BranchPlan<'a> {
+    if !matches!(
+        block.terminator,
+        LegalizedScalarTerminator::Conditional { .. }
+    ) {
+        return BranchPlan {
+            start: block.instructions.len(),
+            ..Default::default()
+        };
+    }
+    let uses = BranchUseSummary::analyze(source, &is_required);
+    plan_branch_with_uses(
+        guards,
+        &uses,
+        block,
+        float_branch_target,
+        is_required,
+        absorbed_constants,
+    )
+}
+
+pub(crate) fn plan_branch_with_uses<'a>(
+    guards: &BooleanGuards,
+    uses: &BranchUseSummary,
     block: &'a LegalizedScalarBlock,
     float_branch_target: Option<target::NativeTarget>,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
@@ -1303,26 +1542,16 @@ pub(crate) fn plan_branch<'a>(
                 _ => break,
             }
         };
-        if source.blocks.iter().any(|owner| {
-            owner
-                .instructions
-                .iter()
-                .enumerate()
-                .any(|(index, consumer)| {
-                    (owner.id != block.id || index != next_live_position)
-                        && !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
-                            consumer,
-                            &is_required,
-                        )
-                        && consumer.references_value(required)
-                })
-                || ((owner.id != block.id || plan.start != block.instructions.len())
-                    && terminator_requires_value(&owner.terminator, required, &is_required))
-        }) {
+        if uses.has_external_live_use(
+            required,
+            block.id,
+            next_live_position,
+            plan.start == block.instructions.len(),
+        ) {
             break;
         }
         if let Some((value, operation)) = literal
-            && value_only_consumed_by(source, block.id, position, value, &is_required)
+            && uses.value_only_consumed_by(block.id, position, value)
         {
             absorbed_constants.push(operation);
         }
