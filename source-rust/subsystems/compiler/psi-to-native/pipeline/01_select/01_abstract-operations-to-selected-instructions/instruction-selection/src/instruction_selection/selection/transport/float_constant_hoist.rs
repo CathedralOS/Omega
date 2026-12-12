@@ -15,18 +15,10 @@ pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction)
     let inst_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
     let edge_transported = collect_edge_transported_registers(function);
-    let max_inst_id = function
-        .blocks
-        .iter()
-        .flat_map(|b| b.instructions.iter())
-        .map(|i| i.id.0 as usize + 1)
-        .max()
-        .unwrap_or(0);
-    let mut deleted = vec![false; max_inst_id];
+    let mut deleted: Vec<bool> = Vec::new();
     let mut merged_term_prov: Vec<
         Option<selected_instructions::SelectedInstructionProvenanceData>,
-    > = vec![None; function.blocks.len()];
-    let mut any_deleted = false;
+    > = Vec::new();
 
     for (block_idx, block) in function.blocks.iter().enumerate() {
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
@@ -55,8 +47,18 @@ pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction)
                     .copied()
                     .unwrap_or(true)
             {
+                if deleted.is_empty() {
+                    let max_inst_id = function
+                        .blocks
+                        .iter()
+                        .flat_map(|b| b.instructions.iter())
+                        .map(|i| i.id.0 as usize + 1)
+                        .max()
+                        .unwrap_or(0);
+                    deleted.resize(max_inst_id, false);
+                    merged_term_prov.resize(function.blocks.len(), None);
+                }
                 deleted[inst.id.0 as usize] = true;
-                any_deleted = true;
                 if term_accepts_prov {
                     append_merged_provenance(&mut merged_term_prov[block_idx], inst);
                 }
@@ -64,7 +66,7 @@ pub(super) fn delete_dead_pure_materializations(function: &mut SelectedFunction)
         }
     }
 
-    if any_deleted {
+    if !deleted.is_empty() {
         flush_merged_terminator_provenance(function, merged_term_prov);
         remove_deleted_instructions(function, &deleted);
     }
@@ -88,8 +90,8 @@ pub(super) fn hoist_loop_float_constants(
 
     // Quick exit: only scan loops if the function actually materializes a
     // scalar float constant.
-    let has_float_const = function.blocks.iter().any(|b| {
-        b.instructions.iter().any(|i| {
+    let block_has_float_const = |block: &selected_instructions::SelectedBlock| -> bool {
+        block.instructions.iter().any(|i| {
             matches!(
                 i.kind,
                 SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
@@ -97,8 +99,8 @@ pub(super) fn hoist_loop_float_constants(
                     | SelectedInstructionKind::BitsToFloat64
             )
         })
-    });
-    if !has_float_const {
+    };
+    if !function.blocks.iter().any(block_has_float_const) {
         return false;
     }
 
@@ -144,10 +146,16 @@ pub(super) fn hoist_loop_float_constants(
         }
         loops.push((h, body));
     }
+    loops.retain(|(_, body)| {
+        body.iter()
+            .any(|&block_index| block_has_float_const(&function.blocks[block_index]))
+    });
     if loops.is_empty() {
         return false;
     }
-    loops.sort_unstable_by_key(|(h, body)| (body.len(), *h));
+    if loops.len() > 1 {
+        loops.sort_unstable_by_key(|(h, body)| (body.len(), *h));
+    }
 
     let foreign_call_ops = collect_sorted_foreign_call_operations(function);
     let mut inst_accesses = InstructionAccessIndex::new(function);
@@ -575,14 +583,16 @@ pub(super) fn hoist_loop_float_constants(
         // Prioritize two-instruction GPR->FP constant pairs (`MaterializeI64` +
         // `BitsToFloat*`) and heavily-reused constants over single-instruction
         // float immediates when target FP budget is tighter than candidate count.
-        candidates.sort_unstable_by_key(|cand| {
-            (
-                cand.mat_pos.is_none(),
-                std::cmp::Reverse(usage.uses_of(cand.fp_dst)),
-                cand.block_idx,
-                cand.conv_pos,
-            )
-        });
+        if candidates.len() > 1 {
+            candidates.sort_unstable_by_key(|cand| {
+                (
+                    cand.mat_pos.is_none(),
+                    std::cmp::Reverse(usage.uses_of(cand.fp_dst)),
+                    cand.block_idx,
+                    cand.conv_pos,
+                )
+            });
+        }
 
         // Select up to `budget` distinct float constants to hoist (and deduplicate
         // any additional occurrences of those same constants inside the loop).
@@ -672,8 +682,10 @@ pub(super) fn hoist_loop_float_constants(
         }
 
         // Remove hoisted/deduplicated instructions from loop blocks in reverse index order.
-        remove_positions.sort_unstable();
-        remove_positions.dedup();
+        if remove_positions.len() > 1 {
+            remove_positions.sort_unstable();
+            remove_positions.dedup();
+        }
         for &(b_idx, pos) in remove_positions.iter().rev() {
             function.blocks[b_idx].instructions.remove(pos);
         }

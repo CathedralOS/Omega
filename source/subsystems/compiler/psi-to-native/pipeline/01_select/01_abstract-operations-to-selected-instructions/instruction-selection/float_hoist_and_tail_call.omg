@@ -277,3 +277,63 @@ public machine find_tail_call_candidate(
         }
     }
 }
+
+// Mirrors tail_call.rs function-level promotion gate before per-block
+// candidate scanning or register use counting.
+public machine can_promote_function_tail_calls(
+    is_hardware_entry: bool,
+    local_storage_slot_count: u64,
+    has_structural_result: bool,
+    machine_call_count: u64,
+    uses_native_calling_policy: bool,
+    all_parameters_in_registers: bool
+) -> bool {
+    !is_hardware_entry && local_storage_slot_count == 0u64 && !has_structural_result && machine_call_count > 0u64 && uses_native_calling_policy
+        && all_parameters_in_registers
+}
+
+machine saturating_sub_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left > right {
+        true -> left - right,
+        _ -> 0u64
+    }
+}
+
+machine min_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left < right {
+        true -> left,
+        _ -> right
+    }
+}
+
+// Mirrors float_constant_hoist.rs per-loop floating-point register hoist
+// budget calculation for call-containing and call-free loops.
+public machine compute_float_hoist_budget(
+    loop_has_machine_call: bool,
+    callee_saved_fp_register_count: u64,
+    peak_live_fp_register_count: u64,
+    peak_live_across_call_count: u64
+) -> u64 {
+    match loop_has_machine_call {
+        true -> {
+            let available_callee_saved: u64 = saturating_sub_u64(callee_saved_fp_register_count, 1u64);
+            let remaining_headroom: u64 = saturating_sub_u64(available_callee_saved, peak_live_across_call_count);
+            min_u64(remaining_headroom, 4u64)
+        },
+        _ -> {
+            let allocatable_fp_register_count: u64 = match callee_saved_fp_register_count == 8u64 {
+                true -> 24u64,
+                _ -> 12u64
+            };
+            let available_fp_registers: u64 = saturating_sub_u64(allocatable_fp_register_count, 4u64);
+            let remaining_headroom: u64 = saturating_sub_u64(available_fp_registers, peak_live_fp_register_count);
+            min_u64(remaining_headroom, 4u64)
+        }
+    }
+}
