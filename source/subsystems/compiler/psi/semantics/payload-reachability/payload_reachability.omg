@@ -211,7 +211,7 @@ public machine predecessors_backward(
         true -> ReachSet { positions: 0u64, edges: 0u64 },
         _ ->
             match !has_any_predicates {
-                true -> fast_bfs(edges, bit_u64(query), 0u64, bit_u64(query), 64u64),
+                true -> fast_bfs(edges, bit_u64(query), 0u64, bit_u64(query), 0u64, MAX_POSITIONS),
                 _ -> {
                     let z: BoolConds = empty_conds();
                     mutable conds: [BoolConds; 32] = [
@@ -248,7 +248,10 @@ public machine predecessors_backward(
                         z,
                         z
                     ];
-                    pred_worklist(positions, edges, bindings, @mutable conds[..], bit_u64(query), 0u64, bit_u64(query), 256u64)
+                    let init_seen: u64 = bit_u64(query);
+                    let init_rank: u64 = total_lattice_rank(init_seen, @conds[..], 0u64, 0u64);
+                    let init_q: u64 = popcount_n(init_seen, MAX_POSITIONS, 0u64, 0u64);
+                    pred_worklist(positions, edges, bindings, @mutable conds[..], init_seen, 0u64, init_seen, init_rank, init_q)
                 }
             }
     }
@@ -294,26 +297,76 @@ public machine predecessors_backward(
         }
     }
 
+    machine popcount_n(
+        mask: u64,
+        width: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires width <= 64u64 && idx <= width && acc <= idx
+        ensures result <= width
+        terminates by width - idx
+    {
+        transition idx < width {
+            false -> acc,
+            true -> {
+                let inc: u64 = match (mask & bit_u64(idx)) != 0u64 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                popcount_n(mask, width, idx + 1u64, acc + inc)
+            }
+        }
+    }
+
+    machine total_lattice_rank(
+        seen_mask: u64,
+        conds: @[BoolConds],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires conds.length == MAX_POSITIONS && idx <= MAX_POSITIONS && acc <= idx * 65u64
+        ensures result <= 2080u64
+        terminates by MAX_POSITIONS - idx
+    {
+        transition idx < MAX_POSITIONS {
+            false -> acc,
+            true -> {
+                let contrib: u64 = match (seen_mask & bit_u64(idx)) == 0u64 {
+                    true -> 65u64,
+                    _ -> popcount_n(conds[idx].present, 64u64, 0u64, 0u64)
+                };
+                total_lattice_rank(seen_mask, conds, idx + 1u64, acc + contrib)
+            }
+        }
+    }
+
     machine fast_bfs(
         edges: @[FlowEdgeDesc],
         pos_mask: u64,
         edge_mask: u64,
         queue_mask: u64,
-        fuel: u64
+        popped_mask: u64,
+        rem_pops: u64
     ) -> ReachSet
-        terminates by fuel
+        requires rem_pops <= MAX_POSITIONS
+        terminates by rem_pops
     {
-        transition queue_mask != 0u64 && fuel > 0u64 {
+        transition queue_mask != 0u64 && rem_pops > 0u64 {
             false -> ReachSet { positions: pos_mask, edges: edge_mask },
             true -> {
                 let dst: u64 = first_set_bit(queue_mask, 0u64);
                 match dst >= MAX_POSITIONS {
                     true -> ReachSet { positions: pos_mask, edges: edge_mask },
                     _ -> {
-                        let q_rest: u64 = queue_mask & (0xFFFF_FFFF_FFFF_FFFFu64 ^ bit_u64(dst));
+                        let dbit: u64 = bit_u64(dst);
+                        let q_rest: u64 = queue_mask & (0xFFFF_FFFF_FFFF_FFFFu64 ^ dbit);
                         let step: ReachSet = fast_step(edges, dst, pos_mask, edge_mask, q_rest, 0u64);
                         let newly_seen: u64 = step.positions & (0xFFFF_FFFF_FFFF_FFFFu64 ^ pos_mask);
-                        fast_bfs(edges, step.positions, step.edges, q_rest | newly_seen, fuel - 1u64)
+                        match (popped_mask & dbit) == 0u64 {
+                            true -> fast_bfs(edges, step.positions, step.edges, q_rest | newly_seen, popped_mask | dbit, rem_pops - 1u64),
+                            _ -> ReachSet { positions: step.positions, edges: step.edges }
+                        }
                     }
                 }
             }
@@ -432,12 +485,13 @@ public machine predecessors_backward(
         seen_mask: u64,
         edge_mask: u64,
         queue_mask: u64,
-        fuel: u64
+        rank: u64,
+        q_count: u64
     ) -> ReachSet
-        requires conds.length == MAX_POSITIONS
-        terminates by fuel
+        requires conds.length == MAX_POSITIONS && rank <= 2080u64 && q_count <= MAX_POSITIONS
+        terminates by 33u64 * rank + q_count
     {
-        transition queue_mask != 0u64 && fuel > 0u64 {
+        transition queue_mask != 0u64 {
             false -> ReachSet { positions: seen_mask, edges: edge_mask },
             true -> {
                 let dst: u64 = first_set_bit(queue_mask, 0u64);
@@ -448,7 +502,12 @@ public machine predecessors_backward(
                         let dst_cond: BoolConds = conds[dst];
                         let woke: u64 = collect_changed_queue(positions, edges, bindings, dst, dst_cond, @conds[..], seen_mask, 0u64, q_rest);
                         let step: ReachSet = pred_edges_for_dst(positions, edges, bindings, dst, dst_cond, conds, seen_mask, edge_mask, q_rest, 0u64);
-                        pred_worklist(positions, edges, bindings, conds, step.positions, step.edges, woke, fuel - 1u64)
+                        let next_rank: u64 = total_lattice_rank(step.positions, @conds[..], 0u64, 0u64);
+                        let next_q: u64 = popcount_n(woke, MAX_POSITIONS, 0u64, 0u64);
+                        match 33u64 * next_rank + next_q < 33u64 * rank + q_count {
+                            true -> pred_worklist(positions, edges, bindings, conds, step.positions, step.edges, woke, next_rank, next_q),
+                            _ -> ReachSet { positions: step.positions, edges: step.edges }
+                        }
                     }
                 }
             }
