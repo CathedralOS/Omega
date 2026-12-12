@@ -18,9 +18,7 @@ machine resolve_const_scalar_type(
     src: @[u8],
     s: u64,
     l: u64
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition l {
         2 ->
             match s < 1000000000 && s + 2 <= src.length {
@@ -44,7 +42,6 @@ machine resolve_const_scalar_type(
         s: u64
     ) -> u16
         requires s < 1000000000, s + 2 <= src.length
-        terminates?
     {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
@@ -67,7 +64,6 @@ machine resolve_const_scalar_type(
         s: u64
     ) -> u16
         requires s < 1000000000, s + 3 <= src.length
-        terminates?
     {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
@@ -122,7 +118,6 @@ machine resolve_const_scalar_type(
         s: u64
     ) -> u16
         requires s < 1000000000, s + 4 <= src.length
-        terminates?
     {
         transition src[s] == 98 && src[s + 1] == 111 && src[s + 2] == 111 && src[s + 3] == 108 {
             true -> |psi|::TY_BOOL,
@@ -134,9 +129,7 @@ machine resolve_const_scalar_type(
 machine tok_kind(
     ts: @|lex|::TokenStream,
     i: u64
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition i <= ts.count && i < |lex|::TOK_CAP {
         true -> ts.tokens[i].kind,
         _ -> |lex|::TOK_EOF
@@ -147,9 +140,7 @@ machine tok_abs_start(
     ts: @|lex|::TokenStream,
     i: u64,
     base: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition i <= ts.count && i < |lex|::TOK_CAP {
         true -> add_s(base, ts.tokens[i].start),
         _ -> 0
@@ -157,9 +148,7 @@ machine tok_abs_start(
     machine add_s(
         b: u64,
         rel: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         match b <= 1000000000 && rel <= 1000000000 {
             true -> b + rel,
             _ -> 0
@@ -170,9 +159,7 @@ machine tok_abs_start(
 machine tok_len(
     ts: @|lex|::TokenStream,
     i: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition i <= ts.count && i < |lex|::TOK_CAP {
         true -> ts.tokens[i].len,
         _ -> 0
@@ -181,9 +168,7 @@ machine tok_len(
 
 machine suffix_to_type(
     suf_kind: u8
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition {
         suf_kind == |lex|::INT_SUF_U8 -> |psi|::TY_U8,
         suf_kind == |lex|::INT_SUF_U16 -> |psi|::TY_U16,
@@ -200,9 +185,7 @@ machine suffix_to_type(
 machine fail_pat(
     ir: @mutable |psi|::TerminalMachine,
     pos: u64
-) -> PatConstResult
-    terminates?
-{
+) -> PatConstResult {
     _ = |psi|::fail_machine_diagnostic(ir, 175, pos);
     PatConstResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
 }
@@ -214,9 +197,7 @@ machine emit_const_val(
     pos: u64,
     next_i: u64,
     ir: @mutable |psi|::TerminalMachine
-) -> PatConstResult
-    terminates?
-{
+) -> PatConstResult {
     let cur_ic: u64 = ir.inst_count;
     transition cur_ic < 1023 {
         true -> write_c(ty, neg_f, imm, pos, next_i, cur_ic + 1, ir),
@@ -230,9 +211,7 @@ machine emit_const_val(
         next_i: u64,
         next_iid: u64,
         ir: @mutable |psi|::TerminalMachine
-    ) -> PatConstResult
-        terminates?
-    {
+    ) -> PatConstResult {
         let vid: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: ty, def_inst: next_iid, src_tok: pos }, pos);
         let iid: u64 = match vid > 0 {
             true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: ty, dst: vid, arg0: neg_f, arg1: 0, imm: imm, src_tok: pos }, pos),
@@ -249,9 +228,7 @@ machine emit_const_val(
 public machine is_qualified_const_pat(
     ts: @|lex|::TokenStream,
     cur: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     cur < 4088 && tok_kind(ts, cur) == |lex|::TOK_PIPE && tok_kind(ts, cur + 1) == |lex|::TOK_IDENT && tok_kind(ts, cur + 2) == |lex|::TOK_PIPE
         && tok_kind(ts, cur + 3) == |lex|::TOK_COLON2 && tok_kind(ts, cur + 4) == |lex|::TOK_IDENT
 }
@@ -263,9 +240,7 @@ public machine is_local_const_pat(
     ts: @|lex|::TokenStream,
     cur: u64,
     base: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     cur < |lex|::TOK_LAST && tok_kind(ts, cur) == |lex|::TOK_IDENT && |arena|::lookup_decl_scoped(
         src,
         prog,
@@ -285,9 +260,7 @@ public machine is_int_or_const_pat_head(
     ts: @|lex|::TokenStream,
     cur: u64,
     base: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let k: u16 = tok_kind(ts, cur);
     k == |lex|::TOK_INT || (cur < 4094 && k == |lex|::TOK_MINUS && tok_kind(ts, cur + 1) == |lex|::TOK_INT) || is_qualified_const_pat(ts, cur)
         || is_local_const_pat(src, prog, ts, cur, base)
@@ -297,9 +270,7 @@ public machine is_int_or_const_pat_head(
 public machine is_match_or_transition_tok(
     ts: @|lex|::TokenStream,
     cur: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let k: u16 = tok_kind(ts, cur);
     cur < 4088 && (k == |lex|::TOK_MATCH || k == |lex|::TOK_TRANSITION)
 }
@@ -313,9 +284,7 @@ public machine lower_int_or_const_pat(
     ty: u16,
     base: u64,
     ir: @mutable |psi|::TerminalMachine
-) -> PatConstResult
-    terminates?
-{
+) -> PatConstResult {
     let is_q: bool = is_qualified_const_pat(ts, cur);
     let is_l: bool = cur < |lex|::TOK_LAST && tok_kind(ts, cur) == |lex|::TOK_IDENT;
     transition {
@@ -334,7 +303,6 @@ public machine lower_int_or_const_pat(
         ir: @mutable |psi|::TerminalMachine
     ) -> PatConstResult
         requires cur < 4088
-        terminates?
     {
         let p_pos: u64 = tok_abs_start(ts, cur, base);
         let a_s: u64 = tok_abs_start(ts, cur + 1, base);
@@ -355,7 +323,6 @@ public machine lower_int_or_const_pat(
         ir: @mutable |psi|::TerminalMachine
     ) -> PatConstResult
         requires cur < |lex|::TOK_LAST
-        terminates?
     {
         let p_pos: u64 = tok_abs_start(ts, cur, base);
         let n_l: u64 = tok_len(ts, cur);
@@ -371,9 +338,7 @@ public machine lower_int_or_const_pat(
         ty: u16,
         p_pos: u64,
         ir: @mutable |psi|::TerminalMachine
-    ) -> PatConstResult
-        terminates?
-    {
+    ) -> PatConstResult {
         transition cid > 0 && cid < |arena|::MAX_DECLS {
             true -> do_emit_c(src, prog, cid, next_i, ty, p_pos, ir),
             _ -> fail_pat(ir, p_pos)
@@ -390,7 +355,6 @@ public machine lower_int_or_const_pat(
         ir: @mutable |psi|::TerminalMachine
     ) -> PatConstResult
         requires cid < |arena|::MAX_DECLS
-        terminates?
     {
         let d: |ptab|::Decl = prog.decls[cid];
         let cty: u16 = match d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
@@ -411,9 +375,7 @@ public machine lower_int_or_const_pat(
         ty: u16,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
-    ) -> PatConstResult
-        terminates?
-    {
+    ) -> PatConstResult {
         let is_neg: bool = tok_kind(ts, cur) == |lex|::TOK_MINUS && cur < 4094 && tok_kind(ts, cur + 1) == |lex|::TOK_INT;
         let tok_i: u64 = match is_neg {
             true -> cur + 1,
