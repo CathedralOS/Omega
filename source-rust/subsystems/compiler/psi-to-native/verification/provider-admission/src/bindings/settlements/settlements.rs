@@ -67,6 +67,9 @@ pub(crate) fn settle_provider_executions<'request>(
         request.external_binding_rows,
         request.native_callbacks,
     )?;
+    if request.settlements.is_empty() {
+        return Ok((Vec::new(), Vec::new(), mechanisms, cohort_rows));
+    }
     let mut admitted = Vec::with_capacity(request.settlements.len());
     let mut provider_executions = Vec::with_capacity(request.settlements.len());
 
@@ -77,7 +80,10 @@ pub(crate) fn settle_provider_executions<'request>(
         provider_executions.push(provider_execution);
     }
 
-    provider_executions.sort_by(|left, right| {
+    fn cmp_execution(
+        left: &&dyn ProviderExecutionEvidence,
+        right: &&dyn ProviderExecutionEvidence,
+    ) -> std::cmp::Ordering {
         (
             left.requirement_identity(),
             left.provider_plan_report_identity(),
@@ -88,7 +94,12 @@ pub(crate) fn settle_provider_executions<'request>(
                 right.provider_plan_report_identity(),
                 right.provider_execution_report_identity(),
             ))
-    });
+    }
+    if provider_executions.len() > 1
+        && !provider_executions.is_sorted_by(|left, right| cmp_execution(left, right).is_le())
+    {
+        provider_executions.sort_by(cmp_execution);
+    }
     Ok((admitted, provider_executions, mechanisms, cohort_rows))
 }
 

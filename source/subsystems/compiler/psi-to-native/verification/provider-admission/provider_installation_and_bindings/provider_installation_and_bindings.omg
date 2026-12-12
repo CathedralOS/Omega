@@ -1,0 +1,732 @@
+/*
+1:1 structurally total Omega port of:
+- `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/installation/provider_installation/provider_installation.rs`
+- `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/bindings/native_binding_settlements.rs`
+
+Covers:
+- `select_provider_candidates` (empty candidates fast path, guarded sort of
+  candidates by boundary and selected adapters by requirement, boundary chunk
+  uniformity verification, narrowed `partition_point` slicing, unique exact
+  match across `(provider_declaration, provider_identity, machine_identity)`)
+- `settle_native_bindings` (empty retained rows fast path, duplicate boundary
+  check, competing provider/builtin refusal, execution-scope filtering, unique
+  installed calling application lookup, Import / FunctionField / Syscall
+  transport policy validation, and valid physical entry mechanism check)
+
+All loops are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_CANDIDATES: u64 = 16;
+public const MAX_SELECTED: u64 = 16;
+public const MAX_ROWS: u64 = 16;
+public const MAX_CALLING: u64 = 16;
+
+// Provider installation status codes.
+public const PI_OK: u64 = 0;
+public const PI_ERR_PSI_MISMATCH: u64 = 1;
+public const PI_ERR_INVALID_CATALOG: u64 = 2;
+public const PI_ERR_MISSING_SELECTED: u64 = 3;
+public const PI_ERR_SELECTED_MISMATCH: u64 = 4;
+public const PI_ERR_AMBIGUOUS_SELECTED: u64 = 5;
+
+// Native binding kind tags.
+public const NB_IMPORT: u64 = 1;
+public const NB_FUNCTION_FIELD: u64 = 2;
+public const NB_SYSCALL: u64 = 3;
+
+// Native binding settlement status codes.
+public const NB_OK: u64 = 0;
+public const NB_ERR_DUPLICATE_BOUNDARY: u64 = 1;
+public const NB_ERR_CONTRACT_REFUSED: u64 = 2;
+public const NB_ERR_NO_IDENTITY: u64 = 3;
+public const NB_ERR_COMPETING_EXECUTION: u64 = 4;
+public const NB_ERR_NO_UNIQUE_CALLING_APP: u64 = 5;
+public const NB_ERR_IMPORT_WRONG_POLICY: u64 = 6;
+public const NB_ERR_IMPORT_MECH_REFUSED: u64 = 7;
+public const NB_ERR_FIELD_DISPATCH_REFUSED: u64 = 8;
+public const NB_ERR_SYSCALL_UNSUPPORTED_TARGET: u64 = 9;
+public const NB_ERR_SYSCALL_WRONG_POLICY: u64 = 10;
+public const NB_ERR_SYSCALL_MECH_REFUSED: u64 = 11;
+public const NB_ERR_INVALID_ENTRY_MECHANISM: u64 = 12;
+
+public data CandidateRow [copy] {
+    boundary_id: u64;
+    requirement_id: u64; // 0 == empty/missing
+    provider_declaration: u64; // 0 == missing
+    provider_identity: u64;
+    candidate_identity: u64;
+    candidate_machine: u64;
+}
+
+public data SelectedAdapterRow [copy] {
+    requirement_id: u64;
+    provider_declaration: u64;
+    provider_identity: u64;
+    machine_identity: u64;
+}
+
+public data AdmittedSelection [copy] {
+    boundary_id: u64;
+    provider_identity: u64;
+    candidate_machine: u64;
+    provider_declaration: u64;
+}
+
+public data InstallInput [copy] {
+    plan_psi: u64;
+    artifact_psi: u64;
+    candidate_count: u64;
+    candidates: [CandidateRow; 16];
+    selected_count: u64;
+    selected: [SelectedAdapterRow; 16];
+}
+
+public data InstallResult [copy] {
+    status: u64;
+    selection_count: u64;
+    selections: [AdmittedSelection; 16];
+    error_boundary: u64;
+    empty_fast_path: bool;
+}
+
+public data InstalledCallingApp [copy] {
+    abi_id: u64;
+    call_policy: u64;
+    syscall_plan_matches: bool;
+    valid_entry_mechanism: bool;
+}
+
+public data RetainedNativeBindingRow [copy] {
+    boundary_id: u64;
+    contract_ok: bool;
+    has_identity: bool;
+    requirement_id: u64;
+    competes_with_provider: bool;
+    competes_with_builtin: bool;
+    in_execution_scope: bool;
+    abi_id: u64;
+    binding_kind: u64;
+    mech_ok: bool;
+    dispatch_ok: bool;
+    syscall_number: u64;
+    receipt_digest: u64;
+}
+
+public data NativeBindingInput [copy] {
+    target_native_policy: u64;
+    syscall_target_supported: bool;
+    row_count: u64;
+    rows: [RetainedNativeBindingRow; 16];
+    calling_count: u64;
+    calling: [InstalledCallingApp; 16];
+}
+
+public data SettledNativeBinding [copy] {
+    boundary_id: u64;
+    binding_kind: u64;
+    receipt_digest: u64;
+}
+
+public data NativeBindingResult [copy] {
+    status: u64;
+    settled_count: u64;
+    settled: [SettledNativeBinding; 16];
+    empty_fast_path: bool;
+}
+
+// =========================================================================
+// Pure helpers
+// =========================================================================
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    transition v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+// =========================================================================
+// Guarded sorts & partition_point for provider_installation
+// =========================================================================
+
+machine cands_is_sorted(
+    arr: @[CandidateRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
+                true -> false,
+                _ -> cands_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_cand_step(
+    arr: @mutable [CandidateRow; 16],
+    j: u64,
+    key: CandidateRow
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_cand_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_cands_loop(
+    arr: @mutable [CandidateRow; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: CandidateRow = arr[i];
+            insert_cand_step(arr, i, key);
+            sort_cands_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine sel_is_sorted(
+    arr: @[SelectedAdapterRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].requirement_id < arr[i - 1].requirement_id {
+                true -> false,
+                _ -> sel_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_sel_step(
+    arr: @mutable [SelectedAdapterRow; 16],
+    j: u64,
+    key: SelectedAdapterRow
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key.requirement_id < arr[j - 1].requirement_id {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_sel_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_sel_loop(
+    arr: @mutable [SelectedAdapterRow; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: SelectedAdapterRow = arr[i];
+            insert_sel_step(arr, i, key);
+            sort_sel_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine pp_sel_lt(
+    arr: @[SelectedAdapterRow; 16],
+    lo: u64,
+    hi: u64,
+    req: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].requirement_id < req {
+                        true -> pp_sel_lt(arr, mid + 1, hi, req),
+                        _ -> pp_sel_lt(arr, lo, mid, req)
+                    },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine pp_sel_eq(
+    arr: @[SelectedAdapterRow; 16],
+    lo: u64,
+    hi: u64,
+    req: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].requirement_id == req {
+                        true -> pp_sel_eq(arr, mid + 1, hi, req),
+                        _ -> pp_sel_eq(arr, lo, mid, req)
+                    },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine chunk_end_boundary(
+    arr: @[CandidateRow; 16],
+    i: u64,
+    n: u64,
+    bid: u64
+) -> u64
+    requires i <= n && n <= 16
+    ensures result <= n && result >= i
+    terminates by n - i
+{
+    transition i < n && arr[i].boundary_id == bid {
+        true -> chunk_end_boundary(arr, i + 1, n, bid),
+        _ -> i
+    }
+}
+
+machine chunk_req_uniform(
+    arr: @[CandidateRow; 16],
+    i: u64,
+    end: u64,
+    req: u64
+) -> bool
+    requires i <= end && end <= 16
+    terminates by end - i
+{
+    transition i < end {
+        true ->
+            match arr[i].requirement_id != req {
+                true -> false,
+                _ -> chunk_req_uniform(arr, i + 1, end, req)
+            },
+        _ -> true
+    }
+}
+
+machine selected_range_matches_cand(
+    sel: @[SelectedAdapterRow; 16],
+    j: u64,
+    end: u64,
+    cand: CandidateRow
+) -> bool
+    requires j <= end && end <= 16
+    terminates by end - j
+{
+    transition j < end {
+        true ->
+            match sel[j].provider_declaration == cand.provider_declaration && sel[j].provider_identity == cand.provider_identity && sel[j].machine_identity == cand.candidate_identity {
+                true -> true,
+                _ -> selected_range_matches_cand(sel, j + 1, end, cand)
+            },
+        _ -> false
+    }
+}
+
+data ExactMatchAcc [copy] {
+    count: u64;
+    first_idx: u64;
+}
+
+machine find_exact_candidates_in_chunk(
+    cands: @[CandidateRow; 16],
+    i: u64,
+    end: u64,
+    sel: @[SelectedAdapterRow; 16],
+    s_start: u64,
+    s_end: u64,
+    acc: ExactMatchAcc
+) -> ExactMatchAcc
+    requires i <= end && end <= 16 && s_start <= s_end && s_end <= 16 && acc.count <= i
+    terminates by end - i
+{
+    transition i < end {
+        true ->
+            match selected_range_matches_cand(sel, s_start, s_end, cands[i]) {
+                true -> {
+                    let first: u64 = match acc.count == 0 {
+                        true -> i,
+                        _ -> acc.first_idx
+                    };
+                    find_exact_candidates_in_chunk(cands, i + 1, end, sel, s_start, s_end, ExactMatchAcc { count: acc.count + 1, first_idx: first })
+                },
+                _ -> find_exact_candidates_in_chunk(cands, i + 1, end, sel, s_start, s_end, acc)
+            },
+        _ -> acc
+    }
+}
+
+machine select_chunks_loop(
+    cands: @[CandidateRow; 16],
+    i: u64,
+    cands_n: u64,
+    sel: @[SelectedAdapterRow; 16],
+    sel_n: u64,
+    out: @mutable InstallResult
+) -> u64
+    requires i <= cands_n && cands_n <= 16 && sel_n <= 16
+    terminates by cands_n - i
+{
+    transition i < cands_n {
+        true -> {
+            let bid: u64 = cands[i].boundary_id;
+            let c_end: u64 = chunk_end_boundary(cands, i + 1, cands_n, bid);
+            let req: u64 = cands[i].requirement_id;
+            match req == 0 || !chunk_req_uniform(cands, i, c_end, req) {
+                true -> PI_ERR_INVALID_CATALOG,
+                _ -> {
+                    let s_start: u64 = pp_sel_lt(sel, 0, sel_n, req);
+                    match s_start >= sel_n || sel[s_start].requirement_id != req {
+                        true -> {
+                            out.error_boundary = bid;
+                            PI_ERR_MISSING_SELECTED
+                        },
+                        _ -> {
+                            let s_end: u64 = pp_sel_eq(sel, s_start, sel_n, req);
+                            match s_start <= s_end && s_end <= sel_n {
+                                true -> {
+                                    let found: ExactMatchAcc = find_exact_candidates_in_chunk(
+                                        cands,
+                                        i,
+                                        c_end,
+                                        sel,
+                                        s_start,
+                                        s_end,
+                                        ExactMatchAcc { count: 0, first_idx: 16 }
+                                    );
+                                    match found.count == 0 {
+                                        true -> {
+                                            out.error_boundary = bid;
+                                            PI_ERR_SELECTED_MISMATCH
+                                        },
+                                        _ ->
+                                            match found.count > 1 || found.first_idx >= cands_n {
+                                                true -> {
+                                                    out.error_boundary = bid;
+                                                    PI_ERR_AMBIGUOUS_SELECTED
+                                                },
+                                                _ -> {
+                                                    let winner: CandidateRow = cands[found.first_idx];
+                                                    match winner.provider_declaration == 0 {
+                                                        true -> PI_ERR_INVALID_CATALOG,
+                                                        _ -> {
+                                                            let cnt: u64 = clamp_u64(out.selection_count, 16);
+                                                            match cnt < 16 {
+                                                                true -> {
+                                                                    out.selections[cnt] = AdmittedSelection {
+                                                                        boundary_id: bid,
+                                                                        provider_identity: winner.provider_identity,
+                                                                        candidate_machine: winner.candidate_machine,
+                                                                        provider_declaration: winner.provider_declaration
+                                                                    };
+                                                                    out.selection_count = cnt + 1;
+                                                                },
+                                                                _ -> {
+                                                                }
+                                                            };
+                                                            match c_end > i && c_end <= cands_n && cands_n - c_end < cands_n - i {
+                                                                true -> select_chunks_loop(cands, c_end, cands_n, sel, sel_n, out),
+                                                                _ -> PI_OK
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                _ -> PI_ERR_INVALID_CATALOG
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> PI_OK
+    }
+}
+
+public machine select_provider_candidates(
+    input: @InstallInput
+) -> InstallResult {
+    mutable out: InstallResult;
+    transition input.artifact_psi != input.plan_psi {
+        true -> {
+            out.status = PI_ERR_PSI_MISMATCH;
+            out
+        },
+        _ -> {
+            let cands_n: u64 = clamp_u64(input.candidate_count, MAX_CANDIDATES);
+            match cands_n == 0 {
+                true -> {
+                    out.status = PI_OK;
+                    out.empty_fast_path = true;
+                    out
+                },
+                _ -> {
+                    let sel_n: u64 = clamp_u64(input.selected_count, MAX_SELECTED);
+                    mutable cands: [CandidateRow; 16] = input.candidates;
+                    match cands_n > 1 && !cands_is_sorted(@cands, 1, cands_n) {
+                        true -> sort_cands_loop(@mutable cands, 1, cands_n),
+                        _ -> {
+                        }
+                    };
+                    mutable sel: [SelectedAdapterRow; 16] = input.selected;
+                    match sel_n > 1 && !sel_is_sorted(@sel, 1, sel_n) {
+                        true -> sort_sel_loop(@mutable sel, 1, sel_n),
+                        _ -> {
+                        }
+                    };
+                    let st: u64 = select_chunks_loop(@cands, 0, cands_n, @sel, sel_n, @mutable out);
+                    out.status = st;
+                    out
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// native_binding_settlements (`settle`)
+// =========================================================================
+
+machine rows_has_dup_inner(
+    rows: @[RetainedNativeBindingRow; 16],
+    target_bid: u64,
+    j: u64,
+    n: u64
+) -> bool
+    requires j <= n && n <= 16
+    terminates by n - j
+{
+    transition j < n {
+        true ->
+            match rows[j].boundary_id == target_bid {
+                true -> true,
+                _ -> rows_has_dup_inner(rows, target_bid, j + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine rows_has_dup_boundary(
+    rows: @[RetainedNativeBindingRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match rows_has_dup_inner(rows, rows[i].boundary_id, i + 1, n) {
+                true -> true,
+                _ -> rows_has_dup_boundary(rows, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine find_calling_by_abi(
+    apps: @[InstalledCallingApp; 16],
+    i: u64,
+    n: u64,
+    abi_id: u64,
+    acc: ExactMatchAcc
+) -> ExactMatchAcc
+    requires i <= n && n <= 16 && acc.count <= i
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match apps[i].abi_id == abi_id {
+                true -> {
+                    let first: u64 = match acc.count == 0 {
+                        true -> i,
+                        _ -> acc.first_idx
+                    };
+                    find_calling_by_abi(apps, i + 1, n, abi_id, ExactMatchAcc { count: acc.count + 1, first_idx: first })
+                },
+                _ -> find_calling_by_abi(apps, i + 1, n, abi_id, acc)
+            },
+        _ -> acc
+    }
+}
+
+machine settle_nb_rows_loop(
+    input: @NativeBindingInput,
+    i: u64,
+    rows_n: u64,
+    calling_n: u64,
+    out: @mutable NativeBindingResult
+) -> u64
+    requires i <= rows_n && rows_n <= 16 && calling_n <= 16
+    terminates by rows_n - i
+{
+    transition i < rows_n {
+        true -> {
+            let row: RetainedNativeBindingRow = input.rows[i];
+            match !row.contract_ok {
+                true -> NB_ERR_CONTRACT_REFUSED,
+                _ ->
+                    match !row.has_identity {
+                        true -> NB_ERR_NO_IDENTITY,
+                        _ ->
+                            match row.competes_with_provider || row.competes_with_builtin {
+                                true -> NB_ERR_COMPETING_EXECUTION,
+                                _ ->
+                                    match !row.in_execution_scope {
+                                        true -> settle_nb_rows_loop(input, i + 1, rows_n, calling_n, out),
+                                        _ -> {
+                                            let found: ExactMatchAcc = find_calling_by_abi(
+                                                @input.calling,
+                                                0,
+                                                calling_n,
+                                                row.abi_id,
+                                                ExactMatchAcc { count: 0, first_idx: 16 }
+                                            );
+                                            match found.count != 1 || found.first_idx >= calling_n {
+                                                true -> NB_ERR_NO_UNIQUE_CALLING_APP,
+                                                _ -> {
+                                                    let app: InstalledCallingApp = input.calling[found.first_idx];
+                                                    let kind_st: u64 = match row.binding_kind == NB_IMPORT {
+                                                        true ->
+                                                            match app.call_policy != input.target_native_policy {
+                                                                true -> NB_ERR_IMPORT_WRONG_POLICY,
+                                                                _ ->
+                                                                    match !row.mech_ok {
+                                                                        true -> NB_ERR_IMPORT_MECH_REFUSED,
+                                                                        _ -> NB_OK
+                                                                    }
+                                                            },
+                                                        _ ->
+                                                            match row.binding_kind == NB_FUNCTION_FIELD {
+                                                                true ->
+                                                                    match !row.dispatch_ok {
+                                                                        true -> NB_ERR_FIELD_DISPATCH_REFUSED,
+                                                                        _ -> NB_OK
+                                                                    },
+                                                                _ ->
+                                                                    match !input.syscall_target_supported {
+                                                                        true -> NB_ERR_SYSCALL_UNSUPPORTED_TARGET,
+                                                                        _ ->
+                                                                            match !app.syscall_plan_matches {
+                                                                                true -> NB_ERR_SYSCALL_WRONG_POLICY,
+                                                                                _ ->
+                                                                                    match !row.mech_ok {
+                                                                                        true -> NB_ERR_SYSCALL_MECH_REFUSED,
+                                                                                        _ -> NB_OK
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    };
+                                                    match kind_st != NB_OK {
+                                                        true -> kind_st,
+                                                        _ ->
+                                                            match !app.valid_entry_mechanism {
+                                                                true -> NB_ERR_INVALID_ENTRY_MECHANISM,
+                                                                _ -> {
+                                                                    let cnt: u64 = clamp_u64(out.settled_count, 16);
+                                                                    match cnt < 16 {
+                                                                        true -> {
+                                                                            out.settled[cnt] = SettledNativeBinding {
+                                                                                boundary_id: row.boundary_id,
+                                                                                binding_kind: row.binding_kind,
+                                                                                receipt_digest: row.receipt_digest
+                                                                            };
+                                                                            out.settled_count = cnt + 1;
+                                                                        },
+                                                                        _ -> {
+                                                                        }
+                                                                    };
+                                                                    settle_nb_rows_loop(input, i + 1, rows_n, calling_n, out)
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        },
+        _ -> NB_OK
+    }
+}
+
+public machine settle_native_bindings(
+    input: @NativeBindingInput
+) -> NativeBindingResult {
+    mutable out: NativeBindingResult;
+    let rows_n: u64 = clamp_u64(input.row_count, MAX_ROWS);
+    transition rows_n == 0 {
+        true -> {
+            out.status = NB_OK;
+            out.empty_fast_path = true;
+            out
+        },
+        _ ->
+            match rows_n > 1 && rows_has_dup_boundary(@input.rows, 0, rows_n) {
+                true -> {
+                    out.status = NB_ERR_DUPLICATE_BOUNDARY;
+                    out
+                },
+                _ -> {
+                    let calling_n: u64 = clamp_u64(input.calling_count, MAX_CALLING);
+                    let st: u64 = settle_nb_rows_loop(input, 0, rows_n, calling_n, @mutable out);
+                    out.status = st;
+                    out
+                }
+            }
+    }
+}

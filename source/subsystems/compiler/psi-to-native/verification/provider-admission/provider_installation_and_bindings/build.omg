@@ -1,0 +1,8 @@
+use provider_installation_and_bindings_test.omg as pibtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_installation_and_bindings" };
+    _ = builder.tests.group::<|pibtest|::ProviderInstallationAndBindingsTests::run>();
+}

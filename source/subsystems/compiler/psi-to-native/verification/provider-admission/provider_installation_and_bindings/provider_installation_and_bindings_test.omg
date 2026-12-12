@@ -1,0 +1,278 @@
+use provider_installation_and_bindings.omg as pib;
+
+public trait ProviderInstallationAndBindingsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+machine make_valid_install_input(
+) -> |pib|::InstallInput
+    reaches none
+{
+    mutable inp: |pib|::InstallInput;
+    inp.plan_psi = 900;
+    inp.artifact_psi = 900;
+
+    // Unsorted candidates across boundaries 20 and 10 (two candidates for boundary 10)
+    inp.candidates[0] = |pib|::CandidateRow {
+        boundary_id: 20,
+        requirement_id: 200,
+        provider_declaration: 21,
+        provider_identity: 22,
+        candidate_identity: 23,
+        candidate_machine: 24
+    };
+    inp.candidates[1] = |pib|::CandidateRow {
+        boundary_id: 10,
+        requirement_id: 100,
+        provider_declaration: 11,
+        provider_identity: 12,
+        candidate_identity: 13,
+        candidate_machine: 14
+    };
+    inp.candidates[2] = |pib|::CandidateRow {
+        boundary_id: 10,
+        requirement_id: 100,
+        provider_declaration: 11,
+        provider_identity: 12,
+        candidate_identity: 19,
+        candidate_machine: 18
+    };
+    inp.candidate_count = 3;
+
+    // Unsorted selected adapters
+    inp.selected[0] = |pib|::SelectedAdapterRow {
+        requirement_id: 200,
+        provider_declaration: 21,
+        provider_identity: 22,
+        machine_identity: 23
+    };
+    inp.selected[1] = |pib|::SelectedAdapterRow {
+        requirement_id: 100,
+        provider_declaration: 11,
+        provider_identity: 12,
+        machine_identity: 19
+    };
+    inp.selected_count = 2;
+    inp
+}
+
+machine make_valid_nb_input(
+) -> |pib|::NativeBindingInput
+    reaches none
+{
+    mutable inp: |pib|::NativeBindingInput;
+    inp.target_native_policy = 7;
+    inp.syscall_target_supported = true;
+
+    inp.calling[0] = |pib|::InstalledCallingApp {
+        abi_id: 100,
+        call_policy: 7,
+        syscall_plan_matches: false,
+        valid_entry_mechanism: true
+    };
+    inp.calling[1] = |pib|::InstalledCallingApp {
+        abi_id: 200,
+        call_policy: 7,
+        syscall_plan_matches: false,
+        valid_entry_mechanism: true
+    };
+    inp.calling[2] = |pib|::InstalledCallingApp {
+        abi_id: 300,
+        call_policy: 9,
+        syscall_plan_matches: true,
+        valid_entry_mechanism: true
+    };
+    inp.calling_count = 3;
+
+    // Row 0: Import (in scope), Row 1: FunctionField (in scope), Row 2: Syscall (in scope), Row 3: dormant out-of-scope row
+    inp.rows[0] = |pib|::RetainedNativeBindingRow {
+        boundary_id: 1,
+        contract_ok: true,
+        has_identity: true,
+        requirement_id: 10,
+        competes_with_provider: false,
+        competes_with_builtin: false,
+        in_execution_scope: true,
+        abi_id: 100,
+        binding_kind: |pib|::NB_IMPORT,
+        mech_ok: true,
+        dispatch_ok: false,
+        syscall_number: 0,
+        receipt_digest: 111
+    };
+    inp.rows[1] = |pib|::RetainedNativeBindingRow {
+        boundary_id: 2,
+        contract_ok: true,
+        has_identity: true,
+        requirement_id: 20,
+        competes_with_provider: false,
+        competes_with_builtin: false,
+        in_execution_scope: true,
+        abi_id: 200,
+        binding_kind: |pib|::NB_FUNCTION_FIELD,
+        mech_ok: false,
+        dispatch_ok: true,
+        syscall_number: 0,
+        receipt_digest: 222
+    };
+    inp.rows[2] = |pib|::RetainedNativeBindingRow {
+        boundary_id: 3,
+        contract_ok: true,
+        has_identity: true,
+        requirement_id: 30,
+        competes_with_provider: false,
+        competes_with_builtin: false,
+        in_execution_scope: true,
+        abi_id: 300,
+        binding_kind: |pib|::NB_SYSCALL,
+        mech_ok: true,
+        dispatch_ok: false,
+        syscall_number: 60,
+        receipt_digest: 333
+    };
+    inp.rows[3] = |pib|::RetainedNativeBindingRow {
+        boundary_id: 4,
+        contract_ok: true,
+        has_identity: true,
+        requirement_id: 40,
+        competes_with_provider: false,
+        competes_with_builtin: false,
+        in_execution_scope: false,
+        abi_id: 999,
+        binding_kind: |pib|::NB_IMPORT,
+        mech_ok: false,
+        dispatch_ok: false,
+        syscall_number: 0,
+        receipt_digest: 444
+    };
+    inp.row_count = 4;
+    inp
+}
+
+public machine test_provider_installation()
+    satisfies ProviderInstallationAndBindingsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Empty candidates fast path
+    mutable empty: |pib|::InstallInput;
+    empty.plan_psi = 1;
+    empty.artifact_psi = 1;
+    let r_e: |pib|::InstallResult = |pib|::select_provider_candidates(@empty);
+    require_true(r_e.status == |pib|::PI_OK && r_e.empty_fast_path && r_e.selection_count == 0);
+
+    // 2. Valid selection across unsorted boundaries and selected rows
+    let valid: |pib|::InstallInput = make_valid_install_input();
+    let r_ok: |pib|::InstallResult = |pib|::select_provider_candidates(@valid);
+    require_true(r_ok.status == |pib|::PI_OK && !r_ok.empty_fast_path && r_ok.selection_count == 2);
+    require_true(r_ok.selections[0].boundary_id == 10 && r_ok.selections[0].candidate_machine == 18);
+    require_true(r_ok.selections[1].boundary_id == 20 && r_ok.selections[1].candidate_machine == 24);
+
+    // 3. PSI mismatch, inconsistent requirement within chunk, missing selected, mismatch, ambiguous
+    mutable bad_psi: |pib|::InstallInput = make_valid_install_input();
+    bad_psi.artifact_psi = 999;
+    require_true(|pib|::select_provider_candidates(@bad_psi).status == |pib|::PI_ERR_PSI_MISMATCH);
+
+    mutable bad_chunk: |pib|::InstallInput = make_valid_install_input();
+    bad_chunk.candidates[2].requirement_id = 101;
+    require_true(|pib|::select_provider_candidates(@bad_chunk).status == |pib|::PI_ERR_INVALID_CATALOG);
+
+    mutable miss_sel: |pib|::InstallInput = make_valid_install_input();
+    miss_sel.selected_count = 1;
+    let r_ms: |pib|::InstallResult = |pib|::select_provider_candidates(@miss_sel);
+    require_true(r_ms.status == |pib|::PI_ERR_MISSING_SELECTED && r_ms.error_boundary == 10);
+
+    mutable mis_sel: |pib|::InstallInput = make_valid_install_input();
+    mis_sel.selected[1].machine_identity = 777;
+    let r_mm: |pib|::InstallResult = |pib|::select_provider_candidates(@mis_sel);
+    require_true(r_mm.status == |pib|::PI_ERR_SELECTED_MISMATCH && r_mm.error_boundary == 10);
+
+    mutable ambig: |pib|::InstallInput = make_valid_install_input();
+    ambig.selected[2] = |pib|::SelectedAdapterRow {
+        requirement_id: 100,
+        provider_declaration: 11,
+        provider_identity: 12,
+        machine_identity: 13
+    };
+    ambig.selected_count = 3;
+    let r_am: |pib|::InstallResult = |pib|::select_provider_candidates(@ambig);
+    require_true(r_am.status == |pib|::PI_ERR_AMBIGUOUS_SELECTED && r_am.error_boundary == 10);
+}
+
+public machine test_native_binding_settlements()
+    satisfies ProviderInstallationAndBindingsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Empty rows fast path
+    mutable empty: |pib|::NativeBindingInput;
+    let r_e: |pib|::NativeBindingResult = |pib|::settle_native_bindings(@empty);
+    require_true(r_e.status == |pib|::NB_OK && r_e.empty_fast_path && r_e.settled_count == 0);
+
+    // 2. Full settlement of Import, FunctionField, Syscall (skipping out-of-scope row 3)
+    let valid: |pib|::NativeBindingInput = make_valid_nb_input();
+    let r_ok: |pib|::NativeBindingResult = |pib|::settle_native_bindings(@valid);
+    require_true(r_ok.status == |pib|::NB_OK && !r_ok.empty_fast_path && r_ok.settled_count == 3);
+    require_true(r_ok.settled[0].boundary_id == 1 && r_ok.settled[0].receipt_digest == 111);
+    require_true(r_ok.settled[1].boundary_id == 2 && r_ok.settled[1].receipt_digest == 222);
+    require_true(r_ok.settled[2].boundary_id == 3 && r_ok.settled[2].receipt_digest == 333);
+
+    // 3. Duplicate boundary, competing provider/builtin, missing calling app
+    mutable dup_b: |pib|::NativeBindingInput = make_valid_nb_input();
+    dup_b.rows[3].boundary_id = 1;
+    require_true(|pib|::settle_native_bindings(@dup_b).status == |pib|::NB_ERR_DUPLICATE_BOUNDARY);
+
+    mutable comp: |pib|::NativeBindingInput = make_valid_nb_input();
+    comp.rows[3].competes_with_provider = true;
+    require_true(|pib|::settle_native_bindings(@comp).status == |pib|::NB_ERR_COMPETING_EXECUTION);
+
+    mutable ambig_app: |pib|::NativeBindingInput = make_valid_nb_input();
+    ambig_app.calling[3] = ambig_app.calling[0];
+    ambig_app.calling_count = 4;
+    require_true(|pib|::settle_native_bindings(@ambig_app).status == |pib|::NB_ERR_NO_UNIQUE_CALLING_APP);
+
+    // 4. Import policy mismatch, FunctionField dispatch refusal, Syscall unsupported/wrong policy, invalid entry mechanism
+    mutable bad_imp_pol: |pib|::NativeBindingInput = make_valid_nb_input();
+    bad_imp_pol.calling[0].call_policy = 99;
+    require_true(|pib|::settle_native_bindings(@bad_imp_pol).status == |pib|::NB_ERR_IMPORT_WRONG_POLICY);
+
+    mutable bad_ff: |pib|::NativeBindingInput = make_valid_nb_input();
+    bad_ff.rows[1].dispatch_ok = false;
+    require_true(|pib|::settle_native_bindings(@bad_ff).status == |pib|::NB_ERR_FIELD_DISPATCH_REFUSED);
+
+    mutable bad_sys_t: |pib|::NativeBindingInput = make_valid_nb_input();
+    bad_sys_t.syscall_target_supported = false;
+    require_true(|pib|::settle_native_bindings(@bad_sys_t).status == |pib|::NB_ERR_SYSCALL_UNSUPPORTED_TARGET);
+
+    mutable bad_sys_p: |pib|::NativeBindingInput = make_valid_nb_input();
+    bad_sys_p.calling[2].syscall_plan_matches = false;
+    require_true(|pib|::settle_native_bindings(@bad_sys_p).status == |pib|::NB_ERR_SYSCALL_WRONG_POLICY);
+
+    mutable bad_entry: |pib|::NativeBindingInput = make_valid_nb_input();
+    bad_entry.calling[1].valid_entry_mechanism = false;
+    require_true(|pib|::settle_native_bindings(@bad_entry).status == |pib|::NB_ERR_INVALID_ENTRY_MECHANISM);
+}
