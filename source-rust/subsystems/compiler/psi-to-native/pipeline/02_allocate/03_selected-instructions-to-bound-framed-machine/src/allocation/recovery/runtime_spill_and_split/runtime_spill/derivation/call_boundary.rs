@@ -1,0 +1,607 @@
+//! Call-boundary live-range splitting and call-free natural-loop preheader
+//! reload hoisting for `runtime_spill`.
+//!
+//! When a spilled virtual register crosses a call (which clobbers all
+//! caller-saved registers), whole-range spilling forces per-block stack
+//! reloads inside hot call-free loops. Two complementary rewrites avoid that
+//! without changing the `ValidatedRuntimeSpill` receipt or inserting phis:
+//!
+//! 1. **Call-boundary split (Case 1):** Retain the original unpinned register
+//!    across all strictly call-free blocks reachable from its definition
+//!    without passing through a call/heavy-clobber, reloading from the spill
+//!    slot only after a call. The original register no longer crosses any call
+//!    and can be assigned a caller-saved register throughout the call-free
+//!    region.
+//! 2. **Call-free loop-preheader reload hoisting (Case 2):** For any call-free
+//!    natural loop `L` (defined outside `L`) whose header has a unique
+//!    non-loop predecessor `P` dominated by the definition, hoist a single
+//!    `Load*Frame` into the end of `P` and rewrite unpinned uses in `L` to
+//!    that fresh register. The fresh register never crosses any call and lives
+//!    in a caller-saved register across all iterations of `L`.
+
+use register_model::RegisterOperandAccess;
+use selected_instructions::{
+    FrameStorageSlotId, LocalStorageSlotId, SelectedBlockId, SelectedFunction, SelectedInstruction,
+    SelectedInstructionId, SelectedInstructionKind, SelectedValueTransport, VirtualRegister,
+    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+};
+
+use super::super::{BlockDominance, StorageDefinition, StoragePosition, slot};
+
+#[derive(Clone)]
+pub(crate) struct HoistedLoopReload {
+    pub preheader_block: usize,
+    pub member_blocks: Vec<usize>,
+}
+
+pub(crate) struct CallBoundaryPlan {
+    pub retained_end_of_block: Vec<bool>,
+    pub hoisted_loop_reloads: Vec<HoistedLoopReload>,
+}
+
+impl CallBoundaryPlan {
+    pub(crate) fn empty() -> Self {
+        Self {
+            retained_end_of_block: Vec::new(),
+            hoisted_loop_reloads: Vec::new(),
+        }
+    }
+}
+
+#[inline]
+fn is_call_or_heavy_clobber(inst: &SelectedInstruction) -> bool {
+    inst.kind.call_target().is_some()
+        || matches!(
+            inst.kind,
+            SelectedInstructionKind::NormalizedForeignCall { .. }
+        )
+        || inst.clobbers.len() >= 4
+}
+
+fn is_spill_slot_reload_def(function: &SelectedFunction, victim: &VirtualRegister) -> bool {
+    let def_id = match victim.origin {
+        VirtualRegisterOrigin::InstructionResult { instruction, .. }
+        | VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+        | VirtualRegisterOrigin::AbiTransport { instruction, .. } => instruction,
+        _ => return false,
+    };
+    let Some(block_idx) = function.blocks.instruction_block(def_id) else {
+        return false;
+    };
+    let Some(inst_idx) = function
+        .blocks
+        .instruction_index_in_block(block_idx, def_id)
+    else {
+        return false;
+    };
+    let Some(inst) = function.blocks[block_idx].instructions.get(inst_idx) else {
+        return false;
+    };
+    matches!(
+        inst.kind,
+        SelectedInstructionKind::Load64Frame {
+            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            ..
+        } | SelectedInstructionKind::LoadFloat64Frame {
+            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            ..
+        } | SelectedInstructionKind::PackedLoad128Frame {
+            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            ..
+        }
+    )
+}
+
+fn insert_sorted_retained(
+    retained: &mut Vec<(SelectedInstructionId, u16)>,
+    key: (SelectedInstructionId, u16),
+) {
+    if retained.last().is_none_or(|&last_key| last_key < key) {
+        retained.push(key);
+        return;
+    }
+    if let Err(idx) = retained.binary_search(&key) {
+        retained.insert(idx, key);
+    }
+}
+
+fn block_has_fixed_or_structural_end_use(
+    block: &selected_instructions::SelectedBlock,
+    register: VirtualRegisterId,
+) -> bool {
+    let term = terminator_instruction(&block.terminator);
+    if term.operands.iter().any(|op| {
+        op.virtual_register == register
+            && op.access == RegisterOperandAccess::Use
+            && op.fixed_view.is_some()
+    }) {
+        return true;
+    }
+    for succ in terminator_successors(&block.terminator) {
+        if let Some(case) = &succ.structural_case
+            && case.payloads.iter().any(|p| {
+                matches!(
+                    p.transport,
+                    selected_instructions::SelectedCasePayloadTransport::Registers {
+                        argument,
+                        ..
+                    } if argument == register
+                )
+            })
+        {
+            return true;
+        }
+        if succ.structural_bindings.iter().any(|b| match b.transport {
+            selected_instructions::SelectedStructuralTransport::ScalarReference {
+                base, ..
+            }
+            | selected_instructions::SelectedStructuralTransport::Address { base, .. } => {
+                base == selected_instructions::SelectedAddressBase::Register(register)
+            }
+            selected_instructions::SelectedStructuralTransport::WholeValue { argument, .. } => {
+                argument == register
+            }
+            _ => false,
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+fn block_has_unpinned_end_use(
+    block: &selected_instructions::SelectedBlock,
+    register: VirtualRegisterId,
+) -> bool {
+    let term = terminator_instruction(&block.terminator);
+    if term.operands.iter().any(|op| {
+        op.virtual_register == register
+            && op.access == RegisterOperandAccess::Use
+            && op.fixed_view.is_none()
+    }) {
+        return true;
+    }
+    for succ in terminator_successors(&block.terminator) {
+        if succ.bindings.iter().any(|b| {
+            matches!(
+                b.transport,
+                SelectedValueTransport::Registers { argument, .. } if argument == register
+            )
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan_call_boundary_and_loop_hoists(
+    function: &SelectedFunction,
+    register: VirtualRegisterId,
+    victim: &VirtualRegister,
+    definitions: &[StorageDefinition],
+    definition_anchors: &[Option<usize>],
+    dedicated_tie_uses: &[Vec<(usize, u16)>],
+    dominance: &BlockDominance,
+    use_positions: &mut [slot::BlockUsePositions],
+    retained_uses: &mut Vec<(SelectedInstructionId, u16)>,
+) -> CallBoundaryPlan {
+    let block_count = function.blocks.len();
+    if block_count == 0 || definitions.len() != 1 || is_spill_slot_reload_def(function, victim) {
+        return CallBoundaryPlan::empty();
+    }
+    let def = &definitions[0];
+    let def_block = def.block_index;
+    let (def_start_idx, def_is_fixed) = match (def.position, definition_anchors[0]) {
+        (StoragePosition::AfterInstruction(_), Some(idx)) => {
+            let def_inst = &function.blocks[def_block].instructions[idx];
+            let fixed = def_inst.operands.iter().any(|op| {
+                op.virtual_register == register
+                    && op.access != RegisterOperandAccess::Use
+                    && op.fixed_view.is_some()
+            });
+            (idx + 1, fixed)
+        }
+        (StoragePosition::BlockStart, _) => (0, victim.entry_fixed_view.is_some()),
+        _ => return CallBoundaryPlan::empty(),
+    };
+
+    // Quick check: if the function has no calls/heavy-clobbers at all, neither
+    // call-boundary splitting nor call-free loop hoisting around calls applies.
+    let mut first_clobber: Vec<Option<usize>> = vec![None; block_count];
+    let mut block_has_clobber: Vec<bool> = vec![false; block_count];
+    let mut any_clobber = false;
+    for (b, block) in function.blocks.iter().enumerate() {
+        for (idx, inst) in block.instructions.iter().enumerate() {
+            if is_call_or_heavy_clobber(inst) {
+                first_clobber[b] = Some(idx);
+                block_has_clobber[b] = true;
+                any_clobber = true;
+                break;
+            }
+        }
+        if !block_has_clobber[b]
+            && is_call_or_heavy_clobber(terminator_instruction(&block.terminator))
+        {
+            block_has_clobber[b] = true;
+            any_clobber = true;
+        }
+    }
+    if !any_clobber {
+        return CallBoundaryPlan::empty();
+    }
+
+    // Build CFG adjacency and predecessor lists.
+    let position = |id: SelectedBlockId| -> Option<usize> {
+        if function
+            .blocks
+            .get(id.0 as usize)
+            .is_some_and(|block| block.id == id)
+        {
+            Some(id.0 as usize)
+        } else {
+            function.block_index(id)
+        }
+    };
+    let mut adj: Vec<Vec<usize>> = Vec::with_capacity(block_count);
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    for (src, block) in function.blocks.iter().enumerate() {
+        let mut succs = Vec::new();
+        for succ in terminator_successors(&block.terminator) {
+            if let Some(tgt) = position(succ.block)
+                && !succs.contains(&tgt)
+            {
+                succs.push(tgt);
+                preds[tgt].push(src);
+            }
+        }
+        adj.push(succs);
+    }
+
+    // First clobber at or after `def_start_idx` in `def_block`.
+    let def_block_first_clobber = function.blocks[def_block].instructions[def_start_idx..]
+        .iter()
+        .position(is_call_or_heavy_clobber)
+        .map(|rel| def_start_idx + rel);
+    let def_block_has_clobber_after_def = def_block_first_clobber.is_some()
+        || is_call_or_heavy_clobber(terminator_instruction(
+            &function.blocks[def_block].terminator,
+        ));
+
+    // Count total remaining reloaded uses (instruction sites + end_of_block sites).
+    let count_reloaded_sites = |positions: &[slot::BlockUsePositions]| -> usize {
+        positions
+            .iter()
+            .map(|p| {
+                p.unpinned.len() + p.pinned.len() + p.dedicated.len() + usize::from(p.end_of_block)
+            })
+            .sum()
+    };
+
+    let mut retained_end_of_block: Vec<bool> = Vec::new();
+
+    // --- Part A: Call-Boundary Split (Case 1) ---
+    // Retain uses of `register` in strictly call-free blocks reachable from
+    // `(def_block, def_start_idx)` without passing through any call/heavy-clobber,
+    // whenever `register` actually has at least one post-clobber reloaded use.
+    if !def_is_fixed && victim.entry_fixed_view.is_none() {
+        let mut call_free_entry = vec![false; block_count];
+        let mut via_clobber_entry = vec![false; block_count];
+        let mut queue: Vec<usize> = Vec::new();
+
+        if !def_block_has_clobber_after_def {
+            for &succ in &adj[def_block] {
+                if !call_free_entry[succ] {
+                    call_free_entry[succ] = true;
+                    queue.push(succ);
+                }
+            }
+        }
+        let mut head = 0;
+        while head < queue.len() {
+            let b = queue[head];
+            head += 1;
+            if !block_has_clobber[b] {
+                for &succ in &adj[b] {
+                    if !call_free_entry[succ] {
+                        call_free_entry[succ] = true;
+                        queue.push(succ);
+                    }
+                }
+            }
+        }
+
+        // Seed `via_clobber_entry` with successors of any reachable clobber.
+        queue.clear();
+        if def_block_has_clobber_after_def {
+            for &succ in &adj[def_block] {
+                if !via_clobber_entry[succ] {
+                    via_clobber_entry[succ] = true;
+                    queue.push(succ);
+                }
+            }
+        }
+        for b in 0..block_count {
+            if call_free_entry[b] && block_has_clobber[b] {
+                for &succ in &adj[b] {
+                    if !via_clobber_entry[succ] {
+                        via_clobber_entry[succ] = true;
+                        queue.push(succ);
+                    }
+                }
+            }
+        }
+        head = 0;
+        while head < queue.len() {
+            let b = queue[head];
+            head += 1;
+            for &succ in &adj[b] {
+                if !via_clobber_entry[succ] {
+                    via_clobber_entry[succ] = true;
+                    queue.push(succ);
+                }
+            }
+        }
+
+        // Check whether at least one reloaded use lies AFTER a clobber (so
+        // retaining strictly call-free uses strictly eliminates call-crossing).
+        let mut has_post_clobber_use = false;
+        for (b, pos) in use_positions.iter().enumerate() {
+            let has_any = !pos.unpinned.is_empty()
+                || !pos.pinned.is_empty()
+                || !pos.dedicated.is_empty()
+                || pos.end_of_block;
+            if !has_any {
+                continue;
+            }
+            if b == def_block {
+                if let Some(clobber_idx) = def_block_first_clobber
+                    && (pos.unpinned.iter().any(|&i| i > clobber_idx)
+                        || pos.pinned.iter().any(|&i| i > clobber_idx)
+                        || pos.dedicated.iter().any(|&i| i > clobber_idx)
+                        || pos.end_of_block)
+                {
+                    has_post_clobber_use = true;
+                    break;
+                }
+                if def_block_has_clobber_after_def && pos.end_of_block {
+                    has_post_clobber_use = true;
+                    break;
+                }
+            } else if via_clobber_entry[b] {
+                has_post_clobber_use = true;
+                break;
+            } else if call_free_entry[b]
+                && let Some(clobber_idx) = first_clobber[b]
+                && (pos.unpinned.iter().any(|&i| i > clobber_idx)
+                    || pos.pinned.iter().any(|&i| i > clobber_idx)
+                    || pos.dedicated.iter().any(|&i| i > clobber_idx)
+                    || pos.end_of_block)
+            {
+                has_post_clobber_use = true;
+                break;
+            }
+        }
+
+        if has_post_clobber_use {
+            let mut remaining = count_reloaded_sites(use_positions);
+            let mut retained_indices = Vec::new();
+            for b in 0..block_count {
+                let (limit_idx, can_retain_end) = if b == def_block {
+                    (
+                        def_block_first_clobber.unwrap_or(usize::MAX),
+                        !def_block_has_clobber_after_def,
+                    )
+                } else if call_free_entry[b] && !via_clobber_entry[b] {
+                    (
+                        first_clobber[b].unwrap_or(usize::MAX),
+                        !block_has_clobber[b],
+                    )
+                } else {
+                    continue;
+                };
+                if remaining <= 1 {
+                    break;
+                }
+                let block = &function.blocks[b];
+                let dedicated = &dedicated_tie_uses[b];
+                retained_indices.clear();
+                for &inst_idx in &use_positions[b].unpinned {
+                    if remaining <= 1 {
+                        break;
+                    }
+                    if b == def_block && inst_idx < def_start_idx {
+                        continue;
+                    }
+                    if inst_idx >= limit_idx {
+                        break;
+                    }
+                    let inst = &block.instructions[inst_idx];
+                    let mut all_ok = true;
+                    let mut ops = Vec::new();
+                    for op in &inst.operands {
+                        if op.virtual_register != register
+                            || !matches!(
+                                op.access,
+                                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                            )
+                        {
+                            continue;
+                        }
+                        if op.fixed_view.is_some()
+                            || op.access == RegisterOperandAccess::UseDef
+                            || dedicated.binary_search(&(inst_idx, op.operand)).is_ok()
+                        {
+                            all_ok = false;
+                            break;
+                        }
+                        ops.push(op.operand);
+                    }
+                    if all_ok && !ops.is_empty() {
+                        for op_idx in ops {
+                            insert_sorted_retained(retained_uses, (inst.id, op_idx));
+                        }
+                        retained_indices.push(inst_idx);
+                        remaining -= 1;
+                    }
+                }
+                if !retained_indices.is_empty() {
+                    let mut cursor = 0;
+                    use_positions[b].unpinned.retain(|&val| {
+                        while cursor < retained_indices.len() && retained_indices[cursor] < val {
+                            cursor += 1;
+                        }
+                        retained_indices.get(cursor).copied() != Some(val)
+                    });
+                }
+                if can_retain_end
+                    && remaining > 1
+                    && use_positions[b].end_of_block
+                    && block_has_unpinned_end_use(block, register)
+                    && !block_has_fixed_or_structural_end_use(block, register)
+                {
+                    if retained_end_of_block.is_empty() {
+                        retained_end_of_block.resize(block_count, false);
+                    }
+                    retained_end_of_block[b] = true;
+                    use_positions[b].end_of_block = false;
+                    remaining -= 1;
+                }
+            }
+        }
+    }
+
+    // --- Part B: Call-Free Natural-Loop Preheader Reload Hoisting (Case 2) ---
+    // Find natural loops where every block is call-free, the definition is
+    // outside the loop, the header has a unique non-loop predecessor `P`
+    // dominated by `def_block`, and at least one reloaded use remains in the loop.
+    let mut latches_by_header: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    for (latch, succs) in adj.iter().enumerate() {
+        for &header in succs {
+            if dominance.dominates(header, latch) {
+                latches_by_header[header].push(latch);
+            }
+        }
+    }
+
+    let mut candidate_loops: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut seen_stamp = vec![0u32; block_count];
+    let mut stamp = 0u32;
+    let mut stack: Vec<usize> = Vec::new();
+    for (header, latches) in latches_by_header.iter().enumerate() {
+        if latches.is_empty() || block_has_clobber[header] || header == def_block {
+            continue;
+        }
+        stamp += 1;
+        seen_stamp[header] = stamp;
+        let mut members = vec![header];
+        let mut loop_valid = true;
+        for &latch in latches {
+            if latch == def_block || block_has_clobber[latch] || !dominance.dominates(header, latch)
+            {
+                loop_valid = false;
+                break;
+            }
+            if seen_stamp[latch] != stamp {
+                seen_stamp[latch] = stamp;
+                stack.push(latch);
+            }
+        }
+        while loop_valid && let Some(node) = stack.pop() {
+            members.push(node);
+            for &pred in &preds[node] {
+                if seen_stamp[pred] != stamp {
+                    if pred == def_block
+                        || block_has_clobber[pred]
+                        || !dominance.dominates(header, pred)
+                    {
+                        loop_valid = false;
+                        break;
+                    }
+                    seen_stamp[pred] = stamp;
+                    stack.push(pred);
+                }
+            }
+        }
+        stack.clear();
+        if !loop_valid {
+            continue;
+        }
+        // Require a unique non-loop predecessor `P` for `header`, dominated by `def_block`.
+        let mut preheader: Option<usize> = None;
+        let mut unique = true;
+        for &pred in &preds[header] {
+            if seen_stamp[pred] == stamp {
+                continue;
+            }
+            if preheader.is_some() {
+                unique = false;
+                break;
+            }
+            preheader = Some(pred);
+        }
+        let Some(preheader) = preheader else {
+            continue;
+        };
+        if !unique || !dominance.dominates(def_block, preheader) {
+            continue;
+        }
+        // Verify at least one hoistable reloaded use exists inside `members`.
+        let has_hoistable_use = members.iter().any(|&b| {
+            !use_positions[b].unpinned.is_empty()
+                || (use_positions[b].end_of_block
+                    && block_has_unpinned_end_use(&function.blocks[b], register)
+                    && !block_has_fixed_or_structural_end_use(&function.blocks[b], register))
+        });
+        if !has_hoistable_use {
+            continue;
+        }
+        members.sort_unstable();
+        candidate_loops.push((preheader, members));
+    }
+
+    // Prefer outermost (largest) call-free loops first so nested call-free loops
+    // hoist all the way to the outermost call-free loop's preheader.
+    candidate_loops.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+
+    let mut claimed = vec![false; block_count];
+    let mut hoisted_loop_reloads: Vec<HoistedLoopReload> = Vec::new();
+    for (preheader, members) in candidate_loops {
+        if claimed[preheader] || members.iter().any(|&b| claimed[b]) {
+            continue;
+        }
+        // Re-check that at least one hoistable use remains in `members`.
+        let mut hoisted_any = false;
+        for &b in &members {
+            if !use_positions[b].unpinned.is_empty() {
+                use_positions[b].unpinned.clear();
+                hoisted_any = true;
+            }
+            if use_positions[b].end_of_block
+                && block_has_unpinned_end_use(&function.blocks[b], register)
+                && !block_has_fixed_or_structural_end_use(&function.blocks[b], register)
+            {
+                use_positions[b].end_of_block = false;
+                hoisted_any = true;
+            }
+        }
+        if !hoisted_any {
+            continue;
+        }
+        for &b in &members {
+            claimed[b] = true;
+        }
+        // Mark `preheader` as reading the spill slot at end-of-block so
+        // `slot::assign` and `unit_effects` account for the hoisted reload.
+        use_positions[preheader].end_of_block = true;
+        hoisted_loop_reloads.push(HoistedLoopReload {
+            preheader_block: preheader,
+            member_blocks: members,
+        });
+    }
+
+    CallBoundaryPlan {
+        retained_end_of_block,
+        hoisted_loop_reloads,
+    }
+}

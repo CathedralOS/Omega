@@ -107,6 +107,8 @@ pub(crate) fn is_batchable_runtime_spill(
         || !admitted.assignment.elided_instructions.is_empty()
         || !admitted.assignment.elided_stores.is_empty()
         || !admitted.assignment.binding_rewrites.is_empty()
+        || !admitted.retained_end_of_block.is_empty()
+        || !admitted.hoisted_loop_reloads.is_empty()
     {
         return false;
     }
@@ -507,6 +509,36 @@ pub(crate) fn apply_runtime_spill(
                 let allow_same_slot_elision = admitted.bits_conversion.is_none()
                     && admitted.width == SpillWidth::Word
                     && !admitted.has_established_store_retains;
+                let mut preheader_reloads: Vec<(
+                    usize,
+                    LocalStorageSlotId,
+                    Vec<SelectedInstruction>,
+                )> = Vec::new();
+                let mut block_hoisted_vreg: Vec<Option<VirtualRegisterId>> = Vec::new();
+                if !admitted.hoisted_loop_reloads.is_empty() {
+                    block_hoisted_vreg.resize(admitted.block_count, None);
+                    for hoist in &admitted.hoisted_loop_reloads {
+                        let load_slot = admitted.assignment.end_of_block_slot(hoist.preheader_block);
+                        let reload = admission::reload(
+                            &admitted,
+                            load_slot,
+                            register,
+                            &mut next_instruction,
+                            &mut next_register,
+                        )?;
+                        let reloaded_vreg = reload.reload_register.id;
+                        let (registers, sequence) = reload.into_streams();
+                        virtual_registers.extend(registers);
+                        for &member in &hoist.member_blocks {
+                            block_hoisted_vreg[member] = Some(reloaded_vreg);
+                        }
+                        preheader_reloads.push((
+                            hoist.preheader_block,
+                            load_slot,
+                            sequence.into_iter().collect(),
+                        ));
+                    }
+                }
                 for block_index in 0..admitted.block_count {
                     let self_pass = admitted
                         .self_pass_edges
@@ -518,8 +550,12 @@ pub(crate) fn apply_runtime_spill(
                             .elided_instructions
                             .iter()
                             .any(|&(b, _)| b == block_index);
+                    let has_preheader_hoist = preheader_reloads
+                        .iter()
+                        .any(|(preheader, _, _)| *preheader == block_index);
                     if self_pass.is_none()
                         && !has_block_elision
+                        && !has_preheader_hoist
                         && admitted.use_blocks.binary_search(&block_index).is_err()
                         && !admitted
                             .definitions
@@ -528,6 +564,12 @@ pub(crate) fn apply_runtime_spill(
                     {
                         continue;
                     }
+                    let block_hoist_vreg = block_hoisted_vreg.get(block_index).copied().flatten();
+                    let retain_end_of_block = admitted
+                        .retained_end_of_block
+                        .get(block_index)
+                        .copied()
+                        .unwrap_or(false);
                     let shared = admitted.shared_reload[block_index];
                     let mut open_reload = None;
                     let needs_use_reloads = admitted
@@ -748,6 +790,14 @@ pub(crate) fn apply_runtime_spill(
                                         && block_dedicated_ties
                                             .binary_search(&(instruction_index, operand.operand))
                                             .is_ok();
+                                    if let Some(hoisted_vreg) = block_hoist_vreg
+                                        && operand.fixed_view.is_none()
+                                        && !dedicated
+                                        && operand.access == RegisterOperandAccess::Use
+                                    {
+                                        operand.virtual_register = hoisted_vreg;
+                                        continue;
+                                    }
                                     let load_slot = admitted
                                         .assignment
                                         .load_slot(block_index, instruction_index);
@@ -933,6 +983,19 @@ pub(crate) fn apply_runtime_spill(
                     } else {
                         instructions.extend(old_iter);
                     }
+                    if has_preheader_hoist {
+                        for (preheader, load_slot, sequence) in &mut preheader_reloads {
+                            if *preheader != block_index {
+                                continue;
+                            }
+                            let before_len = instructions.len();
+                            instructions.extend(std::mem::take(sequence));
+                            if *load_slot != private_slot && instructions.len() > before_len {
+                                slot_entries_mut(&mut reused_reloads, *load_slot)
+                                    .push((block_index, instructions[before_len].id));
+                            }
+                        }
+                    }
                     // Share one unpinned end-of-block reload across terminator operands
                     // and all outgoing successor edges of this block so multi-successor
                     // branches feeding a common `SameHomeComponent` diamond never create
@@ -970,6 +1033,15 @@ pub(crate) fn apply_runtime_spill(
                             || operand.access != RegisterOperandAccess::Use
                         {
                             continue;
+                        }
+                        if operand.fixed_view.is_none() {
+                            if retain_end_of_block {
+                                continue;
+                            }
+                            if let Some(hoisted_vreg) = block_hoist_vreg {
+                                operand.virtual_register = hoisted_vreg;
+                                continue;
+                            }
                         }
                         operand.virtual_register =
                             end_of_block_reload(register, operand.fixed_view.is_none())?;
@@ -1014,7 +1086,14 @@ pub(crate) fn apply_runtime_spill(
                             {
                                 continue;
                             }
-                            let reloaded = end_of_block_reload(register, true)?;
+                            if retain_end_of_block {
+                                continue;
+                            }
+                            let reloaded = if let Some(hoisted_vreg) = block_hoist_vreg {
+                                hoisted_vreg
+                            } else {
+                                end_of_block_reload(register, true)?
+                            };
                             let SelectedValueTransport::Registers { argument, .. } =
                                 &mut binding.transport
                             else {
