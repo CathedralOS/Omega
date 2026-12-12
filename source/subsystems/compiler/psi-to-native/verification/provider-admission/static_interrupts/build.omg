@@ -1,0 +1,8 @@
+use static_interrupts_test.omg as sitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_static_interrupts" };
+    _ = builder.tests.group::<|sitest|::StaticInterruptsTests::run>();
+}

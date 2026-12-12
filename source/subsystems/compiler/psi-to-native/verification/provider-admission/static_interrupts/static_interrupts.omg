@@ -1,0 +1,2313 @@
+/*
+1:1 structurally total Omega port of
+`source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/entries/static_interrupts/static_interrupts.rs`.
+
+Covers:
+- `insert_unique_sorted_u64` (ascending fast path + binary search)
+- `require_helper_associations` (helper-boundary fast path, guarded sort/dedup,
+  reached non-Install static interrupt helper coverage verification)
+- `admit_static_interrupts` (identity/empty/wasm gates, guarded operation,
+  registration, and callback sorting with duplicate refusal, per-proposal
+  installation/callback/custody/registrar/binder/geometry verification,
+  unique application & placement checks, reached handler completeness)
+- `settle_static_interrupts` (cohort identity, guarded scope/helper/boundary
+  sorting with duplicate & conflict refusal, zero-interrupt-boundary fast path,
+  plan operation scope & helper binding, guarded execution conflict/dedup,
+  and physical policy classification + settlement emission)
+
+All loops are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_OPS: u64 = 32;
+public const MAX_BOUNDARIES: u64 = 16;
+public const MAX_REGISTRATIONS: u64 = 16;
+public const MAX_CALLBACKS: u64 = 32;
+public const MAX_PROPOSALS: u64 = 16;
+public const MAX_HELPERS: u64 = 16;
+public const MAX_SCOPES: u64 = 16;
+public const MAX_BINDERS: u64 = 16;
+public const MAX_EXECUTIONS: u64 = 16;
+
+// Static interrupt operation kinds (0 = none / not a static interrupt op).
+public const SI_OP_NONE: u64 = 0;
+public const SI_OP_INSTALL: u64 = 1;
+public const SI_OP_READ_VECTOR: u64 = 2;
+public const SI_OP_END_OF_INTERRUPT: u64 = 3;
+public const SI_OP_ENABLE: u64 = 4;
+
+// Operation kind tags.
+public const OP_KIND_OTHER: u64 = 0;
+public const OP_KIND_BOUNDARY_CALL: u64 = 1;
+
+// Admission / settlement status codes.
+public const SI_OK: u64 = 0;
+public const SI_ERR_HELPER_UNCOVERED: u64 = 1;
+public const SI_ERR_PROGRAM_MISMATCH: u64 = 2;
+public const SI_ERR_WASM_UNSUPPORTED: u64 = 3;
+public const SI_ERR_DUPLICATE_OPERATION: u64 = 4;
+public const SI_ERR_DUPLICATE_REGISTRATION: u64 = 5;
+public const SI_ERR_DUPLICATE_CALLBACK: u64 = 6;
+public const SI_ERR_NO_REGISTRATION: u64 = 7;
+public const SI_ERR_NO_OPERATION: u64 = 8;
+public const SI_ERR_INSTALLER_CHANGED: u64 = 9;
+public const SI_ERR_CALLBACK_ABSENT: u64 = 10;
+public const SI_ERR_CALLBACK_CONTRACT_CHANGED: u64 = 11;
+public const SI_ERR_PLACEMENT_IDENTITY_CHANGED: u64 = 12;
+public const SI_ERR_OCCURRENCE_MISSING: u64 = 13;
+public const SI_ERR_OCCURRENCE_CHANGED: u64 = 14;
+public const SI_ERR_UNREACHED_NON_ENTRY: u64 = 15;
+public const SI_ERR_CUSTODY_REFUSED: u64 = 16;
+public const SI_ERR_REGISTRAR_MISSING: u64 = 17;
+public const SI_ERR_MATERIALIZATION_MISSING: u64 = 18;
+public const SI_ERR_REGISTRAR_PLAN_CHANGED: u64 = 19;
+public const SI_ERR_BINDER_NOT_UNIQUE: u64 = 20;
+public const SI_ERR_BINDER_CONTRACT_CHANGED: u64 = 21;
+public const SI_ERR_GEOMETRY_CHANGED: u64 = 22;
+public const SI_ERR_DUPLICATE_APP_OR_PLACEMENT: u64 = 23;
+public const SI_ERR_MISSING_REACHED_HANDLER: u64 = 24;
+public const SI_ERR_COHORT_PSI_MISMATCH: u64 = 25;
+public const SI_ERR_DUPLICATE_SCOPE: u64 = 26;
+public const SI_ERR_CONFLICTING_HELPER_KIND: u64 = 27;
+public const SI_ERR_DUPLICATE_BOUNDARY: u64 = 28;
+public const SI_ERR_NO_ADMITTED_SCOPE: u64 = 29;
+public const SI_ERR_SCOPE_BOUNDARY_CHANGED: u64 = 30;
+public const SI_ERR_NO_ADMITTED_HELPER: u64 = 31;
+public const SI_ERR_HELPER_KIND_CHANGED: u64 = 32;
+public const SI_ERR_CONFLICTING_EXECUTION_KIND: u64 = 33;
+public const SI_ERR_POLICY_REFUSED: u64 = 34;
+public const SI_ERR_CATALOG_ABSENT: u64 = 35;
+
+public data OperationSite [copy] {
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data BoundaryDecl [copy] {
+    boundary_id: u64;
+    static_interrupt_op: u64;
+    policy_allowed: bool;
+    in_catalog: bool;
+}
+
+public data ModuleOperation [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    kind: u64;
+    boundary_id: u64;
+}
+
+public data CheckedCallback [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    application_index: u64;
+    entry_admitted: bool;
+    registrar_machine: u64;
+    registrar_op: u64;
+    static_machine_ordinal: u64;
+    requirement: u64;
+    body_contract: u64;
+}
+
+public data CheckedRegistration [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    installer_boundary: u64;
+    registrar_boundary: u64;
+    registrar_app_id: u64;
+}
+
+public data RetainedOccurrence [copy] {
+    present: bool;
+    application_index: u64;
+    terminal_operation: u64;
+    callback_thunk_identity: u64;
+    boundary_entry_plan: u64;
+    entry_parameters_hash: u64;
+    thunk_entry: u64;
+    custody_ok: bool;
+}
+
+public data SelectedRegistrar [copy] {
+    present: bool;
+    boundary_id: u64;
+    application_id: u64;
+    commitment: u64;
+    plan_id: u64;
+    expected_geometry_hash: u64;
+}
+
+public data RegistrarBinder [copy] {
+    registrar_boundary: u64;
+    registrar_app_id: u64;
+    static_machine_ordinal: u64;
+    requirement_identity: u64;
+    binder_id: u64;
+    requirement_id: u64;
+    invokes_synchronously: bool;
+}
+
+public data Materialization [copy] {
+    present: bool;
+    registrar_app_id: u64;
+    registrar_commitment: u64;
+    registrar_plan_id: u64;
+    binder_id: u64;
+    requirement_id: u64;
+    registrar_invokes_callback: bool;
+    destination_geometry_hash: u64;
+}
+
+public data InstalledInterruptProposal [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    placement_index: u64;
+    callback_caller_psi: u64;
+    callback_thunk_placement: u64;
+    callback_thunk_identity: u64;
+    application_index: u64;
+    static_machine_ordinal: u64;
+    canonical_requirement_overload: u64;
+    contract_commitment: u64;
+    boundary_entry_plan: u64;
+    entry_parameters_hash: u64;
+    materialization: Materialization;
+}
+
+public data AdmittedHelperRow [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    kind: u64;
+}
+
+public data AdmittedScopeRow [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    boundary_id: u64;
+}
+
+public data PlanOperation [copy] {
+    machine_id: u64;
+    psi_operation: u64;
+    kind: u64;
+    boundary_id: u64;
+}
+
+public data ExecutionPair [copy] {
+    boundary_id: u64;
+    operation_kind: u64;
+}
+
+public data AdmitInput [copy] {
+    plan_psi: u64;
+    artifact_psi: u64;
+    plan_entry: u64;
+    is_wasm: bool;
+    reached: [OperationSite; 32];
+    reached_len: u64;
+    boundaries: [BoundaryDecl; 16];
+    boundaries_len: u64;
+    operations: [ModuleOperation; 32];
+    operations_len: u64;
+    registrations: [CheckedRegistration; 16];
+    registrations_len: u64;
+    callbacks: [CheckedCallback; 32];
+    callbacks_len: u64;
+    helpers: [AdmittedHelperRow; 16];
+    helpers_len: u64;
+    proposals: [InstalledInterruptProposal; 16];
+    proposals_len: u64;
+    occurrences: [RetainedOccurrence; 16];
+    registrars: [SelectedRegistrar; 16];
+    registrars_len: u64;
+    binders: [RegistrarBinder; 16];
+    binders_len: u64;
+}
+
+public data AdmitResult [copy] {
+    status: u64;
+    admitted_count: u64;
+    admitted_apps: [u64; 16];
+    admitted_placements: [u64; 16];
+    empty_fast_path: bool;
+}
+
+public data SettleInput [copy] {
+    plan_psi: u64;
+    cohort_psi: u64;
+    scopes: [AdmittedScopeRow; 16];
+    scopes_len: u64;
+    helpers: [AdmittedHelperRow; 16];
+    helpers_len: u64;
+    boundaries: [BoundaryDecl; 16];
+    boundaries_len: u64;
+    plan_ops: [PlanOperation; 32];
+    plan_ops_len: u64;
+}
+
+public data SettleResult [copy] {
+    status: u64;
+    settlement_count: u64;
+    settlements: [ExecutionPair; 16];
+    fast_path_skipped_ops: bool;
+}
+
+data BinderSearch [copy] {
+    count: u64;
+    first_idx: u64;
+}
+
+// =========================================================================
+// Pure helpers & comparators
+// =========================================================================
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    transition v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+machine site_lt(
+    a: OperationSite,
+    b: OperationSite
+) -> bool {
+    transition a.machine_id < b.machine_id {
+        true -> true,
+        _ -> (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+    }
+}
+
+machine site_eq(
+    a: OperationSite,
+    b: OperationSite
+) -> bool {
+    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+}
+
+machine cb_key_lt(
+    a: CheckedCallback,
+    b: CheckedCallback
+) -> bool {
+    transition a.machine_id < b.machine_id {
+        true -> true,
+        _ ->
+            match a.machine_id == b.machine_id {
+                true ->
+                    match a.operation_id < b.operation_id {
+                        true -> true,
+                        _ -> (a.operation_id == b.operation_id && a.application_index < b.application_index)
+                    },
+                _ -> false
+            }
+    }
+}
+
+machine cb_key_eq(
+    a: CheckedCallback,
+    b: CheckedCallback
+) -> bool {
+    a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.application_index == b.application_index
+}
+
+machine helper_lt(
+    a: AdmittedHelperRow,
+    b: AdmittedHelperRow
+) -> bool {
+    transition a.machine_id < b.machine_id {
+        true -> true,
+        _ ->
+            match a.machine_id == b.machine_id {
+                true ->
+                    match a.operation_id < b.operation_id {
+                        true -> true,
+                        _ -> (a.operation_id == b.operation_id && a.kind < b.kind)
+                    },
+                _ -> false
+            }
+    }
+}
+
+machine exec_lt(
+    a: ExecutionPair,
+    b: ExecutionPair
+) -> bool {
+    transition a.boundary_id < b.boundary_id {
+        true -> true,
+        _ -> (a.boundary_id == b.boundary_id && a.operation_kind < b.operation_kind)
+    }
+}
+
+// =========================================================================
+// Sorted unique u64 insertion (mirrors Rust `insert_unique_sorted`)
+// =========================================================================
+
+machine bsearch_u64(
+    arr: @[u64; 16],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid] < target {
+                        true -> bsearch_u64(arr, mid + 1, hi, target),
+                        _ -> bsearch_u64(arr, lo, mid, target)
+                    },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine shift_u64_right(
+    arr: @mutable [u64; 16],
+    pos: u64,
+    idx: u64
+)
+    requires pos <= idx && idx < 16
+    terminates by idx - pos
+{
+    transition idx > pos {
+        true -> {
+            arr[idx] = arr[idx - 1];
+            shift_u64_right(arr, pos, idx - 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine insert_unique_sorted_u64(
+    arr: @mutable [u64; 16],
+    len: @mutable u64,
+    value: u64
+) -> bool {
+    let n: u64 = clamp_u64($len, 16);
+    transition n >= 16 {
+        true -> false,
+        _ ->
+            match n > 0 && arr[n - 1] < value {
+                true -> {
+                    arr[n] = value;
+                    $len = n + 1;
+                    true
+                },
+                _ -> {
+                    let pos: u64 = bsearch_u64(arr, 0, n, value);
+                    match pos < n && arr[pos] == value {
+                        true -> false,
+                        _ ->
+                            match pos <= n {
+                                true -> {
+                                    shift_u64_right(arr, pos, n);
+                                    arr[pos] = value;
+                                    $len = n + 1;
+                                    true
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine contains_sorted_u64(
+    arr: @[u64; 16],
+    len: u64,
+    target: u64
+) -> bool {
+    let n: u64 = clamp_u64(len, 16);
+    let pos: u64 = bsearch_u64(arr, 0, n, target);
+    pos < n && arr[pos] == target
+}
+
+// =========================================================================
+// Binary search over OperationSite slices (len <= 32 or len <= 16)
+// =========================================================================
+
+machine bsearch_site_32(
+    arr: @[OperationSite; 32],
+    lo: u64,
+    hi: u64,
+    target: OperationSite
+) -> bool
+    requires lo <= hi && hi <= 32
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match site_eq(arr[mid], target) {
+                        true -> true,
+                        _ ->
+                            match site_lt(arr[mid], target) {
+                                true -> bsearch_site_32(arr, mid + 1, hi, target),
+                                _ -> bsearch_site_32(arr, lo, mid, target)
+                            }
+                    },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine bsearch_site_16(
+    arr: @[OperationSite; 16],
+    lo: u64,
+    hi: u64,
+    target: OperationSite
+) -> bool
+    requires lo <= hi && hi <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match site_eq(arr[mid], target) {
+                        true -> true,
+                        _ ->
+                            match site_lt(arr[mid], target) {
+                                true -> bsearch_site_16(arr, mid + 1, hi, target),
+                                _ -> bsearch_site_16(arr, lo, mid, target)
+                            }
+                    },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// =========================================================================
+// Guarded sort + dedup for OperationSite[16] (`covered`)
+// =========================================================================
+
+machine sites_16_is_sorted(
+    arr: @[OperationSite; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && site_lt(arr[i], arr[i - 1]) {
+                true -> false,
+                _ -> sites_16_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_site_16_step(
+    arr: @mutable [OperationSite; 16],
+    j: u64,
+    key: OperationSite
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && site_lt(key, arr[j - 1]) {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_site_16_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_sites_16_loop(
+    arr: @mutable [OperationSite; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: OperationSite = arr[i];
+            insert_site_16_step(arr, i, key);
+            sort_sites_16_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dedup_sites_16_loop(
+    arr: @mutable [OperationSite; 16],
+    read: u64,
+    write: u64,
+    n: u64
+) -> u64
+    requires read <= n && write <= read && n <= 16
+    ensures result <= n
+    terminates by n - read
+{
+    transition read < n {
+        true ->
+            match write > 0 && site_eq(arr[read], arr[write - 1]) {
+                true -> dedup_sites_16_loop(arr, read + 1, write, n),
+                _ -> {
+                    arr[write] = arr[read];
+                    dedup_sites_16_loop(arr, read + 1, write + 1, n)
+                }
+            },
+        _ -> write
+    }
+}
+
+// =========================================================================
+// Guarded sort + duplicate checks for operations, registrations, callbacks
+// =========================================================================
+
+machine ops_is_sorted(
+    arr: @[ModuleOperation; 32],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 32
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let a: OperationSite = OperationSite {
+                machine_id: arr[i].machine_id,
+                operation_id: arr[i].operation_id
+            };
+            match i > 0 {
+                true -> {
+                    let prev: OperationSite = OperationSite {
+                        machine_id: arr[i - 1].machine_id,
+                        operation_id: arr[i - 1].operation_id
+                    };
+                    match site_lt(a, prev) {
+                        true -> false,
+                        _ -> ops_is_sorted(arr, i + 1, n)
+                    }
+                },
+                _ -> ops_is_sorted(arr, i + 1, n)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine insert_op_step(
+    arr: @mutable [ModuleOperation; 32],
+    j: u64,
+    key: ModuleOperation
+)
+    requires j < 32
+    terminates by j
+{
+    transition j > 0 {
+        true -> {
+            let ks: OperationSite = OperationSite { machine_id: key.machine_id, operation_id: key.operation_id };
+            let ps: OperationSite = OperationSite {
+                machine_id: arr[j - 1].machine_id,
+                operation_id: arr[j - 1].operation_id
+            };
+            match site_lt(ks, ps) {
+                true -> {
+                    arr[j] = arr[j - 1];
+                    insert_op_step(arr, j - 1, key)
+                },
+                _ -> {
+                    arr[j] = key;
+                }
+            }
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_ops_loop(
+    arr: @mutable [ModuleOperation; 32],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 32
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: ModuleOperation = arr[i];
+            insert_op_step(arr, i, key);
+            sort_ops_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine ops_has_dup(
+    arr: @[ModuleOperation; 32],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 32
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].machine_id == arr[i - 1].machine_id && arr[i].operation_id == arr[i - 1].operation_id {
+                true -> true,
+                _ -> ops_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine bsearch_op(
+    arr: @[ModuleOperation; 32],
+    lo: u64,
+    hi: u64,
+    target: OperationSite
+) -> u64
+    requires lo <= hi && hi <= 32
+    ensures result <= 32
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let ms: OperationSite = OperationSite {
+                        machine_id: arr[mid].machine_id,
+                        operation_id: arr[mid].operation_id
+                    };
+                    match site_eq(ms, target) {
+                        true -> mid,
+                        _ ->
+                            match site_lt(ms, target) {
+                                true -> bsearch_op(arr, mid + 1, hi, target),
+                                _ -> bsearch_op(arr, lo, mid, target)
+                            }
+                    }
+                },
+                _ -> 32
+            }
+        },
+        _ -> 32
+    }
+}
+
+machine regs_is_sorted(
+    arr: @[CheckedRegistration; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 {
+                true -> {
+                    let cur: OperationSite = OperationSite {
+                        machine_id: arr[i].machine_id,
+                        operation_id: arr[i].operation_id
+                    };
+                    let prev: OperationSite = OperationSite {
+                        machine_id: arr[i - 1].machine_id,
+                        operation_id: arr[i - 1].operation_id
+                    };
+                    match site_lt(cur, prev) {
+                        true -> false,
+                        _ -> regs_is_sorted(arr, i + 1, n)
+                    }
+                },
+                _ -> regs_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_reg_step(
+    arr: @mutable [CheckedRegistration; 16],
+    j: u64,
+    key: CheckedRegistration
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 {
+        true -> {
+            let ks: OperationSite = OperationSite { machine_id: key.machine_id, operation_id: key.operation_id };
+            let ps: OperationSite = OperationSite {
+                machine_id: arr[j - 1].machine_id,
+                operation_id: arr[j - 1].operation_id
+            };
+            match site_lt(ks, ps) {
+                true -> {
+                    arr[j] = arr[j - 1];
+                    insert_reg_step(arr, j - 1, key)
+                },
+                _ -> {
+                    arr[j] = key;
+                }
+            }
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_regs_loop(
+    arr: @mutable [CheckedRegistration; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: CheckedRegistration = arr[i];
+            insert_reg_step(arr, i, key);
+            sort_regs_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine regs_has_dup(
+    arr: @[CheckedRegistration; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].machine_id == arr[i - 1].machine_id && arr[i].operation_id == arr[i - 1].operation_id {
+                true -> true,
+                _ -> regs_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine bsearch_reg(
+    arr: @[CheckedRegistration; 16],
+    lo: u64,
+    hi: u64,
+    target: OperationSite
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let ms: OperationSite = OperationSite {
+                        machine_id: arr[mid].machine_id,
+                        operation_id: arr[mid].operation_id
+                    };
+                    match site_eq(ms, target) {
+                        true -> mid,
+                        _ ->
+                            match site_lt(ms, target) {
+                                true -> bsearch_reg(arr, mid + 1, hi, target),
+                                _ -> bsearch_reg(arr, lo, mid, target)
+                            }
+                    }
+                },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+machine cbs_is_sorted(
+    arr: @[CheckedCallback; 32],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 32
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && cb_key_lt(arr[i], arr[i - 1]) {
+                true -> false,
+                _ -> cbs_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_cb_step(
+    arr: @mutable [CheckedCallback; 32],
+    j: u64,
+    key: CheckedCallback
+)
+    requires j < 32
+    terminates by j
+{
+    transition j > 0 && cb_key_lt(key, arr[j - 1]) {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_cb_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_cbs_loop(
+    arr: @mutable [CheckedCallback; 32],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 32
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: CheckedCallback = arr[i];
+            insert_cb_step(arr, i, key);
+            sort_cbs_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine cbs_has_dup(
+    arr: @[CheckedCallback; 32],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 32
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && cb_key_eq(arr[i], arr[i - 1]) {
+                true -> true,
+                _ -> cbs_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine bsearch_cb(
+    arr: @[CheckedCallback; 32],
+    lo: u64,
+    hi: u64,
+    target: CheckedCallback
+) -> u64
+    requires lo <= hi && hi <= 32
+    ensures result <= 32
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match cb_key_eq(arr[mid], target) {
+                        true -> mid,
+                        _ ->
+                            match cb_key_lt(arr[mid], target) {
+                                true -> bsearch_cb(arr, mid + 1, hi, target),
+                                _ -> bsearch_cb(arr, lo, mid, target)
+                            }
+                    },
+                _ -> 32
+            }
+        },
+        _ -> 32
+    }
+}
+
+// =========================================================================
+// require_helper_associations
+// =========================================================================
+
+machine has_non_install_si_boundary(
+    boundaries: @[BoundaryDecl; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match boundaries[i].static_interrupt_op != SI_OP_NONE && boundaries[i].static_interrupt_op != SI_OP_INSTALL {
+                true -> true,
+                _ -> has_non_install_si_boundary(boundaries, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine find_boundary_linear(
+    boundaries: @[BoundaryDecl; 16],
+    i: u64,
+    n: u64,
+    bid: u64
+) -> u64
+    requires i <= n && n <= 16
+    ensures result <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match boundaries[i].boundary_id == bid {
+                true -> i,
+                _ -> find_boundary_linear(boundaries, i + 1, n, bid)
+            },
+        _ -> 16
+    }
+}
+
+machine fill_covered_loop(
+    helpers: @[AdmittedHelperRow; 16],
+    covered: @mutable [OperationSite; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            covered[i] = OperationSite {
+                machine_id: helpers[i].machine_id,
+                operation_id: helpers[i].operation_id
+            };
+            fill_covered_loop(helpers, covered, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine check_reached_helpers_loop(
+    input: @AdmitInput,
+    covered: @[OperationSite; 16],
+    covered_len: u64,
+    i: u64,
+    ops_n: u64,
+    reached_n: u64,
+    b_n: u64
+) -> u64
+    requires i <= ops_n && ops_n <= 32 && reached_n <= 32 && b_n <= 16 && covered_len <= 16
+    terminates by ops_n - i
+{
+    transition i < ops_n {
+        true -> {
+            let op: ModuleOperation = input.operations[i];
+            let site: OperationSite = OperationSite { machine_id: op.machine_id, operation_id: op.operation_id };
+            match op.kind == OP_KIND_BOUNDARY_CALL && bsearch_site_32(@input.reached, 0, reached_n, site) {
+                true -> {
+                    let b_idx: u64 = find_boundary_linear(@input.boundaries, 0, b_n, op.boundary_id);
+                    match b_idx < b_n {
+                        true -> {
+                            let sk: u64 = input.boundaries[b_idx].static_interrupt_op;
+                            match sk != SI_OP_NONE && sk != SI_OP_INSTALL && !bsearch_site_16(covered, 0, covered_len, site) {
+                                true -> SI_ERR_HELPER_UNCOVERED,
+                                _ -> check_reached_helpers_loop(input, covered, covered_len, i + 1, ops_n, reached_n, b_n)
+                            }
+                        },
+                        _ -> check_reached_helpers_loop(input, covered, covered_len, i + 1, ops_n, reached_n, b_n)
+                    }
+                },
+                _ -> check_reached_helpers_loop(input, covered, covered_len, i + 1, ops_n, reached_n, b_n)
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+public machine require_helper_associations(
+    input: @AdmitInput
+) -> u64 {
+    let reached_n: u64 = clamp_u64(input.reached_len, MAX_OPS);
+    let b_n: u64 = clamp_u64(input.boundaries_len, MAX_BOUNDARIES);
+    let ops_n: u64 = clamp_u64(input.operations_len, MAX_OPS);
+    let helpers_n: u64 = clamp_u64(input.helpers_len, MAX_HELPERS);
+    transition reached_n == 0 || !has_non_install_si_boundary(@input.boundaries, 0, b_n) {
+        true -> SI_OK,
+        _ -> {
+            mutable covered: [OperationSite; 16];
+            fill_covered_loop(@input.helpers, @mutable covered, 0, helpers_n);
+            mutable covered_len: u64 = helpers_n;
+            match helpers_n > 1 {
+                true -> {
+                    match sites_16_is_sorted(@covered, 1, helpers_n) {
+                        true -> {
+                        },
+                        _ -> sort_sites_16_loop(@mutable covered, 1, helpers_n)
+                    };
+                    covered_len = dedup_sites_16_loop(@mutable covered, 0, 0, helpers_n);
+                },
+                _ -> {
+                }
+            };
+            check_reached_helpers_loop(input, @covered, covered_len, 0, ops_n, reached_n, b_n)
+        }
+    }
+}
+
+// =========================================================================
+// admit_static_interrupts helpers
+// =========================================================================
+
+machine any_registration_reached(
+    regs: @[CheckedRegistration; 16],
+    i: u64,
+    n: u64,
+    reached: @[OperationSite; 32],
+    reached_n: u64
+) -> bool
+    requires i <= n && n <= 16 && reached_n <= 32
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let site: OperationSite = OperationSite {
+                machine_id: regs[i].machine_id,
+                operation_id: regs[i].operation_id
+            };
+            match bsearch_site_32(reached, 0, reached_n, site) {
+                true -> true,
+                _ -> any_registration_reached(regs, i + 1, n, reached, reached_n)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine find_selected_registrar(
+    registrars: @[SelectedRegistrar; 16],
+    i: u64,
+    n: u64,
+    boundary_id: u64,
+    app_id: u64
+) -> u64
+    requires i <= n && n <= 16
+    ensures result <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match registrars[i].present && registrars[i].boundary_id == boundary_id && registrars[i].application_id == app_id {
+                true -> i,
+                _ -> find_selected_registrar(registrars, i + 1, n, boundary_id, app_id)
+            },
+        _ -> 16
+    }
+}
+
+machine find_matching_binders(
+    binders: @[RegistrarBinder; 16],
+    i: u64,
+    n: u64,
+    reg_boundary: u64,
+    reg_app_id: u64,
+    ordinal: u64,
+    req: u64,
+    acc: BinderSearch
+) -> BinderSearch
+    requires i <= n && n <= 16 && acc.count <= i
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let row: RegistrarBinder = binders[i];
+            match row.registrar_boundary == reg_boundary && row.registrar_app_id == reg_app_id && row.static_machine_ordinal == ordinal && row.requirement_identity == req {
+                true -> {
+                    let next_first: u64 = match acc.count == 0 {
+                        true -> i,
+                        _ -> acc.first_idx
+                    };
+                    let next_acc: BinderSearch = BinderSearch { count: acc.count + 1, first_idx: next_first };
+                    find_matching_binders(binders, i + 1, n, reg_boundary, reg_app_id, ordinal, req, next_acc)
+                },
+                _ -> find_matching_binders(binders, i + 1, n, reg_boundary, reg_app_id, ordinal, req, acc)
+            }
+        },
+        _ -> acc
+    }
+}
+
+machine check_single_proposal(
+    input: @AdmitInput,
+    proposal: InstalledInterruptProposal,
+    ops: @[ModuleOperation; 32],
+    ops_n: u64,
+    regs: @[CheckedRegistration; 16],
+    regs_n: u64,
+    cbs: @[CheckedCallback; 32],
+    cbs_n: u64,
+    reached_n: u64,
+    reg_sel_n: u64,
+    binders_n: u64
+) -> u64
+    requires ops_n <= 32 && regs_n <= 16 && cbs_n <= 32 && reached_n <= 32 && reg_sel_n <= 16 && binders_n <= 16
+{
+    let site: OperationSite = OperationSite {
+        machine_id: proposal.machine_id,
+        operation_id: proposal.operation_id
+    };
+    let r_idx: u64 = bsearch_reg(regs, 0, regs_n, site);
+    transition r_idx >= regs_n {
+        true -> SI_ERR_NO_REGISTRATION,
+        _ -> {
+            let reg: CheckedRegistration = regs[r_idx];
+            let o_idx: u64 = bsearch_op(ops, 0, ops_n, site);
+            match o_idx >= ops_n {
+                true -> SI_ERR_NO_OPERATION,
+                _ -> {
+                    let op: ModuleOperation = ops[o_idx];
+                    match op.kind != OP_KIND_BOUNDARY_CALL || op.boundary_id != reg.installer_boundary {
+                        true -> SI_ERR_INSTALLER_CHANGED,
+                        _ -> {
+                            mutable cb_needle: CheckedCallback;
+                            cb_needle.machine_id = proposal.machine_id;
+                            cb_needle.operation_id = proposal.operation_id;
+                            cb_needle.application_index = proposal.application_index;
+                            let cb_idx: u64 = bsearch_cb(cbs, 0, cbs_n, cb_needle);
+                            match cb_idx >= cbs_n {
+                                true -> SI_ERR_CALLBACK_ABSENT,
+                                _ -> {
+                                    let cb: CheckedCallback = cbs[cb_idx];
+                                    match !cb.entry_admitted || cb.registrar_machine != proposal.machine_id || cb.registrar_op != proposal.operation_id
+                                            || cb.static_machine_ordinal != proposal.static_machine_ordinal || cb.requirement != proposal.canonical_requirement_overload
+                                            || cb.body_contract != proposal.contract_commitment {
+                                        true -> SI_ERR_CALLBACK_CONTRACT_CHANGED,
+                                        _ ->
+                                            match proposal.callback_caller_psi != input.plan_psi || proposal.callback_thunk_placement != proposal.placement_index {
+                                                true -> SI_ERR_PLACEMENT_IDENTITY_CHANGED,
+                                                _ ->
+                                                    match proposal.placement_index >= 16 {
+                                                        true -> SI_ERR_OCCURRENCE_MISSING,
+                                                        _ -> {
+                                                            let occ: RetainedOccurrence = input.occurrences[proposal.placement_index];
+                                                            match !occ.present {
+                                                                true -> SI_ERR_OCCURRENCE_MISSING,
+                                                                _ ->
+                                                                    match occ.application_index != proposal.application_index || occ.terminal_operation != proposal.operation_id
+                                                                            || occ.callback_thunk_identity != proposal.callback_thunk_identity
+                                                                            || occ.boundary_entry_plan != proposal.boundary_entry_plan || occ.entry_parameters_hash != proposal.entry_parameters_hash {
+                                                                        true -> SI_ERR_OCCURRENCE_CHANGED,
+                                                                        _ ->
+                                                                            match !bsearch_site_32(@input.reached, 0, reached_n, site) && occ.thunk_entry != input.plan_entry {
+                                                                                true -> SI_ERR_UNREACHED_NON_ENTRY,
+                                                                                _ ->
+                                                                                    match !occ.custody_ok {
+                                                                                        true -> SI_ERR_CUSTODY_REFUSED,
+                                                                                        _ -> {
+                                                                                            let sel_idx: u64 = find_selected_registrar(
+                                                                                                @input.registrars,
+                                                                                                0,
+                                                                                                reg_sel_n,
+                                                                                                reg.registrar_boundary,
+                                                                                                reg.registrar_app_id
+                                                                                            );
+                                                                                            match sel_idx >= reg_sel_n {
+                                                                                                true -> SI_ERR_REGISTRAR_MISSING,
+                                                                                                _ -> {
+                                                                                                    let sel: SelectedRegistrar = input.registrars[sel_idx];
+                                                                                                    let mat: Materialization = proposal.materialization;
+                                                                                                    match !mat.present {
+                                                                                                        true -> SI_ERR_MATERIALIZATION_MISSING,
+                                                                                                        _ ->
+                                                                                                            match mat.registrar_app_id != sel.application_id
+                                                                                                                    || mat.registrar_commitment != sel.commitment
+                                                                                                                    || mat.registrar_plan_id != sel.plan_id {
+                                                                                                                true -> SI_ERR_REGISTRAR_PLAN_CHANGED,
+                                                                                                                _ -> {
+                                                                                                                    let found: BinderSearch = find_matching_binders(
+                                                                                                                        @input.binders,
+                                                                                                                        0,
+                                                                                                                        binders_n,
+                                                                                                                        reg.registrar_boundary,
+                                                                                                                        sel.application_id,
+                                                                                                                        cb.static_machine_ordinal,
+                                                                                                                        cb.requirement,
+                                                                                                                        BinderSearch { count: 0, first_idx: 16 }
+                                                                                                                    );
+                                                                                                                    match found.count != 1 || found.first_idx >= binders_n {
+                                                                                                                        true -> SI_ERR_BINDER_NOT_UNIQUE,
+                                                                                                                        _ -> {
+                                                                                                                            let b: RegistrarBinder = input.binders[found.first_idx];
+                                                                                                                            match b.binder_id != mat.binder_id
+                                                                                                                                    || b.requirement_id != mat.requirement_id
+                                                                                                                                    || b.invokes_synchronously != mat.registrar_invokes_callback {
+                                                                                                                                true ->
+                                                                                                                                    SI_ERR_BINDER_CONTRACT_CHANGED,
+                                                                                                                                _ ->
+                                                                                                                                    match sel.expected_geometry_hash != mat.destination_geometry_hash {
+                                                                                                                                        true ->
+                                                                                                                                            SI_ERR_GEOMETRY_CHANGED,
+                                                                                                                                        _ -> SI_OK
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_proposals_loop(
+    input: @AdmitInput,
+    i: u64,
+    props_n: u64,
+    ops: @[ModuleOperation; 32],
+    ops_n: u64,
+    regs: @[CheckedRegistration; 16],
+    regs_n: u64,
+    cbs: @[CheckedCallback; 32],
+    cbs_n: u64,
+    reached_n: u64,
+    reg_sel_n: u64,
+    binders_n: u64,
+    apps: @mutable [u64; 16],
+    apps_len: @mutable u64,
+    placements: @mutable [u64; 16],
+    placements_len: @mutable u64
+) -> u64
+    requires i <= props_n && props_n <= 16 && ops_n <= 32 && regs_n <= 16 && cbs_n <= 32 && reached_n <= 32 && reg_sel_n <= 16 && binders_n <= 16
+    terminates by props_n - i
+{
+    transition i < props_n {
+        true -> {
+            let prop: InstalledInterruptProposal = input.proposals[i];
+            let status: u64 = check_single_proposal(input, prop, ops, ops_n, regs, regs_n, cbs, cbs_n, reached_n, reg_sel_n, binders_n);
+            match status != SI_OK {
+                true -> status,
+                _ -> {
+                    let ok_app: bool = insert_unique_sorted_u64(apps, apps_len, prop.application_index);
+                    let ok_place: bool = match ok_app {
+                        true -> insert_unique_sorted_u64(placements, placements_len, prop.placement_index),
+                        _ -> false
+                    };
+                    match !ok_app || !ok_place {
+                        true -> SI_ERR_DUPLICATE_APP_OR_PLACEMENT,
+                        _ ->
+                            verify_proposals_loop(
+                                input,
+                                i + 1,
+                                props_n,
+                                ops,
+                                ops_n,
+                                regs,
+                                regs_n,
+                                cbs,
+                                cbs_n,
+                                reached_n,
+                                reg_sel_n,
+                                binders_n,
+                                apps,
+                                apps_len,
+                                placements,
+                                placements_len
+                            )
+                    }
+                }
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+machine check_reached_handlers_complete(
+    cbs: @[CheckedCallback; 32],
+    i: u64,
+    cbs_n: u64,
+    reached: @[OperationSite; 32],
+    reached_n: u64,
+    apps: @[u64; 16],
+    apps_len: u64
+) -> u64
+    requires i <= cbs_n && cbs_n <= 32 && reached_n <= 32
+    terminates by cbs_n - i
+{
+    transition i < cbs_n {
+        true -> {
+            let site: OperationSite = OperationSite {
+                machine_id: cbs[i].machine_id,
+                operation_id: cbs[i].operation_id
+            };
+            match bsearch_site_32(reached, 0, reached_n, site) && !contains_sorted_u64(apps, apps_len, cbs[i].application_index) {
+                true -> SI_ERR_MISSING_REACHED_HANDLER,
+                _ -> check_reached_handlers_complete(cbs, i + 1, cbs_n, reached, reached_n, apps, apps_len)
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+public machine admit_static_interrupts(
+    input: @AdmitInput
+) -> AdmitResult {
+    mutable out: AdmitResult;
+    let helper_status: u64 = require_helper_associations(input);
+    transition helper_status != SI_OK {
+        true -> {
+            out.status = helper_status;
+            out
+        },
+        _ ->
+            match input.plan_psi != input.artifact_psi {
+                true -> {
+                    out.status = SI_ERR_PROGRAM_MISMATCH;
+                    out
+                },
+                _ -> {
+                    let reached_n: u64 = clamp_u64(input.reached_len, MAX_OPS);
+                    let ops_n: u64 = clamp_u64(input.operations_len, MAX_OPS);
+                    let regs_n: u64 = clamp_u64(input.registrations_len, MAX_REGISTRATIONS);
+                    let cbs_n: u64 = clamp_u64(input.callbacks_len, MAX_CALLBACKS);
+                    let helpers_n: u64 = clamp_u64(input.helpers_len, MAX_HELPERS);
+                    let props_n: u64 = clamp_u64(input.proposals_len, MAX_PROPOSALS);
+                    let reg_sel_n: u64 = clamp_u64(input.registrars_len, MAX_REGISTRATIONS);
+                    let binders_n: u64 = clamp_u64(input.binders_len, MAX_BINDERS);
+                    match helpers_n == 0 && props_n == 0 && !any_registration_reached(@input.registrations, 0, regs_n, @input.reached, reached_n) {
+                        true -> {
+                            out.status = SI_OK;
+                            out.empty_fast_path = true;
+                            out
+                        },
+                        _ ->
+                            match input.is_wasm {
+                                true -> {
+                                    out.status = SI_ERR_WASM_UNSUPPORTED;
+                                    out
+                                },
+                                _ -> {
+                                    mutable ops: [ModuleOperation; 32] = input.operations;
+                                    mutable ops_dup: bool = false;
+                                    match ops_n > 1 {
+                                        true -> {
+                                            match ops_is_sorted(@ops, 1, ops_n) {
+                                                true -> {
+                                                },
+                                                _ -> sort_ops_loop(@mutable ops, 1, ops_n)
+                                            };
+                                            ops_dup = ops_has_dup(@ops, 1, ops_n);
+                                        },
+                                        _ -> {
+                                        }
+                                    };
+                                    match ops_dup {
+                                        true -> {
+                                            out.status = SI_ERR_DUPLICATE_OPERATION;
+                                            out
+                                        },
+                                        _ -> {
+                                            mutable regs: [CheckedRegistration; 16] = input.registrations;
+                                            mutable regs_dup: bool = false;
+                                            match regs_n > 1 {
+                                                true -> {
+                                                    match regs_is_sorted(@regs, 1, regs_n) {
+                                                        true -> {
+                                                        },
+                                                        _ -> sort_regs_loop(@mutable regs, 1, regs_n)
+                                                    };
+                                                    regs_dup = regs_has_dup(@regs, 1, regs_n);
+                                                },
+                                                _ -> {
+                                                }
+                                            };
+                                            match regs_dup {
+                                                true -> {
+                                                    out.status = SI_ERR_DUPLICATE_REGISTRATION;
+                                                    out
+                                                },
+                                                _ -> {
+                                                    mutable cbs: [CheckedCallback; 32] = input.callbacks;
+                                                    mutable cbs_dup: bool = false;
+                                                    match cbs_n > 1 {
+                                                        true -> {
+                                                            match cbs_is_sorted(@cbs, 1, cbs_n) {
+                                                                true -> {
+                                                                },
+                                                                _ -> sort_cbs_loop(@mutable cbs, 1, cbs_n)
+                                                            };
+                                                            cbs_dup = cbs_has_dup(@cbs, 1, cbs_n);
+                                                        },
+                                                        _ -> {
+                                                        }
+                                                    };
+                                                    match cbs_dup {
+                                                        true -> {
+                                                            out.status = SI_ERR_DUPLICATE_CALLBACK;
+                                                            out
+                                                        },
+                                                        _ -> {
+                                                            mutable apps: [u64; 16];
+                                                            mutable apps_len: u64 = 0;
+                                                            mutable placements: [u64; 16];
+                                                            mutable placements_len: u64 = 0;
+                                                            let p_status: u64 = verify_proposals_loop(
+                                                                input,
+                                                                0,
+                                                                props_n,
+                                                                @ops,
+                                                                ops_n,
+                                                                @regs,
+                                                                regs_n,
+                                                                @cbs,
+                                                                cbs_n,
+                                                                reached_n,
+                                                                reg_sel_n,
+                                                                binders_n,
+                                                                @mutable apps,
+                                                                @mutable apps_len,
+                                                                @mutable placements,
+                                                                @mutable placements_len
+                                                            );
+                                                            match p_status != SI_OK {
+                                                                true -> {
+                                                                    out.status = p_status;
+                                                                    out
+                                                                },
+                                                                _ -> {
+                                                                    let comp_status: u64 = check_reached_handlers_complete(
+                                                                        @cbs,
+                                                                        0,
+                                                                        cbs_n,
+                                                                        @input.reached,
+                                                                        reached_n,
+                                                                        @apps,
+                                                                        apps_len
+                                                                    );
+                                                                    out.status = comp_status;
+                                                                    out.admitted_count = apps_len;
+                                                                    out.admitted_apps = apps;
+                                                                    out.admitted_placements = placements;
+                                                                    out
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// =========================================================================
+// settle_static_interrupts helpers
+// =========================================================================
+
+machine scopes_is_sorted(
+    arr: @[AdmittedScopeRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 {
+                true -> {
+                    let cur: OperationSite = OperationSite {
+                        machine_id: arr[i].machine_id,
+                        operation_id: arr[i].operation_id
+                    };
+                    let prev: OperationSite = OperationSite {
+                        machine_id: arr[i - 1].machine_id,
+                        operation_id: arr[i - 1].operation_id
+                    };
+                    match site_lt(cur, prev) {
+                        true -> false,
+                        _ -> scopes_is_sorted(arr, i + 1, n)
+                    }
+                },
+                _ -> scopes_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_scope_step(
+    arr: @mutable [AdmittedScopeRow; 16],
+    j: u64,
+    key: AdmittedScopeRow
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 {
+        true -> {
+            let ks: OperationSite = OperationSite { machine_id: key.machine_id, operation_id: key.operation_id };
+            let ps: OperationSite = OperationSite {
+                machine_id: arr[j - 1].machine_id,
+                operation_id: arr[j - 1].operation_id
+            };
+            match site_lt(ks, ps) {
+                true -> {
+                    arr[j] = arr[j - 1];
+                    insert_scope_step(arr, j - 1, key)
+                },
+                _ -> {
+                    arr[j] = key;
+                }
+            }
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_scopes_loop(
+    arr: @mutable [AdmittedScopeRow; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: AdmittedScopeRow = arr[i];
+            insert_scope_step(arr, i, key);
+            sort_scopes_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine scopes_has_dup(
+    arr: @[AdmittedScopeRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].machine_id == arr[i - 1].machine_id && arr[i].operation_id == arr[i - 1].operation_id {
+                true -> true,
+                _ -> scopes_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine bsearch_scope(
+    arr: @[AdmittedScopeRow; 16],
+    lo: u64,
+    hi: u64,
+    target: OperationSite
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let ms: OperationSite = OperationSite {
+                        machine_id: arr[mid].machine_id,
+                        operation_id: arr[mid].operation_id
+                    };
+                    match site_eq(ms, target) {
+                        true -> mid,
+                        _ ->
+                            match site_lt(ms, target) {
+                                true -> bsearch_scope(arr, mid + 1, hi, target),
+                                _ -> bsearch_scope(arr, lo, mid, target)
+                            }
+                    }
+                },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+machine helpers_is_sorted(
+    arr: @[AdmittedHelperRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && helper_lt(arr[i], arr[i - 1]) {
+                true -> false,
+                _ -> helpers_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_helper_step(
+    arr: @mutable [AdmittedHelperRow; 16],
+    j: u64,
+    key: AdmittedHelperRow
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && helper_lt(key, arr[j - 1]) {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_helper_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_helpers_loop(
+    arr: @mutable [AdmittedHelperRow; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: AdmittedHelperRow = arr[i];
+            insert_helper_step(arr, i, key);
+            sort_helpers_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine helpers_has_conflict(
+    arr: @[AdmittedHelperRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].machine_id == arr[i - 1].machine_id && arr[i].operation_id == arr[i - 1].operation_id && arr[i].kind != arr[i - 1].kind {
+                true -> true,
+                _ -> helpers_has_conflict(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine dedup_helpers_loop(
+    arr: @mutable [AdmittedHelperRow; 16],
+    read: u64,
+    write: u64,
+    n: u64
+) -> u64
+    requires read <= n && write <= read && n <= 16
+    ensures result <= n
+    terminates by n - read
+{
+    transition read < n {
+        true ->
+            match write > 0 && arr[read].machine_id == arr[write - 1].machine_id && arr[read].operation_id == arr[write - 1].operation_id && arr[read].kind == arr[write - 1].kind {
+                true -> dedup_helpers_loop(arr, read + 1, write, n),
+                _ -> {
+                    arr[write] = arr[read];
+                    dedup_helpers_loop(arr, read + 1, write + 1, n)
+                }
+            },
+        _ -> write
+    }
+}
+
+machine bsearch_helper(
+    arr: @[AdmittedHelperRow; 16],
+    lo: u64,
+    hi: u64,
+    target: OperationSite
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let ms: OperationSite = OperationSite {
+                        machine_id: arr[mid].machine_id,
+                        operation_id: arr[mid].operation_id
+                    };
+                    match site_eq(ms, target) {
+                        true -> mid,
+                        _ ->
+                            match site_lt(ms, target) {
+                                true -> bsearch_helper(arr, mid + 1, hi, target),
+                                _ -> bsearch_helper(arr, lo, mid, target)
+                            }
+                    }
+                },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+machine bounds_is_sorted(
+    arr: @[BoundaryDecl; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
+                true -> false,
+                _ -> bounds_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_bound_step(
+    arr: @mutable [BoundaryDecl; 16],
+    j: u64,
+    key: BoundaryDecl
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_bound_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_bounds_loop(
+    arr: @mutable [BoundaryDecl; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: BoundaryDecl = arr[i];
+            insert_bound_step(arr, i, key);
+            sort_bounds_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine bounds_has_dup(
+    arr: @[BoundaryDecl; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id == arr[i - 1].boundary_id {
+                true -> true,
+                _ -> bounds_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine bounds_has_any_si(
+    arr: @[BoundaryDecl; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match arr[i].static_interrupt_op != SI_OP_NONE {
+                true -> true,
+                _ -> bounds_has_any_si(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine bsearch_bound(
+    arr: @[BoundaryDecl; 16],
+    lo: u64,
+    hi: u64,
+    bid: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].boundary_id == bid {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].boundary_id < bid {
+                                true -> bsearch_bound(arr, mid + 1, hi, bid),
+                                _ -> bsearch_bound(arr, lo, mid, bid)
+                            }
+                    },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+machine execs_is_sorted(
+    arr: @[ExecutionPair; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && exec_lt(arr[i], arr[i - 1]) {
+                true -> false,
+                _ -> execs_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_exec_step(
+    arr: @mutable [ExecutionPair; 16],
+    j: u64,
+    key: ExecutionPair
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && exec_lt(key, arr[j - 1]) {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_exec_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_execs_loop(
+    arr: @mutable [ExecutionPair; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: ExecutionPair = arr[i];
+            insert_exec_step(arr, i, key);
+            sort_execs_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine execs_has_conflict(
+    arr: @[ExecutionPair; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].boundary_id == arr[i - 1].boundary_id && arr[i].operation_kind != arr[i - 1].operation_kind {
+                true -> true,
+                _ -> execs_has_conflict(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine dedup_execs_loop(
+    arr: @mutable [ExecutionPair; 16],
+    read: u64,
+    write: u64,
+    n: u64
+) -> u64
+    requires read <= n && write <= read && n <= 16
+    ensures result <= n
+    terminates by n - read
+{
+    transition read < n {
+        true ->
+            match write > 0 && arr[read].boundary_id == arr[write - 1].boundary_id && arr[read].operation_kind == arr[write - 1].operation_kind {
+                true -> dedup_execs_loop(arr, read + 1, write, n),
+                _ -> {
+                    arr[write] = arr[read];
+                    dedup_execs_loop(arr, read + 1, write + 1, n)
+                }
+            },
+        _ -> write
+    }
+}
+
+machine collect_settle_executions(
+    plan_ops: @[PlanOperation; 32],
+    i: u64,
+    ops_n: u64,
+    bounds: @[BoundaryDecl; 16],
+    bounds_n: u64,
+    scopes: @[AdmittedScopeRow; 16],
+    scopes_n: u64,
+    helpers: @[AdmittedHelperRow; 16],
+    helpers_n: u64,
+    execs: @mutable [ExecutionPair; 16],
+    execs_len: @mutable u64
+) -> u64
+    requires i <= ops_n && ops_n <= 32 && bounds_n <= 16 && scopes_n <= 16 && helpers_n <= 16
+    terminates by ops_n - i
+{
+    transition i < ops_n {
+        true -> {
+            let op: PlanOperation = plan_ops[i];
+            match op.kind != OP_KIND_BOUNDARY_CALL {
+                true -> collect_settle_executions(plan_ops, i + 1, ops_n, bounds, bounds_n, scopes, scopes_n, helpers, helpers_n, execs, execs_len),
+                _ -> {
+                    let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, op.boundary_id);
+                    match b_idx >= bounds_n {
+                        true -> collect_settle_executions(plan_ops, i + 1, ops_n, bounds, bounds_n, scopes, scopes_n, helpers, helpers_n, execs, execs_len),
+                        _ -> {
+                            let sk: u64 = bounds[b_idx].static_interrupt_op;
+                            match sk == SI_OP_NONE {
+                                true ->
+                                    collect_settle_executions(plan_ops, i + 1, ops_n, bounds, bounds_n, scopes, scopes_n, helpers, helpers_n, execs, execs_len),
+                                _ -> {
+                                    let site: OperationSite = OperationSite { machine_id: op.machine_id, operation_id: op.psi_operation };
+                                    let check_status: u64 = match sk == SI_OP_INSTALL {
+                                        true -> {
+                                            let s_idx: u64 = bsearch_scope(scopes, 0, scopes_n, site);
+                                            match s_idx >= scopes_n {
+                                                true -> SI_ERR_NO_ADMITTED_SCOPE,
+                                                _ ->
+                                                    match scopes[s_idx].boundary_id != op.boundary_id {
+                                                        true -> SI_ERR_SCOPE_BOUNDARY_CHANGED,
+                                                        _ -> SI_OK
+                                                    }
+                                            }
+                                        },
+                                        _ -> {
+                                            let h_idx: u64 = bsearch_helper(helpers, 0, helpers_n, site);
+                                            match h_idx >= helpers_n {
+                                                true -> SI_ERR_NO_ADMITTED_HELPER,
+                                                _ ->
+                                                    match helpers[h_idx].kind != sk {
+                                                        true -> SI_ERR_HELPER_KIND_CHANGED,
+                                                        _ -> SI_OK
+                                                    }
+                                            }
+                                        }
+                                    };
+                                    match check_status != SI_OK {
+                                        true -> check_status,
+                                        _ -> {
+                                            let cur_n: u64 = clamp_u64($execs_len, 16);
+                                            match cur_n < 16 {
+                                                true -> {
+                                                    execs[cur_n] = ExecutionPair { boundary_id: op.boundary_id, operation_kind: sk };
+                                                    $execs_len = cur_n + 1;
+                                                },
+                                                _ -> {
+                                                }
+                                            };
+                                            collect_settle_executions(
+                                                plan_ops,
+                                                i + 1,
+                                                ops_n,
+                                                bounds,
+                                                bounds_n,
+                                                scopes,
+                                                scopes_n,
+                                                helpers,
+                                                helpers_n,
+                                                execs,
+                                                execs_len
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+machine classify_executions_loop(
+    execs: @[ExecutionPair; 16],
+    i: u64,
+    n: u64,
+    bounds: @[BoundaryDecl; 16],
+    bounds_n: u64
+) -> u64
+    requires i <= n && n <= 16 && bounds_n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, execs[i].boundary_id);
+            match b_idx >= bounds_n || !bounds[b_idx].policy_allowed {
+                true -> SI_ERR_POLICY_REFUSED,
+                _ ->
+                    match !bounds[b_idx].in_catalog {
+                        true -> SI_ERR_CATALOG_ABSENT,
+                        _ -> classify_executions_loop(execs, i + 1, n, bounds, bounds_n)
+                    }
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+public machine settle_static_interrupts(
+    input: @SettleInput
+) -> SettleResult {
+    mutable out: SettleResult;
+    transition input.cohort_psi != input.plan_psi {
+        true -> {
+            out.status = SI_ERR_COHORT_PSI_MISMATCH;
+            out
+        },
+        _ -> {
+            let scopes_n: u64 = clamp_u64(input.scopes_len, MAX_SCOPES);
+            let helpers_n_raw: u64 = clamp_u64(input.helpers_len, MAX_HELPERS);
+            let bounds_n: u64 = clamp_u64(input.boundaries_len, MAX_BOUNDARIES);
+            let ops_n: u64 = clamp_u64(input.plan_ops_len, MAX_OPS);
+
+            mutable scopes: [AdmittedScopeRow; 16] = input.scopes;
+            mutable scopes_dup: bool = false;
+            match scopes_n > 1 {
+                true -> {
+                    match scopes_is_sorted(@scopes, 1, scopes_n) {
+                        true -> {
+                        },
+                        _ -> sort_scopes_loop(@mutable scopes, 1, scopes_n)
+                    };
+                    scopes_dup = scopes_has_dup(@scopes, 1, scopes_n);
+                },
+                _ -> {
+                }
+            };
+            match scopes_dup {
+                true -> {
+                    out.status = SI_ERR_DUPLICATE_SCOPE;
+                    out
+                },
+                _ -> {
+                    mutable helpers: [AdmittedHelperRow; 16] = input.helpers;
+                    mutable helpers_n: u64 = helpers_n_raw;
+                    mutable helpers_conflict: bool = false;
+                    match helpers_n_raw > 1 {
+                        true -> {
+                            match helpers_is_sorted(@helpers, 1, helpers_n_raw) {
+                                true -> {
+                                },
+                                _ -> sort_helpers_loop(@mutable helpers, 1, helpers_n_raw)
+                            };
+                            helpers_conflict = helpers_has_conflict(@helpers, 1, helpers_n_raw);
+                            helpers_n = dedup_helpers_loop(@mutable helpers, 0, 0, helpers_n_raw);
+                        },
+                        _ -> {
+                        }
+                    };
+                    match helpers_conflict {
+                        true -> {
+                            out.status = SI_ERR_CONFLICTING_HELPER_KIND;
+                            out
+                        },
+                        _ -> {
+                            mutable bounds: [BoundaryDecl; 16] = input.boundaries;
+                            mutable bounds_dup: bool = false;
+                            match bounds_n > 1 {
+                                true -> {
+                                    match bounds_is_sorted(@bounds, 1, bounds_n) {
+                                        true -> {
+                                        },
+                                        _ -> sort_bounds_loop(@mutable bounds, 1, bounds_n)
+                                    };
+                                    bounds_dup = bounds_has_dup(@bounds, 1, bounds_n);
+                                },
+                                _ -> {
+                                }
+                            };
+                            match bounds_dup {
+                                true -> {
+                                    out.status = SI_ERR_DUPLICATE_BOUNDARY;
+                                    out
+                                },
+                                _ ->
+                                    match !bounds_has_any_si(@bounds, 0, bounds_n) {
+                                        true -> {
+                                            out.status = SI_OK;
+                                            out.fast_path_skipped_ops = true;
+                                            out
+                                        },
+                                        _ -> {
+                                            mutable execs: [ExecutionPair; 16];
+                                            mutable execs_len: u64 = 0;
+                                            let helpers_n_ok: u64 = clamp_u64(helpers_n, 16);
+                                            let collect_status: u64 = collect_settle_executions(
+                                                @input.plan_ops,
+                                                0,
+                                                ops_n,
+                                                @bounds,
+                                                bounds_n,
+                                                @scopes,
+                                                scopes_n,
+                                                @helpers,
+                                                helpers_n_ok,
+                                                @mutable execs,
+                                                @mutable execs_len
+                                            );
+                                            match collect_status != SI_OK {
+                                                true -> {
+                                                    out.status = collect_status;
+                                                    out
+                                                },
+                                                _ -> {
+                                                    let execs_raw: u64 = clamp_u64(execs_len, 16);
+                                                    mutable final_len: u64 = execs_raw;
+                                                    mutable execs_conflict: bool = false;
+                                                    match execs_raw > 1 {
+                                                        true -> {
+                                                            match execs_is_sorted(@execs, 1, execs_raw) {
+                                                                true -> {
+                                                                },
+                                                                _ -> sort_execs_loop(@mutable execs, 1, execs_raw)
+                                                            };
+                                                            execs_conflict = execs_has_conflict(@execs, 1, execs_raw);
+                                                            final_len = dedup_execs_loop(@mutable execs, 0, 0, execs_raw);
+                                                        },
+                                                        _ -> {
+                                                        }
+                                                    };
+                                                    match execs_conflict {
+                                                        true -> {
+                                                            out.status = SI_ERR_CONFLICTING_EXECUTION_KIND;
+                                                            out
+                                                        },
+                                                        _ -> {
+                                                            let final_len_ok: u64 = clamp_u64(final_len, 16);
+                                                            let cls_status: u64 = classify_executions_loop(@execs, 0, final_len_ok, @bounds, bounds_n);
+                                                            out.status = cls_status;
+                                                            out.settlement_count = final_len_ok;
+                                                            out.settlements = execs;
+                                                            out
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
