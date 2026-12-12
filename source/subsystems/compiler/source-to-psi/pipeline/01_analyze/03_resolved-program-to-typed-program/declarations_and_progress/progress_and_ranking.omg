@@ -48,21 +48,21 @@ public machine lookup_sorted_update(
     symbol: u32
 ) -> u64
     ensures result <= updates.length
-    terminates?
 {
-    search(updates, symbol, 0u64, updates.length)
+    search(updates, symbol, 0u64, updates.length, updates.length)
 
     machine search(
         updates: @[SymbolUpdateRow],
         symbol: u32,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining_steps: u64
     ) -> u64
         requires lo <= hi && hi <= updates.length
         ensures result <= updates.length
-        terminates?
+        terminates by remaining_steps
     {
-        transition lo < hi {
+        transition lo < hi && remaining_steps > 0u64 {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 let sym: u32 = updates[mid].symbol;
@@ -70,8 +70,8 @@ public machine lookup_sorted_update(
                     true -> mid,
                     _ ->
                         match sym < symbol {
-                            true -> search(updates, symbol, mid + 1u64, hi),
-                            _ -> search(updates, symbol, lo, mid)
+                            true -> search(updates, symbol, mid + 1u64, hi, remaining_steps - 1u64),
+                            _ -> search(updates, symbol, lo, mid, remaining_steps - 1u64)
                         }
                 }
             },
@@ -88,7 +88,6 @@ public machine apply_sorted_machine_progress_updates(
     frontier: u64
 ) -> ProgressApplyResult
     requires frontier <= machines.length
-    terminates?
 {
     walk(updates, machines, frontier, 0u64, 0u64)
 
@@ -100,7 +99,7 @@ public machine apply_sorted_machine_progress_updates(
         skipped: u64
     ) -> ProgressApplyResult
         requires pos <= machines.length
-        terminates?
+        terminates by machines.length - pos
     {
         transition pos < machines.length {
             true -> {
@@ -152,7 +151,7 @@ machine find_param_pos(
 ) -> u64
     requires idx <= params.length
     ensures result <= params.length
-    terminates?
+    terminates by params.length - idx
 {
     transition idx < params.length {
         true ->
@@ -170,9 +169,7 @@ public machine rebind_inherited_premises(
     req_params: @[u32],
     actual_params: @[u32],
     premises: @mutable [ProgressPremiseRow]
-) -> u8
-    terminates?
-{
+) -> u8 {
     walk(req_params, actual_params, premises, 0u64)
 
     machine walk(
@@ -182,7 +179,7 @@ public machine rebind_inherited_premises(
         idx: u64
     ) -> u8
         requires idx <= premises.length
-        terminates?
+        terminates by premises.length - idx
     {
         transition idx < premises.length {
             true -> {
@@ -221,9 +218,7 @@ public machine canonical_subject_view(
     is_collection_length_measure: bool,
     types: @[RankingTypeNode],
     root_type: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     match subject_count != 1u64 {
         true -> RANK_VIEW_NULL,
         _ ->
@@ -239,7 +234,7 @@ public machine canonical_subject_view(
         steps: u64
     ) -> u8
         requires steps <= types.length
-        terminates?
+        terminates by types.length - steps
     {
         transition steps < types.length {
             true -> {

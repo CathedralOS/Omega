@@ -102,9 +102,7 @@ public machine resolve_arithmetic_result_carrier(
     constraint_nodes: @[ArithmeticConstraintNode],
     root_type_node: u32,
     cast_policy: u32
-) -> ArithmeticCarrierResolution
-    terminates?
-{
+) -> ArithmeticCarrierResolution {
     mutable visited_nodes: [u32; 8];
     peel_carrier(type_nodes, constraint_nodes, root_type_node, root_type_node, cast_policy, ARITHMETIC_POLICY_NONE, @mutable visited_nodes[..], 0u64)
 
@@ -114,14 +112,15 @@ public machine resolve_arithmetic_result_carrier(
         target: u32,
         entry_index: u64
     ) -> bool
-        terminates?
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
     {
         transition entry_index >= entry_count || entry_index >= entries.length {
             true -> false,
             false ->
                 match entries[entry_index] == target {
                     true -> true,
-                    false -> slice_contains_u32(entries, entry_count, target, entry_index +% 1u64)
+                    false -> slice_contains_u32(entries, entry_count, target, entry_index + 1u64)
                 }
         }
     }
@@ -132,7 +131,7 @@ public machine resolve_arithmetic_result_carrier(
         remaining_count: u64,
         existing_policy: u32
     ) -> u32
-        terminates?
+        terminates by remaining_count
     {
         transition remaining_count == 0u64 {
             true -> existing_policy,
@@ -167,7 +166,8 @@ public machine resolve_arithmetic_result_carrier(
         visited_nodes: @mutable [u32],
         visited_count: u64
     ) -> ArithmeticCarrierResolution
-        terminates?
+        requires visited_count <= visited_nodes.length
+        terminates by visited_nodes.length - visited_count
     {
         let current_slot: u64 = current_type_node as u64;
         transition current_slot >= type_nodes.length || visited_count >= visited_nodes.length {
@@ -218,7 +218,7 @@ public machine resolve_arithmetic_result_carrier(
                                             cast_policy,
                                             next_policy,
                                             visited_nodes,
-                                            visited_count +% 1u64
+                                            visited_count + 1u64
                                         )
                                 }
                             },

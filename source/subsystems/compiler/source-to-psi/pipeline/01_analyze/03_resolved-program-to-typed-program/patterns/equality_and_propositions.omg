@@ -108,9 +108,7 @@ public machine validate_match_value_arms(
     arms: @[MatchValueArmRow],
     operands: @[EqOperandNode],
     symbols: @[VariantPayloadRow]
-) -> MatchCheckResult
-    terminates?
-{
+) -> MatchCheckResult {
     walk(arms, operands, symbols, 0u64, 0u64, 0u32, 0u32)
 
     machine walk(
@@ -123,7 +121,7 @@ public machine validate_match_value_arms(
         pat_checks: u32
     ) -> MatchCheckResult
         requires idx <= arms.length
-        terminates?
+        terminates by arms.length - idx
     {
         transition idx < arms.length {
             true -> {
@@ -283,9 +281,7 @@ public machine validate_proposition_application(
     symbols: @[StaticSymInfo],
     expected_value_arity: u64,
     actual_value_arity: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !has_declaration_or_param {
         true -> PROP_ERR_NO_DECLARATION,
         _ ->
@@ -304,7 +300,7 @@ public machine validate_proposition_application(
         actual_value_arity: u64
     ) -> u8
         requires binders.length == static_args.length && idx <= binders.length
-        terminates?
+        terminates by binders.length - idx
     {
         transition idx < binders.length {
             true -> {
