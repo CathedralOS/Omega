@@ -5,8 +5,7 @@ use statement_scope_routing.omg as ssr;
 
 public trait Stage02BodyExpressionSymbolsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u8(
@@ -73,7 +72,6 @@ machine assert_equal_bool(
 public machine test_spelled_receiver_chain_extraction()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|bes|::ReceiverExprNode; 4];
     nodes[0u64] = |bes|::ReceiverExprNode {
@@ -129,7 +127,6 @@ public machine test_spelled_receiver_chain_extraction()
 public machine test_nested_receiver_fallback_gates()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|bes|::should_try_nested_receiver_call_fallback(false, false, false, 3u64), true);
     assert_equal_bool(|bes|::should_try_nested_receiver_call_fallback(false, false, false, 2u64), false);
@@ -146,7 +143,6 @@ public machine test_nested_receiver_fallback_gates()
 public machine test_match_pattern_rewrite_and_declaration_scope_gating()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u8(|bes|::classify_match_pattern_rewrite(|bes|::PATTERN_KIND_WILDCARD, true, false, true, false), |bes|::PATTERN_REWRITE_KEEP);
     assert_equal_u8(|bes|::classify_match_pattern_rewrite(|bes|::PATTERN_KIND_VALUE, true, false, false, false), |bes|::PATTERN_REWRITE_PAYLOAD_FREE);
@@ -163,7 +159,6 @@ public machine test_match_pattern_rewrite_and_declaration_scope_gating()
 public machine test_assembly_presence_and_parameter_frontier_fast_paths()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     mutable no_asm: [u8; 3];
     no_asm[0u64] = |ssr|::STMT_KIND_LOCAL;
@@ -189,7 +184,6 @@ public machine test_assembly_presence_and_parameter_frontier_fast_paths()
 public machine test_ranking_view_selection_precedence()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u8(|ssr|::classify_ranking_view_selection(0u64, |ssr|::LOOKUP_NOT_FOUND, true), |ssr|::RANKING_VIEW_UNRESOLVED);
     assert_equal_u8(|ssr|::classify_ranking_view_selection(2u64, |ssr|::LOOKUP_UNIQUE, true), |ssr|::RANKING_VIEW_DECLARATION);
@@ -202,7 +196,6 @@ public machine test_ranking_view_selection_precedence()
 public machine test_transition_pattern_classification_and_empty_gates()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u8(|ssr|::classify_transition_pattern_test(true, false, |ssr|::SYM_KIND_OTHER, false, false, true), |ssr|::TRANS_PATTERN_SKIP_IRREFUTABLE);
     assert_equal_u8(|ssr|::classify_transition_pattern_test(false, false, |ssr|::SYM_KIND_DOMAIN, true, false, true), |ssr|::TRANS_PATTERN_NONE);
@@ -221,7 +214,6 @@ public machine test_transition_pattern_classification_and_empty_gates()
 public machine test_single_pass_receiver_dispatch_classification()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|epr|::ReceiverPathNode; 4];
     // Borrow(0) -> Indexed(1) -> Member(2) -> Name(3): Projected
@@ -282,7 +274,6 @@ public machine test_single_pass_receiver_dispatch_classification()
 public machine test_iterative_receiver_stamping_and_noop_guard()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|epr|::ReceiverPathNode; 3];
     // Borrow(0) -> Member(1) -> Name(2)
@@ -334,7 +325,6 @@ public machine test_iterative_receiver_stamping_and_noop_guard()
 public machine test_unique_pattern_field_selection()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     mutable field_names: [u32; 4];
     field_names[0u64] = 100u32;
@@ -357,7 +347,6 @@ public machine test_unique_pattern_field_selection()
 public machine test_type_predicate_role_classification()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|epg|::TypeOperandNode; 4];
     // Borrow(0) -> ArraySingle(1) -> NamedTypeParam(2, is_type_kind=true)
@@ -399,7 +388,6 @@ public machine test_type_predicate_role_classification()
 public machine test_struct_literal_field_routing_and_write_guard()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u8(|epg|::classify_struct_literal_field_route(true, true, true, false), |epg|::FIELD_ROUTE_DEFER_QUALIFIED);
     assert_equal_u8(|epg|::classify_struct_literal_field_route(false, true, true, false), |epg|::FIELD_ROUTE_CASE_FIELD);
@@ -417,7 +405,6 @@ public machine test_struct_literal_field_routing_and_write_guard()
 public machine test_static_argument_attachment_planning()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap
-    terminates?
 {
     mutable direct_steps: [|epg|::StaticAttachmentStep; 2];
     direct_steps[0u64] = |epg|::StaticAttachmentStep { kind: |epg|::STATIC_STEP_ARGUMENT, position: 1u32 };

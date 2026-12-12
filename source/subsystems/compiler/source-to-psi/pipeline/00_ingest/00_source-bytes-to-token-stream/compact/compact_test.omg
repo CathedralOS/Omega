@@ -10,15 +10,13 @@ public trait CompactTests {
     machine run(
         bufs: @mutable CompactTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data CompactTestFn = machine(bufs: @mutable CompactTestBufs) crashes? Trap terminates?;
+public data CompactTestFn = machine(bufs: @mutable CompactTestBufs) crashes? Trap;
 
 public machine with_compact_bufs<const Test: CompactTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CompactTestBufs;
     Test(@mutable bufs);
@@ -47,7 +45,6 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
 )
     satisfies CompactTests::run
     crashes? Trap
-    terminates?
 {
     |cm|::stream_init(@mutable bufs.stream, 0u32);
     check_all(0u8);
@@ -62,8 +59,9 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
     machine check_all(
         code: u8
     )
+        requires code <= |cm|::COMPACT_KIND_COUNT
         crashes? Trap
-        terminates?
+        terminates by |cm|::COMPACT_KIND_COUNT - code
     {
         transition code < |cm|::COMPACT_KIND_COUNT {
             true -> {
@@ -91,7 +89,6 @@ public machine test_compact_stream_spans_and_literal_lookup(
 )
     satisfies CompactTests::run
     crashes? Trap
-    terminates?
 {
     // Simulates: let s = "hi"; (length 13)
     |cm|::stream_init(@mutable bufs.stream, 13u32);

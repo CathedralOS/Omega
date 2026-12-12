@@ -400,10 +400,10 @@ pub(in crate::names) fn assign_type_argument_value_expression_symbols(
     as a value is bound here to the definition's binder of that name.
     `declared` gives the applied declaration's own parameters.
 */
-pub(in crate::names) fn bind_binder_value_arguments(
+pub(in crate::names) fn bind_binder_value_arguments<'a>(
     symbols: &SymbolTable,
     expressions: &mut ExpressionTable,
-    declared: &dyn Fn(SymbolHandle) -> Option<Vec<crate::source_resolved::data::TypeParameter>>,
+    declared: &dyn Fn(SymbolHandle) -> Option<&'a [crate::source_resolved::data::TypeParameter]>,
     child_types: &mut crate::source_resolved::types::TypeReferenceArena,
     binders: &[crate::source_resolved::data::TypeParameter],
     type_reference: &TypeReference,
@@ -425,7 +425,7 @@ pub(in crate::names) fn bind_binder_value_arguments(
             symbols,
             SymbolHandle::invalid(),
             binders,
-            &parameters,
+            parameters,
             child_types,
             generic.arguments,
             |name| {

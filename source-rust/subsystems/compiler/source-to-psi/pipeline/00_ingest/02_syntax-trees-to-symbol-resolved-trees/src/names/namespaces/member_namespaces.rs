@@ -95,7 +95,11 @@ pub(crate) fn reject_member_collisions(
                 )
             })
             .collect::<Vec<_>>();
-        data_owners.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
+        if data_owners.len() > 1
+            && !data_owners.is_sorted_by(|left, right| (left.0, left.1) <= (right.0, right.1))
+        {
+            data_owners.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
+        }
         for (owner_path, name, span) in nested_candidates {
             let key = (span.source_id.0, owner_path);
             let owner_index = data_owners.partition_point(|entry| (entry.0, entry.1) < key);
@@ -130,13 +134,20 @@ pub(crate) fn reject_member_collisions(
         }
     }
     // Source order within one name keeps the earlier declaration first.
-    members.sort_by(|left, right| {
-        (left.owner.arena_index(), left.name, left.span.span.start).cmp(&(
-            right.owner.arena_index(),
-            right.name,
-            right.span.span.start,
-        ))
-    });
+    if members.len() > 1
+        && !members.is_sorted_by(|left, right| {
+            (left.owner.arena_index(), left.name, left.span.span.start)
+                <= (right.owner.arena_index(), right.name, right.span.span.start)
+        })
+    {
+        members.sort_by(|left, right| {
+            (left.owner.arena_index(), left.name, left.span.span.start).cmp(&(
+                right.owner.arena_index(),
+                right.name,
+                right.span.span.start,
+            ))
+        });
+    }
     let diagnostics = members
         .windows(2)
         .filter(|pair| pair[0].owner == pair[1].owner && pair[0].name == pair[1].name)

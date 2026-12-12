@@ -224,30 +224,36 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
     // The parameters of each data declaration that takes a value. A
     // definition's type that applies one names the definition's own value
     // binders where those parameters stand.
-    let mut indexed_data = program
-        .roots
-        .data_definitions
-        .iter()
-        .filter_map(|data| {
-            let parameters = data_type_parameters.span_or_empty(data.type_parameters);
-            parameters
-                .iter()
-                .any(|parameter| {
-                    matches!(
-                        parameter.kind,
-                        TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
-                    )
-                })
-                .then(|| (data.symbol, parameters.to_vec()))
-        })
-        .collect::<Vec<_>>();
-    indexed_data.sort_by_key(|(symbol, _)| symbol.arena_index());
-    let declared = |symbol: SymbolHandle| {
+    let mut indexed_data_parameters: Vec<TypeParameter> = Vec::new();
+    let mut indexed_data: Vec<(SymbolHandle, u32, u32)> = Vec::new();
+    for data in &program.roots.data_definitions {
+        let parameters = data_type_parameters.span_or_empty(data.type_parameters);
+        if parameters.iter().any(|parameter| {
+            matches!(
+                parameter.kind,
+                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+            )
+        }) {
+            let start = indexed_data_parameters.len() as u32;
+            indexed_data_parameters.extend_from_slice(parameters);
+            let end = indexed_data_parameters.len() as u32;
+            indexed_data.push((data.symbol, start, end));
+        }
+    }
+    if indexed_data.len() > 1
+        && !indexed_data.is_sorted_by_key(|(symbol, _, _)| symbol.arena_index())
+    {
+        indexed_data.sort_by_key(|(symbol, _, _)| symbol.arena_index());
+    }
+    let declared = |symbol: SymbolHandle| -> Option<&[TypeParameter]> {
+        if indexed_data.is_empty() {
+            return None;
+        }
         let position = indexed_data
-            .binary_search_by_key(&symbol.arena_index(), |(data, _)| data.arena_index())
+            .binary_search_by_key(&symbol.arena_index(), |(data, _, _)| data.arena_index())
             .ok()?;
-        let (data, parameters) = &indexed_data[position];
-        (*data == symbol).then(|| parameters.clone())
+        let (data, start, end) = indexed_data[position];
+        (data == symbol).then(|| &indexed_data_parameters[start as usize..end as usize])
     };
 
     enum MathTypeStep {

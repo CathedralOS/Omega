@@ -63,18 +63,14 @@ machine classify_type_role_step(
 public machine classify_type_role_iterative(
     nodes: @[TypeOperandNode],
     root: u32
-) -> TypeRoleOutcome
-    terminates?
-{
+) -> TypeRoleOutcome {
     classify_type_role_step(nodes, root, 0u32, 128u32)
 }
 
 public machine classify_equality_operand_roles(
     left_is_type: bool,
     right_is_type: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     match left_is_type {
         true ->
             match right_is_type {
@@ -100,9 +96,7 @@ public machine classify_struct_literal_field_route(
     has_valid_case_field: bool,
     type_symbol_valid: bool,
     type_is_trait: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     match has_qualifier {
         true -> FIELD_ROUTE_DEFER_QUALIFIED,
         false ->
@@ -127,9 +121,7 @@ public machine struct_literal_header_needs_write(
     new_type_symbol: u32,
     old_case_symbol: u32,
     new_case_symbol: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     match split_case_from_alias {
         true -> true,
         false ->
@@ -181,9 +173,7 @@ public machine plan_static_argument_attachment(
     owner_kind: u8,
     steps: @[StaticAttachmentStep],
     call_argument_count: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     match steps.length == 0u64 {
         true -> ATTACH_PLAN_REJECT,
         false -> {

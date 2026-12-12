@@ -54,7 +54,13 @@ impl EntryNames {
                 )
             })
             .collect::<Vec<_>>();
-        rows.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
+        if rows.len() > 1
+            && !rows.is_sorted_by(|left, right| {
+                (left.0, left.1.as_str()) <= (right.0, right.1.as_str())
+            })
+        {
+            rows.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
+        }
         Self { rows }
     }
 
@@ -88,7 +94,9 @@ pub(crate) fn normalize(
         return;
     }
     let mut work = work.iter().copied().map(symbol_key).collect::<Vec<_>>();
-    work.sort_unstable();
+    if work.len() > 1 && !work.is_sorted() {
+        work.sort_unstable();
+    }
     let mut entry_names: Option<EntryNames> = None;
     for machine_position in 0..program.machines.len() {
         let machine = &program.machines[machine_position];
