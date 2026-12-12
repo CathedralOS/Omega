@@ -236,6 +236,60 @@ public machine aarch64_logical_immediate_encoding(
     }
 }
 
+// Keep one-word MOVZ and MOVN ties unchanged. Unlike move-wide, ORR
+// immediate with destination 31 writes SP. W writes clear bits 32..63.
+public machine aarch64_materialization_shortcut(
+    value: u64,
+    register: u32,
+    nonzero: u32,
+    non_ones: u32
+) -> OptionalU32 {
+    transition register < 31u32 && nonzero > 1u32 && non_ones > 1u32 {
+        true -> {
+            let full: OptionalU32 = aarch64_logical_immediate_encoding(value);
+            transition full.present {
+                true -> OptionalU32 {
+                        present: true,
+                        value: 0xB20003E0u32 | (full.value <<% 10u32) | register
+                    },
+                _ ->
+                    match value <= 0xFFFFFFFFu64 {
+                        true -> {
+                            // Repeating the W mask forces N = 0 in the X encoder.
+                            let narrow: OptionalU32 = aarch64_logical_immediate_encoding(value | (value <<% 32u64));
+                            match narrow.present {
+                                true -> OptionalU32 {
+                                        present: true,
+                                        value: 0x320003E0u32 | (narrow.value <<% 10u32) | register
+                                    },
+                                _ -> {
+                                    let upper: u32 = ((value >> 16u64) & 65535u64) as u32;
+                                    let lower: u32 = (value & 65535u64) as u32;
+                                    match upper == 65535u32 {
+                                        true -> OptionalU32 {
+                                                present: true,
+                                                value: 0x12800000u32 | ((lower ^ 65535u32) <<% 5u32) | register
+                                            },
+                                        _ ->
+                                            match lower == 65535u32 {
+                                                true -> OptionalU32 {
+                                                        present: true,
+                                                        value: 0x12A00000u32 | ((upper ^ 65535u32) <<% 5u32) | register
+                                                    },
+                                                _ -> OptionalU32 { present: false, value: 0u32 }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> OptionalU32 { present: false, value: 0u32 }
+                    }
+            }
+        },
+        _ -> OptionalU32 { present: false, value: 0u32 }
+    }
+}
+
 machine replicate_element(
     rotated: u64,
     esize: u32,

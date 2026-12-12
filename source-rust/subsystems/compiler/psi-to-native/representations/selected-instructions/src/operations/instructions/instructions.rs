@@ -2106,6 +2106,73 @@ pub const fn aarch64_logical_immediate_encoding(mut val: u64) -> Option<u32> {
     Some((n << 12) | (immr << 6) | imms)
 }
 
+/// One canonical constant recipe for the selector and encoder. An ORR with
+/// immediate uses SP as destination 31. Keep move-wide encodings there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aarch64Materialization {
+    Wide { inverted: bool, words: u8 },
+    Logical { field: u32, is_32_bit: bool },
+    Invert32 { immediate: u16, halfword: u8 },
+}
+
+impl Aarch64Materialization {
+    pub const fn word_count(self) -> u8 {
+        match self {
+            Self::Wide { words, .. } => words,
+            Self::Logical { .. } | Self::Invert32 { .. } => 1,
+        }
+    }
+}
+
+/// Preserve the original MOVZ/MOVN tie-break. W-register writes clear
+/// bits 32..63, so only zero-extended values admit the two W recipes.
+pub const fn aarch64_materialization(value: u64, register: u8) -> Aarch64Materialization {
+    let mut nonzero = 0;
+    let mut non_ones = 0;
+    let mut shift = 0;
+    while shift < 64 {
+        let halfword = (value >> shift) as u16;
+        nonzero += (halfword != 0) as u8;
+        non_ones += (halfword != u16::MAX) as u8;
+        shift += 16;
+    }
+    let inverted = non_ones < nonzero;
+    let words = if inverted { non_ones } else { nonzero };
+    if words > 1 && register < 31 {
+        if let Some(field) = aarch64_logical_immediate_encoding(value) {
+            return Aarch64Materialization::Logical {
+                field,
+                is_32_bit: false,
+            };
+        }
+        if value <= u32::MAX as u64 {
+            // Repeating the 32-bit element forces N = 0 in the 64-bit encoder.
+            if let Some(field) = aarch64_logical_immediate_encoding(value | (value << 32)) {
+                return Aarch64Materialization::Logical {
+                    field,
+                    is_32_bit: true,
+                };
+            }
+            if value >> 16 == u16::MAX as u64 {
+                return Aarch64Materialization::Invert32 {
+                    immediate: !value as u16,
+                    halfword: 0,
+                };
+            }
+            if value as u16 == u16::MAX {
+                return Aarch64Materialization::Invert32 {
+                    immediate: !(value >> 16) as u16,
+                    halfword: 1,
+                };
+            }
+        }
+    }
+    Aarch64Materialization::Wide {
+        inverted,
+        words: if words == 0 { 1 } else { words },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::aarch64_logical_immediate_encoding;

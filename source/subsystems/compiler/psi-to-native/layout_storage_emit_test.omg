@@ -13,6 +13,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as a64words;
 use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as lp;
 
 public trait LayoutStorageEmitTests {
@@ -236,6 +237,32 @@ machine check_hosted_targets(
         _ -> {
         }
     }
+}
+
+machine arm64_materialization_emit(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    out.len = 0;
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0xffffffff00000000u64));
+    require_true(out.len == 4 && |lp|::read_u32_le(@out.bytes[..], 0) == 0xB2607FE1u32);
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x5555555555555555u64));
+    require_true(out.len == 8 && |lp|::read_u32_le(@out.bytes[..], 4) == 0xB200F3E1u32);
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x55555555u64));
+    require_true(out.len == 12 && |lp|::read_u32_le(@out.bytes[..], 8) == 0x3200F3E1u32);
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0xffff1234u64));
+    require_true(out.len == 16 && |lp|::read_u32_le(@out.bytes[..], 12) == 0x129DB961u32);
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x1234ffffu64));
+    require_true(out.len == 20 && |lp|::read_u32_le(@out.bytes[..], 16) == 0x12BDB961u32);
+    require_true(|a64words|::emit_mov_imm64(out, 1, 0x155555555u64));
+    require_true(out.len == 32);
+    require_true(|a64words|::emit_mov_imm64(out, 31, 0x55555555u64));
+    require_true(out.len == 40);
 }
 
 machine arm64_shifted_arithmetic_emit(

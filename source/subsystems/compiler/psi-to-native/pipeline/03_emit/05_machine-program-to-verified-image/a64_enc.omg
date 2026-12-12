@@ -8,6 +8,7 @@ Shared by `emit_arm64.omg` and `emit_arm64_simd.omg`.
 */
 
 use {compiler_psi}/psi.omg;
+use {selected_instruction_operations}/aarch64_logical_immediate.omg as logical;
 use representations/output_buffer.omg as obuf;
 use representations/regalloc_plan.omg as ra;
 
@@ -1717,7 +1718,7 @@ public machine push_a64_fixup(
     }
 }
 
-// Materialize a 64-bit immediate with the shortest `movz`/`movn` + `movk`
+// Try ORR and MOVN W when they improve the shortest `movz`/`movn` + `movk`
 // sequence: choose `movn` when strictly fewer 16-bit chunks differ from
 // `0xFFFF` than from `0x0000`, and start at the first non-default halfword
 // so single-chunk shifted constants (such as `-0.0625` or `1 << 32`) emit one word.
@@ -1772,9 +1773,15 @@ public machine emit_mov_imm64(
             _ -> 0u32
         }
     );
-    transition nf < nz {
-        true -> emit_movn_seq(out, rd, hw0, hw1, hw2, hw3),
-        _ -> emit_movz_seq(out, rd, hw0, hw1, hw2, hw3)
+    let shortcut: |logical|::OptionalU32 = |logical|::aarch64_materialization_shortcut(val, rd, nz, nf);
+    transition shortcut.present {
+        true -> emit_word(out, shortcut.value),
+        _ -> {
+            transition nf < nz {
+                true -> emit_movn_seq(out, rd, hw0, hw1, hw2, hw3),
+                _ -> emit_movz_seq(out, rd, hw0, hw1, hw2, hw3)
+            }
+        }
     }
 
     machine emit_movn_seq(

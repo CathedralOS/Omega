@@ -9,6 +9,7 @@
 // `hosted/{hosted_exit_process.rs,hosted_write_byte.rs}`.
 
 use {wire}/codec_bytes.omg as cb;
+use {selected_instruction_operations}/aarch64_logical_immediate.omg as logical;
 use immediate_offset.omg as io;
 use selected_form_encoding.omg as sfe;
 
@@ -465,42 +466,48 @@ public machine append_canonical_materialization(
             };
             let nonzero: u8 = nz0 + nz1 + nz2 + nz3;
             let non_ones: u8 = no0 + no1 + no2 + no3;
-            let use_movn: bool = non_ones < nonzero;
-            let skip_val: u16 = match use_movn {
-                true -> 65535u16,
-                _ -> 0u16
-            };
-            let first: u8 = match c0 != skip_val {
-                true -> 0u8,
-                _ ->
-                    match c1 != skip_val {
-                        true -> 1u8,
+            let shortcut: |logical|::OptionalU32 = |logical|::aarch64_materialization_shortcut(value, reg as u32, nonzero as u32, non_ones as u32);
+            transition shortcut.present {
+                true -> push_w(out, pos, shortcut.value),
+                _ -> {
+                    let use_movn: bool = non_ones < nonzero;
+                    let skip_val: u16 = match use_movn {
+                        true -> 65535u16,
+                        _ -> 0u16
+                    };
+                    let first: u8 = match c0 != skip_val {
+                        true -> 0u8,
                         _ ->
-                            match c2 != skip_val {
-                                true -> 2u8,
+                            match c1 != skip_val {
+                                true -> 1u8,
                                 _ ->
-                                    match c3 != skip_val {
-                                        true -> 3u8,
-                                        _ -> 0u8
+                                    match c2 != skip_val {
+                                        true -> 2u8,
+                                        _ ->
+                                            match c3 != skip_val {
+                                                true -> 3u8,
+                                                _ -> 0u8
+                                            }
                                     }
                             }
-                    }
-            };
-            let first_chunk: u16 = u64_chunk(value, first);
-            let first_word: u32 = match use_movn {
-                true -> word_movn(reg, 65535u16 - first_chunk, first),
-                _ -> |sfe|::word_movz(reg, first_chunk, first)
-            };
-            let r0: |io|::AppendBytesResult = push_w(out, pos, first_word);
-            transition r0.ok && r0.next_len <= out.length {
-                true -> {
-                    let res: |io|::AppendBytesResult = append_movk_tail(out, r0.next_len, reg, value, skip_val, first + 1u8);
-                    transition res.ok && res.next_len <= out.length {
-                        true -> res,
+                    };
+                    let first_chunk: u16 = u64_chunk(value, first);
+                    let first_word: u32 = match use_movn {
+                        true -> word_movn(reg, 65535u16 - first_chunk, first),
+                        _ -> |sfe|::word_movz(reg, first_chunk, first)
+                    };
+                    let r0: |io|::AppendBytesResult = push_w(out, pos, first_word);
+                    transition r0.ok && r0.next_len <= out.length {
+                        true -> {
+                            let res: |io|::AppendBytesResult = append_movk_tail(out, r0.next_len, reg, value, skip_val, first + 1u8);
+                            transition res.ok && res.next_len <= out.length {
+                                true -> res,
+                                _ -> fail_at(pos)
+                            }
+                        },
                         _ -> fail_at(pos)
                     }
-                },
-                _ -> fail_at(pos)
+                }
             }
         }
     }
