@@ -977,57 +977,76 @@ public machine validate_declared_frontier(
     }
 }
 
-// 1:1 port of `definition.rs::signature_result_lifetimes` grouping & inline dedup
-// over sorted `(lifetime, input_key)` and `(lifetime, path_key)` arrays.
+// 1:1 port of `definition.rs::signature_result_lifetimes` O(I + R) monotonic
+// two-pointer grouping & inline dedup over sorted `(lifetime, input_key)` and
+// `(lifetime, path_key)` arrays.
+
+data GroupCopyProgress [copy] {
+    next_source_index: u64;
+    next_output_pos: u64;
+}
+
 machine advance_inputs_lt_loop(
     sig_inputs: @[SigInputRow],
     lifetime: u64,
-    idx: u64
+    input_cursor: u64
 ) -> u64
-    requires idx <= sig_inputs.length
-    terminates by sig_inputs.length - idx
+    requires input_cursor <= sig_inputs.length
+    ensures result >= input_cursor && result <= sig_inputs.length
+    terminates by sig_inputs.length - input_cursor
 {
-    match idx < sig_inputs.length && sig_inputs[idx].lifetime < lifetime {
-        true -> advance_inputs_lt_loop(sig_inputs, lifetime, idx + 1u64),
-        false -> idx
+    transition input_cursor < sig_inputs.length {
+        false -> input_cursor,
+        true -> {
+            transition sig_inputs[input_cursor].lifetime < lifetime {
+                true -> advance_inputs_lt_loop(sig_inputs, lifetime, input_cursor + 1u64),
+                false -> input_cursor
+            }
+        }
     }
 }
 
 machine copy_dedup_inputs_loop(
     sig_inputs: @[SigInputRow],
     lifetime: u64,
-    idx: u64,
+    input_cursor: u64,
     out_inputs: @mutable [u64],
     out_start: u64,
     out_pos: u64
-) -> u64
-    requires idx <= sig_inputs.length
-    terminates by sig_inputs.length - idx
+) -> GroupCopyProgress
+    requires input_cursor <= sig_inputs.length
+    ensures result.next_source_index >= input_cursor && result.next_source_index <= sig_inputs.length
+    terminates by sig_inputs.length - input_cursor
 {
-    match idx < sig_inputs.length && sig_inputs[idx].lifetime == lifetime {
-        false -> out_pos,
+    transition input_cursor < sig_inputs.length {
+        false -> GroupCopyProgress { next_source_index: input_cursor, next_output_pos: out_pos },
         true -> {
-            let key: u64 = sig_inputs[idx].input_key;
-            let dup: bool = match out_pos > out_start {
-                false -> false,
+            transition sig_inputs[input_cursor].lifetime == lifetime {
+                false -> GroupCopyProgress { next_source_index: input_cursor, next_output_pos: out_pos },
                 true -> {
-                    let prev: u64 = out_pos - 1u64;
-                    match prev < out_inputs.length {
-                        true -> out_inputs[prev] == key,
-                        false -> false
+                    let key: u64 = sig_inputs[input_cursor].input_key;
+                    let is_duplicate: bool = match out_pos > out_start {
+                        false -> false,
+                        true -> {
+                            let prev_pos: u64 = out_pos - 1u64;
+                            match prev_pos < out_inputs.length {
+                                true -> out_inputs[prev_pos] == key,
+                                false -> false
+                            }
+                        }
+                    };
+                    match is_duplicate {
+                        true -> copy_dedup_inputs_loop(sig_inputs, lifetime, input_cursor + 1u64, out_inputs, out_start, out_pos),
+                        false ->
+                            match out_pos < out_inputs.length {
+                                false -> copy_dedup_inputs_loop(sig_inputs, lifetime, input_cursor + 1u64, out_inputs, out_start, out_pos),
+                                true -> {
+                                    out_inputs[out_pos] = key;
+                                    copy_dedup_inputs_loop(sig_inputs, lifetime, input_cursor + 1u64, out_inputs, out_start, out_pos +% 1u64)
+                                }
+                            }
                     }
                 }
-            };
-            match dup {
-                true -> copy_dedup_inputs_loop(sig_inputs, lifetime, idx + 1u64, out_inputs, out_start, out_pos),
-                false ->
-                    match out_pos < out_inputs.length {
-                        false -> out_pos,
-                        true -> {
-                            out_inputs[out_pos] = key;
-                            copy_dedup_inputs_loop(sig_inputs, lifetime, idx + 1u64, out_inputs, out_start, out_pos +% 1u64)
-                        }
-                    }
             }
         }
     }
@@ -1036,102 +1055,109 @@ machine copy_dedup_inputs_loop(
 machine copy_dedup_results_loop(
     sig_results: @[SigResultRow],
     lifetime: u64,
-    idx: u64,
+    result_cursor: u64,
     out_results: @mutable [u64],
     out_start: u64,
     out_pos: u64
-) -> LookupU64
-    requires idx <= sig_results.length
-    terminates by sig_results.length - idx
+) -> GroupCopyProgress
+    requires result_cursor <= sig_results.length
+    ensures result.next_source_index >= result_cursor && result.next_source_index <= sig_results.length
+    terminates by sig_results.length - result_cursor
 {
-    match idx < sig_results.length && sig_results[idx].lifetime == lifetime {
-        false -> LookupU64 { found: true, value: out_pos },
+    transition result_cursor < sig_results.length {
+        false -> GroupCopyProgress { next_source_index: result_cursor, next_output_pos: out_pos },
         true -> {
-            let key: u64 = sig_results[idx].path_key;
-            let dup: bool = match out_pos > out_start {
-                false -> false,
+            transition sig_results[result_cursor].lifetime == lifetime {
+                false -> GroupCopyProgress { next_source_index: result_cursor, next_output_pos: out_pos },
                 true -> {
-                    let prev: u64 = out_pos - 1u64;
-                    match prev < out_results.length {
-                        true -> out_results[prev] == key,
-                        false -> false
+                    let key: u64 = sig_results[result_cursor].path_key;
+                    let is_duplicate: bool = match out_pos > out_start {
+                        false -> false,
+                        true -> {
+                            let prev_pos: u64 = out_pos - 1u64;
+                            match prev_pos < out_results.length {
+                                true -> out_results[prev_pos] == key,
+                                false -> false
+                            }
+                        }
+                    };
+                    match is_duplicate {
+                        true -> copy_dedup_results_loop(sig_results, lifetime, result_cursor + 1u64, out_results, out_start, out_pos),
+                        false ->
+                            match out_pos < out_results.length {
+                                false -> copy_dedup_results_loop(sig_results, lifetime, result_cursor + 1u64, out_results, out_start, out_pos),
+                                true -> {
+                                    out_results[out_pos] = key;
+                                    copy_dedup_results_loop(sig_results, lifetime, result_cursor + 1u64, out_results, out_start, out_pos +% 1u64)
+                                }
+                            }
                     }
                 }
-            };
-            match dup {
-                true -> copy_dedup_results_loop(sig_results, lifetime, idx + 1u64, out_results, out_start, out_pos),
-                false ->
-                    match out_pos < out_results.length {
-                        false -> LookupU64 { found: false, value: out_pos },
-                        true -> {
-                            out_results[out_pos] = key;
-                            copy_dedup_results_loop(sig_results, lifetime, idx + 1u64, out_results, out_start, out_pos +% 1u64)
-                        }
-                    }
             }
         }
-    }
-}
-
-machine skip_same_lifetime_results_loop(
-    sig_results: @[SigResultRow],
-    lifetime: u64,
-    idx: u64
-) -> u64
-    requires idx <= sig_results.length
-    terminates by sig_results.length - idx
-{
-    match idx < sig_results.length && sig_results[idx].lifetime == lifetime {
-        true -> skip_same_lifetime_results_loop(sig_results, lifetime, idx + 1u64),
-        false -> idx
     }
 }
 
 machine group_sig_lifetimes_loop(
     sig_inputs: @[SigInputRow],
     sig_results: @[SigResultRow],
-    res_idx: u64,
-    in_pos: u64,
+    input_cursor: u64,
+    result_cursor: u64,
+    in_out_pos: u64,
     res_out_pos: u64,
     group_pos: u64,
     out_inputs: @mutable [u64],
     out_results: @mutable [u64],
     out_groups: @mutable [GroupedRange]
 ) -> u64
-    requires res_idx <= sig_results.length
-    terminates by sig_results.length - res_idx
+    requires input_cursor <= sig_inputs.length
+    requires result_cursor <= sig_results.length
+    terminates by sig_results.length - result_cursor
 {
-    match res_idx < sig_results.length {
+    transition result_cursor < sig_results.length {
         false -> group_pos,
-        true ->
-            match group_pos >= out_groups.length {
+        true -> {
+            transition group_pos >= out_groups.length {
                 true -> group_pos,
                 false -> {
-                    let lt: u64 = sig_results[res_idx].lifetime;
-                    let in_start_idx: u64 = advance_inputs_lt_loop(sig_inputs, lt, 0u64);
-                    let in_end_pos: u64 = match in_start_idx <= sig_inputs.length {
-                        true -> copy_dedup_inputs_loop(sig_inputs, lt, in_start_idx, out_inputs, in_pos, in_pos),
-                        false -> in_pos
-                    };
-                    let res_copied: LookupU64 = copy_dedup_results_loop(sig_results, lt, res_idx, out_results, res_out_pos, res_out_pos);
-                    let next_res_idx: u64 = skip_same_lifetime_results_loop(sig_results, lt, res_idx);
+                    let group_lifetime: u64 = sig_results[result_cursor].lifetime;
+                    let aligned_input_cursor: u64 = advance_inputs_lt_loop(sig_inputs, group_lifetime, input_cursor);
+                    let input_progress: GroupCopyProgress = copy_dedup_inputs_loop(
+                        sig_inputs,
+                        group_lifetime,
+                        aligned_input_cursor,
+                        out_inputs,
+                        in_out_pos,
+                        in_out_pos
+                    );
+                    let result_progress: GroupCopyProgress = copy_dedup_results_loop(
+                        sig_results,
+                        group_lifetime,
+                        result_cursor,
+                        out_results,
+                        res_out_pos,
+                        res_out_pos
+                    );
                     out_groups[group_pos] = GroupedRange {
-                        lifetime: lt,
-                        input_start: in_pos,
-                        input_len: in_end_pos -% in_pos,
+                        lifetime: group_lifetime,
+                        input_start: in_out_pos,
+                        input_len: input_progress.next_output_pos -% in_out_pos,
                         result_start: res_out_pos,
-                        result_len: res_copied.value -% res_out_pos
+                        result_len: result_progress.next_output_pos -% res_out_pos
                     };
-                    match next_res_idx > res_idx && next_res_idx <= sig_results.length && sig_results.length - next_res_idx < sig_results.length - res_idx {
-                        false -> group_pos +% 1u64,
+                    let next_group_pos: u64 = group_pos + 1u64;
+                    let next_result_cursor: u64 = result_progress.next_source_index;
+                    transition next_result_cursor > result_cursor && next_result_cursor <= sig_results.length && sig_results.length - next_result_cursor < sig_results.length - result_cursor {
+                        false -> next_group_pos,
                         true ->
                             group_sig_lifetimes_loop(
                                 sig_inputs,
                                 sig_results,
-                                next_res_idx,
-                                in_end_pos,
-                                res_copied.value,
-                                group_pos +% 1u64,
+                                input_progress.next_source_index,
+                                next_result_cursor,
+                                input_progress.next_output_pos,
+                                result_progress.next_output_pos,
+                                next_group_pos,
                                 out_inputs,
                                 out_results,
                                 out_groups
@@ -1139,6 +1165,7 @@ machine group_sig_lifetimes_loop(
                     }
                 }
             }
+        }
     }
 }
 
@@ -1149,5 +1176,5 @@ public machine group_signature_lifetimes(
     out_results: @mutable [u64],
     out_groups: @mutable [GroupedRange]
 ) -> u64 {
-    group_sig_lifetimes_loop(sig_inputs, sig_results, 0u64, 0u64, 0u64, 0u64, out_inputs, out_results, out_groups)
+    group_sig_lifetimes_loop(sig_inputs, sig_results, 0u64, 0u64, 0u64, 0u64, 0u64, out_inputs, out_results, out_groups)
 }
