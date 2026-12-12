@@ -67,7 +67,7 @@ public machine test_alternatives_collapse_and_flow_location()
     assert_true(|re|::classify_flow_location(false, false, 4u64, true) == 0u64);
 }
 
-public machine test_read_slot_paths_and_backing_partition()
+public machine test_read_slot_paths_and_root_aliasing()
     satisfies DescriptorDataflowStorageResolutionTests::run
     crashes? Trap
 {
@@ -92,7 +92,7 @@ public machine test_read_slot_paths_and_backing_partition()
     assert_true(|rsb|::classify_read_slot_path(hit) == 3u64);
 
     // Unknown ancestor blocks root projection when !external_pointee
-    let unk: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
+    let unknown_ancestor: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
         ends_with_unknown_contents: false,
         path_is_empty: false,
         is_borrowed_arrival: false,
@@ -109,10 +109,10 @@ public machine test_read_slot_paths_and_backing_partition()
         is_access_origins: false,
         has_unknown_ancestor: true
     };
-    assert_true(|rsb|::classify_read_slot_path(unk) == 6u64);
+    assert_true(|rsb|::classify_read_slot_path(unknown_ancestor) == 6u64);
 
     // Borrowed arrival non-descriptor non-slot uses arrival_backing
-    let arr: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
+    let arrival: |rsb|::ReadSlotInput = |rsb|::ReadSlotInput {
         ends_with_unknown_contents: false,
         path_is_empty: true,
         is_borrowed_arrival: true,
@@ -129,16 +129,36 @@ public machine test_read_slot_paths_and_backing_partition()
         is_access_origins: false,
         has_unknown_ancestor: false
     };
-    assert_true(|rsb|::classify_read_slot_path(arr) == 1u64);
+    assert_true(|rsb|::classify_read_slot_path(arrival) == 1u64);
 
-    // Root aliasing and descriptor backing partition
-    let ra1: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, false);
-    assert_true(ra1.aliases_backing && ra1.borrowed_arrival);
-    let ra2: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, true);
-    assert_true(ra2.aliases_backing && !ra2.borrowed_arrival);
+    // A borrowed non-descriptor arrival aliases its backing.
+    let borrowed: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, false);
+    assert_true(borrowed.aliases_backing && borrowed.borrowed_arrival);
+    let descriptor: |rsb|::RootAliasing = |rsb|::classify_root_aliasing(true, false, true);
+    assert_true(descriptor.aliases_backing && !descriptor.borrowed_arrival);
+}
 
-    let part: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing([0u64, 2u64, 1u64, 2u64], 4u64);
-    assert_true(part.captured_count == 2u64 && part.has_external);
+public machine test_descriptor_backing_partition()
+    satisfies DescriptorDataflowStorageResolutionTests::run
+    crashes? Trap
+{
+    mutable origins: [|rsb|::BackingOrigin; 8];
+    let defaults: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[..]);
+    assert_true(defaults.captured_count == 0u64 && !defaults.has_external);
+    let empty: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[2u64..2u64]);
+    assert_true(empty.captured_count == 0u64 && !empty.has_external);
+
+    origins[0u64] = |rsb|::BackingOrigin::Local;
+    origins[2u64] = |rsb|::BackingOrigin::Local;
+    origins[4u64] = |rsb|::BackingOrigin::Local;
+    origins[6u64] = |rsb|::BackingOrigin::External;
+    origins[7u64] = |rsb|::BackingOrigin::External;
+    let local: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[1u64..6u64]);
+    assert_true(local.captured_count == 2u64 && !local.has_external);
+    let external: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[6u64..]);
+    assert_true(external.captured_count == 0u64 && external.has_external);
+    let mixed: |rsb|::BackingPartition = |rsb|::partition_descriptor_backing(@origins[..]);
+    assert_true(mixed.captured_count == 3u64 && mixed.has_external);
 }
 
 public machine test_dedup_storage_alternatives()
