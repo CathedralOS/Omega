@@ -138,15 +138,26 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         &elaboration.tables.evidence_field_citations,
         activity,
     )?;
-    let mut requirements = elaboration.requirements.clone();
-    requirements.sort_unstable();
-    let bodies = elaboration
-        .module
-        .machines
-        .iter()
-        .filter(|machine| requirements.binary_search(&machine.id).is_err())
-        .map(|machine| machine.id)
-        .collect::<Vec<_>>();
+    let bodies = if elaboration.requirements.is_empty() {
+        elaboration
+            .module
+            .machines
+            .iter()
+            .map(|machine| machine.id)
+            .collect::<Vec<_>>()
+    } else {
+        let mut requirements = elaboration.requirements.clone();
+        if requirements.len() > 1 && !requirements.is_sorted() {
+            requirements.sort_unstable();
+        }
+        elaboration
+            .module
+            .machines
+            .iter()
+            .filter(|machine| requirements.binary_search(&machine.id).is_err())
+            .map(|machine| machine.id)
+            .collect::<Vec<_>>()
+    };
     // Expose prepared provider candidates during qualification validation so
     // BoundaryRequirement establishment routes recognize declared conformers
     // before static_contracts::publish finalizes the canonical candidate table.
@@ -437,8 +448,12 @@ impl ContractCheckingScope<'_> {
     ) -> Checked<()> {
         let mut invalidated = incoming.caller_machines(&self.elaboration.module);
         invalidated.push(id);
-        invalidated.sort_unstable();
-        invalidated.dedup();
+        if invalidated.len() > 1 {
+            if !invalidated.is_sorted() {
+                invalidated.sort_unstable();
+            }
+            invalidated.dedup();
+        }
         crate::effects::crashes::publish_undeclared_routes(
             self.elaboration,
             id,
@@ -463,18 +478,24 @@ impl ContractCheckingScope<'_> {
         // `finalize_callable_refinements` only attaches proof evidence records to
         // callable descriptors; `finalize_citations` only updates erased proof
         // arguments on the machines that own theorem citations.
-        let mut cited_machines: Vec<MachineId> = self
-            .elaboration
-            .module
-            .proofs
-            .theorem_citations
-            .iter()
-            .map(|row| row.machine)
-            .collect();
-        cited_machines.sort_unstable();
-        cited_machines.dedup();
-        for machine in cited_machines {
-            self.discard_contract_facts_for_machine(machine);
+        if !self.elaboration.module.proofs.theorem_citations.is_empty() {
+            let mut cited_machines: Vec<MachineId> = self
+                .elaboration
+                .module
+                .proofs
+                .theorem_citations
+                .iter()
+                .map(|row| row.machine)
+                .collect();
+            if cited_machines.len() > 1 {
+                if !cited_machines.is_sorted() {
+                    cited_machines.sort_unstable();
+                }
+                cited_machines.dedup();
+            }
+            for machine in cited_machines {
+                self.discard_contract_facts_for_machine(machine);
+            }
         }
         crate::finalize_callable_refinements(&mut self.elaboration.module, activity)?;
         crate::theorems::finalize_citations(&mut self.elaboration.module, activity)

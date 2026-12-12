@@ -367,7 +367,10 @@ machine classify_dfs_step(
                                         false -> {
                                         }
                                     };
-                                    let n_idx: u64 = find_type_node_step(nodes, cur_id, 0u64);
+                                    let n_idx: u64 = match cur_id > 0u64 && cur_id - 1u64 < nodes.length && nodes[cur_id - 1u64].type_id == cur_id {
+                                        true -> cur_id - 1u64,
+                                        false -> find_type_node_step(nodes, cur_id, 0u64)
+                                    };
                                     match n_idx < nodes.length {
                                         false ->
                                             match is_abstract_opaque_step(referents, cur_id, 0u64) {
@@ -445,9 +448,9 @@ public machine classify_parameter_extent(
                 true -> stamp + 1u64,
                 false -> 1u64
             };
-            let step_budget: u64 = match nodes.length <= 1000000u64 {
+            let step_budget: u64 = match nodes.length <= 2305843009213693950u64 {
                 true -> (nodes.length * 4u64) + 4u64,
-                false -> 4000004u64
+                false -> 18446744073709551615u64
             };
             let found: bool = match pending.length > 0u64 {
                 false -> true,
