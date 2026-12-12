@@ -173,25 +173,29 @@ machine lookup_ordinal_bsearch_loop(
     index: @[MachineOrdinalPair],
     lo: u64,
     hi: u64,
-    target_id: u64,
-    fuel: u64
+    target_id: u64
 ) -> u64
     requires lo <= hi
     requires hi <= index.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> index.length,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let row: MachineOrdinalPair = index[mid];
-            match row.machine_id == target_id {
-                true -> row.ordinal,
-                false ->
-                    match row.machine_id < target_id {
-                        true -> lookup_ordinal_bsearch_loop(index, mid + 1u64, hi, target_id, fuel - 1u64),
-                        false -> lookup_ordinal_bsearch_loop(index, lo, mid, target_id, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> index.length,
+                true -> {
+                    let row: MachineOrdinalPair = index[mid];
+                    match row.machine_id == target_id {
+                        true -> row.ordinal,
+                        false ->
+                            match row.machine_id < target_id {
+                                true -> lookup_ordinal_bsearch_loop(index, mid + 1u64, hi, target_id),
+                                false -> lookup_ordinal_bsearch_loop(index, lo, mid, target_id)
+                            }
                     }
+                }
             }
         }
     }
@@ -212,7 +216,7 @@ public machine lookup_machine_ordinal(
     match dense_hit {
         true -> index[target_id - 1u64].ordinal,
         false -> {
-            let found: u64 = lookup_ordinal_bsearch_loop(index, 0u64, count, target_id, 64u64);
+            let found: u64 = lookup_ordinal_bsearch_loop(index, 0u64, count, target_id);
             match found < count {
                 true -> found,
                 false -> count
@@ -289,16 +293,19 @@ machine collect_type_cleanup_dfs_loop(
     sp: u64,
     out_targets: @mutable [u64],
     written: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> TypeCleanupOut
     requires type_count <= types.length
     requires type_count <= visited_stamp.length
     requires machine_count <= ordinals.length
+    requires stack.length <= 1048576u64
     requires sp <= stack.length
+    requires sp <= 1048576u64
     requires written <= out_targets.length
-    terminates by fuel
+    requires rem_unvisited <= 1048576u64
+    terminates by 1048577u64 * rem_unvisited + sp
 {
-    match fuel == 0u64 || sp == 0u64 {
+    match sp == 0u64 {
         true -> TypeCleanupOut { ok: true, written: written },
         false -> {
             let top: u64 = sp - 1u64;
@@ -321,52 +328,61 @@ machine collect_type_cleanup_dfs_loop(
                                 top,
                                 out_targets,
                                 written,
-                                fuel - 1u64
+                                rem_unvisited
                             ),
-                        false -> {
-                            visited_stamp[slot] = stamp;
-                            let node: StructuralTypeNode = types[slot];
-                            let next_written_ok: TypeCleanupOut = match node.has_nominal_cleanup {
-                                false -> TypeCleanupOut { ok: true, written: written },
-                                true -> {
-                                    let ord: u64 = lookup_machine_ordinal(ordinals, machine_count, node.cleanup_machine_id);
-                                    match ord < machine_count {
-                                        false -> TypeCleanupOut { ok: false, written: written },
-                                        true ->
-                                            match written < out_targets.length {
-                                                true -> {
-                                                    out_targets[written] = ord;
-                                                    TypeCleanupOut { ok: true, written: written + 1u64 }
-                                                },
-                                                false -> TypeCleanupOut { ok: true, written: written }
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> TypeCleanupOut { ok: true, written: written },
+                                false -> {
+                                    visited_stamp[slot] = stamp;
+                                    let node: StructuralTypeNode = types[slot];
+                                    let next_written_ok: TypeCleanupOut = match node.has_nominal_cleanup {
+                                        false -> TypeCleanupOut { ok: true, written: written },
+                                        true -> {
+                                            let ord: u64 = lookup_machine_ordinal(ordinals, machine_count, node.cleanup_machine_id);
+                                            match ord < machine_count {
+                                                false -> TypeCleanupOut { ok: false, written: written },
+                                                true ->
+                                                    match written < out_targets.length {
+                                                        true -> {
+                                                            out_targets[written] = ord;
+                                                            TypeCleanupOut { ok: true, written: written + 1u64 }
+                                                        },
+                                                        false -> TypeCleanupOut { ok: true, written: written }
+                                                    }
                                             }
+                                        }
+                                    };
+                                    match next_written_ok.ok {
+                                        false -> next_written_ok,
+                                        true -> {
+                                            let next_sp: u64 = match node.child_start <= 1048576u64 && node.child_count <= 1048576u64 {
+                                                true -> push_child_types_loop(child_pool, node.child_start, node.child_count, 0u64, stack, top),
+                                                false -> top
+                                            };
+                                            let next_rem: u64 = rem_unvisited - 1u64;
+                                            match (1048577u64 * next_rem + next_sp) < (1048577u64 * rem_unvisited + sp) {
+                                                true ->
+                                                    collect_type_cleanup_dfs_loop(
+                                                        types,
+                                                        type_count,
+                                                        child_pool,
+                                                        ordinals,
+                                                        machine_count,
+                                                        visited_stamp,
+                                                        stamp,
+                                                        stack,
+                                                        next_sp,
+                                                        out_targets,
+                                                        next_written_ok.written,
+                                                        next_rem
+                                                    ),
+                                                false -> TypeCleanupOut { ok: true, written: next_written_ok.written }
+                                            }
+                                        }
                                     }
                                 }
-                            };
-                            match next_written_ok.ok {
-                                false -> next_written_ok,
-                                true -> {
-                                    let next_sp: u64 = match node.child_start <= 1048576u64 && node.child_count <= 1048576u64 {
-                                        true -> push_child_types_loop(child_pool, node.child_start, node.child_count, 0u64, stack, top),
-                                        false -> top
-                                    };
-                                    collect_type_cleanup_dfs_loop(
-                                        types,
-                                        type_count,
-                                        child_pool,
-                                        ordinals,
-                                        machine_count,
-                                        visited_stamp,
-                                        stamp,
-                                        stack,
-                                        next_sp,
-                                        out_targets,
-                                        next_written_ok.written,
-                                        fuel - 1u64
-                                    )
-                                }
                             }
-                        }
                     }
             }
         }
@@ -393,9 +409,13 @@ public machine collect_type_cleanup_machines(
     requires machine_count <= ordinals.length
     requires written <= out_targets.length
 {
-    match stack.length == 0u64 {
+    match stack.length == 0u64 || stack.length > 1048576u64 {
         true -> TypeCleanupOut { ok: false, written: written },
         false -> {
+            let init_rem: u64 = match type_count <= 1048576u64 {
+                true -> type_count,
+                false -> 1048576u64
+            };
             stack[0u64] = root_type_id;
             collect_type_cleanup_dfs_loop(
                 types,
@@ -409,7 +429,7 @@ public machine collect_type_cleanup_machines(
                 1u64,
                 out_targets,
                 written,
-                256u64
+                init_rem
             )
         }
     }
@@ -817,6 +837,12 @@ public data ExpandNodeOut [copy] {
     written: u64;
 }
 
+data ExpandDirectStep [copy] {
+    sp: u64;
+    written: u64;
+    rem_unvisited: u64;
+}
+
 machine expand_direct_edges_loop(
     direct_edge_buf: @[u64],
     start: u64,
@@ -829,72 +855,115 @@ machine expand_direct_edges_loop(
     stack: @mutable [u64],
     sp: u64,
     out_closures: @mutable [u64],
-    written: u64
-) -> ExpandNodeOut
+    written: u64,
+    rem_unvisited: u64
+) -> ExpandDirectStep
     requires start <= 1048576u64
     requires count <= 1048576u64
     requires offset <= count
+    requires stack.length <= 1048576u64
     requires sp <= stack.length
     requires written <= out_closures.length
+    requires rem_unvisited <= 1048576u64
+    ensures result.sp <= stack.length
+    ensures result.written <= out_closures.length
+    ensures result.rem_unvisited <= rem_unvisited
     terminates by count - offset
 {
     match offset < count {
-        false -> ExpandNodeOut { sp: sp, written: written },
+        false -> ExpandDirectStep { sp: sp, written: written, rem_unvisited: rem_unvisited },
         true -> {
             let idx: u64 = start + offset;
-            let step: ExpandNodeOut = match idx < direct_edge_buf.length {
-                false -> ExpandNodeOut { sp: sp, written: written },
+            match idx < direct_edge_buf.length {
+                false ->
+                    expand_direct_edges_loop(
+                        direct_edge_buf,
+                        start,
+                        count,
+                        offset + 1u64,
+                        machines,
+                        machine_count,
+                        visited_stamp,
+                        stamp,
+                        stack,
+                        sp,
+                        out_closures,
+                        written,
+                        rem_unvisited
+                    ),
                 true -> {
                     let next_ord: u64 = direct_edge_buf[idx];
-                    match next_ord < machine_count {
-                        false -> ExpandNodeOut { sp: sp, written: written },
+                    match next_ord < machine_count && next_ord < visited_stamp.length && next_ord < machines.length {
+                        false ->
+                            expand_direct_edges_loop(
+                                direct_edge_buf,
+                                start,
+                                count,
+                                offset + 1u64,
+                                machines,
+                                machine_count,
+                                visited_stamp,
+                                stamp,
+                                stack,
+                                sp,
+                                out_closures,
+                                written,
+                                rem_unvisited
+                            ),
                         true ->
-                            match next_ord < visited_stamp.length {
-                                false -> ExpandNodeOut { sp: sp, written: written },
+                            match visited_stamp[next_ord] == stamp || rem_unvisited == 0u64 {
                                 true ->
-                                    match next_ord < machines.length {
-                                        false -> ExpandNodeOut { sp: sp, written: written },
-                                        true ->
-                                            match visited_stamp[next_ord] == stamp {
-                                                true -> ExpandNodeOut { sp: sp, written: written },
-                                                false -> {
-                                                    visited_stamp[next_ord] = stamp;
-                                                    let next_sp: u64 = match sp < stack.length {
-                                                        true -> {
-                                                            stack[sp] = next_ord;
-                                                            sp + 1u64
-                                                        },
-                                                        false -> sp
-                                                    };
-                                                    let next_w: u64 = match written < out_closures.length {
-                                                        true -> {
-                                                            out_closures[written] = machines[next_ord].machine_id;
-                                                            written + 1u64
-                                                        },
-                                                        false -> written
-                                                    };
-                                                    ExpandNodeOut { sp: next_sp, written: next_w }
-                                                }
-                                            }
-                                    }
+                                    expand_direct_edges_loop(
+                                        direct_edge_buf,
+                                        start,
+                                        count,
+                                        offset + 1u64,
+                                        machines,
+                                        machine_count,
+                                        visited_stamp,
+                                        stamp,
+                                        stack,
+                                        sp,
+                                        out_closures,
+                                        written,
+                                        rem_unvisited
+                                    ),
+                                false -> {
+                                    visited_stamp[next_ord] = stamp;
+                                    let next_sp: u64 = match sp < stack.length {
+                                        true -> {
+                                            stack[sp] = next_ord;
+                                            sp + 1u64
+                                        },
+                                        false -> sp
+                                    };
+                                    let next_w: u64 = match written < out_closures.length {
+                                        true -> {
+                                            out_closures[written] = machines[next_ord].machine_id;
+                                            written + 1u64
+                                        },
+                                        false -> written
+                                    };
+                                    expand_direct_edges_loop(
+                                        direct_edge_buf,
+                                        start,
+                                        count,
+                                        offset + 1u64,
+                                        machines,
+                                        machine_count,
+                                        visited_stamp,
+                                        stamp,
+                                        stack,
+                                        next_sp,
+                                        out_closures,
+                                        next_w,
+                                        rem_unvisited - 1u64
+                                    )
+                                }
                             }
                     }
                 }
-            };
-            expand_direct_edges_loop(
-                direct_edge_buf,
-                start,
-                count,
-                offset + 1u64,
-                machines,
-                machine_count,
-                visited_stamp,
-                stamp,
-                stack,
-                step.sp,
-                out_closures,
-                step.written
-            )
+            }
         }
     }
 }
@@ -910,14 +979,16 @@ machine closure_dfs_loop(
     sp: u64,
     out_closures: @mutable [u64],
     written: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> TypeCleanupOut
     requires machine_count <= direct_headers.length
+    requires stack.length <= 1048576u64
     requires sp <= stack.length
     requires written <= out_closures.length
-    terminates by fuel
+    requires rem_unvisited <= 1048576u64
+    terminates by rem_unvisited + sp
 {
-    match fuel == 0u64 || sp == 0u64 {
+    match sp == 0u64 {
         true -> TypeCleanupOut { ok: true, written: written },
         false -> {
             let top: u64 = sp - 1u64;
@@ -929,7 +1000,7 @@ machine closure_dfs_loop(
                     match hdr.complete {
                         false -> TypeCleanupOut { ok: false, written: written },
                         true -> {
-                            let step: ExpandNodeOut = match hdr.start <= 1048576u64 && hdr.count <= 1048576u64 {
+                            let step: ExpandDirectStep = match hdr.start <= 1048576u64 && hdr.count <= 1048576u64 {
                                 true ->
                                     expand_direct_edges_loop(
                                         direct_edge_buf,
@@ -943,31 +1014,28 @@ machine closure_dfs_loop(
                                         stack,
                                         top,
                                         out_closures,
-                                        written
+                                        written,
+                                        rem_unvisited
                                     ),
-                                false -> ExpandNodeOut { sp: top, written: written }
+                                false -> ExpandDirectStep { sp: top, written: written, rem_unvisited: rem_unvisited }
                             };
-                            let safe_sp: u64 = match step.sp <= stack.length {
-                                true -> step.sp,
-                                false -> stack.length
-                            };
-                            let safe_w: u64 = match step.written <= out_closures.length {
-                                true -> step.written,
-                                false -> out_closures.length
-                            };
-                            closure_dfs_loop(
-                                direct_headers,
-                                direct_edge_buf,
-                                machines,
-                                machine_count,
-                                visited_stamp,
-                                stamp,
-                                stack,
-                                safe_sp,
-                                out_closures,
-                                safe_w,
-                                fuel - 1u64
-                            )
+                            match (step.rem_unvisited + step.sp) < (rem_unvisited + sp) {
+                                true ->
+                                    closure_dfs_loop(
+                                        direct_headers,
+                                        direct_edge_buf,
+                                        machines,
+                                        machine_count,
+                                        visited_stamp,
+                                        stamp,
+                                        stack,
+                                        step.sp,
+                                        out_closures,
+                                        step.written,
+                                        step.rem_unvisited
+                                    ),
+                                false -> TypeCleanupOut { ok: true, written: step.written }
+                            }
                         }
                     }
                 }
@@ -1012,7 +1080,7 @@ machine compute_all_closures_loop(
                             cursor
                         },
                         false ->
-                            match stack.length == 0u64 {
+                            match stack.length == 0u64 || stack.length > 1048576u64 {
                                 true -> {
                                     out_headers[root] = ClosureRowHeader { complete: false, start: cursor, count: 0u64 };
                                     cursor
@@ -1021,6 +1089,10 @@ machine compute_all_closures_loop(
                                     let stamp: u64 = root + 1u64;
                                     visited_stamp[root] = stamp;
                                     stack[0u64] = root;
+                                    let init_rem: u64 = match machine_count <= 1048576u64 {
+                                        true -> machine_count,
+                                        false -> 1048576u64
+                                    };
                                     let res: TypeCleanupOut = closure_dfs_loop(
                                         direct_headers,
                                         direct_edge_buf,
@@ -1032,7 +1104,7 @@ machine compute_all_closures_loop(
                                         1u64,
                                         out_closures,
                                         cursor,
-                                        512u64
+                                        init_rem
                                     );
                                     match res.ok {
                                         false -> {
