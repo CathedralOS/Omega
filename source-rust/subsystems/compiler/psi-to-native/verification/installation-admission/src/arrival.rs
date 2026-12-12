@@ -122,7 +122,9 @@ pub fn compose(
         });
     }
     if inputs.len() > 1 {
-        inputs.sort_unstable_by_key(|entry| entry.placement);
+        if !inputs.is_sorted_by_key(|entry| entry.placement) {
+            inputs.sort_unstable_by_key(|entry| entry.placement);
+        }
         if inputs
             .windows(2)
             .any(|pair| pair[0].placement == pair[1].placement)
@@ -180,7 +182,9 @@ pub fn compose(
             .binary_search_by_key(&row.placement_index, |entry| entry.placement)
             .map_err(|_| Error::Mismatch("arrival requirement is outside its complete roster"))?;
         if simultaneous[index].len() > 1 {
-            simultaneous[index].sort_unstable();
+            if !simultaneous[index].is_sorted() {
+                simultaneous[index].sort_unstable();
+            }
             simultaneous[index].dedup();
         }
         row.arrival = Some(InstalledArrivalStackDemand {

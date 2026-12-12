@@ -1,0 +1,552 @@
+/*
+1:1 structurally total Omega port of `installation-admission`'s symbolic
+selected-instruction expression algebra and operand extraction:
+- `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/src/selected/expressions.rs`
+
+Uses a flat arena of `ExprNode` records (`[ExprNode; 32]`) with zero dynamic
+allocation, zero throwaway constant nodes during identity checks, and
+structurally total recursion (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_NODES: u64 = 32;
+public const MAX_OPERANDS: u64 = 8;
+public const MAX_EQ_DEPTH: u64 = 16;
+public const U32_MAX: u64 = 4294967295;
+public const U64_MAX_VAL: u64 = 18446744073709551615;
+
+// Word kinds.
+public const WORD_CONSTANT: u64 = 1;
+public const WORD_PARAMETER: u64 = 2;
+public const WORD_VALUE: u64 = 3;
+public const WORD_FRAME: u64 = 4;
+public const WORD_IMAGE: u64 = 5;
+public const WORD_ROOT_BOUNDARY: u64 = 6;
+public const WORD_LOAD: u64 = 7;
+public const WORD_BINARY: u64 = 8;
+public const WORD_CALL: u64 = 9;
+
+// Binary operators.
+public const BIN_ADD: u64 = 1;
+public const BIN_SUB: u64 = 2;
+public const BIN_MUL: u64 = 3;
+public const BIN_AND: u64 = 4;
+public const BIN_OR: u64 = 5;
+public const BIN_XOR: u64 = 6;
+public const BIN_LEFT: u64 = 7;
+public const BIN_RIGHT: u64 = 8;
+public const BIN_EQUAL: u64 = 9;
+public const BIN_LESS: u64 = 10;
+public const BIN_AT_MOST: u64 = 11;
+
+// RootBoundary kinds.
+public const ROOT_RETAINED_START: u64 = 1;
+public const ROOT_ACTIVATION_BASE: u64 = 2;
+
+// Status codes.
+public const EXPR_OK: u64 = 0;
+public const ERR_ARENA_FULL: u64 = 1;
+public const ERR_INVALID_NODE: u64 = 2;
+public const ERR_OPERAND_NOT_UNIQUE: u64 = 3;
+
+public data ExprNode [copy] {
+    kind: u64;
+    op: u64;
+    imm_or_id: u64;
+    aux_bytes: u64;
+    provenance_instr: u64;
+    left: u64;
+    right: u64;
+}
+
+public data ExprArena [copy] {
+    count: u64;
+    nodes: [ExprNode; 32];
+}
+
+public data ExprRef [copy] {
+    status: u64;
+    node_id: u64;
+}
+
+public data InstrOperand [copy] {
+    operand_index: u64;
+    virtual_register: u64;
+}
+
+public data OperandLookup [copy] {
+    status: u64;
+    virtual_register: u64;
+}
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    transition v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+machine push_node(
+    arena: @mutable ExprArena,
+    node: ExprNode
+) -> ExprRef {
+    let n: u64 = arena.count;
+    match n < MAX_NODES {
+        true -> {
+            arena.nodes[n] = node;
+            arena.count = n + 1;
+            ExprRef { status: EXPR_OK, node_id: n }
+        },
+        _ -> ExprRef { status: ERR_ARENA_FULL, node_id: 0 }
+    }
+}
+
+public machine get_node(
+    arena: @ExprArena,
+    id: u64
+) -> ExprNode {
+    match id < MAX_NODES {
+        true -> arena.nodes[id],
+        _ -> {
+            mutable empty: ExprNode;
+            empty
+        }
+    }
+}
+
+public machine expr_constant(
+    arena: @mutable ExprArena,
+    value: u64
+) -> ExprRef {
+    mutable n: ExprNode;
+    n.kind = WORD_CONSTANT;
+    n.imm_or_id = value;
+    push_node(arena, n)
+}
+
+public machine expr_parameter(
+    arena: @mutable ExprArena,
+    place_id: u64
+) -> ExprRef {
+    mutable n: ExprNode;
+    n.kind = WORD_PARAMETER;
+    n.imm_or_id = place_id;
+    push_node(arena, n)
+}
+
+public machine expr_root_boundary(
+    arena: @mutable ExprArena,
+    boundary_kind: u64,
+    provenance_instr: u64
+) -> ExprRef {
+    mutable n: ExprNode;
+    n.kind = WORD_ROOT_BOUNDARY;
+    n.imm_or_id = boundary_kind;
+    n.provenance_instr = provenance_instr;
+    push_node(arena, n)
+}
+
+public machine expr_load(
+    arena: @mutable ExprArena,
+    address_id: u64,
+    bytes: u64,
+    provenance_instr: u64
+) -> ExprRef {
+    match address_id >= arena.count {
+        true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
+        _ -> {
+            mutable n: ExprNode;
+            n.kind = WORD_LOAD;
+            n.left = address_id;
+            n.aux_bytes = bytes;
+            n.provenance_instr = provenance_instr;
+            push_node(arena, n)
+        }
+    }
+}
+
+machine is_pow2_ge2(
+    v: u64
+) -> bool {
+    v >= 2 && ((v & (v - 1)) == 0)
+}
+
+machine trailing_zeros_loop(
+    v: u64,
+    bit: u64
+) -> u64
+    requires bit <= 63
+    ensures result <= 63
+    terminates by 63 - bit
+{
+    transition bit < 63 {
+        true ->
+            match (v & 1) == 1 {
+                true -> bit,
+                _ -> trailing_zeros_loop(v >> 1, bit + 1)
+            },
+        _ -> 63
+    }
+}
+
+machine fold_binary_constants(
+    op: u64,
+    a: u64,
+    b: u64
+) -> ExprRef {
+    match op == BIN_ADD {
+        true ->
+            match a <= U32_MAX && b <= U32_MAX {
+                true -> ExprRef { status: EXPR_OK, node_id: a + b },
+                _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
+            },
+        _ ->
+            match op == BIN_SUB {
+                true ->
+                    match a >= b {
+                        true -> ExprRef { status: EXPR_OK, node_id: a - b },
+                        _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
+                    },
+                _ ->
+                    match op == BIN_MUL {
+                        true ->
+                            match a <= U32_MAX && b <= U32_MAX {
+                                true -> ExprRef { status: EXPR_OK, node_id: a * b },
+                                _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
+                            },
+                        _ ->
+                            match op == BIN_AND {
+                                true -> ExprRef { status: EXPR_OK, node_id: a & b },
+                                _ ->
+                                    match op == BIN_OR {
+                                        true -> ExprRef { status: EXPR_OK, node_id: a | b },
+                                        _ ->
+                                            match op == BIN_XOR {
+                                                true -> ExprRef { status: EXPR_OK, node_id: a ^ b },
+                                                _ ->
+                                                    match op == BIN_LEFT {
+                                                        true ->
+                                                            match a <= U32_MAX && b <= 31 {
+                                                                true -> ExprRef { status: EXPR_OK, node_id: a << b },
+                                                                _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
+                                                            },
+                                                        _ ->
+                                                            match op == BIN_RIGHT {
+                                                                true ->
+                                                                    match b < 64 {
+                                                                        true -> ExprRef { status: EXPR_OK, node_id: a >> b },
+                                                                        _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
+                                                                    },
+                                                                _ ->
+                                                                    match op == BIN_EQUAL {
+                                                                        true ->
+                                                                            ExprRef {
+                                                                                status: EXPR_OK,
+                                                                                node_id: match a == b {
+                                                                                    true -> 1,
+                                                                                    _ -> 0
+                                                                                }
+                                                                            },
+                                                                        _ ->
+                                                                            match op == BIN_LESS {
+                                                                                true ->
+                                                                                    ExprRef {
+                                                                                        status: EXPR_OK,
+                                                                                        node_id: match a < b {
+                                                                                            true -> 1,
+                                                                                            _ -> 0
+                                                                                        }
+                                                                                    },
+                                                                                _ ->
+                                                                                    match op == BIN_AT_MOST {
+                                                                                        true ->
+                                                                                            ExprRef {
+                                                                                                status: EXPR_OK,
+                                                                                                node_id: match a <= b {
+                                                                                                    true -> 1,
+                                                                                                    _ -> 0
+                                                                                                }
+                                                                                            },
+                                                                                        _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine push_binary_raw(
+    arena: @mutable ExprArena,
+    op: u64,
+    left_id: u64,
+    right_id: u64
+) -> ExprRef {
+    mutable n: ExprNode;
+    n.kind = WORD_BINARY;
+    n.op = op;
+    n.left = left_id;
+    n.right = right_id;
+    push_node(arena, n)
+}
+
+machine expr_binary_inner(
+    arena: @mutable ExprArena,
+    op: u64,
+    left_id: u64,
+    right_id: u64,
+    fuel: u64
+) -> ExprRef
+    requires fuel <= 4
+    terminates by fuel
+{
+    let cnt: u64 = clamp_u64(arena.count, MAX_NODES);
+    match left_id >= cnt || right_id >= cnt {
+        true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
+        _ -> {
+            let lnode: ExprNode = arena.nodes[left_id];
+            let rnode: ExprNode = arena.nodes[right_id];
+            // 1. Constant folding.
+            match lnode.kind == WORD_CONSTANT && rnode.kind == WORD_CONSTANT {
+                true -> {
+                    let folded: ExprRef = fold_binary_constants(op, lnode.imm_or_id, rnode.imm_or_id);
+                    match folded.status == EXPR_OK {
+                        true -> expr_constant(arena, folded.node_id),
+                        _ -> push_binary_raw(arena, op, left_id, right_id)
+                    }
+                },
+                _ ->
+                    // 2. Identity elimination (zero throwaway allocations).
+                    match (op == BIN_ADD || op == BIN_OR || op == BIN_XOR) && rnode.kind == WORD_CONSTANT && rnode.imm_or_id == 0 {
+                        true -> ExprRef { status: EXPR_OK, node_id: left_id },
+                        _ ->
+                            match (op == BIN_ADD || op == BIN_OR || op == BIN_XOR) && lnode.kind == WORD_CONSTANT && lnode.imm_or_id == 0 {
+                                true -> ExprRef { status: EXPR_OK, node_id: right_id },
+                                _ ->
+                                    match op == BIN_MUL && rnode.kind == WORD_CONSTANT && rnode.imm_or_id == 1 {
+                                        true -> ExprRef { status: EXPR_OK, node_id: left_id },
+                                        _ ->
+                                            match op == BIN_AND && rnode.kind == WORD_CONSTANT && rnode.imm_or_id == U64_MAX_VAL {
+                                                true -> ExprRef { status: EXPR_OK, node_id: left_id },
+                                                _ ->
+                                                    // 3. Multiply by power-of-two -> left shift.
+                                                    match op == BIN_MUL && rnode.kind == WORD_CONSTANT && is_pow2_ge2(rnode.imm_or_id) {
+                                                        true -> {
+                                                            let shift: u64 = trailing_zeros_loop(rnode.imm_or_id, 0);
+                                                            let sc: ExprRef = expr_constant(arena, shift);
+                                                            match sc.status != EXPR_OK {
+                                                                true -> sc,
+                                                                _ -> push_binary_raw(arena, BIN_LEFT, left_id, sc.node_id)
+                                                            }
+                                                        },
+                                                        _ ->
+                                                            // 4. Add associative & commutative canonicalization.
+                                                            match op == BIN_ADD && fuel > 0 {
+                                                                true ->
+                                                                    match lnode.kind == WORD_BINARY && lnode.op == BIN_ADD && rnode.kind == WORD_CONSTANT {
+                                                                        true -> {
+                                                                            let prev_r: u64 = lnode.right;
+                                                                            match prev_r < cnt && arena.nodes[prev_r].kind == WORD_CONSTANT {
+                                                                                true -> {
+                                                                                    let off: u64 = arena.nodes[prev_r].imm_or_id;
+                                                                                    let extra: u64 = rnode.imm_or_id;
+                                                                                    match off <= U32_MAX && extra <= U32_MAX {
+                                                                                        true -> {
+                                                                                            let combined: ExprRef = expr_constant(arena, off + extra);
+                                                                                            match combined.status != EXPR_OK {
+                                                                                                true -> combined,
+                                                                                                _ ->
+                                                                                                    expr_binary_inner(
+                                                                                                        arena,
+                                                                                                        BIN_ADD,
+                                                                                                        lnode.left,
+                                                                                                        combined.node_id,
+                                                                                                        fuel - 1
+                                                                                                    )
+                                                                                            }
+                                                                                        },
+                                                                                        _ -> push_binary_raw(arena, op, left_id, right_id)
+                                                                                    }
+                                                                                },
+                                                                                _ -> push_binary_raw(arena, op, left_id, right_id)
+                                                                            }
+                                                                        },
+                                                                        _ ->
+                                                                            match lnode.kind == WORD_CONSTANT && rnode.kind != WORD_CONSTANT {
+                                                                                true -> expr_binary_inner(arena, BIN_ADD, right_id, left_id, fuel - 1),
+                                                                                _ -> push_binary_raw(arena, op, left_id, right_id)
+                                                                            }
+                                                                    },
+                                                                _ -> push_binary_raw(arena, op, left_id, right_id)
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine expr_binary(
+    arena: @mutable ExprArena,
+    op: u64,
+    left_id: u64,
+    right_id: u64
+) -> ExprRef {
+    expr_binary_inner(arena, op, left_id, right_id, 4)
+}
+
+public machine expr_offset(
+    arena: @mutable ExprArena,
+    base_id: u64,
+    offset: u64
+) -> ExprRef {
+    let c: ExprRef = expr_constant(arena, offset);
+    match c.status != EXPR_OK {
+        true -> c,
+        _ -> expr_binary(arena, BIN_ADD, base_id, c.node_id)
+    }
+}
+
+machine expr_eq_worklist(
+    arena: @ExprArena,
+    cnt: u64,
+    stack_a: @mutable [u64; 16],
+    stack_b: @mutable [u64; 16],
+    top: u64,
+    fuel: u64
+) -> bool
+    requires cnt <= MAX_NODES && top <= MAX_EQ_DEPTH && fuel <= 64
+    terminates by fuel
+{
+    transition top > 0 && fuel > 0 {
+        true -> {
+            let next_top: u64 = top - 1;
+            let a_id: u64 = stack_a[next_top];
+            let b_id: u64 = stack_b[next_top];
+            match a_id >= cnt || b_id >= cnt {
+                true -> false,
+                _ ->
+                    match a_id == b_id {
+                        true -> expr_eq_worklist(arena, cnt, stack_a, stack_b, next_top, fuel - 1),
+                        _ -> {
+                            let a: ExprNode = arena.nodes[a_id];
+                            let b: ExprNode = arena.nodes[b_id];
+                            match a.kind != b.kind {
+                                true -> false,
+                                _ ->
+                                    match a.kind == WORD_ROOT_BOUNDARY {
+                                        true ->
+                                            match a.imm_or_id == b.imm_or_id {
+                                                true -> expr_eq_worklist(arena, cnt, stack_a, stack_b, next_top, fuel - 1),
+                                                _ -> false
+                                            },
+                                        _ ->
+                                            match a.kind == WORD_LOAD {
+                                                true ->
+                                                    match a.aux_bytes != b.aux_bytes {
+                                                        true -> false,
+                                                        _ -> {
+                                                            stack_a[next_top] = a.left;
+                                                            stack_b[next_top] = b.left;
+                                                            expr_eq_worklist(arena, cnt, stack_a, stack_b, next_top + 1, fuel - 1)
+                                                        }
+                                                    },
+                                                _ ->
+                                                    match a.kind == WORD_BINARY {
+                                                        true ->
+                                                            match a.op != b.op || next_top + 2 > MAX_EQ_DEPTH {
+                                                                true -> false,
+                                                                _ -> {
+                                                                    stack_a[next_top] = a.left;
+                                                                    stack_b[next_top] = b.left;
+                                                                    stack_a[next_top + 1] = a.right;
+                                                                    stack_b[next_top + 1] = b.right;
+                                                                    expr_eq_worklist(arena, cnt, stack_a, stack_b, next_top + 2, fuel - 1)
+                                                                }
+                                                            },
+                                                        _ ->
+                                                            match a.imm_or_id == b.imm_or_id {
+                                                                true -> expr_eq_worklist(arena, cnt, stack_a, stack_b, next_top, fuel - 1),
+                                                                _ -> false
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> {
+            top == 0
+        }
+    }
+}
+
+// Structural equality ignoring provenance `instruction` on RootBoundary and Load.
+public machine expr_eq(
+    arena: @ExprArena,
+    a_id: u64,
+    b_id: u64,
+    depth: u64
+) -> bool
+    requires depth <= MAX_EQ_DEPTH
+{
+    let cnt: u64 = clamp_u64(arena.count, MAX_NODES);
+    mutable stack_a: [u64; 16];
+    mutable stack_b: [u64; 16];
+    stack_a[0] = a_id;
+    stack_b[0] = b_id;
+    let fuel: u64 = clamp_u64(depth * 4, 64);
+    expr_eq_worklist(arena, cnt, @mutable stack_a, @mutable stack_b, 1, fuel)
+}
+
+machine find_unique_operand_loop(
+    operands: @[InstrOperand; 8],
+    count: u64,
+    target_index: u64,
+    i: u64,
+    found_reg: u64,
+    matches: u64
+) -> OperandLookup
+    requires count <= MAX_OPERANDS && i <= count && matches <= i
+    terminates by count - i
+{
+    transition i < count {
+        true ->
+            match operands[i].operand_index == target_index {
+                true ->
+                    match matches == 0 {
+                        true -> find_unique_operand_loop(operands, count, target_index, i + 1, operands[i].virtual_register, 1),
+                        _ -> OperandLookup { status: ERR_OPERAND_NOT_UNIQUE, virtual_register: 0 }
+                    },
+                _ -> find_unique_operand_loop(operands, count, target_index, i + 1, found_reg, matches)
+            },
+        _ ->
+            match matches == 1 {
+                true -> OperandLookup { status: EXPR_OK, virtual_register: found_reg },
+                _ -> OperandLookup { status: ERR_OPERAND_NOT_UNIQUE, virtual_register: 0 }
+            }
+    }
+}
+
+public machine lookup_unique_operand(
+    operands: @[InstrOperand; 8],
+    count: u64,
+    target_index: u64
+) -> OperandLookup {
+    let n: u64 = clamp_u64(count, MAX_OPERANDS);
+    find_unique_operand_loop(operands, n, target_index, 0, 0, 0)
+}

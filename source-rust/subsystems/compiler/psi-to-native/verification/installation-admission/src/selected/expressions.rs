@@ -148,14 +148,18 @@ impl Expr {
                 return Self::binary(kind, right, left);
             }
         }
-        if matches!(kind, Binary::Add | Binary::Or | Binary::Xor) && right == Self::constant(0) {
+        if matches!(kind, Binary::Add | Binary::Or | Binary::Xor)
+            && matches!(right.word(), Word::Constant(0))
+        {
             return left;
         }
-        if matches!(kind, Binary::Add | Binary::Or | Binary::Xor) && left == Self::constant(0) {
+        if matches!(kind, Binary::Add | Binary::Or | Binary::Xor)
+            && matches!(left.word(), Word::Constant(0))
+        {
             return right;
         }
         if kind == Binary::Multiply {
-            if right == Self::constant(1) {
+            if matches!(right.word(), Word::Constant(1)) {
                 return left;
             }
             if let Word::Constant(factor) = *right.word()
@@ -169,7 +173,7 @@ impl Expr {
                 ));
             }
         }
-        if kind == Binary::And && right == Self::constant(u64::MAX) {
+        if kind == Binary::And && matches!(right.word(), Word::Constant(u64::MAX)) {
             return left;
         }
         Self::new(Word::Binary(kind, left, right))
@@ -208,7 +212,12 @@ pub struct Expressions<'a> {
 impl<'a> Expressions<'a> {
     pub fn new(function: &'a SelectedFunction, graph: &'a super::Graph) -> Result<Self, Error> {
         let mut definitions = vec![None; function.virtual_registers.len()];
-        let mut preceding = Vec::new();
+        let total_instructions: usize = function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() + 1)
+            .sum();
+        let mut preceding = Vec::with_capacity(total_instructions);
         for block in &function.blocks {
             let mut previous = None;
             for row in block.instructions.iter().chain(std::iter::once(
@@ -233,7 +242,9 @@ impl<'a> Expressions<'a> {
                 }
             }
         }
-        preceding.sort_unstable_by_key(|row| row.0);
+        if preceding.len() > 1 && !preceding.is_sorted_by_key(|row| row.0) {
+            preceding.sort_unstable_by_key(|row| row.0);
+        }
         let count = definitions.len();
         Ok(Self {
             function,

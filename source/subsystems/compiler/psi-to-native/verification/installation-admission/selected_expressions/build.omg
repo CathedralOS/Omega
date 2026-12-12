@@ -1,0 +1,8 @@
+use selected_expressions_test.omg as setest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "installation_admission_selected_expressions" };
+    _ = builder.tests.group::<|setest|::SelectedExpressionsTests::run>();
+}
