@@ -290,3 +290,43 @@ public machine test_evidence_requirement_closure_and_child_alignment()
     );
     assert_equal_u32(disagreed.status, |evidence_and_imports|::EVIDENCE_ALIGN_DISAGREES);
 }
+
+// 5. Leaf-trait evidence collection copies direct requirements without touching visited bitmap or work stack.
+public machine test_evidence_leaf_trait_fast_path_bypasses_traversal_scratch()
+    satisfies Stage02NamespaceValidationTests::run
+    crashes? Trap
+{
+    mutable traits: [|evidence_and_imports|::EvidenceTraitNode; 1];
+    traits[0u64] = |evidence_and_imports|::EvidenceTraitNode {
+        requirement_start: 0u32,
+        requirement_count: 2u32,
+        refines_trait_index: |evidence_and_imports|::EVIDENCE_ABSENT,
+        parent_edge_start: 0u32,
+        parent_edge_count: 0u32
+    };
+    mutable requirements: [|evidence_and_imports|::EvidenceRequirementRow; 2];
+    requirements[0u64] = |evidence_and_imports|::EvidenceRequirementRow { requirement_symbol: 700u32, name_hash: 11u64 };
+    requirements[1u64] = |evidence_and_imports|::EvidenceRequirementRow { requirement_symbol: 701u32, name_hash: 22u64 };
+    mutable parent_edges: [u32; 1];
+    mutable visited: [u64; 1];
+    visited[0u64] = 999u64;
+    mutable work_stack: [u32; 2];
+    work_stack[0u64] = 888u32;
+    mutable ordered: [|evidence_and_imports|::EvidenceRequirementRow; 4];
+
+    let count: u32 = |evidence_and_imports|::collect_evidence_requirements(
+        0u32,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable ordered[..]
+    );
+    assert_equal_u32(count, 2u32);
+    assert_equal_u32(ordered[0u64].requirement_symbol, 700u32);
+    assert_equal_u32(ordered[1u64].requirement_symbol, 701u32);
+    // Both sentinel values must remain untouched because leaf fast path skipped bitmap clear and stack push.
+    assert_equal_bool(visited[0u64] == 999u64, true);
+    assert_equal_u32(work_stack[0u64], 888u32);
+}

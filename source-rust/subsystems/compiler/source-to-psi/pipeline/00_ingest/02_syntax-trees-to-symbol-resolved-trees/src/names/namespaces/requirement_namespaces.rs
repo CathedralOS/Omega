@@ -22,6 +22,9 @@ pub(in crate::names) fn install_evidence(
     symbols: &mut SymbolTable,
     pending: PendingEvidence,
 ) {
+    if pending.is_empty() {
+        return;
+    }
     let mut visited = arena::HandleSet::<symbols::Symbol>::new();
     let mut requirements = Vec::new();
     for (binder, trait_name) in pending {
@@ -33,6 +36,25 @@ pub(in crate::names) fn install_evidence(
         let Ok(declaration) = select(&trait_name) else {
             continue;
         };
+        if declaration.refines.is_none()
+            && program.trait_requirements(declaration.requires).is_empty()
+        {
+            // Leaf trait has no parents; append its own requirements directly
+            // without touching traversal scratch.
+            symbols.append_children(
+                binder,
+                program
+                    .trait_machine_signatures(declaration.machines)
+                    .iter()
+                    .map(|requirement| {
+                        (
+                            SymbolKind::State,
+                            symbols::SymbolNameRef::Borrowed(requirement.name.as_str()),
+                        )
+                    }),
+            );
+            continue;
+        }
         visited.clear();
         requirements.clear();
         if collect_requirements(
@@ -122,6 +144,18 @@ pub(crate) fn evidence_requirement(
         );
     }
     let declaration = exact_trait(program, bound.trait_symbol)?;
+    if declaration.refines.is_none() && program.trait_requirements(declaration.requires).is_empty()
+    {
+        return align_binder_requirements(
+            program,
+            binder,
+            target,
+            program
+                .trait_machine_signatures(declaration.machines)
+                .iter(),
+        )
+        .map(Some);
+    }
     let mut visited = arena::HandleSet::<symbols::Symbol>::new();
     let mut requirements = Vec::new();
     collect_requirements(
@@ -131,12 +165,21 @@ pub(crate) fn evidence_requirement(
         &mut visited,
         &mut requirements,
     )?;
+    align_binder_requirements(program, binder, target, requirements.into_iter()).map(Some)
+}
+
+fn align_binder_requirements<'program>(
+    program: &'program SymbolResolvedTrees,
+    binder: SymbolHandle,
+    target: SymbolHandle,
+    requirements: impl Iterator<Item = &'program StateSignature>,
+) -> Result<&'program StateSignature, String> {
     let mut children = program
         .symbols
         .child_handles(binder)
         .ok_or("constant evidence binder lost its requirement children")?;
-    let mut target_ordinal = None;
-    for (ordinal, requirement) in requirements.iter().enumerate() {
+    let mut selected = None;
+    for requirement in requirements {
         let Some(child) = children.next() else {
             return Err(
                 "constant evidence namespace disagrees with its declared requirements".into(),
@@ -149,16 +192,14 @@ pub(crate) fn evidence_requirement(
                 "constant evidence namespace disagrees with its declared requirements".into(),
             );
         }
-        if child == target && target_ordinal.is_none() {
-            target_ordinal = Some(ordinal);
+        if child == target && selected.is_none() {
+            selected = Some(requirement);
         }
     }
     if children.next().is_some() {
         return Err("constant evidence namespace disagrees with its declared requirements".into());
     }
-    let ordinal =
-        target_ordinal.ok_or("constant evidence requirement is not an exact binder child")?;
-    Ok(Some(requirements[ordinal]))
+    selected.ok_or_else(|| "constant evidence requirement is not an exact binder child".into())
 }
 
 fn single_matching_bounds<'program>(
@@ -241,10 +282,13 @@ fn exact_trait(
     program: &SymbolResolvedTrees,
     symbol: SymbolHandle,
 ) -> Result<&TraitDefinition, String> {
+    if !symbol.is_valid() {
+        return Err("constant evidence namespace lost a resolved trait declaration".into());
+    }
     let mut declarations = program
         .traits
         .retained_records()
-        .filter(|declaration| symbol.is_valid() && declaration.symbol == symbol);
+        .filter(|declaration| declaration.symbol == symbol);
     let declaration = declarations
         .next()
         .ok_or("constant evidence namespace lost a resolved trait declaration")?;

@@ -228,26 +228,35 @@ pub(in crate::names) fn assign_contract_reference_symbols(
             };
             let owner_parameters = if parameter.symbol.is_valid() {
                 let parent = symbols.get(parameter.symbol).parent;
-                roots
-                    .machines
-                    .unique_by_symbol(parent)
-                    .map(|machine| data_type_parameters.span_or_empty(machine.type_parameters))
-                    .filter(|parameters| {
-                        parameters
-                            .iter()
-                            .any(|candidate| candidate.symbol == parameter.symbol)
-                    })
-                    .or_else(|| {
-                        roots.machines.iter().find_map(|machine| {
-                            let parameters =
-                                data_type_parameters.span_or_empty(machine.type_parameters);
+                if !parent.is_valid()
+                    || matches!(
+                        symbols.get(parent).kind,
+                        symbols::SymbolKind::Machine | symbols::SymbolKind::Operator
+                    )
+                {
+                    roots
+                        .machines
+                        .unique_by_symbol(parent)
+                        .map(|machine| data_type_parameters.span_or_empty(machine.type_parameters))
+                        .filter(|parameters| {
                             parameters
                                 .iter()
                                 .any(|candidate| candidate.symbol == parameter.symbol)
-                                .then_some(parameters)
                         })
-                    })
-                    .unwrap_or(&[])
+                        .or_else(|| {
+                            roots.machines.iter().find_map(|machine| {
+                                let parameters =
+                                    data_type_parameters.span_or_empty(machine.type_parameters);
+                                parameters
+                                    .iter()
+                                    .any(|candidate| candidate.symbol == parameter.symbol)
+                                    .then_some(parameters)
+                            })
+                        })
+                        .unwrap_or(&[])
+                } else {
+                    &[]
+                }
             } else {
                 &[]
             };
