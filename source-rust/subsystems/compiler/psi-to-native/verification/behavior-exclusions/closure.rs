@@ -493,7 +493,9 @@ impl ClosureIndex {
             Vec::new()
         } else {
             let mut reaches = vec![false; services.len()];
-            let mut reverse_children: Vec<Vec<usize>> = vec![Vec::new(); services.len()];
+            let mut child_head: Vec<u32> = Vec::new();
+            let mut child_node: Vec<u32> = Vec::new();
+            let mut child_next: Vec<u32> = Vec::new();
             let mut worklist = Vec::new();
             for (child_idx, service) in services.iter().enumerate() {
                 let mut excluded = exclusions.excludes_service(service.id);
@@ -502,7 +504,13 @@ impl ClosureIndex {
                         excluded = true;
                     }
                     if let Some(parent_idx) = service_index(module, parent) {
-                        reverse_children[parent_idx].push(child_idx);
+                        if child_head.is_empty() {
+                            child_head.resize(services.len(), 0);
+                        }
+                        let edge_id = (child_node.len() + 1) as u32;
+                        child_node.push(child_idx as u32);
+                        child_next.push(child_head[parent_idx]);
+                        child_head[parent_idx] = edge_id;
                     }
                 }
                 if excluded {
@@ -510,15 +518,25 @@ impl ClosureIndex {
                     worklist.push(child_idx);
                 }
             }
-            while let Some(idx) = worklist.pop() {
-                for &child_idx in &reverse_children[idx] {
-                    if !reaches[child_idx] {
-                        reaches[child_idx] = true;
-                        worklist.push(child_idx);
+            if worklist.is_empty() {
+                Vec::new()
+            } else {
+                if !child_head.is_empty() {
+                    while let Some(idx) = worklist.pop() {
+                        let mut cursor = child_head[idx];
+                        while cursor != 0 {
+                            let edge_slot = (cursor - 1) as usize;
+                            let child_idx = child_node[edge_slot] as usize;
+                            if !reaches[child_idx] {
+                                reaches[child_idx] = true;
+                                worklist.push(child_idx);
+                            }
+                            cursor = child_next[edge_slot];
+                        }
                     }
                 }
+                reaches
             }
-            reaches
         };
 
         Self {
