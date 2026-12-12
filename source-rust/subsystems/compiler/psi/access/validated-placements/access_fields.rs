@@ -517,6 +517,17 @@ impl ValidatedAccessFields {
         {
             return None;
         }
+        let first = self.fields.first()?;
+        if first.key == key {
+            return Some(first);
+        }
+        if self.fields.len() == 1 {
+            return None;
+        }
+        let last = &self.fields[self.fields.len() - 1];
+        if last.key == key {
+            return Some(last);
+        }
         if let Some(entry) = self.fields.get(key.slot as usize)
             && entry.key == key
         {
@@ -536,6 +547,17 @@ impl ValidatedAccessFields {
 
     pub fn field_region(&self, key: AccessFieldKey) -> Option<&FieldRegion> {
         self.field(key)?;
+        let first = self.field_regions.first()?;
+        if first.key == key {
+            return Some(first);
+        }
+        if self.field_regions.len() == 1 {
+            return None;
+        }
+        let last = &self.field_regions[self.field_regions.len() - 1];
+        if last.key == key {
+            return Some(last);
+        }
         if let Some(region) = self.field_regions.get(key.slot as usize)
             && region.key == key
         {

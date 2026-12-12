@@ -50,11 +50,47 @@ pub mod field_identities {
 
     impl<'layout> PlannedFieldEntries<'layout> {
         fn range(&self, key: &MaterializationFieldKey) -> std::ops::Range<usize> {
+            let Some(first) = self.entries.first() else {
+                return 0..0;
+            };
+            match cmp_field_key_parts(key, &first.field, first.member_identity) {
+                Ordering::Less => return 0..0,
+                Ordering::Equal => {
+                    if self.entries.get(1).is_none_or(|next| {
+                        cmp_field_key_parts(key, &next.field, next.member_identity)
+                            != Ordering::Equal
+                    }) {
+                        return 0..1;
+                    }
+                    let end = 1 + self.entries[1..].partition_point(|entry| {
+                        cmp_field_key_parts(key, &entry.field, entry.member_identity)
+                            == Ordering::Equal
+                    });
+                    return 0..end;
+                }
+                Ordering::Greater => {}
+            }
+            let last = self.entries[self.entries.len() - 1];
+            if cmp_field_key_parts(key, &last.field, last.member_identity) == Ordering::Greater {
+                let len = self.entries.len();
+                return len..len;
+            }
             let start = self.entries.partition_point(|entry| {
                 cmp_field_key_parts(key, &entry.field, entry.member_identity) == Ordering::Greater
             });
+            if self.entries.get(start).is_none_or(|entry| {
+                cmp_field_key_parts(key, &entry.field, entry.member_identity) != Ordering::Equal
+            }) {
+                return start..start;
+            }
+            if self.entries.get(start + 1).is_none_or(|entry| {
+                cmp_field_key_parts(key, &entry.field, entry.member_identity) != Ordering::Equal
+            }) {
+                return start..start + 1;
+            }
             let end = start
-                + self.entries[start..].partition_point(|entry| {
+                + 1
+                + self.entries[start + 1..].partition_point(|entry| {
                     cmp_field_key_parts(key, &entry.field, entry.member_identity) == Ordering::Equal
                 });
             start..end
@@ -100,6 +136,18 @@ pub mod field_identities {
 
     impl<'fields, Field> SuppliedFields<'fields, Field> {
         pub fn value(&self, key: &MaterializationFieldKey) -> Option<&'fields Field> {
+            let first = self.by_key.first()?;
+            match key.cmp(&first.0) {
+                Ordering::Less => return None,
+                Ordering::Equal => return Some(first.1.value),
+                Ordering::Greater => {}
+            }
+            let last = &self.by_key[self.by_key.len() - 1];
+            match key.cmp(&last.0) {
+                Ordering::Greater => return None,
+                Ordering::Equal => return Some(last.1.value),
+                Ordering::Less => {}
+            }
             self.by_key
                 .binary_search_by(|(existing, _)| existing.cmp(key))
                 .ok()
@@ -107,6 +155,18 @@ pub mod field_identities {
         }
 
         pub fn named(&self, name: &str) -> Option<&'fields Field> {
+            let first = self.by_name.first()?;
+            match name.cmp(first.0) {
+                Ordering::Less => return None,
+                Ordering::Equal => return Some(first.1),
+                Ordering::Greater => {}
+            }
+            let last = &self.by_name[self.by_name.len() - 1];
+            match name.cmp(last.0) {
+                Ordering::Greater => return None,
+                Ordering::Equal => return Some(last.1),
+                Ordering::Less => {}
+            }
             self.by_name
                 .binary_search_by_key(&name, |&(existing, _)| existing)
                 .ok()
@@ -150,37 +210,69 @@ pub mod field_identities {
             ));
         }
         if indexed.by_name.len() > 1 {
-            if !indexed
-                .by_name
-                .is_sorted_by(|left, right| left.0 <= right.0)
-            {
-                indexed.by_name.sort_by(|left, right| left.0.cmp(right.0));
-            }
-            for pair in indexed.by_name.windows(2) {
-                if pair[0].0 == pair[1].0 {
-                    let name = pair[1].0;
-                    return Err(MaterializationDiagnostic(format!(
-                        "{kind} field `{name}` is {duplicate_verb} more than once"
-                    )));
+            if !indexed.by_name.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+                if !indexed
+                    .by_name
+                    .is_sorted_by(|left, right| left.0 <= right.0)
+                {
+                    indexed.by_name.sort_by(|left, right| left.0.cmp(right.0));
+                }
+                for pair in indexed.by_name.windows(2) {
+                    if pair[0].0 == pair[1].0 {
+                        let name = pair[1].0;
+                        return Err(MaterializationDiagnostic(format!(
+                            "{kind} field `{name}` is {duplicate_verb} more than once"
+                        )));
+                    }
                 }
             }
-            if !indexed.by_key.is_sorted_by(|left, right| left.0 <= right.0) {
-                indexed.by_key.sort_by(|left, right| left.0.cmp(&right.0));
-            }
-            for pair in indexed.by_key.windows(2) {
-                if pair[0].0 == pair[1].0 {
-                    let field = &pair[1].1;
-                    return Err(MaterializationDiagnostic(format!(
-                        "{kind} field `{}` repeats stable member identity #{}",
-                        field.name,
-                        field
-                            .member_identity
-                            .expect("only numbered fields can collide after name validation")
-                    )));
+            if !indexed.by_key.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+                if !indexed.by_key.is_sorted_by(|left, right| left.0 <= right.0) {
+                    indexed.by_key.sort_by(|left, right| left.0.cmp(&right.0));
+                }
+                for pair in indexed.by_key.windows(2) {
+                    if pair[0].0 == pair[1].0 {
+                        let field = &pair[1].1;
+                        return Err(MaterializationDiagnostic(format!(
+                            "{kind} field `{}` repeats stable member identity #{}",
+                            field.name,
+                            field
+                                .member_identity
+                                .expect("only numbered fields can collide after name validation")
+                        )));
+                    }
                 }
             }
         }
         Ok(indexed)
+    }
+
+    fn find_supplied_field_index<Field>(
+        by_key: &[(MaterializationFieldKey, SuppliedField<'_, Field>)],
+        hint: usize,
+        field: &str,
+        member_identity: Option<u64>,
+    ) -> Option<usize> {
+        if let Some((existing, _)) = by_key.get(hint)
+            && cmp_field_key_parts(existing, field, member_identity) == Ordering::Equal
+        {
+            return Some(hint);
+        }
+        let first = by_key.first()?;
+        match cmp_field_key_parts(&first.0, field, member_identity) {
+            Ordering::Greater => return None,
+            Ordering::Equal => return Some(0),
+            Ordering::Less => {}
+        }
+        let last_index = by_key.len() - 1;
+        match cmp_field_key_parts(&by_key[last_index].0, field, member_identity) {
+            Ordering::Less => return None,
+            Ordering::Equal => return Some(last_index),
+            Ordering::Greater => {}
+        }
+        by_key
+            .binary_search_by(|(existing, _)| cmp_field_key_parts(existing, field, member_identity))
+            .ok()
     }
 
     pub fn validate_supplied_field_coverage<Field>(
@@ -192,10 +284,13 @@ pub mod field_identities {
         let supplied_count = supplied.by_key.len();
         if supplied_count <= 64 {
             let mut covered_mask = 0u64;
-            for entry in &layout.entries {
-                let Ok(field_index) = supplied.by_key.binary_search_by(|(existing, _)| {
-                    cmp_field_key_parts(existing, &entry.field, entry.member_identity)
-                }) else {
+            for (entry_idx, entry) in layout.entries.iter().enumerate() {
+                let Some(field_index) = find_supplied_field_index(
+                    &supplied.by_key,
+                    entry_idx,
+                    &entry.field,
+                    entry.member_identity,
+                ) else {
                     let suffix = stable_identity_suffix(entry.member_identity);
                     return Err(MaterializationDiagnostic(format!(
                         "layout field `{}` has no {missing_noun}{suffix}",
@@ -222,10 +317,13 @@ pub mod field_identities {
             return Ok(());
         }
         let mut covered = vec![false; supplied_count];
-        for entry in &layout.entries {
-            let Ok(field_index) = supplied.by_key.binary_search_by(|(existing, _)| {
-                cmp_field_key_parts(existing, &entry.field, entry.member_identity)
-            }) else {
+        for (entry_idx, entry) in layout.entries.iter().enumerate() {
+            let Some(field_index) = find_supplied_field_index(
+                &supplied.by_key,
+                entry_idx,
+                &entry.field,
+                entry.member_identity,
+            ) else {
                 let suffix = stable_identity_suffix(entry.member_identity);
                 return Err(MaterializationDiagnostic(format!(
                     "layout field `{}` has no {missing_noun}{suffix}",

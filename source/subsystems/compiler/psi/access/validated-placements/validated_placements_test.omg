@@ -647,7 +647,8 @@ machine test_access_plan_normalization_and_placement_admission()
     require_true(|af|::find_field_descriptor_by_key(@descs[..], k0) == 0u64 && |af|::find_field_descriptor_by_key(@descs[..], k1) == 1u64 && |af|::find_field_descriptor_by_key(
         @descs[..],
         k5
-    ) == 2u64 && |af|::find_field_descriptor_by_key(@descs[..], k_bad_fp) == 3u64 && |af|::find_field_descriptor_by_key(@descs[..], k_miss) == 3u64);
+    ) == 2u64 && |af|::find_field_descriptor_by_key(@descs[..], k_bad_fp) == 3u64 && |af|::find_field_descriptor_by_key(@descs[..], k_miss) == 3u64
+        && |af|::find_field_descriptor_by_key(@descs[0u64..0u64], k0) == 0u64);
 
     let r0: |af|::FieldRegion = |af|::FieldRegion {
         key: k0,
@@ -673,5 +674,5 @@ machine test_access_plan_normalization_and_placement_admission()
     require_true(|af|::find_field_region_by_key(@regs[..], k0) == 0u64 && |af|::find_field_region_by_key(@regs[..], k5) == 1u64 && |af|::find_field_region_by_key(
         @regs[..],
         k_bad_fp
-    ) == 2u64 && |af|::find_field_region_by_key(@regs[..], k_miss) == 2u64);
+    ) == 2u64 && |af|::find_field_region_by_key(@regs[..], k_miss) == 2u64 && |af|::find_field_region_by_key(@regs[0u64..0u64], k0) == 0u64);
 }
