@@ -21,60 +21,129 @@ machine assert_true(
     }
 }
 
+machine collapsed(
+    result: |ra|::CollapsedPath,
+    expected: u64
+) -> bool {
+    match result {
+        |ra|::CollapsedPath::Ready { count as count } -> count == expected,
+        _ -> false
+    }
+}
+
+machine invalid_path(
+    result: |ra|::CollapsedPath
+) -> bool {
+    match result {
+        |ra|::CollapsedPath::Invalid -> true,
+        _ -> false
+    }
+}
+
+machine fixed_range(
+    start: u64,
+    end: u64
+) -> |ra|::PathSegment {
+    |ra|::PathSegment::FixedRange { start: start, end: end }
+}
+
+machine fixed_index(
+    offset: u64
+) -> |ra|::PathSegment {
+    |ra|::PathSegment::FixedIndex { offset: offset }
+}
+
+machine is_field(
+    segment: |ra|::PathSegment,
+    expected: u64
+) -> bool {
+    match segment {
+        |ra|::PathSegment::Field { identity as identity } -> identity == expected,
+        _ -> false
+    }
+}
+
+machine is_runtime_index(
+    segment: |ra|::PathSegment,
+    selector: u64,
+    obligation: u64
+) -> bool {
+    match segment {
+        |ra|::PathSegment::RuntimeIndex { selector as actual, obligation as evidence } -> actual == selector && evidence == obligation,
+        _ -> false
+    }
+}
+
+machine is_fixed_index(
+    segment: |ra|::PathSegment,
+    expected: u64
+) -> bool {
+    match segment {
+        |ra|::PathSegment::FixedIndex { offset as offset } -> offset == expected,
+        _ -> false
+    }
+}
+
 public machine test_fixed_range_subslice_collapsing()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap
 {
-    let z: |ra|::RawPathSeg = |ra|::seg_field(0u64);
-
-    // Nested FixedRange(2..8) then FixedRange(1..5) then FixedIndex(2) => FixedIndex(5)
-    let raw1: [|ra|::RawPathSeg; 8] = [
-        |ra|::seg_field(4u64),
-        |ra|::seg_fixed_range(2u64, 8u64),
-        |ra|::seg_fixed_range(1u64, 5u64),
-        |ra|::seg_fixed_index(2u64),
-        z,
-        z,
-        z,
-        z
+    let field: |ra|::PathSegment = |ra|::PathSegment::Field { identity: 4u64 };
+    let runtime: |ra|::PathSegment = |ra|::PathSegment::RuntimeIndex { selector: 9u64, obligation: 7u64 };
+    let maximum: u64 = 18446744073709551615u64;
+    mutable path: [|ra|::PathSegment; 15] = [
+        field,
+        fixed_range(2u64, 8u64),
+        fixed_range(1u64, 5u64),
+        fixed_index(2u64),
+        fixed_index(4u64),
+        fixed_range(7u64, 7u64),
+        runtime,
+        field,
+        fixed_range(maximum - 5u64, maximum),
+        fixed_range(1u64, 5u64),
+        fixed_index(3u64),
+        fixed_index(maximum),
+        fixed_range(1u64, 4u64),
+        runtime,
+        fixed_index(9u64)
     ];
-    let c1: |ra|::CollapsedPath = |ra|::collapse_fixed_ranges(raw1, 4u64);
-    assert_true(c1.valid && c1.len == 2u64);
-    assert_true(c1.segs[0u64].kind == 0u64 && c1.segs[0u64].a == 4u64);
-    assert_true(c1.segs[1u64].kind == 3u64 && c1.segs[1u64].a == 5u64);
+    assert_true(collapsed(|ra|::collapse_fixed_ranges(@mutable path[..0u64]), 0u64));
+    assert_true(collapsed(|ra|::collapse_fixed_ranges(@mutable path[..]), 9u64));
+    assert_true(is_field(path[0u64], 4u64));
+    assert_true(is_fixed_index(path[1u64], 5u64));
+    assert_true(is_fixed_index(path[2u64], 4u64));
+    assert_true(is_runtime_index(path[3u64], 9u64, 7u64));
+    assert_true(is_field(path[4u64], 4u64));
+    assert_true(is_fixed_index(path[5u64], maximum - 1u64));
+    assert_true(is_fixed_index(path[6u64], maximum));
+    assert_true(is_runtime_index(path[7u64], 9u64, 7u64));
+    assert_true(is_fixed_index(path[8u64], 9u64));
+    assert_true(collapsed(|ra|::collapse_fixed_ranges(@mutable path[..9u64]), 9u64));
+    assert_true(is_runtime_index(path[3u64], 9u64, 7u64) && is_fixed_index(path[6u64], maximum));
+}
 
-    // FixedRange(1..4) followed by RuntimeIndex(9) resets range and preserves RuntimeIndex
-    let raw2: [|ra|::RawPathSeg; 8] = [
-        |ra|::seg_fixed_range(1u64, 4u64),
-        |ra|::seg_runtime_index(9u64),
-        z,
-        z,
-        z,
-        z,
-        z,
-        z
-    ];
-    let c2: |ra|::CollapsedPath = |ra|::collapse_fixed_ranges(raw2, 2u64);
-    assert_true(c2.valid && c2.len == 1u64 && c2.segs[0u64].kind == 2u64 && c2.segs[0u64].a == 9u64);
-
-    // Out-of-bounds FixedIndex(3) inside FixedRange(1..4) is rejected
-    let raw_oob: [|ra|::RawPathSeg; 8] = [
-        |ra|::seg_fixed_range(1u64, 4u64),
-        |ra|::seg_fixed_index(3u64),
-        z,
-        z,
-        z,
-        z,
-        z,
-        z
-    ];
-    let c_oob: |ra|::CollapsedPath = |ra|::collapse_fixed_ranges(raw_oob, 2u64);
-    assert_true(!c_oob.valid);
-
-    // Dangling FixedRange with no following index is rejected
-    let raw_dangle: [|ra|::RawPathSeg; 8] = [|ra|::seg_fixed_range(0u64, 3u64), z, z, z, z, z, z, z];
-    let c_dangle: |ra|::CollapsedPath = |ra|::collapse_fixed_ranges(raw_dangle, 1u64);
-    assert_true(!c_dangle.valid);
+public machine test_invalid_fixed_ranges()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let outer: |ra|::PathSegment = fixed_range(2u64, 8u64);
+    mutable dangling: [|ra|::PathSegment; 1] = [outer];
+    mutable interrupted: [|ra|::PathSegment; 2] = [outer, |ra|::PathSegment::Field { identity: 4u64 }];
+    mutable reversed: [|ra|::PathSegment; 2] = [fixed_range(3u64, 2u64), fixed_index(0u64)];
+    mutable empty: [|ra|::PathSegment; 2] = [fixed_range(2u64, 2u64), fixed_index(0u64)];
+    mutable past_end: [|ra|::PathSegment; 2] = [outer, fixed_index(6u64)];
+    mutable overflow: [|ra|::PathSegment; 2] = [outer, fixed_index(18446744073709551615u64)];
+    mutable too_wide: [|ra|::PathSegment; 3] = [outer, fixed_range(1u64, 7u64), fixed_index(0u64)];
+    mutable outside_inner: [|ra|::PathSegment; 3] = [outer, fixed_range(1u64, 5u64), fixed_index(4u64)];
+    assert_true(invalid_path(|ra|::collapse_fixed_ranges(@mutable dangling[..])));
+    assert_true(invalid_path(|ra|::collapse_fixed_ranges(@mutable interrupted[..])));
+    assert_true(invalid_path(|ra|::collapse_fixed_ranges(@mutable reversed[..])));
+    assert_true(invalid_path(|ra|::collapse_fixed_ranges(@mutable empty[..])));
+    assert_true(invalid_path(|ra|::collapse_fixed_ranges(@mutable past_end[..])));
+    assert_true(invalid_path(|ra|::collapse_fixed_ranges(@mutable overflow[..])));
+    assert_true(invalid_path(|ra|::collapse_fixed_ranges(@mutable too_wide[..])));
+    assert_true(invalid_path(|ra|::collapse_fixed_ranges(@mutable outside_inner[..])));
 }
 
 public machine test_address_hidden_and_access_view_tail()
