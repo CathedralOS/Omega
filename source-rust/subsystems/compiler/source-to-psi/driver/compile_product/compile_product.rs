@@ -1191,6 +1191,8 @@ fn lower_product_closure_demanded<'source>(
     let Some(demanded) = demanded else {
         return judge_lowered_source::SourcePublication::lower_closure(source, roster, timings);
     };
+    #[cfg(feature = "publication-profile")]
+    let _window = super::profile::start(timings.is_enabled(), "lower_demanded");
     let prepared_bodies = timings
         .is_enabled()
         .then(|| source.trees().machines().len() as u64);
