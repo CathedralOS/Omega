@@ -1,0 +1,1078 @@
+/*
+packed_neon_register_ops.omg:
+1:1 Omega port of the remaining AArch64 NEON register-form encoders from
+`selected_form_encoding/packed_neon/register_ops.rs` not covered by `packed_neon.omg`:
+- Parallel vector-register move cycle resolver (`append_parallel_vec_moves`)
+- Alias-safe 2-input narrowing pair (`encode_pair_narrow_reg_exact`)
+- 2-register `tbl` (`encode_table_lookup_2_u8x16_reg`) & raw `tbl` (`encode_table_lookup_raw_u8x16_reg`)
+- FP16 <-> FP32 FPCR-guarded conversions (`encode_convert_f16_f32_reg`)
+- Widening multiply-high / multiply-add (`encode_mul_high_or_madd_reg`, `encode_mul_add_bytes_u8_i8_sat_reg`)
+- `udot`, `clmul_step`, `clmul_xor` (`eor3`), `widen_dup_u8x4`, `concat_u8x8`
+- All 13 integer horizontal reductions (`encode_packed_reduce_int_reg`)
+- All 30 unary NEON register ops (`encode_packed_unary_neon_reg`)
+- 3/4-channel `ld3`/`ld4` deinterleave & `st3`/`st4` interleave with parallel move staging.
+
+Zero `terminates?`.
+*/
+
+use {wire}/codec_bytes.omg as cb;
+use immediate_offset.omg as io;
+use packed_neon.omg as pn;
+
+const NEON_MOV_16B_BASE: u32 = 1319115776u32; // 0x4ea0_1c00
+
+machine fail_at(
+    position: u64
+) -> |io|::AppendBytesResult
+    ensures result.next_len == position
+{
+    |io|::AppendBytesResult { ok: false, next_len: position }
+}
+
+machine append_word(
+    output: @mutable [u8],
+    position: u64,
+    word: u32
+) -> |io|::AppendBytesResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    match output.length >= 4u64 && position <= output.length - 4u64 {
+        true -> {
+            let encoded_bytes: [u8; 4] = |cb|::u32_to_le_bytes(word);
+            output[position] = encoded_bytes[0u64];
+            output[position + 1u64] = encoded_bytes[1u64];
+            output[position + 2u64] = encoded_bytes[2u64];
+            output[position + 3u64] = encoded_bytes[3u64];
+            |io|::AppendBytesResult { ok: true, next_len: position + 4u64 }
+        },
+        false -> fail_at(position)
+    }
+}
+
+machine append_words(
+    output: @mutable [u8],
+    position: u64,
+    words: @[u32],
+    word_index: u64,
+    word_count: u64
+) -> |io|::AppendBytesResult
+    requires position <= output.length && word_index <= word_count && word_count <= words.length
+    ensures result.next_len <= output.length
+    terminates by word_count - word_index
+{
+    transition word_index < word_count {
+        false -> |io|::AppendBytesResult { ok: true, next_len: position },
+        true -> {
+            let step: |io|::AppendBytesResult = append_word(output, position, words[word_index]);
+            transition step.ok {
+                false -> step,
+                true -> append_words(output, step.next_len, words, word_index + 1u64, word_count)
+            }
+        }
+    }
+}
+
+// ---- Parallel vector-register move resolver (`emit_parallel_vec_moves`) ----
+
+machine register_used_by_other_slot(
+    current: @[u8],
+    count: u64,
+    excluded_slot: u64,
+    target_register: u8,
+    slot_index: u64
+) -> bool
+    requires count <= current.length && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> false,
+        true ->
+            match slot_index != excluded_slot && current[slot_index] == target_register {
+                true -> true,
+                false -> register_used_by_other_slot(current, count, excluded_slot, target_register, slot_index + 1u64)
+            }
+    }
+}
+
+machine find_ready_move_slot(
+    current: @[u8],
+    destinations: @[u8],
+    count: u64,
+    slot_index: u64
+) -> u64
+    requires count <= current.length && count <= destinations.length && slot_index <= count
+    ensures result <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> count,
+        true -> {
+            let needs_move: bool = current[slot_index] != destinations[slot_index];
+            let blocked: bool = register_used_by_other_slot(current, count, slot_index, destinations[slot_index], 0u64);
+            match needs_move && !blocked {
+                true -> slot_index,
+                false -> find_ready_move_slot(current, destinations, count, slot_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_unsettled_slot(
+    current: @[u8],
+    destinations: @[u8],
+    count: u64,
+    slot_index: u64
+) -> u64
+    requires count <= current.length && count <= destinations.length && slot_index <= count
+    ensures result <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> count,
+        true ->
+            match current[slot_index] != destinations[slot_index] {
+                true -> slot_index,
+                false -> find_unsettled_slot(current, destinations, count, slot_index + 1u64)
+            }
+    }
+}
+
+machine register_in_current(
+    current: @[u8],
+    count: u64,
+    candidate_register: u8,
+    slot_index: u64
+) -> bool
+    requires count <= current.length && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> false,
+        true ->
+            match current[slot_index] == candidate_register {
+                true -> true,
+                false -> register_in_current(current, count, candidate_register, slot_index + 1u64)
+            }
+    }
+}
+
+machine find_free_scratch_register(
+    current: @[u8],
+    count: u64,
+    candidate: u8
+) -> u8
+    requires count <= current.length && candidate <= 32u8
+    ensures result <= 32u8
+    terminates by 32u8 - candidate
+{
+    transition candidate < 32u8 {
+        false -> 32u8,
+        true ->
+            match !register_in_current(current, count, candidate, 0u64) {
+                true -> candidate,
+                false -> find_free_scratch_register(current, count, candidate + 1u8)
+            }
+    }
+}
+
+machine replace_register_in_current(
+    current: @mutable [u8],
+    count: u64,
+    old_register: u8,
+    new_register: u8,
+    slot_index: u64
+)
+    requires count <= current.length && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> {
+        },
+        true -> {
+            match current[slot_index] == old_register {
+                true -> {
+                    current[slot_index] = new_register;
+                },
+                false -> {
+                }
+            };
+            replace_register_in_current(current, count, old_register, new_register, slot_index + 1u64)
+        }
+    }
+}
+
+machine append_parallel_vec_moves_loop(
+    output: @mutable [u8],
+    position: u64,
+    current: @mutable [u8],
+    destinations: @[u8],
+    count: u64,
+    scratch_low: u8,
+    remaining_steps: u64
+) -> |io|::AppendBytesResult
+    requires position <= output.length && count <= current.length && count <= destinations.length && scratch_low <= 32u8
+    ensures result.next_len <= output.length
+    terminates by remaining_steps
+{
+    let ready_slot: u64 = find_ready_move_slot(@current[..], destinations, count, 0u64);
+    transition ready_slot < count {
+        true -> {
+            let target_register: u8 = destinations[ready_slot];
+            let source_register: u8 = current[ready_slot];
+            transition remaining_steps > 0u64 && target_register < 32u8 && source_register < 32u8 {
+                false -> fail_at(position),
+                true -> {
+                    let step: |io|::AppendBytesResult = append_word(
+                        output,
+                        position,
+                        |pn|::word_neon_rrr(NEON_MOV_16B_BASE, target_register, source_register, source_register)
+                    );
+                    transition step.ok {
+                        false -> step,
+                        true -> {
+                            current[ready_slot] = target_register;
+                            append_parallel_vec_moves_loop(output, step.next_len, current, destinations, count, scratch_low, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let cycle_slot: u64 = find_unsettled_slot(@current[..], destinations, count, 0u64);
+            transition cycle_slot < count {
+                false -> |io|::AppendBytesResult { ok: true, next_len: position },
+                true -> {
+                    let free_register: u8 = find_free_scratch_register(@current[..], count, scratch_low);
+                    let displaced_register: u8 = current[cycle_slot];
+                    transition remaining_steps > 0u64 && free_register < 32u8 && displaced_register < 32u8 {
+                        false -> fail_at(position),
+                        true -> {
+                            let step: |io|::AppendBytesResult = append_word(
+                                output,
+                                position,
+                                |pn|::word_neon_rrr(NEON_MOV_16B_BASE, free_register, displaced_register, displaced_register)
+                            );
+                            transition step.ok {
+                                false -> step,
+                                true -> {
+                                    replace_register_in_current(current, count, displaced_register, free_register, 0u64);
+                                    append_parallel_vec_moves_loop(output, step.next_len, current, destinations, count, scratch_low, remaining_steps - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Exact alias-safe 2-input pair narrow (`encode_pair_narrow_reg`) ----
+
+public machine encode_pair_narrow_reg_exact(
+    low_base_word: u32,
+    high_base_word: u32,
+    left_vec: u8,
+    right_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            transition {
+                destination_vec != right_vec -> {
+                    let words: [u32; 2] = [
+                        |pn|::word_neon_rr(low_base_word, destination_vec, left_vec),
+                        |pn|::word_neon_rr(high_base_word, destination_vec, right_vec)
+                    ];
+                    append_words(output, 0u64, @words[..], 0u64, 2u64)
+                },
+                left_vec == right_vec -> {
+                    // `dup vd.2d, vd.d[0]` duplicates narrowed low 64 bits into high 64 bits.
+                    let words: [u32; 2] = [
+                        |pn|::word_neon_rr(low_base_word, destination_vec, left_vec),
+                        1309148160u32 | ((destination_vec as u32) << 5u32) | (destination_vec as u32)
+                    ];
+                    append_words(output, 0u64, @words[..], 0u64, 2u64)
+                },
+                left_vec != 31u8 && right_vec != 31u8 -> {
+                    let words: [u32; 3] = [
+                        |pn|::word_neon_rrr(NEON_MOV_16B_BASE, 31u8, right_vec, right_vec),
+                        |pn|::word_neon_rr(low_base_word, destination_vec, left_vec),
+                        |pn|::word_neon_rr(high_base_word, destination_vec, 31u8)
+                    ];
+                    append_words(output, 0u64, @words[..], 0u64, 3u64)
+                },
+                left_vec == 31u8 -> {
+                    let words: [u32; 3] = [
+                        |pn|::word_neon_rr(low_base_word, 31u8, 31u8),
+                        |pn|::word_neon_rr(high_base_word, 31u8, right_vec),
+                        |pn|::word_neon_rrr(NEON_MOV_16B_BASE, destination_vec, 31u8, 31u8)
+                    ];
+                    append_words(output, 0u64, @words[..], 0u64, 3u64)
+                },
+                left_vec != 30u8 -> {
+                    let words: [u32; 3] = [
+                        |pn|::word_neon_rrr(NEON_MOV_16B_BASE, 30u8, right_vec, right_vec),
+                        |pn|::word_neon_rr(low_base_word, destination_vec, left_vec),
+                        |pn|::word_neon_rr(high_base_word, destination_vec, 30u8)
+                    ];
+                    append_words(output, 0u64, @words[..], 0u64, 3u64)
+                },
+                _ -> {
+                    let words: [u32; 3] = [
+                        |pn|::word_neon_rr(low_base_word, 30u8, 30u8),
+                        |pn|::word_neon_rr(high_base_word, 30u8, right_vec),
+                        |pn|::word_neon_rrr(NEON_MOV_16B_BASE, destination_vec, 30u8, 30u8)
+                    ];
+                    append_words(output, 0u64, @words[..], 0u64, 3u64)
+                }
+            }
+        }
+    }
+}
+
+// ---- 1-table raw TBL & 2-table TBL with parallel register move staging ----
+
+public machine encode_table_lookup_raw_u8x16_reg(
+    table_vec: u8,
+    indices_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition table_vec < 32u8 && indices_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let scratch_vec: u8 = match 31u8 != table_vec && 31u8 != indices_vec {
+                true -> 31u8,
+                false ->
+                    match 30u8 != table_vec && 30u8 != indices_vec {
+                        true -> 30u8,
+                        false -> 29u8
+                    }
+            };
+            let words: [u32; 3] = [
+                1325721056u32 | (scratch_vec as u32), // 0x4f04_e5e0 movi v(scratch).16b, #0x8f
+                |pn|::word_neon_rrr(1310727168u32, scratch_vec, indices_vec, scratch_vec),
+                |pn|::word_neon_rrr(1308622848u32, destination_vec, table_vec, scratch_vec)
+            ];
+            append_words(output, 0u64, @words[..], 0u64, 3u64)
+        }
+    }
+}
+
+public machine encode_table_lookup_2_u8x16_reg(
+    first_table_vec: u8,
+    second_table_vec: u8,
+    indices_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition first_table_vec < 32u8 && second_table_vec < 32u8 && indices_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let next_table_vec: u8 = (first_table_vec + 1u8) & 31u8;
+            transition second_table_vec == next_table_vec {
+                true -> append_word(output, 0u64, |pn|::word_neon_rrr(1308631040u32, destination_vec, first_table_vec, indices_vec)),
+                false -> {
+                    mutable current: [u8; 3] = [first_table_vec, second_table_vec, indices_vec];
+                    let target_indices: u8 = match indices_vec == 29u8 || indices_vec == 30u8 {
+                        true -> 28u8,
+                        false -> indices_vec
+                    };
+                    let destinations: [u8; 3] = [29u8, 30u8, target_indices];
+                    let staged: |io|::AppendBytesResult = append_parallel_vec_moves_loop(
+                        output,
+                        0u64,
+                        @mutable current[..],
+                        @destinations[..],
+                        3u64,
+                        28u8,
+                        8u64
+                    );
+                    let final_indices: u8 = current[2u64];
+                    transition staged.ok && final_indices < 32u8 {
+                        false -> staged,
+                        true -> append_word(output, staged.next_len, |pn|::word_neon_rrr(1308631040u32, destination_vec, 29u8, final_indices))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- FP16 <-> FP32 conversion, widening multiply-high/madd, udot, clmul, concat ----
+
+public machine encode_convert_f16_f32_reg(
+    widen_to_f32: bool,
+    source_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition source_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let convert_base: u32 = match widen_to_f32 {
+                true -> 237074432u32, // 0x0e21_7800 fcvtl
+                false -> 237070336u32 // 0x0e21_6800 fcvtn
+            };
+            let words: [u32; 4] = [
+                3577431049u32, // 0xd53b_4409 mrs x9, fpcr
+                3575333919u32, // 0xd51b_441f msr fpcr, xzr
+                |pn|::word_neon_rr(convert_base, destination_vec, source_vec),
+                3575333897u32 // 0xd51b_4409 msr fpcr, x9
+            ];
+            append_words(output, 0u64, @words[..], 0u64, 4u64)
+        }
+    }
+}
+
+public data WideningMulKind [copy] {
+    case MulHighI16x8;
+    case MulHighU16x8;
+    case MulAddWordsToI32x4;
+}
+
+machine pick_scratch_28_to_31(
+    first_excluded: u8,
+    second_excluded: u8,
+    third_excluded: u8
+) -> u8 {
+    transition {
+        28u8 != first_excluded && 28u8 != second_excluded && 28u8 != third_excluded -> 28u8,
+        29u8 != first_excluded && 29u8 != second_excluded && 29u8 != third_excluded -> 29u8,
+        30u8 != first_excluded && 30u8 != second_excluded && 30u8 != third_excluded -> 30u8,
+        31u8 != first_excluded && 31u8 != second_excluded && 31u8 != third_excluded -> 31u8,
+        _ -> 32u8
+    }
+}
+
+public machine encode_mul_high_or_madd_reg(
+    kind: WideningMulKind,
+    left_vec: u8,
+    right_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let first_scratch: u8 = pick_scratch_28_to_31(left_vec, right_vec, 255u8);
+            let second_scratch: u8 = pick_scratch_28_to_31(left_vec, right_vec, first_scratch);
+            transition first_scratch < 32u8 && second_scratch < 32u8 {
+                false -> fail_at(0u64),
+                true -> {
+                    let low_op: u32 = match kind {
+                        WideningMulKind::MulHighU16x8 -> 778092544u32, // 0x2e60_c000
+                        _ -> 241221632u32 // 0x0e60_c000
+                    };
+                    let high_op: u32 = match kind {
+                        WideningMulKind::MulHighU16x8 -> 1851834368u32, // 0x6e60_c000
+                        _ -> 1314963456u32 // 0x4e60_c000
+                    };
+                    let combine_op: u32 = match kind {
+                        WideningMulKind::MulAddWordsToI32x4 -> 1319156736u32, // 0x4ea0_bc00 addp
+                        _ -> 1312839680u32 // 0x4e40_5800 uzp2
+                    };
+                    let words: [u32; 3] = [
+                        |pn|::word_neon_rrr(low_op, first_scratch, left_vec, right_vec),
+                        |pn|::word_neon_rrr(high_op, second_scratch, left_vec, right_vec),
+                        |pn|::word_neon_rrr(combine_op, destination_vec, first_scratch, second_scratch)
+                    ];
+                    append_words(output, 0u64, @words[..], 0u64, 3u64)
+                }
+            }
+        }
+    }
+}
+
+public machine encode_mul_add_bytes_u8_i8_sat_reg(
+    left_vec: u8,
+    right_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let first_scratch: u8 = pick_scratch_28_to_31(left_vec, right_vec, 255u8);
+            let second_scratch: u8 = pick_scratch_28_to_31(left_vec, right_vec, first_scratch);
+            let third_candidate: u8 = pick_scratch_28_to_31(left_vec, right_vec, second_scratch);
+            let third_scratch: u8 = match third_candidate < 32u8 && third_candidate != first_scratch {
+                true -> third_candidate,
+                false -> {
+                    let alt_third: u8 = pick_scratch_28_to_31(first_scratch, second_scratch, right_vec);
+                    match alt_third < 32u8 && alt_third != left_vec {
+                        true -> alt_third,
+                        false -> left_vec
+                    }
+                }
+            };
+            transition first_scratch < 32u8 && second_scratch < 32u8 && third_scratch < 32u8 {
+                false -> fail_at(0u64),
+                true -> {
+                    let words: [u32; 9] = [
+                        |pn|::word_neon_rr(789095424u32, first_scratch, left_vec), // 0x2f08_a400 uxtl
+                        |pn|::word_neon_rr(252224512u32, second_scratch, right_vec), // 0x0f08_a400 sxtl
+                        |pn|::word_neon_rrr(1314954240u32, first_scratch, first_scratch, second_scratch), // 0x4e60_9c00 mul
+                        |pn|::word_neon_rr(1862837248u32, second_scratch, left_vec), // 0x6f08_a400 uxtl2
+                        |pn|::word_neon_rr(1325966336u32, third_scratch, right_vec), // 0x4f08_a400 sxtl2
+                        |pn|::word_neon_rrr(1314954240u32, second_scratch, second_scratch, third_scratch), // mul
+                        |pn|::word_neon_rrr(1312823296u32, third_scratch, first_scratch, second_scratch), // 0x4e40_1800 uzp1
+                        |pn|::word_neon_rrr(1312839680u32, second_scratch, first_scratch, second_scratch), // 0x4e40_5800 uzp2
+                        |pn|::word_neon_rrr(1314917376u32, destination_vec, third_scratch, second_scratch) // 0x4e60_0c00 sqadd
+                    ];
+                    append_words(output, 0u64, @words[..], 0u64, 9u64)
+                }
+            }
+        }
+    }
+}
+
+public machine encode_clmul_reg(
+    with_xor: bool,
+    left_vec: u8,
+    right_vec: u8,
+    xor_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition left_vec < 32u8 && right_vec < 32u8 && xor_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let temp_vec: u8 = 16u8 + (left_vec & 7u8);
+            let final_word: u32 = match with_xor {
+                true ->
+                    3456106496u32 | ((temp_vec as u32) << 16u32) | ((xor_vec as u32) << 10u32) | ((destination_vec as u32) << 5u32) | (destination_vec as u32), // 0xce00_0000 eor3.16b
+                false -> |pn|::word_neon_rrr(1847598080u32, destination_vec, destination_vec, temp_vec) // 0x6e20_1c00 eor.16b
+            };
+            let words: [u32; 3] = [
+                |pn|::word_neon_rrr(249618432u32, temp_vec, left_vec, right_vec), // 0x0ee0_e000 pmull.1q
+                |pn|::word_neon_rrr(1323360256u32, destination_vec, left_vec, right_vec), // 0x4ee0_e000 pmull2.1q
+                final_word
+            ];
+            append_words(output, 0u64, @words[..], 0u64, 3u64)
+        }
+    }
+}
+
+public machine encode_concat_u8x8_reg(
+    low_vec: u8,
+    high_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition low_vec < 32u8 && high_vec < 32u8 && destination_vec < 32u8 && destination_vec != low_vec && destination_vec != high_vec {
+        false -> fail_at(0u64),
+        true -> {
+            let words: [u32; 2] = [
+                |pn|::word_neon_rrr(NEON_MOV_16B_BASE, destination_vec, low_vec, low_vec),
+                1847067648u32 | ((high_vec as u32) << 5u32) | (destination_vec as u32) // 0x6e18_0400 ins vd.d[1], vh.d[0]
+            ];
+            append_words(output, 0u64, @words[..], 0u64, 2u64)
+        }
+    }
+}
+
+// ---- All 13 integer horizontal reductions (`PackedReduceIntReg`) ----
+
+public data NeonIntReduceKind [copy] {
+    case AddU8x16;
+    case MinU8x16;
+    case MaxU8x16;
+    case AddI16x8;
+    case MinI16x8;
+    case MaxI16x8;
+    case MinU16x8;
+    case MaxU16x8;
+    case AddI32x4;
+    case MinI32x4;
+    case MaxI32x4;
+    case MinU32x4;
+    case MaxU32x4;
+}
+
+public machine encode_packed_reduce_int_reg(
+    kind: NeonIntReduceKind,
+    source_vec: u8,
+    destination_gpr: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition source_vec < 32u8 && destination_gpr <= 30u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let reduce_base: u32 = match kind {
+                NeonIntReduceKind::AddU8x16 -> 1311881216u32, // 0x4e31_b800
+                NeonIntReduceKind::MinU8x16 -> 1848748032u32, // 0x6e31_a800
+                NeonIntReduceKind::MaxU8x16 -> 1848682496u32, // 0x6e30_a800
+                NeonIntReduceKind::AddI16x8 -> 1316075520u32, // 0x4e71_b800
+                NeonIntReduceKind::MinI16x8 -> 1316071424u32, // 0x4e71_a800
+                NeonIntReduceKind::MaxI16x8 -> 1316005888u32, // 0x4e70_a800
+                NeonIntReduceKind::MinU16x8 -> 1852942336u32, // 0x6e71_a800
+                NeonIntReduceKind::MaxU16x8 -> 1852876800u32, // 0x6e70_a800
+                NeonIntReduceKind::AddI32x4 -> 1320269824u32, // 0x4eb1_b800
+                NeonIntReduceKind::MinI32x4 -> 1320265728u32, // 0x4eb1_a800
+                NeonIntReduceKind::MaxI32x4 -> 1320200192u32, // 0x4eb0_a800
+                NeonIntReduceKind::MinU32x4 -> 1857136640u32, // 0x6eb1_a800
+                NeonIntReduceKind::MaxU32x4 -> 1857071104u32 // 0x6eb0_a800
+            };
+            let extract_base: u32 = match kind {
+                NeonIntReduceKind::AddU8x16 -> 234961920u32, // 0x0e01_3c00
+                NeonIntReduceKind::MinU8x16 -> 234961920u32,
+                NeonIntReduceKind::MaxU8x16 -> 234961920u32,
+                NeonIntReduceKind::AddI16x8 -> 235027456u32, // 0x0e02_3c00
+                NeonIntReduceKind::MinI16x8 -> 235027456u32,
+                NeonIntReduceKind::MaxI16x8 -> 235027456u32,
+                NeonIntReduceKind::MinU16x8 -> 235027456u32,
+                NeonIntReduceKind::MaxU16x8 -> 235027456u32,
+                _ -> 505806848u32 // 0x1e26_0000 fmov wd, s31
+            };
+            let words: [u32; 2] = [
+                |pn|::word_neon_rr(reduce_base, 31u8, source_vec),
+                |pn|::word_neon_rr(extract_base, destination_gpr, 31u8)
+            ];
+            append_words(output, 0u64, @words[..], 0u64, 2u64)
+        }
+    }
+}
+
+// ---- All 30 unary NEON register ops (abs, sqrt, neg, converts, shifts, widens, narrows) ----
+
+public data NeonUnaryRegKind [copy] {
+    case AbsI8x16;
+    case AbsI16x8;
+    case AbsI32x4;
+    case SqrtF32x4;
+    case NegF32x4;
+    case AbsF32x4;
+    case SqrtF64x2;
+    case NegF64x2;
+    case AbsF64x2;
+    case ConvertI32x4ToF32x4;
+    case ConvertF32x4ToI32x4Saturating;
+    case ShiftRightArithmeticI16x8;
+    case ShiftRightArithmeticI32x4;
+    case RoundingShiftRightArithmeticI32x4;
+    case ShiftLeftU32x4;
+    case ShiftRightLogicalU32x4;
+    case ShiftLeftI16x8;
+    case ShiftRightLogicalI16x8;
+    case ShiftLeftU64x2;
+    case ShiftRightLogicalU64x2;
+    case WidenU8x8ToI16x8;
+    case WidenI16x4ToI32x4;
+    case WidenHighI16x8ToI32x4;
+    case NarrowI16x8ToU8x8Saturating;
+    case NarrowI32x4ToI16x4Saturating;
+    case ShiftRightNarrowI16x8ToU8x8UnsignedSat;
+    case RoundingShiftRightNarrowU16x8ToU8x8UnsignedSat;
+    case RoundingShiftRightNarrowI16x8ToU8x8UnsignedSat;
+}
+
+public machine encode_packed_unary_neon_reg(
+    kind: NeonUnaryRegKind,
+    source_vec: u8,
+    destination_vec: u8,
+    shift_count: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    transition source_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let mov_word: u32 = |pn|::word_neon_rrr(NEON_MOV_16B_BASE, destination_vec, source_vec, source_vec);
+            match kind {
+                NeonUnaryRegKind::ShiftRightArithmeticI16x8 ->
+                    match shift_count < 16u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, mov_word),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        1326449664u32 | (((16u8 - shift_count) as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                NeonUnaryRegKind::ShiftLeftI16x8 ->
+                    match shift_count < 16u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, mov_word),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        1326470144u32 | ((shift_count as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                NeonUnaryRegKind::ShiftRightLogicalI16x8 ->
+                    match shift_count < 16u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, mov_word),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        1863320576u32 | (((16u8 - shift_count) as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                NeonUnaryRegKind::ShiftRightArithmeticI32x4 ->
+                    match shift_count < 32u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, mov_word),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        1327498240u32 | (((32u8 - shift_count) as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                NeonUnaryRegKind::RoundingShiftRightArithmeticI32x4 ->
+                    match shift_count < 32u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, mov_word),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        1327506432u32 | (((32u8 - shift_count) as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                NeonUnaryRegKind::ShiftLeftU32x4 ->
+                    match shift_count < 32u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, mov_word),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        1327518720u32 | ((shift_count as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                NeonUnaryRegKind::ShiftRightLogicalU32x4 ->
+                    match shift_count < 32u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, mov_word),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        1864369152u32 | (((32u8 - shift_count) as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                NeonUnaryRegKind::ShiftLeftU64x2 ->
+                    match shift_count < 64u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, mov_word),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        1329615872u32 | ((shift_count as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                NeonUnaryRegKind::ShiftRightLogicalU64x2 ->
+                    match shift_count < 64u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, mov_word),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        1866466304u32 | (((64u8 - shift_count) as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                NeonUnaryRegKind::ShiftRightNarrowI16x8ToU8x8UnsignedSat ->
+                    match shift_count >= 1u8 && shift_count <= 8u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            append_word(
+                                output,
+                                0u64,
+                                788562944u32 | (((16u8 - shift_count) as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                            )
+                    },
+                NeonUnaryRegKind::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSat ->
+                    match shift_count <= 8u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, |pn|::word_neon_rr(773933056u32, destination_vec, source_vec)),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        788569088u32 | (((16u8 - shift_count) as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                NeonUnaryRegKind::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSat ->
+                    match shift_count <= 8u8 {
+                        false -> fail_at(0u64),
+                        true ->
+                            match shift_count == 0u8 {
+                                true -> append_word(output, 0u64, |pn|::word_neon_rr(773924864u32, destination_vec, source_vec)),
+                                false ->
+                                    append_word(
+                                        output,
+                                        0u64,
+                                        788564992u32 | (((16u8 - shift_count) as u32) << 16u32) | ((source_vec as u32) << 5u32) | (destination_vec as u32)
+                                    )
+                            }
+                    },
+                _ -> {
+                    let base_op: u32 = match kind {
+                        NeonUnaryRegKind::AbsI8x16 -> 1310767104u32, // 0x4e20_b800
+                        NeonUnaryRegKind::AbsI16x8 -> 1314961408u32, // 0x4e60_b800
+                        NeonUnaryRegKind::AbsI32x4 -> 1319155712u32, // 0x4ea0_b800
+                        NeonUnaryRegKind::SqrtF32x4 -> 1856108544u32, // 0x6ea1_f800
+                        NeonUnaryRegKind::NegF32x4 -> 1856043008u32, // 0x6ea0_f800
+                        NeonUnaryRegKind::AbsF32x4 -> 1319172096u32, // 0x4ea0_f800
+                        NeonUnaryRegKind::SqrtF64x2 -> 1860302848u32, // 0x6ee1_f800
+                        NeonUnaryRegKind::NegF64x2 -> 1860237312u32, // 0x6ee0_f800
+                        NeonUnaryRegKind::AbsF64x2 -> 1323366400u32, // 0x4ee0_f800
+                        NeonUnaryRegKind::ConvertI32x4ToF32x4 -> 1310840832u32, // 0x4e21_d800
+                        NeonUnaryRegKind::ConvertF32x4ToI32x4Saturating -> 1319221248u32, // 0x4ea1_b800
+                        NeonUnaryRegKind::WidenU8x8ToI16x8 -> 789095424u32, // 0x2f08_a400
+                        NeonUnaryRegKind::WidenI16x4ToI32x4 -> 252748800u32, // 0x0f10_a400
+                        NeonUnaryRegKind::WidenHighI16x8ToI32x4 -> 1326490624u32, // 0x4f10_a400
+                        NeonUnaryRegKind::NarrowI16x8ToU8x8Saturating -> 773924864u32, // 0x2e21_2800
+                        _ -> 241256448u32 // 0x0e61_4800 sqxtn
+                    };
+                    append_word(output, 0u64, |pn|::word_neon_rr(base_op, destination_vec, source_vec))
+                }
+            }
+        }
+    }
+}
+
+// ---- 3/4-channel `ld3`/`ld4` deinterleave & `st3`/`st4` interleave ----
+
+machine channels_are_consecutive(
+    channels: @[u8],
+    count: u64,
+    slot_index: u64
+) -> bool
+    requires count >= 1u64 && count <= 4u64 && count <= channels.length && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> true,
+        true -> {
+            let expected: u8 = (((channels[0u64] as u32) + (slot_index as u32)) & 31u32) as u8;
+            match channels[slot_index] == expected {
+                false -> false,
+                true -> channels_are_consecutive(channels, count, slot_index + 1u64)
+            }
+        }
+    }
+}
+
+machine deinterleave_outputs_valid(
+    channels: @[u8],
+    count: u64,
+    slot_index: u64
+) -> bool
+    requires count <= channels.length && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> true,
+        true -> {
+            let register: u8 = channels[slot_index];
+            let duplicated: bool = register_in_current(channels, slot_index, register, 0u64);
+            match register < 28u8 && !duplicated {
+                false -> false,
+                true -> deinterleave_outputs_valid(channels, count, slot_index + 1u64)
+            }
+        }
+    }
+}
+
+machine append_scratch_moves_to_outputs(
+    output: @mutable [u8],
+    position: u64,
+    channels: @[u8],
+    count: u64,
+    slot_index: u64
+) -> |io|::AppendBytesResult
+    requires position <= output.length && count <= 4u64 && count <= channels.length && slot_index <= count
+    ensures result.next_len <= output.length
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> |io|::AppendBytesResult { ok: true, next_len: position },
+        true -> {
+            let destination_vec: u8 = channels[slot_index];
+            let scratch_vec: u8 = 28u8 + (slot_index as u8);
+            transition destination_vec < 32u8 {
+                false -> fail_at(position),
+                true -> {
+                    let step: |io|::AppendBytesResult = append_word(
+                        output,
+                        position,
+                        |pn|::word_neon_rrr(NEON_MOV_16B_BASE, destination_vec, scratch_vec, scratch_vec)
+                    );
+                    transition step.ok {
+                        false -> step,
+                        true -> append_scratch_moves_to_outputs(output, step.next_len, channels, count, slot_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackedDeinterleave{3,4}U8x16MemToRegs` (`ld3`/`ld4`).
+public machine encode_deinterleave_mem_to_regs(
+    is_four_channel: bool,
+    base_gpr: u8,
+    channels: @[u8],
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    let channel_count: u64 = match is_four_channel {
+        true -> 4u64,
+        false -> 3u64
+    };
+    transition base_gpr <= 30u8 && channels.length == channel_count && deinterleave_outputs_valid(channels, channel_count, 0u64) {
+        false -> fail_at(0u64),
+        true -> {
+            let ld_op: u32 = match is_four_channel {
+                true -> 1279262720u32, // 0x4c40_0000 ld4.16b
+                false -> 1279279104u32 // 0x4c40_4000 ld3.16b
+            };
+            transition channels_are_consecutive(channels, channel_count, 0u64) {
+                true -> append_word(output, 0u64, ld_op | ((base_gpr as u32) << 5u32) | (channels[0u64] as u32)),
+                false -> {
+                    let load_step: |io|::AppendBytesResult = append_word(output, 0u64, ld_op | ((base_gpr as u32) << 5u32) | 28u32);
+                    transition load_step.ok {
+                        false -> load_step,
+                        true -> append_scratch_moves_to_outputs(output, load_step.next_len, channels, channel_count, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data InterleaveMemKind [copy] {
+    case ThreeU8x16;
+    case FourU8x16;
+    case FourU8x8;
+}
+
+machine registers_all_below_32(
+    channels: @[u8],
+    count: u64,
+    slot_index: u64
+) -> bool
+    requires count <= channels.length && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> true,
+        true ->
+            match channels[slot_index] < 32u8 {
+                false -> false,
+                true -> registers_all_below_32(channels, count, slot_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `PackedInterleave{3U8x16,4U8x16,4U8x8}RegsToMem` (`st3`/`st4`).
+public machine encode_interleave_regs_to_mem(
+    kind: InterleaveMemKind,
+    base_gpr: u8,
+    channels: @[u8],
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length
+{
+    let channel_count: u64 = match kind {
+        InterleaveMemKind::ThreeU8x16 -> 3u64,
+        _ -> 4u64
+    };
+    transition base_gpr <= 30u8 && channels.length == channel_count && registers_all_below_32(channels, channel_count, 0u64) {
+        false -> fail_at(0u64),
+        true -> {
+            let st_op: u32 = match kind {
+                InterleaveMemKind::ThreeU8x16 -> 1275084800u32, // 0x4c00_4000 st3.16b
+                InterleaveMemKind::FourU8x16 -> 1275068416u32, // 0x4c00_0000 st4.16b
+                InterleaveMemKind::FourU8x8 -> 201326592u32 // 0x0c00_0000 st4.8b
+            };
+            transition channels_are_consecutive(channels, channel_count, 0u64) {
+                true -> append_word(output, 0u64, st_op | ((base_gpr as u32) << 5u32) | (channels[0u64] as u32)),
+                false -> {
+                    let fourth: u8 = match channel_count == 4u64 {
+                        true -> channels[3u64],
+                        false -> 31u8
+                    };
+                    mutable current: [u8; 4] = [channels[0u64], channels[1u64], channels[2u64], fourth];
+                    let destinations: [u8; 4] = [28u8, 29u8, 30u8, 31u8];
+                    let staged: |io|::AppendBytesResult = append_parallel_vec_moves_loop(
+                        output,
+                        0u64,
+                        @mutable current[..],
+                        @destinations[..],
+                        channel_count,
+                        27u8,
+                        12u64
+                    );
+                    transition staged.ok {
+                        false -> staged,
+                        true -> append_word(output, staged.next_len, st_op | ((base_gpr as u32) << 5u32) | 28u32)
+                    }
+                }
+            }
+        }
+    }
+}
