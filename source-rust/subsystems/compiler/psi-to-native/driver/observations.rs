@@ -127,7 +127,10 @@ impl NativePipelineObservation {
     }
 
     pub fn enter(&self, stage: NativePipelineStage) {
+        #[cfg(feature = "test-support")]
         self.counts[stage as usize].fetch_add(1, Ordering::Relaxed);
+        #[cfg(not(feature = "test-support"))]
+        let _ = stage;
     }
 
     pub fn complete(&self) {
@@ -156,5 +159,40 @@ impl Drop for NativePipelineObservation {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(observation);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_timings_skips_measurement_when_disabled_and_reports_when_enabled() {
+        let disabled_request = CompileTimings::default();
+        let disabled = NativeTimings::for_request(&disabled_request);
+        assert!(!disabled.is_enabled());
+        let mut counts_called = false;
+        let value = disabled.measure_counted(
+            StageMeta::new("Native 04", "AbstractOperations", "TargetOperations"),
+            || 42u64,
+            |_| {
+                counts_called = true;
+                BoundaryCounts::none()
+            },
+        );
+        assert_eq!(value, 42);
+        assert!(!counts_called);
+
+        let mut enabled_request = CompileTimings::enabled();
+        let enabled = NativeTimings::for_request(&enabled_request);
+        assert!(enabled.is_enabled());
+        let value = enabled.measure_counted(
+            StageMeta::new("Native 04", "AbstractOperations", "TargetOperations"),
+            || 7u64,
+            |result| BoundaryCounts::output(*result, "target_ops"),
+        );
+        assert_eq!(value, 7);
+        enabled.report(&mut enabled_request);
+        assert_eq!(enabled_request.phases().len(), 1);
     }
 }

@@ -108,18 +108,22 @@ impl OptimizedVerifiedPhysicalPipelineError {
     }
 }
 
+fn architecture_target_label(architecture: target::Architecture) -> &'static str {
+    match architecture {
+        target::Architecture::X86_64 => "x86_64",
+        target::Architecture::Aarch64 => "arm64",
+        target::Architecture::Wasm32 => "wasm32",
+        target::Architecture::Wasm64 => "wasm64",
+    }
+}
+
 /// A selected native optimization that the target has no implementation of fails the build
 /// with its name and the target, never by running without it.
 pub(crate) fn unimplemented_optimization(
     optimization: optimization_core::Optimization,
     architecture: target::Architecture,
 ) -> Vec<diagnostics::Diagnostic> {
-    let target = match architecture {
-        target::Architecture::X86_64 => "x86_64",
-        target::Architecture::Aarch64 => "arm64",
-        target::Architecture::Wasm32 => "wasm32",
-        target::Architecture::Wasm64 => "wasm64",
-    };
+    let target = architecture_target_label(architecture);
     vec![
         diagnostics::Diagnostic::error(format!(
             "not supported yet: native optimization `{}` is not implemented for {target} targets; \
@@ -519,7 +523,7 @@ impl From<FunctionRelativeOptimizationRealizationError> for BodyEmissionError {
 
 #[cfg(test)]
 mod refusal_kind_tests {
-    use super::unimplemented_optimization;
+    use super::{architecture_target_label, unimplemented_optimization};
     use diagnostics::{NativeRefusalKind, RefusalKind};
 
     #[test]
@@ -534,6 +538,22 @@ mod refusal_kind_tests {
             Some(RefusalKind::Native(
                 NativeRefusalKind::UnimplementedOptimization
             ))
+        );
+        assert_eq!(
+            architecture_target_label(target::Architecture::X86_64),
+            "x86_64"
+        );
+        assert_eq!(
+            architecture_target_label(target::Architecture::Aarch64),
+            "arm64"
+        );
+        assert_eq!(
+            architecture_target_label(target::Architecture::Wasm32),
+            "wasm32"
+        );
+        assert_eq!(
+            architecture_target_label(target::Architecture::Wasm64),
+            "wasm64"
         );
     }
 }
