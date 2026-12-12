@@ -93,6 +93,53 @@ public machine compute_live_implicit_units_masks(
     live_implicit_rev_loop(insts, len, term_implicit_use_mask, live_after)
 }
 
+// 1:1 port of `LiveImplicitUnits::collect_region_units` over `[start_index..end_index)`.
+public machine collect_region_live_unit_mask(
+    insts: @[BridgeInst],
+    live_after: @[u64],
+    start_index: u64,
+    end_index: u64
+) -> u64
+    requires start_index <= end_index
+    requires end_index <= insts.length
+    requires end_index <= live_after.length
+{
+    accumulate_region_live_mask(insts, live_after, start_index, end_index, 0u64)
+
+    machine accumulate_region_live_mask(
+        insts: @[BridgeInst],
+        live_after: @[u64],
+        inst_index: u64,
+        end_index: u64,
+        union_mask: u64
+    ) -> u64
+        requires inst_index <= end_index
+        requires end_index <= insts.length
+        requires end_index <= live_after.length
+        terminates by end_index - inst_index
+    {
+        transition inst_index < end_index {
+            false -> union_mask,
+            true -> {
+                let next_mask: u64 = union_mask | live_after[inst_index] | insts[inst_index].implicit_use_mask;
+                accumulate_region_live_mask(insts, live_after, inst_index + 1u64, end_index, next_mask)
+            }
+        }
+    }
+}
+
+// 1:1 port of `LiveImplicitUnits::clobbers_live_at`.
+public machine clobbers_live_unit_at(
+    live_after: @[u64],
+    inst_position: u64,
+    clobber_mask: u64
+) -> bool {
+    transition clobber_mask == 0u64 || inst_position >= live_after.length {
+        true -> false,
+        false -> (live_after[inst_position] & clobber_mask) != 0u64
+    }
+}
+
 machine has_known_const(
     valid: @[u8],
     v: u32

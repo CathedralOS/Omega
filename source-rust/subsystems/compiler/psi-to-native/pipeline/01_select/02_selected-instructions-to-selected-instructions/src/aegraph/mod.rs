@@ -303,6 +303,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
     let mut next_vreg_id = vreg_cap as u32;
     let mut new_scratch_vregs: Vec<VirtualRegister> = Vec::new();
     let mut region_scratch: Option<RegionScratch> = None;
+    let mut live_implicit = LiveImplicitUnits::default();
     let mut any_changed = false;
 
     for block_idx in 0..function.blocks.len() {
@@ -357,8 +358,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
         let scratch = region_scratch.get_or_insert_with(|| RegionScratch::new(vreg_cap));
 
         // Backward scan for live implicit register units (e.g. NZCV / RFLAGS /
-        // ABI-preserved units) at each instruction.
-        let live_implicit = compute_live_implicit_units(&function.blocks[block_idx]);
+        // ABI-preserved units) at each instruction using hoisted bitmasks.
+        live_implicit.populate(&function.blocks[block_idx]);
 
         // Partition block into maximal pure regions separated by barriers.
         // Allocate `new_block_insts` lazily on the first rewritten region so
@@ -427,21 +428,12 @@ pub(crate) fn optimize_function_aegraph_with_model(
             #[cfg(feature = "dag-profile")]
             profile.start(start..end);
             let region_slice = &function.blocks[block_idx].instructions[start..end];
-            scratch.region_live_units.clear();
-            for units in &live_implicit[start..end] {
-                for &u in units {
-                    if !scratch.region_live_units.contains(&u) {
-                        scratch.region_live_units.push(u);
-                    }
-                }
-            }
-            for inst in region_slice {
-                for &u in &inst.implicit_uses {
-                    if !scratch.region_live_units.contains(&u) {
-                        scratch.region_live_units.push(u);
-                    }
-                }
-            }
+            live_implicit.collect_region_units(
+                start,
+                end,
+                region_slice,
+                &mut scratch.region_live_units,
+            );
             let known_flags = if region_has_select && start > 0 {
                 known_flag_outcome_from_compare(
                     &function.blocks[block_idx].instructions[start - 1],
@@ -693,30 +685,167 @@ pub(crate) fn optimize_function_aegraph_with_model(
     any_changed
 }
 
-/// Computes `live_after[i]`, the set of implicit register units (e.g. NZCV /
-/// RFLAGS / ABI units) read by a later instruction or terminator without being
-/// overwritten in between.
-fn compute_live_implicit_units(
-    block: &selected_instructions::SelectedBlock,
-) -> Vec<Vec<RegisterUnitId>> {
-    let n = block.instructions.len();
-    let mut live_after: Vec<Vec<RegisterUnitId>> = vec![Vec::new(); n];
-    let term = terminator_instruction(&block.terminator);
-    let mut live_units: Vec<RegisterUnitId> = term.implicit_uses.clone();
+/// Per-instruction live implicit register units (e.g. NZCV / RFLAGS / ABI
+/// units) after each instruction in a block. Stores units `< 128` in a hoisted
+/// flat `u128` bitmask array (zero per-instruction heap allocations) with a
+/// lazily built CSR overflow table for any unit `>= 128`.
+#[derive(Default)]
+pub(super) struct LiveImplicitUnits {
+    masks: Vec<u128>,
+    overflow_offsets: Vec<usize>,
+    overflow_units: Vec<RegisterUnitId>,
+}
 
-    for i in (0..n).rev() {
-        live_after[i] = live_units.clone();
-        let inst = &block.instructions[i];
-        if !live_units.is_empty() {
-            live_units.retain(|u| !inst.implicit_defs.contains(u) && !inst.clobbers.contains(u));
+impl LiveImplicitUnits {
+    fn populate(&mut self, block: &selected_instructions::SelectedBlock) {
+        let instruction_count = block.instructions.len();
+        self.masks.clear();
+        self.masks.resize(instruction_count, 0);
+        self.overflow_offsets.clear();
+        self.overflow_units.clear();
+
+        let term = terminator_instruction(&block.terminator);
+        let mut live_mask = 0u128;
+        let mut live_overflow: Vec<RegisterUnitId> = Vec::new();
+        for &unit in &term.implicit_uses {
+            if unit.0 < 128 {
+                live_mask |= 1u128 << unit.0;
+            } else if !live_overflow.contains(&unit) {
+                live_overflow.push(unit);
+            }
         }
-        for &u in &inst.implicit_uses {
-            if !live_units.contains(&u) {
-                live_units.push(u);
+
+        let mut has_overflow = !live_overflow.is_empty();
+        let mut raw_overflow: Vec<(usize, RegisterUnitId)> = Vec::new();
+
+        for instruction_index in (0..instruction_count).rev() {
+            self.masks[instruction_index] = live_mask;
+            if !live_overflow.is_empty() {
+                for &unit in &live_overflow {
+                    raw_overflow.push((instruction_index, unit));
+                }
+            }
+            let inst = &block.instructions[instruction_index];
+            if live_mask != 0 || !live_overflow.is_empty() {
+                let mut kill_mask = 0u128;
+                let mut has_high_kill = false;
+                for &unit in inst.implicit_defs.iter().chain(inst.clobbers.iter()) {
+                    if unit.0 < 128 {
+                        kill_mask |= 1u128 << unit.0;
+                    } else {
+                        has_high_kill = true;
+                    }
+                }
+                live_mask &= !kill_mask;
+                if has_high_kill && !live_overflow.is_empty() {
+                    live_overflow.retain(|unit| {
+                        !inst.implicit_defs.contains(unit) && !inst.clobbers.contains(unit)
+                    });
+                }
+            }
+            for &unit in &inst.implicit_uses {
+                if unit.0 < 128 {
+                    live_mask |= 1u128 << unit.0;
+                } else if !live_overflow.contains(&unit) {
+                    live_overflow.push(unit);
+                    has_overflow = true;
+                }
+            }
+        }
+
+        if has_overflow && !raw_overflow.is_empty() {
+            let mut counts = vec![0usize; instruction_count];
+            for &(instruction_index, _) in &raw_overflow {
+                counts[instruction_index] += 1;
+            }
+            self.overflow_offsets.reserve(instruction_count + 1);
+            let mut cursor = 0usize;
+            for &count in &counts {
+                self.overflow_offsets.push(cursor);
+                cursor += count;
+            }
+            self.overflow_offsets.push(cursor);
+            self.overflow_units.resize(cursor, RegisterUnitId(0));
+            let mut write_cursors = self.overflow_offsets[..instruction_count].to_vec();
+            for (instruction_index, unit) in raw_overflow {
+                let dst = write_cursors[instruction_index];
+                self.overflow_units[dst] = unit;
+                write_cursors[instruction_index] = dst + 1;
             }
         }
     }
-    live_after
+
+    fn collect_region_units(
+        &self,
+        start: usize,
+        end: usize,
+        region_slice: &[SelectedInstruction],
+        out: &mut Vec<RegisterUnitId>,
+    ) {
+        out.clear();
+        let mut union_mask = 0u128;
+        for &mask in &self.masks[start..end] {
+            union_mask |= mask;
+        }
+        let mut has_high_region_use = false;
+        for inst in region_slice {
+            for &unit in &inst.implicit_uses {
+                if unit.0 < 128 {
+                    union_mask |= 1u128 << unit.0;
+                } else {
+                    has_high_region_use = true;
+                }
+            }
+        }
+        while union_mask != 0 {
+            let bit = union_mask.trailing_zeros() as u16;
+            union_mask &= union_mask - 1;
+            out.push(RegisterUnitId(bit));
+        }
+        if !self.overflow_offsets.is_empty() {
+            let ov_start = self.overflow_offsets[start];
+            let ov_end = self.overflow_offsets[end];
+            for &unit in &self.overflow_units[ov_start..ov_end] {
+                if !out.contains(&unit) {
+                    out.push(unit);
+                }
+            }
+        }
+        if has_high_region_use {
+            for inst in region_slice {
+                for &unit in &inst.implicit_uses {
+                    if unit.0 >= 128 && !out.contains(&unit) {
+                        out.push(unit);
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn clobbers_live_at(&self, position: usize, clobbers: &[RegisterUnitId]) -> bool {
+        if clobbers.is_empty() {
+            return false;
+        }
+        let live_mask = self.masks[position];
+        let has_overflow = !self.overflow_offsets.is_empty();
+        if live_mask == 0 && !has_overflow {
+            return false;
+        }
+        let overflow_slice = if has_overflow {
+            &self.overflow_units
+                [self.overflow_offsets[position]..self.overflow_offsets[position + 1]]
+        } else {
+            &[]
+        };
+        clobbers.iter().any(|unit| {
+            if unit.0 < 128 {
+                (live_mask & (1u128 << unit.0)) != 0
+            } else {
+                overflow_slice.contains(unit)
+            }
+        })
+    }
 }
 
 /// Propagates proved `ValueRange` intervals forward across single-def SSA
