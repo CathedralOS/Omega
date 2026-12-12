@@ -1992,14 +1992,15 @@ public machine os_handle_emit_psi_loaded(
     mutable cs: |cst|::CheckState;
     mutable ef: |sa_cor|::ExclFacts;
     mutable pm: |pw_cod|::PsiModule;
-    mutable psi_buf: |pw_cod|::PsiBuffer;
+    mutable publication: |cli|::PsiPublication;
     ir.ok = true;
     ir.err_kind = 0;
     ir.err_pos = 0;
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
-    let ok0: bool = |cli|::cli_emit_loaded_prog_canonical_psiart_v4(
+    let ok0: bool = |cli|::cli_publish_loaded_psi(
+        |cli|::PsiDestination::Artifact,
         src,
         entry_fid,
         entry_name_s,
@@ -2012,7 +2013,7 @@ public machine os_handle_emit_psi_loaded(
         @mutable ir,
         @mutable cs,
         @mutable pm,
-        @mutable psi_buf
+        @mutable publication
     );
     let excl_rc: u8 = match ok0 {
         true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
@@ -2033,11 +2034,11 @@ public machine os_handle_emit_psi_loaded(
             |lr_hlp|::report_err_compiler_fail("--emit-psi", path, "psi", ts, prog, @ir, @cs);
             1
         },
-        has_max_out && psi_buf.len > max_out -> {
+        has_max_out && publication.bytes.len > max_out -> {
             |lr_hlp|::report_err_simple("--emit-psi", out_path, "encoded .psi exceeds --max-psi-output-bytes");
             1
         },
-        psi_buf.len <= |psi_wire|::PSI_MAX_BYTES -> blocks? check_path(out_path, @psi_buf),
+        publication.bytes.len <= |psi_wire|::PSI_MAX_BYTES -> blocks? check_path(out_path, @publication.bytes),
         _ -> {
             |lr_hlp|::report_err_simple("--emit-psi", out_path, "encoded .psi exceeds buffer capacity");
             1

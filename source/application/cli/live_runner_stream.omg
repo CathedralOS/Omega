@@ -353,9 +353,8 @@ public machine os_handle_run_loaded(
         mutable ir: |psi|::TerminalMachine;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
-        mutable psi_buf: |pw_cod|::PsiBuffer;
-        mutable native_layout: |cli|::NativeLayoutRetention;
-        native_layout.enabled = (target == |cli|::TGT_LINUX_X86_64 || (target == |cli|::TGT_NONE && pol.prov.active_target == |cli|::TGT_LINUX_X86_64))
+        mutable publication: |cli|::PsiPublication;
+        let retain_layouts: bool = (target == |cli|::TGT_LINUX_X86_64 || (target == |cli|::TGT_NONE && pol.prov.active_target == |cli|::TGT_LINUX_X86_64))
             && pol.elf_imports.spec.import_count == 0;
         ts.ok = true;
         ts.err_pos = 0;
@@ -365,7 +364,12 @@ public machine os_handle_run_loaded(
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
-        let ok0: bool = |cli|::cli_emit_loaded_prog_psi_with_layouts(
+        let destination: |cli|::PsiDestination = match retain_layouts {
+            true -> |cli|::PsiDestination::ExecutionWithLayouts,
+            _ -> |cli|::PsiDestination::Execution
+        };
+        let ok0: bool = |cli|::cli_publish_loaded_psi(
+            destination,
             src,
             entry_fid,
             entry_name_s,
@@ -378,8 +382,7 @@ public machine os_handle_run_loaded(
             @mutable ir,
             @mutable cs,
             pm,
-            @mutable psi_buf,
-            @mutable native_layout
+            @mutable publication
         );
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
@@ -394,9 +397,9 @@ public machine os_handle_run_loaded(
             _ -> {
             }
         };
-        let ok: bool = ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable psi_buf, |psi_wire|::PSI_MAX_BYTES, pm);
-        match ok && native_layout.enabled && native_layout.needed && !native_layout.incomplete {
-            true -> install_live_code_layouts(@mutable native_layout.output, pm),
+        let ok: bool = ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable publication.bytes, |psi_wire|::PSI_MAX_BYTES, pm);
+        match ok && publication.layouts.enabled && publication.layouts.needed && !publication.layouts.incomplete {
+            true -> install_live_code_layouts(@mutable publication.layouts.output, pm),
             _ -> {
             }
         };
@@ -773,7 +776,7 @@ public machine os_handle_build_compare_tests(
         mutable ir: |psi|::TerminalMachine;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
-        mutable psi_buf: |pw_cod|::PsiBuffer;
+        mutable publication: |cli|::PsiPublication;
         ts.ok = true;
         ts.err_pos = 0;
         ir.ok = true;
@@ -782,7 +785,8 @@ public machine os_handle_build_compare_tests(
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
-        let ok0: bool = |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(
+        let ok0: bool = |cli|::cli_publish_loaded_psi(
+            |cli|::PsiDestination::Execution,
             src,
             entry_fid,
             entry_name_s,
@@ -795,13 +799,13 @@ public machine os_handle_build_compare_tests(
             @mutable ir,
             @mutable cs,
             pm,
-            @mutable psi_buf
+            @mutable publication
         );
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
             _ -> 0
         };
-        ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable psi_buf, |psi_wire|::PSI_MAX_BYTES, pm)
+        ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable publication.bytes, |psi_wire|::PSI_MAX_BYTES, pm)
     }
 
     machine exec_host_psi_leaf(
