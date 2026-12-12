@@ -13,11 +13,11 @@ fn optimize(
     optimize_with_range(target, nodes, uses, known, None)
 }
 
-fn optimize_with_range(
+fn optimize_with_range<const REGISTERS: usize>(
     target: NativeTarget,
     nodes: &[(ENode, u32)],
-    uses: [u32; 3],
-    known: [Option<u64>; 3],
+    uses: [u32; REGISTERS],
+    known: [Option<u64>; REGISTERS],
     input_range: Option<operation_evidence::value_ranges::ValueRange>,
 ) -> (u64, u64, Vec<SelectedInstruction>) {
     let environment = baseline_target_register_environment(target).unwrap();
@@ -44,23 +44,25 @@ fn optimize_with_range(
         .collect::<Vec<_>>();
     let before = byte_cost::sequence_bytes(target.architecture, &region).unwrap();
     let mut next_instruction = region.len() as u32;
-    let mut next_register = 3;
+    let mut next_register = REGISTERS as u32;
+    let mut ranges = [None; REGISTERS];
+    ranges[0] = input_range;
     let mut scratch = Vec::new();
     let proposal = optimize_pure_region(
         &region,
         None,
-        3,
+        REGISTERS,
         &uses,
         &known,
-        &[input_range, None, None],
-        &[false; 3],
+        &ranges,
+        &[false; REGISTERS],
         &rows,
         &TargetCostModel::for_architecture(target.architecture),
         class,
         &mut next_instruction,
         &mut next_register,
         &mut scratch,
-        &mut RegionScratch::new(3),
+        &mut RegionScratch::new(REGISTERS),
         #[cfg(feature = "dag-profile")]
         None,
         #[cfg(feature = "dag-bytes")]
@@ -70,13 +72,67 @@ fn optimize_with_range(
         Some((instructions, _)) => instructions,
         None => {
             assert_eq!(next_instruction, region.len() as u32);
-            assert_eq!(next_register, 3);
+            assert_eq!(next_register, REGISTERS as u32);
             assert!(scratch.is_empty());
             region
         }
     };
     let after = byte_cost::sequence_bytes(target.architecture, &output).unwrap();
     (before, after, output)
+}
+
+#[test]
+fn a_late_fusion_must_not_force_saves_of_earlier_product_inputs() {
+    // The product either escapes directly, or contributes to both
+    // escaping arms. A final multiply-add would read its inputs again
+    // after an output can overwrite them. Reuse the available product.
+    for (first, second, left, right, join, outputs, minimum) in [
+        (
+            ENode::And(EClassId(0), EClassId(1)),
+            ENode::Mul(EClassId(8), EClassId(7)),
+            ENode::Or(EClassId(12), EClassId(5)),
+            ENode::Or(EClassId(14), EClassId(6)),
+            ENode::And(EClassId(15), EClassId(16)),
+            &[9, 18][..],
+            36,
+        ),
+        (
+            ENode::Xor(EClassId(0), EClassId(1)),
+            ENode::Add(EClassId(12), EClassId(12)),
+            ENode::Mul(EClassId(12), EClassId(5)),
+            ENode::Mul(EClassId(14), EClassId(6)),
+            ENode::Add(EClassId(15), EClassId(16)),
+            &[12, 14, 18][..],
+            32,
+        ),
+    ] {
+        let nodes = [
+            (first, 8),
+            (ENode::Mul(EClassId(8), EClassId(2)), 9),
+            (ENode::Const(5), 10),
+            (ENode::Mul(EClassId(9), EClassId(10)), 11),
+            (ENode::Add(EClassId(3), EClassId(11)), 12),
+            (second, 13),
+            (ENode::Add(EClassId(4), EClassId(13)), 14),
+            (left, 15),
+            (right, 16),
+            (join, 17),
+            (ENode::Add(EClassId(17), EClassId(9)), 18),
+        ];
+        let mut uses = [0; 19];
+        for (node, _) in nodes {
+            let (children, count) = node.children();
+            for child in &children[..count] {
+                uses[child.0 as usize] += 1;
+            }
+        }
+        for &output in outputs {
+            uses[output] += 1;
+        }
+        let (before, after, _) =
+            optimize_with_range(NativeTarget::linux_arm64(), &nodes, uses, [None; 19], None);
+        assert_eq!((before, after), (44, minimum));
+    }
 }
 
 #[test]
