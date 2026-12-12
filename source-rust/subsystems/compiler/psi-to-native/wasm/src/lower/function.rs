@@ -65,9 +65,18 @@ pub(crate) fn lower_plan_functions(
     let addr_ty = arena.addr_val_type();
     let imported_count = import_plan.imports.len() as u32;
 
-    let contracts =
-        terminal_semantics::inhabitation::TerminalContracts::new(&module.types.structural_types);
-    let inhabitation = terminal_semantics::inhabitation::Inhabitation::prepare(&contracts).ok();
+    let needs_inhabitation = plan
+        .functions
+        .iter()
+        .any(|func| matches!(func.result, AbstractFunctionResult::Structural(_)));
+    let inhabitation = needs_inhabitation
+        .then(|| {
+            let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
+                &module.types.structural_types,
+            );
+            terminal_semantics::inhabitation::Inhabitation::prepare(&contracts).ok()
+        })
+        .flatten();
     let mut fn_metas = FlatIdMap::new();
     for (idx, func) in plan.functions.iter().enumerate() {
         let meta = compute_function_meta(
@@ -109,12 +118,7 @@ pub(crate) fn lower_plan_functions(
 
     let mut fixed_activations = FlatIdMap::new();
     let mut compiler_builtins = FlatIdMap::new();
-    let mut settlement_debug = FlatIdMap::new();
     for s in &providers.settlements {
-        settlement_debug.insert(
-            s.boundary,
-            format!("exec={:?} real={:?}", s.execution, s.realization),
-        );
         if let BoundarySettlementRealization::NormalizedForeignCall(b) = &s.realization
             && let NormalizedForeignCallMechanism::FixedActivation(call) = &b.mechanism
         {
@@ -132,10 +136,7 @@ pub(crate) fn lower_plan_functions(
     > = FlatIdMap::new();
     if let Some(installation) = &providers.installation {
         for call in installation.installed_provider_calls() {
-            let mut entries = installed_calls
-                .get(&call.caller)
-                .cloned()
-                .unwrap_or_default();
+            let entries = installed_calls.or_insert(call.caller, Vec::new());
             if let Some(existing) = entries
                 .iter_mut()
                 .find(|(s, b, _)| *s == call.invocation_site && *b == call.boundary)
@@ -144,7 +145,6 @@ pub(crate) fn lower_plan_functions(
             } else {
                 entries.push((call.invocation_site, call.boundary, call.provider.candidate));
             }
-            installed_calls.insert(call.caller, entries);
         }
     }
 
@@ -177,18 +177,18 @@ pub(crate) fn lower_plan_functions(
     let mut worker_step_defs: Vec<DefinedFunction> = Vec::with_capacity(worker_order.len());
     for (mid, step_idx) in worker_step_idx_list {
         let func = func_by_machine[&mid];
-        let meta = fn_metas[&mid].clone();
+        let meta = &fn_metas[&mid];
         let (step_def, layout) = super::coroutine::lower_worker_coroutine(
             func,
-            &meta,
+            meta,
             step_idx,
             step_type_idx,
             module,
+            providers,
             import_plan,
             &fixed_activations,
             &compiler_builtins,
             &installed_calls,
-            &settlement_debug,
             &fn_metas,
             &table_slot_by_machine,
             &worker_layouts,
@@ -205,7 +205,7 @@ pub(crate) fn lower_plan_functions(
 
     let mut defined_funcs = Vec::with_capacity(plan.functions.len() + worker_step_defs.len());
     for func in &plan.functions {
-        let meta = fn_metas[&func.machine].clone();
+        let meta = &fn_metas[&func.machine];
         if worker_step_fn_indices.contains_key(&func.machine) {
             // `suspends?` worker functions are stepped solely via `worker_step_fn(ctrl_ptr)`.
             defined_funcs.push(DefinedFunction {
@@ -218,13 +218,13 @@ pub(crate) fn lower_plan_functions(
         }
         let def = lower_single_function(
             func,
-            &meta,
+            meta,
             module,
+            providers,
             import_plan,
             &fixed_activations,
             &compiler_builtins,
             &installed_calls,
-            &settlement_debug,
             &fn_metas,
             &table_slot_by_machine,
             &worker_layouts,
@@ -269,7 +269,11 @@ pub(super) fn compute_function_meta(
         ValType::I32
     };
 
-    let mut params = Vec::new();
+    let mut params = Vec::with_capacity(
+        func.parameters.len()
+            + func.structural_parameters.len()
+            + usize::from(matches!(func.result, AbstractFunctionResult::Structural(_))),
+    );
     for p in &func.parameters {
         params.push(scalar_to_val_type(p.scalar_type, is_memory64));
     }
@@ -317,6 +321,7 @@ pub(super) fn compute_function_meta(
 pub(super) struct FnLowerCtx<'a> {
     pub(super) meta: &'a CompiledFunctionMeta,
     pub(super) module: &'a TerminalModule,
+    pub(super) providers: &'a AdmittedNativeProviders<'a>,
     pub(super) import_plan: &'a WasmImportPlan,
     pub(super) fixed_activations:
         &'a FlatIdMap<BoundaryMachineId, target_vocabulary::FixedActivationCall>,
@@ -324,7 +329,6 @@ pub(super) struct FnLowerCtx<'a> {
         &'a FlatIdMap<BoundaryMachineId, target_vocabulary::CompilerBuiltinExecution>,
     pub(super) installed_calls:
         &'a FlatIdMap<MachineId, Vec<(InvocationSite, BoundaryMachineId, MachineId)>>,
-    pub(super) settlement_debug: &'a FlatIdMap<BoundaryMachineId, String>,
     pub(super) fn_metas: &'a FlatIdMap<MachineId, CompiledFunctionMeta>,
     pub(super) table_slots: &'a FlatIdMap<MachineId, u32>,
     pub(super) worker_layouts: &'a FlatIdMap<MachineId, WorkerCoroutineLayout>,
@@ -883,11 +887,11 @@ pub(super) fn lower_single_function(
     func: &AbstractFunction,
     meta: &CompiledFunctionMeta,
     module: &TerminalModule,
+    providers: &AdmittedNativeProviders<'_>,
     import_plan: &WasmImportPlan,
     fixed_activations: &FlatIdMap<BoundaryMachineId, target_vocabulary::FixedActivationCall>,
     compiler_builtins: &FlatIdMap<BoundaryMachineId, target_vocabulary::CompilerBuiltinExecution>,
     installed_calls: &FlatIdMap<MachineId, Vec<(InvocationSite, BoundaryMachineId, MachineId)>>,
-    settlement_debug: &FlatIdMap<BoundaryMachineId, String>,
     fn_metas: &FlatIdMap<MachineId, CompiledFunctionMeta>,
     table_slots: &FlatIdMap<MachineId, u32>,
     worker_layouts: &FlatIdMap<MachineId, WorkerCoroutineLayout>,
@@ -902,11 +906,11 @@ pub(super) fn lower_single_function(
     let mut ctx = FnLowerCtx {
         meta,
         module,
+        providers,
         import_plan,
         fixed_activations,
         compiler_builtins,
         installed_calls,
-        settlement_debug,
         fn_metas,
         table_slots,
         worker_layouts,

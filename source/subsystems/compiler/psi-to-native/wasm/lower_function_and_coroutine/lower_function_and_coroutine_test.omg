@@ -1,0 +1,102 @@
+use lower_function_and_coroutine.omg as lower_mod;
+
+public trait BackendWasmLowerFunctionAndCoroutineTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_function_signature_indirect_table_and_coroutine_layout()
+    satisfies BackendWasmLowerFunctionAndCoroutineTests::run
+    crashes? Trap
+{
+    let sret_sig: |lower_mod|::FunctionSignatureSummary = |lower_mod|::plan_function_meta_signature(
+        2u64,
+        1u64,
+        |lower_mod|::RESULT_STRUCTURAL,
+        false,
+        24u64,
+        4u64
+    );
+    require_true(sret_sig.wasm_param_count == 4u64 && sret_sig.wasm_result_count == 0u64 && sret_sig.has_sret && sret_sig.sret_size_bytes == 24u64);
+
+    let uninhabited_sig: |lower_mod|::FunctionSignatureSummary = |lower_mod|::plan_function_meta_signature(
+        1u64,
+        0u64,
+        |lower_mod|::RESULT_STRUCTURAL,
+        true,
+        24u64,
+        4u64
+    );
+    require_true(uninhabited_sig.wasm_param_count == 1u64 && !uninhabited_sig.has_sret);
+
+    mutable table: |lower_mod|::IndirectTableRegistry;
+    table.entry_count = 0u64;
+    require_true(|lower_mod|::register_indirect_table_target(@mutable table, 10u64, 3u64) == 1u64);
+    require_true(|lower_mod|::register_indirect_table_target(@mutable table, 10u64, 3u64) == 1u64);
+    require_true(|lower_mod|::register_indirect_table_target(@mutable table, 20u64, 7u64) == 2u64);
+    require_true(table.entry_count == 2u64);
+
+    // Coroutine header (64) + 2 scalars (16) + struct(12 -> 16) = 96; structural sret(20 -> 24) => reply at 120
+    let struct_sizes: [u64; 1] = [12u64];
+    let coro_layout: |lower_mod|::CoroutineArgResultLayout = |lower_mod|::plan_coroutine_arg_result_layout(
+        2u64,
+        struct_sizes[0u64..1u64],
+        |lower_mod|::RESULT_STRUCTURAL,
+        20u64
+    );
+    require_true(coro_layout.result_offset_bytes == 96u64 && coro_layout.result_size_bytes == 24u64 && coro_layout.reply_offset_bytes == 120u64);
+}
+
+public machine test_atomic_geometry_and_worker_toposort()
+    satisfies BackendWasmLowerFunctionAndCoroutineTests::run
+    crashes? Trap
+{
+    let i16_geom: |lower_mod|::AtomicScalarGeometry = |lower_mod|::compute_atomic_scalar_geometry(|lower_mod|::SCALAR_INT, 16u64, true);
+    require_true(i16_geom.byte_size == 2u8 && i16_geom.align_log2 == 1u32 && !i16_geom.is_64_bit && i16_geom.is_signed);
+
+    let f64_geom: |lower_mod|::AtomicScalarGeometry = |lower_mod|::compute_atomic_scalar_geometry(|lower_mod|::SCALAR_FLOAT64, 0u64, false);
+    require_true(f64_geom.byte_size == 8u8 && f64_geom.align_log2 == 3u32 && f64_geom.is_64_bit && !f64_geom.is_signed);
+
+    require_true(|lower_mod|::decide_atomic_result_adapt(false, true, true, false) == |lower_mod|::ATOMIC_ADAPT_EXTEND_I32_S);
+    require_true(|lower_mod|::decide_atomic_result_adapt(false, false, true, false) == |lower_mod|::ATOMIC_ADAPT_EXTEND_I32_U);
+    require_true(|lower_mod|::decide_atomic_result_adapt(true, false, false, true) == |lower_mod|::ATOMIC_ADAPT_TRUNC_U64_TO_I32);
+    require_true(|lower_mod|::decide_atomic_result_adapt(true, false, true, false) == |lower_mod|::ATOMIC_ADAPT_NONE);
+
+    // Outer worker 1 depends on middle worker 2, which depends on inner worker 3
+    let workers: [|lower_mod|::WorkerDepNode; 3] = [
+        |lower_mod|::WorkerDepNode {
+            worker_id: 1u64,
+            dep_count: 1u64,
+            dep_ids: [2u64, 0u64, 0u64, 0u64]
+        },
+        |lower_mod|::WorkerDepNode {
+            worker_id: 2u64,
+            dep_count: 1u64,
+            dep_ids: [3u64, 0u64, 0u64, 0u64]
+        },
+        |lower_mod|::WorkerDepNode {
+            worker_id: 3u64,
+            dep_count: 0u64,
+            dep_ids: [0u64, 0u64, 0u64, 0u64]
+        }
+    ];
+    mutable order: |lower_mod|::WorkerTopoOrder;
+    |lower_mod|::toposort_worker_machines(workers[0u64..3u64], @mutable order);
+    require_true(order.ordered_count == 3u64);
+    require_true(order.ordered_ids[0u64] == 3u64 && order.ordered_ids[1u64] == 2u64 && order.ordered_ids[2u64] == 1u64);
+}

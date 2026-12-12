@@ -1,0 +1,8 @@
+use lower_function_and_coroutine_test.omg as lower_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_wasm_lower_function_and_coroutine" };
+    _ = builder.tests.group::<|lower_tests|::BackendWasmLowerFunctionAndCoroutineTests::run>();
+}
