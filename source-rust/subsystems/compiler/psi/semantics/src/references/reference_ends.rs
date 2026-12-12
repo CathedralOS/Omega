@@ -2256,16 +2256,17 @@ fn machine_candidates(
     // A parent descriptor backs every child, even when the parent has no
     // direct observation left. Closing only its own use interval would erase
     // the resource the child's permission still depends on.
-    for (idx, deps) in dependencies.by_pos.iter_mut().enumerate() {
-        if !deps.is_empty() {
-            sort_dedup_if_needed(deps);
-            propagate_live_dependencies(deps, &mut live.by_pos[idx]);
+    let mut live_parents = LiveParents::default();
+    for (position, edges) in dependencies.by_pos.iter_mut().enumerate() {
+        if !edges.is_empty() {
+            sort_dedup_if_needed(edges);
+            live_parents.propagate(edges, &mut live.by_pos[position]);
         }
     }
-    for (at, deps) in &mut dependencies.overflow {
-        if !deps.is_empty() {
-            sort_dedup_if_needed(deps);
-            propagate_live_dependencies(deps, live.entry_mut(*at, &predecessors));
+    for (position, edges) in &mut dependencies.overflow {
+        if !edges.is_empty() {
+            sort_dedup_if_needed(edges);
+            live_parents.propagate(edges, live.entry_mut(*position, &predecessors));
         }
     }
     let mut dead_entries: Vec<(DescriptorPosition, Vec<DescriptorLocation>)> = Vec::new();
@@ -2289,7 +2290,7 @@ fn machine_candidates(
         Vec::new();
     let mut candidates = Candidates::new();
     let mut selected = Vec::new();
-    let mut release_order = ReleaseOrder::default();
+    let mut release_order = live_parents.into_release_order();
     for (at, locations) in dead_entries {
         let live_at = live.get(at, &predecessors).map(Vec::as_slice);
         selected.clear();
@@ -2634,21 +2635,79 @@ fn push_retained_input(
     }
 }
 
-fn propagate_live_dependencies(
-    deps: &[(DescriptorLocation, DescriptorLocation)],
-    live_at: &mut Vec<DescriptorLocation>,
-) {
-    if live_at.is_empty() {
-        return;
+/// Reused across positions. A queued edge identifies its parent without
+/// copying the descriptor path. Only the first edge of a child needs a mark.
+#[derive(Default)]
+struct LiveParents {
+    expanded: Vec<bool>,
+    edges: Vec<usize>,
+}
+
+impl LiveParents {
+    // Propagation and release ordering run in separate phases. Reuse the
+    // edge buffer for packed parent slots and retire the expansion marks.
+    fn into_release_order(mut self) -> ReleaseOrder {
+        self.edges.clear();
+        ReleaseOrder {
+            parents: self.edges,
+            ..ReleaseOrder::default()
+        }
     }
-    let mut pending = live_at.clone();
-    while let Some(child) = pending.pop() {
-        let start = deps.partition_point(|(source, _)| *source < child);
-        let end = deps.partition_point(|(source, _)| *source <= child);
-        for (_, parent) in &deps[start..end] {
-            if let Err(pos) = live_at.binary_search(parent) {
-                live_at.insert(pos, parent.clone());
-                pending.push(parent.clone());
+
+    fn propagate(
+        &mut self,
+        dependencies: &[(DescriptorLocation, DescriptorLocation)],
+        live: &mut Vec<DescriptorLocation>,
+    ) {
+        if live.is_empty() || dependencies.is_empty() {
+            return;
+        }
+        self.expanded.clear();
+        self.expanded.resize(dependencies.len(), false);
+        self.edges.clear();
+
+        // Keep the original, sorted live set stable throughout the walk.
+        for child in live.iter() {
+            self.expand(child, dependencies, live);
+        }
+        let mut cursor = 0;
+        while cursor < self.edges.len() {
+            let parent = &dependencies[self.edges[cursor]].1;
+            self.expand(parent, dependencies, live);
+            cursor += 1;
+        }
+        if self.edges.is_empty() {
+            return;
+        }
+
+        // Several children can share a parent. Copy each new path once and
+        // restore sorted order without shifting the live set per insertion.
+        self.edges
+            .sort_unstable_by_key(|&edge| &dependencies[edge].1);
+        self.edges.dedup_by_key(|edge| &dependencies[*edge].1);
+        live.extend(self.edges.iter().map(|&edge| dependencies[edge].1.clone()));
+        if !live.is_sorted() {
+            live.sort_unstable();
+        }
+    }
+
+    fn expand(
+        &mut self,
+        child: &DescriptorLocation,
+        dependencies: &[(DescriptorLocation, DescriptorLocation)],
+        live: &[DescriptorLocation],
+    ) {
+        let first = dependencies.partition_point(|(source, _)| source < child);
+        if first == dependencies.len() || dependencies[first].0 != *child || self.expanded[first] {
+            return;
+        }
+        self.expanded[first] = true;
+        for (edge, (source, parent)) in dependencies.iter().enumerate().skip(first) {
+            if source != child {
+                break;
+            }
+            if live.binary_search(parent).is_err() {
+                self.edges.push(edge);
             }
         }
     }
@@ -2919,6 +2978,73 @@ mod tests {
                 (location, Some(candidate))
             })
             .collect()
+    }
+
+    #[test]
+    fn live_parents_match_all_three_candidate_graphs_and_seed_sets() {
+        let locations = |mask: u8| {
+            (0..3)
+                .filter(|slot| mask & (1 << slot) != 0)
+                .map(|slot| release_location(slot + 1))
+                .collect::<Vec<_>>()
+        };
+        let mut parents = LiveParents::default();
+        for graph in 0u8..64 {
+            let mut dependencies = Vec::new();
+            let mut direct = [0u8; 3];
+            let mut bit = 1;
+            for (child, targets) in direct.iter_mut().enumerate() {
+                for parent in 0..3 {
+                    if child == parent {
+                        continue;
+                    }
+                    if graph & bit != 0 {
+                        *targets |= 1 << parent;
+                        dependencies.push((
+                            release_location(child as u64 + 1),
+                            release_location(parent as u64 + 1),
+                        ));
+                    }
+                    bit <<= 1;
+                }
+            }
+            for seeds in 0u8..8 {
+                let mut expected = seeds;
+                // Every reachable vertex has a simple path of at most two edges.
+                for _ in 0..2 {
+                    let previous = expected;
+                    for (child, targets) in direct.iter().enumerate() {
+                        if previous & (1 << child) != 0 {
+                            expected |= targets;
+                        }
+                    }
+                }
+                let mut live = locations(seeds);
+                parents.propagate(&dependencies, &mut live);
+                assert_eq!(live, locations(expected), "graph {graph}, seeds {seeds}");
+            }
+        }
+    }
+
+    #[test]
+    fn live_parents_follow_paths_once_across_shared_ancestors_and_cycles() {
+        use crate::descriptor_lifetimes::DescriptorPathSegment::FixedIndex;
+        let path = |index| DescriptorLocation {
+            root: PlaceId::new(1).unwrap(),
+            path: vec![FixedIndex(index)],
+        };
+        let dependencies = [(0, 1), (1, 0), (2, 1), (3, 1), (4, 2), (4, 3), (5, 5)]
+            .map(|(child, parent)| (path(child), path(parent)));
+        let mut parents = LiveParents::default();
+        let mut live = vec![path(4), path(6)];
+        parents.propagate(&dependencies, &mut live);
+        assert_eq!(live, [0, 1, 2, 3, 4, 6].map(path));
+
+        let mut other = vec![path(2)];
+        parents.propagate(&dependencies[..3], &mut other);
+        assert_eq!(other, [0, 1, 2].map(path));
+        parents.propagate(&dependencies, &mut other);
+        assert_eq!(other, [0, 1, 2].map(path));
     }
 
     #[test]
