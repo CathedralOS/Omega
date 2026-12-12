@@ -60,6 +60,15 @@ public machine test_domain_issuance_and_conservation()
     assert_true(|dic|::excludes_machine(true, @routes[..], 0u64));
     assert_true(!|dic|::excludes_machine(false, @routes[..], 0u64));
 
+    // Precomputed evidence cannot supply a missing identity or a route kind.
+    routes[1u64].closed_conformance_matches = true;
+    assert_true(|dic|::issuer_route_authorizes(routes[1u64]));
+    routes[1u64].route_target_identity = 0u64;
+    assert_true(!|dic|::issuer_route_authorizes(routes[1u64]));
+    routes[1u64].route_target_identity = 2u64;
+    routes[1u64].route_kind = 3u64;
+    assert_true(!|dic|::issuer_route_authorizes(routes[1u64]));
+
     // Provider conservation formal places mapping
     mutable params: [|dic|::FormalParamRow; 2];
     params[0u64] = |dic|::FormalParamRow {

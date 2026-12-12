@@ -173,24 +173,32 @@ public machine issuer_route_authorizes(
     callables: @[RealizationCallableRow],
     candidates: @[ProviderCandidateRow]
 ) -> bool {
-    transition route.kind {
-        0u8 -> {
-            let direct_fast: bool = !info.has_specialization && route.issuer_decl == info.semantic_declaration && route.identity == info.callable
-                && info.callable_text_present;
-            let direct_evidence: bool = route.issuer_decl == info.semantic_declaration && info.evidence_matches_route;
-            let spec_match: bool = info.has_specialization && route.identity == info.template_callable && route.issuer_decl == info.template_semantic_declaration
-                && info.template_text_non_empty;
-            direct_fast || direct_evidence || spec_match
-        },
-        1u8 -> closed_conformance_authorizes(app_ids, rows, callables, info.machine_id, info.callable, route.issuer_decl, route.identity),
-        2u8 -> {
-            let via_cand: bool = provider_candidates_authorize_loop(candidates, 0u64, info.machine_id, route.issuer_decl, route.identity);
-            transition via_cand {
-                true -> true,
-                false -> closed_conformance_authorizes(app_ids, rows, callables, info.machine_id, info.callable, route.issuer_decl, route.identity)
+    transition !info.has_declaration || info.callable == 0u64 || route.issuer_decl == 0u64 || route.identity == 0u64 {
+        true -> false,
+        _ -> {
+            transition route.kind {
+                0u8 -> {
+                    let plain: bool = !info.has_specialization && route.identity == info.callable && info.callable_text_present;
+                    let direct: bool = route.issuer_decl == info.semantic_declaration && (plain || info.evidence_matches_route);
+                    let via_template: bool = info.has_specialization && route.identity == info.template_callable && route.issuer_decl == info.template_semantic_declaration
+                        && info.template_text_non_empty;
+                    direct || via_template
+                },
+                1u8 -> closed_conformance_authorizes(app_ids, rows, callables, info.machine_id, info.callable, route.issuer_decl, route.identity),
+                2u8 -> {
+                    provider_candidates_authorize_loop(candidates, 0u64, info.machine_id, route.issuer_decl, route.identity) || closed_conformance_authorizes(
+                        app_ids,
+                        rows,
+                        callables,
+                        info.machine_id,
+                        info.callable,
+                        route.issuer_decl,
+                        route.identity
+                    )
+                },
+                _ -> false
             }
-        },
-        _ -> false
+        }
     }
 }
 

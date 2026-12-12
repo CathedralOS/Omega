@@ -54,6 +54,21 @@ machine domain_issuance_routes_test()
     let r_bnd: [|iss|::EstablishmentRoute; 1] = [|iss|::EstablishmentRoute { kind: |iss|::ROUTE_BOUNDARY_REQUIREMENT, issuer_decl: 999u64, identity: 802u64 }];
     assert_true(!|iss|::excludes_machine(m, @r_bnd[..], @app_ids[..], @conf_rows[..], @real_callables[..], @candidates[..]));
 
+    mutable missing: |iss|::CheckedMachineInfo = m;
+    missing.callable = 0u64;
+    let absent_target: |iss|::EstablishmentRoute = |iss|::EstablishmentRoute {
+        kind: |iss|::ROUTE_EXACT_MACHINE,
+        issuer_decl: 100u64,
+        identity: 0u64
+    };
+    assert_true(!|iss|::issuer_route_authorizes(missing, absent_target, @app_ids[..], @conf_rows[..], @real_callables[..], @candidates[..]));
+    let absent_issuer: |iss|::EstablishmentRoute = |iss|::EstablishmentRoute {
+        kind: |iss|::ROUTE_BOUNDARY_REQUIREMENT,
+        issuer_decl: 0u64,
+        identity: 802u64
+    };
+    assert_true(!|iss|::issuer_route_authorizes(m, absent_issuer, @app_ids[..], @conf_rows[..], @real_callables[..], @candidates[..]));
+
     // Unrelated route excludes the machine; machine without declaration is never excluded.
     let r_other: [|iss|::EstablishmentRoute; 1] = [|iss|::EstablishmentRoute { kind: |iss|::ROUTE_EXACT_MACHINE, issuer_decl: 100u64, identity: 999u64 }];
     assert_true(|iss|::excludes_machine(m, @r_other[..], @app_ids[..], @conf_rows[..], @real_callables[..], @candidates[..]));
