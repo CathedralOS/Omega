@@ -52,22 +52,27 @@ public machine is_declaration_operand(
 machine lower_bound_name_loop(
     rows: @[ProductNameRow],
     low: u64,
-    high: u64,
-    target_name: u64,
-    fuel: u64
+    span: u64,
+    target_name: u64
 ) -> u64
-    requires low <= high
-    requires high <= rows.length
-    terminates by fuel
+    requires low <= rows.length
+    requires span <= rows.length - low
+    terminates by span
 {
-    match fuel == 0u64 || low >= high {
+    match span == 0u64 {
         true -> low,
         false -> {
-            let diff: u64 = high - low;
-            let mid: u64 = low + diff / 2u64;
-            match rows[mid].name_tag < target_name {
-                true -> lower_bound_name_loop(rows, mid + 1u64, high, target_name, fuel - 1u64),
-                false -> lower_bound_name_loop(rows, low, mid, target_name, fuel - 1u64)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < rows.length - low {
+                true -> {
+                    let mid: u64 = low + half;
+                    match rows[mid].name_tag < target_name {
+                        true -> lower_bound_name_loop(rows, mid + 1u64, span_m1 - half, target_name),
+                        false -> lower_bound_name_loop(rows, low, half, target_name)
+                    }
+                },
+                false -> low
             }
         }
     }
@@ -76,22 +81,27 @@ machine lower_bound_name_loop(
 machine upper_bound_suffix_loop(
     rows: @[ProductNameRow],
     low: u64,
-    high: u64,
-    target_name: u64,
-    fuel: u64
+    span: u64,
+    target_name: u64
 ) -> u64
-    requires low <= high
-    requires high <= rows.length
-    terminates by fuel
+    requires low <= rows.length
+    requires span <= rows.length - low
+    terminates by span
 {
-    match fuel == 0u64 || low >= high {
+    match span == 0u64 {
         true -> low,
         false -> {
-            let diff: u64 = high - low;
-            let mid: u64 = low + diff / 2u64;
-            match rows[mid].name_tag == target_name {
-                true -> upper_bound_suffix_loop(rows, mid + 1u64, high, target_name, fuel - 1u64),
-                false -> upper_bound_suffix_loop(rows, low, mid, target_name, fuel - 1u64)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < rows.length - low {
+                true -> {
+                    let mid: u64 = low + half;
+                    match rows[mid].name_tag == target_name {
+                        true -> upper_bound_suffix_loop(rows, mid + 1u64, span_m1 - half, target_name),
+                        false -> upper_bound_suffix_loop(rows, low, half, target_name)
+                    }
+                },
+                false -> low
             }
         }
     }
@@ -109,14 +119,14 @@ public machine resolve_candidates_range(
     match len == 0u64 {
         true -> CandidateRange { first: 0u64, last: 0u64 },
         false -> {
-            let first: u64 = lower_bound_name_loop(rows, 0u64, len, target_name, len);
+            let first: u64 = lower_bound_name_loop(rows, 0u64, len, target_name);
             match first < len {
                 false -> CandidateRange { first: first, last: first },
                 true ->
                     match rows[first].name_tag == target_name {
                         false -> CandidateRange { first: first, last: first },
                         true -> {
-                            let last: u64 = upper_bound_suffix_loop(rows, first, len, target_name, len - first);
+                            let last: u64 = upper_bound_suffix_loop(rows, first, len - first, target_name);
                             CandidateRange { first: first, last: last }
                         }
                     }
