@@ -369,4 +369,9 @@ public machine test_selected_parents_access_attenuation_and_release_before_child
         @mutable visited[..],
         @mutable stack[..]
     ) == |conf|::CONFLICT_NONE);
+
+    // Root-loan fast path returns ANC_OK_FALSE without touching visited.
+    visited[0u64] = 999u64;
+    assert_true(|anc|::check_loan_ancestry(3u64, 0u64, true, @formed[..], 5u64, @selected_parents[..], @by_ob[..], @mutable visited[..], @mutable stack[..]) == |anc|::ANC_OK_FALSE);
+    assert_true(visited[0u64] == 999u64);
 }

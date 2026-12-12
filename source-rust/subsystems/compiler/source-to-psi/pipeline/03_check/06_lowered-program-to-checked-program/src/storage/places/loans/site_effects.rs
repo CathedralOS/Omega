@@ -52,8 +52,12 @@ impl ActiveLoanIndex {
                 entries.push((pos, idx));
             }
         }
-        entries.sort_unstable();
-        entries.dedup();
+        if entries.len() > 1 {
+            if !entries.is_sorted() {
+                entries.sort_unstable();
+            }
+            entries.dedup();
+        }
         Self {
             entries,
             by_obligation,
@@ -71,9 +75,7 @@ impl ActiveLoanIndex {
         let start = self
             .entries
             .partition_point(|(entry_pos, _)| *entry_pos < pos);
-        let end = self
-            .entries
-            .partition_point(|(entry_pos, _)| *entry_pos <= pos);
+        let end = start + self.entries[start..].partition_point(|(entry_pos, _)| *entry_pos <= pos);
         self.entries[start..end].iter().map(|&(_, idx)| idx)
     }
 }
@@ -99,8 +101,15 @@ pub(super) fn build_position_buckets(
     Vec<(usize, usize)>,
     Vec<usize>,
 ) {
-    pairs.sort_unstable();
-    pairs.dedup();
+    if pairs.is_empty() {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    if pairs.len() > 1 {
+        if !pairs.is_sorted() {
+            pairs.sort_unstable();
+        }
+        pairs.dedup();
+    }
     let mut positions = Vec::new();
     let mut ranges = Vec::new();
     let mut indices = Vec::with_capacity(pairs.len());
@@ -140,7 +149,9 @@ impl<'a> PostRetentionLoanIndex<'a> {
                 }
             }
         }
-        by_invocation.sort_unstable();
+        if by_invocation.len() > 1 && !by_invocation.is_sorted() {
+            by_invocation.sort_unstable();
+        }
         let (holding_positions, holding_ranges, holding_indices) =
             build_position_buckets(holding_pairs);
         let (formed_positions, formed_ranges, formed_indices) =
@@ -222,8 +233,12 @@ impl<'a> PostRetentionLoanIndex<'a> {
                 }
             }
         }
-        out.sort_unstable();
-        out.dedup();
+        if out.len() > 1 {
+            if !out.is_sorted() {
+                out.sort_unstable();
+            }
+            out.dedup();
+        }
     }
 }
 

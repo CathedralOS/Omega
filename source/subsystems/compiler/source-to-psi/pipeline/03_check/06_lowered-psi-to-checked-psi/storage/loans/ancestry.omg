@@ -457,18 +457,43 @@ public machine check_loan_ancestry(
     requires target_idx < formed_count
     requires stack.length >= 1u64
 {
-    let _z: u64 = zero_u64_slice(visited, formed_count, 0u64, STATE_UNVISITED);
+    let child: FormedLoanNode = formed[child_idx];
     let target: FormedLoanNode = formed[target_idx];
-    visited[child_idx] = STATE_VISITING;
-    stack[0u64] = DfsFrame {
-        loan_idx: child_idx,
-        next_edge: 0u64,
-        relevant: false,
-        decisive_set: false,
-        decisive_val: false
-    };
-    let budget: u64 = 10000u64;
-    ancestry_dfs_step(formed, formed_count, selected_parents, by_obligation, target_idx, target.obligation, any_mode, visited, stack, 1u64, budget)
+    match child.lender_kind != |conf|::LENDER_LOAN && child.selected_count == 0u64 {
+        true -> ANC_OK_FALSE,
+        false ->
+            match child.lender_kind == |conf|::LENDER_LOAN && child.parent_obligation == target.obligation {
+                true -> ANC_OK_TRUE,
+                false -> {
+                    let _z: u64 = zero_u64_slice(visited, formed_count, 0u64, STATE_UNVISITED);
+                    visited[child_idx] = STATE_VISITING;
+                    stack[0u64] = DfsFrame {
+                        loan_idx: child_idx,
+                        next_edge: 0u64,
+                        relevant: false,
+                        decisive_set: false,
+                        decisive_val: false
+                    };
+                    let step_bound: u64 = match formed_count <= 1152921504606846975u64 && selected_parents.length <= 1152921504606846975u64 {
+                        true -> 3u64 * formed_count + selected_parents.length + 1u64,
+                        false -> 18446744073709551615u64
+                    };
+                    ancestry_dfs_step(
+                        formed,
+                        formed_count,
+                        selected_parents,
+                        by_obligation,
+                        target_idx,
+                        target.obligation,
+                        any_mode,
+                        visited,
+                        stack,
+                        1u64,
+                        step_bound
+                    )
+                }
+            }
+    }
 }
 
 // Checks whether releasing `released_idx` violates `ReleaseBeforeChildren`
