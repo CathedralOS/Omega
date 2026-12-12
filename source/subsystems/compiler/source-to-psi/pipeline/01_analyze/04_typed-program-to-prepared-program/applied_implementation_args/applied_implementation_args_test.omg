@@ -251,3 +251,63 @@ public machine test_capture_matching_and_missing_owned_row_dedup()
     assert_true(missing[0u64] == 7u64);
     assert_true(missing[1u64] == 9u64);
 }
+
+public machine test_generic_conformance_gate_and_header_row_skip()
+    satisfies Stage04AppliedImplementationArgsTests::run
+    crashes? Trap
+{
+    let non_generic_or_lifetime: [|impl_args|::ConformanceAritySummary; 2] = [
+        |impl_args|::ConformanceAritySummary { type_parameter_count: 0u64, lifetime_parameter_count: 0u64 },
+        |impl_args|::ConformanceAritySummary { type_parameter_count: 1u64, lifetime_parameter_count: 1u64 }
+    ];
+    let has_eligible: [|impl_args|::ConformanceAritySummary; 2] = [
+        |impl_args|::ConformanceAritySummary { type_parameter_count: 0u64, lifetime_parameter_count: 0u64 },
+        |impl_args|::ConformanceAritySummary { type_parameter_count: 1u64, lifetime_parameter_count: 0u64 }
+    ];
+    assert_true(!|impl_args|::has_lifetime_free_generic_conformance(@non_generic_or_lifetime[..]));
+    assert_true(|impl_args|::has_lifetime_free_generic_conformance(@has_eligible[..]));
+
+    let parameters: [|impl_args|::ParameterSlot; 1] = [|impl_args|::ParameterSlot { kind: |impl_args|::PARAMETER_KIND_IMPLEMENTATION, has_static_record_schema: false }];
+    let type_refs: [|impl_args|::TypeRefDescriptor; 1] = [|impl_args|::TypeRefDescriptor { kind: |impl_args|::TYPE_REF_GENERIC, base_symbol: 20u64, lifetime_count: 0u64, is_conformance_symbol: true, is_closed_argument: true }];
+    let argument_handles: [u64; 1] = [0u64];
+    let headers: [|impl_args|::ApplicationHeader; 1] = [|impl_args|::ApplicationHeader { owner_symbol: 100u64, parameter_start: 0u64, parameter_count: 1u64, argument_start: 0u64, argument_count: 1u64 }];
+    mutable targets: [|impl_args|::AppliedImplementationTarget; 2] = [
+        |impl_args|::AppliedImplementationTarget {
+            owner_symbol: 0u64,
+            declaration_symbol: 0u64,
+            argument_ref_index: 0u64
+        },
+        |impl_args|::AppliedImplementationTarget {
+            owner_symbol: 0u64,
+            declaration_symbol: 0u64,
+            argument_ref_index: 0u64
+        }
+    ];
+
+    let skipped_count: u64 = |impl_args|::collect_all_applied_implementation_targets_gated(
+        @non_generic_or_lifetime[..],
+        @headers[..],
+        @parameters[..],
+        @argument_handles[..],
+        @type_refs[..],
+        @mutable targets[..]
+    );
+    assert_true(skipped_count == 0u64);
+
+    let active_count: u64 = |impl_args|::collect_all_applied_implementation_targets_gated(
+        @has_eligible[..],
+        @headers[..],
+        @parameters[..],
+        @argument_handles[..],
+        @type_refs[..],
+        @mutable targets[..]
+    );
+    assert_true(active_count == 1u64);
+    assert_true(targets[0u64].declaration_symbol == 20u64);
+
+    // Conformance header row skip fast paths.
+    assert_true(|impl_args|::should_skip_conformance_header_row(true, false, 10u64, 99u64));
+    assert_true(|impl_args|::should_skip_conformance_header_row(true, true, 10u64, 10u64));
+    assert_true(!|impl_args|::should_skip_conformance_header_row(true, true, 10u64, 20u64));
+    assert_true(!|impl_args|::should_skip_conformance_header_row(false, false, 10u64, 10u64));
+}

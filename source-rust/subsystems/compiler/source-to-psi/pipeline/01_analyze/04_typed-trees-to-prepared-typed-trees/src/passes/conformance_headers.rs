@@ -11,26 +11,36 @@ pub(crate) fn prepare_for_conformance(
     if let Some(conformance) = program.conformance_by_symbol(symbol)
         && conformance.type_parameters.is_empty()
         && conformance.lifetime_parameters.is_empty()
+        && !conformance.rows.is_empty()
         && let Some(root) = AppliedTraitScope::from_conformance(program, conformance)
     {
-        for row in &conformance.rows {
-            let Some(receiver) = root.declaring_scope(program, row.declaring_trait) else {
-                continue;
-            };
-            if let Some((owner, required)) = program.trait_machine_signature(row.requirement)
-                && owner.symbol == receiver.declaration.symbol
-                && required.type_parameters.is_empty()
-                && !receiver.keeps_declared_signatures(program)
-                && program.require_receiving_trait_operands(&receiver).is_ok()
-                && program
-                    .closed_requirement_in_scope(&receiver, required.symbol)
-                    .is_none()
-            {
-                requests.push((
-                    receiver.environment(),
-                    receiver.argument_owner,
-                    required.symbol,
-                ));
+        let root_keeps_declared = root.keeps_declared_signatures(program);
+        if !(root_keeps_declared
+            && root.declaration.refines.is_none()
+            && root.declaration.requires.is_empty())
+        {
+            for row in &conformance.rows {
+                if root_keeps_declared && row.declaring_trait == root.declaration.symbol {
+                    continue;
+                }
+                let Some(receiver) = root.declaring_scope(program, row.declaring_trait) else {
+                    continue;
+                };
+                if let Some((owner, required)) = program.trait_machine_signature(row.requirement)
+                    && owner.symbol == receiver.declaration.symbol
+                    && required.type_parameters.is_empty()
+                    && !receiver.keeps_declared_signatures(program)
+                    && program.require_receiving_trait_operands(&receiver).is_ok()
+                    && program
+                        .closed_requirement_in_scope(&receiver, required.symbol)
+                        .is_none()
+                {
+                    requests.push((
+                        receiver.environment(),
+                        receiver.argument_owner,
+                        required.symbol,
+                    ));
+                }
             }
         }
     }
@@ -79,15 +89,28 @@ pub(crate) fn prepare(
         let Some(root) = AppliedTraitScope::from_conformance(program, conformance) else {
             continue;
         };
-        if conformance.type_parameters.is_empty() && conformance.lifetime_parameters.is_empty() {
-            for row in &conformance.rows {
-                let Some(receiver) = root.declaring_scope(program, row.declaring_trait) else {
-                    continue;
-                };
-                if let Some((owner, required)) = program.trait_machine_signature(row.requirement)
-                    && owner.symbol == receiver.declaration.symbol
-                {
-                    request(receiver, required);
+        if conformance.type_parameters.is_empty()
+            && conformance.lifetime_parameters.is_empty()
+            && !conformance.rows.is_empty()
+        {
+            let root_keeps_declared = root.keeps_declared_signatures(program);
+            if !(root_keeps_declared
+                && root.declaration.refines.is_none()
+                && root.declaration.requires.is_empty())
+            {
+                for row in &conformance.rows {
+                    if root_keeps_declared && row.declaring_trait == root.declaration.symbol {
+                        continue;
+                    }
+                    let Some(receiver) = root.declaring_scope(program, row.declaring_trait) else {
+                        continue;
+                    };
+                    if let Some((owner, required)) =
+                        program.trait_machine_signature(row.requirement)
+                        && owner.symbol == receiver.declaration.symbol
+                    {
+                        request(receiver, required);
+                    }
                 }
             }
         }
