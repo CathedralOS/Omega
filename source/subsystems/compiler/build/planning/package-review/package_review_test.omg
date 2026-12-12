@@ -246,6 +246,12 @@ public machine test_csr_call_paths_unsafe_admission_and_target_scope(
     require_true(p2.step_start == 8u32 && p2.step_end == 10u32 && p3.step_start == 10u32 && p3.step_end == 12u32);
     require_true((p2.target_slot == 0u32 && p3.target_slot == 1u32) || (p2.target_slot == 1u32 && p3.target_slot == 0u32));
 
+    // Empty-targets and empty-roots fast paths reset discovered spans without touching visited tables.
+    require_true(|ar|::bfs_collect_boundary_paths(@bufs.graph, @roots[..], @targets[0..0], @mutable bufs.bfs));
+    require_true(bufs.bfs.path_count == 0u64 && bufs.bfs.step_len == 0u64);
+    require_true(|ar|::bfs_collect_boundary_paths(@bufs.graph, @roots[0..0], @targets[..], @mutable bufs.bfs));
+    require_true(bufs.bfs.path_count == 0u64 && bufs.bfs.step_len == 0u64);
+
     // Sorted unsafe admission binary-search range lookup (`unsafe_authority/admission.rs`).
     let rows: [|ar|::UnsafeAdmissionRow; 4] = [
         |ar|::UnsafeAdmissionRow {
