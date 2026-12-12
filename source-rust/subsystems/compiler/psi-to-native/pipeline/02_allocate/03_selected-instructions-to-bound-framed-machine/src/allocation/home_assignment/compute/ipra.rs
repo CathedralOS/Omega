@@ -101,6 +101,19 @@ impl UnitBitSet {
         }
     }
 
+    #[inline]
+    fn is_disjoint(&self, other: &Self) -> bool {
+        if ((self.inline[0] & other.inline[0]) | (self.inline[1] & other.inline[1])) != 0 {
+            return false;
+        }
+        for (&lhs, &rhs) in self.overflow.iter().zip(&other.overflow) {
+            if (lhs & rhs) != 0 {
+                return false;
+            }
+        }
+        true
+    }
+
     fn to_sorted_vec(&self) -> Vec<RegisterUnitId> {
         let mut count = self.inline[0].count_ones() + self.inline[1].count_ones();
         for &w in &self.overflow {
@@ -151,6 +164,35 @@ impl CallGraphOrder {
                 entries: Vec::new(),
             };
         }
+        if count == 1 {
+            let func = &plan.functions[0];
+            let mut has_self_loop = false;
+            for block in &func.blocks {
+                let term = terminator_instruction(&block.terminator);
+                for inst in block.instructions.iter().chain(std::iter::once(term)) {
+                    if let Some(target) = inst.kind.call_target()
+                        && target.machine() == Some(func.machine)
+                    {
+                        has_self_loop = true;
+                        break;
+                    }
+                }
+                if has_self_loop {
+                    break;
+                }
+            }
+            let is_hw_entry = plan
+                .contracts
+                .function_abi(func.machine)
+                .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
+            return Self {
+                entries: vec![CallGraphOrderEntry {
+                    index: 0,
+                    ipra_eligible: !has_self_loop && !is_hw_entry,
+                    preserve_arg_regs: false,
+                }],
+            };
+        }
         let functions_sorted = plan.functions.iter().is_sorted_by_key(|func| func.machine);
         let machine_to_index: Vec<(MachineId, usize)> = if functions_sorted {
             Vec::new()
@@ -164,11 +206,15 @@ impl CallGraphOrder {
             pairs.sort_unstable_by_key(|&(machine, _)| machine);
             pairs
         };
-        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); count];
+        // Flat CSR call graph (2 Vecs total instead of `count` heap Vecs).
+        let mut adj_offsets: Vec<usize> = Vec::with_capacity(count + 1);
+        let mut adj_targets: Vec<usize> = Vec::with_capacity(count.saturating_mul(2));
         let mut has_any_call = vec![false; count];
         let mut has_self_loop = vec![false; count];
         let mut has_direct_internal_nontail_caller = vec![false; count];
         for (caller_index, func) in plan.functions.iter().enumerate() {
+            let edge_start = adj_targets.len();
+            adj_offsets.push(edge_start);
             for block in &func.blocks {
                 let term = terminator_instruction(&block.terminator);
                 for inst in block.instructions.iter().chain(std::iter::once(term)) {
@@ -206,7 +252,7 @@ impl CallGraphOrder {
                         if callee_index == caller_index {
                             has_self_loop[caller_index] = true;
                         } else {
-                            adj[caller_index].push(callee_index);
+                            adj_targets.push(callee_index);
                             if !matches!(inst.kind, SelectedInstructionKind::TailCall { .. }) {
                                 has_direct_internal_nontail_caller[callee_index] = true;
                             }
@@ -214,13 +260,22 @@ impl CallGraphOrder {
                     }
                 }
             }
-            if adj[caller_index].len() > 1 {
-                if !adj[caller_index].is_sorted() {
-                    adj[caller_index].sort_unstable();
+            let edge_slice = &mut adj_targets[edge_start..];
+            if edge_slice.len() > 1 {
+                if !edge_slice.is_sorted() {
+                    edge_slice.sort_unstable();
                 }
-                adj[caller_index].dedup();
+                let mut write = 1usize;
+                for read in 1..edge_slice.len() {
+                    if edge_slice[read] != edge_slice[write - 1] {
+                        edge_slice[write] = edge_slice[read];
+                        write += 1;
+                    }
+                }
+                adj_targets.truncate(edge_start + write);
             }
         }
+        adj_offsets.push(adj_targets.len());
 
         // Iterative Tarjan's SCC produces components in reverse topological order
         // (leaves first, callers after callees).
@@ -242,12 +297,13 @@ impl CallGraphOrder {
             next_index += 1;
             tarjan_stack.push(start);
             on_stack[start] = true;
-            call_stack.push((start, 0));
+            call_stack.push((start, adj_offsets[start]));
 
             while let Some((node, edge_pos)) = call_stack.last_mut() {
                 let node = *node;
-                if *edge_pos < adj[node].len() {
-                    let neighbor = adj[node][*edge_pos];
+                let edge_end = adj_offsets[node + 1];
+                if *edge_pos < edge_end {
+                    let neighbor = adj_targets[*edge_pos];
                     *edge_pos += 1;
                     if indices[neighbor] == u32::MAX {
                         indices[neighbor] = next_index;
@@ -255,7 +311,7 @@ impl CallGraphOrder {
                         next_index += 1;
                         tarjan_stack.push(neighbor);
                         on_stack[neighbor] = true;
-                        call_stack.push((neighbor, 0));
+                        call_stack.push((neighbor, adj_offsets[neighbor]));
                     } else if on_stack[neighbor] {
                         lowlink[node] = lowlink[node].min(indices[neighbor]);
                     }
@@ -311,13 +367,23 @@ impl CallGraphOrder {
     }
 }
 
+/// Precomputed physical register view descriptor with inline unit bitsets
+/// (1:1 backport of `ViewUnitDesc` from `ipra/ipra.omg`).
+#[derive(Debug, Clone)]
+struct AvailableViewUnits {
+    view_id: RegisterViewId,
+    read_units: UnitBitSet,
+    write_units: UnitBitSet,
+}
+
 /// Target-specific metadata precomputed once per allocation pass for IPRA.
 #[derive(Debug, Clone)]
 pub(crate) struct IpraContext {
     callee_saved: UnitBitSet,
     allocatable_units: UnitBitSet,
     frame_scratch_units: UnitBitSet,
-    available_by_class: Vec<Vec<RegisterViewId>>,
+    available_offsets: Vec<usize>,
+    available_views: Vec<AvailableViewUnits>,
     arg_views_mask: u128,
     arg_views: Vec<bool>,
 }
@@ -390,9 +456,19 @@ impl IpraContext {
             .map(|c| usize::from(c.id.0))
             .max()
             .unwrap_or(0);
-        let mut available_by_class = vec![Vec::new(); max_class_id + 1];
-        for class in &model.classes {
-            let class_idx = usize::from(class.id.0);
+        let class_slot_count = max_class_id + 1;
+        let mut class_order: Vec<Option<usize>> = vec![None; class_slot_count];
+        for (model_idx, class) in model.classes.iter().enumerate() {
+            class_order[usize::from(class.id.0)] = Some(model_idx);
+        }
+        let mut available_offsets = Vec::with_capacity(class_slot_count + 1);
+        let mut available_views = Vec::with_capacity(model.views.len());
+        for maybe_model_idx in class_order {
+            available_offsets.push(available_views.len());
+            let Some(model_idx) = maybe_model_idx else {
+                continue;
+            };
+            let class = &model.classes[model_idx];
             let available = availability
                 .plan()
                 .classes
@@ -400,7 +476,6 @@ impl IpraContext {
                 .find(|row| row.class == class.id)
                 .map(|row| row.unconstrained_views.as_slice())
                 .unwrap_or(&[]);
-            let mut base_views = Vec::with_capacity(class.views.len());
             for &view_id in &class.views {
                 if let Some(view) = model.views.get(usize::from(view_id.0))
                     && view.id == view_id
@@ -412,11 +487,19 @@ impl IpraContext {
                         .all(|&unit| !reserved_units.contains(unit))
                     && available.binary_search(&view_id).is_ok()
                 {
-                    base_views.push(view_id);
+                    let mut read_units = UnitBitSet::default();
+                    read_units.extend_slice(&view.units);
+                    let mut write_units = UnitBitSet::default();
+                    write_units.extend_slice(&view.write_units);
+                    available_views.push(AvailableViewUnits {
+                        view_id,
+                        read_units,
+                        write_units,
+                    });
                 }
             }
-            available_by_class[class_idx] = base_views;
         }
+        available_offsets.push(available_views.len());
 
         let mut arg_views_mask = 0u128;
         let mut arg_views = vec![false; model.views.len()];
@@ -433,10 +516,22 @@ impl IpraContext {
             callee_saved,
             allocatable_units,
             frame_scratch_units,
-            available_by_class,
+            available_offsets,
+            available_views,
             arg_views_mask,
             arg_views,
         })
+    }
+
+    #[inline]
+    fn class_count(&self) -> usize {
+        self.available_offsets.len().saturating_sub(1)
+    }
+
+    #[inline]
+    fn available_for_class(&self, class_idx: usize) -> &[AvailableViewUnits] {
+        &self.available_views
+            [self.available_offsets[class_idx]..self.available_offsets[class_idx + 1]]
     }
 
     #[inline]
@@ -896,8 +991,7 @@ pub(crate) fn refine_caller_legality<'a>(
     }
 
     // 4. Deduplicate refined candidate slices per `(class_id, site_idx, is_write)`.
-    let model = physical.model();
-    let class_count = ctx.available_by_class.len();
+    let class_count = ctx.class_count();
     let site_count = narrowed_sites.len();
     let mut site_candidates: Vec<Option<Arc<[RegisterViewId]>>> =
         vec![None; class_count * site_count * 2];
@@ -908,22 +1002,33 @@ pub(crate) fn refine_caller_legality<'a>(
         .iter()
         .zip(&ranges.virtual_registers)
     {
-        let has_narrowed_span = v_legality.spans.iter().any(|span| {
-            span.end.0 == span.start.0 + 1
-                && narrowed_sites
-                    .binary_search_by_key(&(span.block, span.start), |&(site, _)| site)
-                    .is_ok()
+        let first_hit = v_legality.spans.iter().enumerate().find_map(|(pos, span)| {
+            (span.end.0 == span.start.0 + 1)
+                .then(|| {
+                    narrowed_sites
+                        .binary_search_by_key(&(span.block, span.start), |&(site, _)| site)
+                        .ok()
+                        .map(|site_idx| (pos, site_idx))
+                })
+                .flatten()
         });
-        if !has_narrowed_span {
+        let Some((first_pos, first_site_idx)) = first_hit else {
             refined_vregs.push(v_legality.clone());
             continue;
-        }
+        };
         let mut new_spans = Vec::with_capacity(v_legality.spans.len());
-        for span in &v_legality.spans {
-            if span.end.0 == span.start.0 + 1
-                && let Ok(site_idx) = narrowed_sites
+        new_spans.extend(v_legality.spans[..first_pos].iter().cloned());
+        for (rel_idx, span) in v_legality.spans[first_pos..].iter().enumerate() {
+            let site_match = if rel_idx == 0 {
+                Some(first_site_idx)
+            } else if span.end.0 == span.start.0 + 1 {
+                narrowed_sites
                     .binary_search_by_key(&(span.block, span.start), |&(site, _)| site)
-            {
+                    .ok()
+            } else {
+                None
+            };
+            if let Some(site_idx) = site_match {
                 let blocked = &blocked_units_by_site[site_idx];
                 // Preserve fixed-constraint spans untouched so exact fixed-view
                 // rules (including non-allocatable fixed views) stay intact.
@@ -946,21 +1051,16 @@ pub(crate) fn refine_caller_legality<'a>(
                     .occurrences
                     .iter()
                     .any(|occ| occ.point == span.start && occ.access != RegisterOperandAccess::Use);
-                let cache_slot = (class_idx * site_count + site_idx) * 2 + usize::from(is_write);
-                let refined_cands = site_candidates[cache_slot].get_or_insert_with(|| {
-                    let base = ctx.available_by_class[class_idx].as_slice();
+                let table_slot = (class_idx * site_count + site_idx) * 2 + usize::from(is_write);
+                let refined_cands = site_candidates[table_slot].get_or_insert_with(|| {
+                    let base = ctx.available_for_class(class_idx);
                     let filtered: Vec<RegisterViewId> = base
                         .iter()
-                        .copied()
-                        .filter(|&view_id| {
-                            let Some(view) = model.views.get(usize::from(view_id.0)) else {
-                                return false;
-                            };
-                            let read_ok = view.units.iter().all(|&u| !blocked.contains(u));
-                            let write_ok =
-                                !is_write || view.write_units.iter().all(|&u| !blocked.contains(u));
-                            read_ok && write_ok
+                        .filter(|view_units| {
+                            view_units.read_units.is_disjoint(blocked)
+                                && (!is_write || view_units.write_units.is_disjoint(blocked))
                         })
+                        .map(|view_units| view_units.view_id)
                         .collect();
                     Arc::from(filtered)
                 });
