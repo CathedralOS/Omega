@@ -603,3 +603,102 @@ public machine prune_dead_promoted_gpr_params(
     let max_rounds: u64 = promoted.length;
     prune_dead_promoted_gpr_params_loop(promoted, body_used_registers, edge_bindings, dead_flags, max_rounds, 0u32, 0u32, 0u32)
 }
+
+public data FloatBlockParamSpan [copy] {
+    start_index: u64;
+    param_count: u64;
+}
+
+// Mirrors the flat CSR offset table built for promoted float block parameters
+// grouped by ascending `block_index` in `scalar_float_promotion.rs`.
+public machine build_float_param_csr_offsets(
+    block_count: u64,
+    planned_params: @[PlannedFloatBlockParam],
+    planned_count: u64,
+    offsets_out: @mutable [u64]
+)
+    requires block_count <= 4096u64 && block_count + 1u64 <= offsets_out.length
+    requires planned_count <= planned_params.length
+{
+    offsets_out[0u64] = 0u64;
+    fill_block_offsets(block_count, planned_params, planned_count, offsets_out, 0u64, 0u64);
+
+    machine advance_to_next_block(
+        planned_params: @[PlannedFloatBlockParam],
+        planned_count: u64,
+        block_index: u64,
+        cursor: u64
+    ) -> u64
+        requires planned_count <= planned_params.length && cursor <= planned_count
+        ensures result <= planned_count
+        terminates by planned_count - cursor
+    {
+        transition cursor < planned_count {
+            false -> cursor,
+            true ->
+                match (planned_params[cursor].block_index as u64) <= block_index {
+                    true -> advance_to_next_block(planned_params, planned_count, block_index, cursor + 1u64),
+                    false -> cursor
+                }
+        }
+    }
+
+    machine fill_block_offsets(
+        block_count: u64,
+        planned_params: @[PlannedFloatBlockParam],
+        planned_count: u64,
+        offsets_out: @mutable [u64],
+        block_index: u64,
+        cursor: u64
+    )
+        requires block_count <= 4096u64 && block_count + 1u64 <= offsets_out.length
+        requires planned_count <= planned_params.length && cursor <= planned_count
+        requires block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                let next_cursor: u64 = advance_to_next_block(planned_params, planned_count, block_index, cursor);
+                offsets_out[block_index + 1u64] = next_cursor;
+                fill_block_offsets(block_count, planned_params, planned_count, offsets_out, block_index + 1u64, next_cursor)
+            }
+        }
+    }
+}
+
+// Mirrors `float_params_for_block` CSR slice lookup in `scalar_float_promotion.rs`.
+public machine lookup_float_param_csr_span(
+    offsets: @[u64],
+    block_index: u64
+) -> FloatBlockParamSpan {
+    match block_index < offsets.length && block_index + 1u64 < offsets.length {
+        false -> FloatBlockParamSpan { start_index: 0u64, param_count: 0u64 },
+        true -> {
+            let start_index: u64 = offsets[block_index];
+            let end_index: u64 = offsets[block_index + 1u64];
+            match start_index <= end_index {
+                true -> FloatBlockParamSpan {
+                        start_index: start_index,
+                        param_count: end_index - start_index
+                    },
+                false -> FloatBlockParamSpan { start_index: 0u64, param_count: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors the fast exits skipping outgoing edge binding attachment and multi-block
+// exit-state tracking in `scalar_float_promotion.rs`.
+public machine can_skip_float_edge_attachment(
+    total_promoted_param_count: u64
+) -> bool {
+    total_promoted_param_count == 0u64
+}
+
+public machine can_skip_multi_block_exit_state(
+    block_count: u64
+) -> bool {
+    block_count <= 1u64
+}

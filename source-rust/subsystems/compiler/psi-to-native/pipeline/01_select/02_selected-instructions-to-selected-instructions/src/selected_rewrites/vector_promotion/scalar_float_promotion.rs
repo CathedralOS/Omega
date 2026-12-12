@@ -817,7 +817,8 @@ pub(super) fn promote_scalar_floats(
         }
     }
 
-    let mut block_float_params: Vec<Vec<FloatBlockParam>> = vec![Vec::new(); block_count];
+    let mut block_float_param_offsets: Vec<usize> = Vec::new();
+    let mut block_float_params: Vec<FloatBlockParam> = Vec::new();
     const MAX_FLOAT_PARAMS_PER_BLOCK: usize = 6;
     if sf.scalar_copy.is_some() && any_float_used {
         let mut max_existing_param_by_block: Vec<Option<usize>> = vec![None; block_count];
@@ -843,147 +844,179 @@ pub(super) fn promote_scalar_floats(
                 all_float_candidates.push((b_pos, parameter_index, r.id, double));
             }
         }
-        if !all_float_candidates
-            .is_sorted_by_key(|&(b_pos, param_index, _, _)| (b_pos, param_index))
-        {
-            all_float_candidates
-                .sort_unstable_by_key(|&(b_pos, param_index, _, _)| (b_pos, param_index));
-        }
+        if !all_float_candidates.is_empty() {
+            if !all_float_candidates
+                .is_sorted_by_key(|&(b_pos, param_index, _, _)| (b_pos, param_index))
+            {
+                all_float_candidates
+                    .sort_unstable_by_key(|&(b_pos, param_index, _, _)| (b_pos, param_index));
+            }
 
-        let mut cand_cursor = 0usize;
-        for b in 0..block_count {
-            while cand_cursor < all_float_candidates.len()
-                && all_float_candidates[cand_cursor].0 < b
-            {
-                cand_cursor += 1;
-            }
-            let cand_start = cand_cursor;
-            while cand_cursor < all_float_candidates.len()
-                && all_float_candidates[cand_cursor].0 == b
-            {
-                cand_cursor += 1;
-            }
-            if cand_start == cand_cursor {
-                continue;
-            }
-            let block_id = function.blocks[b].id;
-            let b_incoming = &incoming_data[incoming_offsets[b]..incoming_offsets[b + 1]];
-            if block_id == function.entry_block || b_incoming.is_empty() {
-                continue;
-            }
-            let SelectedBlockOrigin::Source(source_block) = function.blocks[b].origin else {
-                continue;
-            };
-            let mut base_len: Option<usize> = None;
-            let mut edges_ok = true;
-            for &(pred, edge_ord) in b_incoming {
-                let succs = terminator_successors(&function.blocks[pred].terminator);
-                let edge = &succs[edge_ord];
-                if !matches!(
-                    edge.role,
-                    SelectedSuccessorRole::Semantic
-                        | SelectedSuccessorRole::EdgeTransferContinuation
-                ) || edge.structural_case.is_some()
+            block_float_param_offsets.reserve(block_count + 1);
+            block_float_param_offsets.push(0);
+            let mut cand_cursor = 0usize;
+            for b in 0..block_count {
+                while cand_cursor < all_float_candidates.len()
+                    && all_float_candidates[cand_cursor].0 < b
                 {
-                    edges_ok = false;
-                    break;
+                    cand_cursor += 1;
                 }
-                if let Some(prev_len) = base_len {
-                    if prev_len != edge.bindings.len() {
+                let cand_start = cand_cursor;
+                while cand_cursor < all_float_candidates.len()
+                    && all_float_candidates[cand_cursor].0 == b
+                {
+                    cand_cursor += 1;
+                }
+                if cand_start == cand_cursor {
+                    block_float_param_offsets.push(block_float_params.len());
+                    continue;
+                }
+                let block_id = function.blocks[b].id;
+                let b_incoming = &incoming_data[incoming_offsets[b]..incoming_offsets[b + 1]];
+                if block_id == function.entry_block || b_incoming.is_empty() {
+                    block_float_param_offsets.push(block_float_params.len());
+                    continue;
+                }
+                let SelectedBlockOrigin::Source(source_block) = function.blocks[b].origin else {
+                    block_float_param_offsets.push(block_float_params.len());
+                    continue;
+                };
+                let mut base_len: Option<usize> = None;
+                let mut edges_ok = true;
+                for &(pred, edge_ord) in b_incoming {
+                    let succs = terminator_successors(&function.blocks[pred].terminator);
+                    let edge = &succs[edge_ord];
+                    if !matches!(
+                        edge.role,
+                        SelectedSuccessorRole::Semantic
+                            | SelectedSuccessorRole::EdgeTransferContinuation
+                    ) || edge.structural_case.is_some()
+                    {
                         edges_ok = false;
                         break;
                     }
-                } else {
-                    base_len = Some(edge.bindings.len());
+                    if let Some(prev_len) = base_len {
+                        if prev_len != edge.bindings.len() {
+                            edges_ok = false;
+                            break;
+                        }
+                    } else {
+                        base_len = Some(edge.bindings.len());
+                    }
                 }
-            }
-            let Some(base_len) = base_len.filter(|_| edges_ok) else {
-                continue;
-            };
-            let existing_params_ok =
-                max_existing_param_by_block[b].is_none_or(|max_idx| max_idx < base_len);
-            if !existing_params_ok {
-                continue;
-            }
-
-            let mut param_idx = base_len;
-            for &(_, orig_param_idx, param_gpr, double) in
-                &all_float_candidates[cand_start..cand_cursor]
-            {
-                if orig_param_idx >= base_len {
+                let Some(base_len) = base_len.filter(|_| edges_ok) else {
+                    block_float_param_offsets.push(block_float_params.len());
                     continue;
-                }
-                let all_reg = b_incoming.iter().all(|&(pred, edge_ord)| {
-                    let succs = terminator_successors(&function.blocks[pred].terminator);
-                    matches!(
-                        succs[edge_ord].bindings[orig_param_idx].transport,
-                        SelectedValueTransport::Registers { .. }
-                    )
-                });
-                if !all_reg {
-                    continue;
-                }
-                if block_float_params[b].len() >= MAX_FLOAT_PARAMS_PER_BLOCK {
-                    break;
-                }
-                let Ok(position) = u32::try_from(param_idx) else {
-                    break;
                 };
-                let param_xmm = VirtualRegisterId(*next_vreg_id);
-                *next_vreg_id = next_vreg_id.saturating_add(1);
-                let param_source_value = alloc_value_id(next_value_id);
-                added_vregs.push(VirtualRegister {
-                    id: param_xmm,
-                    scalar_type: sf.scalar_float_scalar_type,
-                    class: sf.scalar_float_class,
-                    origin: VirtualRegisterOrigin::BlockParameter {
-                        source_value: param_source_value,
-                        block: block_id,
-                        parameter_index: param_idx,
-                    },
-                    definition_site: Some(ValueDefinitionSite::BlockParameter {
-                        block: source_block,
-                        position,
-                    }),
-                    entry_fixed_view: None,
-                });
-                block_float_params[b].push(FloatBlockParam {
-                    orig_param_idx,
-                    param_gpr,
-                    double,
-                    param_xmm,
-                    param_source_value,
-                });
-                param_idx += 1;
+                let existing_params_ok =
+                    max_existing_param_by_block[b].is_none_or(|max_idx| max_idx < base_len);
+                if !existing_params_ok {
+                    block_float_param_offsets.push(block_float_params.len());
+                    continue;
+                }
+
+                let block_param_start = block_float_params.len();
+                let mut param_idx = base_len;
+                for &(_, orig_param_idx, param_gpr, double) in
+                    &all_float_candidates[cand_start..cand_cursor]
+                {
+                    if orig_param_idx >= base_len {
+                        continue;
+                    }
+                    let all_reg = b_incoming.iter().all(|&(pred, edge_ord)| {
+                        let succs = terminator_successors(&function.blocks[pred].terminator);
+                        matches!(
+                            succs[edge_ord].bindings[orig_param_idx].transport,
+                            SelectedValueTransport::Registers { .. }
+                        )
+                    });
+                    if !all_reg {
+                        continue;
+                    }
+                    if block_float_params.len() - block_param_start >= MAX_FLOAT_PARAMS_PER_BLOCK {
+                        break;
+                    }
+                    let Ok(position) = u32::try_from(param_idx) else {
+                        break;
+                    };
+                    let param_xmm = VirtualRegisterId(*next_vreg_id);
+                    *next_vreg_id = next_vreg_id.saturating_add(1);
+                    let param_source_value = alloc_value_id(next_value_id);
+                    added_vregs.push(VirtualRegister {
+                        id: param_xmm,
+                        scalar_type: sf.scalar_float_scalar_type,
+                        class: sf.scalar_float_class,
+                        origin: VirtualRegisterOrigin::BlockParameter {
+                            source_value: param_source_value,
+                            block: block_id,
+                            parameter_index: param_idx,
+                        },
+                        definition_site: Some(ValueDefinitionSite::BlockParameter {
+                            block: source_block,
+                            position,
+                        }),
+                        entry_fixed_view: None,
+                    });
+                    block_float_params.push(FloatBlockParam {
+                        orig_param_idx,
+                        param_gpr,
+                        double,
+                        param_xmm,
+                        param_source_value,
+                    });
+                    param_idx += 1;
+                }
+                block_float_param_offsets.push(block_float_params.len());
+            }
+            if block_float_params.is_empty() {
+                block_float_param_offsets.clear();
             }
         }
     }
+
+    let float_params_for_block = |b_idx: usize| -> &[FloatBlockParam] {
+        if block_float_params.is_empty() {
+            &[]
+        } else {
+            &block_float_params
+                [block_float_param_offsets[b_idx]..block_float_param_offsets[b_idx + 1]]
+        }
+    };
 
     // In valid SSA, any block that uses a BlockParameter `param_gpr` is dominated by its
     // defining block, so its shadow `param_xmm` (defined at the exact same block entry) is
     // live and available at every use site across the loop body and exit blocks.
     let mut global_param_xmm: SortedFlatMap<(VirtualRegisterId, bool), VirtualRegisterId> =
         SortedFlatMap::new();
-    for fps in &block_float_params {
-        for fp in fps {
-            global_param_xmm.insert((fp.param_gpr, fp.double), fp.param_xmm);
-        }
+    for fp in &block_float_params {
+        global_param_xmm.insert((fp.param_gpr, fp.double), fp.param_xmm);
     }
 
     // Pass B: Promote instructions per block (pre-seeded with shadow VECTOR128 BlockParameters,
     // and inheriting `gpr_to_xmm` across single-predecessor edges such as EdgeTransfer blocks
     // so loop back-edges pass promoted XMM registers directly with zero GPR<->XMM round-trips).
     let arch = environment.physical().model().architecture;
+    let multi_block = block_count > 1;
     let mut exit_gpr_to_xmm: Vec<
         Option<SortedFlatMap<(VirtualRegisterId, bool), VirtualRegisterId>>,
-    > = vec![None; function.blocks.len()];
+    > = if multi_block {
+        vec![None; block_count]
+    } else {
+        Vec::new()
+    };
     let mut exit_gpr_to_f64: Vec<
         Option<SortedFlatMap<(VirtualRegisterId, bool), VirtualRegisterId>>,
-    > = vec![None; function.blocks.len()];
+    > = if multi_block {
+        vec![None; block_count]
+    } else {
+        Vec::new()
+    };
     // Compute a simple reverse postorder from entry_block so single predecessors are visited first.
-    let mut rpo: Vec<usize> = Vec::with_capacity(function.blocks.len());
-    {
-        let mut visited = vec![false; function.blocks.len()];
+    let mut rpo: Vec<usize> = Vec::with_capacity(block_count);
+    if block_count == 1 {
+        rpo.push(0);
+    } else if block_count > 1 {
+        let mut visited = vec![false; block_count];
         let entry_idx = block_index_by_id
             .get(function.entry_block.0)
             .copied()
@@ -1042,18 +1075,20 @@ pub(super) fn promote_scalar_floats(
     for b_idx in rpo {
         let b_incoming = &incoming_data[incoming_offsets[b_idx]..incoming_offsets[b_idx + 1]];
         let mut gpr_to_xmm: SortedFlatMap<(VirtualRegisterId, bool), VirtualRegisterId> =
-            if b_incoming.len() == 1
+            if multi_block
+                && b_incoming.len() == 1
                 && let Some(pred_map) = &exit_gpr_to_xmm[b_incoming[0].0]
             {
                 pred_map.clone()
             } else {
                 global_param_xmm.clone()
             };
-        for fp in &block_float_params[b_idx] {
+        for fp in float_params_for_block(b_idx) {
             gpr_to_xmm.insert((fp.param_gpr, fp.double), fp.param_xmm);
         }
         let mut gpr_to_f64: SortedFlatMap<(VirtualRegisterId, bool), VirtualRegisterId> =
-            if b_incoming.len() == 1
+            if multi_block
+                && b_incoming.len() == 1
                 && let Some(pred_map) = &exit_gpr_to_f64[b_incoming[0].0]
             {
                 pred_map.clone()
@@ -2507,159 +2542,164 @@ pub(super) fn promote_scalar_floats(
         }
 
         // Attach shadow VECTOR128 bindings for outgoing edges targeting promoted float BlockParameters.
-        outgoing_targets.clear();
-        outgoing_targets.extend(
-            terminator_successors(&function.blocks[b_idx].terminator)
-                .iter()
-                .enumerate()
-                .filter_map(|(edge_ord, succ)| {
-                    block_index_by_id
-                        .get(succ.block.0)
-                        .copied()
-                        .filter(|&t| !block_float_params[t].is_empty())
-                        .map(|t| (edge_ord, t))
-                }),
-        );
-        if !outgoing_targets.is_empty() {
-            block_defined_vregs.clear();
-            for inst in &out {
-                for op in &inst.operands {
-                    if matches!(
-                        op.access,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) {
-                        block_defined_vregs.insert(op.virtual_register.0);
+        if !block_float_params.is_empty() {
+            outgoing_targets.clear();
+            outgoing_targets.extend(
+                terminator_successors(&function.blocks[b_idx].terminator)
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(edge_ord, succ)| {
+                        block_index_by_id
+                            .get(succ.block.0)
+                            .copied()
+                            .filter(|&t| !float_params_for_block(t).is_empty())
+                            .map(|t| (edge_ord, t))
+                    }),
+            );
+            if !outgoing_targets.is_empty() {
+                block_defined_vregs.clear();
+                for inst in &out {
+                    for op in &inst.operands {
+                        if matches!(
+                            op.access,
+                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                        ) {
+                            block_defined_vregs.insert(op.virtual_register.0);
+                        }
                     }
                 }
-            }
-            for &(edge_ord, target_b) in &outgoing_targets {
-                edge_seen_args.clear();
-                let mut new_bindings: Vec<SelectedValueBinding> =
-                    Vec::with_capacity(block_float_params[target_b].len());
-                for &fp in &block_float_params[target_b] {
-                    let arg_gpr = {
-                        let succs = terminator_successors(&function.blocks[b_idx].terminator);
-                        match succs[edge_ord].bindings[fp.orig_param_idx].transport {
-                            SelectedValueTransport::Registers { argument, .. } => argument,
-                            _ => continue,
-                        }
-                    };
-                    let out_before = out.len();
-                    let mut arg_xmm = ensure_xmm(
-                        arg_gpr,
-                        fp.double,
-                        &mut out,
-                        &mut gpr_to_xmm,
-                        &gpr_to_f64,
-                        &pending_vec_lanes,
-                        &pending_loads,
-                        next_inst_id,
-                        next_vreg_id,
-                        &mut added_vregs,
-                        folded_ext_load_groups,
-                    );
-                    for inst in &out[out_before..] {
-                        for op in &inst.operands {
-                            if matches!(
-                                op.access,
-                                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                            ) {
-                                block_defined_vregs.insert(op.virtual_register.0);
+                for &(edge_ord, target_b) in &outgoing_targets {
+                    edge_seen_args.clear();
+                    let target_params = float_params_for_block(target_b);
+                    let mut new_bindings: Vec<SelectedValueBinding> =
+                        Vec::with_capacity(target_params.len());
+                    for &fp in target_params {
+                        let arg_gpr = {
+                            let succs = terminator_successors(&function.blocks[b_idx].terminator);
+                            match succs[edge_ord].bindings[fp.orig_param_idx].transport {
+                                SelectedValueTransport::Registers { argument, .. } => argument,
+                                _ => continue,
                             }
-                        }
-                    }
-                    let defined_in_block = block_defined_vregs.contains(arg_xmm.0);
-                    let found_vreg = arg_xmm
-                        .0
-                        .checked_sub(initial_next_vreg_id)
-                        .and_then(|offset| added_vregs.get(offset as usize))
-                        .filter(|r| r.id == arg_xmm)
-                        .or_else(|| {
-                            function
-                                .virtual_registers
-                                .get(arg_xmm.0 as usize)
-                                .filter(|r| r.id == arg_xmm)
-                        })
-                        .or_else(|| {
-                            added_vregs
-                                .iter()
-                                .chain(function.virtual_registers.iter())
-                                .find(|r| r.id == arg_xmm)
-                        });
-                    let needs_copy = !edge_seen_args.insert(arg_xmm.0)
-                        || (!defined_in_block && arg_xmm != fp.param_xmm)
-                        || found_vreg.is_some_and(|r| {
-                            r.scalar_type != sf.scalar_float_scalar_type
-                                || !matches!(
-                                    r.origin,
-                                    VirtualRegisterOrigin::EntryParameter { .. }
-                                        | VirtualRegisterOrigin::BlockParameter { .. }
-                                        | VirtualRegisterOrigin::InstructionResult { .. }
-                                        | VirtualRegisterOrigin::InstructionScratch { .. }
-                                )
-                        });
-                    if needs_copy && let Some((copy_key, copy_row)) = sf.scalar_copy {
-                        let copy_id = SelectedInstructionId(*next_inst_id);
-                        *next_inst_id += 1;
-                        let copied = alloc_scalar_float_vreg(
+                        };
+                        let out_before = out.len();
+                        let mut arg_xmm = ensure_xmm(
+                            arg_gpr,
+                            fp.double,
+                            &mut out,
+                            &mut gpr_to_xmm,
+                            &gpr_to_f64,
+                            &pending_vec_lanes,
+                            &pending_loads,
+                            next_inst_id,
                             next_vreg_id,
                             &mut added_vregs,
-                            &sf,
-                            copy_id,
-                            1,
+                            folded_ext_load_groups,
                         );
-                        let copy_kind = if sf.scalar_float_class == vec128_class {
-                            SelectedInstructionKind::PackedCopy128Reg
-                        } else {
-                            SelectedInstructionKind::CopyFloat64
+                        for inst in &out[out_before..] {
+                            for op in &inst.operands {
+                                if matches!(
+                                    op.access,
+                                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                                ) {
+                                    block_defined_vregs.insert(op.virtual_register.0);
+                                }
+                            }
+                        }
+                        let defined_in_block = block_defined_vregs.contains(arg_xmm.0);
+                        let found_vreg = arg_xmm
+                            .0
+                            .checked_sub(initial_next_vreg_id)
+                            .and_then(|offset| added_vregs.get(offset as usize))
+                            .filter(|r| r.id == arg_xmm)
+                            .or_else(|| {
+                                function
+                                    .virtual_registers
+                                    .get(arg_xmm.0 as usize)
+                                    .filter(|r| r.id == arg_xmm)
+                            })
+                            .or_else(|| {
+                                added_vregs
+                                    .iter()
+                                    .chain(function.virtual_registers.iter())
+                                    .find(|r| r.id == arg_xmm)
+                            });
+                        let needs_copy = !edge_seen_args.insert(arg_xmm.0)
+                            || (!defined_in_block && arg_xmm != fp.param_xmm)
+                            || found_vreg.is_some_and(|r| {
+                                r.scalar_type != sf.scalar_float_scalar_type
+                                    || !matches!(
+                                        r.origin,
+                                        VirtualRegisterOrigin::EntryParameter { .. }
+                                            | VirtualRegisterOrigin::BlockParameter { .. }
+                                            | VirtualRegisterOrigin::InstructionResult { .. }
+                                            | VirtualRegisterOrigin::InstructionScratch { .. }
+                                    )
+                            });
+                        if needs_copy && let Some((copy_key, copy_row)) = sf.scalar_copy {
+                            let copy_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let copied = alloc_scalar_float_vreg(
+                                next_vreg_id,
+                                &mut added_vregs,
+                                &sf,
+                                copy_id,
+                                1,
+                            );
+                            let copy_kind = if sf.scalar_float_class == vec128_class {
+                                SelectedInstructionKind::PackedCopy128Reg
+                            } else {
+                                SelectedInstructionKind::CopyFloat64
+                            };
+                            out.push(build_inst(
+                                copy_id,
+                                copy_kind,
+                                copy_key,
+                                copy_row,
+                                &[arg_xmm, copied],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            block_defined_vregs.insert(copied.0);
+                            arg_xmm = copied;
+                        }
+                        let Some(arg_sv) = ensure_edge_arg_source_value(
+                            arg_xmm,
+                            &mut added_vregs,
+                            &mut function.virtual_registers,
+                            next_value_id,
+                        ) else {
+                            continue;
                         };
-                        out.push(build_inst(
-                            copy_id,
-                            copy_kind,
-                            copy_key,
-                            copy_row,
-                            &[arg_xmm, copied],
-                            SelectedInstructionProvenance::default(),
-                        ));
-                        block_defined_vregs.insert(copied.0);
-                        arg_xmm = copied;
+                        new_bindings.push(SelectedValueBinding {
+                            semantic: ValueBinding {
+                                argument: arg_sv,
+                                parameter: fp.param_source_value,
+                                scalar_type: sf.scalar_float_scalar_type,
+                            },
+                            transport: SelectedValueTransport::Registers {
+                                argument: arg_xmm,
+                                parameter: fp.param_xmm,
+                            },
+                        });
                     }
-                    let Some(arg_sv) = ensure_edge_arg_source_value(
-                        arg_xmm,
-                        &mut added_vregs,
-                        &mut function.virtual_registers,
-                        next_value_id,
-                    ) else {
-                        continue;
-                    };
-                    new_bindings.push(SelectedValueBinding {
-                        semantic: ValueBinding {
-                            argument: arg_sv,
-                            parameter: fp.param_source_value,
-                            scalar_type: sf.scalar_float_scalar_type,
-                        },
-                        transport: SelectedValueTransport::Registers {
-                            argument: arg_xmm,
-                            parameter: fp.param_xmm,
-                        },
-                    });
-                }
-                if let Some(succ_edge) = selected_instructions::terminator_successors_mut(
-                    &mut function.blocks[b_idx].terminator,
-                )
-                .into_iter()
-                .nth(edge_ord)
-                {
-                    for b in new_bindings {
-                        succ_edge.bindings.push(b);
+                    if let Some(succ_edge) = selected_instructions::terminator_successors_mut(
+                        &mut function.blocks[b_idx].terminator,
+                    )
+                    .into_iter()
+                    .nth(edge_ord)
+                    {
+                        for b in new_bindings {
+                            succ_edge.bindings.push(b);
+                        }
                     }
                 }
             }
         }
 
         function.blocks[b_idx].instructions = out;
-        exit_gpr_to_xmm[b_idx] = Some(gpr_to_xmm);
-        exit_gpr_to_f64[b_idx] = Some(gpr_to_f64);
+        if multi_block {
+            exit_gpr_to_xmm[b_idx] = Some(gpr_to_xmm);
+            exit_gpr_to_f64[b_idx] = Some(gpr_to_f64);
+        }
     }
 
     if !rebound_defs.is_empty() {
@@ -2698,9 +2738,11 @@ pub(super) fn promote_scalar_floats(
     // so dce_and_copy_prop can eliminate the now-dead Float32/64ToBits conversions.
     let mut promoted_gpr_params: SortedFlatMap<VirtualRegisterId, (usize, usize)> =
         SortedFlatMap::new();
-    for (b_idx, fps) in block_float_params.iter().enumerate() {
-        for fp in fps {
-            promoted_gpr_params.insert(fp.param_gpr, (b_idx, fp.orig_param_idx));
+    if !block_float_params.is_empty() {
+        for b_idx in 0..block_count {
+            for fp in float_params_for_block(b_idx) {
+                promoted_gpr_params.insert(fp.param_gpr, (b_idx, fp.orig_param_idx));
+            }
         }
     }
     if !promoted_gpr_params.is_empty() {
