@@ -1,0 +1,8 @@
+use object_carriers_and_faults_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_object_carriers_and_faults" };
+    _ = builder.tests.group::<|test_mod|::ObjectCarriersAndFaultsTests::run, |test_mod|::with_object_carriers_bufs>();
+}

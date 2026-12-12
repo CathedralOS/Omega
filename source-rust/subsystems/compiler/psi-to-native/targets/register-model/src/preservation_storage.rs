@@ -135,6 +135,63 @@ invalid_display!(
 
 impl std::error::Error for PreservationStorageCatalogValidationError {}
 
+const EMPTY_GROUP_NAME_BUCKET: usize = usize::MAX;
+
+struct FlatGroupNameSet<'a> {
+    entries: Vec<&'a str>,
+    buckets: Vec<usize>,
+}
+
+impl<'a> FlatGroupNameSet<'a> {
+    fn with_capacity(expected_count: usize) -> Self {
+        let bucket_count = expected_count.saturating_mul(2).next_power_of_two().max(8);
+        Self {
+            entries: Vec::with_capacity(expected_count),
+            buckets: vec![EMPTY_GROUP_NAME_BUCKET; bucket_count],
+        }
+    }
+
+    fn hash_name(name: &str) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in name.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+
+    fn insert(&mut self, name: &'a str) -> bool {
+        if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            let new_bucket_count = self.buckets.len().saturating_mul(2).max(8);
+            let mut new_buckets = vec![EMPTY_GROUP_NAME_BUCKET; new_bucket_count];
+            let bucket_mask = new_bucket_count - 1;
+            for (entry_index, existing_name) in self.entries.iter().enumerate() {
+                let mut slot_index = (Self::hash_name(existing_name) as usize) & bucket_mask;
+                while new_buckets[slot_index] != EMPTY_GROUP_NAME_BUCKET {
+                    slot_index = (slot_index + 1) & bucket_mask;
+                }
+                new_buckets[slot_index] = entry_index;
+            }
+            self.buckets = new_buckets;
+        }
+        let bucket_mask = self.buckets.len() - 1;
+        let mut slot_index = (Self::hash_name(name) as usize) & bucket_mask;
+        loop {
+            let entry_index = self.buckets[slot_index];
+            if entry_index == EMPTY_GROUP_NAME_BUCKET {
+                let next_entry_index = self.entries.len();
+                self.entries.push(name);
+                self.buckets[slot_index] = next_entry_index;
+                return true;
+            }
+            if self.entries[entry_index] == name {
+                return false;
+            }
+            slot_index = (slot_index + 1) & bucket_mask;
+        }
+    }
+}
+
 pub fn validate_preservation_storage_catalog(
     catalog: PreservationStorageCatalog,
     model: &ValidatedPhysicalRegisterModel,
@@ -163,7 +220,7 @@ pub fn validate_preservation_storage_catalog(
         return Err(PreservationStorageCatalogValidationError::NonCanonicalGroupIds);
     }
 
-    let mut names: Vec<&str> = Vec::with_capacity(catalog.groups.len());
+    let mut group_names = FlatGroupNameSet::with_capacity(catalog.groups.len());
     let mut covered = vec![false; model.model().units.len()];
     let mut ordered_coverage = Vec::with_capacity(convention.callee_saved.len());
 
@@ -173,15 +230,10 @@ pub fn validate_preservation_storage_catalog(
                 group.id,
             ));
         }
-        match names.binary_search(&group.name.as_str()) {
-            Ok(_) => {
-                return Err(
-                    PreservationStorageCatalogValidationError::DuplicateGroupName(
-                        group.name.clone(),
-                    ),
-                );
-            }
-            Err(index) => names.insert(index, group.name.as_str()),
+        if !group_names.insert(group.name.as_str()) {
+            return Err(
+                PreservationStorageCatalogValidationError::DuplicateGroupName(group.name.clone()),
+            );
         }
         if group.preserved_units.is_empty() {
             return Err(PreservationStorageCatalogValidationError::EmptyGroup(

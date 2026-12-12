@@ -1,0 +1,364 @@
+// Object artifact carrier entry contracts and installed-stack fault verification,
+// ported 1:1 from:
+// - `image-emission/src/object_artifact/carriers.rs`
+// - `image-emission/src/object_artifact/installed_stack/faults.rs`
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_WASM64: u8 = 3u8;
+
+public const X86_64_FUNCTION_ALIGNMENT: u64 = 16u64;
+
+public const PADDING_OK: u32 = 0u32;
+public const PADDING_ERR_UNSUPPORTED_WASM: u32 = 1u32;
+public const PADDING_ERR_LENGTH_OVERFLOW: u32 = 2u32;
+public const PADDING_ERR_LENGTH_MISMATCH: u32 = 3u32;
+public const PADDING_ERR_NON_CANONICAL_NOP: u32 = 4u32;
+
+public const EFFECTS_SOURCE_NONE: u8 = 0u8;
+public const EFFECTS_SOURCE_ENCODED: u8 = 1u8;
+public const EFFECTS_SOURCE_CONDITIONAL_BRANCH: u8 = 2u8;
+public const EFFECTS_SOURCE_JUMP_BRANCH: u8 = 3u8;
+
+public const EFFECTS_OK: u32 = 0u32;
+public const EFFECTS_ERR_MISSING: u32 = 1u32;
+public const EFFECTS_ERR_COMPETING: u32 = 2u32;
+
+public const TRAP_NEVER_V1: u8 = 0u8;
+public const TRAP_MAY_ARCHITECTURAL_FAULT_V1: u8 = 1u8;
+public const TRAP_RETAINED_OR_HOSTED_V1: u8 = 2u8;
+
+public const FAULT_OP_OTHER: u8 = 0u8;
+public const FAULT_OP_MEMORY_OR_STACK: u8 = 1u8;
+public const FAULT_OP_PRIVILEGED: u8 = 2u8;
+public const FAULT_OP_DIRECT_CALL: u8 = 3u8;
+public const FAULT_OP_DYNAMIC_CALL: u8 = 4u8;
+
+public const FAULT_CHECK_OK: u32 = 0u32;
+public const FAULT_CHECK_ERR_DYNAMIC_CALL: u32 = 1u32;
+public const FAULT_CHECK_ERR_CALLEE_OUTSIDE_CLOSURE: u32 = 2u32;
+public const FAULT_CHECK_ERR_UNDISCHARGED_FAULT: u32 = 3u32;
+public const FAULT_CHECK_ERR_RETAINED_TRAP: u32 = 4u32;
+
+public const COHORT_OK: u32 = 0u32;
+public const COHORT_ERR_NOT_PRE_HOSTED: u32 = 1u32;
+public const COHORT_ERR_MISSING_FUNCTION: u32 = 2u32;
+public const COHORT_ERR_NOT_FREE_UNIT_ENTRY: u32 = 3u32;
+
+public const TERMINAL_ENTRY_OK: u32 = 0u32;
+public const TERMINAL_ENTRY_ERR_IDENTITY_OR_BODY: u32 = 1u32;
+public const TERMINAL_ENTRY_ERR_DEPLOYMENT_REQUIRED: u32 = 2u32;
+public const TERMINAL_ENTRY_ERR_SUBSTITUTED_MEMBER: u32 = 3u32;
+
+public data PaddingVerificationResult [copy] {
+    status: u32;
+    body_byte_count: u64;
+}
+
+public data ResolvedEffectsResult [copy] {
+    status: u32;
+    selected_source: u8;
+}
+
+public data CohortSelectionState [copy] {
+    has_physical_entry: bool;
+    has_hosted_entry: bool;
+    has_cohort_primary_entry: bool;
+    cohort_primary_entry: u64;
+    current_entry: u64;
+}
+
+public data CohortSelectionResult [copy] {
+    status: u32;
+    updated_state: CohortSelectionState;
+}
+
+public data TerminalEntryValidationInput [copy] {
+    psi_matches_identity: bool;
+    has_entry_body: bool;
+    entry_machine: u64;
+    has_installed_entry: bool;
+    installed_entry_machine: u64;
+    has_original_machine_entry: bool;
+    original_machine_entry: u64;
+}
+
+// Checks whether `chunk` matches the canonical x86-64 multi-byte NOP encoding
+// for its exact length (`1..=9`), matching `faults.rs::is_canonical_x86_64_nop_padding`.
+machine matches_canonical_x86_64_nop(
+    chunk: @[u8]
+) -> bool {
+    match chunk.length {
+        1u64 -> chunk[0u64] == 144u8,
+        2u64 -> chunk[0u64] == 102u8 && chunk[1u64] == 144u8,
+        3u64 -> chunk[0u64] == 15u8 && chunk[1u64] == 31u8 && chunk[2u64] == 0u8,
+        4u64 -> chunk[0u64] == 15u8 && chunk[1u64] == 31u8 && chunk[2u64] == 64u8 && chunk[3u64] == 0u8,
+        5u64 -> chunk[0u64] == 15u8 && chunk[1u64] == 31u8 && chunk[2u64] == 68u8 && chunk[3u64] == 0u8 && chunk[4u64] == 0u8,
+        6u64 -> chunk[0u64] == 102u8 && chunk[1u64] == 15u8 && chunk[2u64] == 31u8 && chunk[3u64] == 68u8 && chunk[4u64] == 0u8 && chunk[5u64] == 0u8,
+        7u64 ->
+            chunk[0u64] == 15u8 && chunk[1u64] == 31u8 && chunk[2u64] == 128u8 && chunk[3u64] == 0u8 && chunk[4u64] == 0u8 && chunk[5u64] == 0u8
+                && chunk[6u64] == 0u8,
+        8u64 ->
+            chunk[0u64] == 15u8 && chunk[1u64] == 31u8 && chunk[2u64] == 132u8 && chunk[3u64] == 0u8 && chunk[4u64] == 0u8 && chunk[5u64] == 0u8
+                && chunk[6u64] == 0u8 && chunk[7u64] == 0u8,
+        9u64 ->
+            chunk[0u64] == 102u8 && chunk[1u64] == 15u8 && chunk[2u64] == 31u8 && chunk[3u64] == 132u8 && chunk[4u64] == 0u8 && chunk[5u64] == 0u8
+                && chunk[6u64] == 0u8 && chunk[7u64] == 0u8 && chunk[8u64] == 0u8,
+        _ -> false
+    }
+}
+
+public machine is_canonical_x86_64_nop_padding(
+    padding: @[u8]
+) -> bool {
+    verify_from(padding, 0u64)
+
+    machine verify_from(
+        padding: @[u8],
+        padding_offset: u64
+    ) -> bool
+        requires padding_offset <= padding.length
+        terminates by padding.length - padding_offset
+    {
+        let remaining_bytes: u64 = padding.length - padding_offset;
+        transition remaining_bytes == 0u64 {
+            true -> true,
+            false -> {
+                transition remaining_bytes >= 9u64 {
+                    true -> {
+                        let next_offset: u64 = padding_offset + 9u64;
+                        transition matches_canonical_x86_64_nop(@padding[padding_offset..next_offset]) {
+                            false -> false,
+                            true -> verify_from(padding, next_offset)
+                        }
+                    },
+                    false -> matches_canonical_x86_64_nop(@padding[padding_offset..padding.length])
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `faults.rs::strip_verified_alignment_padding`.
+public machine verify_and_strip_alignment_padding(
+    architecture: u8,
+    unpadded_length: u64,
+    placed_bytes: @[u8]
+) -> PaddingVerificationResult {
+    transition architecture == ARCH_WASM32 || architecture == ARCH_WASM64 {
+        true -> PaddingVerificationResult { status: PADDING_ERR_UNSUPPORTED_WASM, body_byte_count: 0u64 },
+        false -> {
+            transition architecture == ARCH_AARCH64 {
+                true -> {
+                    match placed_bytes.length == unpadded_length {
+                        true -> PaddingVerificationResult { status: PADDING_OK, body_byte_count: unpadded_length },
+                        false -> PaddingVerificationResult { status: PADDING_ERR_LENGTH_MISMATCH, body_byte_count: 0u64 }
+                    }
+                },
+                false -> {
+                    let align_mask: u64 = X86_64_FUNCTION_ALIGNMENT - 1u64;
+                    transition unpadded_length > 18446744073709551615u64 - align_mask {
+                        true -> PaddingVerificationResult { status: PADDING_ERR_LENGTH_OVERFLOW, body_byte_count: 0u64 },
+                        false -> {
+                            let rounded: u64 = (unpadded_length + align_mask) & (18446744073709551615u64 ^ align_mask);
+                            transition placed_bytes.length != rounded || unpadded_length > placed_bytes.length {
+                                true -> PaddingVerificationResult { status: PADDING_ERR_LENGTH_MISMATCH, body_byte_count: 0u64 },
+                                false -> {
+                                    let padding_slice: @[u8] = @placed_bytes[unpadded_length..placed_bytes.length];
+                                    match padding_slice.length == 0u64 || is_canonical_x86_64_nop_padding(padding_slice) {
+                                        true -> PaddingVerificationResult { status: PADDING_OK, body_byte_count: unpadded_length },
+                                        false -> PaddingVerificationResult { status: PADDING_ERR_NON_CANONICAL_NOP, body_byte_count: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `faults.rs::resolve_instruction_effects`: exactly one of encoded
+// instruction effects or deferred resolved branch effects must be present.
+public machine resolve_instruction_effects_source(
+    has_encoded_effects: bool,
+    branch_effects_kind: u8
+) -> ResolvedEffectsResult {
+    let has_branch: bool = branch_effects_kind == EFFECTS_SOURCE_CONDITIONAL_BRANCH || branch_effects_kind == EFFECTS_SOURCE_JUMP_BRANCH;
+    match has_encoded_effects && has_branch {
+        true -> ResolvedEffectsResult {
+                status: EFFECTS_ERR_COMPETING,
+                selected_source: EFFECTS_SOURCE_NONE
+            },
+        false ->
+            match has_encoded_effects {
+                true -> ResolvedEffectsResult { status: EFFECTS_OK, selected_source: EFFECTS_SOURCE_ENCODED },
+                false ->
+                    match has_branch {
+                        true -> ResolvedEffectsResult { status: EFFECTS_OK, selected_source: branch_effects_kind },
+                        false -> ResolvedEffectsResult {
+                                status: EFFECTS_ERR_MISSING,
+                                selected_source: EFFECTS_SOURCE_NONE
+                            }
+                    }
+            }
+    }
+}
+
+machine sorted_machines_contains(
+    sorted_machines: @[u64],
+    target_machine: u64
+) -> bool {
+    search(sorted_machines, 0u64, sorted_machines.length, target_machine)
+
+    machine search(
+        sorted_machines: @[u64],
+        low_index: u64,
+        remaining_span: u64,
+        target_machine: u64
+    ) -> bool
+        requires low_index <= sorted_machines.length && remaining_span <= sorted_machines.length - low_index
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            false -> false,
+            true -> {
+                let remaining_after_mid: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span <= remaining_after_mid && half_span <= sorted_machines.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let candidate: u64 = sorted_machines[mid_index];
+                        transition candidate == target_machine {
+                            true -> true,
+                            false -> {
+                                transition candidate < target_machine {
+                                    true -> search(sorted_machines, mid_index + 1u64, remaining_after_mid - half_span, target_machine),
+                                    false -> search(sorted_machines, low_index, half_span, target_machine)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the per-instruction fault-surface check in `faults.rs::derive`.
+public machine check_installed_fault_instruction(
+    trap_behavior: u8,
+    fault_operation: u8,
+    direct_call_target: u64,
+    is_relative_branch: bool,
+    sorted_closure_machines: @[u64]
+) -> u32 {
+    let call_status: u32 = match fault_operation == FAULT_OP_DYNAMIC_CALL {
+        true -> FAULT_CHECK_ERR_DYNAMIC_CALL,
+        false ->
+            match fault_operation == FAULT_OP_DIRECT_CALL {
+                true ->
+                    match sorted_machines_contains(sorted_closure_machines, direct_call_target) {
+                        true -> FAULT_CHECK_OK,
+                        false -> FAULT_CHECK_ERR_CALLEE_OUTSIDE_CLOSURE
+                    },
+                false -> FAULT_CHECK_OK
+            }
+    };
+    match call_status != FAULT_CHECK_OK {
+        true -> call_status,
+        false ->
+            match trap_behavior == TRAP_NEVER_V1 {
+                true -> FAULT_CHECK_OK,
+                false ->
+                    match trap_behavior == TRAP_MAY_ARCHITECTURAL_FAULT_V1 {
+                        true -> {
+                            let discharged: bool = fault_operation == FAULT_OP_MEMORY_OR_STACK || fault_operation == FAULT_OP_PRIVILEGED || is_relative_branch
+                                || fault_operation == FAULT_OP_DIRECT_CALL;
+                            match discharged {
+                                true -> FAULT_CHECK_OK,
+                                false -> FAULT_CHECK_ERR_UNDISCHARGED_FAULT
+                            }
+                        },
+                        false -> FAULT_CHECK_ERR_RETAINED_TRAP
+                    }
+            }
+    }
+}
+
+// Mirrors `carriers.rs::ObjectArtifact::select_hosted_cohort_entry`.
+public machine select_hosted_cohort_entry(
+    state: CohortSelectionState,
+    requested_entry: u64,
+    function_exists_in_object: bool,
+    is_free_unit_entry: bool
+) -> CohortSelectionResult {
+    match state.has_physical_entry || state.has_hosted_entry {
+        true -> CohortSelectionResult { status: COHORT_ERR_NOT_PRE_HOSTED, updated_state: state },
+        false ->
+            match !function_exists_in_object {
+                true -> CohortSelectionResult { status: COHORT_ERR_MISSING_FUNCTION, updated_state: state },
+                false ->
+                    match !is_free_unit_entry {
+                        true -> CohortSelectionResult { status: COHORT_ERR_NOT_FREE_UNIT_ENTRY, updated_state: state },
+                        false -> {
+                            let should_record_primary: bool = !state.has_cohort_primary_entry && state.current_entry != requested_entry;
+                            let next_has_primary: bool = state.has_cohort_primary_entry || should_record_primary;
+                            let next_primary: u64 = match should_record_primary {
+                                true -> state.current_entry,
+                                false -> state.cohort_primary_entry
+                            };
+                            CohortSelectionResult {
+                                status: COHORT_OK,
+                                updated_state: CohortSelectionState {
+                                    has_physical_entry: state.has_physical_entry,
+                                    has_hosted_entry: state.has_hosted_entry,
+                                    has_cohort_primary_entry: next_has_primary,
+                                    cohort_primary_entry: next_primary,
+                                    current_entry: requested_entry
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `carriers.rs::ObjectArtifact::compiled_root_entry`.
+public machine compiled_root_entry(
+    state: CohortSelectionState
+) -> u64 {
+    match state.has_cohort_primary_entry {
+        true -> state.cohort_primary_entry,
+        false -> state.current_entry
+    }
+}
+
+// Mirrors `carriers.rs::ObjectArtifact::validate_terminal_entry`.
+public machine validate_terminal_entry(
+    input: TerminalEntryValidationInput
+) -> u32 {
+    match !input.psi_matches_identity || !input.has_entry_body {
+        true -> TERMINAL_ENTRY_ERR_IDENTITY_OR_BODY,
+        false ->
+            match input.has_installed_entry {
+                true ->
+                    match input.installed_entry_machine == input.entry_machine {
+                        true -> TERMINAL_ENTRY_OK,
+                        false -> TERMINAL_ENTRY_ERR_SUBSTITUTED_MEMBER
+                    },
+                false ->
+                    match !input.has_original_machine_entry {
+                        true -> TERMINAL_ENTRY_ERR_DEPLOYMENT_REQUIRED,
+                        false ->
+                            match input.original_machine_entry == input.entry_machine {
+                                true -> TERMINAL_ENTRY_OK,
+                                false -> TERMINAL_ENTRY_ERR_SUBSTITUTED_MEMBER
+                            }
+                    }
+            }
+    }
+}
