@@ -1,6 +1,68 @@
 //! Per-machine fixed-point state preparation and pruned case-arm analysis.
 
 use super::*;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+/// Operation permission checks walk back through many of the same callers.
+/// Keep only repeated top-level preparations, in this exact graph, for one
+/// validation. The largest history tables are shared through Arc.
+pub(crate) struct PermissionStates<'a> {
+    rows: crate::module_analyses::DescriptorRowView<'a>,
+    types: &'a [StructuralTypeDeclaration],
+    owner: Option<&'a ModuleSummaries<'a>>,
+    machines: Vec<(MachineId, PermissionSlot)>,
+    remaining: AtomicUsize,
+}
+
+#[derive(Default)]
+struct PermissionSlot {
+    seen: AtomicBool,
+    prepared: OnceLock<Box<PreparedStates>>,
+}
+
+impl<'a> PermissionStates<'a> {
+    pub(crate) fn new(analysis: &DescriptorAnalysis<'a>) -> Self {
+        let rows = analysis.dataflow.machines;
+        let mut machines: Vec<_> = rows
+            .iter()
+            .map(|row| (row.id, PermissionSlot::default()))
+            .collect();
+        machines.sort_unstable_by_key(|row| row.0);
+        Self {
+            rows,
+            types: analysis.dataflow.types,
+            owner: analysis.dataflow.shared,
+            machines,
+            remaining: AtomicUsize::new(65_536),
+        }
+    }
+
+    fn repeated(&self, identity: MachineId) -> Option<&PermissionSlot> {
+        let (_, slot) = unique_machine_row(&self.machines, identity, |row| row.0)?;
+        slot.seen.swap(true, Ordering::Relaxed).then_some(slot)
+    }
+}
+
+impl<'a> DescriptorAnalysis<'a> {
+    pub(crate) fn with_permission_states(mut self, states: &'a PermissionStates<'a>) -> Self {
+        let flow = &mut self.dataflow;
+        if let Some(owner) = flow.shared
+            && flow.slot_kind == DescriptorSlotKind::BorrowedStorage
+            && flow.call_inputs.is_none()
+            && !flow.follows_current_returns
+            && flow.precomputed.is_none()
+            && flow.machines.same_rows(states.rows)
+            && std::ptr::eq(flow.types, states.types)
+            && states
+                .owner
+                .is_some_and(|original| std::ptr::eq(original, owner))
+        {
+            flow.permission_states = Some(states);
+        }
+        self
+    }
+}
 
 /// Both directions of the permutation share one allocation. The two fields
 /// use different indices, so writing one must preserve the other.
@@ -212,6 +274,24 @@ impl<'a> DescriptorDataflow<'a> {
         }
         self.snapshots
             .insert(identity, PreparedStateCache::Preparing);
+        // The Preparing marker must already be visible to dependency
+        // adoption. Never reuse nested, specialized or recursive work.
+        let repeated = self
+            .permission_states
+            .filter(|_| {
+                depth == 0
+                    && self.requested_frame_starts.is_empty()
+                    && !matches!(self.summaries.get(&identity), Some(None))
+            })
+            .and_then(|table| Some((table, table.repeated(identity)?)));
+        if let Some((_, slot)) = repeated
+            && let Some(known) = slot.prepared.get()
+            && self.adopt_state_dependencies(&known.callees).is_some()
+        {
+            self.snapshots
+                .insert(identity, PreparedStateCache::Ready((**known).clone()));
+            return Some(known.before.clone());
+        }
         let incomplete = |position, detail| DescriptorGraphError::IncompleteMachine {
             machine: identity,
             position,
@@ -232,6 +312,31 @@ impl<'a> DescriptorDataflow<'a> {
         if prepared.is_none() {
             self.snapshots
                 .insert(identity, PreparedStateCache::Failed(failure));
+        } else if let Some((table, slot)) = repeated
+            && slot.prepared.get().is_none()
+            && let Some(ready) = self
+                .snapshots
+                .get(&identity)
+                .and_then(PreparedStateCache::ready)
+            && ready
+                .callees
+                .iter()
+                .all(|callee| matches!(self.summaries.get(callee), Some(Some(_))))
+            && let Some(machine) = self.machine(identity)
+        {
+            // Bound retained flow positions independently of the number
+            // of workers. A competing publisher refunds the reservation.
+            let count = machine.flow.len().max(1);
+            if table
+                .remaining
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                    left.checked_sub(count)
+                })
+                .is_ok()
+                && slot.prepared.set(Box::new(ready.clone())).is_err()
+            {
+                table.remaining.fetch_add(count, Ordering::Relaxed);
+            }
         }
         prepared
     }

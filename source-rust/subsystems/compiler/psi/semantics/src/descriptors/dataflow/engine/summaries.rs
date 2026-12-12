@@ -641,18 +641,46 @@ impl<'a> DescriptorDataflow<'a> {
         {
             return None;
         }
-        let mut pending = self.adoption_callees(identity, &entry.callees)?;
+        let pending = self.adoption_callees(identity, &entry.callees)?;
         if pending.is_empty() {
             self.summaries
                 .insert(identity, Some(Arc::clone(&entry.summary)));
             return Some(Arc::clone(&entry.summary));
         }
 
+        let mut staged = Vec::with_capacity(pending.len() + 1);
+        staged.push((identity, &entry.summary));
+        self.adopt_dependencies(pending, staged)?;
+        Some(Arc::clone(&entry.summary))
+    }
+
+    /// A fresh top-level state preparation asks for summaries at depth
+    /// one. Require every request to be available under that same budget.
+    /// A blocked branch must leave the receiver's local summaries intact.
+    pub(super) fn adopt_state_dependencies(&mut self, callees: &[MachineId]) -> Option<()> {
+        let shared = self.shared?;
+        for &callee in callees {
+            if shared
+                .get(callee)?
+                .height
+                .is_some_and(|height| height >= DATAFLOW_CALL_DEPTH_LIMIT - 1)
+            {
+                return None;
+            }
+        }
+        self.adopt_dependencies(callees, Vec::new())
+    }
+
+    fn adopt_dependencies(
+        &mut self,
+        callees: &[MachineId],
+        mut staged: Vec<(MachineId, &'a Arc<Summary>)>,
+    ) -> Option<()> {
+        let shared = self.shared?;
+        let mut pending = callees;
         // Walk published slices directly. Only branches with unvisited siblings
         // need to save a slice. Straight chains leave the deferred stack empty.
         let mut deferred: Vec<&[MachineId]> = Vec::new();
-        let mut staged = Vec::with_capacity(pending.len() + 1);
-        staged.push((identity, &entry.summary));
         while let Some((&machine, siblings)) = pending
             .split_last()
             .or_else(|| deferred.pop()?.split_last())
@@ -680,7 +708,7 @@ impl<'a> DescriptorDataflow<'a> {
         for (machine, summary) in staged {
             self.summaries.insert(machine, Some(Arc::clone(summary)));
         }
-        Some(Arc::clone(&entry.summary))
+        Some(())
     }
 
     pub(super) fn publish_summary(

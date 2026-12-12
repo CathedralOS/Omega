@@ -9,6 +9,7 @@ mod origin_set;
 mod prepared_worker;
 mod state;
 mod states;
+pub(crate) use states::PermissionStates;
 mod storage_resolution;
 mod substitution;
 mod summaries;
@@ -52,6 +53,7 @@ pub(crate) type Value = Option<OriginSet>;
 /// One completed preparation owns every observation of a machine. Keeping
 /// these views together prevents a before-call history from being mistaken
 /// for its cleanup-action or normal-exit history.
+#[derive(Clone)]
 pub(crate) struct PreparedStates {
     pub(crate) before: Arc<States>,
     /// Pre-operation snapshots for case-pruned (provably unreachable) blocks,
@@ -279,6 +281,7 @@ pub(crate) struct DescriptorDataflow<'a> {
     pub(crate) precomputed_graphs:
         Option<&'a [std::sync::OnceLock<Option<Arc<[DescriptorPosition]>>>]>,
     pub(crate) snapshots: MachineTable<PreparedStateCache>,
+    permission_states: Option<&'a PermissionStates<'a>>,
     /// Local validated graph postorder cache when neither `shared` nor
     /// `precomputed_graphs` is attached, indexed by `MachineId::get()`.
     validated_graphs: std::sync::Mutex<Vec<Option<Option<Arc<[DescriptorPosition]>>>>>,
@@ -469,6 +472,7 @@ impl<'a> DescriptorDataflow<'a> {
             precomputed: None,
             precomputed_graphs: None,
             snapshots: MachineTable::new(),
+            permission_states: None,
             validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
             requested_frame_starts: Vec::new(),
@@ -496,6 +500,7 @@ impl<'a> DescriptorDataflow<'a> {
             precomputed: None,
             precomputed_graphs: None,
             snapshots: MachineTable::new(),
+            permission_states: None,
             validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
             requested_frame_starts: Vec::new(),

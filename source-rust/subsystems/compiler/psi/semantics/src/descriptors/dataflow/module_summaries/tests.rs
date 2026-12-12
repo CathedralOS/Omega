@@ -385,6 +385,101 @@ fn an_adopted_summary_is_the_one_its_caller_would_compute() {
 }
 
 #[test]
+fn permission_histories_require_the_same_rows_and_available_callees() {
+    use crate::descriptors::dataflow::engine::PermissionStates;
+    let types = types();
+    let other = graph();
+    let graph = graph();
+    let shared = table(&types, Vec::new());
+    let new_analysis = || {
+        let mut analysis =
+            DescriptorAnalysis::with_borrowed_storage_slots(&types, graph.as_slice());
+        assert!(analysis.share_summaries(&shared, NOMINAL));
+        analysis
+    };
+    let histories = PermissionStates::new(&new_analysis());
+    let analysis = || new_analysis().with_permission_states(&histories).dataflow;
+    // A single visit does not retain a history. The second publishes it.
+    let first = analysis().states(id(TOP), 0).unwrap();
+    let second = analysis().states(id(TOP), 0).unwrap();
+    assert!(!Arc::ptr_eq(&first, &second));
+    let mut third = analysis();
+    let hit = third.states(id(TOP), 0).unwrap();
+    assert!(Arc::ptr_eq(&second, &hit));
+    assert!(third.summaries.get(&id(MIDDLE)).unwrap().is_some());
+    assert!(third.summaries.get(&id(LEAF)).unwrap().is_some());
+
+    let mut blocked = analysis();
+    blocked.summaries.insert(id(LEAF), None);
+    assert!(blocked.states(id(TOP), 0).is_none());
+    let mut preparing = analysis();
+    preparing
+        .snapshots
+        .insert(id(LEAF), PreparedStateCache::Preparing);
+    assert!(preparing.states(id(TOP), 0).is_none());
+    let mut failed = analysis();
+    let failure = DescriptorGraphError::MissingOrAmbiguousMachine(id(LEAF));
+    failed
+        .snapshots
+        .insert(id(LEAF), PreparedStateCache::Failed(failure));
+    assert!(failed.states(id(TOP), 0).is_none());
+    assert!(analysis().states(id(TOP), 126).is_none());
+    assert!(analysis().states(id(TOP), 128).is_none());
+
+    let mut unrelated = DescriptorAnalysis::with_borrowed_storage_slots(&types, other.as_slice());
+    assert!(unrelated.share_summaries(&shared, NOMINAL));
+    let fresh = unrelated
+        .with_permission_states(&histories)
+        .dataflow
+        .states(id(TOP), 0)
+        .unwrap();
+    assert!(!Arc::ptr_eq(&hit, &fresh));
+    let other_owner = table(&types, Vec::new());
+    let mut isolated = DescriptorAnalysis::with_borrowed_storage_slots(&types, graph.as_slice());
+    assert!(isolated.share_summaries(&other_owner, NOMINAL));
+    let fresh = isolated
+        .with_permission_states(&histories)
+        .dataflow
+        .states(id(TOP), 0)
+        .unwrap();
+    assert!(!Arc::ptr_eq(&hit, &fresh));
+}
+
+#[test]
+fn permission_history_cannot_extend_the_receiver_depth_budget() {
+    use crate::descriptors::dataflow::engine::PermissionStates;
+    let types = types();
+    let graph = graph();
+    let mut shared = table(&types, Vec::new());
+    dataflow(&types, &graph, Some(&shared))
+        .summary(id(TOP), 0)
+        .unwrap();
+    // Simulate a published callee that would use the last depth slot.
+    // The short actual graph lets us distinguish fallback from refusal.
+    let middle = shared.rank(id(MIDDLE)).unwrap();
+    shared.published[middle].get_mut().unwrap().height = Some(127);
+    let analysis = || {
+        let mut analysis =
+            DescriptorAnalysis::with_borrowed_storage_slots(&types, graph.as_slice());
+        assert!(analysis.share_summaries(&shared, NOMINAL));
+        analysis
+    };
+    let histories = PermissionStates::new(&analysis());
+    let prepare = || {
+        analysis()
+            .with_permission_states(&histories)
+            .dataflow
+            .states(id(TOP), 0)
+            .unwrap()
+    };
+    let _first = prepare();
+    let second = prepare();
+    let third = prepare();
+    assert!(second == third);
+    assert!(!Arc::ptr_eq(&second, &third));
+}
+
+#[test]
 fn an_adoption_that_could_reach_the_depth_bound_recomputes_instead() {
     let types = types();
     let graph = graph();
