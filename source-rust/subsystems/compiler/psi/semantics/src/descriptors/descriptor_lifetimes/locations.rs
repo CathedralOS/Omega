@@ -410,6 +410,22 @@ impl<'a> StructuralTypeIndex<'a> {
         descriptor_location_with(&self, root, root_type, path, final_field)
     }
 
+    pub fn view_element_descriptor_prefix(
+        &self,
+        root_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Result<Option<usize>, &'static str> {
+        view_element_descriptor_prefix_with(self, root_type, path, false)
+    }
+
+    pub fn resolved_view_element_descriptor_prefix(
+        &self,
+        root_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Result<Option<usize>, &'static str> {
+        view_element_descriptor_prefix_with(self, root_type, path, true)
+    }
+
     pub fn descriptor_location_type(
         &self,
         root_type: StructuralTypeId,
@@ -820,7 +836,7 @@ pub fn view_element_descriptor_prefix(
     root_type: StructuralTypeId,
     path: &[DescriptorPathSegment],
 ) -> Result<Option<usize>, &'static str> {
-    view_element_descriptor_prefix_with(types, root_type, path, false)
+    view_element_descriptor_prefix_with(types.iter(), root_type, path, false)
 }
 
 /// Like [`view_element_descriptor_prefix`], for a post-`backing` resolved
@@ -833,18 +849,18 @@ pub fn resolved_view_element_descriptor_prefix(
     root_type: StructuralTypeId,
     path: &[DescriptorPathSegment],
 ) -> Result<Option<usize>, &'static str> {
-    view_element_descriptor_prefix_with(types, root_type, path, true)
+    view_element_descriptor_prefix_with(types.iter(), root_type, path, true)
 }
 
-fn view_element_descriptor_prefix_with(
-    types: &[StructuralTypeDeclaration],
+fn view_element_descriptor_prefix_with<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
     root_type: StructuralTypeId,
     path: &[DescriptorPathSegment],
     allow_chained_captures: bool,
 ) -> Result<Option<usize>, &'static str> {
     let mut tip = Some(root_type);
     let mut case_fields = None;
-    let mut element = None;
+    let mut view_prefix = None;
     for (position, segment) in path.iter().enumerate() {
         if let DescriptorPathSegment::RepresentationView {
             structural_type,
@@ -855,7 +871,8 @@ fn view_element_descriptor_prefix_with(
                 return Err("a loan path has no exact typed projection");
             }
             if let Some(root) = tip {
-                let owner = declaration(types, root)
+                let owner = types
+                    .unique(root)
                     .ok_or("a loan path has no exact structural declaration")?;
                 if matches!(
                     owner.shape,
@@ -868,17 +885,15 @@ fn view_element_descriptor_prefix_with(
                 }
             }
             tip = Some(
-                crate::representation_view_declaration(
-                    types.iter(),
-                    *structural_type,
-                    *stored_scalar,
-                )
-                .ok_or("a loan presentation has no exact declaration")?
-                .id,
+                types
+                    .representation_view(*structural_type, *stored_scalar)
+                    .ok_or("a loan presentation has no exact declaration")?
+                    .id,
             );
             continue;
         }
-        let owner = declaration(types, tip.ok_or("a loan path crosses a scalar leaf")?)
+        let owner = types
+            .unique(tip.ok_or("a loan path crosses a scalar leaf")?)
             .ok_or("a loan path has no exact structural declaration")?;
         if case_fields.is_none()
             && matches!(
@@ -886,7 +901,7 @@ fn view_element_descriptor_prefix_with(
                 DescriptorPathSegment::FixedIndex(_) | DescriptorPathSegment::RuntimeIndex { .. }
             )
             && owner.shape.is_view_descriptor()
-            && element.replace(position).is_some()
+            && view_prefix.replace(position).is_some()
             && !allow_chained_captures
         {
             return Err("an inner view needs its own captured descriptor");
@@ -903,7 +918,8 @@ fn view_element_descriptor_prefix_with(
                 .ok_or("a loan field has no exact declaration")?;
                 match field.field_type {
                     StructuralFieldType::Structural(id) => Some(id),
-                    _ => crate::inline_carrier_declaration(types.iter(), field)
+                    _ => types
+                        .inline_carrier(field)
                         .map(|declaration| declaration.id),
                 }
             }
@@ -918,9 +934,9 @@ fn view_element_descriptor_prefix_with(
                 Some(owner.id)
             }
             DescriptorPathSegment::Referent if case_fields.is_none() => {
-                if element.is_some() {
+                if view_prefix.is_some() {
                     if allow_chained_captures {
-                        element = None;
+                        view_prefix = None;
                     } else {
                         return Err("reference backing beneath an unresolved element selector");
                     }
@@ -954,11 +970,11 @@ fn view_element_descriptor_prefix_with(
             }
             // Extent observations name the descriptor's storage, not
             // its separately borrowed bytes.
-            DescriptorPathSegment::Extent => return Ok(element),
+            DescriptorPathSegment::Extent => return Ok(view_prefix),
             _ => return Err("a loan path has no exact typed projection"),
         };
     }
-    Ok(element)
+    Ok(view_prefix)
 }
 
 pub fn descriptor_location_type(
@@ -1270,6 +1286,91 @@ mod tests {
             scalar_restriction: None,
             requires: Vec::new(),
         }
+    }
+
+    #[test]
+    fn indexed_view_prefixes_preserve_long_paths_and_capture_boundaries() {
+        use DescriptorPathSegment::{AnyElement, Extent, FixedIndex, Referent};
+        let type_id = |id| StructuralTypeId::new(id).unwrap();
+        let mut declarations: [_; 10] =
+            std::array::from_fn(|position| scalar_decl(position as u64 + 1, ScalarType::Boolean));
+        for (position, declaration) in declarations[..6].iter_mut().enumerate() {
+            declaration.shape = StructuralTypeShape::FixedArray {
+                element: type_id(position as u64 + 2),
+                length: terminal_psi::ArrayExtent::Literal(1),
+            };
+        }
+        declarations[6].shape = StructuralTypeShape::ElementView {
+            element: type_id(8),
+            access: None,
+        };
+        declarations[7].shape = StructuralTypeShape::Reference {
+            referent: type_id(9),
+            access: terminal_psi::StructuralAccess::SharedBorrow,
+        };
+        declarations[8].shape = StructuralTypeShape::ElementView {
+            element: type_id(10),
+            access: None,
+        };
+        let index = StructuralTypeIndex::new(&declarations);
+        let mut path = [FixedIndex(0); 9];
+        path[7] = Referent;
+        for length in 0..=path.len() {
+            let prefix = &path[..length];
+            assert_eq!(
+                index.view_element_descriptor_prefix(type_id(1), prefix),
+                view_element_descriptor_prefix(&declarations, type_id(1), prefix)
+            );
+            assert_eq!(
+                index.resolved_view_element_descriptor_prefix(type_id(1), prefix),
+                resolved_view_element_descriptor_prefix(&declarations, type_id(1), prefix)
+            );
+        }
+        assert_eq!(
+            index.view_element_descriptor_prefix(type_id(1), &path[..7]),
+            Ok(Some(6))
+        );
+        assert_eq!(
+            index.view_element_descriptor_prefix(type_id(1), &path),
+            Err("reference backing beneath an unresolved element selector")
+        );
+        assert_eq!(
+            index.resolved_view_element_descriptor_prefix(type_id(1), &path[..8]),
+            Ok(None)
+        );
+        assert_eq!(
+            index.resolved_view_element_descriptor_prefix(type_id(1), &path),
+            Ok(Some(8))
+        );
+        assert_eq!(
+            index.view_element_descriptor_prefix(type_id(7), &[FixedIndex(0), Extent, Referent]),
+            Ok(Some(0))
+        );
+        assert_eq!(
+            index.view_element_descriptor_prefix(type_id(7), &[AnyElement]),
+            Ok(None)
+        );
+
+        declarations[7].shape = StructuralTypeShape::ElementView {
+            element: type_id(9),
+            access: None,
+        };
+        let chained = StructuralTypeIndex::new(&declarations);
+        let indices = [FixedIndex(0), FixedIndex(0)];
+        assert_eq!(
+            chained.view_element_descriptor_prefix(type_id(7), &indices),
+            Err("an inner view needs its own captured descriptor")
+        );
+        assert_eq!(
+            chained.resolved_view_element_descriptor_prefix(type_id(7), &indices),
+            Ok(Some(1))
+        );
+        declarations[9].id = type_id(7);
+        let ambiguous = StructuralTypeIndex::new(&declarations);
+        assert_eq!(
+            ambiguous.view_element_descriptor_prefix(type_id(1), &path),
+            Err("a loan path has no exact structural declaration")
+        );
     }
 
     #[test]

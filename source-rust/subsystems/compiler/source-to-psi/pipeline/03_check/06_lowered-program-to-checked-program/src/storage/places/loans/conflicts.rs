@@ -727,14 +727,14 @@ impl<'a> super::super::Storage<'a> {
             .iter()
             .rposition(|step| *step == terminal_check_tables::bindings::Segment::Referent);
         let mut candidates_places = Vec::with_capacity(3);
-        let is_view_descriptor = matches!(
-            self.shape(place, Construct::Machine)?,
-            super::super::Shape::View
-        ) || matches!(self.shape(place, Construct::Machine)?, super::super::Shape::Typed(ty)
-            if self.type_index.is_descriptor(ty));
-        let view_crossing =
-            terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
-                self.types,
+        let is_view_descriptor = match self.shape(place, Construct::Machine)? {
+            super::super::Shape::View => true,
+            super::super::Shape::Typed(owner) => self.type_index.is_descriptor(owner),
+            _ => false,
+        };
+        let view_crossing = self
+            .type_index
+            .view_element_descriptor_prefix(
                 self.root_type(place.root, Construct::Machine)?,
                 &place.segments,
             )
