@@ -312,20 +312,28 @@ fn collect_reference_inventory_with<'types>(
         }
     }
 
-    output.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-    if output.windows(2).any(|pair| {
-        pair[0].path == pair[1].path && pair[0].structural_type != pair[1].structural_type
-    }) {
-        return None;
+    if output.len() > 1 && !output.windows(2).all(|pair| pair[0].path < pair[1].path) {
+        output.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        if output.windows(2).any(|pair| {
+            pair[0].path == pair[1].path && pair[0].structural_type != pair[1].structural_type
+        }) {
+            return None;
+        }
+        output.dedup_by(|left, right| left.path == right.path);
     }
-    output.dedup_by(|left, right| left.path == right.path);
-    unknown_contents.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-    if unknown_contents.windows(2).any(|pair| {
-        pair[0].path == pair[1].path && pair[0].structural_type != pair[1].structural_type
-    }) {
-        return None;
+    if unknown_contents.len() > 1
+        && !unknown_contents
+            .windows(2)
+            .all(|pair| pair[0].path < pair[1].path)
+    {
+        unknown_contents.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        if unknown_contents.windows(2).any(|pair| {
+            pair[0].path == pair[1].path && pair[0].structural_type != pair[1].structural_type
+        }) {
+            return None;
+        }
+        unknown_contents.dedup_by(|left, right| left.path == right.path);
     }
-    unknown_contents.dedup_by(|left, right| left.path == right.path);
     Some(ReferenceInventory {
         references: output,
         unknown_contents,

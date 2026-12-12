@@ -45,7 +45,9 @@ impl<K: Ord> MaskAccumulator<K> {
             on_mask(self.entries[0].1);
             return;
         }
-        self.entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if !self.entries.windows(2).all(|pair| pair[0].0 <= pair[1].0) {
+            self.entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        }
         let mut current = 0;
         let mut combined = self.entries[0].1;
         for idx in 1..self.entries.len() {
@@ -205,8 +207,12 @@ impl FixedIndexSymmetry {
             cursor = end;
         }
 
-        this.touched_large.sort_unstable();
-        this.touched_large.dedup();
+        if this.touched_large.len() > 1
+            && !this.touched_large.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            this.touched_large.sort_unstable();
+            this.touched_large.dedup();
+        }
         for (class_id, &mask) in this.classes[..this.class_count].iter().enumerate() {
             let mut bits = mask;
             while bits != 0 {
@@ -869,8 +875,10 @@ fn substitute_map_tail(
                 .iter()
                 .map(|loc| substitute_tail(loc, from_tail, to_tail))
                 .collect();
-            mapped.sort_unstable();
-            mapped.dedup();
+            if mapped.len() > 1 && !mapped.windows(2).all(|pair| pair[0] < pair[1]) {
+                mapped.sort_unstable();
+                mapped.dedup();
+            }
             (*pos, mapped)
         })
         .collect()
@@ -900,8 +908,10 @@ fn swap_map_fixed_index(
         .map(|(pos, locs)| {
             let mut mapped: Vec<DescriptorLocation> =
                 locs.iter().map(|loc| swap_fixed_index(loc, a, b)).collect();
-            mapped.sort_unstable();
-            mapped.dedup();
+            if mapped.len() > 1 && !mapped.windows(2).all(|pair| pair[0] < pair[1]) {
+                mapped.sort_unstable();
+                mapped.dedup();
+            }
             (*pos, mapped)
         })
         .collect()
