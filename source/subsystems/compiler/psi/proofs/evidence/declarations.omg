@@ -78,6 +78,36 @@ machine contains_u32_sorted_step(
     }
 }
 
+machine contains_u32_sorted(
+    params: @[u32],
+    count: u64,
+    target: u32
+) -> bool
+    requires count <= params.length
+{
+    match count == 0u64 {
+        true -> false,
+        false -> {
+            let first: u32 = params[0u64];
+            match target <= first {
+                true -> target == first,
+                false -> {
+                    let last_index: u64 = count - 1u64;
+                    let last: u32 = params[last_index];
+                    match target >= last {
+                        true -> target == last,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> false,
+                                false -> contains_u32_sorted_step(params, 1u64, last_index - 1u64, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `ScalarPredicateDefinition::clause_body`.
 public machine validate_scalar_predicate_clause_body(
     scalar_param_count: u64,
@@ -104,7 +134,7 @@ public machine validate_scalar_predicate_clause_body(
                     transition body_kind == PRED_BODY_PROPOSITION {
                         true -> CLAUSE_PROPOSITION,
                         false -> {
-                            transition contains_u32_sorted_step(type_params, 0u64, type_param_count, body_type_slot) {
+                            transition contains_u32_sorted(type_params, type_param_count, body_type_slot) {
                                 true -> CLAUSE_TYPE_PROJECTION,
                                 false -> CLAUSE_ERR
                             }

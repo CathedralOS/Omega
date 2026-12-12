@@ -119,7 +119,7 @@ impl ContentTransformationDerivation {
                     for child in children.iter_mut() {
                         map_term_in_place(child, map);
                     }
-                    if !children.is_sorted() {
+                    if children.len() > 1 && !children.is_sorted() {
                         children.sort_unstable();
                     }
                 }
@@ -143,25 +143,25 @@ impl ContentTransformationDerivation {
                 for substitution in &mut requirement.substitutions {
                     map_term_in_place(&mut substitution.target, map);
                 }
-                if !requirement.substitutions.is_sorted() {
+                if requirement.substitutions.len() > 1 && !requirement.substitutions.is_sorted() {
                     requirement.substitutions.sort_unstable();
                 }
             }
-            if !requirements.is_sorted() {
+            if requirements.len() > 1 && !requirements.is_sorted() {
                 requirements.sort_unstable();
             }
             for address in addresses.iter_mut() {
                 address.input.subject.root = map(address.input.subject.root);
                 address.output.subject.root = map(address.output.subject.root);
             }
-            if !addresses.is_sorted() {
+            if addresses.len() > 1 && !addresses.is_sorted() {
                 addresses.sort_unstable();
             }
         }
-        if !self.inputs.is_sorted() {
+        if self.inputs.len() > 1 && !self.inputs.is_sorted() {
             self.inputs.sort_unstable();
         }
-        if !self.outputs.is_sorted() {
+        if self.outputs.len() > 1 && !self.outputs.is_sorted() {
             self.outputs.sort_unstable();
         }
     }

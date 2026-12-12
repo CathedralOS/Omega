@@ -41,13 +41,32 @@ impl ScalarPredicateDefinition {
         }
         match &self.body {
             MathematicalPredicateBody::Proposition(body) => Ok(Some(body)),
-            MathematicalPredicateBody::TypeParameter(slot)
-                if self.type_parameters.binary_search(slot).is_ok() =>
-            {
-                Ok(None)
-            }
-            MathematicalPredicateBody::TypeParameter(_) => {
-                Err("mathematical body names an undeclared type parameter")
+            MathematicalPredicateBody::TypeParameter(slot) => {
+                let contains = if self.type_parameters.is_empty() {
+                    false
+                } else {
+                    let first = self.type_parameters[0];
+                    if *slot <= first {
+                        *slot == first
+                    } else {
+                        let last_index = self.type_parameters.len() - 1;
+                        let last = self.type_parameters[last_index];
+                        if *slot >= last {
+                            *slot == last
+                        } else if last_index <= 1 {
+                            false
+                        } else {
+                            self.type_parameters[1..last_index]
+                                .binary_search(slot)
+                                .is_ok()
+                        }
+                    }
+                };
+                if contains {
+                    Ok(None)
+                } else {
+                    Err("mathematical body names an undeclared type parameter")
+                }
             }
         }
     }

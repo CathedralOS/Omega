@@ -330,7 +330,24 @@ machine lower_bound_decl_dep_row(
     requires row_count <= rows.length
     ensures result <= row_count
 {
-    binary_search(rows, row_count, declaration, 0u64, row_count)
+    match row_count == 0u64 {
+        true -> 0u64,
+        _ ->
+            match declaration <= rows[0u64].declaration {
+                true -> 0u64,
+                _ -> {
+                    let last_index: u64 = row_count - 1u64;
+                    match declaration > rows[last_index].declaration {
+                        true -> row_count,
+                        _ ->
+                            match last_index == 1u64 {
+                                true -> 1u64,
+                                _ -> binary_search(rows, row_count, declaration, 1u64, last_index)
+                            }
+                    }
+                }
+            }
+    }
 
     machine binary_search(
         rows: @[ProofDeclarationDependencies],
@@ -1308,7 +1325,24 @@ machine lower_bound_provider_requirement(
 ) -> u64
     ensures result <= provider_edges.length
 {
-    binary_search(provider_edges, requirement, 0u64, provider_edges.length)
+    match provider_edges.length == 0u64 {
+        true -> 0u64,
+        _ ->
+            match requirement <= provider_edges[0u64].requirement {
+                true -> 0u64,
+                _ -> {
+                    let last_index: u64 = provider_edges.length - 1u64;
+                    match requirement > provider_edges[last_index].requirement {
+                        true -> provider_edges.length,
+                        _ ->
+                            match last_index == 1u64 {
+                                true -> 1u64,
+                                _ -> binary_search(provider_edges, requirement, 1u64, last_index)
+                            }
+                    }
+                }
+            }
+    }
 
     machine binary_search(
         provider_edges: @[ProviderEdge],

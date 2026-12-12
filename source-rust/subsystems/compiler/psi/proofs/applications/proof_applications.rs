@@ -223,8 +223,19 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
     ) -> Option<(usize, &'a ProofApplicationMachine<Declaration>)> {
         let rows = self.rows();
         let find = |sorted: &[(Declaration, usize)]| {
+            if sorted.is_empty() {
+                return None;
+            }
             let key = Calls::declaration_order(symbol);
-            let start = sorted.partition_point(|(row, _)| Calls::declaration_order(*row) < key);
+            let first_key = Calls::declaration_order(sorted[0].0);
+            if key < first_key || key > Calls::declaration_order(sorted[sorted.len() - 1].0) {
+                return None;
+            }
+            let start = if key == first_key {
+                0
+            } else {
+                1 + sorted[1..].partition_point(|(row, _)| Calls::declaration_order(*row) < key)
+            };
             sorted[start..]
                 .iter()
                 .take_while(|(row, _)| Calls::declaration_order(*row) == key)
@@ -276,7 +287,14 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 machines.contains(&candidate)
             } else {
                 let key = Calls::declaration_order(candidate);
-                let start = machine_orders.partition_point(|(order, _)| *order < key);
+                if key < machine_orders[0].0 || key > machine_orders[machine_orders.len() - 1].0 {
+                    return false;
+                }
+                let start = if key == machine_orders[0].0 {
+                    0
+                } else {
+                    1 + machine_orders[1..].partition_point(|(order, _)| *order < key)
+                };
                 machine_orders[start..]
                     .iter()
                     .take_while(|(order, _)| *order == key)
@@ -292,8 +310,21 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
             let owner = worklist[worklist_head];
             worklist_head += 1;
             let owner_key = Calls::declaration_order(owner);
-            let start = dependency_rows
-                .partition_point(|row| Calls::declaration_order(row.declaration) < owner_key);
+            let first_dep_key = Calls::declaration_order(dependency_rows[0].declaration);
+            if owner_key < first_dep_key
+                || owner_key
+                    > Calls::declaration_order(
+                        dependency_rows[dependency_rows.len() - 1].declaration,
+                    )
+            {
+                continue;
+            }
+            let start = if owner_key == first_dep_key {
+                0
+            } else {
+                1 + dependency_rows[1..]
+                    .partition_point(|row| Calls::declaration_order(row.declaration) < owner_key)
+            };
             if start >= dependency_rows.len()
                 || Calls::declaration_order(dependency_rows[start].declaration) != owner_key
             {
@@ -508,7 +539,16 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                     }
                     for &candidate in &candidates[..candidate_count] {
                         let key = Calls::declaration_order(candidate);
-                        let start = provider_index.partition_point(|(ord, _, _)| *ord < key);
+                        if key < provider_index[0].0
+                            || key > provider_index[provider_index.len() - 1].0
+                        {
+                            continue;
+                        }
+                        let start = if key == provider_index[0].0 {
+                            0
+                        } else {
+                            1 + provider_index[1..].partition_point(|(ord, _, _)| *ord < key)
+                        };
                         for (ord, requirement, realization) in &provider_index[start..] {
                             if *ord != key {
                                 break;
@@ -586,12 +626,20 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                     edge.target.machine = machine.machine;
                 }
             }
-            if raw_calls.len() > 1 {
-                raw_calls.sort_unstable_by(|left, right| {
-                    left.0.cmp(&right.0).then(left.1.cmp(&right.1))
-                });
+            if raw_calls.len() > 1 && !raw_calls.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+                if !raw_calls.is_sorted_by(|left, right| {
+                    left.0 < right.0 || (left.0 == right.0 && left.1 <= right.1)
+                }) {
+                    raw_calls.sort_unstable_by(|left, right| {
+                        left.0.cmp(&right.0).then(left.1.cmp(&right.1))
+                    });
+                }
                 raw_calls.dedup_by(|right, left| left.0 == right.0);
-                raw_calls.sort_unstable_by_key(|&(_, first_seen, _)| first_seen);
+                if raw_calls.len() > 1
+                    && !raw_calls.is_sorted_by_key(|&(_, first_seen, _)| first_seen)
+                {
+                    raw_calls.sort_unstable_by_key(|&(_, first_seen, _)| first_seen);
+                }
             }
         }
         let calls = if COLLECT_DETAILS {
@@ -811,9 +859,17 @@ impl<Declaration: Copy + Ord + Default + 'static> ProofCallGraph<Declaration> {
                 .map(|(_, row)| row)
                 .find(|row| row.machine == machine);
         }
-        let start = self
-            .machine_index
-            .partition_point(|(row, _)| *row < machine);
+        if self.machine_index.is_empty()
+            || machine < self.machine_index[0].0
+            || machine > self.machine_index[self.machine_index.len() - 1].0
+        {
+            return None;
+        }
+        let start = if machine == self.machine_index[0].0 {
+            0
+        } else {
+            1 + self.machine_index[1..].partition_point(|(row, _)| *row < machine)
+        };
         self.machine_index[start..]
             .iter()
             .take_while(|(row, _)| *row == machine)

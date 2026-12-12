@@ -250,7 +250,7 @@ machine sort_projs_outer(
     reaches none
     terminates by fuel
 {
-    match fuel == 0u32 || i >= len || i >= 16u32 {
+    match fuel == 0u32 || i == 0u32 || i >= len || i >= 16u32 {
         true -> {
         },
         _ -> {
@@ -320,13 +320,51 @@ machine sort_addrs_outer(
     reaches none
     terminates by fuel
 {
-    match fuel == 0u32 || i >= len || i >= 16u32 {
+    match fuel == 0u32 || i == 0u32 || i >= len || i >= 16u32 {
         true -> {
         },
         _ -> {
             sort_addrs_inner(addrs, i, 16u32);
             sort_addrs_outer(addrs, len, i +% 1u32, fuel - 1u32)
         }
+    }
+}
+
+machine projs_is_sorted(
+    projs: @[ContentClaimProjection; 16],
+    len: u32,
+    i: u32,
+    fuel: u32
+) -> bool
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || i == 0u32 || i >= len || i >= 16u32 {
+        true -> true,
+        _ ->
+            match claim_projection_cmp(projs[(i - 1u32) as u64], projs[i as u64]) > 0i8 {
+                true -> false,
+                _ -> projs_is_sorted(projs, len, i +% 1u32, fuel - 1u32)
+            }
+    }
+}
+
+machine addrs_is_sorted(
+    addrs: @[ContentBackingAddressTransport; 16],
+    len: u32,
+    i: u32,
+    fuel: u32
+) -> bool
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || i == 0u32 || i >= len || i >= 16u32 {
+        true -> true,
+        _ ->
+            match address_transport_cmp(addrs[(i - 1u32) as u64], addrs[i as u64]) > 0i8 {
+                true -> false,
+                _ -> addrs_is_sorted(addrs, len, i +% 1u32, fuel - 1u32)
+            }
     }
 }
 
@@ -347,13 +385,25 @@ public machine content_derivation_map_places(
     let out_len: u32 = st.output_len;
     map_projections_loop(@mutable st.inputs, in_len, keys, vals, 0u32, 16u32);
     map_projections_loop(@mutable st.outputs, out_len, keys, vals, 0u32, 16u32);
-    sort_projs_outer(@mutable st.inputs, in_len, 1u32, 16u32);
-    sort_projs_outer(@mutable st.outputs, out_len, 1u32, 16u32);
+    match in_len > 1u32 && !projs_is_sorted(@st.inputs, in_len, 1u32, 16u32) {
+        true -> sort_projs_outer(@mutable st.inputs, in_len, 1u32, 16u32),
+        _ -> {
+        }
+    };
+    match out_len > 1u32 && !projs_is_sorted(@st.outputs, out_len, 1u32, 16u32) {
+        true -> sort_projs_outer(@mutable st.outputs, out_len, 1u32, 16u32),
+        _ -> {
+        }
+    };
     match st.custody_kind == 1u8 {
         true -> {
             let addr_len: u32 = st.address_len;
             map_addrs_loop(@mutable st.addresses, addr_len, keys, vals, 0u32, 16u32);
-            sort_addrs_outer(@mutable st.addresses, addr_len, 1u32, 16u32);
+            match addr_len > 1u32 && !addrs_is_sorted(@st.addresses, addr_len, 1u32, 16u32) {
+                true -> sort_addrs_outer(@mutable st.addresses, addr_len, 1u32, 16u32),
+                _ -> {
+                }
+            };
         },
         _ -> {
         }
