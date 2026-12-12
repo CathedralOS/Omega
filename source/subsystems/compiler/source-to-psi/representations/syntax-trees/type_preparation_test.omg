@@ -13,15 +13,13 @@ public trait TypePreparationTests {
     machine run(
         bufs: @mutable TypePrepTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TypePrepTestFn = machine(bufs: @mutable TypePrepTestBufs) crashes? Trap terminates?;
+public data TypePrepTestFn = machine(bufs: @mutable TypePrepTestBufs) crashes? Trap;
 
 public machine with_type_prep_bufs<const Test: TypePrepTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TypePrepTestBufs;
     Test(@mutable bufs);
@@ -47,7 +45,6 @@ public machine test_alias_headers_generic_origins_and_visibility(
 )
     satisfies TypePreparationTests::run
     crashes? Trap
-    terminates?
 {
     |tp|::tp_init(@mutable bufs.prep);
 
@@ -91,7 +88,6 @@ public machine test_operand_owners_conflict_copy_and_remap(
 )
     satisfies TypePreparationTests::run
     crashes? Trap
-    terminates?
 {
     |tp|::tp_init(@mutable bufs.prep);
 
@@ -132,7 +128,6 @@ public machine test_replace_occurrence_const_norm_and_rewind(
 )
     satisfies TypePreparationTests::run
     crashes? Trap
-    terminates?
 {
     |tp|::tp_init(@mutable bufs.prep);
 
@@ -181,7 +176,6 @@ public machine test_flat_preparation_index_targets_origins_and_visibility(
 )
     satisfies TypePreparationTests::run
     crashes? Trap
-    terminates?
 {
     |tp|::tp_init(@mutable bufs.prep);
     let empty_target: |prep_index|::TargetCountEntry = |prep_index|::empty_target_count_entry();

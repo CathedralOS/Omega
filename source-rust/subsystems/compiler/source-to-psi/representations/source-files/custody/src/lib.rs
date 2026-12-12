@@ -382,7 +382,9 @@ pub mod source_identity {
             .filter(|source| source.origin.is_toolchain())
             .map(|source| Ok((source.source_id, toolchain_source_identity_digest(source)?)))
             .collect::<Result<Vec<_>, String>>()?;
-        identities.sort_unstable_by_key(|(source_id, _)| source_id.0);
+        if !identities.is_sorted_by_key(|(source_id, _)| source_id.0) {
+            identities.sort_unstable_by_key(|(source_id, _)| source_id.0);
+        }
         Ok(identities)
     }
 

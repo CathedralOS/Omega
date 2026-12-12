@@ -176,7 +176,6 @@ machine alias_header_lower_bound(
 ) -> u64
     requires len <= refs.length
     ensures result <= len
-    terminates?
 {
     search(refs, len, target, 0u64, len)
 
@@ -184,22 +183,29 @@ machine alias_header_lower_bound(
         refs: @[u32],
         len: u64,
         target: u32,
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires len <= refs.length && lo <= hi && hi <= len
+        requires len <= refs.length && low_index <= len && remaining_span <= len - low_index
         ensures result <= len
-        terminates?
+        terminates by remaining_span
     {
-        transition lo < hi {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match refs[mid] < target {
-                    true -> search(refs, len, target, mid + 1u64, hi),
-                    _ -> search(refs, len, target, lo, mid)
+                let remaining_after_mid: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span <= remaining_after_mid && half_span <= len - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        match refs[mid_index] < target {
+                            true -> search(refs, len, target, mid_index + 1u64, remaining_after_mid - half_span),
+                            _ -> search(refs, len, target, low_index, half_span)
+                        }
+                    }
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 }
@@ -207,9 +213,7 @@ machine alias_header_lower_bound(
 public machine tp_is_alias_header_ref(
     tp: @TypePreparation,
     reference: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = match tp.alias_header_count <= TP_CAP {
         true -> tp.alias_header_count,
         _ -> TP_CAP
@@ -221,9 +225,7 @@ public machine tp_is_alias_header_ref(
 public machine tp_retain_alias_header_ref(
     tp: @mutable TypePreparation,
     reference: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     match reference == TP_INVALID_HANDLE {
         true -> TP_ERR_INVALID,
         _ -> {
@@ -250,17 +252,17 @@ public machine tp_retain_alias_header_ref(
 
     machine shift_right(
         refs: @mutable [u32],
-        pos: u64,
-        idx: u64
+        target_slot: u64,
+        slot_index: u64
     )
-        requires refs.length == TP_CAP && pos <= idx && idx < TP_CAP
-        terminates?
+        requires refs.length == TP_CAP && target_slot <= slot_index && slot_index < TP_CAP
+        terminates by slot_index - target_slot
     {
-        transition idx > pos {
+        transition slot_index > target_slot {
             true -> {
-                let prev: u64 = idx - 1u64;
-                refs[idx] = refs[prev];
-                shift_right(refs, pos, prev)
+                let prev_slot: u64 = slot_index - 1u64;
+                refs[slot_index] = refs[prev_slot];
+                shift_right(refs, target_slot, prev_slot)
             },
             _ -> {
             }
@@ -272,9 +274,7 @@ public machine tp_lookup_generic_origin(
     tp: @TypePreparation,
     instance: u32,
     kind: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     let n: u64 = match tp.generic_origin_count <= TP_CAP {
         true -> tp.generic_origin_count,
         _ -> TP_CAP
@@ -286,17 +286,17 @@ public machine tp_lookup_generic_origin(
         len: u64,
         instance: u32,
         kind: u8,
-        i: u64
+        row_index: u64
     ) -> u32
-        requires len <= rows.length && i <= len
-        terminates?
+        requires len <= rows.length && row_index <= len
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                let row: GenericApplicationOrigin = rows[i];
+                let row: GenericApplicationOrigin = rows[row_index];
                 match row.active && row.instance == instance && row.kind == kind {
                     true -> row.application,
-                    _ -> scan(rows, len, instance, kind, i + 1u64)
+                    _ -> scan(rows, len, instance, kind, row_index + 1u64)
                 }
             },
             _ -> TP_INVALID_HANDLE
@@ -309,9 +309,7 @@ public machine tp_retain_generic_origin(
     instance: u32,
     application: u32,
     kind: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match instance == TP_INVALID_HANDLE || application == TP_INVALID_HANDLE || instance == application || kind > APP_ORIGIN_NESTED_DATA {
         true -> TP_ERR_INVALID,
         _ ->
@@ -343,9 +341,7 @@ public machine tp_retain_type_alias_app(
     application: u32,
     decl_start: u32,
     decl_end: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     match instance == TP_INVALID_HANDLE || application == TP_INVALID_HANDLE || instance == application {
         true -> TP_ERR_INVALID,
         _ -> {
@@ -381,17 +377,17 @@ public machine tp_retain_type_alias_app(
         application: u32,
         decl_start: u32,
         decl_end: u32,
-        i: u64
+        row_index: u64
     ) -> bool
-        requires len <= rows.length && i <= len
-        terminates?
+        requires len <= rows.length && row_index <= len
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                let row: TypeAliasApplicationOrigin = rows[i];
+                let row: TypeAliasApplicationOrigin = rows[row_index];
                 match row.active && row.instance == instance && row.application == application && row.decl_start == decl_start && row.decl_end == decl_end {
                     true -> true,
-                    _ -> exists_row(rows, len, instance, application, decl_start, decl_end, i + 1u64)
+                    _ -> exists_row(rows, len, instance, application, decl_start, decl_end, row_index + 1u64)
                 }
             },
             _ -> false
@@ -402,9 +398,7 @@ public machine tp_retain_type_alias_app(
 public machine tp_count_type_alias_apps(
     tp: @TypePreparation,
     instance: u32
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n: u64 = match tp.type_alias_app_count <= TP_CAP {
         true -> tp.type_alias_app_count,
         _ -> TP_CAP
@@ -415,20 +409,20 @@ public machine tp_count_type_alias_apps(
         rows: @[TypeAliasApplicationOrigin],
         len: u64,
         instance: u32,
-        i: u64,
+        row_index: u64,
         acc: u64
     ) -> u64
-        requires len <= rows.length && i <= len && acc <= i
-        terminates?
+        requires len <= rows.length && row_index <= len && acc <= row_index
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                let row: TypeAliasApplicationOrigin = rows[i];
+                let row: TypeAliasApplicationOrigin = rows[row_index];
                 let next_acc: u64 = match row.active && row.instance == instance {
                     true -> acc + 1u64,
                     _ -> acc
                 };
-                count_rows(rows, len, instance, i + 1u64, next_acc)
+                count_rows(rows, len, instance, row_index + 1u64, next_acc)
             },
             _ -> acc
         }
@@ -441,9 +435,7 @@ public machine tp_count_type_alias_apps(
 public machine tp_is_generic_node_visible(
     tp: @TypePreparation,
     handle: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     match handle == TP_INVALID_HANDLE || tp_is_alias_header_ref(tp, handle) {
         true -> false,
         _ -> {
@@ -468,17 +460,17 @@ public machine tp_is_generic_node_visible(
         rows: @[GenericApplicationOrigin],
         len: u64,
         target: u32,
-        i: u64
+        row_index: u64
     ) -> bool
-        requires len <= rows.length && i <= len
-        terminates?
+        requires len <= rows.length && row_index <= len
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                let row: GenericApplicationOrigin = rows[i];
+                let row: GenericApplicationOrigin = rows[row_index];
                 match row.active && row.application == target {
                     true -> true,
-                    _ -> is_generic_target(rows, len, target, i + 1u64)
+                    _ -> is_generic_target(rows, len, target, row_index + 1u64)
                 }
             },
             _ -> false
@@ -489,17 +481,17 @@ public machine tp_is_generic_node_visible(
         rows: @[TypeAliasApplicationOrigin],
         len: u64,
         target: u32,
-        i: u64
+        row_index: u64
     ) -> bool
-        requires len <= rows.length && i <= len
-        terminates?
+        requires len <= rows.length && row_index <= len
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                let row: TypeAliasApplicationOrigin = rows[i];
+                let row: TypeAliasApplicationOrigin = rows[row_index];
                 match row.active && row.application == target {
                     true -> true,
-                    _ -> is_alias_target(rows, len, target, i + 1u64)
+                    _ -> is_alias_target(rows, len, target, row_index + 1u64)
                 }
             },
             _ -> false
@@ -514,7 +506,6 @@ machine find_operand_owner_slot(
 ) -> u64
     requires len <= rows.length
     ensures result <= len
-    terminates?
 {
     scan(rows, len, operand, 0u64)
 
@@ -522,18 +513,18 @@ machine find_operand_owner_slot(
         rows: @[SuppliedOperandOwner],
         len: u64,
         operand: u32,
-        i: u64
+        row_index: u64
     ) -> u64
-        requires len <= rows.length && i <= len
+        requires len <= rows.length && row_index <= len
         ensures result <= len
-        terminates?
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                let row: SuppliedOperandOwner = rows[i];
+                let row: SuppliedOperandOwner = rows[row_index];
                 match row.active && row.operand == operand {
-                    true -> i,
-                    _ -> scan(rows, len, operand, i + 1u64)
+                    true -> row_index,
+                    _ -> scan(rows, len, operand, row_index + 1u64)
                 }
             },
             _ -> len
@@ -544,9 +535,7 @@ machine find_operand_owner_slot(
 public machine tp_lookup_operand_owner(
     tp: @TypePreparation,
     operand: u32
-) -> OperandOwnerLookup
-    terminates?
-{
+) -> OperandOwnerLookup {
     let n: u64 = match tp.operand_owner_count <= TP_CAP {
         true -> tp.operand_owner_count,
         _ -> TP_CAP
@@ -568,9 +557,7 @@ public machine tp_retain_operand_owner(
     tp: @mutable TypePreparation,
     operand: u32,
     declaration: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     match operand == TP_INVALID_HANDLE || declaration == TP_INVALID_HANDLE {
         true -> TP_OK,
         _ -> {
@@ -607,9 +594,7 @@ public machine tp_retain_operand_owner(
 public machine tp_retain_unresolved_operand_owner(
     tp: @mutable TypePreparation,
     operand: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     let n: u64 = match tp.operand_owner_count <= TP_CAP {
         true -> tp.operand_owner_count,
         _ -> TP_CAP
@@ -640,9 +625,7 @@ public machine tp_retain_copied_operand_owner(
     tp: @mutable TypePreparation,
     source: u32,
     destination: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     let found: OperandOwnerLookup = tp_lookup_operand_owner(tp, source);
     match found.status == OWNER_UNRESOLVED {
         true -> tp_retain_unresolved_operand_owner(tp, destination),
@@ -658,7 +641,6 @@ public machine tp_remap_operand_owners(
     map_len: u64
 )
     requires map_len <= src_decls.length && map_len <= dst_decls.length
-    terminates?
 {
     let n: u64 = match tp.operand_owner_count <= TP_CAP {
         true -> tp.operand_owner_count,
@@ -675,16 +657,16 @@ public machine tp_remap_operand_owners(
         dst_decls: @[u32],
         map_len: u64,
         decl: u32,
-        j: u64
+        map_index: u64
     ) -> u32
-        requires map_len <= src_decls.length && map_len <= dst_decls.length && j <= map_len
-        terminates?
+        requires map_len <= src_decls.length && map_len <= dst_decls.length && map_index <= map_len
+        terminates by map_len - map_index
     {
-        transition j < map_len {
+        transition map_index < map_len {
             true ->
-                match src_decls[j] == decl {
-                    true -> dst_decls[j],
-                    _ -> lookup_mapped(src_decls, dst_decls, map_len, decl, j + 1u64)
+                match src_decls[map_index] == decl {
+                    true -> dst_decls[map_index],
+                    _ -> lookup_mapped(src_decls, dst_decls, map_len, decl, map_index + 1u64)
                 },
             _ -> TP_INVALID_HANDLE
         }
@@ -696,22 +678,22 @@ public machine tp_remap_operand_owners(
         src_decls: @[u32],
         dst_decls: @[u32],
         map_len: u64,
-        i: u64
+        row_index: u64
     )
-        requires len <= rows.length && map_len <= src_decls.length && map_len <= dst_decls.length && i <= len
-        terminates?
+        requires len <= rows.length && map_len <= src_decls.length && map_len <= dst_decls.length && row_index <= len
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                match rows[i].active {
+                match rows[row_index].active {
                     true -> {
-                        let mapped: u32 = lookup_mapped(src_decls, dst_decls, map_len, rows[i].declaration, 0u64);
-                        rows[i].declaration = mapped;
+                        let mapped: u32 = lookup_mapped(src_decls, dst_decls, map_len, rows[row_index].declaration, 0u64);
+                        rows[row_index].declaration = mapped;
                     },
                     _ -> {
                     }
                 };
-                step(rows, len, src_decls, dst_decls, map_len, i + 1u64)
+                step(rows, len, src_decls, dst_decls, map_len, row_index + 1u64)
             },
             _ -> {
             }
@@ -723,9 +705,7 @@ public machine tp_has_pending_const_arg(
     tp: @TypePreparation,
     position: u32,
     original: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = match tp.pending_const_arg_count <= TP_CAP {
         true -> tp.pending_const_arg_count,
         _ -> TP_CAP
@@ -737,17 +717,17 @@ public machine tp_has_pending_const_arg(
         len: u64,
         position: u32,
         original: u32,
-        i: u64
+        row_index: u64
     ) -> bool
-        requires len <= rows.length && i <= len
-        terminates?
+        requires len <= rows.length && row_index <= len
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                let row: PendingConstArgument = rows[i];
+                let row: PendingConstArgument = rows[row_index];
                 match row.active && row.position == position && row.original == original && row.original != TP_INVALID_HANDLE {
                     true -> true,
-                    _ -> scan(rows, len, position, original, i + 1u64)
+                    _ -> scan(rows, len, position, original, row_index + 1u64)
                 }
             },
             _ -> false
@@ -759,9 +739,7 @@ public machine tp_retain_pending_const_arg(
     tp: @mutable TypePreparation,
     position: u32,
     original: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     match tp_has_pending_const_arg(tp, position, original) {
         true -> TP_OK,
         _ -> {
@@ -785,7 +763,6 @@ machine find_const_norm_slot(
 ) -> u64
     requires len <= rows.length
     ensures result <= len
-    terminates?
 {
     scan(rows, len, argument, 0u64)
 
@@ -793,18 +770,18 @@ machine find_const_norm_slot(
         rows: @[RetainedConstNorm],
         len: u64,
         argument: u32,
-        i: u64
+        row_index: u64
     ) -> u64
-        requires len <= rows.length && i <= len
+        requires len <= rows.length && row_index <= len
         ensures result <= len
-        terminates?
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                let row: RetainedConstNorm = rows[i];
+                let row: RetainedConstNorm = rows[row_index];
                 match row.active && row.argument == argument {
-                    true -> i,
-                    _ -> scan(rows, len, argument, i + 1u64)
+                    true -> row_index,
+                    _ -> scan(rows, len, argument, row_index + 1u64)
                 }
             },
             _ -> len
@@ -815,9 +792,7 @@ machine find_const_norm_slot(
 public machine tp_lookup_const_norm(
     tp: @TypePreparation,
     argument: u32
-) -> ConstNormLookup
-    terminates?
-{
+) -> ConstNormLookup {
     let n: u64 = match tp.const_norm_count <= TP_CAP {
         true -> tp.const_norm_count,
         _ -> TP_CAP
@@ -853,9 +828,7 @@ public machine tp_retain_const_norm(
     ref_start: u32,
     ref_end: u32,
     encoding_hash: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match argument == TP_INVALID_HANDLE {
         true -> TP_ERR_INVALID,
         _ -> {
@@ -891,9 +864,7 @@ public machine tp_set_const_norm_authored_expr(
     tp: @mutable TypePreparation,
     argument: u32,
     expr: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     let n: u64 = match tp.const_norm_count <= TP_CAP {
         true -> tp.const_norm_count,
         _ -> TP_CAP
@@ -916,9 +887,7 @@ public machine tp_set_const_norm_materialized_expr(
     tp: @mutable TypePreparation,
     argument: u32,
     expr: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     let n: u64 = match tp.const_norm_count <= TP_CAP {
         true -> tp.const_norm_count,
         _ -> TP_CAP
@@ -945,9 +914,7 @@ public machine tp_replace_type_occurrence(
     tp: @mutable TypePreparation,
     destination: u32,
     source: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     match destination == TP_INVALID_HANDLE || source == TP_INVALID_HANDLE || destination == source {
         true -> TP_ERR_INVALID,
         _ -> {
@@ -981,9 +948,7 @@ public machine tp_replace_type_occurrence(
         tp: @mutable TypePreparation,
         destination: u32,
         source: u32
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let n: u64 = match tp.operand_owner_count <= TP_CAP {
             true -> tp.operand_owner_count,
             _ -> TP_CAP
@@ -1021,9 +986,7 @@ public machine tp_replace_type_occurrence(
         tp: @mutable TypePreparation,
         destination: u32,
         source: u32
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let closed_app: u32 = tp_lookup_generic_origin(tp, source, APP_ORIGIN_CLOSED_INSTANCE);
         let nested_app: u32 = tp_lookup_generic_origin(tp, source, APP_ORIGIN_NESTED_DATA);
         let n: u64 = match tp.generic_origin_count <= TP_CAP {
@@ -1049,21 +1012,21 @@ public machine tp_replace_type_occurrence(
         rows: @mutable [GenericApplicationOrigin],
         len: u64,
         destination: u32,
-        i: u64
+        row_index: u64
     )
-        requires len <= rows.length && i <= len
-        terminates?
+        requires len <= rows.length && row_index <= len
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                match rows[i].active && rows[i].instance == destination {
+                match rows[row_index].active && rows[row_index].instance == destination {
                     true -> {
-                        rows[i].active = false;
+                        rows[row_index].active = false;
                     },
                     _ -> {
                     }
                 };
-                clear_generic_dest(rows, len, destination, i + 1u64)
+                clear_generic_dest(rows, len, destination, row_index + 1u64)
             },
             _ -> {
             }
@@ -1096,9 +1059,7 @@ public machine tp_replace_type_occurrence(
         tp: @mutable TypePreparation,
         destination: u32,
         source: u32
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let n: u64 = match tp.const_norm_count <= TP_CAP {
             true -> tp.const_norm_count,
             _ -> TP_CAP
@@ -1140,9 +1101,7 @@ public machine tp_replace_type_occurrence(
         tp: @mutable TypePreparation,
         destination: u32,
         source: u32
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let orig_n: u64 = match tp.pending_const_arg_count <= TP_CAP {
             true -> tp.pending_const_arg_count,
             _ -> TP_CAP
@@ -1155,21 +1114,21 @@ public machine tp_replace_type_occurrence(
         rows: @mutable [PendingConstArgument],
         len: u64,
         destination: u32,
-        i: u64
+        row_index: u64
     )
-        requires len <= rows.length && i <= len
-        terminates?
+        requires len <= rows.length && row_index <= len
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                match rows[i].active && rows[i].position == destination {
+                match rows[row_index].active && rows[row_index].position == destination {
                     true -> {
-                        rows[i].active = false;
+                        rows[row_index].active = false;
                     },
                     _ -> {
                     }
                 };
-                clear_pending_dest(rows, len, destination, i + 1u64)
+                clear_pending_dest(rows, len, destination, row_index + 1u64)
             },
             _ -> {
             }
@@ -1181,14 +1140,14 @@ public machine tp_replace_type_occurrence(
         orig_n: u64,
         destination: u32,
         source: u32,
-        i: u64
+        row_index: u64
     ) -> u8
-        requires orig_n <= TP_CAP && i <= orig_n
-        terminates?
+        requires orig_n <= TP_CAP && row_index <= orig_n
+        terminates by orig_n - row_index
     {
-        transition i < orig_n {
+        transition row_index < orig_n {
             true -> {
-                let row: PendingConstArgument = tp.pending_const_args[i];
+                let row: PendingConstArgument = tp.pending_const_args[row_index];
                 match row.active && row.position == source {
                     true -> {
                         let cur_n: u64 = tp.pending_const_arg_count;
@@ -1197,11 +1156,11 @@ public machine tp_replace_type_occurrence(
                             _ -> {
                                 tp.pending_const_args[cur_n] = PendingConstArgument { position: destination, original: row.original, active: true };
                                 tp.pending_const_arg_count = cur_n + 1u64;
-                                copy_pending_src(tp, orig_n, destination, source, i + 1u64)
+                                copy_pending_src(tp, orig_n, destination, source, row_index + 1u64)
                             }
                         }
                     },
-                    _ -> copy_pending_src(tp, orig_n, destination, source, i + 1u64)
+                    _ -> copy_pending_src(tp, orig_n, destination, source, row_index + 1u64)
                 }
             },
             _ -> TP_OK
@@ -1212,9 +1171,7 @@ public machine tp_replace_type_occurrence(
         tp: @mutable TypePreparation,
         destination: u32,
         source: u32
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let orig_n: u64 = match tp.type_alias_app_count <= TP_CAP {
             true -> tp.type_alias_app_count,
             _ -> TP_CAP
@@ -1227,21 +1184,21 @@ public machine tp_replace_type_occurrence(
         rows: @mutable [TypeAliasApplicationOrigin],
         len: u64,
         destination: u32,
-        i: u64
+        row_index: u64
     )
-        requires len <= rows.length && i <= len
-        terminates?
+        requires len <= rows.length && row_index <= len
+        terminates by len - row_index
     {
-        transition i < len {
+        transition row_index < len {
             true -> {
-                match rows[i].active && rows[i].instance == destination {
+                match rows[row_index].active && rows[row_index].instance == destination {
                     true -> {
-                        rows[i].active = false;
+                        rows[row_index].active = false;
                     },
                     _ -> {
                     }
                 };
-                clear_alias_dest(rows, len, destination, i + 1u64)
+                clear_alias_dest(rows, len, destination, row_index + 1u64)
             },
             _ -> {
             }
@@ -1253,14 +1210,14 @@ public machine tp_replace_type_occurrence(
         orig_n: u64,
         destination: u32,
         source: u32,
-        i: u64
+        row_index: u64
     ) -> u8
-        requires orig_n <= TP_CAP && i <= orig_n
-        terminates?
+        requires orig_n <= TP_CAP && row_index <= orig_n
+        terminates by orig_n - row_index
     {
-        transition i < orig_n {
+        transition row_index < orig_n {
             true -> {
-                let row: TypeAliasApplicationOrigin = tp.type_alias_apps[i];
+                let row: TypeAliasApplicationOrigin = tp.type_alias_apps[row_index];
                 match row.active && row.instance == source {
                     true -> {
                         let cur_n: u64 = tp.type_alias_app_count;
@@ -1275,11 +1232,11 @@ public machine tp_replace_type_occurrence(
                                     active: true
                                 };
                                 tp.type_alias_app_count = cur_n + 1u64;
-                                copy_alias_src(tp, orig_n, destination, source, i + 1u64)
+                                copy_alias_src(tp, orig_n, destination, source, row_index + 1u64)
                             }
                         }
                     },
-                    _ -> copy_alias_src(tp, orig_n, destination, source, i + 1u64)
+                    _ -> copy_alias_src(tp, orig_n, destination, source, row_index + 1u64)
                 }
             },
             _ -> TP_OK
