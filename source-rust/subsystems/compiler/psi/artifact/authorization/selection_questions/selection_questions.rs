@@ -874,7 +874,7 @@ pub fn validate_selection_questions(
                 if !body
                     .blocks
                     .iter()
-                    .any(|block| block.terminator.successor_edges().contains(&(*edge, *head)))
+                    .any(|block| block.terminator.has_successor_edge(*edge, *head))
                 {
                     return Err("folded selection has no actual head edge".into());
                 }

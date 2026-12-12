@@ -567,10 +567,20 @@ impl Terminator {
             .map(|successor| (successor.edge, successor.target))
     }
 
-    pub fn successor_edges(&self) -> Vec<(EdgeId, BlockId)> {
+    pub fn successor_edge_iter(&self) -> impl Iterator<Item = (EdgeId, BlockId)> + '_ {
         self.successors()
             .map(|successor| (successor.edge, successor.target))
-            .collect()
+    }
+
+    pub fn has_successor_edge(&self, edge: EdgeId, target: BlockId) -> bool {
+        self.successor_edge_iter()
+            .any(|(candidate_edge, candidate_target)| {
+                candidate_edge == edge && candidate_target == target
+            })
+    }
+
+    pub fn successor_edges(&self) -> Vec<(EdgeId, BlockId)> {
+        self.successor_edge_iter().collect()
     }
 
     pub fn successor_targets(&self) -> Vec<BlockId> {
@@ -676,5 +686,12 @@ mod tests {
             .map(|projection| projection.root)
             .collect();
         assert_eq!(all_roots, vec![place(1), place(2), place(3), place(4)]);
+        assert!(terminator.has_successor_edge(edge(1), block(2)));
+        assert!(terminator.has_successor_edge(edge(2), block(3)));
+        assert!(!terminator.has_successor_edge(edge(1), block(3)));
+        assert_eq!(
+            terminator.successor_edge_iter().collect::<Vec<_>>(),
+            terminator.successor_edges()
+        );
     }
 }
