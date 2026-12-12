@@ -246,8 +246,61 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
             (slice_slot >= first) && (slice_slot < first + self.state_parameter_count(state)) &&
             (omega_slice_element(self.parameter_type(source, slice_slot)) > 0) {
             true -> remember(slot, 5, slice_slot, scale, acc_offset)
+            _ -> difference_record_field(slot, kind, slice_slot, member, scale, acc_offset)
+        }
+    }
+    machine difference_record_field(
+        slot: i32, kind: i32, rec_slot: i32, member: OmegaRelativeSpan,
+        scale: i32, acc_offset: i32
+    ) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (rec_slot >= first) && (rec_slot < first + self.state_parameter_count(state)) &&
+            (rec_slot != slot) {
+            true -> difference_record_type(slot, kind, rec_slot, self.parameter_type(source, rec_slot), member, scale, acc_offset)
             _ -> unsupported()
         }
+    }
+    machine difference_record_type(
+        slot: i32, kind: i32, rec_slot: i32, ptype: i32, member: OmegaRelativeSpan,
+        scale: i32, acc_offset: i32
+    ) {
+        transition (ptype >= 100000) && (ptype < 104096) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(rec_slot)].is_mutable == 0) {
+            true -> difference_record_lookup(slot, kind, rec_slot, ptype - 100000, member, scale, acc_offset)
+            _ -> difference_shared_record(slot, kind, rec_slot, ptype, member, scale, acc_offset)
+        }
+    }
+    machine difference_shared_record(
+        slot: i32, kind: i32, rec_slot: i32, ptype: i32, member: OmegaRelativeSpan,
+        scale: i32, acc_offset: i32
+    ) {
+        transition (ptype >= 400000) && (ptype < 404096) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(rec_slot)].is_mutable == 0) {
+            true -> difference_record_lookup(slot, kind, rec_slot, ptype - 400000, member, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine difference_record_lookup(
+        slot: i32, kind: i32, rec_slot: i32, rec_id: i32, member: OmegaRelativeSpan,
+        scale: i32, acc_offset: i32
+    ) {
+        transition self.has_known_layout(rec_id) {
+            1 -> difference_record_member(slot, kind, rec_slot, self.resolve_field(source, rec_id, member.start, member.end), scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine difference_record_member(
+        slot: i32, kind: i32, rec_slot: i32, field: i32, scale: i32, acc_offset: i32
+    ) {
+        transition (field >= 0) && (self.field_types[field] == kind) {
+            true -> remember_record_field(slot, rec_slot, self.field_offsets[field], field, scale, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine remember_record_field(slot: i32, rec_slot: i32, foff: i32, field: i32, scale: i32, acc_offset: i32) {
+        self.rank_limit_offsets[state] = foff;
+        self.rank_limit_fields[state] = field;
+        transition true { true -> remember(slot, 6, rec_slot, scale, acc_offset) }
     }
     machine subject(row: OmegaMachineClauseSyntax, name: OmegaRelativeSpan) {
         let slot: i32 = self.value_cell(source, state, 0, name.start, name.end);
@@ -577,6 +630,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             3 -> check_const(slot, kind, limit, scale, offset)
             4 -> check_param(slot, kind, limit, scale, offset)
             5 -> check_slice(slot, kind, limit, scale, offset)
+            6 -> check_record_field(slot, kind, limit, scale, offset)
             _ -> linear_step(slot, kind, limit, scale, offset)
         }
     }
@@ -595,6 +649,12 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
     }
     machine check_slice(slot: i32, kind: i32, limit: i32, scale: i32, offset: i32) {
         transition self.parameter_order(source, state, 0, slot, 0, limit, 8, -1, 0, 0) {
+            1 -> linear_step(slot, kind, limit, scale, offset)
+            _ -> reject()
+        }
+    }
+    machine check_record_field(slot: i32, kind: i32, limit: i32, scale: i32, offset: i32) {
+        transition self.entry_order_path(state, slot, 0, limit, self.rank_limit_offsets[state], self.rank_limit_fields[state], 0) {
             1 -> linear_step(slot, kind, limit, scale, offset)
             _ -> reject()
         }
@@ -774,6 +834,9 @@ machine OmegaScalarCompiler::base_rank_change(
         4 -> difference_param(arg_value, entry_slot, self.rank_limits[caller],
             self.rank_limits[target] - self.state_first_parameter(target))
         5 -> increasing_slice(arg_value, entry_slot, self.rank_limits[caller],
+            self.rank_limits[target] - self.state_first_parameter(target))
+        6 -> increasing_record_field(arg_value, entry_slot, self.rank_limits[caller],
+            self.rank_limit_offsets[caller], self.rank_limit_fields[caller],
             self.rank_limits[target] - self.state_first_parameter(target))
         _ -> return OmegaRankChange::Unknown
     }
@@ -984,6 +1047,71 @@ machine OmegaScalarCompiler::base_rank_change(
     machine increasing_slice_add(row: OmegaBinaryExpressionSyntax, current: i32, caller_slice: i32) {
         transition (self.rank_positive_step(source, caller, before, row, current, guard, truth) == 1) &&
             (self.parameter_order(source, caller, before, current, 0, caller_slice, 8, guard, truth, 1) == 1) {
+            true -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_record_field(
+        value: i32, current: i32, caller_rec: i32, caller_off: i32, caller_field: i32, target_rec_offset: i32
+    ) {
+        transition (caller_rec >= 0) && (target_rec_offset >= 0) && (target_rec_offset < count) &&
+            (self.rank_limit_offsets[target] == caller_off) && (self.rank_limit_fields[target] == caller_field) &&
+            (self.preserve_entry_place(caller, before, caller_rec, caller_off) == 1) {
+            true -> increasing_record_arg(value, current, caller_rec, caller_off, caller_field,
+                self.parser.call_arguments[first + target_rec_offset])
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_record_arg(
+        value: i32, current: i32, caller_rec: i32, caller_off: i32, caller_field: i32, rec_arg: i32
+    ) {
+        transition self.value_kinds[rec_arg] {
+            OmegaCheckedValueKind::ForwardedReference -> increasing_record_same(
+                value, current, caller_rec, caller_off, caller_field, self.value_payloads[rec_arg] == caller_rec)
+            OmegaCheckedValueKind::Place -> increasing_record_same(
+                value, current, caller_rec, caller_off, caller_field,
+                (self.place_roots[rec_arg] == caller_rec) && (self.place_offsets[rec_arg] == 0) &&
+                (self.place_fields[rec_arg] < 0) && (self.place_indirect[rec_arg] == 0))
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_record_same(
+        value: i32, current: i32, caller_rec: i32, caller_off: i32, caller_field: i32, matched: i32
+    ) {
+        transition matched {
+            1 -> increasing_record_actual(value, current, caller_rec, caller_off, caller_field)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_record_actual(
+        value: i32, current: i32, caller_rec: i32, caller_off: i32, caller_field: i32
+    ) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place -> equal(value, current)
+            OmegaCheckedValueKind::ExactAddition -> increasing_record_add(
+                self.parser.binary_expressions[self.value_payloads[value]], current, caller_rec, caller_off, caller_field)
+            OmegaCheckedValueKind::ExactWordArithmetic -> increasing_record_word(
+                self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_rec, caller_off, caller_field)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> increasing_record_word(
+                self.parser.binary_expressions[self.parser.expressions[value].payload0], current, caller_rec, caller_off, caller_field)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_record_word(
+        row: OmegaBinaryExpressionSyntax, current: i32, caller_rec: i32, caller_off: i32, caller_field: i32
+    ) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> increasing_record_add(row, current, caller_rec, caller_off, caller_field)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine increasing_record_add(
+        row: OmegaBinaryExpressionSyntax, current: i32, caller_rec: i32, caller_off: i32, caller_field: i32
+    ) {
+        transition (self.rank_positive_step(source, caller, before, row, current, guard, truth) == 1) &&
+            ((self.parameter_order(source, caller, before, current, 0, caller_rec, caller_off, guard, truth, 1) == 1) ||
+             ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::PlaceOrder(current, 0, -1, caller_rec, caller_off, caller_field, 1), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(caller, before, OmegaGuardGoal::PlaceOrder(current, 0, -1, caller_rec, caller_off, caller_field, 1)) == 1)) {
             true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }

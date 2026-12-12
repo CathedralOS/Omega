@@ -175,8 +175,67 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     }
     machine rhs(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
         transition right.kind {
-            OmegaExpressionKind::Integer -> scan(kind, row, right)
-            OmegaExpressionKind::Path -> param_bound(kind, row)
+            OmegaExpressionKind::Integer -> scan_word(kind, row)
+            OmegaExpressionKind::Path -> path_or_const(kind, row)
+            _ -> return
+        }
+    }
+    machine path_or_const(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.resolve_exit_const_word(source, state_index, row.right, kind) {
+            1 -> apply_word(row.operator, self.literal_value, self.literal_high)
+            _ -> param_bound(kind, row)
+        }
+    }
+    machine scan_word(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.resolve_exit_const_word(source, state_index, row.right, kind) {
+            1 -> apply_word(row.operator, self.literal_value, self.literal_high)
+            _ -> return
+        }
+    }
+    machine apply_word(op: OmegaBinaryOperatorKind, low: i32, high: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> apply_word_upper(low, high, 0, low, high)
+            OmegaBinaryOperatorKind::Equal -> apply_word_upper(low, high, 1, low, high)
+            OmegaBinaryOperatorKind::Less -> apply_word_below(low, high)
+            OmegaBinaryOperatorKind::GreaterEqual -> apply_small_only(op, low, high)
+            OmegaBinaryOperatorKind::Greater -> apply_small_only(op, low, high)
+            _ -> return
+        }
+    }
+    machine apply_word_below(low: i32, high: i32) {
+        transition (low != 0) || (high != 0) {
+            true -> apply_word_upper(omega_previous_limb(low), omega_previous_high(low, high), 0, low, high)
+            _ -> return
+        }
+    }
+    machine apply_word_upper(hi_low: i32, hi_high: i32, exact: i32, orig_low: i32, orig_high: i32) {
+        transition ((self.result_bound_flags[state_index] & 4) == 0) ||
+            (omega_word_at_most(hi_low, hi_high, self.result_word_max_low[state_index], self.result_word_max_high[state_index]) == 1) {
+            true -> set_word_max(hi_low, hi_high, exact, orig_low, orig_high)
+            _ -> apply_word_small(hi_low, hi_high, exact, orig_low, orig_high)
+        }
+    }
+    machine set_word_max(hi_low: i32, hi_high: i32, exact: i32, orig_low: i32, orig_high: i32) {
+        self.result_word_max_low[state_index] = hi_low;
+        self.result_word_max_high[state_index] = hi_high;
+        self.result_bound_flags[state_index] = self.result_bound_flags[state_index] | 4;
+        transition true { true -> apply_word_small(hi_low, hi_high, exact, orig_low, orig_high) }
+    }
+    machine apply_word_small(hi_low: i32, hi_high: i32, exact: i32, orig_low: i32, orig_high: i32) {
+        transition (hi_high == 0) && (hi_low >= 0) {
+            true -> apply_word_tighten(hi_low, exact)
+            _ -> return
+        }
+    }
+    machine apply_word_tighten(hi_low: i32, exact: i32) {
+        transition exact {
+            1 -> tighten(hi_low, hi_low)
+            _ -> tighten(0, hi_low)
+        }
+    }
+    machine apply_small_only(op: OmegaBinaryOperatorKind, low: i32, high: i32) {
+        transition (high == 0) && (low >= 0) {
+            true -> apply(op, low)
             _ -> return
         }
     }
@@ -223,13 +282,6 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         self.result_param_upper[state_index] = offset;
         self.result_param_strict[state_index] = strict;
     }
-    machine scan(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
-        self.scan_integer(source, right, kind);
-        transition (self.literal_status == 1) && (self.literal_value >= 0) {
-            true -> apply(row.operator, self.literal_value)
-            _ -> return
-        }
-    }
     machine apply(op: OmegaBinaryOperatorKind, value: i32) {
         transition op {
             OmegaBinaryOperatorKind::LessEqual -> tighten(0, value)
@@ -264,6 +316,60 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     }
     machine set_max(hi: i32) {
         self.result_bound_max[state_index] = hi;
+    }
+}
+
+// Resolve an integer literal or non-shadowed constant path in an unsigned exit
+// bound into `(self.literal_value, self.literal_high)` without recording errors.
+machine OmegaScalarCompiler::resolve_exit_const_word(
+    @mutable self, source: @[u8], state_index: i32, expr: i32, kind: i32
+) -> i32 {
+    let node: OmegaExpressionSyntax = self.parser.expressions[expr];
+    transition node.kind {
+        OmegaExpressionKind::Integer -> lit(node)
+        OmegaExpressionKind::Path -> path_kind(node)
+        _ -> return 0
+    }
+    machine lit(node: OmegaExpressionSyntax) {
+        self.scan_integer(source, node, kind);
+        transition self.literal_status {
+            1 -> small_lit()
+            5 -> return 1
+            _ -> return 0
+        }
+    }
+    machine small_lit() {
+        self.literal_high = 0;
+        return self.literal_value >= 0;
+    }
+    machine path_kind(node: OmegaExpressionSyntax) {
+        transition node.path_kind {
+            OmegaPathExpressionKind::Name -> path_name(node)
+            _ -> return 0
+        }
+    }
+    machine path_name(node: OmegaExpressionSyntax) {
+        transition (node.payload1 == 1) && (node.payload2 == 0) && (node.payload3 == 1) {
+            true -> path_shadow(self.parser.members[node.payload0])
+            _ -> return 0
+        }
+    }
+    machine path_shadow(name: OmegaRelativeSpan) {
+        transition self.value_cell(source, state_index, 0, name.start, name.end) >= 0 {
+            true -> return 0
+            _ -> path_const(self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const))
+        }
+    }
+    machine path_const(const_idx: i32) {
+        transition (const_idx >= 0) && (self.const_types[const_idx] == kind) {
+            true -> set_const(const_idx)
+            _ -> return 0
+        }
+    }
+    machine set_const(const_idx: i32) {
+        self.literal_value = self.const_lows[const_idx];
+        self.literal_high = self.const_highs[const_idx];
+        return 1;
     }
 }
 
@@ -464,17 +570,33 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(@mutable self, source
         }
     }
     machine rhs(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
-        transition right.kind {
-            OmegaExpressionKind::Integer -> scan(kind, row, right)
+        transition self.resolve_exit_const_word(source, state_index, row.right, kind) {
+            1 -> word_interval(row.operator, self.literal_value, self.literal_high)
             _ -> return 0
         }
     }
-    machine scan(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
-        self.scan_integer(source, right, kind);
-        transition (self.literal_status == 1) && (self.literal_value >= 0) {
-            true -> interval(row.operator, self.literal_value)
+    machine word_interval(op: OmegaBinaryOperatorKind, low: i32, high: i32) {
+        transition (high == 0) && (low >= 0) {
+            true -> interval(op, low)
+            _ -> word_op(op, low, high)
+        }
+    }
+    machine word_op(op: OmegaBinaryOperatorKind, low: i32, high: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> word_ceiling_ok(low, high)
+            OmegaBinaryOperatorKind::Less -> word_below_ok(low, high)
             _ -> return 0
         }
+    }
+    machine word_below_ok(low: i32, high: i32) {
+        transition (low != 0) || (high != 0) {
+            true -> word_ceiling_ok(omega_previous_limb(low), omega_previous_high(low, high))
+            _ -> return 0
+        }
+    }
+    machine word_ceiling_ok(hi_low: i32, hi_high: i32) {
+        return ((self.result_bound_flags[target] & 4) != 0) &&
+            (omega_word_at_most(self.result_word_max_low[target], self.result_word_max_high[target], hi_low, hi_high) == 1);
     }
     machine interval(op: OmegaBinaryOperatorKind, value: i32) {
         transition op {
@@ -658,8 +780,90 @@ machine OmegaScalarCompiler::prove_result_predicate(
     machine literal(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32,
         is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
         transition right.kind {
-            OmegaExpressionKind::Integer -> scan(row, right, kind, is_result, root, off, ext, field)
-            OmegaExpressionKind::Path -> param_upper(row, kind, is_result)
+            OmegaExpressionKind::Integer -> scan_word(row, kind, is_result, root, off, ext, field)
+            OmegaExpressionKind::Path -> path_or_const(row, kind, is_result, root, off, ext, field)
+            _ -> unsupported()
+        }
+    }
+    machine path_or_const(row: OmegaBinaryExpressionSyntax, kind: i32,
+        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
+        transition self.resolve_exit_const_word(source, state_index, row.right, kind) {
+            1 -> word_interval(row.operator, self.literal_value, self.literal_high, kind, is_result, root, off, ext, field)
+            _ -> param_upper(row, kind, is_result)
+        }
+    }
+    machine scan_word(row: OmegaBinaryExpressionSyntax, kind: i32,
+        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
+        transition self.resolve_exit_const_word(source, state_index, row.right, kind) {
+            1 -> word_interval(row.operator, self.literal_value, self.literal_high, kind, is_result, root, off, ext, field)
+            _ -> unsupported()
+        }
+    }
+    machine word_interval(op: OmegaBinaryOperatorKind, low: i32, high: i32, kind: i32,
+        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
+        transition (high == 0) && (low >= 0) {
+            true -> interval(op, low, kind, is_result, root, off, ext, field)
+            _ -> word_op(op, low, high, kind, is_result, root, off, field)
+        }
+    }
+    machine word_op(op: OmegaBinaryOperatorKind, low: i32, high: i32, kind: i32,
+        is_result: i32, root: i32, off: i32, field: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> prove_word_upper(low, high, kind, is_result, root, off, field)
+            OmegaBinaryOperatorKind::Less -> word_below(low, high, kind, is_result, root, off, field)
+            OmegaBinaryOperatorKind::GreaterEqual -> prove_word_lower(low, high, is_result)
+            OmegaBinaryOperatorKind::Greater -> word_above(low, high, is_result)
+            OmegaBinaryOperatorKind::Equal -> prove_word_exact(low, high, is_result)
+            _ -> unsupported()
+        }
+    }
+    machine word_below(low: i32, high: i32, kind: i32, is_result: i32, root: i32, off: i32, field: i32) {
+        transition (low != 0) || (high != 0) {
+            true -> prove_word_upper(omega_previous_limb(low), omega_previous_high(low, high), kind, is_result, root, off, field)
+            _ -> contradicted()
+        }
+    }
+    machine word_above(low: i32, high: i32, is_result: i32) {
+        transition (low != -1) || (high != -1) {
+            true -> prove_word_lower(omega_next_limb(low), omega_next_high(low, high), is_result)
+            _ -> contradicted()
+        }
+    }
+    machine prove_word_upper(low: i32, high: i32, kind: i32, is_result: i32, root: i32, off: i32, field: i32) {
+        transition is_result {
+            1 -> prove_word_result_upper(low, high)
+            _ -> prove_word_place_upper(low, high, kind, root, off, field)
+        }
+    }
+    machine prove_word_result_upper(low: i32, high: i32) {
+        transition self.prove_word_ceiling(source, state_index, before, result_expression,
+            low, high, self.value_guard.condition, self.value_guard.truth) {
+            1 -> return 1
+            _ -> unsupported()
+        }
+    }
+    machine prove_word_place_upper(low: i32, high: i32, kind: i32, root: i32, off: i32, field: i32) {
+        transition self.prove_word_place(source, state_index, before, root, off, field, kind,
+            low, high, self.value_guard.condition, self.value_guard.truth) {
+            1 -> return 1
+            _ -> unsupported()
+        }
+    }
+    machine prove_word_lower(low: i32, high: i32, is_result: i32) {
+        transition (is_result == 1) &&
+            (self.prove_word_floor(source, state_index, before, result_expression,
+                low, high, self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> return 1
+            _ -> unsupported()
+        }
+    }
+    machine prove_word_exact(low: i32, high: i32, is_result: i32) {
+        transition (is_result == 1) &&
+            (self.prove_word_ceiling(source, state_index, before, result_expression,
+                low, high, self.value_guard.condition, self.value_guard.truth) == 1) &&
+            (self.prove_word_floor(source, state_index, before, result_expression,
+                low, high, self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> return 1
             _ -> unsupported()
         }
     }
@@ -702,14 +906,6 @@ machine OmegaScalarCompiler::prove_result_predicate(
             (self.prove_result_param_upper(source, state_index, before, result_expression,
                 slot, 1, strict, self.value_guard.condition, self.value_guard.truth, 8) == 1) {
             true -> return 1
-            _ -> unsupported()
-        }
-    }
-    machine scan(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32,
-        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
-        self.scan_integer(source, right, kind);
-        transition (self.literal_status == 1) && (self.literal_value >= 0) {
-            true -> interval(row.operator, self.literal_value, kind, is_result, root, off, ext, field)
             _ -> unsupported()
         }
     }

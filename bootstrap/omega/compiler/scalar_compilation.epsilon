@@ -288,6 +288,8 @@ data OmegaScalarCompiler {
     result_bound_min: [i32; 16384];
     result_bound_max: [i32; 16384];
     result_bound_flags: [i32; 16384];
+    result_word_max_low: [i32; 16384];
+    result_word_max_high: [i32; 16384];
     result_param_upper: [i32; 16384];
     result_param_strict: [i32; 16384];
     result_param_lower: [i32; 16384];
@@ -384,6 +386,8 @@ data OmegaScalarCompiler {
     // 0 = Descending, 1 = IncreasingTo(const), 2 = IncreasingTo(param).
     rank_kinds: [i32; 16384];
     rank_limits: [i32; 16384];
+    rank_limit_offsets: [i32; 16384];
+    rank_limit_fields: [i32; 16384];
     rank_scales: [i32; 16384];
     rank_offsets: [i32; 16384];
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
@@ -5047,11 +5051,15 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.rank_slots[index] = -1;
         self.rank_kinds[index] = 0;
         self.rank_limits[index] = -1;
+        self.rank_limit_offsets[index] = 0;
+        self.rank_limit_fields[index] = -1;
         self.rank_scales[index] = 1;
         self.rank_offsets[index] = 0;
         self.result_bound_min[index] = -1;
         self.result_bound_max[index] = -1;
         self.result_bound_flags[index] = 0;
+        self.result_word_max_low[index] = 0;
+        self.result_word_max_high[index] = 0;
         self.result_param_upper[index] = -1;
         self.result_param_strict[index] = 0;
         self.result_param_lower[index] = -1;

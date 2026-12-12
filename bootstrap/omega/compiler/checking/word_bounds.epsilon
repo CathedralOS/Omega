@@ -119,9 +119,18 @@ machine OmegaScalarCompiler::prove_word_ceiling(
             OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
             OmegaCheckedValueKind::Literal -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
             OmegaCheckedValueKind::WideLiteral -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
+            OmegaCheckedValueKind::Call -> call_ceiling(self.value_payloads[expression])
             OmegaCheckedValueKind::ExactAddition -> arithmetic()
             OmegaCheckedValueKind::ExactWordArithmetic -> arithmetic()
             OmegaCheckedValueKind::WidthBoundArithmetic -> arithmetic()
+            _ -> small()
+        }
+    }
+    machine call_ceiling(callee: i32) {
+        transition (callee >= 0) && (callee < 16384) &&
+            ((self.result_bound_flags[callee] & 4) != 0) &&
+            (omega_word_at_most(self.result_word_max_low[callee], self.result_word_max_high[callee], maximum, cap_high) == 1) {
+            true -> return 1
             _ -> small()
         }
     }

@@ -891,7 +891,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine variable_terms(index: i32, relation: OmegaSumRelation, a: i32, b: i32, limit: i32) {
         transition (stable_only == 0) || ((self.stable_bound_argument(state_index, b) == 1) &&
             (self.stable_bound_argument(state_index, limit) == 1)) {
-            true -> proved_order(index, self.prove_variable_sum(state_index, a, b, limit, relation, guard, truth))
+            true -> proved_order(index, self.prove_variable_sum(state_index, before, a, b, limit, relation, guard, truth))
             _ -> unsupported()
         }
     }
