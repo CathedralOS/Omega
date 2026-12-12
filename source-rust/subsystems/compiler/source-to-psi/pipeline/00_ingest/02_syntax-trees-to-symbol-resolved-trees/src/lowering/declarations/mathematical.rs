@@ -35,7 +35,11 @@ pub(crate) fn lower_mathematical_definitions(
     lowerer: &mut Lowerer,
     syntax: &SyntaxTrees,
 ) -> Result<(), Vec<Diagnostic>> {
-    for handle in syntax.root_mathematical_definition_handles() {
+    let handles = syntax.root_mathematical_definition_handles();
+    if handles.is_empty() {
+        return Ok(());
+    }
+    for handle in handles {
         let inputs = crate::lowering::type_inputs::TypeInputScope::new(lowerer);
         let owner = crate::names::runtime_callable_scopes::CallableScopeOwner::Mathematical(
             lowerer.symbol_resolved_trees.mathematical_definitions.len(),
@@ -59,15 +63,17 @@ pub(crate) fn lower_mathematical_definitions(
     Ok(())
 }
 
-fn lower_mathematical_definition(
+fn lower_mathematical_parameters(
     lowerer: &mut Lowerer,
     syntax: &SyntaxTrees,
-    definition: &syntax::item::MathematicalDefinition,
-) -> Result<MathematicalDefinition, Diagnostic> {
-    let binders = lower_type_parameters(lowerer, syntax, definition.type_parameters)?;
-
-    let mut parameters = Vec::new();
-    for handle in syntax.items.mathematical_parameters(definition.parameters) {
+    source: arena::HandleSpan<syntax::item::MathematicalParameterHandle>,
+) -> Result<arena::HandleSpan<MathematicalParameter>, Diagnostic> {
+    let handles = syntax.items.mathematical_parameters(source);
+    if handles.is_empty() {
+        return Ok(arena::HandleSpan::empty());
+    }
+    let mut parameters = Vec::with_capacity(handles.len());
+    for handle in handles {
         let parameter = syntax.items.mathematical_parameter(*handle);
         parameters.push(MathematicalParameter {
             symbol: SymbolHandle::invalid(),
@@ -76,13 +82,21 @@ fn lower_mathematical_definition(
             ty: lower_mathematical_type(lowerer, syntax, parameter.ty)?,
         });
     }
-    let parameters = lowerer
+    Ok(lowerer
         .symbol_resolved_trees
         .tables
         .declarations
         .mathematical_parameters
-        .insert_many(parameters);
+        .insert_many(parameters))
+}
 
+fn lower_mathematical_definition(
+    lowerer: &mut Lowerer,
+    syntax: &SyntaxTrees,
+    definition: &syntax::item::MathematicalDefinition,
+) -> Result<MathematicalDefinition, Diagnostic> {
+    let binders = lower_type_parameters(lowerer, syntax, definition.type_parameters)?;
+    let parameters = lower_mathematical_parameters(lowerer, syntax, definition.parameters)?;
     let result = lower_mathematical_type(lowerer, syntax, definition.result)?;
 
     let body = match definition.body {
@@ -101,22 +115,7 @@ fn lower_mathematical_definition(
         }
         syntax::item::MathematicalDefinitionBody::DependentArrow { binders, body } => {
             use crate::declaration_selection::AuthoredDeclarationSelectionExposure as Exposure;
-            let mut arrow_binders = Vec::new();
-            for handle in syntax.items.mathematical_parameters(binders) {
-                let parameter = syntax.items.mathematical_parameter(*handle);
-                arrow_binders.push(MathematicalParameter {
-                    symbol: SymbolHandle::invalid(),
-                    name: lower_name(syntax, &parameter.name),
-                    relevance: parameter.relevance,
-                    ty: lower_mathematical_type(lowerer, syntax, parameter.ty)?,
-                });
-            }
-            let arrow_binders = lowerer
-                .symbol_resolved_trees
-                .tables
-                .declarations
-                .mathematical_parameters
-                .insert_many(arrow_binders);
+            let arrow_binders = lower_mathematical_parameters(lowerer, syntax, binders)?;
             let exposure = if definition.is_public {
                 Exposure::PublicInterface
             } else {
@@ -170,14 +169,19 @@ pub(crate) fn lower_mathematical_type(
             codomain: lower_mathematical_type(lowerer, syntax, *codomain)?,
         },
         syntax::item::MathematicalTypeNode::Application { callee, arguments } => {
-            let arguments = syntax_expressions(syntax)
-                .expression_handles(*arguments)
-                .iter()
-                .map(|argument| lower_expression_into_table(lowerer, syntax, *argument))
-                .collect::<Result<Vec<_>, Diagnostic>>()?;
+            let source_arguments = syntax_expressions(syntax).expression_handles(*arguments);
+            let arguments = if source_arguments.is_empty() {
+                arena::HandleSpan::empty()
+            } else {
+                let mut lowered = Vec::with_capacity(source_arguments.len());
+                for argument in source_arguments {
+                    lowered.push(lower_expression_into_table(lowerer, syntax, *argument)?);
+                }
+                expression_table(lowerer).insert_expression_handles(lowered)
+            };
             MathematicalType::Application {
                 callee: lower_mathematical_type(lowerer, syntax, *callee)?,
-                arguments: expression_table(lowerer).insert_expression_handles(arguments),
+                arguments,
             }
         }
     };

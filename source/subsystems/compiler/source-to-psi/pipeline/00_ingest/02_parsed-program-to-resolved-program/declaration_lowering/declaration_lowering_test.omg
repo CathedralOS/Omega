@@ -1,3 +1,4 @@
+use auxiliary_declarations.omg as ad;
 use data_lowering.omg as dl;
 use domain_and_trait_lowering.omg as dtl;
 use item_lowering.omg as il;
@@ -403,4 +404,105 @@ public machine test_trait_requirement_head_validation()
     assert_equal_bool(|dtl|::trait_requirements_is_empty(0u32, 0u32), true);
     assert_equal_bool(|dtl|::trait_requirements_is_empty(1u32, 0u32), false);
     assert_equal_bool(|dtl|::trait_requirements_is_empty(0u32, 2u32), false);
+}
+
+// 11. Proposition binder classification and computed vs lexicographic measure validation.
+public machine test_proposition_binders_and_measure_validation()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_TYPE), |ad|::PROP_OUTCOME_TYPE);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_CONST), |ad|::PROP_OUTCOME_CONST);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_MACHINE), |ad|::PROP_OUTCOME_MACHINE);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_SOME_TYPE), |ad|::PROP_OUTCOME_INVALID);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_PROOF), |ad|::PROP_OUTCOME_INVALID);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_VALUE), |ad|::PROP_OUTCOME_INVALID);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_IMPL), |ad|::PROP_OUTCOME_INVALID);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_PROPOSITION), |ad|::PROP_OUTCOME_INVALID);
+
+    assert_equal_bool(|ad|::validate_measure_definition(true, false, false), true);
+    assert_equal_bool(|ad|::validate_measure_definition(false, true, true), true);
+    assert_equal_bool(|ad|::validate_measure_definition(false, true, false), false);
+    assert_equal_bool(|ad|::validate_measure_definition(false, false, true), false);
+}
+
+// 12. Wire schema eligibility rejects generic/unnumbered/variant/empty records and counts fields + retired ids.
+public machine test_wire_schema_eligibility_and_counts()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let base: |ad|::WireEligibilityInput = |ad|::WireEligibilityInput {
+        type_param_count: 0u32,
+        lifetime_param_count: 0u32,
+        has_default_properties: true,
+        requires_fact_count: 0u32,
+        supply_mode_is_checked_shape: true,
+        retired_identity_count: 2u32
+    };
+
+    mutable good_members: [|ad|::WireCandidateMember; 2];
+    good_members[0u64] = |ad|::WireCandidateMember { kind: |ad|::WIRE_MEMBER_FIELD, has_identity: true };
+    good_members[1u64] = |ad|::WireCandidateMember { kind: |ad|::WIRE_MEMBER_FIELD, has_identity: true };
+
+    let ok_plan: |ad|::WireSchemaPlan = |ad|::plan_wire_schema_derivation(base, @good_members[..]);
+    assert_equal_bool(ok_plan.eligible, true);
+    assert_equal_u32(ok_plan.field_count, 2u32);
+    assert_equal_u32(ok_plan.total_wire_members, 4u32);
+
+    // Missing field identity withholds wire schema.
+    good_members[1u64] = |ad|::WireCandidateMember { kind: |ad|::WIRE_MEMBER_FIELD, has_identity: false };
+    let missing_id: |ad|::WireSchemaPlan = |ad|::plan_wire_schema_derivation(base, @good_members[..]);
+    assert_equal_bool(missing_id.eligible, false);
+
+    // Variant member withholds wire schema.
+    good_members[1u64] = |ad|::WireCandidateMember { kind: |ad|::WIRE_MEMBER_VARIANT, has_identity: true };
+    let variant: |ad|::WireSchemaPlan = |ad|::plan_wire_schema_derivation(base, @good_members[..]);
+    assert_equal_bool(variant.eligible, false);
+
+    // Empty bodyless record with no retired identities is withheld.
+    let empty_input: |ad|::WireEligibilityInput = |ad|::WireEligibilityInput {
+        type_param_count: 0u32,
+        lifetime_param_count: 0u32,
+        has_default_properties: true,
+        requires_fact_count: 0u32,
+        supply_mode_is_checked_shape: true,
+        retired_identity_count: 0u32
+    };
+    let empty_plan: |ad|::WireSchemaPlan = |ad|::plan_wire_schema_derivation(empty_input, @good_members[0u64..0u64]);
+    assert_equal_bool(empty_plan.eligible, false);
+}
+
+// 13. Mathematical body exposure planning and local assembly block jump label resolution.
+public machine test_mathematical_body_and_assembly_jump_resolution()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let pub_def: |ad|::MathBodyPlan = |ad|::classify_mathematical_body(true, |ad|::MATH_BODY_DEFINITION);
+    assert_equal_u8(pub_def.exposure, |ad|::EXPOSURE_PUBLIC);
+    assert_equal_bool(pub_def.lowers_arrow_binders, false);
+    assert_equal_bool(pub_def.lowers_body_expression, true);
+
+    let priv_arrow: |ad|::MathBodyPlan = |ad|::classify_mathematical_body(false, |ad|::MATH_BODY_DEPENDENT_ARROW);
+    assert_equal_u8(priv_arrow.exposure, |ad|::EXPOSURE_PRIVATE);
+    assert_equal_bool(priv_arrow.lowers_arrow_binders, true);
+    assert_equal_bool(priv_arrow.lowers_body_expression, true);
+
+    let assumption: |ad|::MathBodyPlan = |ad|::classify_mathematical_body(true, |ad|::MATH_BODY_ASSUMPTION);
+    assert_equal_u8(assumption.exposure, |ad|::EXPOSURE_NONE);
+    assert_equal_bool(assumption.lowers_body_expression, false);
+
+    mutable blocks: [|ad|::AsmBlockEntry; 3];
+    blocks[0u64] = |ad|::AsmBlockEntry { label_id: 10u32 };
+    blocks[1u64] = |ad|::AsmBlockEntry { label_id: 20u32 };
+    blocks[2u64] = |ad|::AsmBlockEntry { label_id: 30u32 };
+
+    let hit: |ad|::AsmJumpResolution = |ad|::resolve_assembly_jump_target(@blocks[..], 30u32);
+    assert_equal_bool(hit.found, true);
+    assert_equal_u32(hit.target_block, 2u32);
+
+    let miss: |ad|::AsmJumpResolution = |ad|::resolve_assembly_jump_target(@blocks[..], 99u32);
+    assert_equal_bool(miss.found, false);
 }

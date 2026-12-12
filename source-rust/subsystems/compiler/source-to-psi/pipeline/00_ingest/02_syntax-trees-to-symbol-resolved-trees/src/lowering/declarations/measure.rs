@@ -45,12 +45,17 @@ pub(crate) fn lower_measure_definition(
         .then(|| lower_type_reference_handle(lowerer, syntax_trees, measure.return_type))
         .transpose()?;
 
-    let mut lowered_components = Vec::new();
-    for expression in syntax_trees.expressions.expression_handles(measure.body) {
-        let lowered = lower_expression_into_table(lowerer, syntax_trees, *expression)?;
-        lowered_components.push(lowered);
-    }
-    let body = expression_table(lowerer).insert_expression_handles(lowered_components);
+    let source_body = syntax_trees.expressions.expression_handles(measure.body);
+    let body = if source_body.is_empty() {
+        arena::HandleSpan::empty()
+    } else {
+        let mut lowered_components = Vec::with_capacity(source_body.len());
+        for expression in source_body {
+            let lowered = lower_expression_into_table(lowerer, syntax_trees, *expression)?;
+            lowered_components.push(lowered);
+        }
+        expression_table(lowerer).insert_expression_handles(lowered_components)
+    };
 
     Ok(MeasureDefinition {
         symbol: SymbolHandle::invalid(),
