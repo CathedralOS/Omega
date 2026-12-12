@@ -421,8 +421,7 @@ public machine compute_reaching_writes(
         true -> {
             ws.visited_block[block_idx] = true;
         },
-        false -> {
-        }
+        false -> {}
     };
     ws.pending_block[0u64] = block_idx;
     ws.pending_end[0u64] = op_index;
@@ -781,6 +780,191 @@ public machine check_residency_edge_violation(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+public const PUB_EVENT_OTHER: u8 = 0u8;
+public const PUB_EVENT_LOAD: u8 = 1u8;
+public const PUB_EVENT_STORE: u8 = 2u8;
+public const PUB_EVENT_RMW: u8 = 3u8;
+
+public const ORDER_NO_ORDERING: u8 = 0u8;
+public const ORDER_RECEIVE: u8 = 1u8;
+public const ORDER_PUBLISH: u8 = 2u8;
+public const ORDER_RECEIVE_PUBLISH: u8 = 3u8;
+public const ORDER_GLOBAL: u8 = 4u8;
+
+public data PublicationTraceRow [copy] {
+    operation_id: u32;
+    event_kind: u8;
+    ordering: u8;
+    location_id: u32;
+    has_reads_from: bool;
+    reads_from: u32;
+    preceded_by_publish_fence: bool;
+    followed_by_receive_fence: bool;
+}
+
+machine event_receives_publication(
+    row: PublicationTraceRow
+) -> bool {
+    let is_reader: bool = row.event_kind == PUB_EVENT_LOAD || row.event_kind == PUB_EVENT_RMW;
+    let strong_receive: bool = row.ordering == ORDER_RECEIVE || row.ordering == ORDER_RECEIVE_PUBLISH || row.ordering == ORDER_GLOBAL;
+    (is_reader && strong_receive) || (row.event_kind == PUB_EVENT_LOAD && row.ordering == ORDER_NO_ORDERING && row.followed_by_receive_fence)
+}
+
+machine event_heads_publication(
+    row: PublicationTraceRow
+) -> bool {
+    let is_writer: bool = row.event_kind == PUB_EVENT_STORE || row.event_kind == PUB_EVENT_RMW;
+    let strong_publish: bool = row.ordering == ORDER_PUBLISH || row.ordering == ORDER_RECEIVE_PUBLISH || row.ordering == ORDER_GLOBAL;
+    (is_writer && strong_publish) || (row.event_kind == PUB_EVENT_STORE && row.ordering == ORDER_NO_ORDERING && row.preceded_by_publish_fence)
+}
+
+machine event_joins_modification_order(
+    row: PublicationTraceRow
+) -> bool {
+    row.event_kind == PUB_EVENT_STORE || row.event_kind == PUB_EVENT_RMW
+}
+
+machine lower_bound_trace_span(
+    trace: @[PublicationTraceRow],
+    trace_count: u64,
+    operation_id: u32,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires trace_count <= trace.length && low_index <= trace_count && span_length <= trace_count - low_index
+    ensures result <= trace_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= trace_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match trace[mid_index].operation_id < operation_id {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= trace_count && remaining_span <= trace_count - next_low {
+                                true -> lower_bound_trace_span(trace, trace_count, operation_id, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_trace_span(trace, trace_count, operation_id, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine find_sorted_trace_index(
+    trace: @[PublicationTraceRow],
+    trace_count: u64,
+    operation_id: u32
+) -> u64
+    requires trace_count <= trace.length
+    ensures result <= trace_count
+{
+    let pos_index: u64 = lower_bound_trace_span(trace, trace_count, operation_id, 0u64, trace_count);
+    match pos_index < trace_count && trace[pos_index].operation_id == operation_id {
+        true -> pos_index,
+        false -> trace_count
+    }
+}
+
+machine walk_publication_chain_loop(
+    trace: @[PublicationTraceRow],
+    trace_count: u64,
+    publisher_id: u32,
+    location_id: u32,
+    has_current: bool,
+    current_id: u32,
+    visited_mask: u64,
+    remaining_steps: u64
+) -> bool
+    requires trace_count <= trace.length && trace_count <= 64u64
+    terminates by remaining_steps
+{
+    transition (!has_current || remaining_steps == 0u64) {
+        true -> false,
+        false -> {
+            let entry_index: u64 = find_sorted_trace_index(trace, trace_count, current_id);
+            match entry_index >= trace_count {
+                true -> false,
+                false -> {
+                    let bit_mask: u64 = 1u64 << (entry_index & 63u64);
+                    match (visited_mask & bit_mask) != 0u64 {
+                        true -> false,
+                        false -> {
+                            let entry: PublicationTraceRow = trace[entry_index];
+                            match entry.location_id != location_id || !event_joins_modification_order(entry) {
+                                true -> false,
+                                false -> {
+                                    match current_id == publisher_id {
+                                        true -> event_heads_publication(entry),
+                                        false -> {
+                                            match entry.event_kind != PUB_EVENT_RMW {
+                                                true -> false,
+                                                false ->
+                                                    walk_publication_chain_loop(
+                                                        trace,
+                                                        trace_count,
+                                                        publisher_id,
+                                                        location_id,
+                                                        entry.has_reads_from,
+                                                        entry.reads_from,
+                                                        visited_mask | bit_mask,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `atomic.rs::publication_synchronizes_with` over an id-sorted trace.
+public machine publication_synchronizes_with(
+    trace: @[PublicationTraceRow],
+    trace_count: u64,
+    publisher_id: u32,
+    observer_id: u32
+) -> bool
+    requires trace_count <= trace.length && trace_count <= 64u64
+{
+    let observer_index: u64 = find_sorted_trace_index(trace, trace_count, observer_id);
+    match observer_index >= trace_count {
+        true -> false,
+        false -> {
+            let observer_row: PublicationTraceRow = trace[observer_index];
+            match !event_receives_publication(observer_row) {
+                true -> false,
+                false ->
+                    walk_publication_chain_loop(
+                        trace,
+                        trace_count,
+                        publisher_id,
+                        observer_row.location_id,
+                        observer_row.has_reads_from,
+                        observer_row.reads_from,
+                        0u64,
+                        trace_count
+                    )
             }
         }
     }
