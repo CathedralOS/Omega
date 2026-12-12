@@ -133,8 +133,10 @@ impl TypedTrees {
                 }
             });
         }
-        if live.len() > 1 {
-            live.sort_unstable();
+        if live.len() > 1 && !live.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !live.is_sorted() {
+                live.sort_unstable();
+            }
             live.dedup();
         }
         let removed = self

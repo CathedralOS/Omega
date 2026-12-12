@@ -350,17 +350,25 @@ impl TypedTrees {
         let authored = authored_slice.to_vec();
         let mut bindings = raw_bindings.to_vec();
         if bindings.len() > 1 {
-            bindings.sort_unstable_by_key(|binding| {
+            let binding_key = |binding: &StaticMachineBinding| {
                 (
                     binding.parameter.arena_index(),
                     binding.parameter.generation(),
                 )
-            });
-            if bindings
+            };
+            if !bindings
                 .windows(2)
-                .any(|pair| pair[0].parameter == pair[1].parameter)
+                .all(|pair| binding_key(&pair[0]) < binding_key(&pair[1]))
             {
-                return Err("selected realization repeats an invocation binder");
+                if !bindings.is_sorted_by_key(binding_key) {
+                    bindings.sort_unstable_by_key(binding_key);
+                }
+                if bindings
+                    .windows(2)
+                    .any(|pair| pair[0].parameter == pair[1].parameter)
+                {
+                    return Err("selected realization repeats an invocation binder");
+                }
             }
         }
         let mut public_bindings = Vec::with_capacity(required.len());

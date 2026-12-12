@@ -113,8 +113,10 @@ impl<'program> ServiceMemberships<'program> {
                 });
             }
         }
-        if memberships.len() > 1 {
-            memberships.sort();
+        if memberships.len() > 1 && !memberships.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !memberships.is_sorted() {
+                memberships.sort();
+            }
             memberships.dedup();
         }
         Ok(memberships)

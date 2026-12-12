@@ -364,7 +364,7 @@ impl CallableSignatureRequests {
                             _ => None,
                         })
                         .collect::<Vec<_>>();
-                    if rows.len() > 1 {
+                    if rows.len() > 1 && !rows.is_sorted() {
                         rows.sort_unstable();
                     }
                     (rows, program.applied_callable_signatures.revision())
@@ -433,8 +433,15 @@ impl CallableSignatureRequests {
                         });
                     let after_insert = program.applied_callable_signatures.revision();
                     if before_insert == indexed_revision && after_insert == before_insert + 1 {
-                        if let Err(position) = prepared_rows.binary_search(&inserted) {
-                            prepared_rows.insert(position, inserted);
+                        match prepared_rows.last() {
+                            None => prepared_rows.push(inserted),
+                            Some(&last) if last < inserted => prepared_rows.push(inserted),
+                            Some(&last) if last == inserted => {}
+                            Some(_) => {
+                                if let Err(position) = prepared_rows.binary_search(&inserted) {
+                                    prepared_rows.insert(position, inserted);
+                                }
+                            }
                         }
                         indexed_revision = after_insert;
                     } else {

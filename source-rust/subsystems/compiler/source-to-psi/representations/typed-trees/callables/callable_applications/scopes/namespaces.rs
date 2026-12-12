@@ -62,9 +62,13 @@ impl CallableApplication {
             return Err("applied namespace needs a complete qualified call");
         }
         if calls.len() > 1 {
-            calls.sort_unstable_by_key(|(_, receiver)| {
-                (receiver.arena_index(), receiver.generation())
-            });
+            let receiver_key = |&(_, receiver): &(
+                crate::expression::ExpressionHandle,
+                crate::expression::ExpressionHandle,
+            )| { (receiver.arena_index(), receiver.generation()) };
+            if !calls.is_sorted_by_key(receiver_key) {
+                calls.sort_unstable_by_key(receiver_key);
+            }
             if expressions.iter().any(|handle| {
                 matches!(program.expression_table.expression(*handle), crate::source_state::expression::ExpressionNode::Name(path) if path.head_symbol == binder)
                     && calls
