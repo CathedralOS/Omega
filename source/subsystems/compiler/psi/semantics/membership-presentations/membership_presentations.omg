@@ -486,3 +486,87 @@ public machine present_domain_for_carrier(
         }
     }
 }
+
+public data SemanticCarrierEntry [copy] {
+    semantic_domain_id: u32;
+    carrier_type_id: u32;
+    domain_index: u64;
+}
+
+public data SortedDomainMatch [copy] {
+    unique: bool;
+    domain_index: u64;
+}
+
+machine semantic_carrier_less(
+    entry: SemanticCarrierEntry,
+    target_semantic: u32,
+    target_carrier: u32
+) -> bool {
+    entry.semantic_domain_id < target_semantic || (entry.semantic_domain_id == target_semantic && entry.carrier_type_id < target_carrier)
+}
+
+/// 1:1 Omega mirror of `DomainPresentationIndex::resolve_unique`:
+/// locates the lower bound of `(target_semantic, target_carrier)` in a sorted
+/// `SemanticCarrierEntry` slice in O(log D) and verifies uniqueness via the
+/// adjacent slot.
+public machine resolve_unique_domain_sorted(
+    sorted_index: @[SemanticCarrierEntry],
+    index_len: u64,
+    target_semantic: u32,
+    target_carrier: u32
+) -> SortedDomainMatch
+    requires index_len <= sorted_index.length
+{
+    let lower_bound: u64 = lower_bound_step(sorted_index, 0u64, index_len, target_semantic, target_carrier);
+    transition lower_bound < index_len && lower_bound < sorted_index.length {
+        false -> SortedDomainMatch { unique: false, domain_index: 0u64 },
+        true -> {
+            let hit: SemanticCarrierEntry = sorted_index[lower_bound];
+            let matches_key: bool = hit.semantic_domain_id == target_semantic && hit.carrier_type_id == target_carrier;
+            let has_duplicate: bool = lower_bound + 1u64 < index_len && lower_bound + 1u64 < sorted_index.length && sorted_index[lower_bound + 1u64].semantic_domain_id == target_semantic
+                && sorted_index[lower_bound + 1u64].carrier_type_id == target_carrier;
+            transition matches_key && !has_duplicate {
+                true -> SortedDomainMatch { unique: true, domain_index: hit.domain_index },
+                false -> SortedDomainMatch { unique: false, domain_index: 0u64 }
+            }
+        }
+    }
+
+    machine lower_bound_step(
+        sorted_index: @[SemanticCarrierEntry],
+        low_cursor: u64,
+        span: u64,
+        target_semantic: u32,
+        target_carrier: u32
+    ) -> u64
+        requires low_cursor <= sorted_index.length && span <= sorted_index.length - low_cursor
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> low_cursor,
+            true -> {
+                let half_span: u64 = span / 2u64;
+                let max_offset: u64 = span - 1u64;
+                let remaining: u64 = sorted_index.length - low_cursor;
+                transition half_span <= max_offset && half_span < remaining {
+                    false -> low_cursor,
+                    true -> {
+                        let mid_cursor: u64 = low_cursor + half_span;
+                        let next_low: u64 = mid_cursor + 1u64;
+                        let right_span: u64 = max_offset - half_span;
+                        transition semantic_carrier_less(sorted_index[mid_cursor], target_semantic, target_carrier) {
+                            true -> {
+                                transition right_span <= sorted_index.length - next_low {
+                                    true -> lower_bound_step(sorted_index, next_low, right_span, target_semantic, target_carrier),
+                                    false -> next_low
+                                }
+                            },
+                            false -> lower_bound_step(sorted_index, low_cursor, half_span, target_semantic, target_carrier)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

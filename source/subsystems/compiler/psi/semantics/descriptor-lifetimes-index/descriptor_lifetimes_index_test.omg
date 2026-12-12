@@ -38,6 +38,19 @@ public machine test_type_slot_and_borrow_flags()
 
     assert_true(|sti|::use_dense_type_table(10u64, 104u64));
     assert_true(!|sti|::use_dense_type_table(10u64, 105u64));
+    assert_true(|sti|::use_shifted_dense_type_table(10u64, 5000u64, 5104u64));
+    assert_true(!|sti|::use_shifted_dense_type_table(10u64, 5000u64, 5105u64));
+    assert_true(!|sti|::use_shifted_dense_type_table(0u64, 0u64, 0u64));
+
+    let shifted_table: [|sti|::TypeSlot; 3] = [u, empty, d];
+    let hit_base: |sti|::TypeSlot = |sti|::shifted_dense_type_slot(5000u64, @shifted_table[..], 5000u64);
+    let hit_dup: |sti|::TypeSlot = |sti|::shifted_dense_type_slot(5000u64, @shifted_table[..], 5002u64);
+    let miss_low: |sti|::TypeSlot = |sti|::shifted_dense_type_slot(5000u64, @shifted_table[..], 4999u64);
+    let miss_high: |sti|::TypeSlot = |sti|::shifted_dense_type_slot(5000u64, @shifted_table[..], 5003u64);
+    assert_true(|sti|::type_slot_is_unique(hit_base) && hit_base.first_index == 3u64);
+    assert_true(|sti|::type_slot_has_first(hit_dup) && !|sti|::type_slot_is_unique(hit_dup));
+    assert_true(!|sti|::type_slot_has_first(miss_low));
+    assert_true(!|sti|::type_slot_has_first(miss_high));
     assert_true(|sti|::slot_inventory_cell_index(4u64, 3u64) == 35u64);
 
     // Borrow flag caching (HAS_BORROWED_STORAGE = bits 0,1; CONTAINS_REF = bits 2,3)
