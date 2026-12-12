@@ -50,6 +50,7 @@ use cli/saved_psi_inspection.omg as saved;
 use cli/saved_psi_profile.omg as profile;
 use cli/scalar_psi_report.omg as report;
 use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_codec}/closed_module.omg as closed;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_codec}/inspection_records.omg as records;
 use {system}/virtual_memory.omg as vm;
@@ -1922,9 +1923,11 @@ public machine os_exec_psi_module_with_host(
     }
 }
 
-public machine os_handle_emit_psi_loaded(
+public machine os_publish_loaded_psi(
     path: @[u8],
     out_path: @[u8],
+    selected: @[u8],
+    selected_did: u64,
     pool: @|pl_pool|::ProjectPool,
     entry_fid: u64,
     entry_name_s: u64,
@@ -1938,9 +1941,13 @@ public machine os_handle_emit_psi_loaded(
 ) -> i32
     requires pool.len <= |pl_pool|::POOL_CAP
     blocks?
-    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
+    let command: @[u8] = match selected_did == 0 {
+        true -> "--emit-psi",
+        _ -> "psi inspect"
+    };
     let src: @[u8] = @pool.buf[0..pool.len];
     mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
@@ -1985,20 +1992,67 @@ public machine os_handle_emit_psi_loaded(
     let ok: bool = ok0 && excl_rc == 0;
     transition {
         !ok -> {
-            |lr_hlp|::report_project_failure("--emit-psi", path, "psi", pool, ts, prog, @ir, @cs);
+            |lr_hlp|::report_project_failure(command, path, "psi", pool, ts, prog, @ir, @cs);
             1
         },
         has_max_out && publication.bytes.len > max_out -> {
-            |lr_hlp|::report_err_simple("--emit-psi", out_path, "encoded .psi exceeds --max-psi-output-bytes");
+            |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds --max-psi-output-bytes");
             1
         },
-        publication.bytes.len <= |psi_wire|::PSI_MAX_BYTES -> blocks? check_path(out_path, @publication.bytes),
+        selected_did != 0 && pm.entry_machine_id != selected_did -> {
+            |lr_hlp|::report_err_simple(command, selected, "published entry does not match the selected machine");
+            1
+        },
+        selected_did != 0 && publication.bytes.len <= |psi_wire|::PSI_MAX_BYTES -> blocks? inspect_publication(selected, out_path, @publication.bytes),
+        publication.bytes.len <= |psi_wire|::PSI_MAX_BYTES -> blocks? check_path(command, out_path, @publication.bytes),
         _ -> {
-            |lr_hlp|::report_err_simple("--emit-psi", out_path, "encoded .psi exceeds buffer capacity");
+            |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds buffer capacity");
             1
         }
     }
+
+    // A private interpreter encoding is never a named inspection product.
+    // Validate the complete graph before touching the requested destination.
+    machine inspect_publication(
+        selected: @[u8],
+        out_path: @[u8],
+        buffer: @|pw_cod|::PsiBuffer
+    ) -> i32
+        requires buffer.len <= |psi_wire|::PSI_MAX_BYTES
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable parameters: [|scalar|::ScalarValue; 1024];
+        mutable operations: [|scalar|::ScalarOperation; 2048];
+        mutable arguments: [u64; 1024];
+        let inspected: |inspect|::Inspection = |inspect|::read_with_arguments(
+            @buffer.bytes[0..buffer.len],
+            |closed|::default_load_limits(),
+            @mutable parameters[..],
+            @mutable operations[..],
+            @mutable arguments[..]
+        );
+        transition inspected {
+            |inspect|::Inspection::Program { summary } -> {
+                transition {
+                    out_path.length > 0 && blocks? check_path("psi inspect", out_path, buffer) != 0 -> 1,
+                    |report|::write_program(selected, @summary, @parameters[..], @operations[..], @arguments[..]) -> 0,
+                    _ -> {
+                        |lr_hlp|::report_err_simple("psi inspect", selected, "published Psi exceeds inspector resources");
+                        1
+                    }
+                }
+            },
+            _ -> {
+                |lr_hlp|::report_err_simple("psi inspect", selected, "unsupported or invalid named Psi artifact");
+                1
+            }
+        }
+    }
+
     machine check_path(
+        command: @[u8],
         out_path: @[u8],
         psi_buf: @|pw_cod|::PsiBuffer
     ) -> i32
@@ -2008,14 +2062,15 @@ public machine os_handle_emit_psi_loaded(
         terminates?
     {
         transition |bytes|::no_nul(out_path) {
-            true -> blocks? write_psi(out_path, psi_buf),
+            true -> blocks? write_psi(command, out_path, psi_buf),
             _ -> {
-                |lr_hlp|::report_err_simple("--emit-psi", out_path, "output path contains NUL");
+                |lr_hlp|::report_err_simple(command, out_path, "output path contains NUL");
                 1
             }
         }
     }
     machine write_psi(
+        command: @[u8],
         out_path: @[u8],
         psi_buf: @|pw_cod|::PsiBuffer
     ) -> i32
@@ -2024,11 +2079,11 @@ public machine os_handle_emit_psi_loaded(
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(out_path as + |fshost|::Path, @psi_buf.bytes[0..psi_buf.len]);
+        let wr: |fs|::UnitResult = blocks? |fs|::Filesystem::write_all(out_path as + |fshost|::Path, @psi_buf.bytes[0..psi_buf.len]);
         transition wr {
             |fs|::UnitResult::Ok -> 0,
             _ -> {
-                |lr_hlp|::report_err_simple("--emit-psi", out_path, "cannot write .psi output file");
+                |lr_hlp|::report_err_simple(command, out_path, "cannot write .psi output file");
                 1
             }
         }
@@ -2037,78 +2092,33 @@ public machine os_handle_emit_psi_loaded(
 
 public machine os_handle_psi_inspect_machine_loaded(
     path: @[u8],
+    out_path: @[u8],
     pool: @|pl_pool|::ProjectPool,
     want_name: @[u8],
+    pol: @|lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
 ) -> i32
     requires pool.len <= |pl_pool|::POOL_CAP
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
     let src: @[u8] = @pool.buf[0..pool.len];
     let did: u64 = |lr_hlp|::find_machine_decl_by_name(src, prog, want_name);
-    transition did > 0 {
-        true -> inspect_leaf(path, pool, want_name, did, ts, prog),
-        _ -> {
-            |lr_hlp|::report_err_simple("psi inspect", want_name, "machine not found in program");
+    transition {
+        did == 0 -> {
+            |lr_hlp|::report_err_simple("psi inspect", want_name, "no declaration has that source name");
             1
+        },
+        did >= |arena|::MAX_DECLS -> {
+            |lr_hlp|::report_err_simple("psi inspect", want_name, "the source name is ambiguous");
+            1
+        },
+        _ -> {
+            let d: |ptab|::Decl = prog.decls[did];
+            blocks? os_publish_loaded_psi(path, out_path, want_name, did, pool, d.file_id, d.name_start, d.name_len, 0, false, 0, pol, ts, prog)
         }
-    }
-    machine inspect_leaf(
-        path: @[u8],
-        pool: @|pl_pool|::ProjectPool,
-        want_name: @[u8],
-        did: u64,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena
-    ) -> i32
-        requires pool.len <= |pl_pool|::POOL_CAP
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates?
-    {
-        let src: @[u8] = @pool.buf[0..pool.len];
-        mutable ir: |psi|::TerminalMachine;
-        mutable cs: |cst|::CheckState;
-        mutable pm: |pw_cod|::PsiModule;
-        ir.ok = true;
-        ir.err_kind = 0;
-        ir.err_pos = 0;
-        cs.ok = true;
-        cs.err_kind = 0;
-        cs.err_pos = 0;
-        let ok: bool = |cli|::cli_inspect_loaded_machine_psi(src, did, ts, prog, @mutable ir, @mutable cs, @mutable pm);
-        transition ok {
-            true -> print_summary(want_name, did, @pm),
-            _ -> {
-                |lr_hlp|::report_project_failure("psi inspect", path, "psi", pool, ts, prog, @ir, @cs);
-                1
-            }
-        }
-    }
-    machine print_summary(
-        want_name: @[u8],
-        did: u64,
-        pm: @|pw_cod|::PsiModule
-    ) -> i32
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates?
-    {
-        |console|::Console::write("machine: ");
-        |console|::Console::write_line(want_name);
-        |console|::Console::write("decl_id: ");
-        |lr_hlp|::write_u64(did);
-        |console|::Console::write_line("");
-        |console|::Console::write("params: ");
-        |lr_hlp|::write_u64(pm.machine_param_count[1]);
-        |console|::Console::write_line("");
-        |console|::Console::write("blocks: ");
-        |lr_hlp|::write_u64(pm.blk_count);
-        |console|::Console::write_line("");
-        |console|::Console::write("ops: ");
-        |lr_hlp|::write_u64(pm.op_count);
-        |console|::Console::write_line("");
-        0
     }
 }
 
@@ -2680,7 +2690,7 @@ public machine os_handle_psi_inspect_artifact(
                         let profile_ok: bool = blocks? |profile|::apply(argv, plan, @summary, @parameters[..]);
                         transition {
                             !profile_ok -> reject(art_path, "cannot emit or verify observation profile"),
-                            |report|::write_program(@summary, @parameters[..], @operations[..], @arguments[..], @summary.identity.program_fingerprint) -> 0,
+                            |report|::write_program("artifact", @summary, @parameters[..], @operations[..], @arguments[..]) -> 0,
                             _ -> reject(art_path, "saved Psi exceeds inspector resources")
                         }
                     },

@@ -6,22 +6,22 @@ use {psi_artifact_codec}/scalar_inspection.omg as inspect;
 use {wire}/digest_encoder.omg as digest;
 use {system}/console.omg;
 
-// Emit the saved-program summary after all module and companion checks pass.
+// Report the selected name and the identity of the same validated program.
 public machine write_program(
+    selected: @[u8],
     program: @|inspect|::ScalarProgram,
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
-    arguments: @[u64],
-    fingerprint: @[u8; 32]
+    arguments: @[u64]
 ) -> bool
     reaches |process_authority|::StandardOutput
     terminates?
 {
-    transition ranges(program, params.length, ops.length, arguments.length, 0) && write_entry(program.entry) {
+    transition ranges(program, params.length, ops.length, arguments.length, 0) && write_entry(selected, program.entry) {
         false -> false,
         true -> {
             write_machines(program, params, ops, arguments, 0);
-            finish(fingerprint);
+            finish(@program.identity.program_fingerprint);
             true
         }
     }
@@ -86,6 +86,7 @@ machine write_machines(
 }
 
 machine write_entry(
+    selected: @[u8],
     entry: |prefix|::CallableEntry
 ) -> bool
     reaches |process_authority|::StandardOutput
@@ -97,7 +98,9 @@ machine write_entry(
             true
         },
         |prefix|::CallableEntry::Machine { id } -> {
-            |console|::Console::write("psi selected_machine=artifact entry=Some(Machine(MachineId(");
+            |console|::Console::write("psi selected_machine=");
+            |console|::Console::write(selected);
+            |console|::Console::write(" entry=Some(Machine(MachineId(");
             |output|::write_u64(id);
             |console|::Console::write_line(")))");
             true

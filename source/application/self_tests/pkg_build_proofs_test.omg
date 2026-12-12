@@ -2880,7 +2880,7 @@ machine publish_forward_call(
     let inspected: bool = match publication.bytes.ok && size <= |pw_cod|::PSI_MAX_BYTES {
         true ->
             match |inspect|::read(@publication.bytes.bytes[0..size], |closed|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
-                |inspect|::Inspection::Program { summary, fingerprint as _ } ->
+                |inspect|::Inspection::Program { summary } ->
                     summary.count == 2 && summary.machines[0].body.operation_count == 2 && operations[1].callee == summary.machines[1].id,
                 _ -> false
             },

@@ -752,7 +752,7 @@ machine try_compile_flag(
         ni: u64,
         p: @mutable SpecCliPlan
     ) -> u8 {
-        transition ni < av.argc && ni < 32 {
+        transition ni < av.argc && ni < 32 && (p.cmd != SCMD_PSI_INSPECT || (p.output_len == 0 && av.arg_len[ni] > 0 && !arg_starts_with_dash(av, ni))) {
             true -> wr_out(av, ni, p),
             _ -> 255
         }
@@ -972,7 +972,7 @@ machine try_psi_trust_flag(
         ni: u64,
         p: @mutable SpecCliPlan
     ) -> u8 {
-        transition ni < av.argc && ni < 32 {
+        transition p.cmd == SCMD_PSI_INSPECT && ni < av.argc && ni < 32 && p.inspect_machine_len == 0 && av.arg_len[ni] > 0 && !arg_starts_with_dash(av, ni) {
             true -> wr_mch(av, ni, p),
             _ -> 255
         }
@@ -1604,6 +1604,9 @@ machine validate_plan_constraints(
     let bad_test_mode: bool = (p.compare_tests && p.cmd != SCMD_BUILD) || (test_mode && (p.emit_psi || (p.cmd != SCMD_BUILD && p.cmd != SCMD_RUN)
         || arg_span_is_psi(av, p.input_start as u64, p.input_len as u64))) || (has_test_selectors && !test_mode);
     transition {
+        p.cmd == SCMD_PSI_INSPECT && (p.emit_psi || p.has_max_psi_out || p.no_opt || p.explicit_disable_opt || count_target_mask(p.target_mask) > 1) -> {
+            p.exit_code = EXIT_USAGE_ERROR;
+        },
         p.cmd == SCMD_PSI_INSPECT && p.has_max_psi_in && p.inspect_artifact_len == 0 -> {
             p.exit_code = EXIT_USAGE_ERROR;
         },

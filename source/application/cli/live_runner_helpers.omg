@@ -1214,43 +1214,8 @@ public machine join_dir_file(
     }
 }
 
-machine strip_qual_prefix(
-    name: @[u8]
-) -> u64
-    terminates?
-{
-    transition name.length >= 2 && name.length <= 2048 {
-        true -> walk(name, 0, 0),
-        _ -> 0
-    }
-    machine walk(
-        name: @[u8],
-        i: u64,
-        last_after: u64
-    ) -> u64
-        requires name.length >= 2, name.length <= 2048, last_after <= name.length
-        terminates?
-    {
-        transition i < name.length - 1 {
-            true -> step(name, i, last_after),
-            _ -> last_after
-        }
-    }
-    machine step(
-        name: @[u8],
-        i: u64,
-        last_after: u64
-    ) -> u64
-        requires name.length >= 2, name.length <= 2048, i < name.length - 1, last_after <= name.length
-        terminates?
-    {
-        transition name[i] == 58 && name[i + 1] == 58 {
-            true -> walk(name, i + 1, i + 2),
-            _ -> walk(name, i + 1, last_after)
-        }
-    }
-}
-
+// Select the exact authored path in the product. A leaf may occur in
+// multiple files or under multiple parents. Never select by suffix.
 public machine find_machine_decl_by_name(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -1258,68 +1223,58 @@ public machine find_machine_decl_by_name(
 ) -> u64
     terminates?
 {
-    let off: u64 = strip_qual_prefix(want);
-    transition off <= want.length {
-        true -> walk(src, prog, @want[off..want.length], 1),
-        _ -> walk(src, prog, want, 1)
-    }
+    walk(src, prog, want, 1, 0)
+
     machine walk(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         want: @[u8],
-        did: u64
+        did: u64,
+        found: u64
     ) -> u64
         terminates?
     {
-        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step(src, prog, want, did),
-            _ -> 0
+        transition {
+            did > prog.decl_count -> found,
+            did >= |arena|::MAX_DECLS -> 0,
+            _ -> {
+                let d: |ptab|::Decl = prog.decls[did];
+                let root: bool = d.file_id == 0 || (d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_ROOT);
+                let hit: bool = root && d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && d.mono_origin_decl == 0
+                    && matches_path(src, prog, want, did, want.length);
+                transition {
+                    hit && found != 0 -> |arena|::MAX_DECLS,
+                    hit -> walk(src, prog, want, did + 1, did),
+                    _ -> walk(src, prog, want, did + 1, found)
+                }
+            }
         }
     }
-    machine step(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        want: @[u8],
-        did: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        let is_m: bool = d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0;
-        transition is_m && d.name_start <= src.length && d.name_len <= src.length - d.name_start {
-            true -> check_eq(src, prog, want, did, d.name_start, d.name_len),
-            _ -> walk(src, prog, want, did + 1)
-        }
-    }
-    machine check_eq(
+
+    machine matches_path(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         want: @[u8],
         did: u64,
-        ns: u64,
-        nl: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS, ns <= src.length, nl <= src.length - ns
-        terminates?
+        end: u64
+    ) -> bool
+        requires end <= want.length
+        terminates by end
     {
-        let ne: u64 = ns + nl;
-        do_eq(src, prog, want, did, ns, ne)
-    }
-    machine do_eq(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        want: @[u8],
-        did: u64,
-        ns: u64,
-        ne: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS, ns <= ne, ne <= src.length
-        terminates?
-    {
-        transition slice_eq(@src[ns..ne], want) {
-            true -> did,
-            _ -> walk(src, prog, want, did + 1)
+        transition {
+            did == 0 || did > prog.decl_count || did >= |arena|::MAX_DECLS -> false,
+            _ -> {
+                let d: |ptab|::Decl = prog.decls[did];
+                let start: u64 = d.name_start;
+                let len: u64 = d.name_len;
+                transition {
+                    len == 0 || len > end || start > src.length || len > src.length - start -> false,
+                    !slice_eq(@src[start..start + len], @want[end - len..end]) -> false,
+                    d.parent_decl == 0 -> (len == end),
+                    end - len <= 2 || want[end - len - 1] != 58 || want[end - len - 2] != 58 -> false,
+                    _ -> matches_path(src, prog, want, d.parent_decl, end - len - 2)
+                }
+            }
         }
     }
 }

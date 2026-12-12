@@ -4365,20 +4365,6 @@ public machine cli_host_write_file(
     blocks? |sa_cor|::cli_host_write_file(path, bytes)
 }
 
-public machine cli_inspect_loaded_machine_psi(
-    src: @[u8],
-    did: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |pw_cod|::PsiModule
-) -> bool
-    terminates?
-{
-    |sa_cor|::cli_inspect_loaded_machine_psi(src, did, ts, prog, ir, cs, psi_mod)
-}
-
 public machine cli_missing_unsafe_std_mask(
     prov: @|ptab|::ProviderTable
 ) -> u64

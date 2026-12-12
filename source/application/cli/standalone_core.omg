@@ -2659,50 +2659,6 @@ public machine cli_run_loaded_prog_psi(
     }
 }
 
-// Lower & check one target machine `did` into `psi_mod` for `omega psi inspect --machine <name>`.
-public machine cli_inspect_loaded_machine_psi(
-    src: @[u8],
-    did: u64,
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |psi|::TerminalMachine,
-    cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |pw_cod|::PsiModule
-) -> bool
-    terminates?
-{
-    |psi_wire|::reset_psi_module(psi_mod);
-    mutable mt: |mcor|::MonoTable;
-    |mono|::reset_mono(@mutable mt);
-    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
-        true -> run_one(src, did, ts, prog, @mutable mt, ir, cs, psi_mod),
-        _ -> false
-    }
-    machine run_one(
-        src: @[u8],
-        did: u64,
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        mt: @mutable |mcor|::MonoTable,
-        ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |pw_cod|::PsiModule
-    ) -> bool
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let ok: bool = |driver|::check_body(src, prog, mt, did, ts, ir, cs) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, psi_mod);
-        match ok {
-            true -> {
-                psi_mod.entry_machine_id = did;
-            },
-            _ -> {
-            }
-        };
-        ok
-    }
-}
-
 public machine cli_check_source(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
