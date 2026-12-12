@@ -1,0 +1,277 @@
+/*
+source-to-psi/driver/build_imports_and_source_activation/deferred_build_imports.omg:
+1:1 Omega port of deferred Build import indexing and declaration-span requirement
+checks from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_build/imports.rs`
+
+Zero `terminates?`: every binary search and traversal carries a proved
+`terminates by` bound.
+*/
+
+public const IMPORT_STATUS_OK: u8 = 0u8;
+public const IMPORT_STATUS_EMPTY_DECLARATIONS: u8 = 1u8;
+public const IMPORT_STATUS_MISSING_IMPORT: u8 = 2u8;
+public const IMPORT_STATUS_CAPACITY_EXCEEDED: u8 = 3u8;
+
+public const MAX_MISSING_IMPORTS: u64 = 16u64;
+
+public data DeclarationSpanKey [copy] {
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data DeclarationImportLink [copy] {
+    span_key: DeclarationSpanKey;
+    import_index: u64;
+}
+
+public data MissingImportReport [copy] {
+    status: u8;
+    count: u64;
+    import_indices: [u64; 16];
+}
+
+public machine span_key_equal(
+    left: DeclarationSpanKey,
+    right: DeclarationSpanKey
+) -> bool
+    reaches none
+{
+    left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
+}
+
+public machine span_key_less(
+    left: DeclarationSpanKey,
+    right: DeclarationSpanKey
+) -> bool
+    reaches none
+{
+    match left.source_id != right.source_id {
+        true -> left.source_id < right.source_id,
+        false ->
+            match left.span_start != right.span_start {
+                true -> left.span_start < right.span_start,
+                false -> left.span_end < right.span_end
+            }
+    }
+}
+
+public machine check_pending_imports_have_declarations(
+    declaration_counts: @[u64]
+) -> u8
+    reaches none
+{
+    scan(declaration_counts, 0u64)
+
+    machine scan(
+        declaration_counts: @[u64],
+        import_index: u64
+    ) -> u8
+        reaches none
+        requires import_index <= declaration_counts.length
+        terminates by declaration_counts.length - import_index
+    {
+        match import_index == declaration_counts.length {
+            true -> IMPORT_STATUS_OK,
+            false ->
+                match declaration_counts[import_index] == 0u64 {
+                    true -> IMPORT_STATUS_EMPTY_DECLARATIONS,
+                    false -> scan(declaration_counts, import_index + 1u64)
+                }
+        }
+    }
+}
+
+machine lower_bound_link(
+    sorted_links: @[DeclarationImportLink],
+    target_key: DeclarationSpanKey
+) -> u64
+    reaches none
+    ensures result <= sorted_links.length
+{
+    walk(sorted_links, 0u64, sorted_links.length, target_key)
+
+    machine walk(
+        sorted_links: @[DeclarationImportLink],
+        low_index: u64,
+        high_index: u64,
+        target_key: DeclarationSpanKey
+    ) -> u64
+        reaches none
+        requires high_index <= sorted_links.length
+        requires low_index <= high_index
+        ensures result <= sorted_links.length
+        terminates by high_index - low_index
+    {
+        match low_index == high_index {
+            true -> low_index,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let next_low: u64 = midpoint + 1u64;
+                match low_index <= midpoint && midpoint < high_index && next_low <= high_index && high_index - next_low < high_index - low_index
+                        && midpoint - low_index < high_index - low_index {
+                    false -> low_index,
+                    true ->
+                        match span_key_less(sorted_links[midpoint].span_key, target_key) {
+                            true -> walk(sorted_links, next_low, high_index, target_key),
+                            false -> walk(sorted_links, low_index, midpoint, target_key)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine insert_sorted_unique_import(
+    items: @mutable [u64; 16],
+    current_count: u64,
+    value: u64
+) -> u64
+    reaches none
+    requires current_count <= 16u64
+    ensures result <= 17u64
+{
+    let insert_pos: u64 = find_pos(items, current_count, 0u64, value);
+    match insert_pos < current_count && items[insert_pos] == value {
+        true -> current_count,
+        false ->
+            match current_count >= 16u64 {
+                true -> 17u64,
+                false -> {
+                    shift_right(items, current_count, insert_pos);
+                    items[insert_pos] = value;
+                    current_count + 1u64
+                }
+            }
+    }
+
+    machine find_pos(
+        items: @[u64; 16],
+        count: u64,
+        scan_index: u64,
+        value: u64
+    ) -> u64
+        reaches none
+        requires count <= 16u64
+        requires scan_index <= count
+        ensures result <= count
+        terminates by count - scan_index
+    {
+        match scan_index == count {
+            true -> count,
+            false ->
+                match items[scan_index] >= value {
+                    true -> scan_index,
+                    false -> find_pos(items, count, scan_index + 1u64, value)
+                }
+        }
+    }
+
+    machine shift_right(
+        items: @mutable [u64; 16],
+        write_index: u64,
+        stop_index: u64
+    )
+        reaches none
+        requires write_index < 16u64
+        requires stop_index <= write_index
+        terminates by write_index - stop_index
+    {
+        match write_index == stop_index {
+            true -> {
+            },
+            false -> {
+                let prev_index: u64 = write_index - 1u64;
+                items[write_index] = items[prev_index];
+                shift_right(items, prev_index, stop_index)
+            }
+        }
+    }
+}
+
+public machine require_deferred_build_imports(
+    sorted_links: @[DeclarationImportLink],
+    required_declarations: @[DeclarationSpanKey],
+    report: @mutable MissingImportReport
+) -> u8
+    reaches none
+{
+    report.status = IMPORT_STATUS_OK;
+    report.count = 0u64;
+    match sorted_links.length == 0u64 {
+        true -> IMPORT_STATUS_OK,
+        false -> {
+            let walk_status: u8 = walk_declarations(sorted_links, required_declarations, 0u64, report);
+            let final_status: u8 = match walk_status != IMPORT_STATUS_OK {
+                true -> walk_status,
+                false ->
+                    match report.count > 0u64 {
+                        true -> IMPORT_STATUS_MISSING_IMPORT,
+                        false -> IMPORT_STATUS_OK
+                    }
+            };
+            report.status = final_status;
+            final_status
+        }
+    }
+
+    machine scan_bucket(
+        sorted_links: @[DeclarationImportLink],
+        target_key: DeclarationSpanKey,
+        link_index: u64,
+        report: @mutable MissingImportReport
+    ) -> u8
+        reaches none
+        requires link_index <= sorted_links.length
+        terminates by sorted_links.length - link_index
+    {
+        match link_index == sorted_links.length {
+            true -> IMPORT_STATUS_OK,
+            false -> {
+                let link: DeclarationImportLink = sorted_links[link_index];
+                match !span_key_equal(link.span_key, target_key) {
+                    true -> IMPORT_STATUS_OK,
+                    false -> {
+                        let bounded_count: u64 = match report.count <= MAX_MISSING_IMPORTS {
+                            true -> report.count,
+                            false -> MAX_MISSING_IMPORTS
+                        };
+                        let next_count: u64 = insert_sorted_unique_import(@mutable report.import_indices, bounded_count, link.import_index);
+                        match next_count > MAX_MISSING_IMPORTS {
+                            true -> IMPORT_STATUS_CAPACITY_EXCEEDED,
+                            false -> {
+                                report.count = next_count;
+                                scan_bucket(sorted_links, target_key, link_index + 1u64, report)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_declarations(
+        sorted_links: @[DeclarationImportLink],
+        required_declarations: @[DeclarationSpanKey],
+        declaration_index: u64,
+        report: @mutable MissingImportReport
+    ) -> u8
+        reaches none
+        requires declaration_index <= required_declarations.length
+        terminates by required_declarations.length - declaration_index
+    {
+        match declaration_index == required_declarations.length {
+            true -> IMPORT_STATUS_OK,
+            false -> {
+                let span_key: DeclarationSpanKey = required_declarations[declaration_index];
+                let start_index: u64 = lower_bound_link(sorted_links, span_key);
+                let bucket_status: u8 = scan_bucket(sorted_links, span_key, start_index, report);
+                match bucket_status != IMPORT_STATUS_OK {
+                    true -> bucket_status,
+                    false -> walk_declarations(sorted_links, required_declarations, declaration_index + 1u64, report)
+                }
+            }
+        }
+    }
+}

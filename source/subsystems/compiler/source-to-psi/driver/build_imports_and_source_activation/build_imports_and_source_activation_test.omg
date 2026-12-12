@@ -1,0 +1,142 @@
+use deferred_build_imports.omg as imports;
+use source_activation.omg as activation;
+
+public trait CompilerDriverBuildImportsAndSourceActivationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_deferred_build_imports_binary_search_and_dedup()
+    satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
+    crashes? Trap
+{
+    let bad_counts: [u64; 2] = [2u64, 0u64];
+    require_true(|imports|::check_pending_imports_have_declarations(bad_counts[0u64..2u64]) == |imports|::IMPORT_STATUS_EMPTY_DECLARATIONS);
+
+    let sorted_links: [|imports|::DeclarationImportLink; 3] = [
+        |imports|::DeclarationImportLink {
+            span_key: |imports|::DeclarationSpanKey { source_id: 0u64, span_start: 10u64, span_end: 20u64 },
+            import_index: 0u64
+        },
+        |imports|::DeclarationImportLink {
+            span_key: |imports|::DeclarationSpanKey { source_id: 0u64, span_start: 30u64, span_end: 40u64 },
+            import_index: 0u64
+        },
+        |imports|::DeclarationImportLink {
+            span_key: |imports|::DeclarationSpanKey { source_id: 1u64, span_start: 50u64, span_end: 60u64 },
+            import_index: 1u64
+        }
+    ];
+
+    // Unrelated declaration passes
+    let ok_decls: [|imports|::DeclarationSpanKey; 1] = [|imports|::DeclarationSpanKey { source_id: 0u64, span_start: 99u64, span_end: 105u64 }];
+    mutable ok_report: |imports|::MissingImportReport;
+    let ok_status: u8 = |imports|::require_deferred_build_imports(sorted_links[0u64..3u64], ok_decls[0u64..1u64], @mutable ok_report);
+    require_true(ok_status == |imports|::IMPORT_STATUS_OK && ok_report.count == 0u64);
+
+    // Multiple spans referencing import 0 plus one referencing import 1 produce sorted unique [0, 1]
+    let missing_decls: [|imports|::DeclarationSpanKey; 3] = [
+        |imports|::DeclarationSpanKey { source_id: 1u64, span_start: 50u64, span_end: 60u64 },
+        |imports|::DeclarationSpanKey { source_id: 0u64, span_start: 30u64, span_end: 40u64 },
+        |imports|::DeclarationSpanKey { source_id: 0u64, span_start: 10u64, span_end: 20u64 }
+    ];
+    mutable miss_report: |imports|::MissingImportReport;
+    let miss_status: u8 = |imports|::require_deferred_build_imports(sorted_links[0u64..3u64], missing_decls[0u64..3u64], @mutable miss_report);
+    require_true(miss_status == |imports|::IMPORT_STATUS_MISSING_IMPORT && miss_report.count == 2u64);
+    require_true(miss_report.import_indices[0u64] == 0u64 && miss_report.import_indices[1u64] == 1u64);
+}
+
+public machine test_source_activation_compatibility_and_best_overlap_selection()
+    satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
+    crashes? Trap
+{
+    let candidates: [|activation|::RetainedSnapshotCandidate; 4] = [
+        // Wrong purpose (Build vs Product) -> rejected at fast-path check
+        |activation|::RetainedSnapshotCandidate {
+            snapshot_id: 1u64,
+            purpose: |activation|::PURPOSE_BUILD,
+            build_helper_identity_id: 10u64,
+            retains_source_storage: true,
+            overlapping_non_root_count: 50u64,
+            added_file_shares_checked_instance: false,
+            bindings_identical: true,
+            per_file_bindings_match: true,
+            product_aliases_match: true,
+            declaration_authority_current: true,
+            prechecks_rejoin_ok: true,
+            has_deferred_body: false,
+            has_unselected_reference: false
+        },
+        // Compatible with 5 files
+        |activation|::RetainedSnapshotCandidate {
+            snapshot_id: 2u64,
+            purpose: |activation|::PURPOSE_PRODUCT,
+            build_helper_identity_id: 10u64,
+            retains_source_storage: true,
+            overlapping_non_root_count: 5u64,
+            added_file_shares_checked_instance: false,
+            bindings_identical: true,
+            per_file_bindings_match: false,
+            product_aliases_match: true,
+            declaration_authority_current: true,
+            prechecks_rejoin_ok: true,
+            has_deferred_body: false,
+            has_unselected_reference: false
+        },
+        // Compatible with 12 files -> should win
+        |activation|::RetainedSnapshotCandidate {
+            snapshot_id: 3u64,
+            purpose: |activation|::PURPOSE_PRODUCT,
+            build_helper_identity_id: 10u64,
+            retains_source_storage: true,
+            overlapping_non_root_count: 12u64,
+            added_file_shares_checked_instance: false,
+            bindings_identical: false,
+            per_file_bindings_match: true,
+            product_aliases_match: true,
+            declaration_authority_current: true,
+            prechecks_rejoin_ok: true,
+            has_deferred_body: false,
+            has_unselected_reference: false
+        },
+        // Larger overlap (20 files) but references unselected source -> skipped
+        |activation|::RetainedSnapshotCandidate {
+            snapshot_id: 4u64,
+            purpose: |activation|::PURPOSE_PRODUCT,
+            build_helper_identity_id: 10u64,
+            retains_source_storage: true,
+            overlapping_non_root_count: 20u64,
+            added_file_shares_checked_instance: false,
+            bindings_identical: true,
+            per_file_bindings_match: true,
+            product_aliases_match: true,
+            declaration_authority_current: true,
+            prechecks_rejoin_ok: true,
+            has_deferred_body: false,
+            has_unselected_reference: true
+        }
+    ];
+
+    require_true(|activation|::check_snapshot_compatibility(|activation|::PURPOSE_PRODUCT, 10u64, candidates[0u64]) == |activation|::COMPAT_BUILD_HELPER_SELECTION);
+    let selected: |activation|::SourceActivationSelection = |activation|::select_best_retained_snapshot(
+        |activation|::PURPOSE_PRODUCT,
+        10u64,
+        candidates[0u64..4u64]
+    );
+    require_true(selected.found && selected.selected_snapshot_id == 3u64 && selected.selected_overlap_count == 12u64);
+}

@@ -1,0 +1,8 @@
+use build_imports_and_source_activation_test.omg as activation_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_build_imports_and_source_activation" };
+    _ = builder.tests.group::<|activation_tests|::CompilerDriverBuildImportsAndSourceActivationTests::run>();
+}
