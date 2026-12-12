@@ -2646,6 +2646,57 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
             StructuralTypeId::new(3).unwrap()
         ),]
     );
+
+    // Payload and common fields share the same nested record shape.
+    // Their cleanup paths must stay distinct and preserve payload-first order.
+    let selected = Path::Case(StructuralCaseId::new(1).unwrap());
+    let combined_scope = [payload[0].clone(), common[0].clone()];
+    let combined_moves = [
+        moved[0].clone(),
+        vec![Path::Field(Identity(1)), Path::Field(Identity(3))],
+    ];
+    let leaf = StructuralTypeId::new(3).unwrap();
+    assert_eq!(
+        crate::partial_affine_residuals_in_regions(
+            &types,
+            root,
+            &combined_moves,
+            &combined_scope,
+            2
+        )
+        .unwrap(),
+        [
+            (
+                vec![
+                    selected.clone(),
+                    Path::Field(Identity(2)),
+                    Path::Field(Identity(4))
+                ],
+                leaf
+            ),
+            (
+                vec![Path::Field(Identity(1)), Path::Field(Identity(4))],
+                leaf
+            ),
+        ]
+    );
+    let repeated = [
+        moved[0].clone(),
+        vec![selected, Path::Field(Identity(2)), Path::Field(Identity(4))],
+    ];
+    assert!(
+        crate::partial_affine_residuals_in_regions(&types, root, &repeated, &payload, 0)
+            .unwrap()
+            .is_empty()
+    );
+    let conflicting = [
+        payload[0].clone(),
+        vec![
+            Path::Case(StructuralCaseId::new(2).unwrap()),
+            Path::Field(Identity(5)),
+        ],
+    ];
+    assert!(crate::partial_affine_residuals(&types, root, &conflicting, 2).is_none());
 }
 
 #[test]

@@ -6,6 +6,7 @@ match), and `Sum`/`Mixed` active-case selection and common/payload residual
 partitioning from `source-rust/subsystems/compiler/psi/semantics/src/structural/partial_affine.rs`.
 */
 
+use {omega}/language/core/numeric/integer.omg;
 use partial_affine.omg as core;
 
 public const MAX_SEGMENT_BUFFER: u64 = 256u64;
@@ -304,162 +305,95 @@ public machine select_active_sum_case(
     requires segments.length <= MAX_SEGMENT_BUFFER && cases.length <= MAX_SUM_CASES
     reaches none
 {
-    let moved_case: CaseSelectionResult = scan_moved_cases(segments, moved_paths, cases, has_direct_fields, 0u64, false, 0u64, 0u64);
-    transition moved_case.status != CASE_SELECT_OK {
-        true -> moved_case,
-        _ -> {
-            transition moved_case.selected_case_index < cases.length {
-                true -> moved_case,
-                _ -> select_unique_admitted_case(cases, admitted_case_mask, 0u64, 0u64, 0u64, 0u64)
-            }
-        }
-    }
+    // Zero means no move has selected a payload. Common fields preserve
+    // the one-based case position without another declaration lookup.
+    scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_mask, 0u64, 0u64)
 
     machine scan_moved_cases(
         segments: @[|core|::PathSeg],
         moved_paths: @[|core|::PathSlice],
         cases: @[SumCaseDescriptor],
         has_direct_fields: bool,
+        admitted_case_mask: u64,
         path_index: u64,
-        found_case: bool,
-        found_case_id: u64,
-        found_case_index: u64
+        selected: u64
     ) -> CaseSelectionResult
-        requires segments.length <= MAX_SEGMENT_BUFFER && cases.length <= MAX_SUM_CASES && path_index <= moved_paths.length
+        requires segments.length <= MAX_SEGMENT_BUFFER && cases.length <= MAX_SUM_CASES
+        requires path_index <= moved_paths.length && selected <= cases.length
         reaches none
         terminates by moved_paths.length - path_index
     {
-        transition path_index < moved_paths.length {
-            true -> {
-                let moved_path: |core|::PathSlice = moved_paths[path_index];
-                let moved_start: u64 = moved_path.start;
-                let moved_length: u64 = moved_path.len;
-                transition moved_length == 0u64 || moved_start > MAX_SEGMENT_BUFFER || moved_length > MAX_SEGMENT_BUFFER || moved_start >= segments.length
-                        || moved_start + moved_length > segments.length {
-                    true -> CaseSelectionResult {
-                            status: CASE_SELECT_INVALID_MOVE,
-                            selected_case_id: 0u64,
-                            selected_case_index: cases.length
-                        },
+        let invalid: CaseSelectionResult = CaseSelectionResult {
+            status: CASE_SELECT_INVALID_MOVE,
+            selected_case_id: 0u64,
+            selected_case_index: cases.length
+        };
+        transition {
+            path_index == moved_paths.length && selected == 0u64 -> select_unique_admitted_case(cases, admitted_case_mask),
+            path_index == moved_paths.length && selected > 0u64 ->
+                CaseSelectionResult {
+                    status: CASE_SELECT_OK,
+                    selected_case_id: cases[selected - 1u64].case_id,
+                    selected_case_index: selected - 1u64
+                },
+            path_index < moved_paths.length -> {
+                let path: |core|::PathSlice = moved_paths[path_index];
+                transition {
+                    path.len == 0u64 || path.start >= segments.length -> invalid,
+                    path.len > segments.length - path.start -> invalid,
                     _ -> {
-                        let first_segment: |core|::PathSeg = segments[moved_start];
-                        transition first_segment.kind == |core|::SEG_CASE {
-                            true -> {
-                                transition found_case && found_case_id != first_segment.id {
-                                    true ->
-                                        CaseSelectionResult {
-                                            status: CASE_SELECT_CONFLICTING_CASES,
-                                            selected_case_id: 0u64,
-                                            selected_case_index: cases.length
-                                        },
-                                    _ -> {
-                                        let matched_index: u64 = find_case_index_by_id(cases, first_segment.id, 0u64);
-                                        transition matched_index < cases.length {
-                                            false ->
-                                                CaseSelectionResult {
-                                                    status: CASE_SELECT_INVALID_MOVE,
-                                                    selected_case_id: 0u64,
-                                                    selected_case_index: cases.length
-                                                },
-                                            _ ->
-                                                scan_moved_cases(
-                                                    segments,
-                                                    moved_paths,
-                                                    cases,
-                                                    has_direct_fields,
-                                                    path_index + 1u64,
-                                                    true,
-                                                    first_segment.id,
-                                                    matched_index
-                                                )
-                                        }
-                                    }
-                                }
-                            },
+                        let head: |core|::PathSeg = segments[path.start];
+                        transition {
+                            head.kind == |core|::SEG_FIELD && has_direct_fields ->
+                                scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_mask, path_index + 1u64, selected),
+                            head.kind != |core|::SEG_CASE -> invalid,
+                            selected > 0u64 && cases[selected - 1u64].case_id != head.id ->
+                                CaseSelectionResult {
+                                    status: CASE_SELECT_CONFLICTING_CASES,
+                                    selected_case_id: 0u64,
+                                    selected_case_index: cases.length
+                                },
+                            selected > 0u64 ->
+                                scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_mask, path_index + 1u64, selected),
                             _ -> {
-                                transition first_segment.kind == |core|::SEG_FIELD && has_direct_fields {
+                                let index: u64 = find_case_index_by_id(cases, head.id, 0u64);
+                                match index < cases.length {
                                     true ->
-                                        scan_moved_cases(
-                                            segments,
-                                            moved_paths,
-                                            cases,
-                                            has_direct_fields,
-                                            path_index + 1u64,
-                                            found_case,
-                                            found_case_id,
-                                            found_case_index
-                                        ),
-                                    _ -> CaseSelectionResult {
-                                            status: CASE_SELECT_INVALID_MOVE,
-                                            selected_case_id: 0u64,
-                                            selected_case_index: cases.length
-                                        }
+                                        scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_mask, path_index + 1u64, index + 1u64),
+                                    false -> invalid
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> {
-                transition found_case {
-                    true -> CaseSelectionResult {
-                            status: CASE_SELECT_OK,
-                            selected_case_id: found_case_id,
-                            selected_case_index: found_case_index
-                        },
-                    _ -> CaseSelectionResult {
-                            status: CASE_SELECT_OK,
-                            selected_case_id: 0u64,
-                            selected_case_index: cases.length
-                        }
-                }
-            }
+            _ -> invalid
         }
     }
 
     machine select_unique_admitted_case(
         cases: @[SumCaseDescriptor],
-        admitted_case_mask: u64,
-        case_index: u64,
-        match_count: u64,
-        matched_case_id: u64,
-        matched_case_index: u64
+        admitted_case_mask: u64
     ) -> CaseSelectionResult
-        requires cases.length <= MAX_SUM_CASES && case_index <= cases.length
+        requires cases.length <= MAX_SUM_CASES
         reaches none
-        terminates by cases.length - case_index
     {
-        transition case_index < cases.length {
-            true -> {
-                let is_admitted: bool = (admitted_case_mask & |core|::bit_u64(case_index)) != 0u64;
-                transition is_admitted {
-                    true -> {
-                        transition match_count >= 1u64 {
-                            true -> CaseSelectionResult {
-                                    status: CASE_SELECT_AMBIGUOUS_OR_NONE,
-                                    selected_case_id: 0u64,
-                                    selected_case_index: cases.length
-                                },
-                            _ -> select_unique_admitted_case(cases, admitted_case_mask, case_index + 1u64, 1u64, cases[case_index].case_id, case_index)
-                        }
-                    },
-                    _ -> select_unique_admitted_case(cases, admitted_case_mask, case_index + 1u64, match_count, matched_case_id, matched_case_index)
+        let admitted: u64 = match cases.length > 0u64 {
+            true -> admitted_case_mask & (0xFFFF_FFFF_FFFF_FFFFu64 >>(64u64 - cases.length)),
+            false -> 0u64
+        };
+        let index: u64 = |integer|::trailing_zeros_u64(admitted);
+        match index < cases.length && admitted == |core|::bit_u64(index) {
+            true -> CaseSelectionResult {
+                    status: CASE_SELECT_OK,
+                    selected_case_id: cases[index].case_id,
+                    selected_case_index: index
+                },
+            false -> CaseSelectionResult {
+                    status: CASE_SELECT_AMBIGUOUS_OR_NONE,
+                    selected_case_id: 0u64,
+                    selected_case_index: cases.length
                 }
-            },
-            _ -> {
-                transition match_count == 1u64 {
-                    true -> CaseSelectionResult {
-                            status: CASE_SELECT_OK,
-                            selected_case_id: matched_case_id,
-                            selected_case_index: matched_case_index
-                        },
-                    _ -> CaseSelectionResult {
-                            status: CASE_SELECT_AMBIGUOUS_OR_NONE,
-                            selected_case_id: 0u64,
-                            selected_case_index: cases.length
-                        }
-                }
-            }
         }
     }
 }
