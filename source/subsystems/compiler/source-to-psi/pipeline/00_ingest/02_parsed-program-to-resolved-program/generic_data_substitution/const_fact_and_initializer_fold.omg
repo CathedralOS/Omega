@@ -1,0 +1,1833 @@
+// Port of Stage 02 constant initializer folding and const-fact/domain evaluation from:
+// - source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/initializers.rs
+// - source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/facts.rs
+//
+// Uses explicit caller-owned stacks and flat arena tables (100% tail-recursive,
+// zero dynamic allocation) to model:
+// 1. Exact unique binary search over span-sorted constant forest keys.
+// 2. Iterative post-order evaluation of closed scalar constant initializers with
+//    carrier checking and anonymous-subtree gating.
+// 3. Iterative DFS constant forest settling with cycle detection, private
+//    cross-package access refusal, and call-custody carry-through.
+// 4. Iterative const-fact expression evaluation (`self` lexical shadowing,
+//    parameter binding, exact-policy gating) and domain membership evaluation
+//    (access-policy gate, recursion visiting guard, carrier/multiplicity check,
+//    and alias constituent conjunction).
+
+public data ConstCarrier [copy] {
+    case FixedI64;
+    case FixedU64;
+    case UnboundedInt;
+    case Boolean;
+}
+
+public data FoldState [copy] {
+    case Unvisited;
+    case Active;
+    case Carried;
+    case Closed;
+}
+
+public data ConstExprKind [copy] {
+    case AnonymousInt;
+    case LandedInt;
+    case ConstRef;
+    case BoolLit;
+    case ExactAdd;
+    case ExactSub;
+    case ExactMul;
+    case Unsupported;
+}
+
+public data ConstExprNode [copy] {
+    kind: ConstExprKind;
+    int_val: i64;
+    bool_val: bool;
+    carrier: ConstCarrier;
+    target_const: u64;
+    left: u64;
+    right: u64;
+}
+
+public data ConstDeclRow [copy] {
+    span_key: u64;
+    carrier: ConstCarrier;
+    root_expr: u64;
+    requires_eval: bool;
+    already_normalized: bool;
+    pending_target_observation: bool;
+    is_public: bool;
+    same_package: bool;
+    has_call_custody: bool;
+    initial_value: i64;
+}
+
+public data FoldOutcome [copy] {
+    case SettledOk;
+    case ErrCycle;
+    case ErrPrivateAccess;
+    case ErrCarrierMismatch;
+    case ErrInvalid;
+}
+
+public data FoldForestSummary [copy] {
+    outcome: FoldOutcome;
+    closed_count: u64;
+    carried_count: u64;
+    failed_const: u64;
+}
+
+public data FoundOrdinal [copy] {
+    found: bool;
+    ordinal: u64;
+}
+
+public data EvalConstStatus [copy] {
+    case OkValue;
+    case Carried;
+    case ErrCarrierMismatch;
+    case ErrInvalid;
+}
+
+public data EvalConstResult [copy] {
+    status: EvalConstStatus;
+    value: i64;
+    stayed_anonymous: bool;
+}
+
+public data FactSubjectMode [copy] {
+    case NoSubject;
+    case GenericShadowed;
+    case FixedScalar;
+}
+
+public data ConstFactNodeKind [copy] {
+    case IntLit;
+    case BoolLit;
+    case SelfRef;
+    case ParamRef;
+    case LogicalNot;
+    case Eq;
+    case Lt;
+    case Le;
+    case Gt;
+    case Ge;
+    case And;
+    case Or;
+    case NonExactBinary;
+}
+
+public data ConstFactNode [copy] {
+    kind: ConstFactNodeKind;
+    int_val: i64;
+    bool_val: bool;
+    param_id: u64;
+    left: u64;
+    right: u64;
+}
+
+public data FactEvalTag [copy] {
+    case KnownInt;
+    case KnownBool;
+    case Undecided;
+}
+
+public data FactEvalValue [copy] {
+    tag: FactEvalTag;
+    int_val: i64;
+    bool_val: bool;
+}
+
+public data DomainFactProof [copy] {
+    case Holds;
+    case Refuted;
+    case Undecided;
+    case ErrCarrierMismatch;
+}
+
+public data DomainSpecRow [copy] {
+    domain_id: u32;
+    has_access_policy: bool;
+    is_generic_carrier: bool;
+    requires_copy_carrier: bool;
+    target_carrier: ConstCarrier;
+    alias_start: u64;
+    alias_len: u64;
+    fact_root: u64;
+    has_fact: bool;
+}
+
+data DepScanResult [copy] {
+    kind: u8; // 0 = all closed, 1 = demand unvisited, 2 = carried, 3 = cycle, 4 = private access
+    dep_ordinal: u64;
+}
+
+public machine carriers_equal(
+    a: ConstCarrier,
+    b: ConstCarrier
+) -> bool {
+    match a {
+        ConstCarrier::FixedI64 ->
+            match b {
+                ConstCarrier::FixedI64 -> true,
+                _ -> false
+            },
+        ConstCarrier::FixedU64 ->
+            match b {
+                ConstCarrier::FixedU64 -> true,
+                _ -> false
+            },
+        ConstCarrier::UnboundedInt ->
+            match b {
+                ConstCarrier::UnboundedInt -> true,
+                _ -> false
+            },
+        ConstCarrier::Boolean ->
+            match b {
+                ConstCarrier::Boolean -> true,
+                _ -> false
+            }
+    }
+}
+
+public machine is_integer_carrier(
+    c: ConstCarrier
+) -> bool {
+    match c {
+        ConstCarrier::Boolean -> false,
+        _ -> true
+    }
+}
+
+machine lower_bound_key(
+    keys: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= keys.length
+    ensures result <= keys.length
+    terminates by budget
+{
+    match budget == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let half: u64 = (hi - lo) / 2u64;
+            let mid: u64 = lo + half;
+            match mid < hi {
+                false -> lo,
+                true ->
+                    match keys[mid] < target {
+                        true -> lower_bound_key(keys, target, mid + 1u64, hi, budget - 1u64),
+                        false -> lower_bound_key(keys, target, lo, mid, budget - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Binary search for the unique constant at `key` in a sorted span-key array.
+// Matches `initializers.rs::forest_constant`: returns found iff exact(first) && !exact(first + 1).
+public machine find_forest_constant(
+    sorted_keys: @[u64],
+    key: u64
+) -> FoundOrdinal
+    ensures !result.found || result.ordinal < sorted_keys.length
+{
+    let first: u64 = lower_bound_key(sorted_keys, key, 0u64, sorted_keys.length, 65u64);
+    match first < sorted_keys.length {
+        false -> FoundOrdinal { found: false, ordinal: 0u64 },
+        true ->
+            match sorted_keys[first] == key {
+                false -> FoundOrdinal { found: false, ordinal: 0u64 },
+                true -> {
+                    let next_same: bool = match first + 1u64 < sorted_keys.length {
+                        true -> sorted_keys[first + 1u64] == key,
+                        false -> false
+                    };
+                    match next_same {
+                        true -> FoundOrdinal { found: false, ordinal: 0u64 },
+                        false -> FoundOrdinal { found: true, ordinal: first }
+                    }
+                }
+            }
+    }
+}
+
+machine eval_const_loop(
+    nodes: @[ConstExprNode],
+    dest_carrier: ConstCarrier,
+    const_values: @[i64],
+    const_carriers: @[ConstCarrier],
+    step_is_apply: @mutable [bool],
+    step_node: @mutable [u64],
+    op_is_anon: @mutable [bool],
+    op_val: @mutable [i64],
+    sp: u64,
+    op_len: u64,
+    budget: u64
+) -> EvalConstResult
+    requires step_is_apply.length == step_node.length
+    requires op_is_anon.length == op_val.length
+    requires const_values.length == const_carriers.length
+    requires sp <= step_is_apply.length
+    requires op_len <= op_is_anon.length
+    terminates by budget
+{
+    match budget == 0u64 {
+        true -> EvalConstResult {
+                status: EvalConstStatus::ErrInvalid,
+                value: 0i64,
+                stayed_anonymous: false
+            },
+        false ->
+            match sp == 0u64 {
+                true ->
+                    match op_len == 1u64 {
+                        true -> EvalConstResult {
+                                status: EvalConstStatus::OkValue,
+                                value: op_val[0u64],
+                                stayed_anonymous: op_is_anon[0u64]
+                            },
+                        false -> EvalConstResult {
+                                status: EvalConstStatus::ErrInvalid,
+                                value: 0i64,
+                                stayed_anonymous: false
+                            }
+                    },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let apply: bool = step_is_apply[top];
+                    let node_idx: u64 = step_node[top];
+                    match node_idx < nodes.length {
+                        false -> EvalConstResult {
+                                status: EvalConstStatus::ErrInvalid,
+                                value: 0i64,
+                                stayed_anonymous: false
+                            },
+                        true -> {
+                            let node: ConstExprNode = nodes[node_idx];
+                            match apply {
+                                false ->
+                                    match node.kind {
+                                        ConstExprKind::AnonymousInt ->
+                                            match is_integer_carrier(dest_carrier) {
+                                                false -> EvalConstResult {
+                                                        status: EvalConstStatus::ErrCarrierMismatch,
+                                                        value: 0i64,
+                                                        stayed_anonymous: false
+                                                    },
+                                                true ->
+                                                    match op_len < op_val.length {
+                                                        false -> EvalConstResult {
+                                                                status: EvalConstStatus::ErrInvalid,
+                                                                value: 0i64,
+                                                                stayed_anonymous: false
+                                                            },
+                                                        true -> {
+                                                            op_is_anon[op_len] = true;
+                                                            op_val[op_len] = node.int_val;
+                                                            eval_const_loop(
+                                                                nodes,
+                                                                dest_carrier,
+                                                                const_values,
+                                                                const_carriers,
+                                                                step_is_apply,
+                                                                step_node,
+                                                                op_is_anon,
+                                                                op_val,
+                                                                top,
+                                                                op_len + 1u64,
+                                                                budget - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            },
+                                        ConstExprKind::LandedInt ->
+                                            match carriers_equal(node.carrier, dest_carrier) {
+                                                false -> EvalConstResult {
+                                                        status: EvalConstStatus::ErrCarrierMismatch,
+                                                        value: 0i64,
+                                                        stayed_anonymous: false
+                                                    },
+                                                true ->
+                                                    match op_len < op_val.length {
+                                                        false -> EvalConstResult {
+                                                                status: EvalConstStatus::ErrInvalid,
+                                                                value: 0i64,
+                                                                stayed_anonymous: false
+                                                            },
+                                                        true -> {
+                                                            op_is_anon[op_len] = false;
+                                                            op_val[op_len] = node.int_val;
+                                                            eval_const_loop(
+                                                                nodes,
+                                                                dest_carrier,
+                                                                const_values,
+                                                                const_carriers,
+                                                                step_is_apply,
+                                                                step_node,
+                                                                op_is_anon,
+                                                                op_val,
+                                                                top,
+                                                                op_len + 1u64,
+                                                                budget - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            },
+                                        ConstExprKind::BoolLit ->
+                                            match carriers_equal(ConstCarrier::Boolean, dest_carrier) {
+                                                false -> EvalConstResult {
+                                                        status: EvalConstStatus::ErrCarrierMismatch,
+                                                        value: 0i64,
+                                                        stayed_anonymous: false
+                                                    },
+                                                true ->
+                                                    match op_len < op_val.length {
+                                                        false -> EvalConstResult {
+                                                                status: EvalConstStatus::ErrInvalid,
+                                                                value: 0i64,
+                                                                stayed_anonymous: false
+                                                            },
+                                                        true -> {
+                                                            op_is_anon[op_len] = false;
+                                                            op_val[op_len] = match node.bool_val {
+                                                                true -> 1i64,
+                                                                false -> 0i64
+                                                            };
+                                                            eval_const_loop(
+                                                                nodes,
+                                                                dest_carrier,
+                                                                const_values,
+                                                                const_carriers,
+                                                                step_is_apply,
+                                                                step_node,
+                                                                op_is_anon,
+                                                                op_val,
+                                                                top,
+                                                                op_len + 1u64,
+                                                                budget - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            },
+                                        ConstExprKind::ConstRef ->
+                                            match node.target_const < const_values.length {
+                                                false -> EvalConstResult {
+                                                        status: EvalConstStatus::Carried,
+                                                        value: 0i64,
+                                                        stayed_anonymous: false
+                                                    },
+                                                true ->
+                                                    match carriers_equal(const_carriers[node.target_const], dest_carrier) {
+                                                        false ->
+                                                            EvalConstResult {
+                                                                status: EvalConstStatus::ErrCarrierMismatch,
+                                                                value: 0i64,
+                                                                stayed_anonymous: false
+                                                            },
+                                                        true ->
+                                                            match op_len < op_val.length {
+                                                                false ->
+                                                                    EvalConstResult {
+                                                                        status: EvalConstStatus::ErrInvalid,
+                                                                        value: 0i64,
+                                                                        stayed_anonymous: false
+                                                                    },
+                                                                true -> {
+                                                                    op_is_anon[op_len] = false;
+                                                                    op_val[op_len] = const_values[node.target_const];
+                                                                    eval_const_loop(
+                                                                        nodes,
+                                                                        dest_carrier,
+                                                                        const_values,
+                                                                        const_carriers,
+                                                                        step_is_apply,
+                                                                        step_node,
+                                                                        op_is_anon,
+                                                                        op_val,
+                                                                        top,
+                                                                        op_len + 1u64,
+                                                                        budget - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            },
+                                        ConstExprKind::Unsupported -> EvalConstResult {
+                                                status: EvalConstStatus::Carried,
+                                                value: 0i64,
+                                                stayed_anonymous: false
+                                            },
+                                        _ ->
+                                            match is_integer_carrier(dest_carrier) {
+                                                false -> EvalConstResult {
+                                                        status: EvalConstStatus::Carried,
+                                                        value: 0i64,
+                                                        stayed_anonymous: false
+                                                    },
+                                                true -> {
+                                                    let slot1: u64 = top + 1u64;
+                                                    match slot1 < step_is_apply.length {
+                                                        false -> EvalConstResult {
+                                                                status: EvalConstStatus::ErrInvalid,
+                                                                value: 0i64,
+                                                                stayed_anonymous: false
+                                                            },
+                                                        true -> {
+                                                            let slot2: u64 = slot1 + 1u64;
+                                                            match slot2 < step_is_apply.length {
+                                                                false ->
+                                                                    EvalConstResult {
+                                                                        status: EvalConstStatus::ErrInvalid,
+                                                                        value: 0i64,
+                                                                        stayed_anonymous: false
+                                                                    },
+                                                                true -> {
+                                                                    step_is_apply[top] = true;
+                                                                    step_node[top] = node_idx;
+                                                                    step_is_apply[slot1] = false;
+                                                                    step_node[slot1] = node.right;
+                                                                    step_is_apply[slot2] = false;
+                                                                    step_node[slot2] = node.left;
+                                                                    eval_const_loop(
+                                                                        nodes,
+                                                                        dest_carrier,
+                                                                        const_values,
+                                                                        const_carriers,
+                                                                        step_is_apply,
+                                                                        step_node,
+                                                                        op_is_anon,
+                                                                        op_val,
+                                                                        slot2 + 1u64,
+                                                                        op_len,
+                                                                        budget - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    },
+                                true ->
+                                    match op_len >= 2u64 {
+                                        false -> EvalConstResult {
+                                                status: EvalConstStatus::ErrInvalid,
+                                                value: 0i64,
+                                                stayed_anonymous: false
+                                            },
+                                        true -> {
+                                            let r_idx: u64 = op_len - 1u64;
+                                            let l_idx: u64 = op_len - 2u64;
+                                            let lv: i64 = op_val[l_idx];
+                                            let rv: i64 = op_val[r_idx];
+                                            let both_anon: bool = op_is_anon[l_idx] && op_is_anon[r_idx];
+                                            let combined: i64 = match node.kind {
+                                                ConstExprKind::ExactAdd -> lv +% rv,
+                                                ConstExprKind::ExactSub -> lv -% rv,
+                                                ConstExprKind::ExactMul -> lv *% rv,
+                                                _ -> 0i64
+                                            };
+                                            let ok_carrier: bool = match dest_carrier {
+                                                ConstCarrier::FixedU64 -> combined >= 0i64,
+                                                _ -> true
+                                            };
+                                            match ok_carrier {
+                                                false -> EvalConstResult {
+                                                        status: EvalConstStatus::ErrInvalid,
+                                                        value: 0i64,
+                                                        stayed_anonymous: false
+                                                    },
+                                                true -> {
+                                                    op_is_anon[l_idx] = both_anon;
+                                                    op_val[l_idx] = combined;
+                                                    eval_const_loop(
+                                                        nodes,
+                                                        dest_carrier,
+                                                        const_values,
+                                                        const_carriers,
+                                                        step_is_apply,
+                                                        step_node,
+                                                        op_is_anon,
+                                                        op_val,
+                                                        top,
+                                                        op_len - 1u64,
+                                                        budget - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Iterative post-order evaluation of a closed scalar constant initializer.
+// Matches `initializers.rs::evaluate` including anonymous-subtree gating:
+// a binary node remains anonymous only when BOTH operands stayed anonymous.
+public machine evaluate_closed_const_expr(
+    nodes: @[ConstExprNode],
+    root: u64,
+    dest_carrier: ConstCarrier,
+    const_values: @[i64],
+    const_carriers: @[ConstCarrier],
+    step_is_apply: @mutable [bool],
+    step_node: @mutable [u64],
+    op_is_anon: @mutable [bool],
+    op_val: @mutable [i64]
+) -> EvalConstResult
+    requires step_is_apply.length == step_node.length
+    requires op_is_anon.length == op_val.length
+    requires const_values.length == const_carriers.length
+{
+    match step_is_apply.length == 0u64 || root >= nodes.length {
+        true -> EvalConstResult {
+                status: EvalConstStatus::ErrInvalid,
+                value: 0i64,
+                stayed_anonymous: false
+            },
+        false -> {
+            step_is_apply[0u64] = false;
+            step_node[0u64] = root;
+            eval_const_loop(
+                nodes,
+                dest_carrier,
+                const_values,
+                const_carriers,
+                step_is_apply,
+                step_node,
+                op_is_anon,
+                op_val,
+                1u64,
+                0u64,
+                nodes.length *% 4u64 +% 8u64
+            )
+        }
+    }
+}
+
+machine subject_mode_for_carrier(
+    is_generic: bool
+) -> FactSubjectMode {
+    match is_generic {
+        true -> FactSubjectMode::GenericShadowed,
+        false -> FactSubjectMode::FixedScalar
+    }
+}
+
+machine fact_eval_tag_code(
+    t: FactEvalTag
+) -> u8 {
+    match t {
+        FactEvalTag::Undecided -> 0u8,
+        FactEvalTag::KnownInt -> 1u8,
+        FactEvalTag::KnownBool -> 2u8
+    }
+}
+
+machine scan_const_deps_loop(
+    nodes: @[ConstExprNode],
+    decls: @[ConstDeclRow],
+    folds: @[FoldState],
+    work: @mutable [u64],
+    sp: u64,
+    budget: u64
+) -> DepScanResult
+    requires decls.length == folds.length
+    requires sp <= work.length
+    terminates by budget
+{
+    match budget == 0u64 || sp == 0u64 {
+        true -> DepScanResult { kind: 0u8, dep_ordinal: 0u64 },
+        false -> {
+            let top: u64 = sp - 1u64;
+            let node_idx: u64 = work[top];
+            match node_idx < nodes.length {
+                false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
+                true -> {
+                    let node: ConstExprNode = nodes[node_idx];
+                    match node.kind {
+                        ConstExprKind::AnonymousInt -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
+                        ConstExprKind::LandedInt -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
+                        ConstExprKind::BoolLit -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64),
+                        ConstExprKind::Unsupported -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
+                        ConstExprKind::ConstRef ->
+                            match node.target_const < decls.length {
+                                false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
+                                true -> {
+                                    let target: u64 = node.target_const;
+                                    let target_decl: ConstDeclRow = decls[target];
+                                    match fold_state_tag(folds[target]) {
+                                        0u8 -> DepScanResult { kind: 1u8, dep_ordinal: target },
+                                        1u8 -> DepScanResult { kind: 3u8, dep_ordinal: target },
+                                        2u8 -> DepScanResult { kind: 2u8, dep_ordinal: target },
+                                        _ ->
+                                            match !target_decl.is_public && !target_decl.same_package {
+                                                true -> DepScanResult { kind: 4u8, dep_ordinal: target },
+                                                false ->
+                                                    match target_decl.has_call_custody {
+                                                        true -> DepScanResult { kind: 2u8, dep_ordinal: target },
+                                                        false -> scan_const_deps_loop(nodes, decls, folds, work, top, budget - 1u64)
+                                                    }
+                                            }
+                                    }
+                                }
+                            },
+                        _ -> {
+                            let slot1: u64 = top + 1u64;
+                            match slot1 < work.length {
+                                false -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
+                                true -> {
+                                    work[top] = node.right;
+                                    work[slot1] = node.left;
+                                    scan_const_deps_loop(nodes, decls, folds, work, slot1 + 1u64, budget - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_const_dependencies(
+    nodes: @[ConstExprNode],
+    root: u64,
+    decls: @[ConstDeclRow],
+    folds: @[FoldState],
+    work: @mutable [u64]
+) -> DepScanResult
+    requires decls.length == folds.length
+{
+    match work.length == 0u64 || root >= nodes.length {
+        true -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
+        false -> {
+            work[0u64] = root;
+            scan_const_deps_loop(nodes, decls, folds, work, 1u64, nodes.length *% 2u64 +% 4u64)
+        }
+    }
+}
+
+machine init_forest_carriers(
+    decls: @[ConstDeclRow],
+    folds: @mutable [FoldState],
+    resolved_values: @mutable [i64],
+    resolved_carriers: @mutable [ConstCarrier],
+    idx: u64
+) -> u64
+    requires decls.length == folds.length
+    requires decls.length == resolved_values.length
+    requires decls.length == resolved_carriers.length
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match idx < decls.length {
+        false -> idx,
+        true -> {
+            folds[idx] = FoldState::Unvisited;
+            resolved_values[idx] = decls[idx].initial_value;
+            resolved_carriers[idx] = decls[idx].carrier;
+            init_forest_carriers(decls, folds, resolved_values, resolved_carriers, idx + 1u64)
+        }
+    }
+}
+
+machine any_forest_demanded(
+    decls: @[ConstDeclRow],
+    idx: u64
+) -> bool
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match idx < decls.length {
+        false -> false,
+        true ->
+            match !decls[idx].already_normalized && decls[idx].requires_eval {
+                true -> true,
+                false -> any_forest_demanded(decls, idx + 1u64)
+            }
+    }
+}
+
+machine settle_forest_dfs(
+    decls: @[ConstDeclRow],
+    nodes: @[ConstExprNode],
+    folds: @mutable [FoldState],
+    resolved_values: @mutable [i64],
+    resolved_carriers: @mutable [ConstCarrier],
+    dfs_stack: @mutable [u64],
+    scan_work: @mutable [u64],
+    step_is_apply: @mutable [bool],
+    step_node: @mutable [u64],
+    op_is_anon: @mutable [bool],
+    op_val: @mutable [i64],
+    sp: u64,
+    budget: u64
+) -> FoldForestSummary
+    requires decls.length == folds.length
+    requires decls.length == resolved_values.length
+    requires decls.length == resolved_carriers.length
+    requires step_is_apply.length == step_node.length
+    requires op_is_anon.length == op_val.length
+    requires sp <= dfs_stack.length
+    terminates by budget
+{
+    match budget == 0u64 {
+        true -> FoldForestSummary {
+                outcome: FoldOutcome::ErrInvalid,
+                closed_count: 0u64,
+                carried_count: 0u64,
+                failed_const: 0u64
+            },
+        false ->
+            match sp == 0u64 {
+                true -> FoldForestSummary {
+                        outcome: FoldOutcome::SettledOk,
+                        closed_count: 0u64,
+                        carried_count: 0u64,
+                        failed_const: 0u64
+                    },
+                false -> {
+                    let current: u64 = dfs_stack[sp - 1u64];
+                    match current < decls.length {
+                        false -> FoldForestSummary {
+                                outcome: FoldOutcome::ErrInvalid,
+                                closed_count: 0u64,
+                                carried_count: 0u64,
+                                failed_const: current
+                            },
+                        true -> {
+                            folds[current] = FoldState::Active;
+                            let decl: ConstDeclRow = decls[current];
+                            match decl.already_normalized {
+                                true -> {
+                                    folds[current] = FoldState::Closed;
+                                    settle_forest_dfs(
+                                        decls,
+                                        nodes,
+                                        folds,
+                                        resolved_values,
+                                        resolved_carriers,
+                                        dfs_stack,
+                                        scan_work,
+                                        step_is_apply,
+                                        step_node,
+                                        op_is_anon,
+                                        op_val,
+                                        sp - 1u64,
+                                        budget - 1u64
+                                    )
+                                },
+                                false ->
+                                    match decl.pending_target_observation {
+                                        true -> {
+                                            folds[current] = FoldState::Carried;
+                                            settle_forest_dfs(
+                                                decls,
+                                                nodes,
+                                                folds,
+                                                resolved_values,
+                                                resolved_carriers,
+                                                dfs_stack,
+                                                scan_work,
+                                                step_is_apply,
+                                                step_node,
+                                                op_is_anon,
+                                                op_val,
+                                                sp - 1u64,
+                                                budget - 1u64
+                                            )
+                                        },
+                                        false ->
+                                            match !decl.requires_eval {
+                                                true -> {
+                                                    folds[current] = FoldState::Closed;
+                                                    settle_forest_dfs(
+                                                        decls,
+                                                        nodes,
+                                                        folds,
+                                                        resolved_values,
+                                                        resolved_carriers,
+                                                        dfs_stack,
+                                                        scan_work,
+                                                        step_is_apply,
+                                                        step_node,
+                                                        op_is_anon,
+                                                        op_val,
+                                                        sp - 1u64,
+                                                        budget - 1u64
+                                                    )
+                                                },
+                                                false -> {
+                                                    let dep: DepScanResult = scan_const_dependencies(nodes, decl.root_expr, decls, folds, scan_work);
+                                                    match dep.kind {
+                                                        1u8 ->
+                                                            match sp < dfs_stack.length {
+                                                                false ->
+                                                                    FoldForestSummary {
+                                                                        outcome: FoldOutcome::ErrInvalid,
+                                                                        closed_count: 0u64,
+                                                                        carried_count: 0u64,
+                                                                        failed_const: current
+                                                                    },
+                                                                true -> {
+                                                                    dfs_stack[sp] = dep.dep_ordinal;
+                                                                    settle_forest_dfs(
+                                                                        decls,
+                                                                        nodes,
+                                                                        folds,
+                                                                        resolved_values,
+                                                                        resolved_carriers,
+                                                                        dfs_stack,
+                                                                        scan_work,
+                                                                        step_is_apply,
+                                                                        step_node,
+                                                                        op_is_anon,
+                                                                        op_val,
+                                                                        sp + 1u64,
+                                                                        budget - 1u64
+                                                                    )
+                                                                }
+                                                            },
+                                                        2u8 -> {
+                                                            folds[current] = FoldState::Carried;
+                                                            settle_forest_dfs(
+                                                                decls,
+                                                                nodes,
+                                                                folds,
+                                                                resolved_values,
+                                                                resolved_carriers,
+                                                                dfs_stack,
+                                                                scan_work,
+                                                                step_is_apply,
+                                                                step_node,
+                                                                op_is_anon,
+                                                                op_val,
+                                                                sp - 1u64,
+                                                                budget - 1u64
+                                                            )
+                                                        },
+                                                        3u8 ->
+                                                            FoldForestSummary {
+                                                                outcome: FoldOutcome::ErrCycle,
+                                                                closed_count: 0u64,
+                                                                carried_count: 0u64,
+                                                                failed_const: current
+                                                            },
+                                                        4u8 ->
+                                                            FoldForestSummary {
+                                                                outcome: FoldOutcome::ErrPrivateAccess,
+                                                                closed_count: 0u64,
+                                                                carried_count: 0u64,
+                                                                failed_const: dep.dep_ordinal
+                                                            },
+                                                        _ -> {
+                                                            let ev: EvalConstResult = evaluate_closed_const_expr(
+                                                                nodes,
+                                                                decl.root_expr,
+                                                                decl.carrier,
+                                                                resolved_values,
+                                                                resolved_carriers,
+                                                                step_is_apply,
+                                                                step_node,
+                                                                op_is_anon,
+                                                                op_val
+                                                            );
+                                                            match ev.status {
+                                                                EvalConstStatus::OkValue -> {
+                                                                    resolved_values[current] = ev.value;
+                                                                    folds[current] = FoldState::Closed;
+                                                                    settle_forest_dfs(
+                                                                        decls,
+                                                                        nodes,
+                                                                        folds,
+                                                                        resolved_values,
+                                                                        resolved_carriers,
+                                                                        dfs_stack,
+                                                                        scan_work,
+                                                                        step_is_apply,
+                                                                        step_node,
+                                                                        op_is_anon,
+                                                                        op_val,
+                                                                        sp - 1u64,
+                                                                        budget - 1u64
+                                                                    )
+                                                                },
+                                                                EvalConstStatus::Carried -> {
+                                                                    folds[current] = FoldState::Carried;
+                                                                    settle_forest_dfs(
+                                                                        decls,
+                                                                        nodes,
+                                                                        folds,
+                                                                        resolved_values,
+                                                                        resolved_carriers,
+                                                                        dfs_stack,
+                                                                        scan_work,
+                                                                        step_is_apply,
+                                                                        step_node,
+                                                                        op_is_anon,
+                                                                        op_val,
+                                                                        sp - 1u64,
+                                                                        budget - 1u64
+                                                                    )
+                                                                },
+                                                                EvalConstStatus::ErrCarrierMismatch ->
+                                                                    FoldForestSummary {
+                                                                        outcome: FoldOutcome::ErrCarrierMismatch,
+                                                                        closed_count: 0u64,
+                                                                        carried_count: 0u64,
+                                                                        failed_const: current
+                                                                    },
+                                                                EvalConstStatus::ErrInvalid ->
+                                                                    FoldForestSummary {
+                                                                        outcome: FoldOutcome::ErrInvalid,
+                                                                        closed_count: 0u64,
+                                                                        carried_count: 0u64,
+                                                                        failed_const: current
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine fold_state_tag(
+    st: FoldState
+) -> u8 {
+    match st {
+        FoldState::Unvisited -> 0u8,
+        FoldState::Active -> 1u8,
+        FoldState::Carried -> 2u8,
+        FoldState::Closed -> 3u8
+    }
+}
+
+machine outcome_is_settled_ok(
+    o: FoldOutcome
+) -> bool {
+    match o {
+        FoldOutcome::SettledOk -> true,
+        _ -> false
+    }
+}
+
+machine count_forest_results(
+    folds: @[FoldState],
+    idx: u64,
+    closed: u64,
+    carried: u64
+) -> FoldForestSummary
+    requires idx <= folds.length
+    terminates by folds.length - idx
+{
+    match idx < folds.length {
+        false -> FoldForestSummary {
+                outcome: FoldOutcome::SettledOk,
+                closed_count: closed,
+                carried_count: carried,
+                failed_const: 0u64
+            },
+        true ->
+            match fold_state_tag(folds[idx]) {
+                3u8 -> count_forest_results(folds, idx + 1u64, closed +% 1u64, carried),
+                2u8 -> count_forest_results(folds, idx + 1u64, closed, carried +% 1u64),
+                _ -> count_forest_results(folds, idx + 1u64, closed, carried)
+            }
+    }
+}
+
+machine visit_forest_roots(
+    decls: @[ConstDeclRow],
+    nodes: @[ConstExprNode],
+    folds: @mutable [FoldState],
+    resolved_values: @mutable [i64],
+    resolved_carriers: @mutable [ConstCarrier],
+    dfs_stack: @mutable [u64],
+    scan_work: @mutable [u64],
+    step_is_apply: @mutable [bool],
+    step_node: @mutable [u64],
+    op_is_anon: @mutable [bool],
+    op_val: @mutable [i64],
+    root: u64
+) -> FoldForestSummary
+    requires decls.length == folds.length
+    requires decls.length == resolved_values.length
+    requires decls.length == resolved_carriers.length
+    requires step_is_apply.length == step_node.length
+    requires op_is_anon.length == op_val.length
+    requires root <= decls.length
+    terminates by decls.length - root
+{
+    match root < decls.length {
+        false -> count_forest_results(folds, 0u64, 0u64, 0u64),
+        true ->
+            match fold_state_tag(folds[root]) == 0u8 {
+                true ->
+                    match dfs_stack.length == 0u64 {
+                        true -> FoldForestSummary {
+                                outcome: FoldOutcome::ErrInvalid,
+                                closed_count: 0u64,
+                                carried_count: 0u64,
+                                failed_const: root
+                            },
+                        false -> {
+                            dfs_stack[0u64] = root;
+                            let step_res: FoldForestSummary = settle_forest_dfs(
+                                decls,
+                                nodes,
+                                folds,
+                                resolved_values,
+                                resolved_carriers,
+                                dfs_stack,
+                                scan_work,
+                                step_is_apply,
+                                step_node,
+                                op_is_anon,
+                                op_val,
+                                1u64,
+                                decls.length *% 4u64 +% 8u64
+                            );
+                            match outcome_is_settled_ok(step_res.outcome) {
+                                true ->
+                                    visit_forest_roots(
+                                        decls,
+                                        nodes,
+                                        folds,
+                                        resolved_values,
+                                        resolved_carriers,
+                                        dfs_stack,
+                                        scan_work,
+                                        step_is_apply,
+                                        step_node,
+                                        op_is_anon,
+                                        op_val,
+                                        root + 1u64
+                                    ),
+                                false -> step_res
+                            }
+                        }
+                    },
+                false ->
+                    visit_forest_roots(
+                        decls,
+                        nodes,
+                        folds,
+                        resolved_values,
+                        resolved_carriers,
+                        dfs_stack,
+                        scan_work,
+                        step_is_apply,
+                        step_node,
+                        op_is_anon,
+                        op_val,
+                        root + 1u64
+                    )
+            }
+    }
+}
+
+// Iterative DFS fold across an entire forest of constant declarations.
+// Mirrors `initializers.rs::fold_closed_scalar_initializers` + `advance`.
+public machine fold_const_forest(
+    decls: @[ConstDeclRow],
+    nodes: @[ConstExprNode],
+    folds: @mutable [FoldState],
+    resolved_values: @mutable [i64],
+    resolved_carriers: @mutable [ConstCarrier],
+    dfs_stack: @mutable [u64],
+    scan_work: @mutable [u64],
+    step_is_apply: @mutable [bool],
+    step_node: @mutable [u64],
+    op_is_anon: @mutable [bool],
+    op_val: @mutable [i64]
+) -> FoldForestSummary
+    requires decls.length == folds.length
+    requires decls.length == resolved_values.length
+    requires decls.length == resolved_carriers.length
+    requires step_is_apply.length == step_node.length
+    requires op_is_anon.length == op_val.length
+{
+    _ = init_forest_carriers(decls, folds, resolved_values, resolved_carriers, 0u64);
+    match any_forest_demanded(decls, 0u64) {
+        false -> FoldForestSummary {
+                outcome: FoldOutcome::SettledOk,
+                closed_count: 0u64,
+                carried_count: 0u64,
+                failed_const: 0u64
+            },
+        true ->
+            visit_forest_roots(
+                decls,
+                nodes,
+                folds,
+                resolved_values,
+                resolved_carriers,
+                dfs_stack,
+                scan_work,
+                step_is_apply,
+                step_node,
+                op_is_anon,
+                op_val,
+                0u64
+            )
+    }
+}
+
+machine eval_fact_loop(
+    nodes: @[ConstFactNode],
+    subject_mode: FactSubjectMode,
+    subject_int: i64,
+    param_present: @[bool],
+    param_values: @[i64],
+    step_is_apply: @mutable [bool],
+    step_node: @mutable [u64],
+    val_tag: @mutable [FactEvalTag],
+    val_int: @mutable [i64],
+    val_bool: @mutable [bool],
+    sp: u64,
+    vp: u64,
+    budget: u64
+) -> FactEvalValue
+    requires param_present.length == param_values.length
+    requires step_is_apply.length == step_node.length
+    requires val_tag.length == val_int.length
+    requires val_tag.length == val_bool.length
+    requires sp <= step_is_apply.length
+    requires vp <= val_tag.length
+    terminates by budget
+{
+    match budget == 0u64 {
+        true -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+        false ->
+            match sp == 0u64 {
+                true ->
+                    match vp == 1u64 && 0u64 < val_tag.length {
+                        true -> FactEvalValue {
+                                tag: val_tag[0u64],
+                                int_val: val_int[0u64],
+                                bool_val: val_bool[0u64]
+                            },
+                        false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false }
+                    },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let apply: bool = step_is_apply[top];
+                    let node_idx: u64 = step_node[top];
+                    match node_idx < nodes.length {
+                        false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                        true -> {
+                            let node: ConstFactNode = nodes[node_idx];
+                            match apply {
+                                false ->
+                                    match node.kind {
+                                        ConstFactNodeKind::IntLit ->
+                                            match vp < val_tag.length {
+                                                false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                                true -> {
+                                                    val_tag[vp] = FactEvalTag::KnownInt;
+                                                    val_int[vp] = node.int_val;
+                                                    val_bool[vp] = false;
+                                                    eval_fact_loop(
+                                                        nodes,
+                                                        subject_mode,
+                                                        subject_int,
+                                                        param_present,
+                                                        param_values,
+                                                        step_is_apply,
+                                                        step_node,
+                                                        val_tag,
+                                                        val_int,
+                                                        val_bool,
+                                                        top,
+                                                        vp + 1u64,
+                                                        budget - 1u64
+                                                    )
+                                                }
+                                            },
+                                        ConstFactNodeKind::BoolLit ->
+                                            match vp < val_tag.length {
+                                                false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                                true -> {
+                                                    val_tag[vp] = FactEvalTag::KnownBool;
+                                                    val_int[vp] = 0i64;
+                                                    val_bool[vp] = node.bool_val;
+                                                    eval_fact_loop(
+                                                        nodes,
+                                                        subject_mode,
+                                                        subject_int,
+                                                        param_present,
+                                                        param_values,
+                                                        step_is_apply,
+                                                        step_node,
+                                                        val_tag,
+                                                        val_int,
+                                                        val_bool,
+                                                        top,
+                                                        vp + 1u64,
+                                                        budget - 1u64
+                                                    )
+                                                }
+                                            },
+                                        ConstFactNodeKind::SelfRef ->
+                                            match subject_mode {
+                                                FactSubjectMode::FixedScalar ->
+                                                    match vp < val_tag.length {
+                                                        false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                                        true -> {
+                                                            val_tag[vp] = FactEvalTag::KnownInt;
+                                                            val_int[vp] = subject_int;
+                                                            val_bool[vp] = false;
+                                                            eval_fact_loop(
+                                                                nodes,
+                                                                subject_mode,
+                                                                subject_int,
+                                                                param_present,
+                                                                param_values,
+                                                                step_is_apply,
+                                                                step_node,
+                                                                val_tag,
+                                                                val_int,
+                                                                val_bool,
+                                                                top,
+                                                                vp + 1u64,
+                                                                budget - 1u64
+                                                            )
+                                                        }
+                                                    },
+                                                // GenericShadowed and NoSubject both leave `self` undecided
+                                                // without falling back to any parameter with the same name.
+                                                _ -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false }
+                                            },
+                                        ConstFactNodeKind::ParamRef ->
+                                            match node.param_id < param_present.length {
+                                                false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                                true ->
+                                                    match param_present[node.param_id] && vp < val_tag.length {
+                                                        false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                                        true -> {
+                                                            val_tag[vp] = FactEvalTag::KnownInt;
+                                                            val_int[vp] = param_values[node.param_id];
+                                                            val_bool[vp] = false;
+                                                            eval_fact_loop(
+                                                                nodes,
+                                                                subject_mode,
+                                                                subject_int,
+                                                                param_present,
+                                                                param_values,
+                                                                step_is_apply,
+                                                                step_node,
+                                                                val_tag,
+                                                                val_int,
+                                                                val_bool,
+                                                                top,
+                                                                vp + 1u64,
+                                                                budget - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            },
+                                        ConstFactNodeKind::LogicalNot -> {
+                                            let slot1: u64 = top + 1u64;
+                                            match slot1 < step_is_apply.length {
+                                                false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                                true -> {
+                                                    step_is_apply[top] = true;
+                                                    step_node[top] = node_idx;
+                                                    step_is_apply[slot1] = false;
+                                                    step_node[slot1] = node.left;
+                                                    eval_fact_loop(
+                                                        nodes,
+                                                        subject_mode,
+                                                        subject_int,
+                                                        param_present,
+                                                        param_values,
+                                                        step_is_apply,
+                                                        step_node,
+                                                        val_tag,
+                                                        val_int,
+                                                        val_bool,
+                                                        slot1 + 1u64,
+                                                        vp,
+                                                        budget - 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        ConstFactNodeKind::NonExactBinary -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                        _ -> {
+                                            let slot1: u64 = top + 1u64;
+                                            match slot1 < step_is_apply.length {
+                                                false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                                true -> {
+                                                    let slot2: u64 = slot1 + 1u64;
+                                                    match slot2 < step_is_apply.length {
+                                                        false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                                        true -> {
+                                                            step_is_apply[top] = true;
+                                                            step_node[top] = node_idx;
+                                                            step_is_apply[slot1] = false;
+                                                            step_node[slot1] = node.right;
+                                                            step_is_apply[slot2] = false;
+                                                            step_node[slot2] = node.left;
+                                                            eval_fact_loop(
+                                                                nodes,
+                                                                subject_mode,
+                                                                subject_int,
+                                                                param_present,
+                                                                param_values,
+                                                                step_is_apply,
+                                                                step_node,
+                                                                val_tag,
+                                                                val_int,
+                                                                val_bool,
+                                                                slot2 + 1u64,
+                                                                vp,
+                                                                budget - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                true ->
+                                    match node.kind {
+                                        ConstFactNodeKind::LogicalNot ->
+                                            match vp >= 1u64 {
+                                                false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                                true -> {
+                                                    let idx: u64 = vp - 1u64;
+                                                    match fact_eval_tag_code(val_tag[idx]) == 2u8 {
+                                                        true -> {
+                                                            val_bool[idx] = !val_bool[idx];
+                                                            eval_fact_loop(
+                                                                nodes,
+                                                                subject_mode,
+                                                                subject_int,
+                                                                param_present,
+                                                                param_values,
+                                                                step_is_apply,
+                                                                step_node,
+                                                                val_tag,
+                                                                val_int,
+                                                                val_bool,
+                                                                top,
+                                                                vp,
+                                                                budget - 1u64
+                                                            )
+                                                        },
+                                                        false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false }
+                                                    }
+                                                }
+                                            },
+                                        _ ->
+                                            match vp >= 2u64 {
+                                                false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+                                                true -> {
+                                                    let r_idx: u64 = vp - 1u64;
+                                                    let l_idx: u64 = vp - 2u64;
+                                                    let is_bool_bin: bool = match node.kind {
+                                                        ConstFactNodeKind::And -> true,
+                                                        ConstFactNodeKind::Or -> true,
+                                                        _ -> false
+                                                    };
+                                                    match is_bool_bin {
+                                                        true ->
+                                                            match fact_eval_tag_code(val_tag[l_idx]) == 2u8 && fact_eval_tag_code(val_tag[r_idx]) == 2u8 {
+                                                                true -> {
+                                                                    let lb: bool = val_bool[l_idx];
+                                                                    let rb: bool = val_bool[r_idx];
+                                                                    val_tag[l_idx] = FactEvalTag::KnownBool;
+                                                                    val_bool[l_idx] = match node.kind {
+                                                                        ConstFactNodeKind::And -> lb && rb,
+                                                                        _ -> lb || rb
+                                                                    };
+                                                                    eval_fact_loop(
+                                                                        nodes,
+                                                                        subject_mode,
+                                                                        subject_int,
+                                                                        param_present,
+                                                                        param_values,
+                                                                        step_is_apply,
+                                                                        step_node,
+                                                                        val_tag,
+                                                                        val_int,
+                                                                        val_bool,
+                                                                        top,
+                                                                        vp - 1u64,
+                                                                        budget - 1u64
+                                                                    )
+                                                                },
+                                                                false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false }
+                                                            },
+                                                        false ->
+                                                            match fact_eval_tag_code(val_tag[l_idx]) == 1u8 && fact_eval_tag_code(val_tag[r_idx]) == 1u8 {
+                                                                true -> {
+                                                                    let li: i64 = val_int[l_idx];
+                                                                    let ri: i64 = val_int[r_idx];
+                                                                    val_tag[l_idx] = FactEvalTag::KnownBool;
+                                                                    val_bool[l_idx] = match node.kind {
+                                                                        ConstFactNodeKind::Eq -> li == ri,
+                                                                        ConstFactNodeKind::Lt -> li < ri,
+                                                                        ConstFactNodeKind::Le -> li <= ri,
+                                                                        ConstFactNodeKind::Gt -> li > ri,
+                                                                        ConstFactNodeKind::Ge -> li >= ri,
+                                                                        _ -> false
+                                                                    };
+                                                                    eval_fact_loop(
+                                                                        nodes,
+                                                                        subject_mode,
+                                                                        subject_int,
+                                                                        param_present,
+                                                                        param_values,
+                                                                        step_is_apply,
+                                                                        step_node,
+                                                                        val_tag,
+                                                                        val_int,
+                                                                        val_bool,
+                                                                        top,
+                                                                        vp - 1u64,
+                                                                        budget - 1u64
+                                                                    )
+                                                                },
+                                                                false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Iterative const-fact expression evaluator matching `facts.rs::evaluate_const_fact_expression_at`.
+// Checks lexical `self` subject before parameter lookups so generic/unavailable subjects shadow
+// outer parameters; non-exact binary operators stay `Undecided`.
+public machine evaluate_const_fact_tree(
+    nodes: @[ConstFactNode],
+    root: u64,
+    subject_mode: FactSubjectMode,
+    subject_int: i64,
+    param_present: @[bool],
+    param_values: @[i64],
+    step_is_apply: @mutable [bool],
+    step_node: @mutable [u64],
+    val_tag: @mutable [FactEvalTag],
+    val_int: @mutable [i64],
+    val_bool: @mutable [bool]
+) -> FactEvalValue
+    requires param_present.length == param_values.length
+    requires step_is_apply.length == step_node.length
+    requires val_tag.length == val_int.length
+    requires val_tag.length == val_bool.length
+{
+    match step_is_apply.length == 0u64 || root >= nodes.length {
+        true -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
+        false -> {
+            step_is_apply[0u64] = false;
+            step_node[0u64] = root;
+            eval_fact_loop(
+                nodes,
+                subject_mode,
+                subject_int,
+                param_present,
+                param_values,
+                step_is_apply,
+                step_node,
+                val_tag,
+                val_int,
+                val_bool,
+                1u64,
+                0u64,
+                nodes.length *% 4u64 +% 8u64
+            )
+        }
+    }
+}
+
+machine visiting_contains(
+    visiting: @[u32],
+    len: u64,
+    target: u32,
+    idx: u64
+) -> bool
+    requires len <= visiting.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match visiting[idx] == target {
+                true -> true,
+                false -> visiting_contains(visiting, len, target, idx + 1u64)
+            }
+    }
+}
+
+machine push_domain_aliases(
+    alias_targets: @[u64],
+    start: u64,
+    end: u64,
+    domain_stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires start <= end
+    requires end <= alias_targets.length
+    requires sp <= domain_stack.length
+    ensures result <= domain_stack.length
+    terminates by end - start
+{
+    match start < end {
+        false -> sp,
+        true ->
+            match sp < domain_stack.length {
+                false -> sp,
+                true -> {
+                    let rev: u64 = end - 1u64;
+                    domain_stack[sp] = alias_targets[rev];
+                    push_domain_aliases(alias_targets, start, rev, domain_stack, sp + 1u64)
+                }
+            }
+    }
+}
+
+machine eval_domains_loop(
+    domains: @[DomainSpecRow],
+    alias_targets: @[u64],
+    fact_nodes: @[ConstFactNode],
+    subject_carrier: ConstCarrier,
+    subject_is_copy: bool,
+    subject_int: i64,
+    param_present: @[bool],
+    param_values: @[i64],
+    domain_stack: @mutable [u64],
+    visiting_ids: @mutable [u32],
+    step_is_apply: @mutable [bool],
+    step_node: @mutable [u64],
+    val_tag: @mutable [FactEvalTag],
+    val_int: @mutable [i64],
+    val_bool: @mutable [bool],
+    sp: u64,
+    visit_len: u64,
+    budget: u64
+) -> DomainFactProof
+    requires param_present.length == param_values.length
+    requires step_is_apply.length == step_node.length
+    requires val_tag.length == val_int.length
+    requires val_tag.length == val_bool.length
+    requires sp <= domain_stack.length
+    requires visit_len <= visiting_ids.length
+    terminates by budget
+{
+    match budget == 0u64 {
+        true -> DomainFactProof::Undecided,
+        false ->
+            match sp == 0u64 {
+                true -> DomainFactProof::Holds,
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let dom_idx: u64 = domain_stack[top];
+                    match dom_idx < domains.length {
+                        false -> DomainFactProof::Undecided,
+                        true -> {
+                            let dom: DomainSpecRow = domains[dom_idx];
+                            // Fast gate: access policy domains never close in const-eval.
+                            match dom.has_access_policy {
+                                true -> DomainFactProof::Undecided,
+                                false ->
+                                    match visiting_contains(visiting_ids, visit_len, dom.domain_id, 0u64) {
+                                        true -> DomainFactProof::Undecided,
+                                        false -> {
+                                            let carrier_code: u8 = match dom.is_generic_carrier {
+                                                true ->
+                                                    match dom.requires_copy_carrier && !subject_is_copy {
+                                                        true -> 1u8,
+                                                        false -> 0u8
+                                                    },
+                                                false ->
+                                                    match carriers_equal(dom.target_carrier, subject_carrier) {
+                                                        true -> 0u8,
+                                                        false -> 2u8
+                                                    }
+                                            };
+                                            match carrier_code {
+                                                0u8 -> {
+                                                    let fact_code: u8 = match dom.has_fact {
+                                                        false -> 0u8,
+                                                        true -> {
+                                                            let ev: FactEvalValue = evaluate_const_fact_tree(
+                                                                fact_nodes,
+                                                                dom.fact_root,
+                                                                subject_mode_for_carrier(dom.is_generic_carrier),
+                                                                subject_int,
+                                                                param_present,
+                                                                param_values,
+                                                                step_is_apply,
+                                                                step_node,
+                                                                val_tag,
+                                                                val_int,
+                                                                val_bool
+                                                            );
+                                                            match ev.tag {
+                                                                FactEvalTag::KnownBool ->
+                                                                    match ev.bool_val {
+                                                                        true -> 0u8,
+                                                                        false -> 1u8
+                                                                    },
+                                                                _ -> 2u8
+                                                            }
+                                                        }
+                                                    };
+                                                    match fact_code {
+                                                        0u8 ->
+                                                            match visit_len < visiting_ids.length {
+                                                                false -> DomainFactProof::Undecided,
+                                                                true -> {
+                                                                    visiting_ids[visit_len] = dom.domain_id;
+                                                                    let alias_end: u64 = dom.alias_start +% dom.alias_len;
+                                                                    match dom.alias_len > 0u64 && dom.alias_start <= alias_end && alias_end <= alias_targets.length {
+                                                                        true -> {
+                                                                            let next_sp: u64 = push_domain_aliases(
+                                                                                alias_targets,
+                                                                                dom.alias_start,
+                                                                                alias_end,
+                                                                                domain_stack,
+                                                                                top
+                                                                            );
+                                                                            eval_domains_loop(
+                                                                                domains,
+                                                                                alias_targets,
+                                                                                fact_nodes,
+                                                                                subject_carrier,
+                                                                                subject_is_copy,
+                                                                                subject_int,
+                                                                                param_present,
+                                                                                param_values,
+                                                                                domain_stack,
+                                                                                visiting_ids,
+                                                                                step_is_apply,
+                                                                                step_node,
+                                                                                val_tag,
+                                                                                val_int,
+                                                                                val_bool,
+                                                                                next_sp,
+                                                                                visit_len + 1u64,
+                                                                                budget - 1u64
+                                                                            )
+                                                                        },
+                                                                        false ->
+                                                                            eval_domains_loop(
+                                                                                domains,
+                                                                                alias_targets,
+                                                                                fact_nodes,
+                                                                                subject_carrier,
+                                                                                subject_is_copy,
+                                                                                subject_int,
+                                                                                param_present,
+                                                                                param_values,
+                                                                                domain_stack,
+                                                                                visiting_ids,
+                                                                                step_is_apply,
+                                                                                step_node,
+                                                                                val_tag,
+                                                                                val_int,
+                                                                                val_bool,
+                                                                                top,
+                                                                                visit_len + 1u64,
+                                                                                budget - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            },
+                                                        1u8 -> DomainFactProof::Refuted,
+                                                        _ -> DomainFactProof::Undecided
+                                                    }
+                                                },
+                                                1u8 -> DomainFactProof::Undecided,
+                                                _ -> DomainFactProof::ErrCarrierMismatch
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Iterative evaluation of a selected domain declaration (including alias constituent
+// conjunction, access-policy gate, recursion visiting guard, and carrier/multiplicity check).
+// Mirrors `facts.rs::evaluate_selected_domain_facts`.
+public machine evaluate_selected_domain(
+    domains: @[DomainSpecRow],
+    alias_targets: @[u64],
+    fact_nodes: @[ConstFactNode],
+    root_domain: u64,
+    subject_carrier: ConstCarrier,
+    subject_is_copy: bool,
+    subject_int: i64,
+    param_present: @[bool],
+    param_values: @[i64],
+    domain_stack: @mutable [u64],
+    visiting_ids: @mutable [u32],
+    step_is_apply: @mutable [bool],
+    step_node: @mutable [u64],
+    val_tag: @mutable [FactEvalTag],
+    val_int: @mutable [i64],
+    val_bool: @mutable [bool]
+) -> DomainFactProof
+    requires param_present.length == param_values.length
+    requires step_is_apply.length == step_node.length
+    requires val_tag.length == val_int.length
+    requires val_tag.length == val_bool.length
+{
+    match domain_stack.length == 0u64 || root_domain >= domains.length {
+        true -> DomainFactProof::Undecided,
+        false -> {
+            domain_stack[0u64] = root_domain;
+            eval_domains_loop(
+                domains,
+                alias_targets,
+                fact_nodes,
+                subject_carrier,
+                subject_is_copy,
+                subject_int,
+                param_present,
+                param_values,
+                domain_stack,
+                visiting_ids,
+                step_is_apply,
+                step_node,
+                val_tag,
+                val_int,
+                val_bool,
+                1u64,
+                0u64,
+                domains.length *% 4u64 +% 8u64
+            )
+        }
+    }
+}
