@@ -9,6 +9,7 @@ use private_fs_operations.omg as pfo;
 use mapped_host_filesystem.omg as mhf;
 use windows_mapped_filesystem.omg as wmf;
 use provider_runtime.omg as pr;
+use host_filesystem.omg as hfs;
 
 public trait NativeWorkerTests {
     machine run()
@@ -620,4 +621,171 @@ public machine test_provider_runtime_geometry_backing_and_quarantine()
     ];
     let summary: |pr|::QuarantineSummary = |pr|::summarize_unreaped_quarantine(@quarantined[..]);
     require_true(summary.incarnations == 2u64 && summary.retained_bytes == 10240u64);
+}
+
+public machine test_host_filesystem_linux_trampoline()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. Linux 6-slot syscall operand packing: rooted AT_FDCWD, open guest FD, ByteView -> 2 slots.
+    let slots: [|hfs|::GuestSlotEntry; 5] = [
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_FREE,
+            native_descriptor: -1i32
+        },
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_FREE,
+            native_descriptor: -1i32
+        },
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_FREE,
+            native_descriptor: -1i32
+        },
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_OPEN_READ_WRITE,
+            native_descriptor: 17i32
+        },
+        |hfs|::GuestSlotEntry {
+            slot_state: |mhf|::MAPPED_SLOT_UNCERTAIN,
+            native_descriptor: -1i32
+        }
+    ];
+    let ops_ok: [|hfs|::LinuxOperandInput; 3] = [
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::Directory,
+            primary_value: |hfs|::LINUX_AT_FDCWD as i64,
+            secondary_length: 0i64
+        },
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::Descriptor,
+            primary_value: 3i64,
+            secondary_length: 0i64
+        },
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::ByteView,
+            primary_value: 4096i64,
+            secondary_length: 64i64
+        }
+    ];
+    mutable packed_arguments: [i64; 6];
+    let packed: |hfs|::PackedSyscallResult = |hfs|::pack_linux_syscall_arguments(
+        |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        true,
+        12i32,
+        @slots[..],
+        @ops_ok[..],
+        @mutable packed_arguments[..]
+    );
+    let packed_status: |hfs|::SyscallPackStatus = packed.status;
+    let packed_is_ok: bool = match packed_status {
+        |hfs|::SyscallPackStatus::PackedOk -> true,
+        _ -> false
+    };
+    require_true(packed_is_ok && packed.argument_count == 4u64 && packed_arguments[0u64] == 12i64 && packed_arguments[1u64] == 17i64 && packed_arguments[2u64] == 4096i64
+        && packed_arguments[3u64] == 64i64 && packed_arguments[4u64] == 0i64);
+
+    // Reject modeled standard stream, Uncertain tombstone, and >6 expanded arguments.
+    let ops_std: [|hfs|::LinuxOperandInput; 1] = [|hfs|::LinuxOperandInput { kind: |hfs|::LinuxOperandKind::Descriptor, primary_value: 1i64, secondary_length: 0i64 }];
+    let std_status: |hfs|::SyscallPackStatus = |hfs|::pack_linux_syscall_arguments(
+        |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        false,
+        -1i32,
+        @slots[..],
+        @ops_std[..],
+        @mutable packed_arguments[..]
+    ).status;
+    require_true(
+        match std_status {
+            |hfs|::SyscallPackStatus::ModeledStandardForbidden -> true,
+            _ -> false
+        }
+    );
+
+    let ops_tomb: [|hfs|::LinuxOperandInput; 1] = [|hfs|::LinuxOperandInput { kind: |hfs|::LinuxOperandKind::Descriptor, primary_value: 4i64, secondary_length: 0i64 }];
+    let tomb_status: |hfs|::SyscallPackStatus = |hfs|::pack_linux_syscall_arguments(
+        |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        false,
+        -1i32,
+        @slots[..],
+        @ops_tomb[..],
+        @mutable packed_arguments[..]
+    ).status;
+    require_true(
+        match tomb_status {
+            |hfs|::SyscallPackStatus::UncertainDescriptor -> true,
+            _ -> false
+        }
+    );
+
+    let ops_many: [|hfs|::LinuxOperandInput; 4] = [
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::ByteView,
+            primary_value: 1i64,
+            secondary_length: 2i64
+        },
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::ByteView,
+            primary_value: 3i64,
+            secondary_length: 4i64
+        },
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::ByteView,
+            primary_value: 5i64,
+            secondary_length: 6i64
+        },
+        |hfs|::LinuxOperandInput {
+            kind: |hfs|::LinuxOperandKind::Value,
+            primary_value: 7i64,
+            secondary_length: 0i64
+        }
+    ];
+    let many_status: |hfs|::SyscallPackStatus = |hfs|::pack_linux_syscall_arguments(
+        |mhf|::INITIAL_MODELED_STANDARD_MASK,
+        false,
+        -1i32,
+        @slots[..],
+        @ops_many[..],
+        @mutable packed_arguments[..]
+    ).status;
+    require_true(
+        match many_status {
+            |hfs|::SyscallPackStatus::TooManyArguments -> true,
+            _ -> false
+        }
+    );
+
+    // 2. Kernel status trampoline.
+    let ks_ok: |hfs|::KernelStatusResult = |hfs|::translate_linux_kernel_status(42i64, false, 0i32);
+    require_true(ks_ok.valid && ks_ok.linux_status == 42i64);
+    let ks_err: |hfs|::KernelStatusResult = |hfs|::translate_linux_kernel_status(-1i64, true, 17i32);
+    require_true(ks_err.valid && ks_err.linux_status == -17i64);
+    require_true(!|hfs|::translate_linux_kernel_status(-1i64, true, 4096i32).valid);
+}
+
+public machine test_host_filesystem_darwin_policies()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 3. Darwin open/fstatat/rename/metadata policies.
+    require_true(|hfs|::validate_darwin_open_request(1u32 << 31u32, true) == |hfs|::DARWIN_EOPNOTSUPP);
+    require_true(|hfs|::validate_darwin_open_request(|hfs|::DARWIN_O_CREAT, false) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_open_request(|hfs|::DARWIN_O_DIRECTORY | |hfs|::DARWIN_O_CLOEXEC, false) == |hfs|::DARWIN_OK);
+
+    require_true(|hfs|::validate_darwin_existing_object_open(|hfs|::DARWIN_O_CREAT | |hfs|::DARWIN_O_EXCL, |hfs|::MappedObjectKind::RegularFile) == |hfs|::DARWIN_EEXIST);
+    require_true(|hfs|::validate_darwin_existing_object_open(|hfs|::DARWIN_O_DIRECTORY, |hfs|::MappedObjectKind::RegularFile) == |hfs|::DARWIN_ENOTDIR);
+    require_true(|hfs|::validate_darwin_existing_object_open(|hfs|::DARWIN_O_TRUNC, |hfs|::MappedObjectKind::DirectoryObject) == |hfs|::DARWIN_EISDIR);
+    require_true(|hfs|::validate_darwin_existing_object_open(0u32, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
+
+    require_true(|hfs|::validate_darwin_fstatat_request(64u64, 144u64, 0u32, |hfs|::MappedObjectKind::RegularFile) == |hfs|::DARWIN_EINVAL);
+    require_true(|hfs|::validate_darwin_fstatat_request(144u64, 144u64, 0u32, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_fstatat_request(144u64, 144u64, |hfs|::DARWIN_AT_SYMLINK_NOFOLLOW, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_OK);
+
+    require_true(|hfs|::validate_darwin_rename_or_link(false, false, true, false, true) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_rename_or_link(true, true, true, false, true) == |hfs|::DARWIN_EBUSY);
+    require_true(|hfs|::validate_darwin_rename_or_link(true, false, true, false, false) == |hfs|::DARWIN_EXDEV);
+    require_true(|hfs|::validate_darwin_rename_or_link(true, false, true, false, true) == |hfs|::DARWIN_OK);
+
+    require_true(|hfs|::validate_darwin_metadata_operation(true, false, true, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_OK);
+    require_true(|hfs|::validate_darwin_metadata_operation(true, true, true, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
+    require_true(|hfs|::validate_darwin_metadata_operation(false, false, true, |hfs|::MappedObjectKind::SymbolicLink) == |hfs|::DARWIN_EACCES);
 }

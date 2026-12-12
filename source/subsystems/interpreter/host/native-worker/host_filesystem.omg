@@ -1,0 +1,429 @@
+/*
+host_filesystem.omg:
+1:1 Omega port of Linux syscall operand packing, kernel errno trampoline,
+and Darwin mapped filesystem request-validation policies from:
+- `source-rust/subsystems/interpreter/host/native-worker/src/host_filesystem/host_filesystem.rs`
+- `source-rust/subsystems/interpreter/host/native-worker/src/host_filesystem/darwin_mapped.rs`
+
+Zero `terminates?`.
+*/
+
+use mapped_host_filesystem.omg as mhf;
+
+public const LINUX_AT_FDCWD: i32 = -100i32;
+
+// Darwin errno codes (`DarwinFilesystem::errno_code`).
+public const DARWIN_OK: i32 = 0i32;
+public const DARWIN_ENOENT: i32 = 2i32;
+public const DARWIN_EIO: i32 = 5i32;
+public const DARWIN_EBADF: i32 = 9i32;
+public const DARWIN_EACCES: i32 = 13i32;
+public const DARWIN_EBUSY: i32 = 16i32;
+public const DARWIN_EEXIST: i32 = 17i32;
+public const DARWIN_EXDEV: i32 = 18i32;
+public const DARWIN_ENOTDIR: i32 = 20i32;
+public const DARWIN_EISDIR: i32 = 21i32;
+public const DARWIN_EINVAL: i32 = 22i32;
+public const DARWIN_EOPNOTSUPP: i32 = 45i32;
+
+// Darwin open flag bitmask constants matching `darwin_mapped.rs::open`.
+public const DARWIN_O_ACCMODE: u32 = 3u32;
+public const DARWIN_O_NONBLOCK: u32 = 4u32;
+public const DARWIN_O_APPEND: u32 = 8u32;
+public const DARWIN_O_SYNC: u32 = 128u32;
+public const DARWIN_O_NOFOLLOW: u32 = 256u32;
+public const DARWIN_O_CREAT: u32 = 512u32;
+public const DARWIN_O_TRUNC: u32 = 1024u32;
+public const DARWIN_O_EXCL: u32 = 2048u32;
+public const DARWIN_O_DIRECTORY: u32 = 1048576u32;
+public const DARWIN_O_DSYNC: u32 = 4194304u32;
+public const DARWIN_O_CLOEXEC: u32 = 16777216u32;
+
+public const DARWIN_SUPPORTED_OPEN_FLAGS: u32 = 3u32 | 4u32 | 8u32 | 128u32 | 256u32 | 512u32 | 1024u32 | 2048u32 | 1048576u32 | 4194304u32 | 16777216u32;
+public const DARWIN_WRITE_INTENT_FLAGS: u32 = 3u32 | 512u32 | 1024u32 | 8u32;
+
+public const DARWIN_AT_SYMLINK_NOFOLLOW: u32 = 32u32;
+public const DARWIN_AT_REMOVEDIR: u32 = 128u32;
+
+// ---- Linux syscall operand packing & kernel status trampoline ----
+
+public data LinuxOperandKind [copy] {
+    case Directory;
+    case Descriptor;
+    case Value;
+    case Pointer;
+    case ByteView;
+}
+
+public data LinuxOperandInput [copy] {
+    kind: LinuxOperandKind;
+    primary_value: i64;
+    secondary_length: i64;
+}
+
+public data SyscallPackStatus [copy] {
+    case PackedOk;
+    case TooManyArguments;
+    case ModeledStandardForbidden;
+    case UncertainDescriptor;
+}
+
+public data PackedSyscallResult [copy] {
+    status: SyscallPackStatus;
+    argument_count: u64;
+}
+
+data TranslatedDescriptorResult [copy] {
+    status: SyscallPackStatus;
+    native_descriptor: i64;
+}
+
+public data GuestSlotEntry [copy] {
+    slot_state: u8;
+    native_descriptor: i32;
+}
+
+machine translate_guest_descriptor(
+    modeled_standard_mask: u8,
+    guest_slots: @[GuestSlotEntry],
+    guest_descriptor: i64
+) -> TranslatedDescriptorResult {
+    match guest_descriptor >= 0i64 && |mhf|::is_modeled_standard_descriptor(modeled_standard_mask, guest_descriptor as u64) {
+        true -> TranslatedDescriptorResult {
+                status: SyscallPackStatus::ModeledStandardForbidden,
+                native_descriptor: -1i64
+            },
+        false ->
+            match guest_descriptor >= 0i64 && (guest_descriptor as u64) < guest_slots.length {
+                false -> TranslatedDescriptorResult {
+                        status: SyscallPackStatus::PackedOk,
+                        native_descriptor: -1i64
+                    },
+                true -> {
+                    let entry: GuestSlotEntry = guest_slots[guest_descriptor as u64];
+                    transition {
+                        entry.slot_state == |mhf|::MAPPED_SLOT_UNCERTAIN ->
+                            TranslatedDescriptorResult {
+                                status: SyscallPackStatus::UncertainDescriptor,
+                                native_descriptor: -1i64
+                            },
+                        entry.slot_state == |mhf|::MAPPED_SLOT_FREE ->
+                            TranslatedDescriptorResult {
+                                status: SyscallPackStatus::PackedOk,
+                                native_descriptor: -1i64
+                            },
+                        _ -> TranslatedDescriptorResult {
+                                status: SyscallPackStatus::PackedOk,
+                                native_descriptor: entry.native_descriptor as i64
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine pack_syscall_operands_loop(
+    modeled_standard_mask: u8,
+    has_root_fd: bool,
+    root_native_fd: i32,
+    guest_slots: @[GuestSlotEntry],
+    operands: @[LinuxOperandInput],
+    operand_index: u64,
+    packed_count: u64,
+    packed_arguments: @mutable [i64]
+) -> PackedSyscallResult
+    requires operand_index <= operands.length && packed_count <= 6u64 && packed_arguments.length >= 6u64
+    ensures result.argument_count <= 6u64
+    terminates by operands.length - operand_index
+{
+    match operand_index < operands.length {
+        false -> PackedSyscallResult {
+                status: SyscallPackStatus::PackedOk,
+                argument_count: packed_count
+            },
+        true -> {
+            let operand: LinuxOperandInput = operands[operand_index];
+            let kind: LinuxOperandKind = operand.kind;
+            match kind {
+                LinuxOperandKind::ByteView -> {
+                    match packed_count <= 4u64 {
+                        false -> PackedSyscallResult {
+                                status: SyscallPackStatus::TooManyArguments,
+                                argument_count: packed_count
+                            },
+                        true -> {
+                            packed_arguments[packed_count] = operand.primary_value;
+                            packed_arguments[packed_count + 1u64] = operand.secondary_length;
+                            pack_syscall_operands_loop(
+                                modeled_standard_mask,
+                                has_root_fd,
+                                root_native_fd,
+                                guest_slots,
+                                operands,
+                                operand_index + 1u64,
+                                packed_count + 2u64,
+                                packed_arguments
+                            )
+                        }
+                    }
+                },
+                LinuxOperandKind::Directory -> {
+                    match packed_count < 6u64 {
+                        false -> PackedSyscallResult {
+                                status: SyscallPackStatus::TooManyArguments,
+                                argument_count: packed_count
+                            },
+                        true -> {
+                            match operand.primary_value == (LINUX_AT_FDCWD as i64) {
+                                true -> {
+                                    let resolved_dir: i64 = match has_root_fd {
+                                        true -> root_native_fd as i64,
+                                        false -> LINUX_AT_FDCWD as i64
+                                    };
+                                    packed_arguments[packed_count] = resolved_dir;
+                                    pack_syscall_operands_loop(
+                                        modeled_standard_mask,
+                                        has_root_fd,
+                                        root_native_fd,
+                                        guest_slots,
+                                        operands,
+                                        operand_index + 1u64,
+                                        packed_count + 1u64,
+                                        packed_arguments
+                                    )
+                                },
+                                false -> {
+                                    let looked_up: TranslatedDescriptorResult = translate_guest_descriptor(
+                                        modeled_standard_mask,
+                                        guest_slots,
+                                        operand.primary_value
+                                    );
+                                    let lookup_status: SyscallPackStatus = looked_up.status;
+                                    match lookup_status {
+                                        SyscallPackStatus::PackedOk -> {
+                                            packed_arguments[packed_count] = looked_up.native_descriptor;
+                                            pack_syscall_operands_loop(
+                                                modeled_standard_mask,
+                                                has_root_fd,
+                                                root_native_fd,
+                                                guest_slots,
+                                                operands,
+                                                operand_index + 1u64,
+                                                packed_count + 1u64,
+                                                packed_arguments
+                                            )
+                                        },
+                                        _ -> PackedSyscallResult { status: lookup_status, argument_count: packed_count }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                LinuxOperandKind::Descriptor -> {
+                    match packed_count < 6u64 {
+                        false -> PackedSyscallResult {
+                                status: SyscallPackStatus::TooManyArguments,
+                                argument_count: packed_count
+                            },
+                        true -> {
+                            let looked_up: TranslatedDescriptorResult = translate_guest_descriptor(modeled_standard_mask, guest_slots, operand.primary_value);
+                            let lookup_status: SyscallPackStatus = looked_up.status;
+                            match lookup_status {
+                                SyscallPackStatus::PackedOk -> {
+                                    packed_arguments[packed_count] = looked_up.native_descriptor;
+                                    pack_syscall_operands_loop(
+                                        modeled_standard_mask,
+                                        has_root_fd,
+                                        root_native_fd,
+                                        guest_slots,
+                                        operands,
+                                        operand_index + 1u64,
+                                        packed_count + 1u64,
+                                        packed_arguments
+                                    )
+                                },
+                                _ -> PackedSyscallResult { status: lookup_status, argument_count: packed_count }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    match packed_count < 6u64 {
+                        false -> PackedSyscallResult {
+                                status: SyscallPackStatus::TooManyArguments,
+                                argument_count: packed_count
+                            },
+                        true -> {
+                            packed_arguments[packed_count] = operand.primary_value;
+                            pack_syscall_operands_loop(
+                                modeled_standard_mask,
+                                has_root_fd,
+                                root_native_fd,
+                                guest_slots,
+                                operands,
+                                operand_index + 1u64,
+                                packed_count + 1u64,
+                                packed_arguments
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors zero-allocation 6-slot Linux syscall argument packing in `host_filesystem.rs::raw_call`.
+public machine pack_linux_syscall_arguments(
+    modeled_standard_mask: u8,
+    has_root_fd: bool,
+    root_native_fd: i32,
+    guest_slots: @[GuestSlotEntry],
+    operands: @[LinuxOperandInput],
+    packed_arguments: @mutable [i64]
+) -> PackedSyscallResult
+    requires packed_arguments.length >= 6u64
+    ensures result.argument_count <= 6u64
+{
+    packed_arguments[0u64] = 0i64;
+    packed_arguments[1u64] = 0i64;
+    packed_arguments[2u64] = 0i64;
+    packed_arguments[3u64] = 0i64;
+    packed_arguments[4u64] = 0i64;
+    packed_arguments[5u64] = 0i64;
+    pack_syscall_operands_loop(modeled_standard_mask, has_root_fd, root_native_fd, guest_slots, operands, 0u64, 0u64, packed_arguments)
+}
+
+public data KernelStatusResult [copy] {
+    valid: bool;
+    linux_status: i64;
+}
+
+// Mirrors `host_filesystem.rs::kernel_status`.
+public machine translate_linux_kernel_status(
+    raw_status: i64,
+    has_errno: bool,
+    raw_errno: i32
+) -> KernelStatusResult {
+    match raw_status != -1i64 {
+        true -> KernelStatusResult { valid: true, linux_status: raw_status },
+        false ->
+            match has_errno && raw_errno >= 1i32 && raw_errno <= 4095i32 {
+                true -> KernelStatusResult { valid: true, linux_status: -(raw_errno as i64) },
+                false -> KernelStatusResult { valid: false, linux_status: 0i64 }
+            }
+    }
+}
+
+// ---- Darwin mapped filesystem policy validators (`darwin_mapped.rs`) ----
+
+public data MappedObjectKind [copy] {
+    case RegularFile;
+    case DirectoryObject;
+    case SymbolicLink;
+    case SpecialNode;
+}
+
+// Mirrors fail-fast flag check + mount writability check in `DarwinFilesystem::open`.
+public machine validate_darwin_open_request(
+    flags: u32,
+    mount_writable: bool
+) -> i32 {
+    let unsupported_mask: u32 = DARWIN_SUPPORTED_OPEN_FLAGS ^ 4294967295u32;
+    transition {
+        (flags & unsupported_mask) != 0u32 -> DARWIN_EOPNOTSUPP,
+        (flags & DARWIN_WRITE_INTENT_FLAGS) != 0u32 && !mount_writable -> DARWIN_EACCES,
+        _ -> DARWIN_OK
+    }
+}
+
+// Mirrors existing-object type & flag enforcement in `Entry::open`.
+public machine validate_darwin_existing_object_open(
+    flags: u32,
+    object_kind: MappedObjectKind
+) -> i32 {
+    let create_and_excl: bool = (flags & DARWIN_O_CREAT) != 0u32 && (flags & DARWIN_O_EXCL) != 0u32;
+    match create_and_excl {
+        true -> DARWIN_EEXIST,
+        false ->
+            match object_kind {
+                MappedObjectKind::RegularFile -> {
+                    transition {
+                        (flags & DARWIN_O_DIRECTORY) != 0u32 -> DARWIN_ENOTDIR,
+                        _ -> DARWIN_OK
+                    }
+                },
+                MappedObjectKind::DirectoryObject -> {
+                    transition {
+                        (flags & DARWIN_O_TRUNC) != 0u32 -> DARWIN_EISDIR,
+                        _ -> DARWIN_OK
+                    }
+                },
+                _ -> DARWIN_EACCES
+            }
+    }
+}
+
+// Mirrors fail-fast buffer/flag validation and leaf-symlink confinement in `DarwinFilesystem::fstatat`.
+public machine validate_darwin_fstatat_request(
+    output_byte_length: u64,
+    stat_struct_size: u64,
+    flags: u32,
+    object_kind: MappedObjectKind
+) -> i32 {
+    let unsupported_mask: u32 = DARWIN_AT_SYMLINK_NOFOLLOW ^ 4294967295u32;
+    match output_byte_length < stat_struct_size || (flags & unsupported_mask) != 0u32 {
+        true -> DARWIN_EINVAL,
+        false ->
+            match object_kind {
+                MappedObjectKind::SymbolicLink ->
+                    match flags == 0u32 {
+                        true -> DARWIN_EACCES,
+                        false -> DARWIN_OK
+                    },
+                _ -> DARWIN_OK
+            }
+    }
+}
+
+// Mirrors `DarwinFilesystem::rename` and `link`: source mutability checked first, then destination mutability, then cross-mount EXDEV.
+public machine validate_darwin_rename_or_link(
+    source_writable: bool,
+    source_is_root: bool,
+    destination_writable: bool,
+    destination_is_root: bool,
+    same_mount: bool
+) -> i32 {
+    transition {
+        !source_writable -> DARWIN_EACCES,
+        source_is_root -> DARWIN_EBUSY,
+        !destination_writable -> DARWIN_EACCES,
+        destination_is_root -> DARWIN_EBUSY,
+        !same_mount -> DARWIN_EXDEV,
+        _ -> DARWIN_OK
+    }
+}
+
+// Mirrors `DarwinFilesystem::chmod`, `chown`, and `realpath` object-kind confinement.
+public machine validate_darwin_metadata_operation(
+    is_chown: bool,
+    follow_symlink: bool,
+    mount_writable: bool,
+    object_kind: MappedObjectKind
+) -> i32 {
+    match !mount_writable {
+        true -> DARWIN_EACCES,
+        false ->
+            match object_kind {
+                MappedObjectKind::RegularFile -> DARWIN_OK,
+                MappedObjectKind::DirectoryObject -> DARWIN_OK,
+                MappedObjectKind::SymbolicLink ->
+                    match is_chown && !follow_symlink {
+                        true -> DARWIN_OK,
+                        false -> DARWIN_EACCES
+                    },
+                MappedObjectKind::SpecialNode -> DARWIN_EACCES
+            }
+    }
+}
