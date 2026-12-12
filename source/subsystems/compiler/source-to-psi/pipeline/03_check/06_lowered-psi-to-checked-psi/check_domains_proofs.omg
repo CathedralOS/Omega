@@ -7115,7 +7115,16 @@ public machine check_embed_inst(
         transition {
             !is_er -> |cint|::reject(cs, |cst|::CHK_MATH_TYPE_IN_RUNTIME, idx, ins.src_tok),
             cs.val_known[src] != 1 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
-            _ -> commit_emb(dst, src, cs)
+            _ -> {
+                // Embedding preserves the integer value, including the
+                // checked origin of any exact cast, but remains erased.
+                match (ins.type_id == |psi|::TY_INT || ins.type_id == |psi|::TY_NAT) && is_interval_integer(ir.vals[src].type_id) {
+                    true -> |crel|::record_val_alias(dst, src, cs),
+                    _ -> {
+                    }
+                };
+                commit_emb(dst, src, cs)
+            }
         }
     }
     machine commit_emb(
