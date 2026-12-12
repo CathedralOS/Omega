@@ -888,160 +888,280 @@ machine heap_pop_slot(
     HeapPopResult { next_slot: smallest, heap_size: remaining_size }
 }
 
-machine seed_ready_heap_loop(
+// Dependencies can arrive in any order. Each slot points into the original
+// edge list with a one-based link. Zero ends the chain.
+public data ReleaseSlot [copy] {
+    first_parent: u64;
+    remaining_children: u64;
+}
+
+machine clear_release_slots(
+    slots: @mutable [ReleaseSlot],
+    count: u64
+)
+    requires count <= slots.length
+    terminates by count
+{
+    transition count > 0u64 {
+        true -> {
+            slots[count - 1u64] = ReleaseSlot { first_parent: 0u64, remaining_children: 0u64 };
+            clear_release_slots(slots, count - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine index_release_parents(
+    count: u64,
+    selected: @mutable [bool],
+    dependencies: @[DepPair],
+    slots: @mutable [ReleaseSlot],
+    previous_parent: @mutable [u64],
+    edge_index: u64
+)
+    requires count <= selected.length && count <= slots.length
+    requires edge_index <= dependencies.length && dependencies.length <= previous_parent.length
+    terminates by dependencies.length - edge_index
+{
+    transition edge_index < dependencies.length {
+        true -> {
+            let edge: DepPair = dependencies[edge_index];
+            let parent: u64 = edge.parent_idx;
+            let child: u64 = edge.child_idx;
+            match parent < count {
+                true -> {
+                    match child < count {
+                        true -> {
+                            previous_parent[edge_index] = slots[child].first_parent;
+                            slots[child].first_parent = edge_index + 1u64;
+                            // There is at most one increment per input edge.
+                            slots[parent].remaining_children = slots[parent].remaining_children +% 1u64;
+                        },
+                        false -> {
+                            selected[parent] = false;
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            index_release_parents(count, selected, dependencies, slots, previous_parent, edge_index + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Both an unselected child and a ready child have a final disposition.
+// Their slots arrive in ascending order, which is already a min-heap.
+machine seed_release_heap(
     count: u64,
     selected: @[bool],
-    in_degree: @[u64],
+    slots: @[ReleaseSlot],
     ready_heap: @mutable [u64],
-    slot_cursor: u64,
+    slot: u64,
     heap_size: u64
 ) -> u64
-    requires count <= selected.length
-    requires count <= in_degree.length
-    requires count <= ready_heap.length
-    requires slot_cursor <= count
-    requires heap_size <= slot_cursor
-    ensures result <= count
-    terminates by count - slot_cursor
+    requires count <= selected.length && count <= slots.length && count <= ready_heap.length
+    requires heap_size <= slot && slot <= count
+    ensures result <= ready_heap.length
+    terminates by count - slot
 {
-    transition slot_cursor >= count {
-        true -> heap_size,
-        false -> {
-            let next_heap_size: u64 = match selected[slot_cursor] && in_degree[slot_cursor] == 0u64 {
-                true -> heap_push_slot(ready_heap, heap_size, slot_cursor),
-                false -> heap_size
+    transition slot < count {
+        true -> {
+            let ready: bool = match selected[slot] {
+                true -> slots[slot].remaining_children == 0u64,
+                false -> slots[slot].first_parent != 0u64
             };
-            seed_ready_heap_loop(count, selected, in_degree, ready_heap, slot_cursor + 1u64, next_heap_size)
-        }
+            transition ready {
+                true -> {
+                    ready_heap[heap_size] = slot;
+                    seed_release_heap(count, selected, slots, ready_heap, slot + 1u64, heap_size + 1u64)
+                },
+                _ -> seed_release_heap(count, selected, slots, ready_heap, slot + 1u64, heap_size)
+            }
+        },
+        _ -> heap_size
     }
 }
 
-machine decrement_and_enqueue_parents(
+// A retained child keeps every ancestor alive. A parent can enter the heap
+// only once, either on its first retained child or on its last release.
+machine update_release_parent(
+    selected: @mutable [bool],
+    slots: @mutable [ReleaseSlot],
+    parent: u64,
+    released: bool
+) -> bool
+    requires parent < selected.length && parent < slots.length
+{
+    match selected[parent] {
+        false -> false,
+        true ->
+            match released {
+                false -> {
+                    selected[parent] = false;
+                    true
+                },
+                true -> {
+                    let children: u64 = slots[parent].remaining_children;
+                    match children > 0u64 {
+                        true -> {
+                            slots[parent].remaining_children = children - 1u64;
+                            children == 1u64
+                        },
+                        false -> false
+                    }
+                }
+            }
+    }
+}
+
+machine update_release_parents(
     count: u64,
-    selected: @[bool],
-    deps: @[DepPair],
-    in_degree: @mutable [u64],
+    selected: @mutable [bool],
+    dependencies: @[DepPair],
+    slots: @mutable [ReleaseSlot],
+    previous_parent: @[u64],
     ready_heap: @mutable [u64],
     heap_size: u64,
-    child_slot: u64,
-    dep_cursor: u64
+    released: bool,
+    link: u64
 ) -> u64
-    requires count <= selected.length
-    requires count <= in_degree.length
-    requires count <= ready_heap.length
-    requires heap_size <= ready_heap.length
-    requires dep_cursor <= deps.length
+    requires count <= selected.length && count <= slots.length && count <= ready_heap.length
+    requires dependencies.length <= previous_parent.length && heap_size <= ready_heap.length
     ensures result <= ready_heap.length
-    terminates by deps.length - dep_cursor
+    terminates by link
 {
-    transition dep_cursor >= deps.length {
-        true -> heap_size,
-        false -> {
-            let dep_edge: DepPair = deps[dep_cursor];
-            let next_heap_size: u64 = match dep_edge.child_idx == child_slot && dep_edge.parent_idx < count && selected[dep_edge.parent_idx] {
-                true -> {
-                    let current_degree: u64 = in_degree[dep_edge.parent_idx];
-                    match current_degree > 0u64 {
-                        true -> {
-                            let updated_degree: u64 = current_degree - 1u64;
-                            in_degree[dep_edge.parent_idx] = updated_degree;
-                            match updated_degree == 0u64 && heap_size < ready_heap.length {
-                                true -> heap_push_slot(ready_heap, heap_size, dep_edge.parent_idx),
-                                false -> heap_size
-                            }
-                        },
-                        false -> heap_size
-                    }
-                },
+    transition link > 0u64 && link <= dependencies.length {
+        true -> {
+            let edge_index: u64 = link - 1u64;
+            let edge: DepPair = dependencies[edge_index];
+            let parent: u64 = edge.parent_idx;
+            let enqueue: bool = match parent < count {
+                true -> update_release_parent(selected, slots, parent, released),
+                false -> false
+            };
+            let next_size: u64 = match enqueue && heap_size < ready_heap.length {
+                true -> heap_push_slot(ready_heap, heap_size, parent),
                 false -> heap_size
             };
-            decrement_and_enqueue_parents(count, selected, deps, in_degree, ready_heap, next_heap_size, child_slot, dep_cursor + 1u64)
-        }
+            let previous: u64 = previous_parent[edge_index];
+            transition previous < link {
+                true -> update_release_parents(count, selected, dependencies, slots, previous_parent, ready_heap, next_size, released, previous),
+                _ -> next_size
+            }
+        },
+        _ -> heap_size
     }
 }
 
-machine kahn_heap_emit_loop(
+machine emit_ready_releases(
     count: u64,
-    selected: @[bool],
-    deps: @[DepPair],
-    in_degree: @mutable [u64],
+    selected: @mutable [bool],
+    dependencies: @[DepPair],
+    slots: @mutable [ReleaseSlot],
+    previous_parent: @[u64],
     ready_heap: @mutable [u64],
     heap_size: u64,
     out_order: @mutable [u64],
     emitted_count: u64,
-    total_selected: u64,
     remaining_steps: u64
-) -> OrderResult
-    requires count <= selected.length
-    requires count <= in_degree.length
-    requires count <= ready_heap.length
-    requires count <= out_order.length
+) -> u64
+    requires count <= selected.length && count <= slots.length && count <= ready_heap.length && count <= out_order.length
+    requires dependencies.length <= previous_parent.length
     requires heap_size <= ready_heap.length
-    requires emitted_count <= count
     terminates by remaining_steps
 {
-    transition emitted_count >= total_selected {
-        true -> OrderResult { status: ERR_OK, emitted_count: emitted_count },
-        false -> {
-            transition remaining_steps == 0u64 || heap_size == 0u64 || emitted_count >= count {
-                true -> OrderResult { status: ERR_CYCLIC_ANCESTRY, emitted_count: emitted_count },
-                false -> {
-                    let popped: HeapPopResult = heap_pop_slot(ready_heap, heap_size);
-                    out_order[emitted_count] = popped.next_slot;
-                    let updated_heap_size: u64 = decrement_and_enqueue_parents(
+    transition heap_size > 0u64 && remaining_steps > 0u64 && emitted_count < count {
+        true -> {
+            let popped: HeapPopResult = heap_pop_slot(ready_heap, heap_size);
+            let child: u64 = popped.next_slot;
+            transition child < count {
+                true -> {
+                    let released: bool = selected[child];
+                    let next_count: u64 = match released {
+                        true -> {
+                            out_order[emitted_count] = child;
+                            emitted_count + 1u64
+                        },
+                        false -> emitted_count
+                    };
+                    let first_parent: u64 = slots[child].first_parent;
+                    let next_size: u64 = update_release_parents(
                         count,
                         selected,
-                        deps,
-                        in_degree,
+                        dependencies,
+                        slots,
+                        previous_parent,
                         ready_heap,
                         popped.heap_size,
-                        popped.next_slot,
-                        0u64
+                        released,
+                        first_parent
                     );
-                    kahn_heap_emit_loop(
+                    emit_ready_releases(
                         count,
                         selected,
-                        deps,
-                        in_degree,
+                        dependencies,
+                        slots,
+                        previous_parent,
                         ready_heap,
-                        updated_heap_size,
+                        next_size,
                         out_order,
-                        emitted_count + 1u64,
-                        total_selected,
+                        next_count,
                         remaining_steps - 1u64
                     )
-                }
+                },
+                _ -> emitted_count
             }
-        }
+        },
+        _ -> emitted_count
     }
 }
 
-// Flat min-heap Kahn topological ordering mirroring Rust's `BinaryHeap<Reverse<usize>>`.
+// Flat min-heap Kahn ordering. Scratch is one slot per candidate and one
+// previous-parent link per dependency. Both buffers can be reused.
 public machine order_reference_ends_heap(
     count: u64,
     selected: @mutable [bool],
-    deps: @[DepPair],
-    in_degree: @mutable [u64],
+    dependencies: @[DepPair],
+    slots: @mutable [ReleaseSlot],
+    previous_parent: @mutable [u64],
     ready_heap: @mutable [u64],
     out_order: @mutable [u64]
 ) -> OrderResult
-    requires count <= selected.length
-    requires count <= in_degree.length
-    requires count <= ready_heap.length
-    requires count <= out_order.length
+    requires count <= selected.length && count <= slots.length
+    requires dependencies.length <= previous_parent.length
+    requires count <= ready_heap.length && count <= out_order.length
 {
-    match deps.length == 0u64 {
+    match dependencies.length == 0u64 {
         true -> {
             let emitted_count: u64 = emit_selected_ascending(count, selected, out_order, 0u64, 0u64);
             OrderResult { status: ERR_OK, emitted_count: emitted_count }
         },
         false -> {
-            prune_parents_rounds(count, selected, deps, count);
-            clear_u64s(in_degree, count, 0u64);
-            count_in_degrees_loop(count, selected, deps, in_degree, 0u64);
+            clear_release_slots(slots, count);
+            index_release_parents(count, selected, dependencies, slots, previous_parent, 0u64);
+            let heap_size: u64 = seed_release_heap(count, selected, slots, ready_heap, 0u64, 0u64);
+            let emitted_count: u64 = emit_ready_releases(
+                count,
+                selected,
+                dependencies,
+                slots,
+                @previous_parent[..],
+                ready_heap,
+                heap_size,
+                out_order,
+                0u64,
+                count
+            );
             let total_selected: u64 = count_selected_loop(count, selected, 0u64, 0u64);
-            let initial_heap_size: u64 = seed_ready_heap_loop(count, selected, in_degree, ready_heap, 0u64, 0u64);
-            kahn_heap_emit_loop(count, selected, deps, in_degree, ready_heap, initial_heap_size, out_order, 0u64, total_selected, count)
+            let status: u32 = match emitted_count == total_selected {
+                true -> ERR_OK,
+                false -> ERR_CYCLIC_ANCESTRY
+            };
+            OrderResult { status: status, emitted_count: emitted_count }
         }
     }
 }
