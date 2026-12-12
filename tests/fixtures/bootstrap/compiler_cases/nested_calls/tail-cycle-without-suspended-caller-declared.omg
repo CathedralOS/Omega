@@ -1,0 +1,17 @@
+machine main(
+) -> u8
+    terminates?
+{
+    transition false {
+        true -> repeat(),
+        _ -> 42
+    }
+    machine repeat(
+    ) -> u8
+        terminates?
+    {
+        transition {
+            _ -> repeat()
+        }
+    }
+}

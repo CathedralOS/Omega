@@ -6,7 +6,10 @@ shared-write	refuse	1
 outer-bounds	refuse	1
 inner-bounds	refuse	1
 missing-field	refuse	1
-uncertain-element	refuse	2
+uncertain-element	exit	42
+unbounded-store	refuse	2
+out-of-bounds-call	refuse	2
+shared-store	refuse	1
 field-bound	refuse	2
 overlapping-arguments	refuse	1
 valid-field-bound	exit	42

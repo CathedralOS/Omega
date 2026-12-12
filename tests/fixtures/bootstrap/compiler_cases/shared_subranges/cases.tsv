@@ -3,7 +3,8 @@ terminal	exit	42
 bare	exit	42
 bare-terminal	exit	42
 argument-staging	exit	42
-repeated-tail	exit	43
+repeated-tail-declared	exit	43
+repeated-tail	refuse	2
 empty-at-end	exit	0
 open-end	exit	42
 open-start	exit	41

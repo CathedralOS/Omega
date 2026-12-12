@@ -14,12 +14,14 @@ descendant	exit	42
 helper-in-later-unit	exit	42
 nested-predicate-effect	exit	42
 continuation	exit	41
-callee-tail-cycle	exit	42
+callee-tail-cycle-declared	exit	42
+callee-tail-cycle	refuse	2
 proved-entry	exit	42
 acknowledged-block	exit	42
 shared-loan-forwarding	exit	51
 exclusive-loan-forwarding	exit	42
-tail-cycle-without-suspended-caller	exit	42
+tail-cycle-without-suspended-caller-declared	exit	42
+tail-cycle-without-suspended-caller	refuse	2
 wrong-nested-match-arm	refuse	1
 too-many-nested-matches	refuse	3
 argument-type	refuse	1

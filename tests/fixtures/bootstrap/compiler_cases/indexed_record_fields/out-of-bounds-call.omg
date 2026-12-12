@@ -1,0 +1,29 @@
+data Leaf [copy] {
+    left: u32;
+    right: u32;
+}
+data Record [copy] {
+    before: u32;
+    slots: [Leaf; 2];
+    after: u32;
+}
+machine mutate(
+    batch: @mutable [Record; 3],
+    index: u32
+)
+    requires index < 3
+{
+    batch[index].after = 42;
+}
+machine main(
+) -> u8 {
+    mutable batch: [Record; 3];
+    batch[0].after = 7;
+    batch[1].before = 11;
+    batch[2].after = 19;
+    mutate(@mutable batch, 3);
+    match batch[1].after == 42 && batch[0].after == 7 && batch[1].before == 11 && batch[2].after == 19 {
+        true -> 42,
+        _ -> 1
+    }
+}
