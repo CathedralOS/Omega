@@ -90,6 +90,9 @@ fn symbol_order(symbol: SymbolHandle) -> (u32, u32) {
 
 impl NamedOpenings {
     fn for_binding(&self, owner: SymbolHandle) -> &[(usize, SymbolHandle)] {
+        if self.0.is_empty() {
+            return &[];
+        }
         self.0
             .binary_search_by_key(&symbol_order(owner), |binding| symbol_order(binding.owner))
             .map_or(&[], |index| self.0[index].witnesses.as_slice())
@@ -139,20 +142,25 @@ impl NamedOpenings {
                 });
             }
         }
-        result
-            .0
-            .sort_unstable_by_key(|binding| symbol_order(binding.owner));
-        if result
-            .0
-            .windows(2)
-            .any(|pair| pair[0].owner == pair[1].owner && pair[0].witnesses != pair[1].witnesses)
-        {
-            return Err(
-                Diagnostic::error("one annotated value has conflicting package openings")
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid),
-            );
+        if result.0.len() > 1 {
+            if !result
+                .0
+                .is_sorted_by_key(|binding| symbol_order(binding.owner))
+            {
+                result
+                    .0
+                    .sort_unstable_by_key(|binding| symbol_order(binding.owner));
+            }
+            if result.0.windows(2).any(|pair| {
+                pair[0].owner == pair[1].owner && pair[0].witnesses != pair[1].witnesses
+            }) {
+                return Err(Diagnostic::error(
+                    "one annotated value has conflicting package openings",
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid));
+            }
+            result.0.dedup_by_key(|binding| binding.owner);
         }
-        result.0.dedup_by_key(|binding| binding.owner);
         Ok(result)
     }
 }

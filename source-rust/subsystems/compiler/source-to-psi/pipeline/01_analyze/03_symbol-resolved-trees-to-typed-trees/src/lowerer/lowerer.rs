@@ -418,14 +418,18 @@ impl<'completed> TypingCohort<'completed> {
     pub(crate) fn completing(mut self, machines: &'completed [SymbolHandle]) -> Self {
         self.completed_machines = machines;
         self.completed_keys = machines.iter().map(|symbol| symbol_key(*symbol)).collect();
-        self.completed_keys.sort_unstable();
+        if self.completed_keys.len() > 1 && !self.completed_keys.is_sorted() {
+            self.completed_keys.sort_unstable();
+        }
         self
     }
 
     pub(crate) fn completes(&self, symbol: SymbolHandle) -> bool {
-        self.completed_keys
-            .binary_search(&symbol_key(symbol))
-            .is_ok()
+        !self.completed_keys.is_empty()
+            && self
+                .completed_keys
+                .binary_search(&symbol_key(symbol))
+                .is_ok()
     }
 }
 
