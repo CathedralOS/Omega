@@ -529,8 +529,7 @@ machine record_predecessor_edge(
     target_block: u64
 ) {
     transition target_block < preds.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let entry: BlockPredEntry = preds[target_block];
             match entry.state == PRED_NONE {
@@ -539,8 +538,7 @@ machine record_predecessor_edge(
                 },
                 false ->
                     match entry.state == PRED_SINGLE && entry.pred_block == source_block {
-                        true -> {
-                        },
+                        true -> {},
                         false -> {
                             preds[target_block] = BlockPredEntry { state: PRED_MULTIPLE, pred_block: 0u64 };
                         }
@@ -570,8 +568,7 @@ public machine build_unique_predecessors(
         terminates by limit - block_index
     {
         transition block_index < limit {
-            false -> {
-            },
+            false -> {},
             true -> {
                 preds[block_index] = BlockPredEntry { state: PRED_NONE, pred_block: 0u64 };
                 clear_preds(preds, limit, block_index + 1u64)
@@ -590,8 +587,7 @@ public machine build_unique_predecessors(
         blocks.length - block_index
     {
         transition block_index < blocks.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let blk: CfgBlockSummary = blocks[block_index];
                 match blk.term_kind == TERM_JUMP {
@@ -604,8 +600,7 @@ public machine build_unique_predecessors(
                                 record_predecessor_edge(preds, block_index, blk.succ0);
                                 record_predecessor_edge(preds, block_index, blk.succ1);
                             },
-                            false -> {
-                            }
+                            false -> {}
                         }
                 };
                 fill_preds(blocks, preds, block_index + 1u64)
@@ -738,4 +733,200 @@ public machine admit_vectorizable_loop_policy(
                 }
         }
     }
+}
+
+public data SmallMapEntry [copy] {
+    key: u64;
+    value: u64;
+}
+
+public data SmallMapLookup [copy] {
+    found: bool;
+    value: u64;
+}
+
+machine lower_bound_small_map_span(
+    entries: @[SmallMapEntry],
+    entry_count: u64,
+    key: u64,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
+    ensures result <= entry_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= entry_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match entries[mid_index].key < key {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= entry_count && remaining_span <= entry_count - next_low {
+                                true -> lower_bound_small_map_span(entries, entry_count, key, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_small_map_span(entries, entry_count, key, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine shift_small_map_right_loop(
+    entries: @mutable [SmallMapEntry],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires cursor_index < entries.length && insert_index <= cursor_index
+    terminates by cursor_index - insert_index
+{
+    transition (cursor_index == insert_index) {
+        true -> {},
+        false -> {
+            entries[cursor_index] = entries[cursor_index - 1u64];
+            shift_small_map_right_loop(entries, insert_index, cursor_index - 1u64)
+        }
+    }
+}
+
+// Mirrors sorted `SmallMap::insert` in `auto_vectorize.rs`.
+public machine small_map_insert_sorted(
+    entries: @mutable [SmallMapEntry],
+    entry_count: u64,
+    key: u64,
+    value: u64
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match entry_count > 0u64 {
+        true -> {
+            let last_index: u64 = entry_count - 1u64;
+            let last_entry: SmallMapEntry = entries[last_index];
+            match last_entry.key == key {
+                true -> {
+                    entries[last_index] = SmallMapEntry { key: key, value: value };
+                    entry_count
+                },
+                false -> {
+                    match last_entry.key < key {
+                        true -> {
+                            match entry_count < entries.length {
+                                true -> {
+                                    entries[entry_count] = SmallMapEntry { key: key, value: value };
+                                    entry_count + 1u64
+                                },
+                                false -> entry_count
+                            }
+                        },
+                        false -> {
+                            let target_index: u64 = lower_bound_small_map_span(entries, entry_count, key, 0u64, entry_count);
+                            match target_index < entry_count && entries[target_index].key == key {
+                                true -> {
+                                    entries[target_index] = SmallMapEntry { key: key, value: value };
+                                    entry_count
+                                },
+                                false -> {
+                                    match entry_count < entries.length && target_index <= entry_count {
+                                        true -> {
+                                            shift_small_map_right_loop(entries, target_index, entry_count);
+                                            entries[target_index] = SmallMapEntry { key: key, value: value };
+                                            entry_count + 1u64
+                                        },
+                                        false -> entry_count
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            match entry_count < entries.length {
+                true -> {
+                    entries[0u64] = SmallMapEntry { key: key, value: value };
+                    1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+// Mirrors sorted `SmallMap::get` in `auto_vectorize.rs`.
+public machine small_map_get_sorted(
+    entries: @[SmallMapEntry],
+    entry_count: u64,
+    key: u64
+) -> SmallMapLookup
+    requires entry_count <= entries.length
+{
+    let target_index: u64 = lower_bound_small_map_span(entries, entry_count, key, 0u64, entry_count);
+    match target_index < entry_count && entries[target_index].key == key {
+        true -> SmallMapLookup { found: true, value: entries[target_index].value },
+        false -> SmallMapLookup { found: false, value: 0u64 }
+    }
+}
+
+machine find_sorted_slot_span(
+    slots: @[u64],
+    slot_count: u64,
+    target_slot: u64,
+    low_index: u64,
+    span_length: u64
+) -> bool
+    requires slot_count <= slots.length && low_index <= slot_count && span_length <= slot_count - low_index
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> false,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= slot_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_slot: u64 = slots[mid_index];
+                    match mid_slot == target_slot {
+                        true -> true,
+                        false -> {
+                            match mid_slot < target_slot {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let step_count: u64 = half_span + 1u64;
+                                    let remaining_span: u64 = span_length - step_count;
+                                    match next_low <= slot_count && remaining_span <= slot_count - next_low {
+                                        true -> find_sorted_slot_span(slots, slot_count, target_slot, next_low, remaining_span),
+                                        false -> false
+                                    }
+                                },
+                                false -> find_sorted_slot_span(slots, slot_count, target_slot, low_index, half_span)
+                            }
+                        }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine slot_in_sorted_outside_slots(
+    outside_slots: @[u64],
+    slot_count: u64,
+    local_slot_id: u64
+) -> bool
+    requires slot_count <= outside_slots.length
+{
+    find_sorted_slot_span(outside_slots, slot_count, local_slot_id, 0u64, slot_count)
 }

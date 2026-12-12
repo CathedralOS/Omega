@@ -1135,9 +1135,10 @@ fn tail_duplicate_empty_returns(
         if r_pos == usize::MAX || r_pos == a_pos {
             continue;
         }
-        let Some(candidate) = candidates.iter().find(|c| c.pos == r_pos) else {
+        let Ok(candidate_index) = candidates.binary_search_by_key(&r_pos, |c| c.pos) else {
             continue;
         };
+        let candidate = &candidates[candidate_index];
         let r_id = function.blocks[r_pos].id;
 
         // Resolve the returned operand (if `ReturnScalar`) across `a_succ.bindings`.
@@ -1273,9 +1274,12 @@ fn tail_duplicate_empty_returns(
         }
     }
     if !dead_return_blocks.is_empty() {
+        if dead_return_blocks.len() > 1 && !dead_return_blocks.is_sorted() {
+            dead_return_blocks.sort_unstable();
+        }
         for vreg in &mut function.virtual_registers {
             if let VirtualRegisterOrigin::BlockParameter { block, .. } = vreg.origin
-                && dead_return_blocks.contains(&block)
+                && dead_return_blocks.binary_search(&block).is_ok()
             {
                 vreg.origin = VirtualRegisterOrigin::ActivationOwner;
             }
