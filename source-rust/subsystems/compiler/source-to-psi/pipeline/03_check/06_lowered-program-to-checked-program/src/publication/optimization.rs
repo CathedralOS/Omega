@@ -1,6 +1,7 @@
 //! Runs selected Psi optimization passes on the executable closure after the
 //! first check. The checker then re-verifies the optimized module, proof tables,
 //! generic forms, and conformance proofs.
+mod specialization;
 use ::optimization::{PsiOptimization, PsiOptimizationSelections};
 use arena::{IdSet, IdTable};
 use diagnostics::{CheckingRefusalKind, Diagnostic};
@@ -35,59 +36,53 @@ pub(super) fn apply(
                 .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
         ]
     })?;
+    let scalar_qualifications = &closure.module.types.scalar_qualifications;
     for &pass in selections.as_slice() {
-        match pass {
-            PsiOptimization::ControlFlowCleanup
-            | PsiOptimization::SparseConditionalConstantPropagation
-            | PsiOptimization::CopyPropagation
-            | PsiOptimization::GlobalValueNumbering
-            | PsiOptimization::DeadPureScalarElimination
-            | PsiOptimization::ProofCheckElision
-            | PsiOptimization::LoopInvariantScalarMotion => {
-                let scalar_qualifications = &closure.module.types.scalar_qualifications;
-                for machine in &mut closure.module.machines {
-                    let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
-                        vec![
-                            Diagnostic::error(
-                                "compiler defect: checked machine lost its value table",
-                            )
-                            .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
-                        ]
-                    })?;
-                    match pass {
-                        PsiOptimization::ControlFlowCleanup => {
-                            cleanup_control_flow(machine, tables);
-                        }
-                        PsiOptimization::SparseConditionalConstantPropagation => {
-                            propagate_constants(machine, tables);
-                        }
-                        PsiOptimization::CopyPropagation => {
-                            propagate_copies(machine, tables, scalar_qualifications);
-                        }
-                        PsiOptimization::GlobalValueNumbering => {
-                            number_global_values(machine, tables, scalar_qualifications);
-                        }
-                        PsiOptimization::DeadPureScalarElimination => {
-                            eliminate_dead_pure_scalars(machine, tables, scalar_qualifications);
-                        }
-                        PsiOptimization::ProofCheckElision => {
-                            elide_proof_checks(machine, tables, scalar_qualifications);
-                        }
-                        PsiOptimization::LoopInvariantScalarMotion => {
-                            hoist_loop_invariant_scalars(machine, tables, scalar_qualifications);
-                        }
-                        _ => unreachable!(),
-                    }
+        for machine in &mut closure.module.machines {
+            let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
+                vec![
+                    Diagnostic::error("compiler defect: checked machine lost its value table")
+                        .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
+                ]
+            })?;
+            match pass {
+                PsiOptimization::ControlFlowCleanup => {
+                    cleanup_control_flow(machine, tables);
                 }
-            }
-            other => {
-                return Err(vec![
-                    Diagnostic::error(format!(
-                        "the Build selected Psi optimization `{}`, which this compiler does not implement",
-                        other.name()
-                    ))
-                    .with_refusal_kind(CheckingRefusalKind::UnsupportedOptimizationPass),
-                ]);
+                PsiOptimization::SparseConditionalConstantPropagation => {
+                    propagate_constants(machine, tables);
+                }
+                PsiOptimization::CopyPropagation => {
+                    propagate_copies(machine, tables, scalar_qualifications);
+                }
+                PsiOptimization::GlobalValueNumbering => {
+                    number_global_values(machine, tables, scalar_qualifications);
+                }
+                PsiOptimization::DeadPureScalarElimination => {
+                    eliminate_dead_pure_scalars(machine, tables, scalar_qualifications);
+                }
+                PsiOptimization::ProofCheckElision => {
+                    elide_proof_checks(machine, tables, scalar_qualifications);
+                }
+                PsiOptimization::LoopInvariantScalarMotion => {
+                    hoist_loop_invariant_scalars(machine, tables, scalar_qualifications);
+                }
+                PsiOptimization::StateSpecialization => {
+                    specialization::apply(
+                        machine,
+                        tables,
+                        scalar_qualifications,
+                        specialization::Mode::State,
+                    );
+                }
+                PsiOptimization::RepresentationSpecialization => {
+                    specialization::apply(
+                        machine,
+                        tables,
+                        scalar_qualifications,
+                        specialization::Mode::Representation,
+                    );
+                }
             }
         }
     }

@@ -72,13 +72,13 @@ is gone, so review any change against those sources by hand.
 
 ## Supported composition policy
 
-- The source vocabulary names nine Psi rules. They run before Terminal Psi is
-  sealed, in source stage 06 (`publication/optimization.rs`), which has passes
-  for `ControlFlowCleanup`, `SparseConditionalConstantPropagation`,
-  `CopyPropagation`, `GlobalValueNumbering`, `DeadPureScalarElimination`,
-  `ProofCheckElision`, and `LoopInvariantScalarMotion` and refuses the
-  remaining two (`StateSpecialization`, `RepresentationSpecialization`). The
-  native compiler runs no Psi rule.
+- The Rust compiler supports all nine Psi rules and runs selected rules before sealing Psi, in
+  source stage 06 (`publication/optimization.rs`). `StateSpecialization` can
+  settle a comparison when every incoming edge supplies a literal within a
+  range that fixes its result. `RepresentationSpecialization` uses fixed-width
+  computational integer ranges, including through total widening. Both keep
+  the original scalar identities and leave uncertain comparisons in place.
+  The native compiler runs no Psi rule.
 - At most one allocation-recovery rule may run before the canonical frame and layout stages.
 - The x86-64 layout phase threads direct branches before choosing short conditional
   branch encodings, then elides jumps to the following instruction. Each rule is

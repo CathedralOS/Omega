@@ -76,32 +76,169 @@ fn selected_constants_bind_the_rechecked_code_and_its_own_seals() {
 }
 
 #[test]
-fn selection_cannot_hide_invalid_source_or_claim_an_unimplemented_pass() {
-    let refusal = |source, selections| publish(source, selections).err().unwrap();
+fn specialization_retains_invalid_source_and_records_an_identity_run() {
     let invalid = "machine entry(value: u64) -> u64 { value + 1u64 }";
-    let original = refusal(invalid, Default::default());
+    let original = publish(invalid, Default::default()).err().unwrap();
     for pass in [
         PsiOptimization::StateSpecialization,
         PsiOptimization::RepresentationSpecialization,
     ] {
         let selection = PsiOptimizationSelections::new([pass]).unwrap();
-        assert_eq!(refusal(invalid, selection.clone()), original);
+        assert_eq!(publish(invalid, selection.clone()).err().unwrap(), original);
 
-        let findings = refusal("machine entry() {}", selection);
-        let [diagnostic] = findings.as_slice() else {
-            panic!("expected one selection diagnostic, got {findings:?}");
-        };
-        assert_eq!(
-            diagnostic.refusal_kind,
-            Some(diagnostics::CheckingRefusalKind::UnsupportedOptimizationPass.into())
-        );
-        assert_eq!(
-            diagnostic.message,
-            format!(
-                "the Build selected Psi optimization `{}`, which this compiler does not implement",
-                pass.name()
-            )
-        );
+        let selected = publish("machine entry() {}", selection.clone()).unwrap();
+        let record = selected.artifact.optimization();
+        assert_eq!(record.selections(), &selection);
+        assert_eq!(record.input_semantic(), record.output_semantic());
+        assert_eq!(record.output_semantic(), selected.seals.module);
+    }
+}
+
+fn check_specialization(source: &str, pass: PsiOptimization, expected: Option<bool>) {
+    let original = publish(source, Default::default()).unwrap();
+    let selection = PsiOptimizationSelections::new([pass]).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+    let record = selected.artifact.optimization();
+    assert_eq!(record.selections(), &selection);
+    assert_eq!(record.input_semantic(), original.seals.module);
+    assert_eq!(record.output_semantic(), selected.seals.module);
+    let before = original.artifact.view().module();
+    let after = selected.artifact.view().module();
+    let mut comparisons = 0;
+    assert_eq!(before.machines.len(), after.machines.len());
+    for (input, output) in before.machines.iter().zip(&after.machines) {
+        let mut reference = input.clone();
+        for operation in reference
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.operations)
+        {
+            if matches!(
+                operation.kind,
+                OperationKind::IntegerLessThan { .. }
+                    | OperationKind::IntegerEqual { .. }
+                    | OperationKind::IntegerLessOrEqual { .. }
+            ) {
+                comparisons += 1;
+                if let Some(value) = expected {
+                    operation.kind = OperationKind::BooleanConstant { value };
+                }
+            }
+        }
+        assert_eq!(&reference, output);
+    }
+    assert_eq!(comparisons, 1);
+}
+
+#[test]
+fn state_specialization_needs_agreement_on_every_arrival() {
+    // A named transition outside the current component is a call. A callee's
+    // public entry can also receive other inputs, so keep its comparison.
+    let source = "machine entry(choice: bool) -> bool {
+        transition choice {
+            true -> compare(10u64),
+            _ -> compare(11u64)
+        }
+        machine compare(value: u64) -> bool { value < 12u64 }
+    }";
+    check_specialization(source, PsiOptimization::StateSpecialization, None);
+    let source = "machine entry(choice: bool) -> bool {
+        let value: u64 = match choice { true -> 10u64, false -> 11u64 };
+        value < 12u64
+    }";
+    let pass = PsiOptimization::StateSpecialization;
+    check_specialization(source, pass, Some(true));
+    check_specialization(&source.replace("11u64", "12u64"), pass, None);
+    check_specialization(&source.replace("12u64", "10u64"), pass, Some(false));
+    let unknown = source.replace("choice: bool", "choice: bool, input: u64");
+    check_specialization(&unknown.replace("10u64", "input"), pass, None);
+    check_specialization(&unknown.replace("11u64", "input"), pass, None);
+    check_specialization(source, PsiOptimization::RepresentationSpecialization, None);
+}
+
+#[test]
+fn representation_specialization_uses_the_original_carrier_for_a_total_widening() {
+    let source = "machine entry(value: u8) -> bool { (value as u64) < 256u64 }";
+    let pass = PsiOptimization::RepresentationSpecialization;
+    check_specialization(source, pass, Some(true));
+    check_specialization(&source.replace("256u64", "255u64"), pass, None);
+    check_specialization(&source.replace("<", "=="), pass, Some(false));
+    check_specialization(
+        "machine entry(value: i8) -> bool { 0i64 <= (value as i64) }",
+        pass,
+        None,
+    );
+    check_specialization(
+        "machine entry(value: u8) -> bool { 0i64 <= (value as i64) }",
+        pass,
+        Some(true),
+    );
+    check_specialization(
+        "machine entry(value: u8) -> bool { value <= 255u8 }",
+        pass,
+        Some(true),
+    );
+    check_specialization(source, PsiOptimization::StateSpecialization, None);
+}
+
+#[test]
+fn selected_specializations_preserve_both_paths_and_every_byte_input() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalInstantiation, TerminalProgram,
+        TerminalScalarValue,
+    };
+    let source = "machine entry(choice: bool, input: u8) -> bool {
+        let value: u64 = match choice { true -> 10u64, false -> 11u64 };
+        let known: bool = value < 12u64;
+        let bounded: bool = (input as u64) < 256u64;
+        let dynamic: bool = input < 255u8;
+        (known == bounded) == dynamic
+    }";
+    let both = PsiOptimizationSelections::new([
+        PsiOptimization::StateSpecialization,
+        PsiOptimization::RepresentationSpecialization,
+    ])
+    .unwrap();
+    let scalar_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    for (selection, remaining) in [(PsiOptimizationSelections::default(), 3), (both, 1)] {
+        let published = publish(source, selection).unwrap();
+        let view = published.artifact.view();
+        let comparisons = view
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| matches!(operation.kind, OperationKind::IntegerLessThan { .. }))
+            .count();
+        assert_eq!(comparisons, remaining);
+        let program = TerminalProgram::borrow(view).unwrap();
+        for choice in [true, false] {
+            for byte in u8::MIN..=u8::MAX {
+                let arguments = [
+                    TerminalScalarValue::Boolean(choice),
+                    TerminalScalarValue::Integer {
+                        scalar_type,
+                        value: IntegerValue::Unsigned(u128::from(byte)),
+                    },
+                ];
+                let mut instance = program
+                    .instantiate(TerminalInstantiation {
+                        scalar_arguments: &arguments,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                let outcome = instance
+                    .invoke(&mut terminal_work::WorkMeter::with_budget(1_000))
+                    .unwrap();
+                assert!(
+                    matches!(outcome, TerminalExecutionStatus::Complete(
+                    TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(result))
+                ) if result == (byte < 255)),
+                    "choice={choice}, byte={byte}, outcome={outcome:?}"
+                );
+            }
+        }
     }
 }
 
@@ -306,19 +443,10 @@ fn ranked_scc_observations_remain_protected_under_all_psi_passes() {
             false -> b
         }
     }";
-    let all_seven = PsiOptimizationSelections::new([
-        PsiOptimization::ControlFlowCleanup,
-        PsiOptimization::SparseConditionalConstantPropagation,
-        PsiOptimization::CopyPropagation,
-        PsiOptimization::GlobalValueNumbering,
-        PsiOptimization::DeadPureScalarElimination,
-        PsiOptimization::ProofCheckElision,
-        PsiOptimization::LoopInvariantScalarMotion,
-    ])
-    .unwrap();
+    let all_passes = PsiOptimizationSelections::new(PsiOptimization::ALL).unwrap();
     let typed = super::rankings::typed_with_ranking_catalog(source);
-    let selected = publish_typed(typed, all_seven.clone()).unwrap();
-    assert_eq!(selected.artifact.optimization().selections(), &all_seven);
+    let selected = publish_typed(typed, all_passes.clone()).unwrap();
+    assert_eq!(selected.artifact.optimization().selections(), &all_passes);
 }
 
 #[test]
@@ -1014,16 +1142,7 @@ fn control_flow_cleanup_preserves_short_circuit_negated_join_facts() {
             short_circuit_or(10u64, 1u16)
         }
     ";
-    let selection = PsiOptimizationSelections::new([
-        PsiOptimization::ControlFlowCleanup,
-        PsiOptimization::SparseConditionalConstantPropagation,
-        PsiOptimization::CopyPropagation,
-        PsiOptimization::GlobalValueNumbering,
-        PsiOptimization::DeadPureScalarElimination,
-        PsiOptimization::ProofCheckElision,
-        PsiOptimization::LoopInvariantScalarMotion,
-    ])
-    .unwrap();
+    let selection = PsiOptimizationSelections::new(PsiOptimization::ALL).unwrap();
     let selected = publish(source, selection.clone())
         .expect("short-circuit negated joins must recheck cleanly after Psi optimization");
     assert_eq!(selected.artifact.optimization().selections(), &selection);
