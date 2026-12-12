@@ -301,7 +301,12 @@ impl PreparedServiceCatalog {
             );
             boundary_trait_declarations.push((declaration.symbol, handle));
         }
-        if boundary_trait_declarations.len() > 1 {
+        if boundary_trait_declarations.len() > 1
+            && !boundary_trait_declarations.windows(2).all(|pair| {
+                (pair[0].0.arena_index(), pair[0].0.generation())
+                    < (pair[1].0.arena_index(), pair[1].0.generation())
+            })
+        {
             boundary_trait_declarations.sort_by_key(|&(s, _)| (s.arena_index(), s.generation()));
             let mut write = 0usize;
             for read in 0..boundary_trait_declarations.len() {
@@ -525,7 +530,7 @@ impl<'catalog> ServiceCatalog<'catalog> {
                 )
             })
             .collect::<Vec<_>>();
-        if wanted.len() > 1 {
+        if wanted.len() > 1 && !wanted.windows(2).all(|pair| pair[0].0 < pair[1].0) {
             wanted.sort_unstable_by(|left, right| left.0.cmp(&right.0));
             if wanted.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return Err(Diagnostic::error(
@@ -545,8 +550,17 @@ impl<'catalog> ServiceCatalog<'catalog> {
             };
             let symbol = record.schema.symbol();
             let key = (symbol.arena_index(), symbol.generation(), application);
-            let Ok(position) = wanted.binary_search_by(|candidate| candidate.0.cmp(&key)) else {
-                continue;
+            let position = if wanted.len() == 1 {
+                if wanted[0].0 != key {
+                    continue;
+                }
+                0
+            } else {
+                let Ok(position) = wanted.binary_search_by(|candidate| candidate.0.cmp(&key))
+                else {
+                    continue;
+                };
+                position
             };
             let selected = wanted[position].1;
             let surface = self.catalog.required_surface(record)?;
@@ -787,7 +801,12 @@ impl PreparedServiceCatalog {
                 }
             }
         }
-        if symbols.len() > 1 {
+        if symbols.len() > 1
+            && !symbols.windows(2).all(|pair| {
+                (pair[0].arena_index(), pair[0].generation())
+                    < (pair[1].arena_index(), pair[1].generation())
+            })
+        {
             symbols.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
             symbols.dedup();
         }

@@ -210,7 +210,12 @@ impl TypedTrees {
         if applications.is_empty() {
             return Ok(());
         }
-        if applications.len() > 1 {
+        if applications.len() > 1
+            && !applications.windows(2).all(|pair| {
+                (pair[0].arena_index(), pair[0].generation())
+                    < (pair[1].arena_index(), pair[1].generation())
+            })
+        {
             applications.sort_unstable_by_key(|application| {
                 (application.arena_index(), application.generation())
             });
@@ -369,7 +374,11 @@ impl TypedTrees {
                 Err("closed callback selection has an incomplete or extra contract roster")
             };
         }
-        if callbacks.len() > 1 {
+        if callbacks.len() > 1
+            && !callbacks.is_sorted_by_key(|(parameter, _)| {
+                (parameter.arena_index(), parameter.generation())
+            })
+        {
             callbacks.sort_unstable_by_key(|(parameter, _)| {
                 (parameter.arena_index(), parameter.generation())
             });
@@ -387,7 +396,7 @@ impl TypedTrees {
         if rows.len() != callbacks.len() {
             return Err("closed callback selection has an incomplete or extra contract roster");
         }
-        if rows.len() > 1 {
+        if rows.len() > 1 && !rows.is_sorted_by_key(|(key, _)| *key) {
             rows.sort_unstable_by_key(|(key, _)| *key);
         }
         let mut required = Vec::with_capacity(rows.len());

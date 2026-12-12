@@ -166,7 +166,7 @@ impl TypedTrees {
         let mut live = if authors.is_empty() {
             Vec::new()
         } else {
-            if authors.len() > 1 {
+            if authors.len() > 1 && !authors.windows(2).all(|pair| pair[0] < pair[1]) {
                 authors.sort_unstable();
                 authors.dedup();
             }
@@ -174,9 +174,12 @@ impl TypedTrees {
                 self,
                 self.machines().iter().filter(|machine| {
                     let author = self.symbols.authored_origin(machine.symbol);
-                    authors
-                        .binary_search(&(author.arena_index(), author.generation()))
-                        .is_ok()
+                    let key = (author.arena_index(), author.generation());
+                    if authors.len() == 1 {
+                        authors[0] == key
+                    } else {
+                        authors.binary_search(&key).is_ok()
+                    }
                 }),
             );
             if occurrences.is_empty() {
@@ -357,22 +360,34 @@ impl TypedTrees {
                     ));
                 }
             }
-            if captured_supplies.len() > 1 {
+            if captured_supplies.len() > 1
+                && !captured_supplies.is_sorted_by_key(|(supply, _)| supply_key(*supply))
+            {
                 captured_supplies.sort_unstable_by_key(|(supply, _)| supply_key(*supply));
             }
             let selected = self
                 .data_implementation_applications
                 .iter()
                 .filter(|(_, selected)| {
-                    !owner_removed(selected.lexical_owner) || {
-                        let target = supply_key(selected.supplying_application);
-                        let start = captured_supplies
-                            .partition_point(|(supply, _)| supply_key(*supply) < target);
-                        captured_supplies[start..]
-                            .iter()
-                            .take_while(|(supply, _)| *supply == selected.supplying_application)
-                            .any(|(_, application)| **application == selected.application)
-                    }
+                    !owner_removed(selected.lexical_owner)
+                        || match captured_supplies.as_slice() {
+                            [] => false,
+                            [(supply, application)] => {
+                                *supply == selected.supplying_application
+                                    && **application == selected.application
+                            }
+                            _ => {
+                                let target = supply_key(selected.supplying_application);
+                                let start = captured_supplies
+                                    .partition_point(|(supply, _)| supply_key(*supply) < target);
+                                captured_supplies[start..]
+                                    .iter()
+                                    .take_while(|(supply, _)| {
+                                        *supply == selected.supplying_application
+                                    })
+                                    .any(|(_, application)| **application == selected.application)
+                            }
+                        }
                 })
                 .map(|(_, selected)| selected.clone())
                 .collect::<Vec<_>>();
@@ -1209,8 +1224,7 @@ mod captured_evidence_retention_tests {
                 closed_members: Vec::new(),
             },
         );
-        let removed = std::collections::HashSet::from([owner]);
-        program.retain_live_trait_implementation_applications(|symbol| removed.contains(&symbol));
+        program.retain_live_trait_implementation_applications(|symbol| symbol == owner);
         assert!(program.machine_by_symbol(owner).is_none());
         assert_eq!(program.data_implementation_applications.len(), 1);
         assert_eq!(
@@ -1229,7 +1243,7 @@ mod captured_evidence_retention_tests {
         assert!(!references.symbols.contains(&owner));
 
         program.roots.machines = Default::default();
-        program.retain_live_trait_implementation_applications(|symbol| removed.contains(&symbol));
+        program.retain_live_trait_implementation_applications(|symbol| symbol == owner);
         assert!(program.data_implementation_applications.is_empty());
     }
 }

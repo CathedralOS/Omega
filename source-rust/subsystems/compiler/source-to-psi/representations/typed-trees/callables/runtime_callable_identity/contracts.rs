@@ -112,11 +112,16 @@ pub(super) fn conformances(
                 Ok(record("conformance", parts))
             })
             .collect::<IdentityResult<Vec<_>>>()?;
-    if bounds.len() > 1 {
-        bounds.sort();
-        bounds.dedup();
-    }
+    sort_and_dedup_strings(&mut bounds);
     Ok(record("conformances", bounds))
+}
+
+fn sort_and_dedup_strings(items: &mut Vec<String>) {
+    if items.len() <= 1 || items.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    items.sort_unstable();
+    items.dedup();
 }
 
 pub(super) fn clauses(
@@ -186,10 +191,7 @@ pub(super) fn clauses(
         });
         clauses.push(record(role, parts));
     }
-    if clauses.len() > 1 {
-        clauses.sort();
-        clauses.dedup();
-    }
+    sort_and_dedup_strings(&mut clauses);
     let routes = raw_contracts
         .iter()
         .any(|contract| matches!(contract.kind, SignatureContractKind::Crashes { .. }));
@@ -512,10 +514,7 @@ pub(super) fn reach(
             }
         }
     }
-    if parts.len() > 1 {
-        parts.sort();
-        parts.dedup();
-    }
+    sort_and_dedup_strings(&mut parts);
     let ceiling = scalar(
         "ceiling",
         if open {
@@ -570,10 +569,7 @@ pub(super) fn invocations(
             })
         })
         .collect::<IdentityResult<Vec<_>>>()?;
-    if targets.len() > 1 {
-        targets.sort();
-        targets.dedup();
-    }
+    sort_and_dedup_strings(&mut targets);
     Ok(record("invokes", targets))
 }
 
@@ -618,10 +614,7 @@ pub(super) fn termination(
             Ok(record("premise", parts))
         })
         .collect::<IdentityResult<Vec<_>>>()?;
-    if encoded.len() > 1 {
-        encoded.sort();
-        encoded.dedup();
-    }
+    sort_and_dedup_strings(&mut encoded);
     Ok(record("terminates", encoded))
 }
 
