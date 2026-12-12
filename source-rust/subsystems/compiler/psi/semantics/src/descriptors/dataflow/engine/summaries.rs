@@ -143,44 +143,78 @@ fn selected_result_slot<'slot>(
 }
 
 impl<'a> DescriptorDataflow<'a> {
-    // Returning an owned sequence moves its roster, not ownership of the
-    // referents held by its elements. Export each completed ordinal's
-    // descriptor slots before claiming that the roster itself is carried.
-    // A local referent still cannot be exported by `exported`.
-    pub(super) fn exported_result(
+    // A slot owns its path once. Each return contributes origins directly to
+    // that slot, and a failed export discards the enclosing summary.
+    fn append_slot_origins(
+        &self,
+        machine: &DescriptorMachine,
+        states: HistoryStates<'_>,
+        location: &DescriptorLocation,
+        origins: &OriginSet,
+        depth: usize,
+        destination: &mut Vec<DescriptorStoredOrigin>,
+    ) -> Option<()> {
+        if destination.is_empty() {
+            destination.reserve_exact(origins.len());
+        } else {
+            destination.reserve(origins.len());
+        }
+        let mut slot_type = None;
+        for origin in origins.iter() {
+            let expected = if matches!(origin, Origin::Storage(_) | Origin::CapturedStorage(_)) {
+                *slot_type.get_or_insert_with(|| {
+                    machine.location_type_indexed(&self.type_index, location, None)
+                })
+            } else {
+                None
+            };
+            self.append_exported_result(machine, states, origin, expected, depth, destination)?;
+        }
+        Some(())
+    }
+
+    // Moving a sequence preserves its roster. Each referent still has to
+    // pass the ordinary export checks before the roster can be carried.
+    pub(super) fn append_exported_result(
         &self,
         machine: &DescriptorMachine,
         states: HistoryStates<'_>,
         origin: &Origin,
-        slot: (&[DescriptorPathSegment], Option<StructuralTypeId>),
+        expected: Option<StructuralTypeId>,
         depth: usize,
-    ) -> Option<DescriptorResultSlot> {
-        if let Origin::CapturedStorage(account) = origin {
-            return self.exported_result(
-                machine,
-                states,
-                &account.singular_coordinate()?.origin(),
-                slot,
-                depth,
-            );
-        }
+        destination: &mut Vec<DescriptorStoredOrigin>,
+    ) -> Option<()> {
         if depth > 64 {
             return None;
         }
-        let origins = if let Origin::Storage(backing) = origin
-            && self.owns_roster_type(slot.1)
+        if let Origin::CapturedStorage(account) = origin {
+            return self.append_exported_result(
+                machine,
+                states,
+                &account.singular_coordinate()?.origin(),
+                expected,
+                depth,
+                destination,
+            );
+        }
+        if let Origin::Storage(backing) = origin
+            && self.owns_roster_type(expected)
         {
-            if slot.1 != machine.location_type_indexed(&self.type_index, backing, None) {
+            let roster_type = machine.location_type_indexed(&self.type_index, backing, None)?;
+            if expected != Some(roster_type) {
                 return None;
             }
-            self.exported_roster(machine, states, backing, depth)?
-        } else {
-            vec![self.exported(machine, origin)?]
-        };
-        Some(DescriptorResultSlot {
-            path: slot.0.to_vec(),
-            origins,
-        })
+            return self.append_exported_roster(
+                machine,
+                states,
+                backing,
+                roster_type,
+                depth,
+                destination,
+            );
+        }
+        destination.push(self.exported(machine, origin)?);
+        Some(())
     }
 
     pub(super) fn owns_roster_type(&self, ty: Option<StructuralTypeId>) -> bool {
@@ -194,23 +228,22 @@ impl<'a> DescriptorDataflow<'a> {
             })
     }
 
-    pub(super) fn exported_roster(
+    fn append_exported_roster(
         &self,
         machine: &DescriptorMachine,
         states: HistoryStates<'_>,
         backing: &DescriptorLocation,
+        roster_type: StructuralTypeId,
         depth: usize,
-    ) -> Option<Vec<DescriptorStoredOrigin>> {
-        if depth > 64 || self.parameter(machine, backing.root).is_some() {
+        destination: &mut Vec<DescriptorStoredOrigin>,
+    ) -> Option<()> {
+        if self.parameter(machine, backing.root).is_some() {
             return None;
         }
         let StructuralTypeShape::ElementView {
             element: expected_element,
             access: None,
-        } = self
-            .type_index
-            .find(machine.location_type_indexed(&self.type_index, backing, None)?)?
-            .shape
+        } = self.type_index.find(roster_type)?.shape
         else {
             return None;
         };
@@ -221,19 +254,18 @@ impl<'a> DescriptorDataflow<'a> {
             let call = machine.direct_call(position)?;
             let before = states.get(&position)?;
             let reads = DescriptorReadDepth::at_history(machine, before, Some(states));
-            let expected = machine.location_type_indexed(&self.type_index, backing, None);
-            let mut rebased = Vec::new();
+            destination.reserve(origins.len());
             for origin in origins {
-                rebased.extend(self.reexported_result_origin(
-                    machine,
+                self.append_reexported_origin(
                     call,
                     origin,
-                    expected,
+                    Some(roster_type),
                     &reads,
                     depth + 1,
-                )?);
+                    destination,
+                )?;
             }
-            return Some(rebased);
+            return Some(());
         }
         if !backing.path.is_empty() {
             return None;
@@ -245,72 +277,76 @@ impl<'a> DescriptorDataflow<'a> {
         }
         let state = states.get(&producer)?;
         let reads = DescriptorReadDepth::at_history(machine, state, Some(states));
+        let paths = if step.inputs.is_empty() {
+            &[][..]
+        } else {
+            let inventory = self
+                .slot_kind
+                .owned_inventory_template_indexed(&self.type_index, element_type)?;
+            if !inventory.unknown_contents.is_empty() {
+                return None;
+            }
+            inventory.slots.as_slice()
+        };
         let mut elements = Vec::with_capacity(step.inputs.len());
+        let mut source = DescriptorLocation::whole(backing.root);
         for (element, _) in &step.inputs {
             let element = element.as_ref()?;
             if machine.location_type_indexed(&self.type_index, element, None)? != element_type {
                 return None;
             }
-            let mut slots = Vec::new();
-            for relative in
-                self.slot_kind
-                    .owned_slots_indexed(&self.type_index, element.root, element_type)?
-            {
-                let mut source = element.clone();
-                source.path.extend_from_slice(&relative.path);
+            if paths.is_empty() {
+                elements.push(Vec::new());
+                continue;
+            }
+            let mut slots = Vec::with_capacity(paths.len());
+            source.root = element.root;
+            source.path.clone_from(&element.path);
+            for path in paths {
+                source.path.truncate(element.path.len());
+                source.path.extend_from_slice(path);
                 let origins = self.read_with_depth(machine, state, &source, &reads)?;
                 if origins.is_empty() {
                     return None;
                 }
                 let mut exported = DescriptorResultSlot {
-                    path: relative.path.clone(),
+                    path: path.clone(),
                     origins: Vec::new(),
                 };
-                let mut slot_type: Option<Option<StructuralTypeId>> = None;
-                for origin in origins {
-                    let expected_type =
-                        if matches!(origin, Origin::Storage(_) | Origin::CapturedStorage(_)) {
-                            *slot_type.get_or_insert_with(|| {
-                                machine.location_type_indexed(&self.type_index, &source, None)
-                            })
-                        } else {
-                            None
-                        };
-                    let mut incoming = self.exported_result(
-                        machine,
-                        states,
-                        &origin,
-                        (&source.path, expected_type),
-                        depth + 1,
-                    )?;
-                    incoming.path = relative.path.clone();
-                    exported.merge(incoming)?;
-                }
+                self.append_slot_origins(
+                    machine,
+                    states,
+                    &source,
+                    &origins,
+                    depth + 1,
+                    &mut exported.origins,
+                )?;
                 slots.push(exported);
             }
             elements.push(slots);
         }
-        Some(vec![DescriptorStoredOrigin::Carried {
+        destination.push(DescriptorStoredOrigin::Carried {
             element: element_type,
             elements,
-        }])
+        });
+        Some(())
     }
 
-    pub(super) fn reexported_result_origin(
+    fn append_reexported_origin(
         &self,
-        machine: &DescriptorMachine,
         call: &DescriptorInvocation,
         origin: &DescriptorStoredOrigin,
         expected: Option<StructuralTypeId>,
         reads: &DescriptorReadDepth<'_>,
         depth: usize,
-    ) -> Option<Vec<DescriptorStoredOrigin>> {
+        destination: &mut Vec<DescriptorStoredOrigin>,
+    ) -> Option<()> {
         if depth > 64 {
             return None;
         }
-        let (context, before) = reads.live?;
+        let (machine, before) = reads.live?;
         let (history_owner, states) = reads.history?;
-        if !std::ptr::eq(context, machine) || !std::ptr::eq(history_owner, machine) {
+        if !std::ptr::eq(history_owner, machine) {
             return None;
         }
         if let DescriptorStoredOrigin::Carried { element, elements } = origin {
@@ -330,16 +366,16 @@ impl<'a> DescriptorDataflow<'a> {
                             let expected = self
                                 .type_index
                                 .descriptor_location_type(*element, &slot.path);
-                            let mut origins = Vec::new();
+                            let mut origins = Vec::with_capacity(slot.origins.len());
                             for origin in &slot.origins {
-                                origins.extend(self.reexported_result_origin(
-                                    machine,
+                                self.append_reexported_origin(
                                     call,
                                     origin,
                                     expected,
                                     reads,
                                     depth + 1,
-                                )?);
+                                    &mut origins,
+                                )?;
                             }
                             (!origins.is_empty()).then(|| DescriptorResultSlot {
                                 path: slot.path.clone(),
@@ -349,21 +385,26 @@ impl<'a> DescriptorDataflow<'a> {
                         .collect::<Option<Vec<_>>>()
                 })
                 .collect::<Option<Vec<_>>>()?;
-            return Some(vec![DescriptorStoredOrigin::Carried {
+            destination.push(DescriptorStoredOrigin::Carried {
                 element: *element,
                 elements,
-            }]);
+            });
+            return Some(());
         }
-        let mut origins = Vec::new();
+        let start = destination.len();
         for actual in self.substitute_result_with_depth(machine, before, call, origin, reads)? {
             // Keep the original returned leaf's declared custody. An owned
             // local backing cannot turn its borrowed view into an owner.
-            origins.extend(
-                self.exported_result(machine, states, &actual, (&[], expected), depth + 1)?
-                    .origins,
-            );
+            self.append_exported_result(
+                machine,
+                states,
+                &actual,
+                expected,
+                depth + 1,
+                destination,
+            )?;
         }
-        (!origins.is_empty()).then_some(origins)
+        (destination.len() > start).then_some(())
     }
 
     fn is_local_stack_storage(&self, machine: &DescriptorMachine, origin: &Origin) -> bool {
@@ -884,24 +925,14 @@ impl<'a> DescriptorDataflow<'a> {
                     {
                         continue;
                     }
-                    let mut slot_type: Option<Option<StructuralTypeId>> = None;
-                    for origin in origins {
-                        let expected_type =
-                            if matches!(origin, Origin::Storage(_) | Origin::CapturedStorage(_)) {
-                                *slot_type.get_or_insert_with(|| {
-                                    machine.location_type_indexed(&self.type_index, &location, None)
-                                })
-                            } else {
-                                None
-                            };
-                        slot.merge(self.exported_result(
-                            machine,
-                            HistoryStates::Map(&states),
-                            &origin,
-                            (&location.path, expected_type),
-                            0,
-                        )?)?;
-                    }
+                    self.append_slot_origins(
+                        machine,
+                        HistoryStates::Map(&states),
+                        &location,
+                        &origins,
+                        0,
+                        &mut slot.origins,
+                    )?;
                 }
                 if let Some(accumulated) = &mut result_cases {
                     accumulated.join(&*self.type_index, &cases);

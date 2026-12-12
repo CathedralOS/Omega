@@ -2240,6 +2240,121 @@ fn storage_access_frames_keep_helper_identity_and_unknown_calls() {
     );
 }
 
+#[test]
+fn exported_roster_preserves_relative_paths_and_incoming_origins_per_element() {
+    let scalar = scalar_type(1);
+    let reference = reference_type(2, scalar.id, StructuralAccess::SharedBorrow);
+    let pair = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::FixedArray {
+            element: reference.id,
+            length: terminal_psi::ArrayExtent::Literal(2),
+        },
+        ..scalar_type(3)
+    };
+    let roster = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::ElementView {
+            element: pair.id,
+            access: None,
+        },
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        ..scalar_type(4)
+    };
+    let first = location(1);
+    let second = location(2);
+    let result = location(3);
+    let producer = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+    let parameter = |place, position| DescriptorPlace {
+        producer: None,
+        place,
+        definition: DescriptorDefinition::Parameter {
+            position,
+            access: StructuralAccess::Owned,
+            structural_type: pair.id,
+        },
+    };
+    let mut machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        vec![
+            parameter(first.root, 0),
+            parameter(second.root, 1),
+            DescriptorPlace {
+                producer: Some(producer),
+                place: result.root,
+                definition: DescriptorDefinition::Local,
+            },
+        ],
+        BTreeMap::from([
+            (first.root, pair.id),
+            (second.root, pair.id),
+            (result.root, roster.id),
+        ]),
+        BTreeSet::new(),
+    );
+    machine.originations.insert(
+        producer,
+        vec![(
+            result.clone(),
+            DescriptorCallOrigin::Argument {
+                source: result.root,
+                projection: Projection::new(&[]),
+            },
+        )],
+    );
+    let mut constructor = flow_step([]);
+    constructor.inputs = vec![(Some(first), None), (Some(second), None)];
+    machine.flow.insert(producer, constructor);
+    let other_roster = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::ElementView {
+            element: reference.id,
+            access: None,
+        },
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        ..scalar_type(5)
+    };
+    let pair_type = pair.id;
+    let roster_type = roster.id;
+    let wrong_type = other_roster.id;
+    let types = [scalar, reference, pair, roster, other_roster];
+    let dataflow = DescriptorDataflow::with_slot_kind(
+        &types,
+        std::slice::from_ref(&machine),
+        DescriptorSlotKind::References,
+    );
+    let states = States::from([(producer, dataflow.initial(&machine).unwrap())]);
+    let export = |expected, depth, destination: &mut Vec<DescriptorStoredOrigin>| {
+        dataflow.append_exported_result(
+            &machine,
+            HistoryStates::Map(&states),
+            &Origin::Storage(result.clone()),
+            Some(expected),
+            depth,
+            destination,
+        )
+    };
+    let mut origins = vec![DescriptorStoredOrigin::Empty];
+    assert!(export(wrong_type, 0, &mut origins).is_none());
+    assert!(export(roster_type, 64, &mut origins).is_none());
+    export(roster_type, 63, &mut origins).unwrap();
+    let [
+        DescriptorStoredOrigin::Empty,
+        DescriptorStoredOrigin::Carried { element, elements },
+    ] = origins.as_slice()
+    else {
+        panic!("expected the existing origin followed by one carried roster");
+    };
+    assert_eq!(*element, pair_type);
+    assert_eq!(elements.len(), 2);
+    for (ordinal, slots) in elements.iter().enumerate() {
+        assert_eq!(slots.len(), 2);
+        for (index, slot) in slots.iter().enumerate() {
+            assert_eq!(slot.path, [DescriptorPathSegment::FixedIndex(index as u64)]);
+            assert!(
+                matches!(slot.origins.as_slice(), [DescriptorStoredOrigin::IncomingSlot { position, path }] if *position == ordinal && path == &slot.path)
+            );
+        }
+    }
+}
+
 // An incomplete call leaves its callee summary unprepared. The
 // caller's physical storage snapshot can nevertheless complete.
 #[test]
