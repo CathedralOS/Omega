@@ -2935,8 +2935,14 @@ machine lower_displaced_storage(
             true -> {
                 transition ir.insts[i].op == |psi|::OP_DEREF_READ {
                     true -> {
-                        ir.insts[i + 1].op == |psi|::OP_STORE && ir.insts[i + 2].op == |psi|::OP_DEREF_WRITE && ir.insts[i + 3].op == |psi|::OP_MOVE
-                            && ir.insts[i + 4].op == |psi|::OP_CALL && ir.insts[i + 4].arg0 == 2
+                        let read: |psi|::Inst = ir.insts[i];
+                        let save: |psi|::Inst = ir.insts[i + 1];
+                        let take: |psi|::Inst = ir.insts[i + 2];
+                        let write: |psi|::Inst = ir.insts[i + 3];
+                        let call: |psi|::Inst = ir.insts[i + 4];
+                        save.op == |psi|::OP_STORE && save.arg0 == read.dst && take.op == |psi|::OP_MOVE && take.arg0 == save.dst && write.op == |psi|::OP_DEREF_WRITE
+                            && write.dst == read.arg0 && call.op == |psi|::OP_CALL && call.arg0 == 2 && call.imm == 1 && call.arg1 > 0 && call.arg1 < |psi|::MAX_CALL_ARGS
+                            && ir.call_args[call.arg1] == take.dst
                     },
                     _ -> repaired_before_cleanup(ir, i + 1)
                 }
