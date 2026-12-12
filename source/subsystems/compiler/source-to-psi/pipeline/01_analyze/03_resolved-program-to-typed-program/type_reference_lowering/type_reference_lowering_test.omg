@@ -564,3 +564,43 @@ public machine test_deferred_holder_deduplication()
     assert_equal_bool(s2.unique_count == 2u64, true);
     assert_equal_bool(s2.was_already_sorted, true);
 }
+
+// 10. Span-backed application sites borrow HandleSpan without allocating a Vec.
+public machine test_application_arg_storage_zero_alloc_routing()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    assert_equal_u32(
+        |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_GENERIC_TYPE) as u32,
+        |const_argument_normalization|::ARG_STORAGE_BORROW_HANDLE_SPAN as u32
+    );
+    assert_equal_u32(
+        |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_CONFORMANCE) as u32,
+        |const_argument_normalization|::ARG_STORAGE_BORROW_HANDLE_SPAN as u32
+    );
+    assert_equal_u32(
+        |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_SELECTED_DOMAIN_DIRECT) as u32,
+        |const_argument_normalization|::ARG_STORAGE_BORROW_HANDLE_SPAN as u32
+    );
+    assert_equal_u32(
+        |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_SERVICE_REACH) as u32,
+        |const_argument_normalization|::ARG_STORAGE_OWNED_VEC as u32
+    );
+    assert_equal_u32(
+        |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_CONFORMANCE_BOUND) as u32,
+        |const_argument_normalization|::ARG_STORAGE_OWNED_VEC as u32
+    );
+}
+
+// 11. Hoisted const/value parameter check skips the normalization loop for type-only declarations.
+public machine test_const_param_loop_hoisted_precheck()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    let type_only: [bool; 3] = [false, false, false];
+    assert_equal_bool(|const_argument_normalization|::should_enter_const_arg_normalization_loop(@type_only[..], 3u64), false);
+
+    let with_const: [bool; 3] = [false, true, false];
+    assert_equal_bool(|const_argument_normalization|::should_enter_const_arg_normalization_loop(@with_const[..], 0u64), false);
+    assert_equal_bool(|const_argument_normalization|::should_enter_const_arg_normalization_loop(@with_const[..], 3u64), true);
+}
