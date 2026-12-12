@@ -1595,7 +1595,6 @@ fn write_results(
         "dirty_inputs_sha256": source["dirty_inputs_sha256"],
         "target": target,
         "samples": rows,
-        "check_only": mode != GateMode::Full,
         "filtered": filtered,
         "mode": mode.name(),
     }))
@@ -3813,6 +3812,7 @@ mod result_file_tests {
         assert_eq!(written["target"], "windows_x86_64");
         assert_eq!(written["filtered"], true);
         assert_eq!(written["mode"], GateMode::Full.name());
+        assert!(written.get("check_only").is_none());
         assert_eq!(written["commit"], "initial-revision");
         assert_eq!(written["dirty_inputs_sha256"], "fixture-digest");
         assert_eq!(row(0, "result"), "pass");

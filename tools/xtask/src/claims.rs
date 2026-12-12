@@ -666,36 +666,22 @@ fn update_registry<T>(
 // The claims this worktree holds, so `claims renew` needs no arguments. The
 // file sits in the worktree's own git directory: each worktree renews only its
 // own claims, and nothing is committed. Each line is the claim as it was
-// published, so `renew` can restore a claim whose lease lapsed. A line from an
-// older file holds only the ticket.
+// published, so `renew` can restore a claim whose lease lapsed.
 #[derive(Clone, Debug, PartialEq)]
 struct HeldClaim {
     ticket: String,
-    claim: Option<serde_json::Value>,
+    claim: serde_json::Value,
 }
 
 impl HeldClaim {
     fn parse(line: &str) -> Option<Self> {
-        let line = line.trim();
-        if line.is_empty() {
-            return None;
-        }
-        let claim = serde_json::from_str::<serde_json::Value>(line)
-            .ok()
-            .filter(serde_json::Value::is_object);
-        let ticket = claim
-            .as_ref()
-            .and_then(|claim| claim.get("ticket"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(line)
-            .to_owned();
+        let claim = serde_json::from_str::<serde_json::Value>(line).ok()?;
+        let ticket = claim.get("ticket")?.as_str()?.to_owned();
         Some(Self { ticket, claim })
     }
 
     fn line(&self) -> String {
-        self.claim
-            .as_ref()
-            .map_or_else(|| self.ticket.clone(), serde_json::Value::to_string)
+        self.claim.to_string()
     }
 }
 
@@ -924,7 +910,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             let mut held = held_claims(&repo);
             held.push(HeldClaim {
                 ticket: ticket.clone(),
-                claim: Some(claim),
+                claim,
             });
             write_held_claims(&repo, &held);
             println!(
@@ -972,7 +958,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             let saved = |ticket: &String| {
                 held.iter()
                     .find(|held| held.ticket == *ticket)
-                    .and_then(|held| held.claim.clone())
+                    .map(|held| held.claim.clone())
             };
             let (renewed, revived, overlaps, published) = update_registry(&repo, |record| {
                 let now = SystemTime::now();
@@ -987,8 +973,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                         revived.push(ticket.clone());
                     }
                 }
-                // Save what is now published, so a ticket recorded before claims
-                // were saved whole can be restored after a later lapse.
+                // Save the latest published records for future renewals.
                 let published = record
                     .claims
                     .iter()
@@ -1016,7 +1001,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                     .iter()
                     .find(|claim| claim["ticket"] == held.ticket.as_str())
                 {
-                    held.claim = Some(claim.clone());
+                    held.claim = claim.clone();
                 }
             }
             write_held_claims(&repo, &held);
@@ -1548,14 +1533,14 @@ mod tests {
     }
 
     #[test]
-    fn held_claim_lines_read_saved_records_and_bare_tickets() {
+    fn held_claim_lines_require_json_records_with_string_tickets() {
         let saved = HeldClaim::parse(r#"{"ticket":"t1","item":"I"}"#).unwrap();
         assert_eq!(saved.ticket, "t1");
-        assert_eq!(saved.claim.as_ref().unwrap()["item"], "I");
+        assert_eq!(saved.claim["item"], "I");
         assert_eq!(HeldClaim::parse(&saved.line()), Some(saved));
-        let bare = HeldClaim::parse(" t2 ").unwrap();
-        assert_eq!((bare.ticket.as_str(), bare.claim), ("t2", None));
-        assert_eq!(HeldClaim::parse("  "), None);
+        for invalid in [" t2 ", "  ", "{}", r#"{"ticket":42}"#, r#""t2""#] {
+            assert_eq!(HeldClaim::parse(invalid), None);
+        }
         assert!(paths_overlap("a/b/", "a/b"));
         assert!(paths_overlap("a", "a/b/c"));
         assert!(!paths_overlap("a/b", "a/bc"));

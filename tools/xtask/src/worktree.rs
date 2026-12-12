@@ -11,18 +11,17 @@
 //! directory, so moving a checkout preserves ownership and keeps its files clean.
 //!
 //! Subcommands:
-//! - `cargo xtask worktree status` — list all worktrees, their active topic, state, and cache.
-//! - `cargo xtask worktree acquire [<lane>-<topic>]` — claim an idle `worker-N` slot (or
-//!   recycle one into `worker-N`), reset it to `origin/main` in place, and print its path.
+//! - `mbx xtask worktree status` — list pool slots, their active topic, state, and cache.
+//! - `mbx xtask worktree acquire [<lane>-<topic>]` — reuse or create a `worker-N`
+//!   slot, reset it to `origin/main` in place, and print its path.
 //!   In a cloud session the slot starts at the commit its restored build was published
 //!   for instead; see [`acquire_base`].
 //! - `cargo xtask worktree release [worker-N]` — reset a finished slot to `origin/main`
 //!   and clear its topic while keeping its warm `target/` cache.
 //! - `cargo xtask worktree begin` — begin the next outcome's audit interval in the
 //!   current warm slot, without changing its source, cache or pool lease.
-//! - `cargo xtask worktree clean` — reset idle `worker-N` slots and remove legacy
-//!   non-pool worktrees, orphaned directories, and stray log files in parallel. It
-//!   also prunes registrations whose checkout directory is gone; the other
+//! - `mbx xtask worktree clean` — reset idle `worker-N` slots and prune
+//!   registrations whose checkout directory is gone. The other
 //!   subcommands skip prunable registrations with a notice. Locked archives keep
 //!   their registration and ownership even when their checkout is offline.
 //! - `cargo xtask worktree prune [--keep-warm <N>] [--dry-run] [--keep <name>]...`
@@ -56,7 +55,7 @@ struct WorktreeInfo {
     path: PathBuf,
     git_dir: PathBuf,
     name: String,
-    slot_index: Option<usize>,
+    slot_index: usize,
     topic: Option<String>,
     head: String,
     locked: bool,
@@ -68,10 +67,6 @@ struct WorktreeInfo {
 impl WorktreeInfo {
     fn is_unassigned(&self) -> bool {
         self.topic.is_none()
-    }
-
-    fn is_unassigned_pool_slot(&self) -> bool {
-        self.slot_index.is_some() && self.is_unassigned()
     }
 }
 
@@ -204,8 +199,7 @@ fn write_topic(git_dir: &Path, topic: Option<&str>) -> Result<(), String> {
 ///
 /// Choosing a slot and claiming it (writing its topic) must happen as one step.
 /// Without this lock, two sessions acquiring at once could both see the same
-/// slot as idle, for instance one freshly promoted from a legacy worktree that
-/// had no topic yet, and both be handed `worker-N`. A clean or dirty check cannot
+/// slot as idle and both be handed `worker-N`. A clean or dirty check cannot
 /// catch that, because a freshly acquired slot is clean.
 struct PoolLock(PathBuf);
 
@@ -390,11 +384,10 @@ fn is_squash_merged_into_main(main_root: &Path, head: &str) -> bool {
     else {
         return false;
     };
-    if !branch_diff.status.success() {
+    // An empty diff supplies no patch to match. An unpublished checkpoint
+    // can have exactly the same tree as its parent.
+    if !branch_diff.status.success() || branch_diff.stdout.is_empty() {
         return false;
-    }
-    if branch_diff.stdout.is_empty() {
-        return true;
     }
     if let Some(branch_ids) = patch_ids_for_diff(main_root, &branch_diff.stdout)
         && let Some(target_id) = branch_ids.first()
@@ -436,7 +429,7 @@ fn is_squash_merged_into_main(main_root: &Path, head: &str) -> bool {
         .map(ToOwned::to_owned)
         .collect();
     if files.is_empty() {
-        return true;
+        return false;
     }
     let mut cmd = Command::new("git");
     cmd.args(["diff", "--quiet", head, "origin/main", "--"])
@@ -776,8 +769,9 @@ fn list_worktrees(main_root: &Path) -> Result<Vec<WorktreeInfo>, String> {
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let mut result = Vec::new();
+    let pool = main_root.join(".agents/worktree");
     for listed in parse_worktree_list(&text) {
-        if listed.path == main_root {
+        if listed.path.parent() != Some(pool.as_path()) {
             continue;
         }
         // A session's scratch directory can vanish with the session, leaving Git a
@@ -797,7 +791,9 @@ fn list_worktrees(main_root: &Path) -> Result<Vec<WorktreeInfo>, String> {
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_owned();
-        let slot_index = worker_slot_index(&name);
+        let Some(slot_index) = worker_slot_index(&name) else {
+            continue;
+        };
         // Git keeps this directory's name when the checkout is moved.
         let git_dir = listed_worktree_git_dir(main_root, &listed)?;
         let topic = read_topic(&git_dir)?;
@@ -817,13 +813,7 @@ fn list_worktrees(main_root: &Path) -> Result<Vec<WorktreeInfo>, String> {
             has_warm_target,
         });
     }
-    result.sort_by_key(|w| {
-        (
-            w.slot_index.is_none(),
-            w.slot_index.unwrap_or(usize::MAX),
-            w.name.clone(),
-        )
-    });
+    result.sort_by_key(|slot| slot.slot_index);
     Ok(result)
 }
 
@@ -915,9 +905,6 @@ fn select_prune_targets<'a>(
     let mut eligible = Vec::new();
     let mut protected = Vec::new();
     for wt in items {
-        if wt.slot_index.is_none() {
-            continue;
-        }
         if keep.contains(&wt.name) {
             protected.push((wt, "it is protected"));
             continue;
@@ -936,7 +923,7 @@ fn select_prune_targets<'a>(
         }
         eligible.push(wt);
     }
-    eligible.sort_by_key(|w| (!w.has_warm_target, w.slot_index.unwrap_or(usize::MAX)));
+    eligible.sort_by_key(|w| (!w.has_warm_target, w.slot_index));
     let split = eligible.len().min(keep_warm_limit);
     let remove = eligible.split_off(split);
     PruneSelection {
@@ -972,8 +959,7 @@ fn remove_directories_parallel(main_root: &Path, to_delete_dirs: &[(String, Path
 }
 
 fn next_free_slot_index(items: &[WorktreeInfo], wt_base: &Path) -> usize {
-    let registered_slot_indexes: BTreeSet<usize> =
-        items.iter().filter_map(|w| w.slot_index).collect();
+    let registered_slot_indexes: BTreeSet<usize> = items.iter().map(|w| w.slot_index).collect();
     let mut candidate_slot_index = 1usize;
     while registered_slot_indexes.contains(&candidate_slot_index)
         || wt_base
@@ -1003,7 +989,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             );
             Ok(())
         }
-        "status" | "list" => {
+        "status" => {
             let items = list_worktrees(&main_root).map_err(report_error)?;
             crate::write_status(|output| {
                 writeln!(
@@ -1016,12 +1002,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                         "current"
                     } else if item.open_pr {
                         "open-pr"
-                    } else if item.is_unassigned_pool_slot() && item.at_main {
+                    } else if item.is_unassigned() && item.at_main {
                         "idle"
-                    } else if item.slot_index.is_some() {
-                        "assigned"
                     } else {
-                        "legacy"
+                        "assigned"
                     };
                     let topic = item.topic.as_deref().unwrap_or("-");
                     let cache = if item.has_warm_target { "warm" } else { "-" };
@@ -1093,15 +1077,13 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 std::env::var("CLAUDE_CODE_REMOTE").ok().as_deref(),
                 std::env::var("CODEX_ENVIRONMENT_ID").ok().as_deref(),
             );
-            let base = |slot: &WorktreeInfo, path: &Path| {
-                acquire_base(&main_root, path, &slot.head, cloud_session)
+            let base = |slot: &WorktreeInfo| {
+                acquire_base(&main_root, &slot.path, &slot.head, cloud_session)
             };
 
             // 1. If a worker-N slot already carries this topic and is clean, reuse it in place.
             if let Some(t) = topic
-                && let Some(existing) = items
-                    .iter()
-                    .find(|w| w.slot_index.is_some() && w.topic.as_deref() == Some(t))
+                && let Some(existing) = items.iter().find(|w| w.topic.as_deref() == Some(t))
             {
                 if let Some(reason) = refusal_for(&main_root, existing) {
                     eprintln!(
@@ -1111,7 +1093,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                     );
                     return Err(1);
                 }
-                if !reset_slot_to(&existing.path, &base(existing, &existing.path)) {
+                if !reset_slot_to(&existing.path, &base(existing)) {
                     return Err(1);
                 }
                 crate::work_interval::begin(&existing.path).map_err(report_error)?;
@@ -1123,15 +1105,15 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             // `target/`). A slot with a topic is still claimed by another session.
             let mut idle_slots: Vec<&WorktreeInfo> = items
                 .iter()
-                .filter(|w| w.is_unassigned_pool_slot() && !w.open_pr)
+                .filter(|w| w.is_unassigned() && !w.open_pr)
                 .collect();
-            idle_slots.sort_by_key(|w| (!w.has_warm_target, w.slot_index.unwrap_or(usize::MAX)));
+            idle_slots.sort_by_key(|w| (!w.has_warm_target, w.slot_index));
 
             for slot in idle_slots {
                 if refusal_for(&main_root, slot).is_some() {
                     continue;
                 }
-                if reset_slot_to(&slot.path, &base(slot, &slot.path)) {
+                if reset_slot_to(&slot.path, &base(slot)) {
                     write_topic(&slot.git_dir, topic).map_err(report_error)?;
                     crate::work_interval::begin(&slot.path).map_err(report_error)?;
                     eprintln!(
@@ -1144,51 +1126,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 }
             }
 
-            // 3. Allocate the next `worker-N` slot, migrating a warm legacy worktree if one exists.
+            // 3. Allocate the next free `worker-N` slot.
             let next_idx = next_free_slot_index(&items, &wt_base);
             let slot_name = format!("worker-{next_idx}");
             let slot_path = wt_base.join(&slot_name);
-
-            let mut legacy_donors: Vec<&WorktreeInfo> = items
-                .iter()
-                .filter(|w| {
-                    w.slot_index.is_none()
-                        && w.is_unassigned()
-                        && w.path.starts_with(&wt_base)
-                        && !w.open_pr
-                        && w.name != current_name
-                })
-                .collect();
-            legacy_donors.sort_by_key(|w| (!w.has_warm_target, w.name.clone()));
-
-            for donor in legacy_donors {
-                if refusal_for(&main_root, donor).is_some() {
-                    continue;
-                }
-                let move_ok = Command::new("git")
-                    .args([
-                        "worktree",
-                        "move",
-                        &donor.path.to_string_lossy(),
-                        &slot_path.to_string_lossy(),
-                    ])
-                    .current_dir(&main_root)
-                    .stdin(Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
-                if move_ok && reset_slot_to(&slot_path, &base(donor, &slot_path)) {
-                    write_topic(&donor.git_dir, topic).map_err(report_error)?;
-                    crate::work_interval::begin(&slot_path).map_err(report_error)?;
-                    eprintln!(
-                        "worktree acquire: promoted `{}` -> `{}` (topic: {})",
-                        donor.name,
-                        slot_name,
-                        topic.unwrap_or("-")
-                    );
-                    println!("{}", slot_path.display());
-                    return Ok(());
-                }
-            }
 
             let status = Command::new("git")
                 .args([
@@ -1293,147 +1234,37 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             }
 
             let items = list_worktrees(&main_root).map_err(report_error)?;
-            let mut to_delete_dirs: Vec<(String, PathBuf)> = Vec::new();
             let mut reset_slots = 0usize;
-            // Legacy worktrees refused for removal; their directories stay out of the
-            // orphan sweep below too.
-            let mut kept: BTreeSet<String> = BTreeSet::new();
-
-            // Seed `worker-1` from a warm legacy worktree if no `worker-1` exists yet.
-            let has_worker_1 = items.iter().any(|w| w.slot_index == Some(1));
-            let mut promoted_name: Option<String> = None;
-            if !has_worker_1
-                && !dry_run
-                && let Some(donor) = items.iter().find(|w| {
-                    w.slot_index.is_none()
-                        && w.is_unassigned()
-                        && w.path.starts_with(&wt_base)
-                        && !w.open_pr
-                        && !keep.contains(&w.name)
-                        && w.has_warm_target
-                        && refusal_for(&main_root, w).is_none()
-                })
-            {
-                let worker1_path = wt_base.join("worker-1");
-                let move_ok = Command::new("git")
-                    .args([
-                        "worktree",
-                        "move",
-                        &donor.path.to_string_lossy(),
-                        &worker1_path.to_string_lossy(),
-                    ])
-                    .current_dir(&main_root)
-                    .stdin(Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
-                if move_ok {
-                    let _ = reset_slot_to_main(&worker1_path);
-                    write_topic(&donor.git_dir, None).map_err(report_error)?;
-                    println!("promoted warm worktree `{}` -> `worker-1`", donor.name);
-                    promoted_name = Some(donor.name.clone());
-                }
-            }
-
-            for wt in &items {
-                if keep.contains(&wt.name)
-                    || wt.open_pr
-                    || promoted_name.as_deref() == Some(wt.name.as_str())
-                {
+            for slot in &items {
+                if keep.contains(&slot.name) || slot.open_pr {
                     continue;
                 }
-                if !wt.is_unassigned() {
-                    println!("kept worktree `{}` because its topic is assigned", wt.name);
-                    kept.insert(wt.name.clone());
+                if !slot.is_unassigned() {
+                    println!(
+                        "kept worktree `{}` because its topic is assigned",
+                        slot.name
+                    );
                     continue;
                 }
-                if wt.slot_index.is_some() {
-                    // Pool slots stay in the pool; reset released slots back to origin/main.
-                    if !wt.at_main && refusal_for(&main_root, wt).is_none() {
-                        if dry_run {
-                            println!("would reset pool slot `{}` to origin/main", wt.name);
-                        } else if reset_slot_to_main(&wt.path) {
-                            write_topic(&wt.git_dir, None).map_err(report_error)?;
-                            println!("reset pool slot `{}` to origin/main", wt.name);
-                        }
-                        reset_slots += 1;
-                    }
-                    continue;
-                }
-                if let Some(reason) = refusal_for(&main_root, wt) {
-                    println!("kept legacy worktree `{}` because {reason}", wt.name);
-                    kept.insert(wt.name.clone());
+                if slot.at_main || refusal_for(&main_root, slot).is_some() {
                     continue;
                 }
                 if dry_run {
-                    println!(
-                        "would remove legacy worktree `{}` ({})",
-                        wt.name,
-                        wt.path.display()
-                    );
+                    println!("would reset pool slot `{}` to origin/main", slot.name);
                 } else {
-                    // Remove git worktree admin metadata first so directory deletion can run in parallel.
-                    fs::remove_dir_all(&wt.git_dir).map_err(|error| {
-                        report_error(format!(
-                            "cannot remove Git directory {}: {error}",
-                            wt.git_dir.display(),
-                        ))
-                    })?;
-                    to_delete_dirs.push((wt.name.clone(), wt.path.clone()));
-                }
-            }
-
-            let active_names: BTreeSet<String> = items
-                .iter()
-                .filter(|w| {
-                    kept.contains(&w.name)
-                        || w.open_pr
-                        || w.slot_index.is_some()
-                        || promoted_name.as_deref() == Some(w.name.as_str())
-                })
-                .map(|w| w.name.clone())
-                .chain(keep)
-                .chain(promoted_name.iter().map(|_| "worker-1".to_owned()))
-                .collect();
-
-            if let Ok(entries) = fs::read_dir(&wt_base) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("")
-                        .to_owned();
-                    if active_names.contains(&name) {
-                        continue;
+                    if !reset_slot_to_main(&slot.path) {
+                        return Err(1);
                     }
-                    if path.is_file() {
-                        if dry_run {
-                            println!("would remove stray file `{}`", path.display());
-                        } else {
-                            let _ = fs::remove_file(&path);
-                            println!("removed stray file `{name}`");
-                        }
-                    } else if path.is_dir() && !to_delete_dirs.iter().any(|(_, p)| p == &path) {
-                        if dry_run {
-                            println!("would remove orphaned directory `{}`", path.display());
-                        } else {
-                            to_delete_dirs.push((name, path));
-                        }
-                    }
+                    println!("reset pool slot `{}` to origin/main", slot.name);
                 }
+                reset_slots += 1;
             }
-
-            let deleted_count = to_delete_dirs.len();
-            if !dry_run {
-                remove_directories_parallel(&main_root, &to_delete_dirs);
-            }
-
-            println!(
-                "worktree clean: {} legacy directory(s) {}, {} pool slot(s) reset",
-                deleted_count,
-                if dry_run { "selected" } else { "removed" },
-                reset_slots
-            );
+            let action = if dry_run {
+                "selected for reset"
+            } else {
+                "reset"
+            };
+            println!("worktree clean: {reset_slots} pool slot(s) {action}");
             Ok(())
         }
         "prune" => {
@@ -1821,8 +1652,10 @@ mod tests {
                 "initial",
             ],
         );
-        let original = repository.with_file_name("original-worktree");
-        let moved = repository.with_file_name("worker-1");
+        let pool = repository.join(".agents/worktree");
+        fs::create_dir_all(&pool).unwrap();
+        let original = pool.join("worker-2");
+        let moved = pool.join("worker-1");
         git(
             &repository,
             &[
@@ -1887,7 +1720,7 @@ mod tests {
         let retained = &worktrees[0];
         assert_eq!(retained.path, moved);
         assert_eq!(retained.git_dir, fs::canonicalize(&moved_git_dir).unwrap());
-        assert_eq!(retained.slot_index, Some(1));
+        assert_eq!(retained.slot_index, 1);
         assert_eq!(retained.topic.as_deref(), Some("tools-retained-archive"));
         assert!(retained.locked);
         assert!(!moved.exists());
@@ -2184,7 +2017,7 @@ mod tests {
         use std::path::PathBuf;
 
         let slot = |name: &str,
-                    slot_index: Option<usize>,
+                    slot_index: usize,
                     topic: Option<&str>,
                     open_pr: bool,
                     has_warm_target: bool| super::WorktreeInfo {
@@ -2201,15 +2034,14 @@ mod tests {
         };
 
         let items = vec![
-            slot("worker-1", Some(1), None, false, false), // idle, cold
-            slot("worker-2", Some(2), Some("active-task"), false, true), // assigned
-            slot("worker-3", Some(3), None, false, true),  // idle, warm
-            slot("worker-4", Some(4), None, true, true),   // open PR
-            slot("worker-5", Some(5), None, false, true),  // idle, warm (dirty via refusal)
-            slot("worker-6", Some(6), None, false, true),  // idle, warm
-            slot("worker-7", Some(7), None, false, false), // idle, cold (protected by --keep)
-            slot("worker-8", Some(8), None, false, false), // idle, cold
-            slot("legacy-wt", None, None, false, false),   // non-pool: ignored
+            slot("worker-1", 1, None, false, false), // idle, cold
+            slot("worker-2", 2, Some("active-task"), false, true), // assigned
+            slot("worker-3", 3, None, false, true),  // idle, warm
+            slot("worker-4", 4, None, true, true),   // open PR
+            slot("worker-5", 5, None, false, true),  // idle, warm (dirty via refusal)
+            slot("worker-6", 6, None, false, true),  // idle, warm
+            slot("worker-7", 7, None, false, false), // idle, cold (protected by --keep)
+            slot("worker-8", 8, None, false, false), // idle, cold
         ];
 
         let keep: BTreeSet<String> = ["worker-7".to_owned()].into_iter().collect();
@@ -2256,7 +2088,7 @@ mod tests {
             path: PathBuf::from(format!("/repo/.agents/worktree/{name}")),
             git_dir: PathBuf::from(format!("/repo/.git/worktrees/{name}")),
             name: name.to_owned(),
-            slot_index: Some(slot_index),
+            slot_index,
             topic: topic.map(str::to_owned),
             head: "aaaa".to_owned(),
             locked: false,
