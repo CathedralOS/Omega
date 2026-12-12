@@ -440,7 +440,9 @@ fn unique_names<'a>(names: impl Iterator<Item = &'a str>) -> bool {
     if sorted.len() <= 1 {
         return true;
     }
-    sorted.sort_unstable();
+    if !sorted.is_sorted() {
+        sorted.sort_unstable();
+    }
     !sorted.windows(2).any(|pair| pair[0] == pair[1])
 }
 
@@ -525,7 +527,9 @@ fn validate_ordered_views(
             .any(|(idx, view)| ordered[idx + 1..].contains(view))
     } else {
         let mut sorted = ordered.to_vec();
-        sorted.sort_unstable();
+        if !sorted.is_sorted() {
+            sorted.sort_unstable();
+        }
         sorted.windows(2).any(|pair| pair[0] == pair[1])
     };
     if has_duplicate {
