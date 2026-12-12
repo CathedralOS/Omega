@@ -3,6 +3,7 @@ use domain_applications.omg as dom;
 use quotients_and_propositions.omg as qp;
 use conformances_and_binders.omg as cb;
 use headers_sites_and_reflected_fields.omg as hsrf;
+use active_cases.omg as ac;
 
 public trait Stage04PreparationPassesTests {
     machine run()
@@ -1122,4 +1123,150 @@ public machine test_headers_call_sites_application_classification_and_reflected_
         @mutable inc_out[..]
     );
     require_true(p_bad_ctx.err_kind == |hsrf|::REFLECT_ERR_CONTEXT_MISMATCH);
+}
+
+public machine test_active_cases_schema_and_dispatch_planning()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. CaseInfo 7-field schema resolves out-of-order fields into canonical slots
+    //    and rejects duplicate or missing keys.
+    let valid_ci: [|ac|::CaseInfoFieldSlot; 7] = [
+        |ac|::CaseInfoFieldSlot { key_id: 6u8, field_symbol: 16u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 10u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 3u8, field_symbol: 13u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 1u8, field_symbol: 11u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 5u8, field_symbol: 15u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 2u8, field_symbol: 12u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 4u8, field_symbol: 14u32 }
+    ];
+    let resolved: |ac|::CaseInfoSchemaResult = |ac|::resolve_case_info_schema(@valid_ci[..]);
+    require_true(resolved.valid && resolved.slot_0 == 10u32 && resolved.slot_3 == 13u32 && resolved.slot_6 == 16u32);
+
+    let dup_ci: [|ac|::CaseInfoFieldSlot; 7] = [
+        |ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 10u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 11u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 2u8, field_symbol: 12u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 3u8, field_symbol: 13u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 4u8, field_symbol: 14u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 5u8, field_symbol: 15u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 6u8, field_symbol: 16u32 }
+    ];
+    let bad_ci: |ac|::CaseInfoSchemaResult = |ac|::resolve_case_info_schema(@dup_ci[..]);
+    require_true(!bad_ci.valid);
+
+    // 2. Non-empty sum filters erased payload fields per variant and records per-case refusals.
+    let variants: [|ac|::SumVariantSpec; 2] = [
+        |ac|::SumVariantSpec {
+            variant_symbol: 100u32,
+            field_start: 0u32,
+            field_len: 3u32,
+            binder_status: |ac|::CASE_REFUSAL_NONE
+        },
+        |ac|::SumVariantSpec {
+            variant_symbol: 101u32,
+            field_start: 3u32,
+            field_len: 2u32,
+            binder_status: |ac|::CASE_REFUSAL_INVALID_STATIC_APP
+        }
+    ];
+    let all_fields: [|ac|::PayloadFieldSpec; 5] = [
+        |ac|::PayloadFieldSpec { field_symbol: 201u32, type_ref: 1u32, is_erased: false },
+        |ac|::PayloadFieldSpec { field_symbol: 202u32, type_ref: 2u32, is_erased: true },
+        |ac|::PayloadFieldSpec { field_symbol: 203u32, type_ref: 3u32, is_erased: false },
+        |ac|::PayloadFieldSpec { field_symbol: 204u32, type_ref: 4u32, is_erased: true },
+        |ac|::PayloadFieldSpec { field_symbol: 205u32, type_ref: 5u32, is_erased: false }
+    ];
+    mutable cases_out: [|ac|::ActiveCasePlan; 4];
+    mutable live_out: [u32; 8];
+    let plan: |ac|::ActiveCasesPlanResult = |ac|::plan_active_cases_dispatch(
+        true,
+        4u64,
+        3u64,
+        2u64,
+        true,
+        true,
+        2u64,
+        @valid_ci[..],
+        @variants[..],
+        @all_fields[..],
+        @mutable cases_out[..],
+        @mutable live_out[..]
+    );
+    require_true(plan.err_kind == |ac|::AC_ERR_NONE && plan.case_count == 2u64 && plan.live_field_count == 3u64);
+    require_true(plan.arm_count == 2u64 && !plan.uses_empty_fallback && plan.refused_case_count == 1u64);
+    require_true(cases_out[0].live_field_start == 0u32 && cases_out[0].live_field_len == 2u32 && cases_out[0].branch_param_count == 3u32);
+    require_true(cases_out[1].live_field_start == 2u32 && cases_out[1].live_field_len == 1u32 && cases_out[1].branch_param_count == 2u32);
+    require_true(cases_out[1].refusal_kind == |ac|::CASE_REFUSAL_INVALID_STATIC_APP);
+    require_true(live_out[0] == 201u32 && live_out[1] == 203u32 && live_out[2] == 205u32);
+}
+
+public machine test_active_cases_validation_refusals_and_empty_sum()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let valid_ci: [|ac|::CaseInfoFieldSlot; 7] = [
+        |ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 10u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 1u8, field_symbol: 11u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 2u8, field_symbol: 12u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 3u8, field_symbol: 13u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 4u8, field_symbol: 14u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 5u8, field_symbol: 15u32 },
+        |ac|::CaseInfoFieldSlot { key_id: 6u8, field_symbol: 16u32 }
+    ];
+    let empty_variants: [|ac|::SumVariantSpec; 0] = [];
+    let empty_fields: [|ac|::PayloadFieldSpec; 0] = [];
+    mutable cases_out: [|ac|::ActiveCasePlan; 2];
+    mutable live_out: [u32; 2];
+
+    // 1. Empty sum emits 1 terminal fallback arm (`empty_dispatch`).
+    let empty_plan: |ac|::ActiveCasesPlanResult = |ac|::plan_active_cases_dispatch(
+        true,
+        4u64,
+        4u64,
+        2u64,
+        true,
+        true,
+        0u64,
+        @valid_ci[..],
+        @empty_variants[..],
+        @empty_fields[..],
+        @mutable cases_out[..],
+        @mutable live_out[..]
+    );
+    require_true(empty_plan.err_kind == |ac|::AC_ERR_NONE && empty_plan.case_count == 0u64);
+    require_true(empty_plan.arm_count == 1u64 && empty_plan.uses_empty_fallback);
+
+    // 2. Foreign-package sum and non-sum shape are refused with distinct error codes.
+    let foreign_err: |ac|::ActiveCasesPlanResult = |ac|::plan_active_cases_dispatch(
+        true,
+        4u64,
+        3u64,
+        2u64,
+        false,
+        true,
+        0u64,
+        @valid_ci[..],
+        @empty_variants[..],
+        @empty_fields[..],
+        @mutable cases_out[..],
+        @mutable live_out[..]
+    );
+    require_true(foreign_err.err_kind == |ac|::AC_ERR_FOREIGN_SUM);
+
+    let shape_err: |ac|::ActiveCasesPlanResult = |ac|::plan_active_cases_dispatch(
+        true,
+        4u64,
+        3u64,
+        2u64,
+        true,
+        false,
+        0u64,
+        @valid_ci[..],
+        @empty_variants[..],
+        @empty_fields[..],
+        @mutable cases_out[..],
+        @mutable live_out[..]
+    );
+    require_true(shape_err.err_kind == |ac|::AC_ERR_NOT_SUM_SHAPE);
 }

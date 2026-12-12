@@ -1,0 +1,478 @@
+// 1:1 port of Stage 04 `passes/specialization/reflected_fields/active_cases.rs`:
+// - Sum visitor site arity, lexical owner, package-ownership, and schema validation
+// - One-shot `CaseInfo` 7-field schema resolution & index mapping
+// - Non-erased payload field filtering, per-case deferred refusal classification,
+//   and active-case dispatcher / branch layout planning (including empty-sum fallback)
+
+public const AC_ERR_NONE: u8 = 0u8;
+public const AC_ERR_MISSING_OWNER: u8 = 1u8;
+public const AC_ERR_WRONG_BINDERS: u8 = 2u8;
+public const AC_ERR_WRONG_STATIC_ARITY: u8 = 3u8;
+public const AC_ERR_WRONG_VALUE_ARITY: u8 = 4u8;
+public const AC_ERR_FOREIGN_SUM: u8 = 5u8;
+public const AC_ERR_NOT_SUM_SHAPE: u8 = 6u8;
+public const AC_ERR_MEMBER_MISMATCH: u8 = 7u8;
+public const AC_ERR_CASE_INFO_ROSTER: u8 = 8u8;
+public const AC_ERR_CAPACITY: u8 = 9u8;
+
+public const CASE_REFUSAL_NONE: u8 = 0u8;
+public const CASE_REFUSAL_INVALID_STATIC_APP: u8 = 1u8;
+public const CASE_REFUSAL_UNSERVED_STATIC_APP: u8 = 2u8;
+
+public const CASE_INFO_FIELD_COUNT: u64 = 7u64;
+
+public data SumVariantSpec [copy] {
+    variant_symbol: u32;
+    field_start: u32;
+    field_len: u32;
+    binder_status: u8;
+}
+
+public data PayloadFieldSpec [copy] {
+    field_symbol: u32;
+    type_ref: u32;
+    is_erased: bool;
+}
+
+public data ActiveCasePlan [copy] {
+    variant_symbol: u32;
+    live_field_start: u32;
+    live_field_len: u32;
+    branch_param_count: u32;
+    refusal_kind: u8;
+}
+
+public data CaseInfoFieldSlot [copy] {
+    key_id: u8;
+    field_symbol: u32;
+}
+
+public data CaseInfoSchemaResult [copy] {
+    valid: bool;
+    slot_0: u32;
+    slot_1: u32;
+    slot_2: u32;
+    slot_3: u32;
+    slot_4: u32;
+    slot_5: u32;
+    slot_6: u32;
+}
+
+public data ActiveCasesPlanResult [copy] {
+    err_kind: u8;
+    case_count: u64;
+    live_field_count: u64;
+    arm_count: u64;
+    uses_empty_fallback: bool;
+    refused_case_count: u64;
+}
+
+// Validates the 7 canonical `CaseInfo` field keys (`0..7`) once before the
+// per-case loop and returns their mapped field symbols in canonical order.
+machine resolve_case_info_loop(
+    fields: @[CaseInfoFieldSlot],
+    seen_mask: u8,
+    s0: u32,
+    s1: u32,
+    s2: u32,
+    s3: u32,
+    s4: u32,
+    s5: u32,
+    s6: u32,
+    cursor: u64
+) -> CaseInfoSchemaResult
+    requires fields.length == CASE_INFO_FIELD_COUNT
+    requires cursor <= fields.length
+    terminates by fields.length - cursor
+{
+    transition cursor == fields.length {
+        true -> CaseInfoSchemaResult {
+                valid: seen_mask == 127u8,
+                slot_0: s0,
+                slot_1: s1,
+                slot_2: s2,
+                slot_3: s3,
+                slot_4: s4,
+                slot_5: s5,
+                slot_6: s6
+            },
+        false -> {
+            let entry: CaseInfoFieldSlot = fields[cursor];
+            let k: u8 = entry.key_id;
+            let sym: u32 = entry.field_symbol;
+            transition k < 7u8 {
+                false -> CaseInfoSchemaResult {
+                        valid: false,
+                        slot_0: 0u32,
+                        slot_1: 0u32,
+                        slot_2: 0u32,
+                        slot_3: 0u32,
+                        slot_4: 0u32,
+                        slot_5: 0u32,
+                        slot_6: 0u32
+                    },
+                true -> {
+                    let bit: u8 = 1u8 << k;
+                    let dup: bool = (seen_mask & bit) != 0u8;
+                    transition dup {
+                        true ->
+                            CaseInfoSchemaResult {
+                                valid: false,
+                                slot_0: 0u32,
+                                slot_1: 0u32,
+                                slot_2: 0u32,
+                                slot_3: 0u32,
+                                slot_4: 0u32,
+                                slot_5: 0u32,
+                                slot_6: 0u32
+                            },
+                        false -> {
+                            let next_mask: u8 = seen_mask | bit;
+                            let n0: u32 = match k == 0u8 {
+                                true -> sym,
+                                false -> s0
+                            };
+                            let n1: u32 = match k == 1u8 {
+                                true -> sym,
+                                false -> s1
+                            };
+                            let n2: u32 = match k == 2u8 {
+                                true -> sym,
+                                false -> s2
+                            };
+                            let n3: u32 = match k == 3u8 {
+                                true -> sym,
+                                false -> s3
+                            };
+                            let n4: u32 = match k == 4u8 {
+                                true -> sym,
+                                false -> s4
+                            };
+                            let n5: u32 = match k == 5u8 {
+                                true -> sym,
+                                false -> s5
+                            };
+                            let n6: u32 = match k == 6u8 {
+                                true -> sym,
+                                false -> s6
+                            };
+                            resolve_case_info_loop(fields, next_mask, n0, n1, n2, n3, n4, n5, n6, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_case_info_schema(
+    fields: @[CaseInfoFieldSlot]
+) -> CaseInfoSchemaResult {
+    transition fields.length == CASE_INFO_FIELD_COUNT {
+        false -> CaseInfoSchemaResult {
+                valid: false,
+                slot_0: 0u32,
+                slot_1: 0u32,
+                slot_2: 0u32,
+                slot_3: 0u32,
+                slot_4: 0u32,
+                slot_5: 0u32,
+                slot_6: 0u32
+            },
+        true -> resolve_case_info_loop(fields, 0u8, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u64)
+    }
+}
+
+data FilterPayloadResult [copy] {
+    new_live_len: u64;
+    ok: bool;
+}
+
+machine filter_live_payload_fields(
+    all_fields: @[PayloadFieldSpec],
+    start: u64,
+    len: u64,
+    cursor: u64,
+    live_out: @mutable [u32],
+    live_len: u64
+) -> FilterPayloadResult
+    requires all_fields.length <= 1048576u64
+    requires live_out.length <= 1048576u64
+    requires start <= all_fields.length
+    requires len <= all_fields.length - start
+    requires cursor <= len
+    requires live_len <= live_out.length
+    ensures result.new_live_len <= live_out.length
+    terminates by len - cursor
+{
+    transition cursor == len {
+        true -> FilterPayloadResult { new_live_len: live_len, ok: true },
+        false -> {
+            let f: PayloadFieldSpec = all_fields[start + cursor];
+            transition f.is_erased {
+                true -> filter_live_payload_fields(all_fields, start, len, cursor + 1u64, live_out, live_len),
+                false -> {
+                    transition live_len < live_out.length {
+                        false -> FilterPayloadResult { new_live_len: live_len, ok: false },
+                        true -> {
+                            live_out[live_len] = f.field_symbol;
+                            filter_live_payload_fields(all_fields, start, len, cursor + 1u64, live_out, live_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data BuildCasesResult [copy] {
+    err_kind: u8;
+    live_field_count: u64;
+    refused_count: u64;
+}
+
+machine build_active_case_plans(
+    variants: @[SumVariantSpec],
+    all_fields: @[PayloadFieldSpec],
+    cursor: u64,
+    cases_out: @mutable [ActiveCasePlan],
+    live_fields_out: @mutable [u32],
+    live_len: u64,
+    refused_count: u64
+) -> BuildCasesResult
+    requires variants.length <= 4096u64
+    requires all_fields.length <= 1048576u64
+    requires cases_out.length <= 1048576u64
+    requires variants.length <= cases_out.length
+    requires live_fields_out.length <= 1048576u64
+    requires cursor <= variants.length
+    requires live_len <= live_fields_out.length
+    requires refused_count <= cursor
+    terminates by variants.length - cursor
+{
+    transition cursor == variants.length {
+        true -> BuildCasesResult {
+                err_kind: AC_ERR_NONE,
+                live_field_count: live_len,
+                refused_count: refused_count
+            },
+        false -> {
+            let v: SumVariantSpec = variants[cursor];
+            let f_start: u64 = v.field_start as u64;
+            let f_len: u64 = v.field_len as u64;
+            let bounds_ok: bool = f_start <= all_fields.length && f_len <= all_fields.length - f_start;
+            transition bounds_ok {
+                false -> BuildCasesResult {
+                        err_kind: AC_ERR_MEMBER_MISMATCH,
+                        live_field_count: live_len,
+                        refused_count: refused_count
+                    },
+                true -> {
+                    let filtered: FilterPayloadResult = filter_live_payload_fields(all_fields, f_start, f_len, 0u64, live_fields_out, live_len);
+                    transition filtered.ok {
+                        false -> BuildCasesResult {
+                                err_kind: AC_ERR_CAPACITY,
+                                live_field_count: live_len,
+                                refused_count: refused_count
+                            },
+                        true -> {
+                            let added: u64 = match filtered.new_live_len >= live_len {
+                                true -> filtered.new_live_len - live_len,
+                                false -> 0u64
+                            };
+                            let branch_params: u64 = 1u64 + added;
+                            let next_refused: u64 = match v.binder_status != CASE_REFUSAL_NONE {
+                                true -> refused_count + 1u64,
+                                false -> refused_count
+                            };
+                            cases_out[cursor] = ActiveCasePlan {
+                                variant_symbol: v.variant_symbol,
+                                live_field_start: live_len as u32,
+                                live_field_len: added as u32,
+                                branch_param_count: branch_params as u32,
+                                refusal_kind: v.binder_status
+                            };
+                            build_active_case_plans(variants, all_fields, cursor + 1u64, cases_out, live_fields_out, filtered.new_live_len, next_refused)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of Stage 04 `active_cases::expand` validation and plan synthesis.
+public machine plan_active_cases_dispatch(
+    has_lexical_owner: bool,
+    callable_param_count: u64,
+    static_arg_count: u64,
+    value_arg_count: u64,
+    same_package_sum: bool,
+    is_sum_shape: bool,
+    schema_member_count: u64,
+    case_info_fields: @[CaseInfoFieldSlot],
+    variants: @[SumVariantSpec],
+    all_fields: @[PayloadFieldSpec],
+    cases_out: @mutable [ActiveCasePlan],
+    live_fields_out: @mutable [u32]
+) -> ActiveCasesPlanResult
+    requires variants.length <= 4096u64
+    requires all_fields.length <= 1048576u64
+    requires cases_out.length <= 1048576u64
+    requires live_fields_out.length <= 1048576u64
+{
+    transition has_lexical_owner {
+        false ->
+            ActiveCasesPlanResult {
+                err_kind: AC_ERR_MISSING_OWNER,
+                case_count: 0u64,
+                live_field_count: 0u64,
+                arm_count: 0u64,
+                uses_empty_fallback: false,
+                refused_case_count: 0u64
+            },
+        true -> {
+            transition callable_param_count == 4u64 {
+                false ->
+                    ActiveCasesPlanResult {
+                        err_kind: AC_ERR_WRONG_BINDERS,
+                        case_count: 0u64,
+                        live_field_count: 0u64,
+                        arm_count: 0u64,
+                        uses_empty_fallback: false,
+                        refused_case_count: 0u64
+                    },
+                true -> {
+                    let static_ok: bool = static_arg_count == 3u64 || static_arg_count == 4u64;
+                    transition static_ok {
+                        false ->
+                            ActiveCasesPlanResult {
+                                err_kind: AC_ERR_WRONG_STATIC_ARITY,
+                                case_count: 0u64,
+                                live_field_count: 0u64,
+                                arm_count: 0u64,
+                                uses_empty_fallback: false,
+                                refused_case_count: 0u64
+                            },
+                        true -> {
+                            transition value_arg_count == 2u64 {
+                                false ->
+                                    ActiveCasesPlanResult {
+                                        err_kind: AC_ERR_WRONG_VALUE_ARITY,
+                                        case_count: 0u64,
+                                        live_field_count: 0u64,
+                                        arm_count: 0u64,
+                                        uses_empty_fallback: false,
+                                        refused_case_count: 0u64
+                                    },
+                                true -> {
+                                    transition same_package_sum {
+                                        false ->
+                                            ActiveCasesPlanResult {
+                                                err_kind: AC_ERR_FOREIGN_SUM,
+                                                case_count: 0u64,
+                                                live_field_count: 0u64,
+                                                arm_count: 0u64,
+                                                uses_empty_fallback: false,
+                                                refused_case_count: 0u64
+                                            },
+                                        true -> {
+                                            transition is_sum_shape {
+                                                false ->
+                                                    ActiveCasesPlanResult {
+                                                        err_kind: AC_ERR_NOT_SUM_SHAPE,
+                                                        case_count: 0u64,
+                                                        live_field_count: 0u64,
+                                                        arm_count: 0u64,
+                                                        uses_empty_fallback: false,
+                                                        refused_case_count: 0u64
+                                                    },
+                                                true -> {
+                                                    transition variants.length == schema_member_count {
+                                                        false ->
+                                                            ActiveCasesPlanResult {
+                                                                err_kind: AC_ERR_MEMBER_MISMATCH,
+                                                                case_count: 0u64,
+                                                                live_field_count: 0u64,
+                                                                arm_count: 0u64,
+                                                                uses_empty_fallback: false,
+                                                                refused_case_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            let ci: CaseInfoSchemaResult = resolve_case_info_schema(case_info_fields);
+                                                            transition ci.valid {
+                                                                false ->
+                                                                    ActiveCasesPlanResult {
+                                                                        err_kind: AC_ERR_CASE_INFO_ROSTER,
+                                                                        case_count: 0u64,
+                                                                        live_field_count: 0u64,
+                                                                        arm_count: 0u64,
+                                                                        uses_empty_fallback: false,
+                                                                        refused_case_count: 0u64
+                                                                    },
+                                                                true -> {
+                                                                    transition variants.length <= cases_out.length {
+                                                                        false ->
+                                                                            ActiveCasesPlanResult {
+                                                                                err_kind: AC_ERR_CAPACITY,
+                                                                                case_count: 0u64,
+                                                                                live_field_count: 0u64,
+                                                                                arm_count: 0u64,
+                                                                                uses_empty_fallback: false,
+                                                                                refused_case_count: 0u64
+                                                                            },
+                                                                        true -> {
+                                                                            let built: BuildCasesResult = build_active_case_plans(
+                                                                                variants,
+                                                                                all_fields,
+                                                                                0u64,
+                                                                                cases_out,
+                                                                                live_fields_out,
+                                                                                0u64,
+                                                                                0u64
+                                                                            );
+                                                                            transition built.err_kind == AC_ERR_NONE {
+                                                                                false ->
+                                                                                    ActiveCasesPlanResult {
+                                                                                        err_kind: built.err_kind,
+                                                                                        case_count: 0u64,
+                                                                                        live_field_count: 0u64,
+                                                                                        arm_count: 0u64,
+                                                                                        uses_empty_fallback: false,
+                                                                                        refused_case_count: 0u64
+                                                                                    },
+                                                                                true -> {
+                                                                                    let is_empty: bool = variants.length == 0u64;
+                                                                                    let arms: u64 = match is_empty {
+                                                                                        true -> 1u64,
+                                                                                        false -> variants.length
+                                                                                    };
+                                                                                    ActiveCasesPlanResult {
+                                                                                        err_kind: AC_ERR_NONE,
+                                                                                        case_count: variants.length,
+                                                                                        live_field_count: built.live_field_count,
+                                                                                        arm_count: arms,
+                                                                                        uses_empty_fallback: is_empty,
+                                                                                        refused_case_count: built.refused_count
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

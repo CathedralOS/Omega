@@ -1,6 +1,8 @@
 //! Test the sum's case before borrowing any payload. The selected helper
 //! reports that case, then visits its payload fields in declaration order.
 
+use std::borrow::Cow;
+
 use super::{
     Bound, CallbackSite, Served, Stop, binding_name, callback, context_type, declaration,
     description_type, expression, field_borrow, field_query_entry, name, named_type,
@@ -81,30 +83,38 @@ pub(super) fn expand(
     };
     let case_binder = structural_binder(case_binder)?;
     let field_binder = structural_binder(field_binder)?;
-    let arguments = program
-        .expression_table
-        .static_machine_application_arguments(call.authored_machine_application)
-        .to_vec();
-    let (subject, case_visitor, field_visitor, written_context) = match arguments.as_slice() {
-        [subject, case_visitor, field_visitor] => (subject, case_visitor, field_visitor, None),
-        [subject, case_visitor, field_visitor, context] => {
-            (subject, case_visitor, field_visitor, Some(context))
-        }
-        _ => {
-            return Err(unserved(
-                "the sum visitor needs the sum type and both callbacks",
-            ));
-        }
-    };
-    let [_, context] = program.statement_table.expression_handles(call.arguments) else {
+    let [_, context_operand] = program.statement_table.expression_handles(call.arguments) else {
         return Err(unserved("the sum visitor needs a subject and a context"));
     };
-    let context = context_type(program, state, *context, written_context)?;
-    let type_reference = named_type(program, subject, lexical_owner)?;
+    let context_operand = *context_operand;
+    let (subject, case_visitor, field_visitor, written_context) = {
+        let arguments = program
+            .expression_table
+            .static_machine_application_arguments(call.authored_machine_application);
+        let (subject_arg, case_arg, field_arg, written_context_arg) = match arguments {
+            [subject, case_visitor, field_visitor] => (subject, case_visitor, field_visitor, None),
+            [subject, case_visitor, field_visitor, context] => {
+                (subject, case_visitor, field_visitor, Some(context))
+            }
+            _ => {
+                return Err(unserved(
+                    "the sum visitor needs the sum type and both callbacks",
+                ));
+            }
+        };
+        let case_visitor = callback(program, case_arg)?;
+        let field_visitor = callback(program, field_arg)?;
+        (
+            subject_arg.clone(),
+            case_visitor,
+            field_visitor,
+            written_context_arg.cloned(),
+        )
+    };
+    let context = context_type(program, state, context_operand, written_context.as_ref())?;
+    let type_reference = named_type(program, &subject, lexical_owner)?;
     let sum = sum_description(program, type_reference, lexical_owner)?;
-    let application = sum_application(program, subject, type_reference, lexical_owner)?;
-    let case_visitor = callback(program, case_visitor)?;
-    let field_visitor = callback(program, field_visitor)?;
+    let application = sum_application(program, &subject, type_reference, lexical_owner)?;
     let substitutions = [
         (subject_binder.symbol, Bound::Type(type_reference)),
         (context_binder.symbol, Bound::Type(context)),
@@ -126,22 +136,20 @@ pub(super) fn expand(
     // A stronger field multiplicity can be met by a finite set of payload
     // applications. The general binder above is checked even for an empty
     // sum. A failure specific to one payload belongs to that candidate.
+    let mut case_field_types = Vec::new();
     let case_refusals = sum
         .cases
         .iter()
         .map(|case| {
-            let fields: Vec<_> = case
-                .fields
-                .iter()
-                .map(|field| field.type_reference)
-                .collect();
+            case_field_types.clear();
+            case_field_types.extend(case.fields.iter().map(|field| field.type_reference));
             match satisfies_binder(
                 program,
                 field_binder,
                 &field_visitor.machine,
                 &operation,
                 &substitutions,
-                Some(&fields),
+                Some(&case_field_types),
             ) {
                 Ok(()) => Ok(None),
                 Err(Stop::Rejected(message)) => {
@@ -156,6 +164,9 @@ pub(super) fn expand(
         })
         .collect::<Served<Vec<_>>>()?;
     let case_info = description_type(program, case_binder, ReflectionDeclaration::CaseInfo)?;
+    let case_info_schema = (!sum.cases.is_empty())
+        .then(|| CaseInfoSchema::resolve(program, case_info))
+        .transpose()?;
     let field_info = description_type(program, field_binder, ReflectionDeclaration::FieldInfo)?;
     let field_query = field_query_entry(program, query)?;
     let span = call.source_span;
@@ -165,19 +176,22 @@ pub(super) fn expand(
         program,
         holder.symbol,
         &format!("visit_cases#{}", site.arena_index()),
-        [
-            ("value".to_owned(), subject_reference),
-            ("context".to_owned(), context_reference),
+        &[
+            (Cow::Borrowed("value"), subject_reference),
+            (Cow::Borrowed("context"), context_reference),
         ],
     );
     let subject = dispatcher.parameters[0].symbol;
     let context = dispatcher.parameters[1].symbol;
     let mut arms = Vec::with_capacity(sum.cases.len());
+    let mut branch_inputs: Vec<(Cow<'static, str>, TypeReferenceHandle)> = Vec::new();
     for (case, refusal) in sum.cases.iter().zip(case_refusals) {
-        let mut inputs = vec![("context".to_owned(), context_reference)];
-        inputs.extend(case.fields.iter().enumerate().map(|(position, field)| {
+        branch_inputs.clear();
+        branch_inputs.reserve(1 + case.fields.len());
+        branch_inputs.push((Cow::Borrowed("context"), context_reference));
+        branch_inputs.extend(case.fields.iter().enumerate().map(|(position, field)| {
             (
-                format!("field_{position}"),
+                Cow::Owned(format!("field_{position}")),
                 reference(program, field.type_reference, access),
             )
         }));
@@ -185,7 +199,7 @@ pub(super) fn expand(
             program,
             holder.symbol,
             &format!("visit_case#{}.{}", site.arena_index(), arms.len()),
-            inputs,
+            &branch_inputs,
         );
         if let Some((request, reason)) = refusal {
             program.record_deferred_refusal_with_detail(branch.symbol, request, span, reason);
@@ -198,10 +212,12 @@ pub(super) fn expand(
             lexical_owner,
             call,
         };
-        let mut body = Vec::new();
+        let mut body = Vec::with_capacity(1 + case.fields.len());
         let description = case_literal(
             program,
-            case_info,
+            case_info_schema
+                .as_ref()
+                .expect("CaseInfo schema resolved for non-empty sum"),
             &sum.description,
             &case.description,
             span,
@@ -217,7 +233,8 @@ pub(super) fn expand(
             &mut body,
         );
 
-        let mut actuals = vec![binding_name(program, context, span)];
+        let mut actuals = Vec::with_capacity(1 + case.fields.len());
+        actuals.push(binding_name(program, context, span));
         for (field, parameter) in case.fields.iter().zip(&branch.parameters[1..]) {
             let declaration = field_declaration(
                 program,
@@ -327,7 +344,7 @@ fn sum_description(
             "the sum schema does not cover every declared member",
         ));
     }
-    let mut cases = Vec::new();
+    let mut cases = Vec::with_capacity(members.len());
     for (member, description) in members.iter().zip(&description.members) {
         match (member, graph.node(*description)) {
             (DataMember::Variant(variant), SchemaNode::Case(description)) => {
@@ -364,8 +381,9 @@ fn sum_application(
     reference: TypeReferenceHandle,
     author: SymbolHandle,
 ) -> Served<Option<StaticMachineArgument>> {
-    let mut selected = subject.clone();
-    if selected.application.is_none() {
+    let mut selected = if subject.application.is_some() {
+        subject.clone()
+    } else {
         let TypeReferenceNode::Generic {
             base_symbol,
             base_name,
@@ -386,7 +404,7 @@ fn sum_application(
             })
             .collect::<Result<Box<[_]>, &'static str>>()
             .map_err(unserved)?;
-        selected = StaticMachineArgument {
+        StaticMachineArgument {
             symbol: *base_symbol,
             path: Box::new([base_name.clone()]),
             application: Some(Box::new(StaticSymbolApplication {
@@ -395,8 +413,8 @@ fn sum_application(
                 member: Default::default(),
             })),
             ..Default::default()
-        };
-    }
+        }
+    };
     selected.type_reference = reference;
     program
         .type_reference_table
@@ -481,7 +499,7 @@ impl GeneratedMachine {
         program: &mut TypedTrees,
         origin: SymbolHandle,
         spelling: &str,
-        inputs: impl IntoIterator<Item = (String, TypeReferenceHandle)>,
+        inputs: &[(Cow<'static, str>, TypeReferenceHandle)],
     ) -> Self {
         let symbol =
             program
@@ -491,20 +509,19 @@ impl GeneratedMachine {
             .symbols
             .insert_generated_children_from(symbol, [(origin, SymbolKind::State, "entry")])
             .handle_at(0);
-        let inputs = inputs.into_iter().collect::<Vec<_>>();
         let parameters = program.symbols.insert_generated_children_from(
             entry,
             inputs
                 .iter()
-                .map(|(name, _)| (origin, SymbolKind::Parameter, name.as_str())),
+                .map(|(name, _)| (origin, SymbolKind::Parameter, name.as_ref())),
         );
         let parameters = inputs
-            .into_iter()
+            .iter()
             .zip(parameters.handles())
             .map(|((name, type_reference), symbol)| StateParameter {
                 symbol,
-                name: Identifier::generated(name),
-                type_reference,
+                name: Identifier::generated(name.as_ref()),
+                type_reference: *type_reference,
                 ..Default::default()
             })
             .collect();
@@ -631,28 +648,77 @@ fn case_arm(
     })
 }
 
+const CASE_INFO_KEYS: [&str; 7] = [
+    "member_identity",
+    "owner_identity",
+    "owner_application",
+    "name",
+    "declaration_position",
+    "has_stable_number",
+    "stable_number",
+];
+
+struct CaseInfoSchema {
+    reference: TypeReferenceHandle,
+    type_symbol: SymbolHandle,
+    type_name: Identifier,
+    fields: [(Identifier, SymbolHandle); 7],
+}
+
+impl CaseInfoSchema {
+    fn resolve(program: &TypedTrees, reference: TypeReferenceHandle) -> Served<Self> {
+        let data = program
+            .closed_data_definition(reference)
+            .ok_or(Stop::Defect("the case callback lost its description type"))?;
+        let type_symbol = data.symbol;
+        let type_name = data.name.clone();
+        let members = program.data_members(data);
+        let mut slots: [Option<(Identifier, SymbolHandle)>; 7] = std::array::from_fn(|_| None);
+        if members.len() != CASE_INFO_KEYS.len() {
+            for member in members {
+                if !matches!(member, DataMember::Field(_)) {
+                    return Err(Stop::Defect("CaseInfo must be a record"));
+                }
+            }
+            return Err(Stop::Defect("CaseInfo has a different field roster"));
+        }
+        for member in members {
+            let DataMember::Field(field) = member else {
+                return Err(Stop::Defect("CaseInfo must be a record"));
+            };
+            let Some(position) = CASE_INFO_KEYS
+                .iter()
+                .position(|key| *key == field.name.as_str())
+            else {
+                return Err(Stop::Defect("CaseInfo is missing a description field"));
+            };
+            if slots[position].is_some() {
+                return Err(Stop::Defect("CaseInfo is missing a description field"));
+            }
+            slots[position] = Some((field.name.clone(), field.symbol));
+        }
+        let mut iter = slots.into_iter();
+        let fields = std::array::from_fn(|_| {
+            iter.next()
+                .flatten()
+                .expect("validated CaseInfo field slot")
+        });
+        Ok(Self {
+            reference,
+            type_symbol,
+            type_name,
+            fields,
+        })
+    }
+}
+
 fn case_literal(
     program: &mut TypedTrees,
-    reference: TypeReferenceHandle,
+    schema: &CaseInfoSchema,
     sum: &DeclarationDescription,
     case: &CaseDescription,
     span: SourceSpan,
 ) -> Served<ExpressionHandle> {
-    let data = program
-        .closed_data_definition(reference)
-        .ok_or(Stop::Defect("the case callback lost its description type"))?;
-    let type_symbol = data.symbol;
-    let type_name = data.name.clone();
-    let fields = program
-        .data_members(data)
-        .iter()
-        .map(|member| {
-            let DataMember::Field(field) = member else {
-                return Err(Stop::Defect("CaseInfo must be a record"));
-            };
-            Ok((field.name.clone(), field.symbol))
-        })
-        .collect::<Served<Vec<_>>>()?;
     let owner_application = sum
         .application_identity
         .as_deref()
@@ -665,45 +731,34 @@ fn case_literal(
             .map_err(Stop::Defect)
     };
     let values = [
-        ("member_identity", bytes(&case.member_identity)),
-        ("owner_identity", bytes(&sum.owner_identity)),
-        ("owner_application", bytes(owner_application)),
-        ("name", bytes(&case.name)),
-        (
-            "declaration_position",
-            integer(u64::from(case.declaration_position))?,
-        ),
-        (
-            "has_stable_number",
-            ExpressionNode::Boolean(case.stable_number.is_some()),
-        ),
-        ("stable_number", integer(case.stable_number.unwrap_or(0))?),
+        bytes(&case.member_identity),
+        bytes(&sum.owner_identity),
+        bytes(owner_application),
+        bytes(&case.name),
+        integer(u64::from(case.declaration_position))?,
+        ExpressionNode::Boolean(case.stable_number.is_some()),
+        integer(case.stable_number.unwrap_or(0))?,
     ];
-    if fields.len() != values.len() {
-        return Err(Stop::Defect("CaseInfo has a different field roster"));
-    }
-    let fields = values
-        .into_iter()
-        .map(|(key, node)| {
-            let (name, field_symbol) = fields
-                .iter()
-                .find(|(name, _)| name.as_str() == key)
-                .ok_or(Stop::Defect("CaseInfo is missing a description field"))?;
+    let fields = schema
+        .fields
+        .iter()
+        .zip(values)
+        .map(|((name, field_symbol), node)| {
             let value = expression(program, node, span);
-            Ok(TableStructLiteralField {
+            TableStructLiteralField {
                 name: name.clone(),
                 field_symbol: *field_symbol,
                 value,
-            })
+            }
         })
-        .collect::<Served<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     let fields = program.expression_table.insert_struct_fields(fields);
     Ok(expression(
         program,
         ExpressionNode::StructLiteral(TableStructLiteral {
-            application_type: reference,
-            type_name,
-            type_symbol,
+            application_type: schema.reference,
+            type_name: schema.type_name.clone(),
+            type_symbol: schema.type_symbol,
             fields,
             ..Default::default()
         }),
