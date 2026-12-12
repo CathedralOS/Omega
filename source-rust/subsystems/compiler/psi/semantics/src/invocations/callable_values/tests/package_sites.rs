@@ -736,6 +736,78 @@ fn result(slot: u64, ty: StructuralTypeId) -> OperationResult {
 }
 
 #[test]
+fn only_a_move_can_use_the_checked_owner_substitution() {
+    use crate::descriptor_lifetimes::StructuralTypeIndex;
+    use crate::structural_qualifications::Memberships;
+
+    let mut program = shared_pair_projections();
+    let mut names = std::mem::take(&mut program.identities).into_builder();
+    let owner = names.intern("declaration of Owner");
+    for (witness, carrier, name) in [(1, 6, "public"), (2, 8, "opened")] {
+        let argument = format!("named(name({name}))");
+        program.types.structural_types[witness - 1].identity = names.intern(&argument);
+        let row = &mut program.types.structural_types[carrier - 1];
+        row.identity = names.intern(&format!("generic(name(Owner),{argument})"));
+        row.declaration_identity = owner;
+        row.shape = StructuralTypeShape::Record {
+            fields: vec![],
+            storage: StructuralRecordStorage::Packed,
+        };
+    }
+    program.identities = names.build();
+    program.execution.packages.sites.truncate(1);
+    let machine = &mut program.machines[0];
+    machine.structural_places.truncate(3);
+    machine.blocks[0].operations.truncate(1);
+    let operation = &mut machine.blocks[0].operations[0];
+    let copy = operation.kind.clone();
+    operation.kind = O::MoveStructuralValue {
+        source: StructuralArgument {
+            place: place(1),
+            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
+            access: StructuralAccess::Owned,
+        },
+    };
+    let sites = check_package_sites(&program).expect("an owner projected at its opening");
+    let machine = &program.machines[0];
+    let operation = &machine.blocks[0].operations[0];
+    let types = StructuralTypeIndex::new(&program.types.structural_types);
+    let carries = |operation, public_type, memberships: &Memberships| {
+        let standalone =
+            sites.moved_owner_carries(&program, machine, operation, public_type, memberships);
+        assert_eq!(
+            standalone,
+            sites.moved_owner_carries_indexed(
+                &program,
+                Some(&types),
+                machine,
+                operation,
+                public_type,
+                memberships,
+            )
+        );
+        standalone
+    };
+    let mut public = Memberships::default();
+    assert!(carries(operation, ty(6), &public));
+    assert!(!carries(operation, ty(8), &public));
+    let mut copied = operation.clone();
+    copied.kind = copy;
+    assert!(!carries(&copied, ty(6), &public));
+    let domain = semantic_vocabulary::StructuralDomainId::new(1).unwrap();
+    public.whole.push(domain);
+    assert!(!carries(operation, ty(6), &public));
+    public.whole.clear();
+    public
+        .projected
+        .push(terminal_psi::StructuralPathQualification {
+            path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
+            domain,
+        });
+    assert!(!carries(operation, ty(6), &public));
+}
+
+#[test]
 fn a_field_read_through_an_alias_must_reach_its_recorded_package() {
     let mut program = readers();
     program.machines[0].structural_places = vec![

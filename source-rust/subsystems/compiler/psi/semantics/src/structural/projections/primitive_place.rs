@@ -318,7 +318,7 @@ pub fn canonical_static_projection<'a>(
 
 /// Validate the same static steps as canonical_static_projection without
 /// building a second path when the caller only needs the declaration.
-pub(super) fn static_projection_tip<'a>(
+pub(crate) fn static_projection_tip<'a>(
     declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
