@@ -5135,3 +5135,117 @@ public machine main(x: i64) -> i64 reaches none {
     )
     .expect("live evaluated access plans must lower and check cleanly");
 }
+
+#[test]
+fn run_slice_two_hop_forwarding_with_sibling_field_checks_and_respects_immutability() {
+    let positive = r#"use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+
+domain<T> T::Page;
+data Cell { number: u64; }
+data State {
+    ram: |run|::Run<Cell in Page, Cell> in |run|::Run::Live<Cell in Page, Cell>;
+    value: u64;
+}
+machine set_cell(cell: @mutable Cell, value: u64) -> u64 {
+    cell.number = value;
+    cell.number
+}
+machine write_first(cells: @mutable [Cell], n: u64) -> u64 {
+    transition cells.length >= 1 {
+        true -> set_cell(@mutable cells[0], n),
+        false -> 0
+    }
+}
+machine write_both(cells: @mutable [Cell], other: @mutable u64) -> u64 {
+    $other = 42;
+    write_first(cells, $other)
+}
+public machine launch(ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> u64 {
+    let ram: |run|::Run<Cell in Page, Cell> in |run|::Run::Live<Cell in Page, Cell> =
+        |run|::Run::initialize_zeroed::<Cell in Page, Cell>(move ext);
+    mutable state: State = State { ram: move ram, value: 0 };
+    let cells: @mutable [Cell] = |run|::Run::as_mut_slice(@mutable state.ram);
+    let result: u64 = write_both(cells, @mutable state.value);
+    let { ram as final_ram, value } = state;
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_plain(move final_ram);
+    let raw: |extent|::Extent = retired as - |extent|::Extent::Granted - |extent|::Extent::Vacant;
+    let { base, length } = raw;
+    let _b: address = base;
+    let _l: u64 = length;
+    result +% value
+}
+"#;
+    judge_activation_with_layouts(positive, &["launch"])
+        .expect("2-hop Run::as_mut_slice forwarding alongside sibling mutable field must check");
+
+    // Negative twin 1: reading through a shared slice `Run::as_slice` cannot
+    // be passed to a mutating 2-hop helper.
+    let negative_shared = positive.replace(
+        "let cells: @mutable [Cell] = |run|::Run::as_mut_slice(@mutable state.ram);",
+        "let cells: @[Cell] = |run|::Run::as_slice(@state.ram);",
+    );
+    assert!(
+        judge_activation_with_layouts(&negative_shared, &["launch"]).is_err(),
+        "passing a shared Run::as_slice to a mutable 2-hop helper must be refused"
+    );
+
+    // Negative twin 2: a writer-restricted domain on `Cell` must still refuse
+    // writes performed via 2-hop forwarding of `Run::as_mut_slice`.
+    let negative_policy = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Cell { number: u64; }
+public domain Cell::Guarded access GuardedAccess;
+public GuardedAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Cell::number),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+data State {
+    ram: |run|::Run<Cell in Guarded, Cell in Guarded> in |run|::Run::Live<Cell in Guarded, Cell in Guarded>;
+    value: u64;
+}
+machine set_cell(cell: @mutable Cell in Guarded, value: u64) -> u64 {
+    cell.number = value;
+    cell.number
+}
+machine write_first(cells: @mutable [Cell in Guarded], n: u64) -> u64 {
+    transition cells.length >= 1 {
+        true -> set_cell(@mutable cells[0], n),
+        false -> 0
+    }
+}
+machine write_both(cells: @mutable [Cell in Guarded], other: @mutable u64) -> u64 {
+    $other = 42;
+    write_first(cells, $other)
+}
+public machine launch(ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> u64 {
+    let ram: |run|::Run<Cell in Guarded, Cell in Guarded> in |run|::Run::Live<Cell in Guarded, Cell in Guarded> =
+        |run|::Run::initialize_zeroed::<Cell in Guarded, Cell in Guarded>(move ext);
+    mutable state: State = State { ram: move ram, value: 0 };
+    let cells: @mutable [Cell in Guarded] = |run|::Run::as_mut_slice(@mutable state.ram);
+    let result: u64 = write_both(cells, @mutable state.value);
+    let { ram as final_ram, value } = state;
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_plain(move final_ram);
+    let raw: |extent|::Extent = retired as - |extent|::Extent::Granted - |extent|::Extent::Vacant;
+    let { base, length } = raw;
+    let _b: address = base;
+    let _l: u64 = length;
+    result +% value
+}
+"#;
+    assert!(
+        judge_activation_with_layouts(negative_policy, &["launch"]).is_err(),
+        "writing a read-only domain-guarded Cell through 2-hop Run::as_mut_slice forwarding must be refused"
+    );
+}
