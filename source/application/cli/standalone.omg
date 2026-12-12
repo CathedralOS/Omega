@@ -4430,18 +4430,6 @@ public machine cli_run_source_psi(
     |sa_cor|::cli_run_source_psi(src, budget, ts, prog, ir, cs, psi_mod, psi_buf, exec_st)
 }
 
-public machine cli_stream_emit_body(
-    target: u8,
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    cs: @|cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
-    |sa_cor|::cli_stream_emit_body(target, prog, ir, cs, out)
-}
-
 public machine cli_stream_find_item_end(
     src: @[u8],
     item_s: u64,

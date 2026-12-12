@@ -4312,18 +4312,6 @@ public machine cli_stream_lower_one_prov(
     |lower|::lower_machine_mono_prov(src, prog, @mutable ms.mt, prov, did, @sub, 0, ts, ir)
 }
 
-public machine cli_stream_emit_body(
-    target: u8,
-    prog: @|pops|::ProgramArena,
-    ir: @|psi|::TerminalMachine,
-    cs: @|cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
-    |native|::emit_body(target, prog, ir, cs, out)
-}
-
 public machine cli_stream_patch_calls(
     target: u8,
     out: @mutable |obuf|::OutputBuffer
