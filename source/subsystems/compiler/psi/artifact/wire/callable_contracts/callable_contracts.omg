@@ -334,7 +334,35 @@ public machine validate_callable_catalog_and_envelopes(
         requires len <= bs.length
         ensures result <= len
     {
-        bsearch(bs, len, needle, 0u64, len)
+        match len == 0u64 {
+            true -> 0u64,
+            false -> {
+                let first: u64 = bs[0u64].id;
+                match needle < first {
+                    true -> len,
+                    false ->
+                        match needle == first {
+                            true -> 0u64,
+                            false -> {
+                                let last_idx: u64 = len - 1u64;
+                                let last: u64 = bs[last_idx].id;
+                                match needle > last {
+                                    true -> len,
+                                    false ->
+                                        match needle == last {
+                                            true -> last_idx,
+                                            false ->
+                                                match last_idx <= 1u64 {
+                                                    true -> len,
+                                                    false -> bsearch(bs, len, needle, 1u64, last_idx)
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
 
         machine bsearch(
             bs: @[BoundaryDeclSpec],

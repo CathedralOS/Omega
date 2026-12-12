@@ -22,17 +22,8 @@ impl DenseU64Set {
             }
             self.dense[index] = true;
             true
-        } else if self.sparse.last().is_some_and(|&last| last < raw) {
-            self.sparse.push(raw);
-            true
         } else {
-            match self.sparse.binary_search(&raw) {
-                Ok(_) => false,
-                Err(slot) => {
-                    self.sparse.insert(slot, raw);
-                    true
-                }
-            }
+            insert_sorted_unique(&mut self.sparse, raw)
         }
     }
 }
@@ -65,17 +56,8 @@ impl GenerationStateSet {
             }
             self.marks[index] = self.generation;
             true
-        } else if self.sparse.last().is_some_and(|&last| last < state.0) {
-            self.sparse.push(state.0);
-            true
         } else {
-            match self.sparse.binary_search(&state.0) {
-                Ok(_) => false,
-                Err(slot) => {
-                    self.sparse.insert(slot, state.0);
-                    true
-                }
-            }
+            insert_sorted_unique(&mut self.sparse, state.0)
         }
     }
 
@@ -86,7 +68,7 @@ impl GenerationStateSet {
                 .get(index)
                 .is_some_and(|&mark| mark == self.generation)
         } else {
-            self.sparse.binary_search(&state.0).is_ok()
+            contains_sorted_copy(&self.sparse, state.0)
         }
     }
 }
@@ -226,10 +208,10 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 return malformed("task activation frame omits its entry state");
             }
             for call in &frame.calls {
-                let Ok(slot) = frames.binary_search_by_key(&call.callee, |&(id, _)| id) else {
+                let Some(callee_may_suspend) = lookup_frame_may_suspend(&frames, call.callee)
+                else {
                     return malformed("task activation call has no callee frame");
                 };
-                let callee_may_suspend = frames[slot].1;
                 if !frame.may_suspend && callee_may_suspend {
                     return malformed(
                         "non-suspending task activation frame cannot call a suspending frame",
@@ -299,4 +281,79 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         }
     }
     Ok(())
+}
+
+fn insert_sorted_unique<T: Copy + Ord>(values: &mut Vec<T>, value: T) -> bool {
+    let Some(&last) = values.last() else {
+        values.push(value);
+        return true;
+    };
+    match last.cmp(&value) {
+        std::cmp::Ordering::Less => {
+            values.push(value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let first = values[0];
+    match value.cmp(&first) {
+        std::cmp::Ordering::Less => {
+            values.insert(0, value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = values.len() - 1;
+    if last_index <= 1 {
+        values.insert(1, value);
+        return true;
+    }
+    match values[1..last_index].binary_search(&value) {
+        Ok(_) => false,
+        Err(offset) => {
+            values.insert(1 + offset, value);
+            true
+        }
+    }
+}
+
+fn contains_sorted_copy<T: Copy + Ord>(values: &[T], target: T) -> bool {
+    let Some((&first, rest)) = values.split_first() else {
+        return false;
+    };
+    match target.cmp(&first) {
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => {}
+    }
+    let Some((&last, middle)) = rest.split_last() else {
+        return false;
+    };
+    match target.cmp(&last) {
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => {}
+    }
+    middle.binary_search(&target).is_ok()
+}
+
+fn lookup_frame_may_suspend<K: Copy + Ord>(frames: &[(K, bool)], target: K) -> Option<bool> {
+    let (&(first_key, first_flag), rest) = frames.split_first()?;
+    match target.cmp(&first_key) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(first_flag),
+        std::cmp::Ordering::Greater => {}
+    }
+    let (&(last_key, last_flag), middle) = rest.split_last()?;
+    match target.cmp(&last_key) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(last_flag),
+        std::cmp::Ordering::Less => {}
+    }
+    middle
+        .binary_search_by_key(&target, |&(id, _)| id)
+        .ok()
+        .map(|offset| middle[offset].1)
 }

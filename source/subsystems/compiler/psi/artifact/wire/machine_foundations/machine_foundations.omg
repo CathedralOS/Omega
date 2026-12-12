@@ -601,10 +601,15 @@ public machine validate_operation_result_slots(
                         match needle == first {
                             true -> 0u64,
                             false -> {
-                                let last: u64 = ops[ops.length - 1u64].op_id;
+                                let last_idx: u64 = ops.length - 1u64;
+                                let last: u64 = ops[last_idx].op_id;
                                 match needle > last {
                                     true -> ops.length,
-                                    false -> lower_bound(ops, needle, 0u64, ops.length)
+                                    false ->
+                                        match last_idx == 1u64 {
+                                            true -> 1u64,
+                                            false -> lower_bound(ops, needle, 1u64, ops.length)
+                                        }
                                 }
                             }
                         }

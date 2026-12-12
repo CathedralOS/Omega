@@ -45,17 +45,8 @@ impl CallbackIdSet {
             }
             self.dense[index] = true;
             true
-        } else if self.sparse.last().is_some_and(|&last| last < id) {
-            self.sparse.push(id);
-            true
         } else {
-            match self.sparse.binary_search(&id) {
-                Ok(_) => false,
-                Err(slot) => {
-                    self.sparse.insert(slot, id);
-                    true
-                }
-            }
+            insert_sorted_unique_u32(&mut self.sparse, id)
         }
     }
 }
@@ -113,6 +104,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         calls.truncate(write);
     }
     let mut previous = None;
+    let mut call_cursor = 0usize;
     let mut callback_ids =
         CallbackIdSet::from_applications(&module.interfaces.callback_applications);
     for registration in &module.interfaces.installed_interrupt_registrations {
@@ -120,9 +112,10 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         if previous.is_some_and(|previous| previous >= key) {
             return malformed("interrupt installation has no unique exact core operation");
         }
-        let Ok(slot) = calls.binary_search_by_key(&key, |&(existing, _, _)| existing) else {
+        let Some(slot) = find_call_slot_from(&calls, call_cursor, key) else {
             return malformed("interrupt installation has no unique exact core operation");
         };
+        call_cursor = slot + 1;
         if calls[slot].2 || calls[slot].1 != registration.installer {
             return malformed("interrupt installation has no unique exact core operation");
         }
@@ -230,4 +223,64 @@ fn validate_control_service(
         return malformed("interrupt installation lost its exact core control service");
     }
     Ok(())
+}
+
+fn insert_sorted_unique_u32(values: &mut Vec<u32>, value: u32) -> bool {
+    let Some(&last) = values.last() else {
+        values.push(value);
+        return true;
+    };
+    match last.cmp(&value) {
+        std::cmp::Ordering::Less => {
+            values.push(value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let first = values[0];
+    match value.cmp(&first) {
+        std::cmp::Ordering::Less => {
+            values.insert(0, value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = values.len() - 1;
+    if last_index <= 1 {
+        values.insert(1, value);
+        return true;
+    }
+    match values[1..last_index].binary_search(&value) {
+        Ok(_) => false,
+        Err(offset) => {
+            values.insert(1 + offset, value);
+            true
+        }
+    }
+}
+
+fn find_call_slot_from<K: Copy + Ord, V>(
+    calls: &[(K, V, bool)],
+    start: usize,
+    target: K,
+) -> Option<usize> {
+    let tail = calls.get(start..)?;
+    let (first, rest) = tail.split_first()?;
+    match first.0.cmp(&target) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(start),
+        std::cmp::Ordering::Less => {}
+    }
+    let (last, middle) = rest.split_last()?;
+    match last.0.cmp(&target) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(calls.len() - 1),
+        std::cmp::Ordering::Greater => {}
+    }
+    middle
+        .binary_search_by_key(&target, |&(existing, _, _)| existing)
+        .ok()
+        .map(|offset| start + 1 + offset)
 }
