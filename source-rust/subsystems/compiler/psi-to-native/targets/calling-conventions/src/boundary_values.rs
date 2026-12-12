@@ -130,21 +130,19 @@ fn classify_boundary_aggregate(
         .shapes
         .get(usize::from(root))
         .ok_or_else(|| format!("shape root {root} is outside the normalized graph"))?;
-    let mut leaves = Vec::new();
-    collect_boundary_scalar_leaves(signature, root, 0, &mut leaves, 0)?;
-    crate::structural_shapes::classify_scalar_leaves(
-        &leaves,
+    let mut classifier = crate::structural_shapes::LeafClassifier::new(
         ValueShape::integer(u32::from(shape.byte_size), shape.alignment),
         policy,
-    )
-    .map_err(str::to_owned)
+    );
+    collect_boundary_scalar_leaves(signature, root, 0, &mut classifier, 0)?;
+    classifier.finish().map_err(str::to_owned)
 }
 
 fn collect_boundary_scalar_leaves(
     signature: &BoundaryValueGraph<'_>,
     root: u16,
     base_offset: u16,
-    leaves: &mut Vec<(u32, u32, bool)>,
+    classifier: &mut crate::structural_shapes::LeafClassifier,
     depth: usize,
 ) -> Result<(), String> {
     if depth > 32 {
@@ -156,10 +154,10 @@ fn collect_boundary_scalar_leaves(
         .ok_or_else(|| format!("shape root {root} is outside the normalized graph"))?;
     match shape.class {
         BoundaryValueClass::Integer | BoundaryValueClass::Reference => {
-            leaves.push((u32::from(base_offset), u32::from(shape.byte_size), false));
+            classifier.push(u32::from(base_offset), u32::from(shape.byte_size), false);
         }
         BoundaryValueClass::Float => {
-            leaves.push((u32::from(base_offset), u32::from(shape.byte_size), true))
+            classifier.push(u32::from(base_offset), u32::from(shape.byte_size), true);
         }
         BoundaryValueClass::FixedArray { element, length } => {
             let element_shape = signature
@@ -172,7 +170,7 @@ fn collect_boundary_scalar_leaves(
                     .checked_mul(index)
                     .and_then(|offset| base_offset.checked_add(offset))
                     .ok_or_else(|| "fixed-array leaf offset overflows u16".to_owned())?;
-                collect_boundary_scalar_leaves(signature, element, offset, leaves, depth + 1)?;
+                collect_boundary_scalar_leaves(signature, element, offset, classifier, depth + 1)?;
             }
         }
         BoundaryValueClass::Record {
@@ -191,7 +189,13 @@ fn collect_boundary_scalar_leaves(
                 let offset = base_offset
                     .checked_add(field.byte_offset)
                     .ok_or_else(|| "record field offset overflows u16".to_owned())?;
-                collect_boundary_scalar_leaves(signature, field.shape, offset, leaves, depth + 1)?;
+                collect_boundary_scalar_leaves(
+                    signature,
+                    field.shape,
+                    offset,
+                    classifier,
+                    depth + 1,
+                )?;
             }
         }
     }

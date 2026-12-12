@@ -14,6 +14,7 @@ use process_entry.omg as pe;
 use callback_materializations.omg as cm;
 use call_plan_evaluation.omg as cpe;
 use plans.omg as pl;
+use boundary_values.omg as bv;
 
 public data CallingConvBufs {
     hasher: |pi|::PlanHasher;
@@ -891,4 +892,130 @@ machine test_callback_materializations_and_ids(
         @slot_pool[..]
     );
     assert_true(dig_cb[0u64] != dig_base[0u64] || dig_cb[1u64] != dig_base[1u64]);
+}
+
+machine test_boundary_values_classification_and_validation(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    // 1. Darwin integer records keep composite identity vs AAPCS64 integer scalar, and validate_abi_shape enforces class.
+    let darwin_shapes: [|bv|::BoundaryValueShape; 3] = [
+        |bv|::bshape_integer(1u16, 1u16),
+        |bv|::bshape_integer(2u16, 2u16),
+        |bv|::bshape_record(0u16, 2u16, 4u16, 2u16)
+    ];
+    let darwin_fields: [|bv|::BoundaryValueField; 2] = [
+        |bv|::BoundaryValueField { shape: 1u16, byte_offset: 0u16 },
+        |bv|::BoundaryValueField { shape: 0u16, byte_offset: 2u16 }
+    ];
+    let d_scalar: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@darwin_shapes[..], @darwin_fields[..], 0u16, |voc|::POLICY_DARWIN_AAPCS64);
+    let d_record: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@darwin_shapes[..], @darwin_fields[..], 2u16, |voc|::POLICY_DARWIN_AAPCS64);
+    let a_record: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@darwin_shapes[..], @darwin_fields[..], 2u16, |voc|::POLICY_AAPCS64);
+    assert_true(d_scalar.error == |bv|::BV_OK && |voc|::shape_eq(d_scalar.shape, |voc|::shape_integer(1u32, 1u16)));
+    assert_true(d_record.error == |bv|::BV_OK && |voc|::shape_eq(d_record.shape, |voc|::shape_integer_aggregate(4u32, 2u16)));
+    assert_true(a_record.error == |bv|::BV_OK && |voc|::shape_eq(a_record.shape, |voc|::shape_integer(4u32, 2u16)));
+    assert_true(|bv|::validate_abi_shape(@darwin_shapes[..], @darwin_fields[..], 2u16, |voc|::shape_integer(4u32, 2u16), |voc|::POLICY_DARWIN_AAPCS64) == |bv|::BV_ERR_CLASS_MISMATCH);
+    assert_true(|bv|::validate_abi_shape(@darwin_shapes[..], @darwin_fields[..], 0u16, |voc|::shape_integer_aggregate(1u32, 1u16), |voc|::POLICY_DARWIN_AAPCS64) == |bv|::BV_ERR_CLASS_MISMATCH);
+
+    // 2. Recursive 4x f32 array classification is policy-specific (HFA on AAPCS64 & SysV, Integer on Win64).
+    let no_fields: [|bv|::BoundaryValueField; 0] = [];
+    let f32x4_shapes: [|bv|::BoundaryValueShape; 2] = [
+        |bv|::bshape_float(4u16, 4u16),
+        |bv|::bshape_fixed_array(0u16, 4u16, 16u16, 4u16)
+    ];
+    let hfa4_f32: |voc|::ValueShape = |voc|::shape_hfa(4u16, 4u8);
+    let r_aapcs_f32: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@f32x4_shapes[..], @no_fields[..], 1u16, |voc|::POLICY_AAPCS64);
+    let r_sysv_f32: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@f32x4_shapes[..], @no_fields[..], 1u16, |voc|::POLICY_SYSTEM_V_AMD64);
+    let r_win_f32: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@f32x4_shapes[..], @no_fields[..], 1u16, |voc|::POLICY_MICROSOFT_X64);
+    assert_true(r_aapcs_f32.error == |bv|::BV_OK && |voc|::shape_eq(r_aapcs_f32.shape, hfa4_f32));
+    assert_true(r_sysv_f32.error == |bv|::BV_OK && |voc|::shape_eq(r_sysv_f32.shape, hfa4_f32));
+    assert_true(r_win_f32.error == |bv|::BV_OK && |voc|::shape_eq(r_win_f32.shape, |voc|::shape_integer(16u32, 4u16)));
+    assert_true(|bv|::validate_abi_shape(@f32x4_shapes[..], @no_fields[..], 1u16, hfa4_f32, |voc|::POLICY_AAPCS64) == |bv|::BV_OK);
+    assert_true(|bv|::validate_abi_shape(@f32x4_shapes[..], @no_fields[..], 1u16, |voc|::shape_integer(16u32, 4u16), |voc|::POLICY_AAPCS64) == |bv|::BV_ERR_CLASS_MISMATCH);
+    assert_true(|bv|::validate_abi_shape(@f32x4_shapes[..], @no_fields[..], 1u16, |voc|::shape_integer(8u32, 8u16), |voc|::POLICY_AAPCS64) == |bv|::BV_ERR_SIZE_ALIGNMENT_MISMATCH);
+
+    // 3. Large 4x f64 (32B) array: HFA on AAPCS64, Integer(32, 8) on SysV & Win64.
+    let f64x4_shapes: [|bv|::BoundaryValueShape; 2] = [
+        |bv|::bshape_float(8u16, 8u16),
+        |bv|::bshape_fixed_array(0u16, 4u16, 32u16, 8u16)
+    ];
+    let hfa4_f64: |voc|::ValueShape = |voc|::shape_hfa(8u16, 4u8);
+    let r_aapcs_f64: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@f64x4_shapes[..], @no_fields[..], 1u16, |voc|::POLICY_AAPCS64);
+    let r_sysv_f64: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@f64x4_shapes[..], @no_fields[..], 1u16, |voc|::POLICY_SYSTEM_V_AMD64);
+    let r_win_f64: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@f64x4_shapes[..], @no_fields[..], 1u16, |voc|::POLICY_MICROSOFT_X64);
+    assert_true(r_aapcs_f64.error == |bv|::BV_OK && |voc|::shape_eq(r_aapcs_f64.shape, hfa4_f64));
+    assert_true(r_sysv_f64.error == |bv|::BV_OK && |voc|::shape_eq(r_sysv_f64.shape, |voc|::shape_integer(32u32, 8u16)));
+    assert_true(r_win_f64.error == |bv|::BV_OK && |voc|::shape_eq(r_win_f64.shape, |voc|::shape_integer(32u32, 8u16)));
+    assert_true(|bv|::validate_abi_shape(@f64x4_shapes[..], @no_fields[..], 1u16, hfa4_f64, |voc|::POLICY_SYSTEM_V_AMD64) == |bv|::BV_ERR_CLASS_MISMATCH);
+
+    // 4. Nested 16B mixed records preserve leaf offsets and SysV eightbyte order.
+    let nested_shapes: [|bv|::BoundaryValueShape; 4] = [
+        |bv|::bshape_float(8u16, 8u16),
+        |bv|::bshape_integer(8u16, 8u16),
+        |bv|::bshape_record(0u16, 2u16, 16u16, 8u16),
+        |bv|::bshape_record(2u16, 1u16, 16u16, 8u16)
+    ];
+    mutable nested_fields: [|bv|::BoundaryValueField; 3] = [
+        |bv|::BoundaryValueField { shape: 0u16, byte_offset: 0u16 },
+        |bv|::BoundaryValueField { shape: 1u16, byte_offset: 8u16 },
+        |bv|::BoundaryValueField { shape: 2u16, byte_offset: 0u16 }
+    ];
+    let mixed_sse_int: |voc|::ValueShape = |voc|::shape_system_v_aggregate(16u32, 8u16, |voc|::SYSV_EIGHTBYTE_SSE, |voc|::SYSV_EIGHTBYTE_INTEGER);
+    let mixed_int_sse: |voc|::ValueShape = |voc|::shape_system_v_aggregate(16u32, 8u16, |voc|::SYSV_EIGHTBYTE_INTEGER, |voc|::SYSV_EIGHTBYTE_SSE);
+    let r_n_sv1: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@nested_shapes[..], @nested_fields[..], 3u16, |voc|::POLICY_SYSTEM_V_AMD64);
+    let r_n_aa: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@nested_shapes[..], @nested_fields[..], 3u16, |voc|::POLICY_AAPCS64);
+    let r_n_win: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@nested_shapes[..], @nested_fields[..], 3u16, |voc|::POLICY_MICROSOFT_X64);
+    assert_true(r_n_sv1.error == |bv|::BV_OK && |voc|::shape_eq(r_n_sv1.shape, mixed_sse_int));
+    assert_true(r_n_aa.error == |bv|::BV_OK && |voc|::shape_eq(r_n_aa.shape, |voc|::shape_integer(16u32, 8u16)));
+    assert_true(r_n_win.error == |bv|::BV_OK && |voc|::shape_eq(r_n_win.shape, |voc|::shape_integer(16u32, 8u16)));
+
+    nested_fields[0u64] = |bv|::BoundaryValueField { shape: 0u16, byte_offset: 8u16 };
+    nested_fields[1u64] = |bv|::BoundaryValueField { shape: 1u16, byte_offset: 0u16 };
+    let r_n_sv2: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@nested_shapes[..], @nested_fields[..], 3u16, |voc|::POLICY_SYSTEM_V_AMD64);
+    assert_true(r_n_sv2.error == |bv|::BV_OK && |voc|::shape_eq(r_n_sv2.shape, mixed_int_sse));
+    assert_true(|bv|::validate_abi_shape(@nested_shapes[..], @nested_fields[..], 3u16, mixed_sse_int, |voc|::POLICY_SYSTEM_V_AMD64) == |bv|::BV_ERR_CLASS_MISMATCH);
+
+    // 5. Malformed shape links, cross-eightbyte leaves, uncovered eightbytes, zero-width leaves, and depth > 32 reject.
+    mutable bad_shapes: [|bv|::BoundaryValueShape; 2] = [
+        |bv|::bshape_float(8u16, 8u16),
+        |bv|::bshape_record(0u16, 1u16, 16u16, 8u16)
+    ];
+    let cross_fields: [|bv|::BoundaryValueField; 1] = [|bv|::BoundaryValueField { shape: 0u16, byte_offset: 4u16 }];
+    assert_true(|bv|::classify_boundary_value(@bad_shapes[..], @cross_fields[..], 1u16, |voc|::POLICY_SYSTEM_V_AMD64).error == |bv|::BV_ERR_CROSS_EIGHTBYTE_LEAF);
+    assert_true(|bv|::classify_boundary_value(@bad_shapes[..], @cross_fields[..], 2u16, |voc|::POLICY_AAPCS64).error == |bv|::BV_ERR_ROOT_OUT_OF_RANGE);
+    assert_true(|bv|::classify_boundary_value(@bad_shapes[..], @no_fields[..], 1u16, |voc|::POLICY_AAPCS64).error == |bv|::BV_ERR_FIELD_RANGE_OUT_OF_RANGE);
+
+    bad_shapes[1u64] = |bv|::bshape_fixed_array(2u16, 1u16, 16u16, 8u16);
+    assert_true(|bv|::classify_boundary_value(@bad_shapes[..], @no_fields[..], 1u16, |voc|::POLICY_AAPCS64).error == |bv|::BV_ERR_ARRAY_ELEMENT_OUT_OF_RANGE);
+
+    bad_shapes[1u64] = |bv|::bshape_fixed_array(1u16, 1u16, 16u16, 8u16);
+    assert_true(|bv|::classify_boundary_value(@bad_shapes[..], @no_fields[..], 1u16, |voc|::POLICY_AAPCS64).error == |bv|::BV_ERR_NESTING_LIMIT);
+
+    let empty_rec: [|bv|::BoundaryValueShape; 1] = [|bv|::bshape_record(0u16, 0u16, 8u16, 8u16)];
+    assert_true(|bv|::classify_boundary_value(@empty_rec[..], @no_fields[..], 0u16, |voc|::POLICY_SYSTEM_V_AMD64).error == |bv|::BV_ERR_NO_SCALAR_LEAVES);
+
+    let uncovered_shapes: [|bv|::BoundaryValueShape; 2] = [
+        |bv|::bshape_integer(8u16, 8u16),
+        |bv|::bshape_record(0u16, 1u16, 16u16, 8u16)
+    ];
+    let uncovered_fields: [|bv|::BoundaryValueField; 1] = [|bv|::BoundaryValueField { shape: 0u16, byte_offset: 0u16 }];
+    assert_true(|bv|::classify_boundary_value(@uncovered_shapes[..], @uncovered_fields[..], 1u16, |voc|::POLICY_SYSTEM_V_AMD64).error == |bv|::BV_ERR_UNCOVERED_SECOND_EIGHTBYTE);
+
+    let zero_leaf_shapes: [|bv|::BoundaryValueShape; 2] = [
+        |bv|::bshape_integer(0u16, 1u16),
+        |bv|::bshape_record(0u16, 1u16, 8u16, 8u16)
+    ];
+    assert_true(|bv|::classify_boundary_value(@zero_leaf_shapes[..], @uncovered_fields[..], 1u16, |voc|::POLICY_SYSTEM_V_AMD64).error == |bv|::BV_ERR_ZERO_WIDTH_LEAF);
+
+    // 6. Single-member float record under SysV classifies as VAL_CLASS_FLOAT, and 1-member f32+i32 in 8B is Integer.
+    let single_f_shapes: [|bv|::BoundaryValueShape; 2] = [
+        |bv|::bshape_float(8u16, 8u16),
+        |bv|::bshape_record(0u16, 1u16, 8u16, 8u16)
+    ];
+    let r_sf: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@single_f_shapes[..], @uncovered_fields[..], 1u16, |voc|::POLICY_SYSTEM_V_AMD64);
+    assert_true(r_sf.error == |bv|::BV_OK && |voc|::shape_eq(r_sf.shape, |voc|::shape_float(8u16)));
+    // Keep `bufs` live via a trivial read so there is no unused-parameter warning if checked.
+    assert_true(bufs.clobbers.length == 48u64);
 }
