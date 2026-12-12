@@ -76,23 +76,28 @@ pub(super) fn elaborate(
         // the state starts again from the new span.
         while let Some((site, operation)) = reflection_site(program, position, state_index, targets)
         {
-            let machine = program.machines()[position].clone();
-            let state = program.machine_states(&machine)[state_index].clone();
+            let (holder_symbol, state_handle, state) = {
+                let machine = &program.machines()[position];
+                let state_handle = machine.states.handle_at(state_index as u32);
+                let state = program.machine_states(machine)[state_index].clone();
+                (machine.symbol, state_handle, state)
+            };
             let StatementNode::Call(call) = program.statement_table.statement(site) else {
                 unreachable!("a reflection visitor was selected as a call");
             };
             let call = call.clone();
             let replacement = match operation {
                 ReflectionOperation::Record(operation) => {
-                    close(program, &machine, &state, site, &call, operation)
+                    close(program, holder_symbol, &state, site, &call, operation)
                 }
                 ReflectionOperation::ActiveCases(access) => {
+                    let machine = program.machines()[position].clone();
                     active_cases::expand(program, &machine, &state, site, &call, access)
                 }
             };
             match replacement {
                 Ok(replacement) => {
-                    replace(program, &machine, state_index, &state, site, replacement);
+                    replace(program, state_handle, &state, site, replacement);
                 }
                 Err(stop) => return Err((stop, call.source_span)),
             }
@@ -167,7 +172,7 @@ fn declaration(program: &TypedTrees, target: SymbolHandle) -> Option<&Machine> {
 /// The statements that replace one `inspect_record_fields` call.
 fn close(
     program: &mut TypedTrees,
-    holder: &Machine,
+    holder_symbol: SymbolHandle,
     state: &State,
     site: StatementHandle,
     call: &TableCall,
@@ -197,24 +202,27 @@ fn close(
             "a field inspection has an unexpected binder roster",
         ));
     }
-    let arguments = if call.authored_machine_application.is_valid() {
-        program
-            .expression_table
-            .static_machine_application_arguments(call.authored_machine_application)
-            .to_vec()
-    } else {
-        call.machine_arguments.to_vec()
+    let (subject, visitor, written_context) = {
+        let arguments = if call.authored_machine_application.is_valid() {
+            program
+                .expression_table
+                .static_machine_application_arguments(call.authored_machine_application)
+        } else {
+            &call.machine_arguments
+        };
+        let (subject_arg, visitor_arg, written_context_arg) = match arguments {
+            [subject, visitor] => (subject, visitor, None),
+            [subject, visitor, context] => (subject, visitor, Some(context)),
+            _ => {
+                return Err(unserved(
+                    "a field inspection needs its subject and callback",
+                ));
+            }
+        };
+        let visitor = callback(program, visitor_arg)?;
+        (subject_arg.clone(), visitor, written_context_arg.cloned())
     };
-    let (subject, visitor, written_context) = match arguments.as_slice() {
-        [subject, visitor] => (subject, visitor, None),
-        [subject, visitor, context] => (subject, visitor, Some(context)),
-        _ => {
-            return Err(unserved(
-                "a field inspection needs its subject and callback",
-            ));
-        }
-    };
-    let record = record_fields(program, holder, subject)?;
+    let record = record_fields(program, holder_symbol, &subject)?;
     let operands = program.statement_table.expression_handles(call.arguments);
     let (subject_operand, operand) = match (operation, operands) {
         (RecordQuery::Inspect, [context]) => (None, *context),
@@ -225,8 +233,7 @@ fn close(
             ));
         }
     };
-    let context = context_type(program, state, operand, written_context)?;
-    let visitor = callback(program, visitor)?;
+    let context = context_type(program, state, operand, written_context.as_ref())?;
     let included = |field: &&DataField| {
         matches!(operation, RecordQuery::Inspect) || !field.relevance.is_erased()
     };
@@ -262,7 +269,8 @@ fn close(
     }
 
     let span = call.source_span;
-    let mut replacement = Vec::with_capacity(1 + 2 * record.fields.len());
+    let capture_locals = 1 + usize::from(subject_operand.is_some());
+    let mut replacement = Vec::with_capacity(capture_locals + 2 * applications.len());
     // Capture operands once, in their authored left-to-right order.
     let subject_local = subject_operand.map(|(operand, access)| {
         let reference = program
@@ -513,10 +521,10 @@ struct Record {
 
 fn record_fields(
     program: &mut TypedTrees,
-    holder: &Machine,
+    holder_symbol: SymbolHandle,
     subject: &StaticMachineArgument,
 ) -> Served<Record> {
-    let type_reference = named_type(program, subject, holder.symbol)?;
+    let type_reference = named_type(program, subject, holder_symbol)?;
     let symbol = subject.symbol;
     if subject.application.is_some()
         || subject.const_literal.is_some()
@@ -541,8 +549,9 @@ fn record_fields(
             "a field inspection of an applied or quotient record is not served yet",
         ));
     }
-    let mut fields = Vec::new();
-    for member in program.data_members(data) {
+    let members = program.data_members(data);
+    let mut fields = Vec::with_capacity(members.len());
+    for member in members {
         let DataMember::Field(field) = member else {
             return Err(unserved(
                 "a sum is inspected with its active-case visitor, not inspect_record_fields",
@@ -552,7 +561,7 @@ fn record_fields(
     }
     if !program
         .symbols
-        .same_symbol_source_package(holder.symbol, symbol)
+        .same_symbol_source_package(holder_symbol, symbol)
     {
         return Err(unserved(
             "a field inspection of a record declared in another package needs an owning operation",
@@ -722,9 +731,9 @@ fn field_query_entry(program: &TypedTrees, inspection: SymbolHandle) -> Served<F
     };
     let module = file(inspection).ok_or(unserved("a field inspection lost its declaring file"))?;
     let mut queries = program.machines().iter().filter(|machine| {
-        file(machine.symbol) == Some(module)
-            && program.core_vocabulary(machine.symbol)
-                == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Field))
+        program.core_vocabulary(machine.symbol)
+            == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Field))
+            && file(machine.symbol) == Some(module)
     });
     let (Some(machine), None) = (queries.next(), queries.next()) else {
         return Err(unserved(
@@ -834,8 +843,7 @@ fn local(
 /// statement and the operand captures recorded against it.
 fn replace(
     program: &mut TypedTrees,
-    machine: &Machine,
-    state_index: usize,
+    state_handle: arena::Handle<State>,
     state: &State,
     site: StatementHandle,
     replacement: Vec<StatementNode>,
@@ -866,8 +874,5 @@ fn replace(
             .expression_table
             .relocate_statement_operand_captures(original, moved);
     }
-    program
-        .machine_states
-        .get_mut(machine.states.handle_at(state_index as u32))
-        .statement_nodes = body;
+    program.machine_states.get_mut(state_handle).statement_nodes = body;
 }

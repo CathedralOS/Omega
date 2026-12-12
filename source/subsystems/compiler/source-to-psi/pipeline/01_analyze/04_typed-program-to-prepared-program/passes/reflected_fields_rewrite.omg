@@ -1,0 +1,306 @@
+// 1:1 port of Stage 04 `passes/specialization/reflected_fields/reflected_fields.rs`
+// rewrite mechanics:
+// - `field_query_entry`: vocabulary-first unique `reflect::field` lookup per declaring file
+// - `close` / `callback`: callback eligibility, operand arity, and exact replacement sizing
+// - `replace`: statement-span splicing and operand-capture relocation planning
+
+public const FIELD_QUERY_OK: u8 = 0u8;
+public const FIELD_QUERY_MISSING: u8 = 1u8;
+public const FIELD_QUERY_AMBIGUOUS: u8 = 2u8;
+
+public const CLOSE_ERR_NONE: u8 = 0u8;
+public const CLOSE_ERR_WRONG_STATIC_ARITY: u8 = 1u8;
+public const CLOSE_ERR_WRONG_VALUE_ARITY: u8 = 2u8;
+public const CLOSE_ERR_CALLBACK_HAS_ARGS: u8 = 3u8;
+public const CLOSE_ERR_MISSING_OWNER: u8 = 4u8;
+
+public const RECORD_OP_INSPECT: u8 = 0u8;
+public const RECORD_OP_VISIT_SHARED: u8 = 1u8;
+public const RECORD_OP_VISIT_MUTABLE: u8 = 2u8;
+
+public data MachineVocabEntry [copy] {
+    machine_symbol: u32;
+    entry_symbol: u32;
+    source_file_id: u32;
+    has_source_file: bool;
+    is_reflect_field_vocab: bool;
+}
+
+public data FieldQueryLookup [copy] {
+    status: u8;
+    machine_symbol: u32;
+    entry_symbol: u32;
+}
+
+public data RecordClosePlan [copy] {
+    err_kind: u8;
+    capture_local_count: u64;
+    total_statement_count: u64;
+}
+
+public data ReplacementStmtSpec [copy] {
+    stmt_id: u32;
+    shares_original_operands: bool;
+}
+
+public data SplicedStmtEntry [copy] {
+    stmt_id: u32;
+    relocate_captures_from_original: bool;
+    source_stmt_id: u32;
+}
+
+public data SplicePlanResult [copy] {
+    ok: bool;
+    total_count: u64;
+    relocated_capture_count: u64;
+}
+
+// Mirrors `field_query_entry`: filters by `CoreVocabulary::Reflection(Field)`
+// first (O(1) vocabulary tag), then checks declaring `source_file_id`, and
+// rejects 0 or >=2 matches.
+machine scan_field_queries(
+    machines: @[MachineVocabEntry],
+    target_file_id: u32,
+    cursor: u64,
+    match_count: u64,
+    found_machine: u32,
+    found_entry: u32
+) -> FieldQueryLookup
+    requires machines.length <= 1048576u64
+    requires cursor <= machines.length
+    requires match_count <= cursor
+    terminates by machines.length - cursor
+{
+    transition cursor == machines.length {
+        true ->
+            match match_count == 1u64 {
+                true -> FieldQueryLookup {
+                        status: FIELD_QUERY_OK,
+                        machine_symbol: found_machine,
+                        entry_symbol: found_entry
+                    },
+                false ->
+                    FieldQueryLookup {
+                        status: match match_count == 0u64 {
+                            true -> FIELD_QUERY_MISSING,
+                            false -> FIELD_QUERY_AMBIGUOUS
+                        },
+                        machine_symbol: 0u32,
+                        entry_symbol: 0u32
+                    }
+            },
+        false -> {
+            let m: MachineVocabEntry = machines[cursor];
+            let matched: bool = m.is_reflect_field_vocab && m.has_source_file && m.source_file_id == target_file_id;
+            transition matched {
+                false -> scan_field_queries(machines, target_file_id, cursor + 1u64, match_count, found_machine, found_entry),
+                true -> {
+                    transition match_count >= 1u64 {
+                        true -> FieldQueryLookup {
+                                status: FIELD_QUERY_AMBIGUOUS,
+                                machine_symbol: 0u32,
+                                entry_symbol: 0u32
+                            },
+                        false -> scan_field_queries(machines, target_file_id, cursor + 1u64, 1u64, m.machine_symbol, m.entry_symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_unique_field_query(
+    machines: @[MachineVocabEntry],
+    target_file_id: u32
+) -> FieldQueryLookup
+    requires machines.length <= 1048576u64
+{
+    scan_field_queries(machines, target_file_id, 0u64, 0u64, 0u32, 0u32)
+}
+
+// Mirrors `close` + `callback` validation and exact replacement statement sizing.
+public machine plan_record_close_emission(
+    operation: u8,
+    static_arg_count: u64,
+    value_arg_count: u64,
+    callback_has_own_args: bool,
+    has_lexical_owner: bool,
+    included_field_count: u64
+) -> RecordClosePlan
+    requires included_field_count <= 1048576u64
+{
+    let static_ok: bool = static_arg_count == 2u64 || static_arg_count == 3u64;
+    transition static_ok {
+        false -> RecordClosePlan {
+                err_kind: CLOSE_ERR_WRONG_STATIC_ARITY,
+                capture_local_count: 0u64,
+                total_statement_count: 0u64
+            },
+        true -> {
+            let expected_values: u64 = match operation == RECORD_OP_INSPECT {
+                true -> 1u64,
+                false -> 2u64
+            };
+            transition value_arg_count == expected_values {
+                false -> RecordClosePlan {
+                        err_kind: CLOSE_ERR_WRONG_VALUE_ARITY,
+                        capture_local_count: 0u64,
+                        total_statement_count: 0u64
+                    },
+                true -> {
+                    transition callback_has_own_args {
+                        true -> RecordClosePlan {
+                                err_kind: CLOSE_ERR_CALLBACK_HAS_ARGS,
+                                capture_local_count: 0u64,
+                                total_statement_count: 0u64
+                            },
+                        false -> {
+                            transition has_lexical_owner {
+                                false -> RecordClosePlan {
+                                        err_kind: CLOSE_ERR_MISSING_OWNER,
+                                        capture_local_count: 0u64,
+                                        total_statement_count: 0u64
+                                    },
+                                true -> {
+                                    let captures: u64 = match operation == RECORD_OP_INSPECT {
+                                        true -> 1u64,
+                                        false -> 2u64
+                                    };
+                                    RecordClosePlan {
+                                        err_kind: CLOSE_ERR_NONE,
+                                        capture_local_count: captures,
+                                        total_statement_count: captures + 2u64 * included_field_count
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data EmitReplacementResult [copy] {
+    ok: bool;
+    new_out_len: u64;
+    new_reloc_count: u64;
+}
+
+machine emit_replacement_stmts(
+    replacement: @[ReplacementStmtSpec],
+    site_stmt_id: u32,
+    cursor: u64,
+    out: @mutable [SplicedStmtEntry],
+    out_len: u64,
+    reloc_count: u64
+) -> EmitReplacementResult
+    requires replacement.length <= 4096u64
+    requires out.length <= 1048576u64
+    requires cursor <= replacement.length
+    requires out_len <= out.length
+    requires reloc_count <= out_len
+    ensures result.new_out_len <= out.length
+    ensures result.new_reloc_count <= result.new_out_len
+    terminates by replacement.length - cursor
+{
+    transition cursor == replacement.length {
+        true -> EmitReplacementResult { ok: true, new_out_len: out_len, new_reloc_count: reloc_count },
+        false -> {
+            transition out_len < out.length {
+                false -> EmitReplacementResult {
+                        ok: false,
+                        new_out_len: out_len,
+                        new_reloc_count: reloc_count
+                    },
+                true -> {
+                    let r: ReplacementStmtSpec = replacement[cursor];
+                    out[out_len] = SplicedStmtEntry {
+                        stmt_id: r.stmt_id,
+                        relocate_captures_from_original: r.shares_original_operands,
+                        source_stmt_id: site_stmt_id
+                    };
+                    let next_reloc: u64 = match r.shares_original_operands {
+                        true -> reloc_count + 1u64,
+                        false -> reloc_count
+                    };
+                    emit_replacement_stmts(replacement, site_stmt_id, cursor + 1u64, out, out_len + 1u64, next_reloc)
+                }
+            }
+        }
+    }
+}
+
+machine splice_body_loop(
+    original_stmts: @[u32],
+    site_stmt_id: u32,
+    replacement: @[ReplacementStmtSpec],
+    cursor: u64,
+    spliced_site: bool,
+    out: @mutable [SplicedStmtEntry],
+    out_len: u64,
+    reloc_count: u64
+) -> SplicePlanResult
+    requires original_stmts.length <= 4096u64
+    requires replacement.length <= 4096u64
+    requires out.length <= 1048576u64
+    requires cursor <= original_stmts.length
+    requires out_len <= out.length
+    requires reloc_count <= out_len
+    terminates by original_stmts.length - cursor
+{
+    transition cursor == original_stmts.length {
+        true -> SplicePlanResult {
+                ok: true,
+                total_count: out_len,
+                relocated_capture_count: reloc_count
+            },
+        false -> {
+            let orig: u32 = original_stmts[cursor];
+            transition orig == site_stmt_id && !spliced_site {
+                true -> {
+                    let rep: EmitReplacementResult = emit_replacement_stmts(replacement, site_stmt_id, 0u64, out, out_len, reloc_count);
+                    transition rep.ok {
+                        false -> SplicePlanResult {
+                                ok: false,
+                                total_count: rep.new_out_len,
+                                relocated_capture_count: rep.new_reloc_count
+                            },
+                        true -> splice_body_loop(original_stmts, site_stmt_id, replacement, cursor + 1u64, true, out, rep.new_out_len, rep.new_reloc_count)
+                    }
+                },
+                false -> {
+                    transition out_len < out.length {
+                        false -> SplicePlanResult {
+                                ok: false,
+                                total_count: out_len,
+                                relocated_capture_count: reloc_count
+                            },
+                        true -> {
+                            out[out_len] = SplicedStmtEntry {
+                                stmt_id: orig,
+                                relocate_captures_from_original: true,
+                                source_stmt_id: orig
+                            };
+                            splice_body_loop(original_stmts, site_stmt_id, replacement, cursor + 1u64, spliced_site, out, out_len + 1u64, reloc_count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `replace` in `reflected_fields.rs`.
+public machine plan_statement_replacement(
+    original_stmts: @[u32],
+    site_stmt_id: u32,
+    replacement: @[ReplacementStmtSpec],
+    out: @mutable [SplicedStmtEntry]
+) -> SplicePlanResult
+    requires original_stmts.length <= 4096u64
+    requires replacement.length <= 4096u64
+    requires out.length <= 1048576u64
+{
+    splice_body_loop(original_stmts, site_stmt_id, replacement, 0u64, false, out, 0u64, 0u64)
+}

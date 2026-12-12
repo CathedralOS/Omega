@@ -4,6 +4,7 @@ use quotients_and_propositions.omg as qp;
 use conformances_and_binders.omg as cb;
 use headers_sites_and_reflected_fields.omg as hsrf;
 use active_cases.omg as ac;
+use reflected_fields_rewrite.omg as rfr;
 
 public trait Stage04PreparationPassesTests {
     machine run()
@@ -1269,4 +1270,79 @@ public machine test_active_cases_validation_refusals_and_empty_sum()
         @mutable live_out[..]
     );
     require_true(shape_err.err_kind == |ac|::AC_ERR_NOT_SUM_SHAPE);
+}
+
+public machine test_reflected_field_query_lookup_and_close_sizing()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. Vocabulary-first lookup finds unique `reflect::field` in the declaring file
+    //    and rejects missing or duplicate declarations in that file.
+    let machines: [|rfr|::MachineVocabEntry; 4] = [
+        |rfr|::MachineVocabEntry {
+            machine_symbol: 10u32,
+            entry_symbol: 11u32,
+            source_file_id: 1u32,
+            has_source_file: true,
+            is_reflect_field_vocab: false
+        },
+        |rfr|::MachineVocabEntry {
+            machine_symbol: 20u32,
+            entry_symbol: 21u32,
+            source_file_id: 1u32,
+            has_source_file: true,
+            is_reflect_field_vocab: true
+        },
+        |rfr|::MachineVocabEntry {
+            machine_symbol: 30u32,
+            entry_symbol: 31u32,
+            source_file_id: 2u32,
+            has_source_file: true,
+            is_reflect_field_vocab: true
+        },
+        |rfr|::MachineVocabEntry {
+            machine_symbol: 40u32,
+            entry_symbol: 41u32,
+            source_file_id: 2u32,
+            has_source_file: true,
+            is_reflect_field_vocab: true
+        }
+    ];
+    let hit: |rfr|::FieldQueryLookup = |rfr|::find_unique_field_query(@machines[..], 1u32);
+    require_true(hit.status == |rfr|::FIELD_QUERY_OK && hit.machine_symbol == 20u32 && hit.entry_symbol == 21u32);
+    let dup: |rfr|::FieldQueryLookup = |rfr|::find_unique_field_query(@machines[..], 2u32);
+    require_true(dup.status == |rfr|::FIELD_QUERY_AMBIGUOUS);
+    let miss: |rfr|::FieldQueryLookup = |rfr|::find_unique_field_query(@machines[..], 9u32);
+    require_true(miss.status == |rfr|::FIELD_QUERY_MISSING);
+
+    // 2. Record close emission sizing: Inspect captures context (1) + 2*fields;
+    //    Visit captures subject + context (2) + 2*fields.
+    let p_insp: |rfr|::RecordClosePlan = |rfr|::plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 2u64, 1u64, false, true, 4u64);
+    require_true(p_insp.err_kind == |rfr|::CLOSE_ERR_NONE && p_insp.capture_local_count == 1u64 && p_insp.total_statement_count == 9u64);
+
+    let p_visit: |rfr|::RecordClosePlan = |rfr|::plan_record_close_emission(|rfr|::RECORD_OP_VISIT_MUTABLE, 3u64, 2u64, false, true, 3u64);
+    require_true(p_visit.err_kind == |rfr|::CLOSE_ERR_NONE && p_visit.capture_local_count == 2u64 && p_visit.total_statement_count == 8u64);
+
+    let p_bad_cb: |rfr|::RecordClosePlan = |rfr|::plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 2u64, 1u64, true, true, 2u64);
+    require_true(p_bad_cb.err_kind == |rfr|::CLOSE_ERR_CALLBACK_HAS_ARGS);
+}
+
+public machine test_reflected_statement_replacement_splicing()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let original: [u32; 3] = [100u32, 200u32, 300u32];
+    let replacement: [|rfr|::ReplacementStmtSpec; 3] = [
+        |rfr|::ReplacementStmtSpec { stmt_id: 901u32, shares_original_operands: false },
+        |rfr|::ReplacementStmtSpec { stmt_id: 902u32, shares_original_operands: true },
+        |rfr|::ReplacementStmtSpec { stmt_id: 903u32, shares_original_operands: false }
+    ];
+    mutable out: [|rfr|::SplicedStmtEntry; 8];
+    let res: |rfr|::SplicePlanResult = |rfr|::plan_statement_replacement(@original[..], 200u32, @replacement[..], @mutable out[..]);
+    require_true(res.ok && res.total_count == 5u64 && res.relocated_capture_count == 3u64);
+    require_true(out[0].stmt_id == 100u32 && out[0].relocate_captures_from_original && out[0].source_stmt_id == 100u32);
+    require_true(out[1].stmt_id == 901u32 && !out[1].relocate_captures_from_original && out[1].source_stmt_id == 200u32);
+    require_true(out[2].stmt_id == 902u32 && out[2].relocate_captures_from_original && out[2].source_stmt_id == 200u32);
+    require_true(out[3].stmt_id == 903u32 && !out[3].relocate_captures_from_original);
+    require_true(out[4].stmt_id == 300u32 && out[4].relocate_captures_from_original && out[4].source_stmt_id == 300u32);
 }
