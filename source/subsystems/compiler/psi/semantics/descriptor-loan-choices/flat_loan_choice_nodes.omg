@@ -378,3 +378,166 @@ public machine verify_flat_inductive_grounding(
         }
     }
 }
+
+// 1:1 Omega mirror of `loan_choices.rs` flat sorted predecessor edge table
+// (replaces per-position nested `predecessors` + `overflow_predecessors`).
+public data FlowPredecessorEdge [copy] {
+    target_block_id: u64;
+    target_ordinal: u32;
+    from_block_id: u64;
+    from_ordinal: u32;
+    edge_id: u64;
+}
+
+public data PredecessorEdgeSpan [copy] {
+    start_index: u64;
+    end_index: u64;
+}
+
+machine target_position_less_than(
+    left_block_id: u64,
+    left_ordinal: u32,
+    right_block_id: u64,
+    right_ordinal: u32
+) -> bool {
+    match left_block_id != right_block_id {
+        true -> left_block_id < right_block_id,
+        false -> left_ordinal < right_ordinal
+    }
+}
+
+machine insert_predecessor_edge_into_prefix(
+    edges: @mutable [FlowPredecessorEdge],
+    incoming: FlowPredecessorEdge,
+    cursor_index: u64
+)
+    requires cursor_index < edges.length
+    terminates by cursor_index
+{
+    transition cursor_index == 0u64 {
+        true -> {
+            edges[0u64] = incoming;
+        },
+        false -> {
+            let previous_edge: FlowPredecessorEdge = edges[cursor_index - 1u64];
+            transition target_position_less_than(incoming.target_block_id, incoming.target_ordinal, previous_edge.target_block_id, previous_edge.target_ordinal) {
+                true -> {
+                    edges[cursor_index] = previous_edge;
+                    insert_predecessor_edge_into_prefix(edges, incoming, cursor_index - 1u64)
+                },
+                false -> {
+                    edges[cursor_index] = incoming;
+                }
+            }
+        }
+    }
+}
+
+machine sort_predecessor_edges_loop(
+    edges: @mutable [FlowPredecessorEdge],
+    edge_count: u64,
+    edge_index: u64
+)
+    requires edge_count <= edges.length
+    requires edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> {
+        },
+        false -> {
+            let current_edge: FlowPredecessorEdge = edges[edge_index];
+            insert_predecessor_edge_into_prefix(edges, current_edge, edge_index);
+            sort_predecessor_edges_loop(edges, edge_count, edge_index + 1u64)
+        }
+    }
+}
+
+public machine sort_predecessor_edges_by_target(
+    edges: @mutable [FlowPredecessorEdge],
+    edge_count: u64
+)
+    requires edge_count <= edges.length
+{
+    transition edge_count <= 1u64 {
+        true -> {
+        },
+        false -> sort_predecessor_edges_loop(edges, edge_count, 1u64)
+    }
+}
+
+machine lower_bound_predecessor_target(
+    edges: @[FlowPredecessorEdge],
+    target_block_id: u64,
+    target_ordinal: u32,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= edges.length
+    ensures result <= high_index
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> low_index,
+                true -> {
+                    transition target_position_less_than(edges[mid_index].target_block_id, edges[mid_index].target_ordinal, target_block_id, target_ordinal) {
+                        true -> lower_bound_predecessor_target(edges, target_block_id, target_ordinal, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> lower_bound_predecessor_target(edges, target_block_id, target_ordinal, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_predecessor_target_end(
+    edges: @[FlowPredecessorEdge],
+    edge_count: u64,
+    target_block_id: u64,
+    target_ordinal: u32,
+    cursor_index: u64
+) -> u64
+    requires edge_count <= edges.length
+    requires cursor_index <= edge_count
+    ensures result <= edge_count
+    terminates by edge_count - cursor_index
+{
+    transition cursor_index >= edge_count {
+        true -> cursor_index,
+        false -> {
+            transition edges[cursor_index].target_block_id == target_block_id && edges[cursor_index].target_ordinal == target_ordinal {
+                true -> scan_predecessor_target_end(edges, edge_count, target_block_id, target_ordinal, cursor_index + 1u64),
+                false -> cursor_index
+            }
+        }
+    }
+}
+
+public machine lookup_predecessor_edges_span(
+    edges: @[FlowPredecessorEdge],
+    edge_count: u64,
+    target_block_id: u64,
+    target_ordinal: u32
+) -> PredecessorEdgeSpan
+    requires edge_count <= edges.length
+    ensures result.start_index <= result.end_index
+    ensures result.end_index <= edge_count
+{
+    transition edge_count == 0u64 {
+        true -> PredecessorEdgeSpan { start_index: 0u64, end_index: 0u64 },
+        false -> {
+            let start_index: u64 = lower_bound_predecessor_target(edges, target_block_id, target_ordinal, 0u64, edge_count, edge_count);
+            let end_index: u64 = scan_predecessor_target_end(edges, edge_count, target_block_id, target_ordinal, start_index);
+            transition start_index <= end_index {
+                true -> PredecessorEdgeSpan { start_index: start_index, end_index: end_index },
+                false -> PredecessorEdgeSpan { start_index: start_index, end_index: start_index }
+            }
+        }
+    }
+}

@@ -271,3 +271,51 @@ public machine test_flat_loan_choice_nodes_lookup_take_root_and_grounding()
     let ok_root: |flcn|::FlatTakeRootResult = |flcn|::take_root_loan_choice(@mutable nodes[..], 4u64, k_from_1);
     require_true(ok_root.found && ok_root.new_len == 3u64 && ok_root.entry.obligation_id == 11u64);
 }
+
+public machine test_flat_sorted_predecessor_edges_span_lookup()
+    satisfies PsiSemanticsDescriptorLoanChoicesTests::run
+    crashes? Trap
+{
+    mutable edges: [|flcn|::FlowPredecessorEdge; 4] = [
+        |flcn|::FlowPredecessorEdge {
+            target_block_id: 3u64,
+            target_ordinal: 0u32,
+            from_block_id: 1u64,
+            from_ordinal: 2u32,
+            edge_id: 10u64
+        },
+        |flcn|::FlowPredecessorEdge {
+            target_block_id: 2u64,
+            target_ordinal: 0u32,
+            from_block_id: 1u64,
+            from_ordinal: 0u32,
+            edge_id: 20u64
+        },
+        |flcn|::FlowPredecessorEdge {
+            target_block_id: 3u64,
+            target_ordinal: 0u32,
+            from_block_id: 2u64,
+            from_ordinal: 4u32,
+            edge_id: 30u64
+        },
+        |flcn|::FlowPredecessorEdge {
+            target_block_id: 2u64,
+            target_ordinal: 1u32,
+            from_block_id: 2u64,
+            from_ordinal: 0u32,
+            edge_id: 40u64
+        }
+    ];
+    |flcn|::sort_predecessor_edges_by_target(@mutable edges[..], 4u64);
+
+    let span_b3: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges[..], 4u64, 3u64, 0u32);
+    require_true(span_b3.start_index == 2u64 && span_b3.end_index == 4u64);
+    // Stable sort preserves insertion order (edge 10 before edge 30) for shared target (3, 0).
+    require_true(edges[2u64].edge_id == 10u64 && edges[3u64].edge_id == 30u64);
+
+    let span_b2_0: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges[..], 4u64, 2u64, 0u32);
+    require_true(span_b2_0.start_index == 0u64 && span_b2_0.end_index == 1u64 && edges[0u64].edge_id == 20u64);
+
+    let span_missing: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges[..], 4u64, 9u64, 0u32);
+    require_true(span_missing.start_index == span_missing.end_index);
+}

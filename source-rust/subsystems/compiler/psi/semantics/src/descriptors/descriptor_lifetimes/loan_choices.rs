@@ -238,33 +238,22 @@ fn joined_with_base(
         }
     }
 
-    let step_positions: Vec<DescriptorPosition> = steps.keys().copied().collect();
-    let mut predecessors: Vec<Vec<(DescriptorPosition, &DescriptorFlowStep, &DescriptorFlowEdge)>> =
-        vec![Vec::new(); step_positions.len()];
-    let mut overflow_predecessors: Vec<(
+    let total_predecessor_edges: usize = steps.values().map(|step| step.successors.len()).sum();
+    let mut predecessor_edges: Vec<(
         DescriptorPosition,
-        Vec<(DescriptorPosition, &DescriptorFlowStep, &DescriptorFlowEdge)>,
-    )> = Vec::new();
+        DescriptorPosition,
+        &DescriptorFlowStep,
+        &DescriptorFlowEdge,
+    )> = Vec::with_capacity(total_predecessor_edges);
     for (&position, step) in steps {
         for edge in &step.successors {
-            if let Ok(target_index) = step_positions.binary_search(&edge.target) {
-                predecessors[target_index].push((position, step, edge));
-            } else {
-                match overflow_predecessors
-                    .binary_search_by_key(&edge.target, |(target_position, _)| *target_position)
-                {
-                    Ok(overflow_index) => {
-                        overflow_predecessors[overflow_index]
-                            .1
-                            .push((position, step, edge));
-                    }
-                    Err(insert_index) => {
-                        overflow_predecessors
-                            .insert(insert_index, (edge.target, vec![(position, step, edge)]));
-                    }
-                }
-            }
+            predecessor_edges.push((edge.target, position, step, edge));
         }
+    }
+    if predecessor_edges.len() > 1
+        && !predecessor_edges.is_sorted_by_key(|&(target, _, _, _)| target)
+    {
+        predecessor_edges.sort_by_key(|&(target, _, _, _)| target);
     }
 
     let mut pending = vec![location.clone()];
@@ -296,27 +285,25 @@ fn joined_with_base(
         }
 
         let mut arrivals = Vec::new();
-        let incoming_edges = if let Ok(target_index) = step_positions.binary_search(at) {
-            let list = &predecessors[target_index];
-            if list.is_empty() {
-                return None;
-            }
-            list.as_slice()
-        } else {
-            let overflow_index = overflow_predecessors
-                .binary_search_by_key(at, |(target_position, _)| *target_position)
-                .ok()?;
-            overflow_predecessors[overflow_index].1.as_slice()
-        };
-        for &(from, from_step, edge) in incoming_edges {
+        let start_index = predecessor_edges.partition_point(|&(target, _, _, _)| target < *at);
+        let mut end_index = start_index;
+        while end_index < predecessor_edges.len() && predecessor_edges[end_index].0 == *at {
+            end_index += 1;
+        }
+        if start_index == end_index {
+            return None;
+        }
+        for &(_, from, from_step, edge) in &predecessor_edges[start_index..end_index] {
             names.clear();
             for (_, lifetime) in candidate_sources(candidates, base) {
                 if let Some(surviving) = lifetime.surviving.get(&from) {
                     names.extend(surviving.iter());
                 }
             }
-            names.sort_unstable();
-            names.dedup();
+            if names.len() > 1 && !names.windows(2).all(|pair| pair[0] < pair[1]) {
+                names.sort_unstable();
+                names.dedup();
+            }
             let step_is_identity =
                 from_step.definitions.is_empty() && from_step.authority_derivations.is_empty();
             let edge_is_plain = edge.is_plain_fallthrough();
