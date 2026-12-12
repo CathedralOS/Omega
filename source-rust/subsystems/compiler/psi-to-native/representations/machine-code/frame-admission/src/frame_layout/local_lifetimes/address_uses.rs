@@ -52,6 +52,52 @@ fn load_through(
     })
 }
 
+fn enqueue_successors(
+    selected: &SelectedFunction,
+    block: usize,
+    pointer: &PhysicalOperandFootprint,
+    visited: &mut Vec<bool>,
+    pending: &mut Vec<usize>,
+    block_count: usize,
+) -> Option<()> {
+    let term = &selected.blocks[block].terminator;
+    if let SelectedTerminator::Return { instruction, .. } = term
+        && matches!(
+            instruction.kind,
+            SelectedInstructionKind::ReturnUnit | SelectedInstructionKind::ReturnScalar
+        )
+    {
+        // All return operands were checked above. No later instruction in
+        // this invocation can consume the old bits left in the register.
+        return Some(());
+    }
+    let successors = terminator_successors(term);
+    if successors.is_empty() {
+        return None;
+    }
+    if visited.is_empty() {
+        visited.resize(block_count, false);
+        pending.reserve(successors.len());
+    }
+    for edge in successors {
+        if edge.bindings.iter().any(|binding| {
+            matches!(
+                binding.transport,
+                SelectedValueTransport::Registers { argument, .. }
+                    if argument == pointer.virtual_register
+            )
+        }) {
+            return None;
+        }
+        let next = selected.block_index(edge.block)?;
+        if !visited[next] {
+            visited[next] = true;
+            pending.push(next);
+        }
+    }
+    Some(())
+}
+
 pub(super) fn confined_reads(
     function: &PostAllocationMachineFunction,
     selected: &SelectedFunction,
@@ -69,29 +115,60 @@ pub(super) fn confined_reads(
         return None;
     }
     let mut reads = Vec::new();
-    let mut pending = vec![(origin, point + 1)];
-    let mut visited = vec![false; function.blocks.len()];
     let mut budget = 4096usize;
-    while let Some((block, start)) = pending.pop() {
-        let mut killed = false;
-        for (i, inst) in function.blocks[block]
-            .instructions
-            .iter()
-            .enumerate()
-            .skip(start)
-        {
-            budget = budget.checked_sub(1)?;
-            if units.iter().any(|u| inst.implicit_unit_uses.contains(u)) {
+    let mut killed = false;
+    for (i, inst) in function.blocks[origin]
+        .instructions
+        .iter()
+        .enumerate()
+        .skip(point + 1)
+    {
+        budget = budget.checked_sub(1)?;
+        if units.iter().any(|u| inst.implicit_unit_uses.contains(u)) {
+            return None;
+        }
+        if units.iter().any(|u| inst.unit_uses.contains(u)) {
+            if !load_through(inst, pointer) {
                 return None;
             }
-            if units.iter().any(|u| inst.unit_uses.contains(u)) {
-                if start == 0 || !load_through(inst, pointer) {
-                    return None;
-                }
-                reads.push(i);
+            reads.push(i);
+        }
+        if overwritten(inst, pointer) {
+            killed = true;
+            break;
+        }
+        if units
+            .iter()
+            .any(|u| inst.unit_defs.contains(u) || inst.unit_clobbers.contains(u))
+        {
+            return None;
+        }
+    }
+    if killed {
+        return Some(reads);
+    }
+    let mut visited = Vec::new();
+    let mut pending = Vec::new();
+    enqueue_successors(
+        selected,
+        origin,
+        pointer,
+        &mut visited,
+        &mut pending,
+        function.blocks.len(),
+    )?;
+    while let Some(block) = pending.pop() {
+        let mut block_killed = false;
+        for inst in &function.blocks[block].instructions {
+            budget = budget.checked_sub(1)?;
+            if units
+                .iter()
+                .any(|u| inst.implicit_unit_uses.contains(u) || inst.unit_uses.contains(u))
+            {
+                return None;
             }
             if overwritten(inst, pointer) {
-                killed = true;
+                block_killed = true;
                 break;
             }
             if units
@@ -101,32 +178,17 @@ pub(super) fn confined_reads(
                 return None;
             }
         }
-        if killed {
+        if block_killed {
             continue;
         }
-        let term = &selected.blocks[block].terminator;
-        if let SelectedTerminator::Return { instruction, .. } = term
-            && matches!(
-                instruction.kind,
-                SelectedInstructionKind::ReturnUnit | SelectedInstructionKind::ReturnScalar
-            )
-        {
-            // All return operands were checked above. No later instruction in
-            // this invocation can consume the old bits left in the register.
-            continue;
-        }
-        let successors = terminator_successors(term);
-        if successors.is_empty() {
-            return None;
-        }
-        for edge in successors {
-            if edge.bindings.iter().any(|binding| matches!(binding.transport, SelectedValueTransport::Registers { argument, .. } if argument == pointer.virtual_register)) {return None;}
-            let next = selected.block_index(edge.block)?;
-            if !visited[next] {
-                visited[next] = true;
-                pending.push((next, 0));
-            }
-        }
+        enqueue_successors(
+            selected,
+            block,
+            pointer,
+            &mut visited,
+            &mut pending,
+            function.blocks.len(),
+        )?;
     }
     Some(reads)
 }
