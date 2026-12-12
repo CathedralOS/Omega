@@ -673,12 +673,14 @@ machine OmegaScalarCompiler::statement_arm_place_pair_goal(
     }
     machine inspect(first_statement: i32, imm_a: i32, imm_b: i32, test: i32, truth: i32) {
         let condition: i32 = self.parser.statements[test].item_index;
-        transition (self.pure_value(condition) == 1) &&
+        transition (((self.pure_value(condition) == 1) &&
             ((imm_a == 1) || (self.preserve_statement_arm_place(state, first_statement, test,
                 test - first_statement, truth, before, root_a, offset_a) == 1)) &&
             ((imm_b == 1) || (self.preserve_statement_arm_place(state, first_statement, test,
                 test - first_statement, truth, before, root_b, offset_b) == 1)) &&
-            (self.predicate_implies(goal, condition, truth) == 1) {
+            (self.predicate_implies(goal, condition, truth) == 1)) ||
+            ((imm_a == 1) && (imm_b == 1) &&
+             (self.predicate_implies_in_scope(goal, condition, truth, condition, truth, 1, 0, 1) == 1))) {
             true -> return 1
             _ -> next(first_statement, imm_a, imm_b, self.enclosing_match_edges[test])
         }
@@ -701,10 +703,12 @@ machine OmegaScalarCompiler::statement_arm_walk(
     }
     machine inspect(test: i32, truth: i32) {
         let condition: i32 = self.parser.statements[test].item_index;
-        transition (self.pure_value(condition) == 1) &&
+        transition (((self.pure_value(condition) == 1) &&
             ((immutable == 1) || (self.preserve_statement_arm_place(state, first_statement, test,
                 test - first_statement, truth, before, root, offset) == 1)) &&
-            (self.predicate_implies(goal, condition, truth) == 1) {
+            (self.predicate_implies(goal, condition, truth) == 1)) ||
+            ((immutable == 1) &&
+             (self.predicate_implies_in_scope(goal, condition, truth, condition, truth, 1, 0, 1) == 1))) {
             true -> return 1
             _ -> outer(test)
         }
