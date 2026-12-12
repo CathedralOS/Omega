@@ -80,20 +80,10 @@ public machine should_invalidate_unknown_contents(
 }
 
 public data CleanupCallMeta [copy] {
-    is_cleanup_owner: bool;
-    edge_id: u64;
+    // Zero denotes a call without a cleanup owner.
+    cleanup_edge: u64;
     action_ordinal: u64;
-    has_missing_arg_contents: bool;
-}
-
-public machine empty_cleanup_meta(
-) -> CleanupCallMeta {
-    CleanupCallMeta {
-        is_cleanup_owner: false,
-        edge_id: 0u64,
-        action_ordinal: 0u64,
-        has_missing_arg_contents: false
-    }
+    has_missing_argument_contents: bool;
 }
 
 public data CleanupValidationResult [copy] {
@@ -101,49 +91,35 @@ public data CleanupValidationResult [copy] {
     applied_count: u64;
 }
 
-machine validate_cleanup_scan(
-    calls: [CleanupCallMeta; 8],
-    len: u64,
-    target_edge: u64,
-    idx: u64,
-    has_prev: bool,
-    prev_ordinal: u64,
-    applied: u64
+// The caller passes the suffix beginning at the selected cleanup action.
+public machine validate_cleanup_sequence(
+    calls: @[CleanupCallMeta],
+    target_edge: u64
 ) -> CleanupValidationResult
-    requires len <= 8u64
-    requires idx <= len
-    requires applied <= idx
-    terminates by len - idx
+    requires target_edge != 0u64
 {
-    transition (idx < len) {
-        false -> CleanupValidationResult { valid: true, applied_count: applied },
-        true -> {
-            let call: CleanupCallMeta = calls[idx];
-            transition (call.is_cleanup_owner) {
-                false -> CleanupValidationResult { valid: false, applied_count: applied },
-                true -> {
-                    transition (call.edge_id != target_edge) {
-                        true -> CleanupValidationResult { valid: true, applied_count: applied },
-                        false -> {
-                            let non_monotonic: bool = has_prev && (prev_ordinal >= call.action_ordinal);
-                            transition (non_monotonic || call.has_missing_arg_contents) {
-                                true -> CleanupValidationResult { valid: false, applied_count: applied },
-                                false -> validate_cleanup_scan(calls, len, target_edge, idx + 1u64, true, call.action_ordinal, applied + 1u64)
-                            }
-                        }
-                    }
+    scan(calls, target_edge, 0u64)
+
+    machine scan(
+        calls: @[CleanupCallMeta],
+        target_edge: u64,
+        index: u64
+    ) -> CleanupValidationResult
+        requires index <= calls.length
+        terminates by calls.length - index
+    {
+        transition index == calls.length {
+            true -> CleanupValidationResult { valid: true, applied_count: index },
+            false -> {
+                let call: CleanupCallMeta = calls[index];
+                transition {
+                    call.cleanup_edge == 0u64 -> CleanupValidationResult { valid: false, applied_count: index },
+                    call.cleanup_edge != target_edge -> CleanupValidationResult { valid: true, applied_count: index },
+                    call.has_missing_argument_contents -> CleanupValidationResult { valid: false, applied_count: index },
+                    index > 0u64 && calls[index - 1u64].action_ordinal >= call.action_ordinal -> CleanupValidationResult { valid: false, applied_count: index },
+                    _ -> scan(calls, target_edge, index + 1u64)
                 }
             }
         }
     }
-}
-
-public machine validate_cleanup_sequence(
-    calls: [CleanupCallMeta; 8],
-    len: u64,
-    target_edge: u64
-) -> CleanupValidationResult
-    requires len <= 8u64
-{
-    validate_cleanup_scan(calls, len, target_edge, 0u64, false, 0u64, 0u64)
 }

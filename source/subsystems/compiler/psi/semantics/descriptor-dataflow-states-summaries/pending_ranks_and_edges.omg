@@ -1,6 +1,5 @@
-// 1:1 Omega port of `PendingRanks` dense bitset with `max_word` high-water mark,
-// `edge_is_passthrough`, `single_exit_cleanup_edge_in`, and
-// `edge_may_have_cleanup_calls_in` from `descriptors/dataflow/engine/states.rs`.
+// Pending ranks, passthrough classification and normal-exit cleanup selection
+// mirror descriptors/dataflow/engine/states.rs.
 // 2-word (128-rank) dense bitset mirroring `PendingRanks`.
 public data PendingRanks [copy] {
     words: [u64; 2];
@@ -133,62 +132,47 @@ public machine edge_is_passthrough(
     param_count == 0u64 && def_count == 0u64 && binding_count == 0u64
 }
 
-// Call owner kind: 0 = Operation, 1 = InvokeNoNormal, 2 = Cleanup(edge_id).
+// EdgeId is nonzero. Direct calls have no cleanup edge, encoded as zero.
 public data CallOwnerRow [copy] {
-    kind: u64;
-    edge_id: u64;
+    cleanup_edge: u64;
 }
 
-// Result of `single_exit_cleanup_edge_in`:
-// status: 0 = None, 1 = Unique(edge_id), 2 = Ambiguous.
 public data ExitCleanupResult [copy] {
-    status: u64;
-    edge_id: u64;
+    case None;
+    case Unique(edge_id: u64, first_index: u64);
+    case Ambiguous;
 }
 
-machine single_exit_loop(
-    rows: [CallOwnerRow; 4],
-    len: u64,
-    idx: u64,
-    has_found: bool,
-    found_edge: u64
-) -> ExitCleanupResult
-    requires len <= 4u64
-    requires idx <= len
-    terminates by len - idx
-{
-    transition (idx < len) {
-        false -> {
-            transition (has_found) {
-                true -> ExitCleanupResult { status: 1u64, edge_id: found_edge },
-                false -> ExitCleanupResult { status: 0u64, edge_id: 0u64 }
-            }
-        },
-        true -> {
-            let row: CallOwnerRow = rows[idx];
-            transition (row.kind == 2u64) {
-                false -> single_exit_loop(rows, len, idx + 1u64, has_found, found_edge),
-                true -> {
-                    transition (has_found) {
-                        false -> single_exit_loop(rows, len, idx + 1u64, true, row.edge_id),
-                        true -> {
-                            transition (found_edge == row.edge_id) {
-                                true -> single_exit_loop(rows, len, idx + 1u64, true, found_edge),
-                                false -> ExitCleanupResult { status: 2u64, edge_id: 0u64 }
-                            }
-                        }
-                    }
+// Keep the first action so transfer can validate the suffix directly.
+public machine single_exit_cleanup_edge(
+    owners: @[CallOwnerRow]
+) -> ExitCleanupResult {
+    scan(owners, 0u64, 0u64, 0u64)
+
+    machine scan(
+        owners: @[CallOwnerRow],
+        index: u64,
+        selected_edge: u64,
+        first_index: u64
+    ) -> ExitCleanupResult
+        requires index <= owners.length
+        terminates by owners.length - index
+    {
+        transition index == owners.length {
+            true -> {
+                transition selected_edge == 0u64 {
+                    true -> ExitCleanupResult::None,
+                    false -> ExitCleanupResult::Unique { edge_id: selected_edge, first_index: first_index }
+                }
+            },
+            false -> {
+                let edge: u64 = owners[index].cleanup_edge;
+                transition {
+                    edge == 0u64 || edge == selected_edge -> scan(owners, index + 1u64, selected_edge, first_index),
+                    selected_edge == 0u64 -> scan(owners, index + 1u64, edge, index),
+                    _ -> ExitCleanupResult::Ambiguous
                 }
             }
         }
     }
-}
-
-public machine single_exit_cleanup_edge(
-    rows: [CallOwnerRow; 4],
-    len: u64
-) -> ExitCleanupResult
-    requires len <= 4u64
-{
-    single_exit_loop(rows, len, 0u64, false, 0u64)
 }
