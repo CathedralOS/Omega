@@ -481,25 +481,26 @@ machine relax_scope_edges_loop(
     edges: @[ScopeEdgeRow],
     idx: u64,
     visited: @mutable [bool],
-    changed: bool
-) -> bool
+    unvisited: u64
+) -> u64
     requires pkg_count <= visited.length && idx <= edges.length
+    ensures result <= unvisited
     terminates by edges.length - idx
 {
     match idx < edges.length {
-        false -> changed,
+        false -> unvisited,
         true -> {
             let e: ScopeEdgeRow = edges[idx];
             let admissible: bool = e.purpose == PURPOSE_PRODUCT || e.requester_index == root_index;
             match admissible && e.requester_index < pkg_count && e.target_index < pkg_count {
-                false -> relax_scope_edges_loop(root_index, pkg_count, edges, idx + 1u64, visited, changed),
+                false -> relax_scope_edges_loop(root_index, pkg_count, edges, idx + 1u64, visited, unvisited),
                 true ->
-                    match visited[e.requester_index] && !visited[e.target_index] {
+                    match visited[e.requester_index] && !visited[e.target_index] && unvisited > 0u64 {
                         true -> {
                             visited[e.target_index] = true;
-                            relax_scope_edges_loop(root_index, pkg_count, edges, idx + 1u64, visited, true)
+                            relax_scope_edges_loop(root_index, pkg_count, edges, idx + 1u64, visited, unvisited - 1u64)
                         },
-                        false -> relax_scope_edges_loop(root_index, pkg_count, edges, idx + 1u64, visited, changed)
+                        false -> relax_scope_edges_loop(root_index, pkg_count, edges, idx + 1u64, visited, unvisited)
                     }
             }
         }
@@ -511,18 +512,20 @@ machine scope_fixpoint_loop(
     pkg_count: u64,
     edges: @[ScopeEdgeRow],
     visited: @mutable [bool],
-    rem: u64
+    unvisited: u64
 ) -> bool
     requires pkg_count <= visited.length
-    terminates by rem
+    terminates by unvisited
 {
-    match rem > 0u64 {
+    match unvisited > 0u64 {
         false -> true,
-        true ->
-            match relax_scope_edges_loop(root_index, pkg_count, edges, 0u64, visited, false) {
+        true -> {
+            let next_unvisited: u64 = relax_scope_edges_loop(root_index, pkg_count, edges, 0u64, visited, unvisited);
+            match next_unvisited < unvisited {
                 false -> true,
-                true -> scope_fixpoint_loop(root_index, pkg_count, edges, visited, rem - 1u64)
+                true -> scope_fixpoint_loop(root_index, pkg_count, edges, visited, next_unvisited)
             }
+        }
     }
 }
 
@@ -556,7 +559,7 @@ public machine compute_compilation_scope_reachable(
         true -> {
             _ = clear_visited_loop(visited, pkg_count, 0u64);
             visited[root_index] = true;
-            _ = scope_fixpoint_loop(root_index, pkg_count, edges, visited, pkg_count);
+            _ = scope_fixpoint_loop(root_index, pkg_count, edges, visited, pkg_count - 1u64);
             count_visited_loop(visited, pkg_count, 0u64, 0u64)
         }
     }

@@ -120,16 +120,17 @@ machine is_ascii_whitespace(
 machine skip_leading_ws(
     bytes: @[u8; 32],
     idx: u64,
-    end: u64,
-    rem: u64
+    end: u64
 ) -> u64
-    terminates by rem
+    requires idx <= end && end <= 32u64
+    ensures result <= end
+    terminates by end - idx
 {
-    transition (rem == 0u64 || idx >= end || idx >= 32u64) {
+    transition (idx >= end || idx >= 32u64) {
         true -> idx,
         false -> {
             transition (is_ascii_whitespace(bytes[idx])) {
-                true -> skip_leading_ws(bytes, idx + 1u64, end, rem - 1u64),
+                true -> skip_leading_ws(bytes, idx + 1u64, end),
                 false -> idx
             }
         }
@@ -139,17 +140,18 @@ machine skip_leading_ws(
 machine trim_trailing_ws(
     bytes: @[u8; 32],
     start: u64,
-    end: u64,
-    rem: u64
+    end: u64
 ) -> u64
-    terminates by rem
+    requires start <= end && end <= 32u64
+    ensures result <= end
+    terminates by end - start
 {
-    transition (rem == 0u64 || end <= start || end > 32u64) {
+    transition (end <= start || end > 32u64) {
         true -> end,
         false -> {
             let last: u64 = (end - 1u64) & 31u64;
             transition (is_ascii_whitespace(bytes[last])) {
-                true -> trim_trailing_ws(bytes, start, end - 1u64, rem - 1u64),
+                true -> trim_trailing_ws(bytes, start, end - 1u64),
                 false -> end
             }
         }
@@ -177,12 +179,12 @@ machine parse_decimal_loop(
     bytes: @[u8; 32],
     idx: u64,
     end: u64,
-    acc: u64,
-    rem: u64
+    acc: u64
 ) -> u64
-    terminates by rem
+    requires idx <= end && end <= 32u64
+    terminates by end - idx
 {
-    transition (rem == 0u64 || idx >= end || idx >= 32u64) {
+    transition (idx >= end || idx >= 32u64) {
         true -> acc,
         false -> {
             let b: u8 = bytes[idx];
@@ -196,7 +198,7 @@ machine parse_decimal_loop(
                             let scaled: u64 = acc * 10u64;
                             transition (scaled > U64_MAX_VALUE - digit) {
                                 true -> DEFAULT_CACHE_MAX_BYTES,
-                                false -> parse_decimal_loop(bytes, idx + 1u64, end, scaled + digit, rem - 1u64)
+                                false -> parse_decimal_loop(bytes, idx + 1u64, end, scaled + digit)
                             }
                         }
                     }
@@ -209,7 +211,9 @@ machine parse_decimal_loop(
 machine cap_u64(
     value: u64,
     limit: u64
-) -> u64 {
+) -> u64
+    ensures result <= limit
+{
     transition (value > limit) {
         true -> limit,
         false -> value
@@ -225,11 +229,11 @@ public machine parse_cache_max_bytes(
         false -> DEFAULT_CACHE_MAX_BYTES,
         true -> {
             let capped_len: u64 = cap_u64(raw_len, 32u64);
-            let start: u64 = skip_leading_ws(bytes, 0u64, capped_len, 32u64);
-            let end: u64 = trim_trailing_ws(bytes, start, capped_len, 32u64);
+            let start: u64 = skip_leading_ws(bytes, 0u64, capped_len);
+            let end: u64 = trim_trailing_ws(bytes, start, capped_len);
             transition (start >= end) {
                 true -> DEFAULT_CACHE_MAX_BYTES,
-                false -> parse_decimal_loop(bytes, start, end, 0u64, 32u64)
+                false -> parse_decimal_loop(bytes, start, end, 0u64)
             }
         }
     }
@@ -261,12 +265,12 @@ machine hex_nibble_ascii(
 machine format_hex_loop(
     digest: @[u8; 32],
     out: @mutable [u8; 64],
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= 32u64
+    terminates by 32 - idx
 {
-    transition (rem == 0u64 || idx >= 32u64) {
+    transition (idx >= 32u64) {
         true -> idx,
         false -> {
             let byte: u8 = digest[idx];
@@ -276,7 +280,7 @@ machine format_hex_loop(
             let dst_lo: u64 = ((idx * 2u64) + 1u64) & 63u64;
             out[dst_hi] = hex_nibble_ascii(hi);
             out[dst_lo] = hex_nibble_ascii(lo);
-            format_hex_loop(digest, out, idx + 1u64, rem - 1u64)
+            format_hex_loop(digest, out, idx + 1u64)
         }
     }
 }
@@ -285,7 +289,7 @@ public machine format_hex_digest(
     digest: @[u8; 32],
     out: @mutable [u8; 64]
 ) {
-    _ = format_hex_loop(digest, out, 0u64, 32u64);
+    _ = format_hex_loop(digest, out, 0u64);
 }
 
 public machine is_stage_entry_name(
@@ -456,18 +460,18 @@ machine collect_candidates_loop(
     idx: u64,
     candidates: @mutable [LruCandidate; 8],
     cand_len: u64,
-    total_bytes: u64,
-    rem: u64
+    total_bytes: u64
 ) -> CollectSummary
-    terminates by rem
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count || idx >= 8u64) {
         true -> CollectSummary { cand_len: cand_len, total_bytes: total_bytes },
         false -> {
             let entry: LruEntry = entries[idx];
             let usable: bool = !entry.is_stage && !entry.is_symlink && entry.is_regular_file;
             transition (usable) {
-                false -> collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len, total_bytes, rem - 1u64),
+                false -> collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len, total_bytes),
                 true -> {
                     let next_total: u64 = saturating_add_u64(total_bytes, entry.byte_len);
                     transition (!entry.is_protected && cand_len < 8u64) {
@@ -479,9 +483,9 @@ machine collect_candidates_loop(
                                 name_id: entry.name_id,
                                 byte_len: entry.byte_len
                             };
-                            collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len + 1u64, next_total, rem - 1u64)
+                            collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len + 1u64, next_total)
                         },
-                        false -> collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len, next_total, rem - 1u64)
+                        false -> collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len, next_total)
                     }
                 }
             }
@@ -493,18 +497,18 @@ machine find_min_candidate_loop(
     candidates: @[LruCandidate; 8],
     cand_len: u64,
     idx: u64,
-    best_idx: u64,
-    rem: u64
+    best_idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= cand_len
+    terminates by cand_len - idx
 {
-    transition (rem == 0u64 || idx >= cand_len || idx >= 8u64) {
+    transition (idx >= cand_len || idx >= 8u64) {
         true -> best_idx,
         false -> {
             let best_pos: u64 = best_idx & 7u64;
             transition (candidate_is_older(candidates[idx], candidates[best_pos])) {
-                true -> find_min_candidate_loop(candidates, cand_len, idx + 1u64, idx, rem - 1u64),
-                false -> find_min_candidate_loop(candidates, cand_len, idx + 1u64, best_pos, rem - 1u64)
+                true -> find_min_candidate_loop(candidates, cand_len, idx + 1u64, idx),
+                false -> find_min_candidate_loop(candidates, cand_len, idx + 1u64, best_pos)
             }
         }
     }
@@ -513,23 +517,23 @@ machine find_min_candidate_loop(
 machine sort_candidates_loop(
     candidates: @mutable [LruCandidate; 8],
     cand_len: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= cand_len
+    terminates by cand_len - idx
 {
-    transition (rem == 0u64 || idx >= cand_len || idx >= 8u64) {
+    transition (idx >= cand_len || idx >= 8u64) {
         true -> idx,
         false -> {
-            let min_pos: u64 = find_min_candidate_loop(candidates, cand_len, idx + 1u64, idx, 8u64) & 7u64;
+            let min_pos: u64 = find_min_candidate_loop(candidates, cand_len, idx + 1u64, idx) & 7u64;
             transition (min_pos != idx) {
                 true -> {
                     let tmp: LruCandidate = candidates[idx];
                     candidates[idx] = candidates[min_pos];
                     candidates[min_pos] = tmp;
-                    sort_candidates_loop(candidates, cand_len, idx + 1u64, rem - 1u64)
+                    sort_candidates_loop(candidates, cand_len, idx + 1u64)
                 },
-                false -> sort_candidates_loop(candidates, cand_len, idx + 1u64, rem - 1u64)
+                false -> sort_candidates_loop(candidates, cand_len, idx + 1u64)
             }
         }
     }
@@ -543,12 +547,12 @@ machine evict_candidates_loop(
     remaining_bytes: u64,
     evicted_bytes: u64,
     evicted_count: u64,
-    evicted_mask: u64,
-    rem: u64
+    evicted_mask: u64
 ) -> LruEvictionPlan
-    terminates by rem
+    requires idx <= cand_len
+    terminates by cand_len - idx
 {
-    transition (rem == 0u64 || idx >= cand_len || idx >= 8u64 || remaining_bytes <= target_bytes) {
+    transition (idx >= cand_len || idx >= 8u64 || remaining_bytes <= target_bytes) {
         true ->
             LruEvictionPlan {
                 total_before: remaining_bytes,
@@ -571,8 +575,7 @@ machine evict_candidates_loop(
                 next_remaining,
                 next_evicted_bytes,
                 (evicted_count & 255u64) + 1u64,
-                next_mask,
-                rem - 1u64
+                next_mask
             )
         }
     }
@@ -601,7 +604,7 @@ public machine plan_lru_eviction(
                 byte_len: 0u64
             };
             mutable candidates: [LruCandidate; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
-            let summary: CollectSummary = collect_candidates_loop(entries, count, 0u64, @mutable candidates, 0u64, 0u64, 8u64);
+            let summary: CollectSummary = collect_candidates_loop(entries, count, 0u64, @mutable candidates, 0u64, 0u64);
             let cand_len: u64 = summary.cand_len;
             let total_bytes: u64 = summary.total_bytes;
             let target: u64 = cache_high_water_bytes(max_bytes);
@@ -614,8 +617,8 @@ public machine plan_lru_eviction(
                         evicted_mask: 0u64
                     },
                 false -> {
-                    _ = sort_candidates_loop(@mutable candidates, cand_len, 0u64, 8u64);
-                    let result: LruEvictionPlan = evict_candidates_loop(@candidates, cand_len, 0u64, target, total_bytes, 0u64, 0u64, 0u64, 8u64);
+                    _ = sort_candidates_loop(@mutable candidates, cand_len, 0u64);
+                    let result: LruEvictionPlan = evict_candidates_loop(@candidates, cand_len, 0u64, target, total_bytes, 0u64, 0u64, 0u64);
                     LruEvictionPlan {
                         total_before: total_bytes,
                         target_bytes: target,
