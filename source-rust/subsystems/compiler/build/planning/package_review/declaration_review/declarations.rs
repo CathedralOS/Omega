@@ -363,7 +363,11 @@ impl<'a> PolicySource<'a> {
                 },
             );
         }
-        definitions.sort_by(|left, right| left.identity.cmp(&right.identity));
+        if definitions.len() > 1
+            && !definitions.is_sorted_by(|left, right| left.identity <= right.identity)
+        {
+            definitions.sort_by(|left, right| left.identity.cmp(&right.identity));
+        }
         Ok(definitions)
     }
 
@@ -399,7 +403,10 @@ impl<'a> PolicySource<'a> {
                 expansion: self.declared_type(alias.symbol, alias.expansion)?,
             });
         }
-        aliases.sort_by(|left, right| left.identity.cmp(&right.identity));
+        if aliases.len() > 1 && !aliases.is_sorted_by(|left, right| left.identity <= right.identity)
+        {
+            aliases.sort_by(|left, right| left.identity.cmp(&right.identity));
+        }
         Ok(aliases)
     }
 
@@ -433,8 +440,12 @@ impl<'a> PolicySource<'a> {
                     }
                     DataMember::Variant(variant) => {
                         let mut retired = variant.retired_payload_identities.clone();
-                        retired.sort_unstable();
-                        retired.dedup();
+                        if retired.len() > 1 && !retired.windows(2).all(|pair| pair[0] < pair[1]) {
+                            if !retired.is_sorted() {
+                                retired.sort_unstable();
+                            }
+                            retired.dedup();
+                        }
                         PackageReviewDataMember::Variant {
                             identity: variant.identity,
                             name: variant.name.as_str().to_owned(),
@@ -450,8 +461,14 @@ impl<'a> PolicySource<'a> {
                 });
             }
             let mut retired_identities = definition.retired_identities.clone();
-            retired_identities.sort_unstable();
-            retired_identities.dedup();
+            if retired_identities.len() > 1
+                && !retired_identities.windows(2).all(|pair| pair[0] < pair[1])
+            {
+                if !retired_identities.is_sorted() {
+                    retired_identities.sort_unstable();
+                }
+                retired_identities.dedup();
+            }
             let scope = ContractScope {
                 owner: definition.symbol,
                 subject: Some((
@@ -470,8 +487,12 @@ impl<'a> PolicySource<'a> {
                 .iter()
                 .map(|fact| self.review_fact(fact, scope))
                 .collect::<Result<Vec<_>, _>>()?;
-            invariants.sort();
-            invariants.dedup();
+            if invariants.len() > 1 && !invariants.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !invariants.is_sorted() {
+                    invariants.sort();
+                }
+                invariants.dedup();
+            }
             rows.push(PackagePolicyDataShape {
                 identity: self.nominal(definition.symbol)?,
                 kind: PackageReviewDataKind::Ordinary,
@@ -536,7 +557,9 @@ impl<'a> PolicySource<'a> {
                 members,
             });
         }
-        rows.sort_by(|left, right| left.identity.cmp(&right.identity));
+        if rows.len() > 1 && !rows.is_sorted_by(|left, right| left.identity <= right.identity) {
+            rows.sort_by(|left, right| left.identity.cmp(&right.identity));
+        }
         Ok(rows)
     }
 
@@ -567,7 +590,9 @@ impl<'a> PolicySource<'a> {
                 meaning: self.const_meaning(declaration, 0)?,
             });
         }
-        rows.sort_by(|left, right| left.identity.cmp(&right.identity));
+        if rows.len() > 1 && !rows.is_sorted_by(|left, right| left.identity <= right.identity) {
+            rows.sort_by(|left, right| left.identity.cmp(&right.identity));
+        }
         Ok(rows)
     }
 

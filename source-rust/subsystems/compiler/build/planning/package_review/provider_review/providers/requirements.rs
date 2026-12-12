@@ -71,7 +71,9 @@ impl PolicySource<'_> {
             .iter()
             .map(|service| declarations.surface_service_name(*service))
             .collect::<Result<Vec<_>, _>>()?;
-        surface_reach.sort_unstable();
+        if surface_reach.len() > 1 && !surface_reach.is_sorted() {
+            surface_reach.sort_unstable();
+        }
         // A generic method's schema names its reach over the method's own
         // parameters. The checked instance reaches that row at its arguments.
         let ceiling_matches = match source_compiler::representations::source_state::service_declarations::projection::closed_requirement_service_reach_names(
@@ -104,7 +106,9 @@ impl PolicySource<'_> {
                 entry.try_map_service(|service| declarations.surface_service_name(*service))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        invocations.sort_unstable();
+        if invocations.len() > 1 && !invocations.is_sorted() {
+            invocations.sort_unstable();
+        }
         if invocations != method.synchronous_invocations {
             return Err(unavailable(
                 "the selected requirement's complete exported contract",
@@ -488,8 +492,12 @@ impl PolicySource<'_> {
             unretained!(result.projected_qualifications, !fields_retained);
         }
         if !fields.is_empty() {
-            fields.sort_unstable();
-            fields.dedup();
+            if fields.len() > 1 && !fields.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !fields.is_sorted() {
+                    fields.sort_unstable();
+                }
+                fields.dedup();
+            }
             return Err(unavailable(format!(
                 "{} on boundary requirement `{}`",
                 fields.join(", "),

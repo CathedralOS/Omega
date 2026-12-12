@@ -134,8 +134,12 @@ impl PolicySource<'_> {
                 }
             }
         }
-        native_atoms.sort_unstable();
-        native_atoms.dedup();
+        if native_atoms.len() > 1 && !native_atoms.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !native_atoms.is_sorted() {
+                native_atoms.sort_unstable();
+            }
+            native_atoms.dedup();
+        }
         for atom in native_atoms {
             let service = module.core_unsafe_service(atom).map_err(|reason| {
                 vec![
@@ -145,9 +149,14 @@ impl PolicySource<'_> {
             })?;
             cited_services.push(service.id);
         }
-        cited_services.sort_unstable();
-        cited_services.dedup();
-        for index in 0..cited_services.len() {
+        if cited_services.len() > 1 && !cited_services.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !cited_services.is_sorted() {
+                cited_services.sort_unstable();
+            }
+            cited_services.dedup();
+        }
+        let base_cited_len = cited_services.len();
+        for index in 0..base_cited_len {
             let service = module.service(cited_services[index]).ok_or_else(|| {
                 vec![
                     Diagnostic::error("package review lost a checked Unsafe service")
@@ -156,8 +165,15 @@ impl PolicySource<'_> {
             })?;
             cited_services.extend_from_slice(&service.parents);
         }
-        cited_services.sort_unstable();
-        cited_services.dedup();
+        if cited_services.len() > base_cited_len
+            && cited_services.len() > 1
+            && !cited_services.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            if !cited_services.is_sorted() {
+                cited_services.sort_unstable();
+            }
+            cited_services.dedup();
+        }
         let purpose = package_compilation::build_declarations::DependencyPurpose::Product;
         let mut dependencies = Vec::new();
         for (alias, target) in inputs.direct_dependencies(purpose) {
@@ -187,8 +203,12 @@ impl PolicySource<'_> {
                     admits.push(*atom);
                 }
             }
-            admits.sort_unstable();
-            admits.dedup();
+            if admits.len() > 1 && !admits.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !admits.is_sorted() {
+                    admits.sort_unstable();
+                }
+                admits.dedup();
+            }
             dependencies.push(ReviewedUnsafeDependency {
                 alias: alias.to_owned(),
                 target,

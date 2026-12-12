@@ -74,18 +74,24 @@ pub(in crate::planning::package_review) fn critical_services(
             class,
         ));
     }
-    classes.sort();
-    classes.dedup();
+    if classes.len() > 1 && !classes.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !classes.is_sorted() {
+            classes.sort();
+        }
+        classes.dedup();
+    }
     Ok(classes)
 }
 
 /// Stable-sort `(key, value)` pairs by key and keep the last value for each
 /// distinct key in O(N log N) without O(N^2) sorted `Vec::insert` shifts.
 fn compact_last_by_key<K: Ord, V>(entries: &mut Vec<(K, V)>) {
-    if entries.len() <= 1 {
+    if entries.len() <= 1 || entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         return;
     }
-    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    if !entries.is_sorted_by(|left, right| left.0 <= right.0) {
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+    }
     let mut write = 0usize;
     for read in 1..entries.len() {
         if entries[write].0 == entries[read].0 {

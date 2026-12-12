@@ -105,8 +105,12 @@ fn host_services(
     if services.is_empty() {
         return Ok(Vec::new());
     }
-    services.sort_unstable();
-    services.dedup();
+    if services.len() > 1 && !services.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !services.is_sorted() {
+            services.sort_unstable();
+        }
+        services.dedup();
+    }
     const HOST_ROLES: [(&str, Role); 2] = [
         ("FilesystemHost", Role::FilesystemHostService),
         ("TimeHost", Role::TimeHostService),
@@ -190,6 +194,8 @@ pub(in crate::planning::package_review) fn candidates(
             ));
         }
     }
-    rows.sort_by_key(|row| row.binding().role());
+    if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.binding().role()) {
+        rows.sort_by_key(|row| row.binding().role());
+    }
     Ok(rows)
 }
