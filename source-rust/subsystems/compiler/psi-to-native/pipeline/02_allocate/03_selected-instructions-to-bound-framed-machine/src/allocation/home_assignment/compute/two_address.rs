@@ -53,6 +53,12 @@ impl PreparedTwoAddressPreferences {
         conflicts: &PreparedConflicts,
         block_depths: &[u32],
     ) -> Self {
+        if matches!(
+            architecture,
+            target::Architecture::Wasm32 | target::Architecture::Wasm64
+        ) {
+            return Self::empty();
+        }
         let Some(function) = selected else {
             return Self::empty();
         };
@@ -225,7 +231,6 @@ impl PreparedTwoAddressPreferences {
         for i in 0..domain_count {
             offsets[i + 1] += offsets[i];
         }
-        let mut cursors = offsets[..domain_count].to_vec();
         let mut entries = vec![
             TwoAddressHint {
                 partner: VirtualRegisterId(0),
@@ -236,7 +241,7 @@ impl PreparedTwoAddressPreferences {
         ];
         for &(a, da, b, db, weight) in &raw_edges {
             if let Some(da) = da {
-                let c = &mut cursors[da];
+                let c = &mut offsets[da];
                 entries[*c as usize] = TwoAddressHint {
                     partner: b,
                     partner_domain: db,
@@ -245,7 +250,7 @@ impl PreparedTwoAddressPreferences {
                 *c += 1;
             }
             if let Some(db) = db {
-                let c = &mut cursors[db];
+                let c = &mut offsets[db];
                 entries[*c as usize] = TwoAddressHint {
                     partner: a,
                     partner_domain: da,
@@ -254,6 +259,8 @@ impl PreparedTwoAddressPreferences {
                 *c += 1;
             }
         }
+        offsets.copy_within(0..domain_count, 1);
+        offsets[0] = 0;
         Self { offsets, entries }
     }
 
@@ -502,6 +509,24 @@ impl PreparedTwoAddressPreferences {
             &overflow_buf
         };
         let unaffected = search_mask & !affected;
+        if prepared.len() == 1 {
+            let (target_mask, compat_mask, weight) = prepared[0];
+            if weight > 0 {
+                return if target_mask != 0 {
+                    target_mask
+                } else {
+                    compat_mask
+                };
+            }
+            if weight < 0 {
+                return if unaffected != 0 {
+                    unaffected
+                } else {
+                    target_mask
+                };
+            }
+            return search_mask;
+        }
         let (mut best_score, mut best_mask) = if unaffected != 0 {
             ((0i32, 0u32), unaffected)
         } else {
@@ -585,5 +610,65 @@ mod narrow_mask_tests {
         let chosen_inactive =
             prefs.narrow_mask(0, 0b1111, &viable_masks, &[true, false], &homes, &[]);
         assert_eq!(chosen_inactive, 0b1110);
+    }
+
+    #[test]
+    fn narrow_mask_single_hint_fast_path_matches_scoring_rules() {
+        // Positive hint to assigned vreg 1 at view 1 -> picks view 1.
+        let pos_target = PreparedTwoAddressPreferences {
+            offsets: vec![0, 1],
+            entries: vec![TwoAddressHint {
+                partner: VirtualRegisterId(1),
+                partner_domain: None,
+                weight: 1,
+            }],
+        };
+        let homes = [None, Some(RegisterViewId(1))];
+        assert_eq!(
+            pos_target.narrow_mask(0, 0b1111, &[0b1111], &[true], &homes, &[]),
+            1u128 << 1
+        );
+
+        // Positive hint to unassigned active domain 1 with viable views {1, 2} -> picks {1, 2}.
+        let pos_compat = PreparedTwoAddressPreferences {
+            offsets: vec![0, 1, 1],
+            entries: vec![TwoAddressHint {
+                partner: VirtualRegisterId(1),
+                partner_domain: Some(1),
+                weight: 1,
+            }],
+        };
+        assert_eq!(
+            pos_compat.narrow_mask(
+                0,
+                0b1111,
+                &[0b1111, 0b0110],
+                &[true, true],
+                &[None, None],
+                &[]
+            ),
+            0b0110
+        );
+
+        // Negative hint where all candidate views are affected (no unaffected views) -> keeps target_mask.
+        let neg_all_affected = PreparedTwoAddressPreferences {
+            offsets: vec![0, 1, 1],
+            entries: vec![TwoAddressHint {
+                partner: VirtualRegisterId(1),
+                partner_domain: Some(1),
+                weight: -2,
+            }],
+        };
+        assert_eq!(
+            neg_all_affected.narrow_mask(
+                0,
+                0b0011,
+                &[0b0011, 0b0011],
+                &[true, true],
+                &[None, None],
+                &[0, 0b0011]
+            ),
+            0b0011
+        );
     }
 }
