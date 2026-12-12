@@ -323,15 +323,92 @@ machine lower_path_tf_call(
         _ -> 0
     };
     let is_act_try: bool = |lcor|::span_eq(src, pos, base_l, "Activation") && |lcor|::span_eq(src, op_s, op_l, "try_claim");
+    let is_quot_lift: bool = |lcor|::span_eq(src, pos, base_l, "Quotient") && |lcor|::span_eq(src, op_s, op_l, "lift");
+    let is_quot_define: bool = |lcor|::span_eq(src, pos, base_l, "Quotient") && |lcor|::span_eq(src, op_s, op_l, "define");
     let has_parens: bool = ac.next_tok > i + 4 && ac.next_tok < 4094 && |lcor|::tok_kind(ts, ac.next_tok) == |lex|::TOK_LPAREN && args_s > 0 && args_s <= ac.end_byte;
     transition {
         has_parens && is_act_try -> |lact|::lower_act_try_claim(src, prog, mono, prov, ts, args_s, ac.end_byte, ac.next_tok + 1, pos, base, ir),
+        has_parens && (is_quot_lift || is_quot_define) ->
+            do_quotient_call(src, prog, mono, prov, ts, is_quot_lift, args_s, ac.end_byte, ac.next_tok + 1, pos, base, expected_ty, ir),
         has_parens && tr_did > 0 && tr_did < |arena|::MAX_DECLS ->
             do_trait_ev_call(src, prog, mono, prov, ts, tr_did, op_s, op_l, args_s, ac.end_byte, ac.next_tok + 1, pos, base, expected_ty, ir),
         has_parens && bnd_did > 0 && bnd_did < |arena|::MAX_DECLS ->
             do_bnd_tf_call(src, prog, mono, prov, ts, bnd_did, op_s, op_l, args_s, ac.end_byte, ac.next_tok + 1, pos, base, expected_ty, ir),
         has_parens -> do_generic_member_call(src, prog, mono, prov, ts, pos, base_l, op_s, op_l, args_s, ac.end_byte, ac.next_tok + 1, base, expected_ty, ir),
         _ -> |lcor|::err_expr_d(ir, 157, pos)
+    }
+
+    machine do_quotient_call(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        is_lift: bool,
+        args_s: u64,
+        args_e: u64,
+        arg_i: u64,
+        pos: u64,
+        base: u64,
+        expected_ty: u16,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        transition args_s < args_e && args_e <= src.length {
+            true -> parse_quot_args(src, prog, mono, prov, ts, is_lift, args_s, args_e, arg_i, pos, base, expected_ty, ir),
+            _ -> |lcor|::err_expr_d(ir, 157, pos)
+        }
+        machine parse_quot_args(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            prov: @|ptab|::ProviderTable,
+            ts: @|lex|::TokenStream,
+            is_lift: bool,
+            args_s: u64,
+            args_e: u64,
+            arg_i: u64,
+            pos: u64,
+            base: u64,
+            expected_ty: u16,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::ExprResult
+            requires args_s < args_e, args_e <= src.length
+            terminates?
+        {
+            let rep_s: u64 = |mcor|::trim_start(src, args_s, args_e);
+            let comma1: u64 = |mcor|::find_top_byte(src, rep_s, args_e, 44);
+            let rep_e: u64 = |mcor|::trim_end(src, rep_s, comma1);
+            let has_second: bool = comma1 < args_e;
+            let resp_s0: u64 = match has_second {
+                true -> comma1 + 1,
+                _ -> args_e
+            };
+            let resp_s: u64 = |mcor|::trim_start(src, resp_s0, args_e);
+            let comma2: u64 = |mcor|::find_top_byte(src, resp_s, args_e, 44);
+            let resp_e: u64 = |mcor|::trim_end(src, resp_s, comma2);
+            let has_third: bool = comma2 < args_e;
+            let tr_s0: u64 = match has_third {
+                true -> comma2 + 1,
+                _ -> args_e
+            };
+            let tr_s: u64 = |mcor|::trim_start(src, tr_s0, args_e);
+            let tr_e: u64 = |mcor|::trim_end(src, tr_s, args_e);
+            let rep_did: u64 = match rep_e > rep_s {
+                true -> |lcor|::lookup_machine_decl(src, prog, ir.decl_id, rep_s, rep_e - rep_s),
+                _ -> 0
+            };
+            let resp_did: u64 = match has_second && resp_e > resp_s {
+                true -> |lcor|::lookup_machine_decl(src, prog, ir.decl_id, resp_s, resp_e - resp_s),
+                _ -> 0
+            };
+            let tr_ok: bool = !has_third || (is_lift && tr_e > tr_s && |lcor|::lookup_machine_decl(src, prog, ir.decl_id, tr_s, tr_e - tr_s) > 0);
+            transition rep_did > 0 && rep_did < |arena|::MAX_DECLS && resp_did > 0 && resp_did < |arena|::MAX_DECLS && tr_ok {
+                true -> |lcal|::lower_call_by_id(src, prog, mono, prov, ts, arg_i, rep_did, pos, base, expected_ty, ir),
+                _ -> |lcor|::err_expr_d(ir, 157, pos)
+            }
+        }
     }
 
     machine do_bnd_tf_call(
@@ -1943,6 +2020,7 @@ public machine lower_qualified_atom(
         n_l: u64,
         pos: u64,
         base: u64,
+        expected_ty: u16,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
@@ -1970,7 +2048,7 @@ public machine lower_qualified_atom(
         };
         transition vmode > 0 {
             true -> lower_reflect_visit_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, cur_fid, vmode, pos, base, ir),
-            _ -> do_simple_rq(src, prog, mono, ts, arg_i, args_s, args_e, qk, pos, ir)
+            _ -> do_simple_rq(src, prog, mono, ts, arg_i, args_s, args_e, qk, pos, expected_ty, ir)
         }
         machine do_simple_rq(
             src: @[u8],
@@ -1982,6 +2060,7 @@ public machine lower_qualified_atom(
             args_e: u64,
             qk: u64,
             pos: u64,
+            expected_ty: u16,
             ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             terminates?
@@ -1999,8 +2078,9 @@ public machine lower_qualified_atom(
                     }
             };
             let ok_rp: bool = qk > 0 && rt.ok && arg_i < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arg_i) == |lex|::TOK_RPAREN;
-            let rty: u16 = match qk == |psi|::REFLECT_Q_TYPE_KEY {
-                true -> |psi|::TY_TYPE_KEY,
+            let rty: u16 = match {
+                qk == |psi|::REFLECT_Q_TYPE_KEY -> |psi|::TY_TYPE_KEY,
+                qk == |psi|::REFLECT_Q_SCHEMA && |psi|::is_data_type(expected_ty) -> expected_ty,
                 _ -> |psi|::TY_U64
             };
             transition ok_rp {
@@ -2869,7 +2949,8 @@ public machine lower_qualified_atom(
         terminates?
     {
         transition {
-            |lcal|::is_reflect_alias(src, a_s, a_l) -> lower_reflect_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, cur_fid, n_s, n_l, pos, base, ir),
+            |lcal|::is_reflect_alias(src, a_s, a_l) ->
+                lower_reflect_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, cur_fid, n_s, n_l, pos, base, expected_ty, ir),
             is_access_alias(src, a_s, a_l) -> lower_access_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, n_s, n_l, pos, base, expected_ty, ir),
             is_layout_alias(src, a_s, a_l) && (|lcor|::span_eq(src, n_s, n_l, "read") || |lcor|::span_eq(src, n_s, n_l, "write") || |lcor|::span_eq(src, n_s, n_l, "take") || |lcor|::span_eq(src, n_s, n_l, "swap")) ->
                 |lcal|::lower_layout_acc_tf(src, prog, mono, prov, ts, arg_i, args_s, args_e, n_s, n_l, pos, base, expected_ty, ir),

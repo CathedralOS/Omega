@@ -1441,6 +1441,38 @@ machine tws_step_resolve(
         let gp_idx: u64 = |mcor|::find_non_lt_gparam(src, prog, cur_s.template_decl, |arena|::GPARAM_TYPE, s, l);
         transition gp_idx > 0 && gp_idx <= (cur_s.arg_count as u64) && gp_idx <= 16 {
             true -> from_sub(prog, stk, @cur_s, gp_idx - 1),
+            _ -> try_enclosing_sub(src, prog, mono, stk, cur_s.template_decl, s, l)
+        }
+    }
+
+    machine try_enclosing_sub(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        tpl_did: u64,
+        s: u64,
+        l: u64
+    )
+        terminates?
+    {
+        let par_did: u64 = match tpl_did > 0 && tpl_did < |arena|::MAX_DECLS {
+            true -> prog.decls[tpl_did].parent_decl,
+            _ -> 0
+        };
+        let par_mid: u64 = match par_did > 0 && par_did < |arena|::MAX_DECLS {
+            true -> prog.decls[par_did].mono_id,
+            _ -> 0
+        };
+        transition par_mid > 0 && par_mid <= mono.mono_count && par_mid < |mcor|::MAX_MONOS {
+            true -> {
+                let par_s: |mcor|::TypeSubst = |mcor|::load_subst(mono, par_mid);
+                let pgp_idx: u64 = |mcor|::find_non_lt_gparam(src, prog, par_s.template_decl, |arena|::GPARAM_TYPE, s, l);
+                transition pgp_idx > 0 && pgp_idx <= (par_s.arg_count as u64) && pgp_idx <= 16 {
+                    true -> from_sub(prog, stk, @par_s, pgp_idx - 1),
+                    _ -> do_plain_decl(src, prog, mono, stk, s, l)
+                }
+            },
             _ -> do_plain_decl(src, prog, mono, stk, s, l)
         }
     }

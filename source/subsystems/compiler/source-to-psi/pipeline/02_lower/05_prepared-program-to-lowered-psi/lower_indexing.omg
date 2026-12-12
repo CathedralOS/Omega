@@ -1612,7 +1612,7 @@ machine lower_contract_plain_leaf(
         transition {
             lp > 0 && lp < 128 -> emit_local_rd(prog, i + 1, lp, exp_ty, pos, ir),
             is_sum && data_did > 0 && data_did < |arena|::MAX_DECLS && pid > 0 && pid < |psi|::MAX_PLACES ->
-                try_sum_df(src, prog, i, pos, len, exp_ty, data_did, pid, ir),
+                try_sum_df(src, prog, i, pos, len, exp_ty, data_did, pid, rval_sub, ir),
             !is_sum -> try_rec_df(src, prog, i, pos, len, exp_ty, data_did, pid, res_vid, rval_sub, ir),
             _ -> try_const(src, prog, i, pos, len, exp_ty, prog.mods.active_fid, data_did, rval_sub, ir)
         }
@@ -1625,6 +1625,7 @@ machine lower_contract_plain_leaf(
             exp_ty: u16,
             data_did: u64,
             pid: u64,
+            rval_sub: @|mcor|::TypeSubst,
             ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires i < |lex|::TOK_LAST, data_did < |arena|::MAX_DECLS, pid < |psi|::MAX_PLACES
@@ -1636,7 +1637,7 @@ machine lower_contract_plain_leaf(
                 true -> hint - 1,
                 _ -> 0
             };
-            walk_sv(src, prog, i, pos, len, exp_ty, pid, d.first_member, d.member_count, ir, start_vk)
+            walk_sv(src, prog, i, pos, len, exp_ty, data_did, pid, d.first_member, d.member_count, rval_sub, ir, start_vk)
             machine walk_sv(
                 src: @[u8],
                 prog: @|pops|::ProgramArena,
@@ -1644,9 +1645,11 @@ machine lower_contract_plain_leaf(
                 pos: u64,
                 len: u64,
                 exp_ty: u16,
+                data_did: u64,
                 pid: u64,
                 fv: u64,
                 vc: u64,
+                rval_sub: @|mcor|::TypeSubst,
                 ir: @mutable |psi|::TerminalMachine,
                 vk: u64
             ) -> |lcor|::ExprResult
@@ -1654,8 +1657,8 @@ machine lower_contract_plain_leaf(
                 terminates?
             {
                 transition vk < vc && fv <= |arena|::MAX_VARIANTS && vk < 64 && fv + vk < |arena|::MAX_VARIANTS {
-                    true -> walk_sp(src, prog, i, pos, len, exp_ty, pid, fv, vc, ir, vk, prog.variants[fv + vk], 0),
-                    _ -> |lcor|::err_expr_d(ir, 112, pos)
+                    true -> walk_sp(src, prog, i, pos, len, exp_ty, data_did, pid, fv, vc, rval_sub, ir, vk, prog.variants[fv + vk], 0),
+                    _ -> try_const(src, prog, i, pos, len, exp_ty, prog.mods.active_fid, data_did, rval_sub, ir)
                 }
             }
             machine walk_sp(
@@ -1665,9 +1668,11 @@ machine lower_contract_plain_leaf(
                 pos: u64,
                 len: u64,
                 exp_ty: u16,
+                data_did: u64,
                 pid: u64,
                 fv: u64,
                 vc: u64,
+                rval_sub: @|mcor|::TypeSubst,
                 ir: @mutable |psi|::TerminalMachine,
                 vk: u64,
                 v: |ptab|::Variant,
@@ -1677,8 +1682,8 @@ machine lower_contract_plain_leaf(
                 terminates?
             {
                 transition pk < v.field_count && v.first_field <= |arena|::MAX_MEMBERS && pk < |arena|::MAX_MEMBERS && pk < |arena|::MAX_MEMBERS - v.first_field {
-                    true -> chk_sp(src, prog, i, pos, len, exp_ty, pid, fv, vc, ir, vk, v, pk, v.first_field + pk),
-                    _ -> walk_sv(src, prog, i, pos, len, exp_ty, pid, fv, vc, ir, vk + 1)
+                    true -> chk_sp(src, prog, i, pos, len, exp_ty, data_did, pid, fv, vc, rval_sub, ir, vk, v, pk, v.first_field + pk),
+                    _ -> walk_sv(src, prog, i, pos, len, exp_ty, data_did, pid, fv, vc, rval_sub, ir, vk + 1)
                 }
             }
             machine chk_sp(
@@ -1688,9 +1693,11 @@ machine lower_contract_plain_leaf(
                 pos: u64,
                 len: u64,
                 exp_ty: u16,
+                data_did: u64,
                 pid: u64,
                 fv: u64,
                 vc: u64,
+                rval_sub: @|mcor|::TypeSubst,
                 ir: @mutable |psi|::TerminalMachine,
                 vk: u64,
                 v: |ptab|::Variant,
@@ -1712,7 +1719,7 @@ machine lower_contract_plain_leaf(
                 };
                 transition eq && pvid > 0 && pvid < |psi|::MAX_VALS {
                     true -> ret_res(prog, i + 1, pvid, exp_ty, pos, ir),
-                    _ -> walk_sp(src, prog, i, pos, len, exp_ty, pid, fv, vc, ir, vk, v, pk + 1)
+                    _ -> walk_sp(src, prog, i, pos, len, exp_ty, data_did, pid, fv, vc, rval_sub, ir, vk, v, pk + 1)
                 }
             }
         }

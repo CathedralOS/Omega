@@ -7139,7 +7139,7 @@ public machine lower_nonscalar_const_ref(
     terminates?
 {
     transition cid > 0 && cid < |arena|::MAX_DECLS {
-        true -> eval_c(src, prog, mono, prov, cid, next_i, pos, expected_ty, ir),
+        true -> eval_c(src, prog, mono, prov, cid, next_i, pos, expected_ty, 0, ir),
         _ -> |lcor|::err_expr_d(ir, 134, pos)
     }
     machine eval_c(
@@ -7151,6 +7151,7 @@ public machine lower_nonscalar_const_ref(
         next_i: u64,
         pos: u64,
         expected_ty: u16,
+        depth: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires cid < |arena|::MAX_DECLS
@@ -7159,8 +7160,8 @@ public machine lower_nonscalar_const_ref(
         let d: |ptab|::Decl = prog.decls[cid];
         let s: u64 = d.alias_type_start;
         let l: u64 = d.alias_type_len;
-        transition l > 0 && s <= src.length && l <= src.length - s {
-            true -> lex_and_lower(src, prog, mono, prov, cid, d, s, l, next_i, pos, expected_ty, ir),
+        transition depth < 8 && l > 0 && s <= src.length && l <= src.length - s {
+            true -> lex_and_lower(src, prog, mono, prov, cid, d, s, l, next_i, pos, expected_ty, depth, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
         }
     }
@@ -7176,6 +7177,7 @@ public machine lower_nonscalar_const_ref(
         next_i: u64,
         pos: u64,
         expected_ty: u16,
+        depth: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires s <= src.length, l <= src.length - s, l > 0
@@ -7211,6 +7213,17 @@ public machine lower_nonscalar_const_ref(
         let is_q_rec: bool = is_q && |lcor|::tok_kind(@cts, 6) == |lex|::TOK_LBRACE;
         let is_u_rec: bool = lex_ok && k0 == |lex|::TOK_IDENT && |lcor|::tok_kind(@cts, 2) == |lex|::TOK_LBRACE;
         let is_u_sum: bool = lex_ok && k0 == |lex|::TOK_IDENT && |lcor|::tok_kind(@cts, 2) == |lex|::TOK_COLON2 && |lcor|::tok_kind(@cts, 3) == |lex|::TOK_IDENT;
+        let is_const_alias: bool = lex_ok && k0 == |lex|::TOK_IDENT && |lcor|::tok_kind(@cts, 2) == |lex|::TOK_EOF;
+        let alias_cid: u64 = match is_const_alias {
+            true -> |arena|::lookup_decl_scoped(src, prog, 0, cfid, |arena|::DECL_CONST, false, |lcor|::tok_abs_start(@cts, 1, s), |lcor|::tok_len(@cts, 1)),
+            _ -> 0
+        };
+        let is_u_call: bool = lex_ok && k0 == |lex|::TOK_IDENT && |lcor|::tok_kind(@cts, 2) == |lex|::TOK_LPAREN;
+        let call_did: u64 = match is_u_call {
+            true -> |arena|::lookup_decl_scoped(src, prog, 0, cfid, |arena|::DECL_MACHINE, false, |lcor|::tok_abs_start(@cts, 1, s), |lcor|::tok_len(@cts, 1)),
+            _ -> 0
+        };
+        let call_pure: bool = call_did > 0 && call_did < |arena|::MAX_DECLS && prog.decls[call_did].req_count == 0;
         let raw_q_sdid: u64 = match is_q_sum {
             true ->
                 |lali|::lookup_data_or_alias_qual(
@@ -7234,20 +7247,29 @@ public machine lower_nonscalar_const_ref(
             _ -> raw_q_sdid
         };
         let int_width: u64 = |psi|::int_bit_width(decl.elem_type);
-        let res: |lcor|::ExprResult = match {
-            array_literal && decl.ok && decl_ty == |psi|::TY_ARRAY && decl.array_len > 0 && decl.array_len <= 32 && int_width > 1 && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_ARRAY) ->
-                lower_sequence_lit(src, prog, mono, @cts, 1, decl.elem_type, false, decl.array_len, true, pos, s, ir),
-            type_ok && is_q_sum && q_sdid > 0 && q_sdid < |arena|::MAX_DECLS && closed_const_case(@cts, 8) ->
-                lower_inline_sum_case_by_did(src, prog, mono, prov, @cts, q_sdid, 7, pos, s, decl_ty, ir),
-            type_ok && ((is_q_rec && closed_const_fields(@cts, 7)) || (is_u_rec && closed_const_fields(@cts, 3))) ->
-                lower_inline_record_lit(src, prog, mono, prov, @cts, 1, s, decl_ty, ir),
-            type_ok && is_u_sum && closed_const_case(@cts, 4) -> lower_inline_sum_case(src, prog, mono, prov, @cts, 1, s, decl_ty, ir),
-            _ -> |lcor|::err_expr_d(ir, 134, pos)
-        };
-        prog.mods.active_fid = prev_fid;
-        transition res.val_id > 0 && |lcor|::tok_kind(@cts, res.next_tok) == |lex|::TOK_EOF {
-            true -> |lcor|::ExprResult { val_id: res.val_id, type_id: res.type_id, next_tok: next_i },
-            _ -> |lcor|::err_expr_d(ir, 134, pos)
+        transition type_ok && is_const_alias && alias_cid > 0 && alias_cid < |arena|::MAX_DECLS && alias_cid != cid {
+            true -> {
+                prog.mods.active_fid = prev_fid;
+                eval_c(src, prog, mono, prov, alias_cid, next_i, pos, expected_ty, depth + 1, ir)
+            },
+            _ -> {
+                let res: |lcor|::ExprResult = match {
+                    array_literal && decl.ok && decl_ty == |psi|::TY_ARRAY && decl.array_len > 0 && decl.array_len <= 32 && int_width > 1 && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_ARRAY) ->
+                        lower_sequence_lit(src, prog, mono, @cts, 1, decl.elem_type, false, decl.array_len, true, pos, s, ir),
+                    type_ok && is_q_sum && q_sdid > 0 && q_sdid < |arena|::MAX_DECLS && closed_const_case(@cts, 8) ->
+                        lower_inline_sum_case_by_did(src, prog, mono, prov, @cts, q_sdid, 7, pos, s, decl_ty, ir),
+                    type_ok && ((is_q_rec && closed_const_fields(@cts, 7)) || (is_u_rec && closed_const_fields(@cts, 3))) ->
+                        lower_inline_record_lit(src, prog, mono, prov, @cts, 1, s, decl_ty, ir),
+                    type_ok && is_u_sum && closed_const_case(@cts, 4) -> lower_inline_sum_case(src, prog, mono, prov, @cts, 1, s, decl_ty, ir),
+                    type_ok && call_pure -> |lcac|::lower_acyclic_call(src, prog, mono, @cts, 1, s, decl_ty, ir),
+                    _ -> |lcor|::err_expr_d(ir, 134, pos)
+                };
+                prog.mods.active_fid = prev_fid;
+                transition res.val_id > 0 && |lcor|::tok_kind(@cts, res.next_tok) == |lex|::TOK_EOF {
+                    true -> |lcor|::ExprResult { val_id: res.val_id, type_id: res.type_id, next_tok: next_i },
+                    _ -> |lcor|::err_expr_d(ir, 134, pos)
+                }
+            }
         }
     }
 }
