@@ -91,12 +91,12 @@ machine validate_relative_loop(
     idx: u64,
     end: u64,
     seg_len: u64,
-    seg_dots: u64,
-    rem: u64
+    seg_dots: u64
 ) -> bool
-    terminates by rem
+    requires idx <= end
+    terminates by end - idx
 {
-    transition (rem == 0u64 || idx >= end || end > 64u64) {
+    transition (idx >= end || end > 64u64) {
         true -> {
             seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
         },
@@ -106,15 +106,15 @@ machine validate_relative_loop(
                 true -> {
                     transition (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
                         true -> false,
-                        false -> validate_relative_loop(src, idx + 1u64, end, 0u64, 0u64, rem - 1u64)
+                        false -> validate_relative_loop(src, idx + 1u64, end, 0u64, 0u64)
                     }
                 },
                 false -> {
                     transition (is_portable_path_byte(b) && seg_len < 64u64 && seg_dots < 64u64) {
                         true -> {
                             transition (b == 46u8) {
-                                true -> validate_relative_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64, rem - 1u64),
-                                false -> validate_relative_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots, rem - 1u64)
+                                true -> validate_relative_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64),
+                                false -> validate_relative_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots)
                             }
                         },
                         false -> false
@@ -130,7 +130,7 @@ public machine parse_source_relative_path(
 ) -> u64 {
     transition (path.len > 0u64 && path.len <= 64u64) {
         true -> {
-            transition (validate_relative_loop(@path.bytes, 0u64, path.len, 0u64, 0u64, path.len)) {
+            transition (validate_relative_loop(@path.bytes, 0u64, path.len, 0u64, 0u64)) {
                 true -> LOCAL_OK,
                 false -> ERR_INVALID_RELATIVE_PATH
             }
@@ -142,16 +142,16 @@ public machine parse_source_relative_path(
 machine has_nul_loop(
     src: @[u8; 64],
     idx: u64,
-    end: u64,
-    rem: u64
+    end: u64
 ) -> bool
-    terminates by rem
+    requires idx <= end
+    terminates by end - idx
 {
-    transition (rem > 0u64 && idx < end && end <= 64u64) {
+    transition (idx < end && end <= 64u64) {
         true -> {
             transition (src[idx] == 0u8) {
                 true -> true,
-                false -> has_nul_loop(src, idx + 1u64, end, rem - 1u64)
+                false -> has_nul_loop(src, idx + 1u64, end)
             }
         },
         false -> false
@@ -165,12 +165,12 @@ machine validate_canonical_abs_loop(
     idx: u64,
     end: u64,
     seg_len: u64,
-    seg_dots: u64,
-    rem: u64
+    seg_dots: u64
 ) -> bool
-    terminates by rem
+    requires idx <= end
+    terminates by end - idx
 {
-    transition (rem == 0u64 || idx >= end || end > 64u64) {
+    transition (idx >= end || end > 64u64) {
         true -> {
             seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
         },
@@ -180,15 +180,15 @@ machine validate_canonical_abs_loop(
                 true -> {
                     transition (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
                         true -> false,
-                        false -> validate_canonical_abs_loop(src, idx + 1u64, end, 0u64, 0u64, rem - 1u64)
+                        false -> validate_canonical_abs_loop(src, idx + 1u64, end, 0u64, 0u64)
                     }
                 },
                 false -> {
                     transition (seg_len < 64u64 && seg_dots < 64u64) {
                         true -> {
                             transition (b == 46u8) {
-                                true -> validate_canonical_abs_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64, rem - 1u64),
-                                false -> validate_canonical_abs_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots, rem - 1u64)
+                                true -> validate_canonical_abs_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64),
+                                false -> validate_canonical_abs_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots)
                             }
                         },
                         false -> false
@@ -209,7 +209,7 @@ public machine validate_external_canonical_path(
                 component_passes: 0u64
             },
         false -> {
-            transition (has_nul_loop(@path.bytes, 0u64, path.len, path.len) || path.bytes[0u64] != 47u8) {
+            transition (has_nul_loop(@path.bytes, 0u64, path.len) || path.bytes[0u64] != 47u8) {
                 true -> CanonicalPathResult {
                         err: ERR_INVALID_CANONICAL_PATH,
                         norm_allocs: 0u64,
@@ -219,7 +219,7 @@ public machine validate_external_canonical_path(
                     transition (path.len == 1u64) {
                         true -> CanonicalPathResult { err: LOCAL_OK, norm_allocs: 1u64, component_passes: 1u64 },
                         false -> {
-                            transition (validate_canonical_abs_loop(@path.bytes, 1u64, path.len, 0u64, 0u64, path.len - 1u64)) {
+                            transition (validate_canonical_abs_loop(@path.bytes, 1u64, path.len, 0u64, 0u64)) {
                                 true -> CanonicalPathResult { err: LOCAL_OK, norm_allocs: 1u64, component_passes: 1u64 },
                                 false -> CanonicalPathResult {
                                         err: ERR_INVALID_CANONICAL_PATH,
@@ -301,27 +301,22 @@ machine lower_hex_digit(
 machine decode_hex32_loop(
     hex: @[u8; 64],
     out: @mutable [u8; 32],
-    pair_idx: u64,
-    rem: u64
+    pair_idx: u64
 ) -> bool
-    terminates by rem
+    requires pair_idx <= 32u64
+    terminates by 32 - pair_idx
 {
-    transition (rem == 0u64) {
+    transition (pair_idx >= 32u64) {
         true -> true,
         false -> {
-            transition (pair_idx < 32u64) {
+            let hi_pos: u64 = pair_idx * 2u64;
+            let lo_pos: u64 = hi_pos + 1u64;
+            let hi: u8 = hex_val(hex[hi_pos]);
+            let lo: u8 = hex_val(hex[lo_pos]);
+            transition (hi < 16u8 && lo < 16u8) {
                 true -> {
-                    let hi_pos: u64 = pair_idx * 2u64;
-                    let lo_pos: u64 = hi_pos + 1u64;
-                    let hi: u8 = hex_val(hex[hi_pos]);
-                    let lo: u8 = hex_val(hex[lo_pos]);
-                    transition (hi < 16u8 && lo < 16u8) {
-                        true -> {
-                            out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
-                            decode_hex32_loop(hex, out, pair_idx + 1u64, rem - 1u64)
-                        },
-                        false -> false
-                    }
+                    out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
+                    decode_hex32_loop(hex, out, pair_idx + 1u64)
                 },
                 false -> false
             }
@@ -336,7 +331,7 @@ public machine parse_domain_digest_hex(
     mutable out: [u8; 32] = zero32();
     transition (hex_len == 64u64) {
         true -> {
-            transition (decode_hex32_loop(hex, @mutable out, 0u64, 32u64)) {
+            transition (decode_hex32_loop(hex, @mutable out, 0u64)) {
                 true -> Digest32Result { err: LOCAL_OK, bytes: out, heap_allocs: 0u64 },
                 false -> Digest32Result { err: ERR_INVALID_DIGEST, bytes: zero32(), heap_allocs: 0u64 }
             }
@@ -348,18 +343,18 @@ public machine parse_domain_digest_hex(
 machine encode_hex32_loop(
     src: @[u8; 32],
     out: @mutable [u8; 64],
-    idx: u64,
-    rem: u64
+    idx: u64
 )
-    terminates by rem
+    requires idx <= 32u64
+    terminates by 32 - idx
 {
-    transition (rem > 0u64 && idx < 32u64) {
+    transition (idx < 32u64) {
         true -> {
             let b: u8 = src[idx];
             let hi_pos: u64 = idx * 2u64;
             out[hi_pos] = lower_hex_digit(b >> 4u8);
             out[hi_pos + 1u64] = lower_hex_digit(b);
-            encode_hex32_loop(src, out, idx + 1u64, rem - 1u64)
+            encode_hex32_loop(src, out, idx + 1u64)
         },
         false -> {
         }
@@ -435,6 +430,6 @@ public machine encode_domain_digest_hex(
         0u8,
         0u8
     ];
-    encode_hex32_loop(src, @mutable out, 0u64, 32u64);
+    encode_hex32_loop(src, @mutable out, 0u64);
     out
 }
