@@ -1220,11 +1220,30 @@ public machine lower_qualified_atom(
         let is_mem_tf: bool = k5 == |lex|::TOK_COLON2 && (k6 == |lex|::TOK_IDENT || k6 == |lex|::TOK_WRITE) && i < 4083 && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_COLON2
             && |lcor|::tok_kind(ts, i + 8) == |lex|::TOK_LT;
         let is_q_sum: bool = !is_mem_tf && is_qual_sum_variant(src, prog, ts, i, cur_fid, a_s, a_l, n_s, n_l, base);
+        let float_type: u16 = match {
+            |lcor|::span_eq(src, n_s, n_l, "F32") -> |psi|::TY_F32,
+            |lcor|::span_eq(src, n_s, n_l, "F64") -> |psi|::TY_F64,
+            _ -> |psi|::TY_NONE
+        };
         transition {
             is_mem_tf -> lower_path_tf_call(src, prog, mono, prov, ts, i + 4, base, expected_ty, ir),
             k5 == |lex|::TOK_COLON2 && k6 == |lex|::TOK_LT ->
                 do_q_tf_call(src, prog, mono, prov, ts, i + 6, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
             is_q_sum && i < 4087 -> do_q_sum_case(src, prog, mono, prov, ts, i + 6, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
+            float_type != |psi|::TY_NONE && k5 == |lex|::TOK_COLON2 && k6 == |lex|::TOK_IDENT && i < 4086 && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_LPAREN && |arena|::is_omega_module_alias(src, prog, cur_fid, a_s, a_l, "language/core/float/float_operations.omg") ->
+                |lpth|::lower_named_float_call(
+                    src,
+                    prog,
+                    ts,
+                    float_type,
+                    |lcor|::tok_abs_start(ts, i + 6, base),
+                    |lcor|::tok_len(ts, i + 6),
+                    i + 8,
+                    pos,
+                    base,
+                    expected_ty,
+                    ir
+                ),
             k5 == |lex|::TOK_COLON2 && (k6 == |lex|::TOK_IDENT || k6 == |lex|::TOK_WRITE) && i < 4086 && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_LPAREN ->
                 |lpth|::lower_path_call(
                     src,

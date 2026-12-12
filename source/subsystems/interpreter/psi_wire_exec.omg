@@ -5,6 +5,27 @@ use {compiler_psi}/psi.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
 
+// Wire integers occupy the low bits of the carrier. Restore the sign before
+// a widening operation observes the whole word, including conversion to IEEE.
+machine extend_integer_payload(
+    payload: u64,
+    width: u64,
+    signed: bool
+) -> u64 {
+    transition signed && width > 0 && width < 64 {
+        true -> {
+            let sign_bit: u64 = |pw_cod|::shl_w(1u64, width - 1);
+            let mask: u64 = |pw_cod|::sub_w(|pw_cod|::shl_w(1u64, width), 1);
+            let low: u64 = payload & mask;
+            match (low & sign_bit) != 0 {
+                true -> low | (~mask),
+                _ -> low
+            }
+        },
+        _ -> payload
+    }
+}
+
 public machine decode_blk_row(
     buf: @mutable |pw_cod|::PsiBuffer,
     m: @mutable |pw_cod|::PsiModule,
@@ -1096,7 +1117,6 @@ public machine eval_simple_op(
     {
         let is_sig: bool = (imm & 256) != 0;
         let src_w: u64 = imm & 255;
-        let is_id: bool = !is_sig || src_w == 0 || src_w >= 64;
         let agg_f: bool = |pw_cod|::get_val_agg(st, f, a0) != 0 || (|pw_cod|::is_agg_ir_type_id(rty) && !|pw_cod|::is_boundary_stub_m(m, rty));
         let ptr_f: u8 = |pw_cod|::get_val_ptr(st, f, a0);
         transition {
@@ -1115,17 +1135,7 @@ public machine eval_simple_op(
                 true
             },
             imm == 0 && ptr_f != 0 && (|psi|::is_borrow_type(rty) || rty == |psi|::TY_ADDRESS) -> do_set_ptr(st, f, dst, v0, ptr_f),
-            is_id -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, v0)),
-            _ -> {
-                let sbit: u64 = |pw_cod|::shl_w(1u64, |pw_cod|::sub_w(src_w, 1));
-                let lmask: u64 = |pw_cod|::sub_w(|pw_cod|::shl_w(1u64, src_w), 1);
-                let lo: u64 = v0 & lmask;
-                let sext: u64 = match (lo & sbit) != 0 {
-                    true -> lo | (~lmask),
-                    _ -> lo
-                };
-                do_set(st, f, dst, |pw_cod|::mask_carrier(rty, sext))
-            }
+            _ -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, extend_integer_payload(v0, src_w, is_sig)))
         }
     }
     machine do_field_write(
@@ -2663,16 +2673,20 @@ public machine eval_simple_op(
                                 }
                         }
                     ),
-                1 ->
+                1 -> {
+                    let signed: bool = |psi|::is_signed_type(src_ty);
+                    let integer: u64 = extend_integer_payload(a, |psi|::int_bit_width(src_ty), signed);
+                    let converted: u64 = |pw_evl|::ieee_int_to_f64(integer, signed);
                     do_set(
                         st,
                         f,
                         dst,
                         match dst_ty == |psi|::TY_F64 {
-                            true -> |pw_evl|::ieee_int_to_f64(a, |psi|::is_signed_type(src_ty)),
-                            _ -> |pw_cod|::ieee_f64_to_f32(|pw_evl|::ieee_int_to_f64(a, |psi|::is_signed_type(src_ty)))
+                            true -> converted,
+                            _ -> |pw_cod|::ieee_f64_to_f32(converted)
                         }
-                    ),
+                    )
+                },
                 2 -> do_f2i(st, f, dst, src_ty, dst_ty, a, pol),
                 3 ->
                     do_set(

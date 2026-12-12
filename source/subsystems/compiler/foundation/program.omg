@@ -468,15 +468,27 @@ public machine is_byte_observation_alias(
     alias_s: u64,
     alias_l: u64
 ) -> bool {
+    is_omega_module_alias(src, prog, cur_fid, alias_s, alias_l, "language/core/collections/byte_observation.omg")
+}
+
+public machine is_omega_module_alias(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    cur_fid: u64,
+    alias_s: u64,
+    alias_l: u64,
+    relative_path: @[u8]
+) -> bool {
     let i: u64 = |pops|::find_file_import(src, prog, cur_fid, alias_s, alias_l);
     transition i > 0 && i < |ptab|::MAX_IMPORTS {
-        true -> check_target(src, prog, i),
+        true -> check_target(src, prog, i, relative_path),
         _ -> false
     }
     machine check_target(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        i: u64
+        i: u64,
+        relative_path: @[u8]
     ) -> bool
         requires i < |ptab|::MAX_IMPORTS
     {
@@ -490,8 +502,7 @@ public machine is_byte_observation_alias(
             true -> prog.mods.imp_rel_len[i],
             _ -> prog.imports[i].path_len
         };
-        let want: [u8; 46] = "language/core/collections/byte_observation.omg";
-        |ptab|::span_is_omega(src, rs, rl) && |ptab|::canon_span_eq_lit(src, rel_s, rel_l, @want[..])
+        |ptab|::span_is_omega(src, rs, rl) && |ptab|::canon_span_eq_lit(src, rel_s, rel_l, relative_path)
     }
 }
 
