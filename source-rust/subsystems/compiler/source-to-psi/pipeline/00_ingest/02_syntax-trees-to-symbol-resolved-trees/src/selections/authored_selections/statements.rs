@@ -47,6 +47,9 @@ fn collect_authored_statement_call_candidates(
     partition: Option<CompilerDerivedSelectionPartition>,
     candidates: &mut Vec<AuthoredStatementCallCandidate>,
 ) {
+    if statements.is_empty() {
+        return;
+    }
     use crate::source_resolved::statement::Statement;
     for (offset, statement) in program
         .construction_statements(statements)
@@ -581,6 +584,7 @@ pub(super) fn finalize_statement_static_argument_selections(
     use crate::declaration_selection::AuthoredDeclarationSelectionExposure as Exposure;
     use crate::source_resolved::statement::Statement;
     let mut sites = Vec::new();
+    let mut path_scratch = Vec::new();
     for (ordinal, machine) in program.machines.iter().enumerate() {
         if ordinal < first_machine
             && seeded_completed_machines
@@ -594,6 +598,7 @@ pub(super) fn finalize_statement_static_argument_selections(
                 program,
                 statements,
                 machine.compiler_selection_partition,
+                &mut path_scratch,
                 &mut sites,
             );
         }
@@ -611,15 +616,11 @@ pub(super) fn finalize_statement_static_argument_selections(
                             && selection.kind() == candidate.kind
                             && selection.compiler_partition() == partition
                     })
-                    .map(|selection| selection.occurrence_id());
+                    .copied();
                 (iter.next(), iter.next())
             };
             let occurrence = match existing {
-                (Some(occurrence), None) => {
-                    let retained = program
-                        .authored_declaration_selections()
-                        .get(occurrence)
-                        .expect("indexed existing statement source selection");
+                (Some(retained), None) => {
                     let target = match retained.target() {
                         crate::declaration_selection::AuthoredDeclarationSelectionTarget::Resolved(target) => CandidateTarget::Resolved(target.selected_symbol()),
                         crate::declaration_selection::AuthoredDeclarationSelectionTarget::LateBound(binding) => CandidateTarget::LateBound(binding),
@@ -640,7 +641,7 @@ pub(super) fn finalize_statement_static_argument_selections(
                         target,
                         candidate.target,
                     )?;
-                    occurrence
+                    retained.occurrence_id()
                 }
                 (None, _) => match candidate.target {
                     CandidateTarget::Resolved(symbol) => program
@@ -684,15 +685,21 @@ pub(super) fn finalize_statement_static_argument_selections(
                 occurrences.push(occurrence);
             }
         }
-        let Some(Statement::Call(source_call)) =
-            program.construction_statements(statements).get(offset)
-        else {
-            return Err(
-                Diagnostic::error("static input attachments lost their statement call")
-                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
-            );
+        let mut arguments = {
+            let Some(Statement::Call(call)) = program
+                .tables
+                .declarations
+                .state_statements
+                .span_mut_or_empty(statements)
+                .get_mut(offset)
+            else {
+                return Err(Diagnostic::error(
+                    "static input attachments lost their statement call",
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
+            };
+            std::mem::take(&mut call.machine_arguments)
         };
-        let mut arguments = source_call.machine_arguments.clone();
         for (path, occurrence) in attachments {
             let Some((StaticArgumentStep::Argument(position), tail)) = path.split_first() else {
                 return Err(
@@ -741,8 +748,12 @@ fn collect_statement_static_sites(
     program: &SymbolResolvedTrees,
     statements: arena::HandleSpan<crate::source_resolved::statement::Statement>,
     partition: Option<CompilerDerivedSelectionPartition>,
+    path_scratch: &mut Vec<StaticArgumentStep>,
     sites: &mut Vec<StatementStaticSite>,
 ) {
+    if statements.is_empty() {
+        return;
+    }
     use crate::source_resolved::statement::Statement;
     for (offset, statement) in program
         .construction_statements(statements)
@@ -759,10 +770,11 @@ fn collect_statement_static_sites(
                     // pages on mutation.
                 } else {
                     let mut candidates = Vec::new();
+                    path_scratch.clear();
                     collect_statement_static_argument_candidates(
                         program,
                         &call.machine_arguments,
-                        &[],
+                        path_scratch,
                         call.target.source_span(),
                         BuildOperation::from_call_target(call.target.as_str())
                             .is_some_and(BuildOperation::selects_product_declarations)
@@ -782,13 +794,19 @@ fn collect_statement_static_sites(
                     .assembly_blocks
                     .span_or_empty(declarations.assembly_graphs.get(*handle).blocks)
                 {
-                    collect_statement_static_sites(program, block.instructions, partition, sites);
+                    collect_statement_static_sites(
+                        program,
+                        block.instructions,
+                        partition,
+                        path_scratch,
+                        sites,
+                    );
                 }
             }
             _ => {}
         }
         for block in program.statement_block_spans(statement) {
-            collect_statement_static_sites(program, block, partition, sites);
+            collect_statement_static_sites(program, block, partition, path_scratch, sites);
         }
     }
 }
@@ -796,16 +814,27 @@ fn collect_statement_static_sites(
 fn collect_statement_static_argument_candidates(
     program: &SymbolResolvedTrees,
     arguments: &[crate::source_resolved::expression::StaticMachineArgument],
-    parent_path: &[StaticArgumentStep],
+    path: &mut Vec<StaticArgumentStep>,
     fallback_span: SourceSpan,
     defer: bool,
     candidates: &mut Vec<(UnattachedCandidate, Vec<StaticArgumentStep>)>,
 ) {
     for (position, argument) in arguments.iter().enumerate() {
-        let mut path = parent_path.to_vec();
         path.push(StaticArgumentStep::Argument(position));
         if has_authored_static_declaration(program, argument) {
-            candidates.push((UnattachedCandidate { source_span: path_span(&argument.path, fallback_span), exposure: crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation, kind: static_argument_kind(program, argument.symbol), target: if defer { CandidateTarget::LateBound(LateBinding::CheckedStaticArgument) } else { resolved_or_late(argument.symbol, LateBinding::CheckedStaticArgument) } }, path.clone()));
+            candidates.push((
+                UnattachedCandidate {
+                    source_span: path_span(&argument.path, fallback_span),
+                    exposure: crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                    kind: static_argument_kind(program, argument.symbol),
+                    target: if defer {
+                        CandidateTarget::LateBound(LateBinding::CheckedStaticArgument)
+                    } else {
+                        resolved_or_late(argument.symbol, LateBinding::CheckedStaticArgument)
+                    },
+                },
+                path.clone(),
+            ));
         } else if let Some((source_span, symbol)) =
             requirement_binding_static_argument_candidate(program, argument)
         {
@@ -827,7 +856,7 @@ fn collect_statement_static_argument_candidates(
             collect_statement_static_argument_candidates(
                 program,
                 &application.arguments,
-                &path,
+                path,
                 fallback_span,
                 defer,
                 candidates,
@@ -835,23 +864,24 @@ fn collect_statement_static_argument_candidates(
             if application.member.is_valid()
                 && let Some(member) = body_expressions(program).static_member(application.member)
             {
-                let mut member_path = path.clone();
-                member_path.push(StaticArgumentStep::Member);
-                let mut nested = Vec::new();
+                path.push(StaticArgumentStep::Member);
+                let member_depth = path.len();
+                let start = candidates.len();
                 collect_statement_static_argument_candidates(
                     program,
                     std::slice::from_ref(member),
-                    &member_path,
+                    path,
                     fallback_span,
                     defer,
-                    &mut nested,
+                    candidates,
                 );
-                for (_, address) in &mut nested {
-                    address.remove(member_path.len());
+                for (_, address) in &mut candidates[start..] {
+                    address.remove(member_depth);
                 }
-                candidates.extend(nested);
+                path.pop();
             }
         }
+        path.pop();
     }
 }
 

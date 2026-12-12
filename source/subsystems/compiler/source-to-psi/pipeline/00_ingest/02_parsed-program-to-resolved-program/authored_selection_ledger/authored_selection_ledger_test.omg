@@ -1,9 +1,40 @@
 use selection_reconciliation_and_groups.omg;
+use statement_selections.omg as ss;
 
 public trait Stage02AuthoredSelectionLedgerTests {
     machine run()
         crashes? Trap
         terminates?;
+}
+
+machine assert_equal_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
 }
 
 machine assert_equal_u32(
@@ -319,4 +350,145 @@ public machine test_normalized_static_operand_finalization_and_custody_refusal()
         @operands[..]
     );
     assert_equal_u32(conflict.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_CONFLICTING_TARGET);
+}
+
+// 5. Machine cohort filtering, call/transition candidate eligibility, and conformance reference validation.
+public machine test_statement_call_and_cohort_gating()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(5u32, 5u32, true, false), true);
+    assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(2u32, 5u32, true, true), true);
+    assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(2u32, 5u32, true, false), false);
+    assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(2u32, 5u32, false, false), true);
+
+    assert_equal_bool(|ss|::call_statement_needs_authored_selection(true, false, false, 10u32, 20u32), true);
+    assert_equal_bool(|ss|::call_statement_needs_authored_selection(false, false, false, 10u32, 20u32), false);
+    assert_equal_bool(|ss|::call_statement_needs_authored_selection(true, true, false, 10u32, 20u32), false);
+    assert_equal_bool(|ss|::call_statement_needs_authored_selection(true, false, true, 10u32, 20u32), false);
+    assert_equal_bool(|ss|::call_statement_needs_authored_selection(true, false, false, 10u32, 10u32), false);
+
+    assert_equal_bool(|ss|::transition_target_needs_authored_selection(true, false, 4u32, 9u32), true);
+    assert_equal_bool(|ss|::transition_target_needs_authored_selection(false, false, 4u32, 9u32), false);
+    assert_equal_bool(|ss|::call_needs_static_site_collection(0u32, 0u32), false);
+    assert_equal_bool(|ss|::call_needs_static_site_collection(1u32, 0u32), true);
+    assert_equal_bool(|ss|::validate_conformance_reference_selection(true, true), true);
+    assert_equal_bool(|ss|::validate_conformance_reference_selection(true, false), false);
+}
+
+// 6. Existing occurrence lookup handles active-cohort call reclassification, intrinsic conflicts, and duplicates.
+public machine test_existing_occurrence_reclassification_and_conflicts()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|ss|::ExistingSelectionEntry; 3];
+    // Entry 0: old unselected cohort call symbol 10 at span 100.
+    entries[0u64] = |ss|::ExistingSelectionEntry {
+        occurrence_id: 50u32,
+        source_span_key: 100u64,
+        kind: |ss|::KIND_CALL,
+        exposure: 0u8,
+        compiler_partition: 0u32,
+        target_kind: |ss|::SEL_TARGET_RESOLVED,
+        target_symbol: 10u32,
+        source_is_selected: false
+    };
+    // Entry 1: intrinsic selection at span 200.
+    entries[1u64] = |ss|::ExistingSelectionEntry {
+        occurrence_id: 51u32,
+        source_span_key: 200u64,
+        kind: |ss|::KIND_CALL,
+        exposure: 0u8,
+        compiler_partition: 0u32,
+        target_kind: |ss|::SEL_TARGET_INTRINSIC,
+        target_symbol: 0u32,
+        source_is_selected: true
+    };
+    // Entry 2: active selected call symbol 20 at span 100.
+    entries[2u64] = |ss|::ExistingSelectionEntry {
+        occurrence_id: 52u32,
+        source_span_key: 100u64,
+        kind: |ss|::KIND_CALL,
+        exposure: 0u8,
+        compiler_partition: 0u32,
+        target_kind: |ss|::SEL_TARGET_RESOLVED,
+        target_symbol: 20u32,
+        source_is_selected: true
+    };
+
+    // Active selected machine symbol 20 skips unselected entry 0 and finds entry 2 (occurrence 52).
+    let reclass: |ss|::ExistingLookupResult = |ss|::lookup_existing_statement_occurrence(
+        @entries[..],
+        |ss|::ExistingLookupQuery {
+            source_span_key: 100u64,
+            kind: |ss|::KIND_CALL,
+            has_exposure_filter: true,
+            exposure: 0u8,
+            compiler_partition: 0u32,
+            candidate_is_resolved: true,
+            candidate_symbol: 20u32,
+            candidate_is_machine_target: true,
+            candidate_source_is_selected: true
+        }
+    );
+    assert_equal_u8(reclass.status, |ss|::EXISTING_STATUS_FOUND);
+    assert_equal_u32(reclass.occurrence_id, 52u32);
+
+    // Intrinsic conflict at span 200 must refuse.
+    let intrinsic_err: |ss|::ExistingLookupResult = |ss|::lookup_existing_statement_occurrence(
+        @entries[..],
+        |ss|::ExistingLookupQuery {
+            source_span_key: 200u64,
+            kind: |ss|::KIND_CALL,
+            has_exposure_filter: true,
+            exposure: 0u8,
+            compiler_partition: 0u32,
+            candidate_is_resolved: true,
+            candidate_symbol: 20u32,
+            candidate_is_machine_target: true,
+            candidate_source_is_selected: true
+        }
+    );
+    assert_equal_u8(intrinsic_err.status, |ss|::EXISTING_ERR_INTRINSIC_CONFLICT);
+
+    // Non-machine candidate at span 100 sees both entry 0 and entry 2 -> duplicate error!
+    let dup_err: |ss|::ExistingLookupResult = |ss|::lookup_existing_statement_occurrence(
+        @entries[..],
+        |ss|::ExistingLookupQuery {
+            source_span_key: 100u64,
+            kind: |ss|::KIND_CALL,
+            has_exposure_filter: true,
+            exposure: 0u8,
+            compiler_partition: 0u32,
+            candidate_is_resolved: true,
+            candidate_symbol: 20u32,
+            candidate_is_machine_target: false,
+            candidate_source_is_selected: true
+        }
+    );
+    assert_equal_u8(dup_err.status, |ss|::EXISTING_ERR_DUPLICATE);
+}
+
+// 7. Unique occurrence appending deduplicates attached static-argument occurrence IDs.
+public machine test_unique_occurrence_append()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [u32; 4];
+    buf[0u64] = 0u32;
+    buf[1u64] = 0u32;
+    buf[2u64] = 0u32;
+    buf[3u64] = 0u32;
+
+    let l1: u32 = |ss|::append_unique_occurrence(@mutable buf[..], 0u32, 7u32);
+    let l2: u32 = |ss|::append_unique_occurrence(@mutable buf[..], l1, 12u32);
+    let l3: u32 = |ss|::append_unique_occurrence(@mutable buf[..], l2, 7u32);
+    let l4: u32 = |ss|::append_unique_occurrence(@mutable buf[..], l3, 19u32);
+    assert_equal_u32(l4, 3u32);
+    assert_equal_u32(buf[0u64], 7u32);
+    assert_equal_u32(buf[1u64], 12u32);
+    assert_equal_u32(buf[2u64], 19u32);
 }

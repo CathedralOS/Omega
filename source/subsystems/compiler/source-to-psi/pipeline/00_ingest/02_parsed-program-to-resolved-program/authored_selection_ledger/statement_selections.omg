@@ -1,0 +1,183 @@
+// Stage 02 statement-level authored selection ledger: call & transition candidate
+// gating, existing-occurrence matching with active-cohort call reclassification,
+// unique occurrence accumulation, and conformance realization validation.
+
+public const EXISTING_STATUS_NONE: u8 = 0u8;
+public const EXISTING_STATUS_FOUND: u8 = 1u8;
+public const EXISTING_ERR_INTRINSIC_CONFLICT: u8 = 2u8;
+public const EXISTING_ERR_DUPLICATE: u8 = 3u8;
+
+public const SEL_TARGET_RESOLVED: u8 = 0u8;
+public const SEL_TARGET_LATE_BOUND: u8 = 1u8;
+public const SEL_TARGET_INTRINSIC: u8 = 2u8;
+
+public const KIND_CALL: u8 = 1u8;
+public const KIND_STATIC_ARG: u8 = 2u8;
+
+public data ExistingSelectionEntry [copy] {
+    occurrence_id: u32;
+    source_span_key: u64;
+    kind: u8;
+    exposure: u8;
+    compiler_partition: u32;
+    target_kind: u8;
+    target_symbol: u32;
+    source_is_selected: bool;
+}
+
+public data ExistingLookupQuery [copy] {
+    source_span_key: u64;
+    kind: u8;
+    has_exposure_filter: bool;
+    exposure: u8;
+    compiler_partition: u32;
+    candidate_is_resolved: bool;
+    candidate_symbol: u32;
+    candidate_is_machine_target: bool;
+    candidate_source_is_selected: bool;
+}
+
+public data ExistingLookupResult [copy] {
+    status: u8;
+    occurrence_id: u32;
+}
+
+public machine machine_ordinal_in_selection_cohort(
+    ordinal: u32,
+    first_machine: u32,
+    has_seeded_completed: bool,
+    is_in_seeded_completed: bool
+) -> bool {
+    ordinal >= first_machine || !has_seeded_completed || is_in_seeded_completed
+}
+
+public machine call_statement_needs_authored_selection(
+    ack_is_source_origin: bool,
+    is_source_special_form: bool,
+    already_has_selection: bool,
+    span_start: u32,
+    span_end: u32
+) -> bool {
+    ack_is_source_origin && !is_source_special_form && !already_has_selection && span_start < span_end
+}
+
+public machine transition_target_needs_authored_selection(
+    is_named_target: bool,
+    already_has_selection: bool,
+    span_start: u32,
+    span_end: u32
+) -> bool {
+    is_named_target && !already_has_selection && span_start < span_end
+}
+
+public machine call_needs_static_site_collection(
+    machine_arg_count: u32,
+    existing_selection_count: u32
+) -> bool {
+    machine_arg_count > 0u32 || existing_selection_count > 0u32
+}
+
+public machine validate_conformance_reference_selection(
+    has_authored_span: bool,
+    realization_symbol_valid: bool
+) -> bool {
+    !has_authored_span || realization_symbol_valid
+}
+
+machine lookup_existing_loop(
+    entries: @[ExistingSelectionEntry],
+    index: u64,
+    query: ExistingLookupQuery,
+    has_retained: bool,
+    retained_occurrence: u32
+) -> ExistingLookupResult
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match index < entries.length {
+        false ->
+            match has_retained {
+                true -> ExistingLookupResult {
+                        status: EXISTING_STATUS_FOUND,
+                        occurrence_id: retained_occurrence
+                    },
+                false -> ExistingLookupResult { status: EXISTING_STATUS_NONE, occurrence_id: 0u32 }
+            },
+        true -> {
+            let row: ExistingSelectionEntry = entries[index];
+            let matches_key: bool = row.source_span_key == query.source_span_key && row.kind == query.kind && row.compiler_partition == query.compiler_partition
+                && (!query.has_exposure_filter || row.exposure == query.exposure);
+            match matches_key {
+                false -> lookup_existing_loop(entries, index + 1u64, query, has_retained, retained_occurrence),
+                true ->
+                    match row.target_kind == SEL_TARGET_INTRINSIC {
+                        true -> ExistingLookupResult {
+                                status: EXISTING_ERR_INTRINSIC_CONFLICT,
+                                occurrence_id: row.occurrence_id
+                            },
+                        false -> {
+                            let is_active_cohort_reclass: bool = query.kind == KIND_CALL && row.target_kind == SEL_TARGET_RESOLVED && query.candidate_is_resolved
+                                && row.target_symbol != query.candidate_symbol && query.candidate_is_machine_target && !row.source_is_selected
+                                && query.candidate_source_is_selected;
+                            match is_active_cohort_reclass {
+                                true -> lookup_existing_loop(entries, index + 1u64, query, has_retained, retained_occurrence),
+                                false ->
+                                    match has_retained {
+                                        true -> ExistingLookupResult {
+                                                status: EXISTING_ERR_DUPLICATE,
+                                                occurrence_id: row.occurrence_id
+                                            },
+                                        false -> lookup_existing_loop(entries, index + 1u64, query, true, row.occurrence_id)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_existing_statement_occurrence(
+    entries: @[ExistingSelectionEntry],
+    query: ExistingLookupQuery
+) -> ExistingLookupResult {
+    lookup_existing_loop(entries, 0u64, query, false, 0u32)
+}
+
+machine contains_u32_loop(
+    items: @[u32],
+    index: u64,
+    limit: u64,
+    target: u32
+) -> bool
+    requires index <= limit
+    terminates by limit - index
+{
+    match index < limit && index < items.length {
+        false -> false,
+        true ->
+            match items[index] == target {
+                true -> true,
+                false -> contains_u32_loop(items, index + 1u64, limit, target)
+            }
+    }
+}
+
+public machine append_unique_occurrence(
+    buf: @mutable [u32],
+    len: u32,
+    occurrence: u32
+) -> u32 {
+    let limit: u64 = len as u64;
+    match contains_u32_loop(@buf[..], 0u64, limit, occurrence) {
+        true -> len,
+        false ->
+            match limit < buf.length {
+                true -> {
+                    buf[limit] = occurrence;
+                    len +% 1u32
+                },
+                false -> len
+            }
+    }
+}
