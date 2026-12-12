@@ -48,6 +48,34 @@ machine provider_outputs_cover_writable_slots_test()
     ];
     assert_true(|prov|::provider_outputs_cover_parameter_slots(0u32, @slots[..], @outputs_ok[..], @mutable scratch[..]));
 
+    let reversed: [u64; 2] = [20u64, 10u64];
+    let repeated: [u64; 2] = [10u64, 10u64];
+    assert_true(|prov|::provider_outputs_cover_parameter_slots(0u32, @reversed[..], @outputs_ok[..], @mutable scratch[..2u64]));
+    assert_true(!|prov|::provider_outputs_cover_parameter_slots(0u32, @repeated[..], @outputs_ok[..], @mutable scratch[..]));
+    assert_true(!|prov|::provider_outputs_cover_parameter_slots(0u32, @slots[..], @outputs_ok[..], @mutable scratch[..1u64]));
+    assert_true(!|prov|::provider_outputs_cover_parameter_slots(1u32, @slots[..], @outputs_ok[..], @mutable scratch[..]));
+    assert_true(|prov|::provider_outputs_cover_parameter_slots(2u32, @slots[..0u64], @outputs_ok[..], @mutable scratch[..0u64]));
+    assert_true(!|prov|::provider_outputs_cover_parameter_slots(1u32, @slots[..0u64], @outputs_ok[..], @mutable scratch[..]));
+
+    // The coverage bit belongs to scratch. It must never change the location key.
+    let extreme_slots: [u64; 4] = [10u64, 18446744073709551615u64, 0u64, 20u64];
+    let shuffled: [|prov|::OutputSlotRow; 4] = [
+        |prov|::OutputSlotRow {
+            destination_param: 0u32,
+            location_key: 18446744073709551615u64,
+            valid_location: true
+        },
+        outputs_ok[0u64],
+        outputs_ok[2u64],
+        |prov|::OutputSlotRow {
+            destination_param: 0u32,
+            location_key: 0u64,
+            valid_location: true
+        }
+    ];
+    assert_true(|prov|::provider_outputs_cover_parameter_slots(0u32, @extreme_slots[..], @shuffled[..], @mutable scratch[..]));
+    assert_true(!|prov|::provider_outputs_cover_parameter_slots(0u32, @slots[..], @shuffled[..2u64], @mutable scratch[..]));
+
     // Duplicate output location for slot 10 fails exact-once check.
     let outputs_dup: [|prov|::OutputSlotRow; 2] = [
         |prov|::OutputSlotRow {

@@ -75,245 +75,166 @@ public data PrepareHeaderResult [copy] {
     backing_source_position: u64;
 }
 
-machine insert_u64_loop(
-    values: @mutable [u64],
-    pos: u64,
-    key: u64
-)
-    requires pos < values.length
-    terminates by pos
+// Each scratch word holds a writable slot ordinal and one low coverage bit.
+// Keys stay in the input, so zero and the largest u64 are both ordinary keys.
+machine insert_writable_slot(
+    slots: @[u64],
+    order: @mutable [u64],
+    slot: u64,
+    position: u64
+) -> bool
+    requires slots.length <= 9223372036854775808u64
+    requires slot < slots.length
+    requires position < order.length
+    terminates by position
 {
-    transition pos > 0u64 {
+    transition position == 0u64 {
         true -> {
-            let prev_idx: u64 = pos - 1u64;
-            let prev: u64 = values[prev_idx];
-            transition prev > key {
+            order[position] = slot << 1u64;
+            true
+        },
+        false -> {
+            let previous: u64 = order[position - 1u64];
+            let ordinal: u64 = previous >> 1u64;
+            transition ordinal < slots.length {
+                false -> false,
                 true -> {
-                    values[pos] = prev;
-                    insert_u64_loop(values, prev_idx, key)
-                },
-                false -> {
-                    values[pos] = key;
+                    transition slots[ordinal] > slots[slot] {
+                        true -> {
+                            order[position] = previous;
+                            insert_writable_slot(slots, order, slot, position - 1u64)
+                        },
+                        false -> {
+                            order[position] = slot << 1u64;
+                            slots[ordinal] != slots[slot]
+                        }
+                    }
                 }
             }
-        },
-        false -> {
-            values[0u64] = key;
         }
     }
 }
 
-machine sort_u64_loop(
-    values: @mutable [u64],
-    count: u64,
-    idx: u64
-)
-    requires count <= values.length
-    requires idx <= count
-    terminates by count - idx
+machine index_writable_slots(
+    slots: @[u64],
+    order: @mutable [u64],
+    slot: u64
+) -> bool
+    requires slots.length <= 9223372036854775808u64
+    requires slots.length <= order.length
+    requires slot <= slots.length
+    terminates by slots.length - slot
 {
-    transition idx < count {
+    transition slot < slots.length {
+        false -> true,
         true -> {
-            let key: u64 = values[idx];
-            insert_u64_loop(values, idx, key);
-            sort_u64_loop(values, count, idx + 1u64)
-        },
-        false -> {
+            transition insert_writable_slot(slots, order, slot, slot) {
+                false -> false,
+                true -> index_writable_slots(slots, order, slot + 1u64)
+            }
         }
     }
 }
 
-machine partition_point_u64_loop(
-    values: @[u64],
-    target: u64,
-    lo: u64,
-    span: u64
-) -> u64
-    requires lo <= values.length
-    ensures result <= values.length
-    terminates by span
+// Try the next position first for ordered outputs, then bisect the remaining range.
+machine cover_writable_slot(
+    slots: @[u64],
+    order: @mutable [u64],
+    key: u64,
+    lower: u64,
+    upper: u64,
+    position: u64
+) -> bool
+    requires lower <= upper
+    requires upper <= order.length
+    terminates by upper - lower
 {
-    transition span > 0u64 {
+    transition position >= lower && position < upper {
+        false -> false,
         true -> {
-            let half: u64 = span / 2u64;
-            transition half < span && half <= 18446744073709551615u64 - lo {
-                false -> lo,
+            let entry: u64 = order[position];
+            let ordinal: u64 = entry >> 1u64;
+            transition ordinal < slots.length {
+                false -> false,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    transition mid < values.length {
-                        false -> lo,
+                    let candidate: u64 = slots[ordinal];
+                    transition candidate == key {
                         true -> {
-                            transition values[mid] < target {
+                            order[position] = entry | 1u64;
+                            (entry & 1u64) == 0u64
+                        },
+                        false -> {
+                            transition candidate < key {
                                 true -> {
-                                    transition rem >= 1u64 {
-                                        true -> partition_point_u64_loop(values, target, mid + 1u64, rem - 1u64),
-                                        false -> lo
+                                    let next: u64 = position + 1u64;
+                                    transition next < upper && upper - next < upper - lower {
+                                        false -> false,
+                                        true -> cover_writable_slot(slots, order, key, next, upper, next + (upper - next) / 2u64)
                                     }
                                 },
-                                false -> partition_point_u64_loop(values, target, lo, half)
+                                false -> {
+                                    transition position > lower && position - lower < upper - lower {
+                                        false -> false,
+                                        true -> cover_writable_slot(slots, order, key, lower, position, lower + (position - lower) / 2u64)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        },
-        false -> lo
-    }
-}
-
-machine occurs_exactly_once_sorted(
-    values: @[u64],
-    count: u64,
-    target: u64
-) -> bool
-    requires count <= values.length
-{
-    let lo: u64 = partition_point_u64_loop(values, target, 0u64, count);
-    transition lo < count {
-        true -> {
-            transition values[lo] == target {
-                true -> {
-                    let next_idx: u64 = lo + 1u64;
-                    transition next_idx < count {
-                        true -> {
-                            values[next_idx] != target
-                        },
-                        false -> true
-                    }
-                },
-                false -> false
-            }
-        },
-        false -> false
-    }
-}
-
-machine count_param_outputs_loop(
-    outputs: @[OutputSlotRow],
-    param_pos: u32,
-    idx: u64,
-    acc: u64
-) -> u64
-    requires idx <= outputs.length
-    requires acc <= idx
-    ensures result <= outputs.length
-    terminates by outputs.length - idx
-{
-    transition idx < outputs.length {
-        true -> {
-            let row: OutputSlotRow = outputs[idx];
-            transition row.destination_param == param_pos {
-                true -> count_param_outputs_loop(outputs, param_pos, idx + 1u64, acc + 1u64),
-                false -> count_param_outputs_loop(outputs, param_pos, idx + 1u64, acc)
-            }
-        },
-        false -> acc
-    }
-}
-
-data CollectOutputsResult [copy] {
-    ok: bool;
-    count: u64;
-}
-
-machine collect_param_outputs_loop(
-    outputs: @[OutputSlotRow],
-    param_pos: u32,
-    idx: u64,
-    scratch: @mutable [u64],
-    written: u64
-) -> CollectOutputsResult
-    requires idx <= outputs.length
-    requires written <= scratch.length
-    ensures result.count <= scratch.length
-    terminates by outputs.length - idx
-{
-    transition idx < outputs.length {
-        true -> {
-            let row: OutputSlotRow = outputs[idx];
-            transition row.destination_param == param_pos {
-                true -> {
-                    transition row.valid_location {
-                        false -> CollectOutputsResult { ok: false, count: written },
-                        true -> {
-                            transition written < scratch.length {
-                                true -> {
-                                    scratch[written] = row.location_key;
-                                    collect_param_outputs_loop(outputs, param_pos, idx + 1u64, scratch, written + 1u64)
-                                },
-                                false -> CollectOutputsResult { ok: false, count: written }
-                            }
-                        }
-                    }
-                },
-                false -> collect_param_outputs_loop(outputs, param_pos, idx + 1u64, scratch, written)
-            }
-        },
-        false -> CollectOutputsResult { ok: true, count: written }
-    }
-}
-
-machine all_slots_covered_once_loop(
-    writable_slots: @[u64],
-    idx: u64,
-    sorted_outputs: @[u64],
-    output_count: u64
-) -> bool
-    requires idx <= writable_slots.length
-    requires output_count <= sorted_outputs.length
-    terminates by writable_slots.length - idx
-{
-    transition idx < writable_slots.length {
-        true -> {
-            transition occurs_exactly_once_sorted(sorted_outputs, output_count, writable_slots[idx]) {
-                true -> all_slots_covered_once_loop(writable_slots, idx + 1u64, sorted_outputs, output_count),
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine sort_if_many(
-    scratch: @mutable [u64],
-    count: u64
-)
-    requires count <= scratch.length
-{
-    transition count > 1u64 {
-        true -> {
-            sort_u64_loop(scratch, count, 1u64);
-        },
-        false -> {
         }
     }
 }
 
-// 1:1 with `provider_outputs_cover_writable_slots_indexed` per-parameter check,
-// using a single binary search per slot.
+machine cover_parameter_outputs(
+    slots: @[u64],
+    order: @mutable [u64],
+    outputs: @[OutputSlotRow],
+    parameter: u32,
+    position: u64,
+    matched: u64
+) -> bool
+    requires slots.length <= order.length
+    requires position <= outputs.length
+    terminates by outputs.length - position
+{
+    transition position < outputs.length {
+        false -> {
+            matched == slots.length
+        },
+        true -> {
+            let output: OutputSlotRow = outputs[position];
+            transition output.destination_param == parameter {
+                false -> cover_parameter_outputs(slots, order, outputs, parameter, position + 1u64, matched),
+                true -> {
+                    transition output.valid_location && matched < slots.length {
+                        false -> false,
+                        true -> {
+                            transition cover_writable_slot(slots, order, output.location_key, 0u64, slots.length, matched) {
+                                false -> false,
+                                true -> cover_parameter_outputs(slots, order, outputs, parameter, position + 1u64, matched + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine provider_outputs_cover_parameter_slots(
     param_pos: u32,
     writable_slots: @[u64],
     outputs: @[OutputSlotRow],
     scratch: @mutable [u64]
 ) -> bool {
-    let out_count: u64 = count_param_outputs_loop(outputs, param_pos, 0u64, 0u64);
-    transition writable_slots.length != out_count {
-        true -> false,
-        false -> {
-            transition writable_slots.length == 0u64 {
-                true -> true,
-                false -> {
-                    let collected: CollectOutputsResult = collect_param_outputs_loop(outputs, param_pos, 0u64, scratch, 0u64);
-                    transition collected.ok {
-                        false -> false,
-                        true -> {
-                            sort_if_many(scratch, collected.count);
-                            all_slots_covered_once_loop(writable_slots, 0u64, @scratch[..], collected.count)
-                        }
-                    }
-                }
+    transition writable_slots.length <= scratch.length && writable_slots.length <= outputs.length && writable_slots.length <= 9223372036854775808u64 {
+        false -> false,
+        true -> {
+            transition index_writable_slots(writable_slots, scratch, 0u64) {
+                false -> false,
+                true -> cover_parameter_outputs(writable_slots, scratch, outputs, param_pos, 0u64, 0u64)
             }
         }
     }
