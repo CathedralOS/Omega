@@ -1,5 +1,4 @@
 //! Detect reads, stores and transfers crossing a package witness boundary.
-use arena::IdSet;
 
 use super::*;
 
@@ -21,10 +20,66 @@ pub(super) fn nominal_uses(
         })
 }
 
-#[derive(Clone, Copy)]
-enum WitnessWork {
-    Structural(StructuralTypeId),
-    Callable(semantic_vocabulary::CallableContractId),
+#[derive(Clone, Copy, Default)]
+struct WitnessWord {
+    seen: u64,
+    pending: u64,
+    next: usize,
+}
+
+// Each bit names a declaration position, with callables following structural
+// types. Only words with pending bits are linked. Handles are one-based.
+#[derive(Default)]
+struct WitnessWork {
+    head: usize,
+    inline_index: usize,
+    inline: WitnessWord,
+    words: Box<[WitnessWord]>,
+    word_count: usize,
+}
+
+impl WitnessWork {
+    fn word(&mut self, index: usize) -> &mut WitnessWord {
+        // Even a leaf near the end of a large module stays inline.
+        if self.words.is_empty() {
+            if self.inline.seen == 0 {
+                self.inline_index = index;
+            }
+            if index == self.inline_index {
+                return &mut self.inline;
+            }
+            self.words = vec![WitnessWord::default(); self.word_count].into_boxed_slice();
+            self.words[self.inline_index] = self.inline;
+        }
+        &mut self.words[index]
+    }
+
+    fn insert(&mut self, slot: usize) {
+        let index = slot / 64;
+        let bit = 1u64 << (slot % 64);
+        let head = self.head;
+        let word = self.word(index);
+        if word.seen & bit != 0 {
+            return;
+        }
+        word.seen |= bit;
+        word.pending |= bit;
+        if word.pending == bit {
+            word.next = head;
+            self.head = index + 1;
+        }
+    }
+
+    fn pop(&mut self) -> Option<usize> {
+        let index = self.head.checked_sub(1)?;
+        let word = self.word(index);
+        let slot = index * 64 + word.pending.trailing_zeros() as usize;
+        word.pending &= word.pending - 1;
+        if word.pending == 0 {
+            self.head = word.next;
+        }
+        Some(slot)
+    }
 }
 
 // Identify every operation that enters a public package field. A producer
@@ -49,103 +104,69 @@ pub(super) fn uses_any_witness(
     if witnesses.is_empty() {
         return false;
     }
-    let initial =
-        match field {
-            StructuralFieldType::Scalar(ScalarType::Callable(id)) => {
-                let Some(contract) = module.execution.callables.contract(*id) else {
-                    return false;
-                };
-                if contract.structural_parameters.is_empty()
-                    && contract.proof_result.structural().is_none()
-                {
-                    return false;
-                }
-                WitnessWork::Callable(*id)
+    let type_count = type_index.len();
+    let callables = &module.execution.callables;
+    let mut work = WitnessWork {
+        word_count: (type_count + callables.contracts.len()).div_ceil(64),
+        ..WitnessWork::default()
+    };
+    let visit_type = |work: &mut WitnessWork, id| {
+        // Direct witness equality does not require a declaration.
+        if witnesses.contains(&id) {
+            return true;
+        }
+        if let Some(position) = type_index.position(id) {
+            work.insert(position);
+        }
+        false
+    };
+    let visit_field = |work: &mut WitnessWork, field: &StructuralFieldType| match field {
+        StructuralFieldType::Structural(id) => visit_type(work, *id),
+        StructuralFieldType::Scalar(ScalarType::Callable(id)) => {
+            // contract() validates the one-based ordinal and the row's ID.
+            if callables.contract(*id).is_some() {
+                work.insert(type_count + (id.get() - 1) as usize);
             }
-            StructuralFieldType::Structural(id) => {
-                if witnesses.iter().any(|&witness| {
-                    *id == witness || nominal_uses(module, type_index, *id, witness)
-                }) {
-                    return true;
-                }
-                let Some(row) = type_index.find(*id) else {
-                    return false;
-                };
-                let has_nested = match &row.shape {
-                    StructuralTypeShape::Reference { .. }
-                    | StructuralTypeShape::FixedArray { .. } => true,
-                    shape => shape.fields().any(|field| {
-                        matches!(
-                            field.field_type,
-                            StructuralFieldType::Structural(_)
-                                | StructuralFieldType::Scalar(ScalarType::Callable(_))
-                        )
-                    }),
-                };
-                if !has_nested {
-                    return false;
-                }
-                WitnessWork::Structural(*id)
+            false
+        }
+        _ => false,
+    };
+
+    if visit_field(&mut work, field) {
+        return true;
+    }
+    while let Some(slot) = work.pop() {
+        if slot >= type_count {
+            let contract = &callables.contracts[slot - type_count];
+            if contract
+                .structural_parameters
+                .iter()
+                .any(|parameter| visit_type(&mut work, parameter.structural_type))
+                || contract
+                    .proof_result
+                    .structural()
+                    .is_some_and(|result| visit_type(&mut work, result.structural_type))
+            {
+                return true;
             }
-            _ => return false,
+            continue;
+        }
+        let row = type_index.get(slot);
+        if witnesses
+            .iter()
+            .any(|&witness| nominal_uses(module, type_index, row.id, witness))
+        {
+            return true;
+        }
+        let found = match &row.shape {
+            StructuralTypeShape::Reference { referent, .. } => visit_type(&mut work, *referent),
+            StructuralTypeShape::FixedArray { element, .. } => visit_type(&mut work, *element),
+            shape => shape
+                .fields()
+                .any(|field| visit_field(&mut work, &field.field_type)),
         };
-    let mut pending = vec![initial];
-    let mut seen_types: IdSet<StructuralTypeId> = IdSet::new();
-    let mut seen_callables: IdSet<semantic_vocabulary::CallableContractId> = IdSet::new();
-    while let Some(item) = pending.pop() {
-        match item {
-            WitnessWork::Callable(id) => {
-                let Some(contract) = module.execution.callables.contract(id) else {
-                    continue;
-                };
-                if !seen_callables.insert(id) {
-                    continue;
-                }
-                pending.extend(
-                    contract
-                        .structural_parameters
-                        .iter()
-                        .map(|p| WitnessWork::Structural(p.structural_type)),
-                );
-                if let Some(result) = contract.proof_result.structural() {
-                    pending.push(WitnessWork::Structural(result.structural_type));
-                }
-            }
-            WitnessWork::Structural(id) => {
-                if witnesses
-                    .iter()
-                    .any(|&witness| id == witness || nominal_uses(module, type_index, id, witness))
-                {
-                    return true;
-                }
-                let Some(row) = type_index.find(id) else {
-                    continue;
-                };
-                if !seen_types.insert(id) {
-                    continue;
-                }
-                match &row.shape {
-                    StructuralTypeShape::Reference { referent, .. } => {
-                        pending.push(WitnessWork::Structural(*referent))
-                    }
-                    StructuralTypeShape::FixedArray { element, .. } => {
-                        pending.push(WitnessWork::Structural(*element))
-                    }
-                    shape => {
-                        for field in shape.fields() {
-                            match field.field_type {
-                                StructuralFieldType::Scalar(ScalarType::Callable(cid)) => {
-                                    pending.push(WitnessWork::Callable(cid))
-                                }
-                                StructuralFieldType::Structural(sid) => {
-                                    pending.push(WitnessWork::Structural(sid))
-                                }
-                                _ => (),
-                            }
-                        }
-                    }
-                }
-            }
+        if found {
+            return true;
         }
     }
     false

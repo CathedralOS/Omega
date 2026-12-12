@@ -351,6 +351,21 @@ public machine test_uses_any_witness_and_field_needs_opening()
     assert_true(|pfg|::uses_any_witness(@types, @fields, @contracts, |pfg|::FIELD_KIND_STRUCTURAL, 4u64, wmask));
     // Pure callable contract 1 -> false
     assert_true(!|pfg|::uses_any_witness(@types, @fields, @contracts, |pfg|::FIELD_KIND_SCALAR_CALLABLE, 1u64, wmask));
+
+    // The last structural and callable slots form a cycle. A callable
+    // bit is never a direct type witness, even at a matching bit offset.
+    mutable cyclic_types: [|pfg|::TypeRow; 32] = types;
+    mutable cyclic_fields: [|pfg|::FieldDecl; 32] = fields;
+    mutable cyclic_contracts: [|pfg|::CallableContractRow; 16] = contracts;
+    cyclic_types[31u64] = types[4u64];
+    cyclic_fields[0u64].target_id = 15u64;
+    cyclic_contracts[15u64] = |pfg|::CallableContractRow { present: true, structural_type_mask: |pfg|::bit_of(31u64) };
+    assert_true(!|pfg|::uses_any_witness(@cyclic_types, @cyclic_fields, @cyclic_contracts, |pfg|::FIELD_KIND_STRUCTURAL, 31u64, wmask));
+    assert_true(!|pfg|::uses_any_witness(@cyclic_types, @cyclic_fields, @cyclic_contracts, |pfg|::FIELD_KIND_STRUCTURAL, 31u64, |pfg|::bit_of(47u64)));
+    cyclic_contracts[15u64].structural_type_mask = |pfg|::bit_of(31u64) | |pfg|::bit_of(3u64);
+    assert_true(|pfg|::uses_any_witness(@cyclic_types, @cyclic_fields, @cyclic_contracts, |pfg|::FIELD_KIND_STRUCTURAL, 31u64, wmask));
+    cyclic_fields[0u64].target_id = 16u64;
+    assert_true(!|pfg|::uses_any_witness(@cyclic_types, @cyclic_fields, @cyclic_contracts, |pfg|::FIELD_KIND_STRUCTURAL, 31u64, wmask));
     // Non-package record 4 -> field_needs_opening is false
     assert_true(!|pfg|::field_needs_opening(@types, @fields, @contracts, 4u64, fields[0u64]));
     // Package record 7: copyable leaf tag (field 1) -> false
