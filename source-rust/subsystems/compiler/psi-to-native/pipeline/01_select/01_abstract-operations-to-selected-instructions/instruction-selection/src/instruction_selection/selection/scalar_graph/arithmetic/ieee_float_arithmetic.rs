@@ -527,19 +527,34 @@ impl ScalarFloatPlan {
         }
 
         let block_count = source.blocks.len();
+        let total_instructions: usize = source
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum();
         let mut candidates: Vec<Candidate> = Vec::new();
-        let mut block_segments: Vec<Vec<usize>> = Vec::with_capacity(block_count);
+        let mut block_segment_offsets: Vec<usize> = Vec::with_capacity(block_count + 1);
+        block_segment_offsets.push(0);
+        // Flat per-instruction segment indices, allocated lazily only when a barrier occurs.
+        let mut instruction_segments: Vec<usize> = Vec::new();
         let mut last_segments: Vec<usize> = Vec::with_capacity(block_count);
         let mut block_has_barrier: Vec<bool> = Vec::with_capacity(block_count);
+        let mut any_block_barrier = false;
+        let mut flat_instruction_index = 0usize;
 
         for (block_index, block) in source.blocks.iter().enumerate() {
             let mut segment = 0usize;
-            let mut segs = Vec::with_capacity(block.instructions.len());
             for (index, instruction) in block.instructions.iter().enumerate() {
                 if is_float_vec_barrier(instruction) {
                     segment += 1;
+                    if instruction_segments.is_empty() {
+                        instruction_segments.resize(total_instructions, 0);
+                    }
                 }
-                segs.push(segment);
+                if segment > 0 {
+                    instruction_segments[flat_instruction_index] = segment;
+                }
+                flat_instruction_index += 1;
                 let is_fp_candidate = matches!(
                     classify_supported_float_op(instruction, target),
                     Some(SupportedFloatOp::Binary | SupportedFloatOp::Unary)
@@ -574,9 +589,11 @@ impl ScalarFloatPlan {
                 LegalizedScalarTerminator::ReturnCleanup { .. }
                     | LegalizedScalarTerminator::InvokeNoNormal { .. }
             );
-            block_has_barrier.push(segment > 0 || term_barrier);
+            let has_barrier = segment > 0 || term_barrier;
+            any_block_barrier |= has_barrier;
+            block_has_barrier.push(has_barrier);
             last_segments.push(segment);
-            block_segments.push(segs);
+            block_segment_offsets.push(flat_instruction_index);
         }
 
         // 2. Collect candidate entry float-register parameters (when allowed).
@@ -639,7 +656,7 @@ impl ScalarFloatPlan {
         // 3. Propagate whether any path from function entry to each block's entry
         //    crosses a vector-clobbering barrier.
         let mut after_barrier_at_entry = vec![false; block_count];
-        if !entry_candidates.is_empty() {
+        if !entry_candidates.is_empty() && any_block_barrier {
             let mut changed = true;
             while changed {
                 changed = false;
@@ -695,14 +712,20 @@ impl ScalarFloatPlan {
         }
 
         // 5. Scan every live instruction and terminator use.
+        let has_instruction_barriers = !instruction_segments.is_empty();
         for (block_index, block) in source.blocks.iter().enumerate() {
+            let block_seg_base = block_segment_offsets[block_index];
             for (index, instruction) in block.instructions.iter().enumerate() {
                 if is_dead_elidable_scalar(instruction, required_values) {
                     continue;
                 }
                 let is_supported_fp_consumer =
                     classify_supported_float_op(instruction, target).is_some();
-                let seg = block_segments[block_index][index];
+                let seg = if has_instruction_barriers {
+                    instruction_segments[block_seg_base + index]
+                } else {
+                    0
+                };
                 let call_ref = match &instruction.kind {
                     LegalizedScalarInstructionKind::Call(call) => Some(call),
                     _ => None,
@@ -800,38 +823,53 @@ impl ScalarFloatPlan {
         };
         let intra_block_cap = max_pure_vec_live.saturating_sub(entry_vec_only_values.len());
         let mut vec_only_values = Vec::new();
-        if intra_block_cap > 0 && candidates.iter().any(|c| !c.escapes_to_gpr) {
-            let mut by_block: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-            for (slot, candidate) in candidates.iter().enumerate() {
-                if !candidate.escapes_to_gpr {
-                    by_block[candidate.block_index].push(slot);
+        if intra_block_cap > 0 {
+            let mut eligible_by_block: Vec<(usize, usize, usize)> = candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, candidate)| !candidate.escapes_to_gpr)
+                .map(|(slot, candidate)| (candidate.block_index, candidate.def_index, slot))
+                .collect();
+            if !eligible_by_block.is_empty() {
+                if !eligible_by_block
+                    .is_sorted_by_key(|&(block_index, def_index, _)| (block_index, def_index))
+                {
+                    eligible_by_block.sort_unstable_by_key(|&(block_index, def_index, _)| {
+                        (block_index, def_index)
+                    });
                 }
-            }
-            for (block_index, slots) in by_block.into_iter().enumerate() {
-                if slots.is_empty() {
-                    continue;
-                }
-                let block_len = source.blocks[block_index].instructions.len();
-                let mut pressure = vec![0usize; block_len];
-                let mut ordered = slots;
-                ordered.sort_unstable_by_key(|&slot| candidates[slot].def_index);
-                for slot in ordered {
-                    let candidate = &candidates[slot];
-                    let start = candidate.def_index;
-                    let end = candidate.last_use_index;
-                    let fits = pressure[start..=end]
-                        .iter()
-                        .all(|&count| count < intra_block_cap);
-                    if fits {
-                        for count in &mut pressure[start..=end] {
-                            *count += 1;
-                        }
-                        vec_only_values.push(candidate.value);
+                let mut pressure: Vec<usize> = Vec::new();
+                let mut run_start = 0usize;
+                while run_start < eligible_by_block.len() {
+                    let block_index = eligible_by_block[run_start].0;
+                    let mut run_end = run_start + 1;
+                    while run_end < eligible_by_block.len()
+                        && eligible_by_block[run_end].0 == block_index
+                    {
+                        run_end += 1;
                     }
+                    let block_len = source.blocks[block_index].instructions.len();
+                    pressure.clear();
+                    pressure.resize(block_len, 0);
+                    for &(_, _, slot) in &eligible_by_block[run_start..run_end] {
+                        let candidate = &candidates[slot];
+                        let start = candidate.def_index;
+                        let end = candidate.last_use_index;
+                        let fits = pressure[start..=end]
+                            .iter()
+                            .all(|&count| count < intra_block_cap);
+                        if fits {
+                            for count in &mut pressure[start..=end] {
+                                *count += 1;
+                            }
+                            vec_only_values.push(candidate.value);
+                        }
+                    }
+                    run_start = run_end;
                 }
-            }
-            if !vec_only_values.is_sorted() {
-                vec_only_values.sort_unstable();
+                if !vec_only_values.is_sorted() {
+                    vec_only_values.sort_unstable();
+                }
             }
         }
         let float64_values = if allow_float64_residency {
@@ -1147,7 +1185,11 @@ fn analyze_float64_values(
     // Propagate FP-native usage backward across block-parameter bindings so
     // call results or computed floats feeding FP-resident loop parameters stay
     // in `FLOAT64` across the backedge.
-    if !binding_edges.is_empty() {
+    if !binding_edges.is_empty()
+        && candidates
+            .iter()
+            .any(|candidate| !candidate.unsupported && candidate.has_fp_use)
+    {
         let mut changed = true;
         while changed {
             changed = false;
@@ -1182,9 +1224,9 @@ fn analyze_float64_values(
         ),
     };
     let mut selected = Vec::new();
-    let mut block_param_counts = vec![0usize; source.blocks.len()];
+    let mut block_param_counts: Vec<usize> = Vec::new();
     let mut entry_count = 0usize;
-    let mut by_block: Vec<Vec<usize>> = vec![Vec::new(); source.blocks.len()];
+    let mut intra_by_block: Vec<(usize, usize, usize)> = Vec::new();
 
     for (slot, candidate) in candidates.iter().enumerate() {
         if candidate.unsupported || !candidate.has_fp_use {
@@ -1192,6 +1234,9 @@ fn analyze_float64_values(
         }
         match candidate.origin {
             Float64Origin::BlockParam { block_index } => {
+                if block_param_counts.is_empty() {
+                    block_param_counts.resize(source.blocks.len(), 0);
+                }
                 if block_param_counts[block_index] < max_block_params {
                     block_param_counts[block_index] += 1;
                     selected.push(candidate.value);
@@ -1203,40 +1248,49 @@ fn analyze_float64_values(
                     selected.push(candidate.value);
                 }
             }
-            Float64Origin::IntraBlock { block_index, .. } => {
+            Float64Origin::IntraBlock {
+                block_index,
+                def_index,
+            } => {
                 if !candidate.used_in_other_block {
-                    by_block[block_index].push(slot);
+                    intra_by_block.push((block_index, def_index, slot));
                 }
             }
         }
     }
 
-    for (block_index, mut slots) in by_block.into_iter().enumerate() {
-        if slots.is_empty() {
-            continue;
+    if !intra_by_block.is_empty() {
+        if !intra_by_block.is_sorted_by_key(|&(block_index, def_index, _)| (block_index, def_index))
+        {
+            intra_by_block
+                .sort_unstable_by_key(|&(block_index, def_index, _)| (block_index, def_index));
         }
-        let block_len = source.blocks[block_index].instructions.len();
-        let mut pressure = vec![0usize; block_len];
-        slots.sort_unstable_by_key(|&slot| match candidates[slot].origin {
-            Float64Origin::IntraBlock { def_index, .. } => def_index,
-            _ => 0,
-        });
-        for slot in slots {
-            let candidate = &candidates[slot];
-            let Float64Origin::IntraBlock { def_index, .. } = candidate.origin else {
-                continue;
-            };
-            let end = candidate.last_use_index.min(block_len.saturating_sub(1));
-            if def_index <= end
-                && pressure[def_index..=end]
-                    .iter()
-                    .all(|&count| count < max_intra_block)
-            {
-                for count in &mut pressure[def_index..=end] {
-                    *count += 1;
-                }
-                selected.push(candidate.value);
+        let mut pressure: Vec<usize> = Vec::new();
+        let mut run_start = 0usize;
+        while run_start < intra_by_block.len() {
+            let block_index = intra_by_block[run_start].0;
+            let mut run_end = run_start + 1;
+            while run_end < intra_by_block.len() && intra_by_block[run_end].0 == block_index {
+                run_end += 1;
             }
+            let block_len = source.blocks[block_index].instructions.len();
+            pressure.clear();
+            pressure.resize(block_len, 0);
+            for &(_, def_index, slot) in &intra_by_block[run_start..run_end] {
+                let candidate = &candidates[slot];
+                let end = candidate.last_use_index.min(block_len.saturating_sub(1));
+                if def_index <= end
+                    && pressure[def_index..=end]
+                        .iter()
+                        .all(|&count| count < max_intra_block)
+                {
+                    for count in &mut pressure[def_index..=end] {
+                        *count += 1;
+                    }
+                    selected.push(candidate.value);
+                }
+            }
+            run_start = run_end;
         }
     }
 
