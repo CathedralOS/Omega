@@ -1,0 +1,166 @@
+// Port of Stage 05 `read/storage/byte_observations.rs`:
+// Runtime byte-sequence predicate calls and contract clause call authentication.
+//
+// Status codes:
+//   0 = NotByteObservation (Ok(None))
+//   1 = Ok(Some(predicate))
+//   2 = ForeignIdentity (arity != 1, conflicting call metadata/receiver, bad signature)
+//   3 = Violation (fixed-array slice rejection)
+//   4 = Violation (mistyped argument or visibility/selection failure)
+
+public data ByteObservationCall [copy] {
+    is_byte_observation: bool;
+    predicate_id: u64;
+    signature_ok: bool;
+    arg_count: u64;
+    lent_ok: bool;
+    is_borrow_expr: bool;
+    unify_regions_ok: bool;
+    unify_type_ok: bool;
+    arg_agrees: bool;
+    has_fixed_array_slice_rejection: bool;
+}
+
+public data ByteObservationClauseCall [copy] {
+    is_byte_observation: bool;
+    predicate_id: u64;
+    visible_ok: bool;
+    direct_selection_ok: bool;
+    applies_nothing_ok: bool;
+    forbidden_metadata_mask: u64;
+    signature_ok: bool;
+    arg_count: u64;
+    arg_handle: u64;
+}
+
+public data ByteObsOutcome [copy] {
+    status: u64;
+    predicate_id: u64;
+    arg_handle: u64;
+    loaded_signature: bool;
+}
+
+public machine byte_observation(
+    call: ByteObservationCall
+) -> ByteObsOutcome
+    terminates?
+{
+    match call.is_byte_observation {
+        false -> ByteObsOutcome {
+                status: 0u64,
+                predicate_id: 0u64,
+                arg_handle: 0u64,
+                loaded_signature: false
+            },
+        true ->
+            match call.arg_count != 1u64 {
+                // Fast arity check avoids loading signature and unifying lifetimes on arity mismatch.
+                true -> ByteObsOutcome {
+                        status: 2u64,
+                        predicate_id: 0u64,
+                        arg_handle: 0u64,
+                        loaded_signature: false
+                    },
+                false ->
+                    match call.signature_ok {
+                        false -> ByteObsOutcome {
+                                status: 2u64,
+                                predicate_id: 0u64,
+                                arg_handle: 0u64,
+                                loaded_signature: true
+                            },
+                        true ->
+                            match !call.lent_ok || (call.is_borrow_expr && !call.unify_regions_ok) || !call.unify_type_ok {
+                                true -> ByteObsOutcome {
+                                        status: 4u64,
+                                        predicate_id: 0u64,
+                                        arg_handle: 0u64,
+                                        loaded_signature: true
+                                    },
+                                false ->
+                                    match call.arg_agrees {
+                                        true -> ByteObsOutcome {
+                                                status: 1u64,
+                                                predicate_id: call.predicate_id,
+                                                arg_handle: 0u64,
+                                                loaded_signature: true
+                                            },
+                                        false ->
+                                            match call.is_borrow_expr && call.has_fixed_array_slice_rejection {
+                                                true -> ByteObsOutcome {
+                                                        status: 3u64,
+                                                        predicate_id: 0u64,
+                                                        arg_handle: 0u64,
+                                                        loaded_signature: true
+                                                    },
+                                                false -> ByteObsOutcome {
+                                                        status: 4u64,
+                                                        predicate_id: 0u64,
+                                                        arg_handle: 0u64,
+                                                        loaded_signature: true
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine byte_observation_clause_call(
+    call: ByteObservationClauseCall
+) -> ByteObsOutcome
+    terminates?
+{
+    match call.is_byte_observation {
+        false -> ByteObsOutcome {
+                status: 0u64,
+                predicate_id: 0u64,
+                arg_handle: 0u64,
+                loaded_signature: false
+            },
+        true ->
+            match !call.visible_ok || !call.direct_selection_ok || !call.applies_nothing_ok {
+                true -> ByteObsOutcome {
+                        status: 4u64,
+                        predicate_id: 0u64,
+                        arg_handle: 0u64,
+                        loaded_signature: false
+                    },
+                false ->
+                    match call.forbidden_metadata_mask != 0u64 {
+                        true -> ByteObsOutcome {
+                                status: 2u64,
+                                predicate_id: 0u64,
+                                arg_handle: 0u64,
+                                loaded_signature: false
+                            },
+                        false ->
+                            match call.arg_count != 1u64 {
+                                true -> ByteObsOutcome {
+                                        status: 2u64,
+                                        predicate_id: 0u64,
+                                        arg_handle: 0u64,
+                                        loaded_signature: false
+                                    },
+                                false ->
+                                    match call.signature_ok {
+                                        false -> ByteObsOutcome {
+                                                status: 2u64,
+                                                predicate_id: 0u64,
+                                                arg_handle: 0u64,
+                                                loaded_signature: true
+                                            },
+                                        true ->
+                                            ByteObsOutcome {
+                                                status: 1u64,
+                                                predicate_id: call.predicate_id,
+                                                arg_handle: call.arg_handle,
+                                                loaded_signature: true
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

@@ -1,0 +1,242 @@
+// Port of Stage 05 `src/body/inhabitation.rs`:
+// Source type contract queries, owned field traversal, fixed-point emptiness
+// propagation across records/sums/positive-length fixed arrays (while descriptors
+// never propagate emptiness), and `excludes_result`.
+//
+// Shape kinds:
+//   0 = Record
+//   1 = Sum
+//   2 = FixedArray (owned element iff literal length > 0)
+//   3 = DescriptorOrOpaque (Reference, ByteSequence, ElementView, AtomicCell, Opaque, Scalar)
+// Status codes: 0 = Unknown/Inhabited, 1 = ProvedEmpty
+
+public data ContractType [copy] {
+    shape_kind: u64;
+    has_unsat_requires: bool;
+    case_count: u64;
+    child_count: u64;
+    child_case: [u64; 4];
+    child_record: [u64; 4];
+    array_element: u64;
+    array_length: u64;
+}
+
+public data ContractTable [copy] {
+    types: [ContractType; 8];
+    len: u64;
+}
+
+public data InhabitationResult [copy] {
+    status: [u64; 8];
+    len: u64;
+}
+
+public machine empty_contract_type(
+) -> ContractType
+    terminates?
+{
+    ContractType {
+        shape_kind: 3u64,
+        has_unsat_requires: false,
+        case_count: 0u64,
+        child_count: 0u64,
+        child_case: [0u64, 0u64, 0u64, 0u64],
+        child_record: [0u64, 0u64, 0u64, 0u64],
+        array_element: 0u64,
+        array_length: 0u64
+    }
+}
+
+public machine empty_contract_table(
+) -> ContractTable
+    terminates?
+{
+    let t: ContractType = empty_contract_type();
+    ContractTable { types: [t, t, t, t, t, t, t, t], len: 0u64 }
+}
+
+machine is_empty_record_id(
+    statuses: @[u64; 8],
+    len: u64,
+    rec_id: u64
+) -> bool
+    terminates?
+{
+    match (rec_id > 0u64) && (rec_id <= len) && (rec_id <= 8u64) {
+        false -> false,
+        true -> statuses[rec_id - 1u64] == 1u64
+    }
+}
+
+machine record_has_empty_field(
+    ct: ContractType,
+    statuses: @[u64; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < ct.child_count) && (idx < 4u64) {
+        false -> false,
+        true ->
+            match is_empty_record_id(statuses, len, ct.child_record[idx]) {
+                true -> true,
+                false ->
+                    match idx < 3u64 {
+                        true -> record_has_empty_field(ct, statuses, len, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine sum_case_is_empty(
+    ct: ContractType,
+    statuses: @[u64; 8],
+    len: u64,
+    target_case: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < ct.child_count) && (idx < 4u64) {
+        false -> false,
+        true ->
+            match (ct.child_case[idx] == target_case) && is_empty_record_id(statuses, len, ct.child_record[idx]) {
+                true -> true,
+                false ->
+                    match idx < 3u64 {
+                        true -> sum_case_is_empty(ct, statuses, len, target_case, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine all_sum_cases_empty(
+    ct: ContractType,
+    statuses: @[u64; 8],
+    len: u64,
+    case_idx: u64
+) -> bool
+    terminates?
+{
+    match (case_idx < ct.case_count) && (case_idx < 4u64) {
+        false -> true,
+        true ->
+            match sum_case_is_empty(ct, statuses, len, case_idx, 0u64) {
+                false -> false,
+                true ->
+                    match case_idx < 3u64 {
+                        true -> all_sum_cases_empty(ct, statuses, len, case_idx + 1u64),
+                        false -> true
+                    }
+            }
+    }
+}
+
+machine type_is_now_empty(
+    ct: ContractType,
+    statuses: @[u64; 8],
+    len: u64
+) -> bool
+    terminates?
+{
+    match ct.has_unsat_requires {
+        true -> true,
+        false ->
+            match ct.shape_kind == 0u64 {
+                true -> record_has_empty_field(ct, statuses, len, 0u64),
+                false ->
+                    match ct.shape_kind == 1u64 {
+                        true ->
+                            match ct.case_count == 0u64 {
+                                true -> true,
+                                false -> all_sum_cases_empty(ct, statuses, len, 0u64)
+                            },
+                        false ->
+                            match ct.shape_kind == 2u64 {
+                                true -> (ct.array_length > 0u64) && is_empty_record_id(statuses, len, ct.array_element),
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+machine propagate_pass(
+    tbl: @ContractTable,
+    statuses: @mutable [u64; 8],
+    idx: u64,
+    changed: bool
+) -> bool
+    terminates?
+{
+    match (idx < tbl.len) && (idx < 8u64) {
+        false -> changed,
+        true -> {
+            let already: bool = statuses[idx] == 1u64;
+            let next_changed: bool = match already {
+                true -> changed,
+                false -> {
+                    let ct: ContractType = tbl.types[idx];
+                    match type_is_now_empty(ct, statuses, tbl.len) {
+                        true -> {
+                            statuses[idx] = 1u64;
+                            true
+                        },
+                        false -> changed
+                    }
+                }
+            };
+            match idx < 7u64 {
+                true -> propagate_pass(tbl, statuses, idx + 1u64, next_changed),
+                false -> next_changed
+            }
+        }
+    }
+}
+
+machine fixpoint_loop(
+    tbl: @ContractTable,
+    statuses: @mutable [u64; 8],
+    rounds_left: u64
+) -> bool
+    terminates?
+{
+    match rounds_left == 0u64 {
+        true -> true,
+        false ->
+            match propagate_pass(tbl, statuses, 0u64, false) {
+                false -> true,
+                true -> fixpoint_loop(tbl, statuses, rounds_left - 1u64)
+            }
+    }
+}
+
+public machine compute_inhabitation(
+    tbl: @ContractTable
+) -> InhabitationResult
+    terminates?
+{
+    mutable statuses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    _ = fixpoint_loop(tbl, @mutable statuses, 8u64);
+    InhabitationResult { status: statuses, len: tbl.len }
+}
+
+public machine excludes_result(
+    res: @InhabitationResult,
+    has_record_result: bool,
+    record_id: u64
+) -> bool
+    terminates?
+{
+    match has_record_result {
+        false -> false,
+        true ->
+            match (record_id > 0u64) && (record_id <= res.len) && (record_id <= 8u64) {
+                false -> false,
+                true -> res.status[record_id - 1u64] == 1u64
+            }
+    }
+}
