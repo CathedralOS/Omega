@@ -1,0 +1,670 @@
+// Completion receipt custody validation for boundary settlements.
+// Ported 1:1 from `image-emission/src/object_artifact/replay/boundary/completion_receipts.rs`.
+
+public const COMPLETION_CUSTODY_OK: u32 = 0u32;
+public const COMPLETION_CUSTODY_ERR_ARGUMENT_PATH: u32 = 1u32;
+public const COMPLETION_CUSTODY_ERR_RECEIPT_ARGUMENT_INDEX: u32 = 2u32;
+public const COMPLETION_CUSTODY_ERR_RECEIPT_CUSTODY: u32 = 3u32;
+public const COMPLETION_CUSTODY_ERR_PROVIDER_CUSTODY: u32 = 4u32;
+
+public const PATH_SEG_FIELD: u32 = 1u32;
+public const PATH_SEG_FIXED_INDEX: u32 = 2u32;
+public const PATH_SEG_CASE: u32 = 3u32;
+
+public const EXEC_ADMITTED_PROVIDER: u32 = 1u32;
+public const EXEC_COMPILER_BUILTIN: u32 = 2u32;
+public const EXEC_NATIVE_BINDING: u32 = 3u32;
+public const EXEC_OTHER: u32 = 4u32;
+
+public const BUILTIN_NONE: u32 = 0u32;
+public const BUILTIN_HOSTED_EXIT_PROCESS_I32: u32 = 1u32;
+public const BUILTIN_HOSTED_WRITE_BYTE_I32: u32 = 2u32;
+public const BUILTIN_HOSTED_READ_BYTE: u32 = 3u32;
+
+public const REALIZATION_OTHER: u32 = 0u32;
+public const REALIZATION_HOSTED_EXIT_PROCESS_I32: u32 = 1u32;
+public const REALIZATION_HOSTED_WRITE_BYTE_I32: u32 = 2u32;
+public const REALIZATION_HOSTED_READ_BYTE: u32 = 3u32;
+
+public const MAX_PATH_SEGMENTS: u64 = 4u64;
+public const MAX_CONTENT_PROJECTIONS: u64 = 4u64;
+
+public data PathSegment [copy] {
+    kind: u32;
+    identity_or_index: u64;
+    name_is_empty: bool;
+    resolved_text_hash: u64;
+}
+
+public data StructuralArgumentRecord [copy] {
+    place: u64;
+    path_len: u64;
+    path: [PathSegment; 4];
+}
+
+public data ContentProjectionRecord [copy] {
+    sort_key: u64;
+    report_fingerprint: u64;
+    parameter_is_empty: bool;
+}
+
+public data CompletionClaimSourceRecord [copy] {
+    claim: u64;
+    source_sort_key: u64;
+    has_entry: bool;
+    entry_claim: u64;
+    entry_input: u64;
+    entry_path_len: u64;
+    entry_path: [PathSegment; 4];
+    has_content: bool;
+    content_claim: u64;
+    content_version_is_entry: bool;
+    content_root: u64;
+    content_segment_len: u64;
+    content_segments: [PathSegment; 4];
+    projection_len: u64;
+    projections: [ContentProjectionRecord; 4];
+}
+
+public data CompletionReceiptRecord [copy] {
+    claim: u64;
+    argument_index: u32;
+    receipt_sort_key: u64;
+}
+
+public machine empty_path_segment(
+) -> PathSegment {
+    PathSegment {
+        kind: PATH_SEG_FIXED_INDEX,
+        identity_or_index: 0u64,
+        name_is_empty: false,
+        resolved_text_hash: 0u64
+    }
+}
+
+public machine empty_projection(
+) -> ContentProjectionRecord {
+    ContentProjectionRecord {
+        sort_key: 0u64,
+        report_fingerprint: 0u64,
+        parameter_is_empty: true
+    }
+}
+
+// Mirrors the execution/realization pairing check in `validate_completion_custody`.
+public machine execution_realization_pair_is_exact(
+    execution_kind: u32,
+    builtin_kind: u32,
+    realization_kind: u32
+) -> bool {
+    match execution_kind == EXEC_ADMITTED_PROVIDER && realization_kind == REALIZATION_HOSTED_WRITE_BYTE_I32 {
+        true -> true,
+        false ->
+            match execution_kind == EXEC_COMPILER_BUILTIN {
+                true ->
+                    (builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32 && realization_kind == REALIZATION_HOSTED_EXIT_PROCESS_I32) || (builtin_kind == BUILTIN_HOSTED_WRITE_BYTE_I32
+                        && realization_kind == REALIZATION_HOSTED_WRITE_BYTE_I32) || (builtin_kind == BUILTIN_HOSTED_READ_BYTE && realization_kind == REALIZATION_HOSTED_READ_BYTE),
+                false ->
+                    match execution_kind == EXEC_NATIVE_BINDING {
+                        true -> false,
+                        false -> !(realization_kind == REALIZATION_HOSTED_EXIT_PROCESS_I32 || realization_kind == REALIZATION_HOSTED_READ_BYTE)
+                    }
+            }
+    }
+}
+
+machine path_has_absent_field(
+    segments: @[PathSegment; 4],
+    segment_len: u64
+) -> bool {
+    let clamped_len: u64 = match segment_len <= MAX_PATH_SEGMENTS {
+        true -> segment_len,
+        false -> MAX_PATH_SEGMENTS
+    };
+    scan(segments, 0u64, clamped_len)
+
+    machine scan(
+        segments: @[PathSegment; 4],
+        segment_index: u64,
+        limit: u64
+    ) -> bool
+        requires segment_index <= limit && limit <= MAX_PATH_SEGMENTS
+        terminates by limit - segment_index
+    {
+        transition segment_index < limit {
+            false -> false,
+            true -> {
+                let seg: PathSegment = segments[segment_index];
+                transition seg.kind == PATH_SEG_FIELD && seg.identity_or_index == 0u64 {
+                    true -> true,
+                    false -> scan(segments, segment_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine content_segments_are_nonempty(
+    segments: @[PathSegment; 4],
+    segment_len: u64
+) -> bool {
+    let clamped_len: u64 = match segment_len <= MAX_PATH_SEGMENTS {
+        true -> segment_len,
+        false -> MAX_PATH_SEGMENTS
+    };
+    scan(segments, 0u64, clamped_len)
+
+    machine scan(
+        segments: @[PathSegment; 4],
+        segment_index: u64,
+        limit: u64
+    ) -> bool
+        requires segment_index <= limit && limit <= MAX_PATH_SEGMENTS
+        terminates by limit - segment_index
+    {
+        transition segment_index < limit {
+            false -> true,
+            true -> {
+                let seg: PathSegment = segments[segment_index];
+                let bad_empty: bool = (seg.kind == PATH_SEG_CASE || seg.kind == PATH_SEG_FIELD) && seg.name_is_empty;
+                transition bad_empty {
+                    true -> false,
+                    false -> scan(segments, segment_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine projections_are_canonical(
+    projections: @[ContentProjectionRecord; 4],
+    projection_len: u64
+) -> bool {
+    transition projection_len > 0u64 && projection_len <= MAX_CONTENT_PROJECTIONS {
+        false -> false,
+        true -> scan(projections, 0u64, projection_len)
+    }
+
+    machine scan(
+        projections: @[ContentProjectionRecord; 4],
+        projection_index: u64,
+        limit: u64
+    ) -> bool
+        requires projection_index <= limit && limit <= MAX_CONTENT_PROJECTIONS
+        terminates by limit - projection_index
+    {
+        transition projection_index < limit {
+            false -> true,
+            true -> {
+                let current: ContentProjectionRecord = projections[projection_index];
+                let item_ok: bool = current.report_fingerprint != 0u64 && !current.parameter_is_empty;
+                let order_ok: bool = match projection_index > 0u64 {
+                    false -> true,
+                    true -> projections[projection_index - 1u64].sort_key < current.sort_key
+                };
+                transition item_ok && order_ok {
+                    false -> false,
+                    true -> scan(projections, projection_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine paths_equal(
+    left: @[PathSegment; 4],
+    left_len: u64,
+    right: @[PathSegment; 4],
+    right_len: u64
+) -> bool {
+    transition left_len == right_len && left_len <= MAX_PATH_SEGMENTS {
+        false -> false,
+        true -> scan(left, right, 0u64, left_len)
+    }
+
+    machine scan(
+        left: @[PathSegment; 4],
+        right: @[PathSegment; 4],
+        segment_index: u64,
+        limit: u64
+    ) -> bool
+        requires segment_index <= limit && limit <= MAX_PATH_SEGMENTS
+        terminates by limit - segment_index
+    {
+        transition segment_index < limit {
+            false -> true,
+            true -> {
+                let lhs: PathSegment = left[segment_index];
+                let rhs: PathSegment = right[segment_index];
+                transition lhs.kind == rhs.kind && lhs.identity_or_index == rhs.identity_or_index {
+                    false -> false,
+                    true -> scan(left, right, segment_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine paired_entry_and_content_paths_match(
+    entry_path: @[PathSegment; 4],
+    entry_len: u64,
+    content_segments: @[PathSegment; 4],
+    content_len: u64
+) -> bool {
+    transition entry_len == content_len && entry_len <= MAX_PATH_SEGMENTS {
+        false -> false,
+        true -> scan(entry_path, content_segments, 0u64, entry_len)
+    }
+
+    machine scan(
+        entry_path: @[PathSegment; 4],
+        content_segments: @[PathSegment; 4],
+        segment_index: u64,
+        limit: u64
+    ) -> bool
+        requires segment_index <= limit && limit <= MAX_PATH_SEGMENTS
+        terminates by limit - segment_index
+    {
+        transition segment_index < limit {
+            false -> true,
+            true -> {
+                let entry_seg: PathSegment = entry_path[segment_index];
+                let content_seg: PathSegment = content_segments[segment_index];
+                let segment_ok: bool = match entry_seg.kind == PATH_SEG_FIELD && content_seg.kind == PATH_SEG_FIELD {
+                    true -> entry_seg.resolved_text_hash != 0u64 && entry_seg.resolved_text_hash == content_seg.resolved_text_hash,
+                    false ->
+                        entry_seg.kind == PATH_SEG_FIXED_INDEX && content_seg.kind == PATH_SEG_FIXED_INDEX && entry_seg.identity_or_index == content_seg.identity_or_index
+                };
+                transition segment_ok {
+                    false -> false,
+                    true -> scan(entry_path, content_segments, segment_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `completion_receipts.rs::claim_source_is_canonical`.
+public machine claim_source_is_canonical(
+    source: @CompletionClaimSourceRecord
+) -> bool {
+    let entry_ok: bool = match source.has_entry {
+        false -> true,
+        true ->
+            source.entry_claim == source.claim && source.entry_path_len <= MAX_PATH_SEGMENTS && !path_has_absent_field(
+                @source.entry_path,
+                source.entry_path_len
+            )
+    };
+    let content_ok: bool = match source.has_content {
+        false -> true,
+        true ->
+            source.content_claim == source.claim && source.content_version_is_entry && source.content_segment_len <= MAX_PATH_SEGMENTS && projections_are_canonical(
+                @source.projections,
+                source.projection_len
+            ) && content_segments_are_nonempty(@source.content_segments, source.content_segment_len)
+    };
+    let paired_ok: bool = match source.has_entry && source.has_content {
+        false -> true,
+        true ->
+            source.entry_input == source.content_root && paired_entry_and_content_paths_match(
+                @source.entry_path,
+                source.entry_path_len,
+                @source.content_segments,
+                source.content_segment_len
+            )
+    };
+    (source.has_entry || source.has_content) && entry_ok && content_ok && paired_ok
+}
+
+machine source_input_place(
+    source: @CompletionClaimSourceRecord
+) -> u64 {
+    match source.has_entry {
+        true -> source.entry_input,
+        false -> source.content_root
+    }
+}
+
+machine argument_matches_source(
+    argument: @StructuralArgumentRecord,
+    source: @CompletionClaimSourceRecord
+) -> bool {
+    match source_input_place(source) == argument.place {
+        false -> false,
+        true ->
+            match source.has_entry {
+                false -> true,
+                true -> argument.path_len == 0u64 || paths_equal(@source.entry_path, source.entry_path_len, @argument.path, argument.path_len)
+            }
+    }
+}
+
+machine sources_canonical_sorted_and_unique_claims(
+    sources: @[CompletionClaimSourceRecord]
+) -> bool {
+    check_outer(sources, 0u64)
+
+    machine check_outer(
+        sources: @[CompletionClaimSourceRecord],
+        source_index: u64
+    ) -> bool
+        requires source_index <= sources.length
+        terminates by sources.length - source_index
+    {
+        transition source_index < sources.length {
+            false -> true,
+            true -> {
+                let order_ok: bool = match source_index > 0u64 {
+                    false -> true,
+                    true -> sources[source_index - 1u64].source_sort_key < sources[source_index].source_sort_key
+                };
+                transition order_ok && claim_source_is_canonical(@sources[source_index]) && !claim_seen_earlier(sources, source_index, 0u64) {
+                    false -> false,
+                    true -> check_outer(sources, source_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine claim_seen_earlier(
+        sources: @[CompletionClaimSourceRecord],
+        target_index: u64,
+        earlier_index: u64
+    ) -> bool
+        requires earlier_index <= target_index && target_index < sources.length
+        terminates by target_index - earlier_index
+    {
+        transition earlier_index < target_index {
+            false -> false,
+            true -> {
+                transition sources[earlier_index].claim == sources[target_index].claim {
+                    true -> true,
+                    false -> claim_seen_earlier(sources, target_index, earlier_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine receipts_sorted_and_unique_claims(
+    receipts: @[CompletionReceiptRecord]
+) -> bool {
+    check_outer(receipts, 0u64)
+
+    machine check_outer(
+        receipts: @[CompletionReceiptRecord],
+        receipt_index: u64
+    ) -> bool
+        requires receipt_index <= receipts.length
+        terminates by receipts.length - receipt_index
+    {
+        transition receipt_index < receipts.length {
+            false -> true,
+            true -> {
+                let order_ok: bool = match receipt_index > 0u64 {
+                    false -> true,
+                    true -> receipts[receipt_index - 1u64].receipt_sort_key < receipts[receipt_index].receipt_sort_key
+                };
+                transition order_ok && !claim_seen_earlier(receipts, receipt_index, 0u64) {
+                    false -> false,
+                    true -> check_outer(receipts, receipt_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine claim_seen_earlier(
+        receipts: @[CompletionReceiptRecord],
+        target_index: u64,
+        earlier_index: u64
+    ) -> bool
+        requires earlier_index <= target_index && target_index < receipts.length
+        terminates by target_index - earlier_index
+    {
+        transition earlier_index < target_index {
+            false -> false,
+            true -> {
+                transition receipts[earlier_index].claim == receipts[target_index].claim {
+                    true -> true,
+                    false -> claim_seen_earlier(receipts, target_index, earlier_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine receipts_contain_pair(
+    receipts: @[CompletionReceiptRecord],
+    argument_index: u64,
+    claim: u64
+) -> bool {
+    scan(receipts, 0u64, argument_index, claim)
+
+    machine scan(
+        receipts: @[CompletionReceiptRecord],
+        receipt_index: u64,
+        argument_index: u64,
+        claim: u64
+    ) -> bool
+        requires receipt_index <= receipts.length
+        terminates by receipts.length - receipt_index
+    {
+        transition receipt_index < receipts.length {
+            false -> false,
+            true -> {
+                let rec: CompletionReceiptRecord = receipts[receipt_index];
+                transition (rec.argument_index as u64) == argument_index && rec.claim == claim {
+                    true -> true,
+                    false -> scan(receipts, receipt_index + 1u64, argument_index, claim)
+                }
+            }
+        }
+    }
+}
+
+machine expected_subset_of_receipts(
+    arguments: @[StructuralArgumentRecord],
+    sources: @[CompletionClaimSourceRecord],
+    receipts: @[CompletionReceiptRecord]
+) -> bool {
+    check_args(arguments, sources, receipts, 0u64)
+
+    machine check_args(
+        arguments: @[StructuralArgumentRecord],
+        sources: @[CompletionClaimSourceRecord],
+        receipts: @[CompletionReceiptRecord],
+        argument_index: u64
+    ) -> bool
+        requires argument_index <= arguments.length
+        terminates by arguments.length - argument_index
+    {
+        transition argument_index < arguments.length {
+            false -> true,
+            true -> {
+                transition check_sources(arguments, sources, receipts, argument_index, 0u64) {
+                    false -> false,
+                    true -> check_args(arguments, sources, receipts, argument_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_sources(
+        arguments: @[StructuralArgumentRecord],
+        sources: @[CompletionClaimSourceRecord],
+        receipts: @[CompletionReceiptRecord],
+        argument_index: u64,
+        source_index: u64
+    ) -> bool
+        requires argument_index < arguments.length && source_index <= sources.length
+        terminates by sources.length - source_index
+    {
+        transition source_index < sources.length {
+            false -> true,
+            true -> {
+                let matches: bool = argument_matches_source(@arguments[argument_index], @sources[source_index]);
+                let pair_ok: bool = match matches {
+                    false -> true,
+                    true -> receipts_contain_pair(receipts, argument_index, sources[source_index].claim)
+                };
+                transition pair_ok {
+                    false -> false,
+                    true -> check_sources(arguments, sources, receipts, argument_index, source_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine receipts_subset_of_expected(
+    arguments: @[StructuralArgumentRecord],
+    sources: @[CompletionClaimSourceRecord],
+    receipts: @[CompletionReceiptRecord]
+) -> bool {
+    check_receipts(arguments, sources, receipts, 0u64)
+
+    machine check_receipts(
+        arguments: @[StructuralArgumentRecord],
+        sources: @[CompletionClaimSourceRecord],
+        receipts: @[CompletionReceiptRecord],
+        receipt_index: u64
+    ) -> bool
+        requires receipt_index <= receipts.length
+        terminates by receipts.length - receipt_index
+    {
+        transition receipt_index < receipts.length {
+            false -> true,
+            true -> {
+                let rec: CompletionReceiptRecord = receipts[receipt_index];
+                let arg_index: u64 = rec.argument_index as u64;
+                transition arg_index < arguments.length {
+                    false -> false,
+                    true -> {
+                        transition source_produces_receipt(@arguments[arg_index], sources, rec.claim, 0u64) {
+                            false -> false,
+                            true -> check_receipts(arguments, sources, receipts, receipt_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine source_produces_receipt(
+        argument: @StructuralArgumentRecord,
+        sources: @[CompletionClaimSourceRecord],
+        claim: u64,
+        source_index: u64
+    ) -> bool
+        requires source_index <= sources.length
+        terminates by sources.length - source_index
+    {
+        transition source_index < sources.length {
+            false -> false,
+            true -> {
+                transition sources[source_index].claim == claim && argument_matches_source(argument, @sources[source_index]) {
+                    true -> true,
+                    false -> source_produces_receipt(argument, sources, claim, source_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `completion_receipts.rs::completion_receipts_have_exact_custody`.
+public machine completion_receipts_have_exact_custody(
+    arguments: @[StructuralArgumentRecord],
+    sources: @[CompletionClaimSourceRecord],
+    receipts: @[CompletionReceiptRecord]
+) -> bool {
+    match sources.length == 0u64 && receipts.length == 0u64 {
+        true -> true,
+        false ->
+            sources_canonical_sorted_and_unique_claims(sources) && receipts_sorted_and_unique_claims(receipts) && expected_subset_of_receipts(
+                arguments,
+                sources,
+                receipts
+            ) && receipts_subset_of_expected(arguments, sources, receipts)
+    }
+}
+
+machine any_argument_has_absent_field(
+    arguments: @[StructuralArgumentRecord]
+) -> bool {
+    scan(arguments, 0u64)
+
+    machine scan(
+        arguments: @[StructuralArgumentRecord],
+        argument_index: u64
+    ) -> bool
+        requires argument_index <= arguments.length
+        terminates by arguments.length - argument_index
+    {
+        transition argument_index < arguments.length {
+            false -> false,
+            true -> {
+                transition path_has_absent_field(@arguments[argument_index].path, arguments[argument_index].path_len) {
+                    true -> true,
+                    false -> scan(arguments, argument_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine any_receipt_index_out_of_bounds(
+    receipts: @[CompletionReceiptRecord],
+    argument_count: u64
+) -> bool {
+    scan(receipts, 0u64, argument_count)
+
+    machine scan(
+        receipts: @[CompletionReceiptRecord],
+        receipt_index: u64,
+        argument_count: u64
+    ) -> bool
+        requires receipt_index <= receipts.length
+        terminates by receipts.length - receipt_index
+    {
+        transition receipt_index < receipts.length {
+            false -> false,
+            true -> {
+                transition (receipts[receipt_index].argument_index as u64) >= argument_count {
+                    true -> true,
+                    false -> scan(receipts, receipt_index + 1u64, argument_count)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `completion_receipts.rs::validate_completion_custody` error precedence.
+public machine validate_completion_custody(
+    arguments: @[StructuralArgumentRecord],
+    sources: @[CompletionClaimSourceRecord],
+    receipts: @[CompletionReceiptRecord],
+    execution_kind: u32,
+    builtin_kind: u32,
+    realization_kind: u32,
+    provider_custody_matches: bool
+) -> u32 {
+    transition any_argument_has_absent_field(arguments) {
+        true -> COMPLETION_CUSTODY_ERR_ARGUMENT_PATH,
+        false -> {
+            transition any_receipt_index_out_of_bounds(receipts, arguments.length) {
+                true -> COMPLETION_CUSTODY_ERR_RECEIPT_ARGUMENT_INDEX,
+                false -> {
+                    transition !completion_receipts_have_exact_custody(arguments, sources, receipts) {
+                        true -> COMPLETION_CUSTODY_ERR_RECEIPT_CUSTODY,
+                        false ->
+                            match !execution_realization_pair_is_exact(execution_kind, builtin_kind, realization_kind) || !provider_custody_matches {
+                                true -> COMPLETION_CUSTODY_ERR_PROVIDER_CUSTODY,
+                                false -> COMPLETION_CUSTODY_OK
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
