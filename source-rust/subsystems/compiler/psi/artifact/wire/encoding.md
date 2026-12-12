@@ -16,6 +16,13 @@ decoder. The [portable product](../../../../../../wiki/spec/terminal-psi/product
 defines program meaning. A reader that decodes a well-formed module must still
 check its obligations and obtain the authority required for execution.
 
+The self-host interpreter also has a separate
+[closed synchronization profile](../../../../../../source/subsystems/compiler/psi/sync-executable/README.md#ordinary-self-host-psi).
+Its semantic header uses format 321 and vocabulary 144. Only that pair assigns
+188–191 to lock acquisition, release, completion and wait. Readers of the
+portable artifact described here continue to reject that format. The
+self-host writer retains vocabulary 143 for modules without these effects.
+
 The [documentation index](../../../../../../wiki/README.md) lists operation subjects.
 [Proof values](../../../../../../wiki/spec/terminal-psi/mathematical_values.md) and [proof evidence rules](../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md)
 define semantics; the tables below give the physical layout of every operation,

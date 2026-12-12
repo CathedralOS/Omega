@@ -1,0 +1,121 @@
+// Closed PSITERM synchronization vocabulary. All other entries keep
+// vocabulary 143. An older reader must refuse a module containing effects.
+use {compiler_psi}/psi.omg;
+use psi_wire_codec.omg as wire;
+
+public const VOCABULARY: u16 = 144;
+
+public machine vocabulary(
+    m: @|wire|::PsiModule
+) -> u16 {
+    transition {
+        m.op_count >= |wire|::PSI_MAX_OPS -> 0,
+        _ -> scan(m, m.op_count)
+    }
+    machine scan(
+        m: @|wire|::PsiModule,
+        i: u64
+    ) -> u16
+        requires i < |wire|::PSI_MAX_OPS
+        terminates by i
+    {
+        transition {
+            i == 0 -> |wire|::PSI_VOCAB_MARKER,
+            |wire|::is_sync_op(m.op_tag[i]) -> VOCABULARY,
+            _ -> scan(m, i - 1)
+        }
+    }
+}
+
+// A unit entry is the entire executable. In particular a second machine
+// cannot be mistaken for another worker without an actual launch protocol.
+public machine closed(
+    m: @|wire|::PsiModule
+) -> bool {
+    !m.build_invocation && m.machine_count == 1 && m.entry_machine_id > 0 && m.machine_ids[1] == m.entry_machine_id && m.machine_param_count[1] == 0
+        && m.machine_ret_ty[1] == |psi|::TY_UNIT && m.machine_first_blk[1] == 1 && m.machine_blk_count[1] == 1 && m.blk_count == 1 && m.blk_ids[1] == 1
+        && m.blk_first_op[1] == 1 && m.blk_op_count[1] == m.op_count && m.blk_term_tag[1] == |wire|::P_TERM_RETURN_UNIT && m.op_count > 0 && m.op_count <= 63
+        && rows(m, m.op_count)
+    machine rows(
+        m: @|wire|::PsiModule,
+        i: u64
+    ) -> bool
+        requires i <= 63
+        terminates by i
+    {
+        transition {
+            i == 0 -> true,
+            !|wire|::is_sync_op(m.op_tag[i]) -> false,
+            !|wire|::valid_sync_payload(m.op_dst[i], m.op_res_ty[i], m.op_arg0[i], m.op_arg1[i], m.op_imm[i]) -> false,
+            _ -> rows(m, i - 1)
+        }
+    }
+}
+
+public machine supported(
+    m: @|wire|::PsiModule
+) -> bool {
+    vocabulary(m) == |wire|::PSI_VOCAB_MARKER || closed(m)
+}
+
+// A refusal faults immediately. Only the independent certificate checker
+// can establish that this refusal is unreachable on an admitted image.
+machine permitted(
+    tag: u8,
+    held: bool,
+    sent: bool
+) -> bool {
+    match tag {
+        |wire|::P_OP_LOCK_ACQUIRE -> !held,
+        |wire|::P_OP_LOCK_RELEASE -> held,
+        |wire|::P_OP_SIGNAL_COMPLETE -> true,
+        |wire|::P_OP_SIGNAL_WAIT -> sent,
+        _ -> false
+    }
+}
+
+public machine step(
+    st: @mutable |wire|::PsiExecState,
+    tag: u8,
+    x: u64
+) -> bool {
+    transition x > 0 && x < 16 {
+        true -> {
+            transition permitted(tag, st.sync_held[x], st.sync_sent[x]) {
+                true -> {
+                    match tag == |wire|::P_OP_LOCK_ACQUIRE || tag == |wire|::P_OP_LOCK_RELEASE {
+                        true -> {
+                            st.sync_held[x] = tag == |wire|::P_OP_LOCK_ACQUIRE;
+                        },
+                        _ -> {
+                        }
+                    };
+                    match tag == |wire|::P_OP_SIGNAL_COMPLETE {
+                        true -> {
+                            st.sync_sent[x] = true;
+                        },
+                        _ -> {
+                        }
+                    };
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine released(
+    st: @|wire|::PsiExecState,
+    count: u64
+) -> bool
+    requires count <= 16
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        st.sync_held[count - 1] -> false,
+        _ -> released(st, count - 1)
+    }
+}

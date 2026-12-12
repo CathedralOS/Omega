@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_psi}/progress_evidence.omg as evidence;
+use {compiler_psi}/sync-executable/producer.omg as sync_profile;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
@@ -104,6 +105,23 @@ public machine r_scalar_type(
     }
 }
 
+// Scan the live tape rather than trusting the summary bit or looking
+// only at block spans. A sync row requires one complete supported worker.
+machine sync_compatible(
+    body: @|psi|::TerminalMachine,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        remaining >= |psi|::MAX_INSTS -> false,
+        remaining < |psi|::MAX_INSTS && body.insts[remaining].op >= |psi|::OP_LOCK_ACQUIRE && body.insts[remaining].op <= |psi|::OP_LOCK_TRY ->
+            |sync_profile|::supported_worker(body),
+        _ -> sync_compatible(body, remaining - 1)
+    }
+}
+
 // --- TerminalMachine -> PsiModule lowering (Pass 3 verified only) ---
 
 public machine append_checked_ir_to_psi(
@@ -123,8 +141,9 @@ public machine append_checked_ir_to_psi(
         cs: @|chk|::CheckState,
         m: @mutable |pw_cod|::PsiModule
     ) -> bool {
-        transition m.machine_count < |pw_cod|::PSI_MAX_MACHINES - 1 && m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1 && ir.decl_id > 0 {
-            true -> check_order(prog, ir, cs, m),
+        transition {
+            !sync_compatible(ir, ir.inst_count) -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED),
+            m.machine_count < |pw_cod|::PSI_MAX_MACHINES - 1 && m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1 && ir.decl_id > 0 -> check_order(prog, ir, cs, m),
             _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
         }
     }
@@ -434,8 +453,10 @@ public machine append_checked_ir_to_psi(
     {
         let flags: u8 = ir.inst_flags[idx];
         let inst: |psi|::Inst = ir.insts[idx];
-        transition (flags & |psi|::INST_ERASED) != 0 {
-            true ->
+        transition {
+            idx == 0 || idx > ir.inst_count -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED),
+            (flags & |psi|::INST_ERASED) != 0 && inst.op >= |psi|::OP_LOCK_ACQUIRE && inst.op <= |psi|::OP_LOCK_TRY -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED),
+            (flags & |psi|::INST_ERASED) != 0 ->
                 match inst.op {
                     12 -> set_jmp(m, bslot, inst),
                     11 -> {
@@ -1331,7 +1352,8 @@ machine encode_op_row(
         },
         _ -> raw_imm
     };
-    let h0_ok: bool = |pw_cod|::w_u64(out, oidx) && |pw_cod|::w_u8(out, 0);
+    let valid_payload: bool = !|pw_cod|::is_sync_op(tag) || |pw_cod|::valid_sync_payload(dst, raw_rty, a0, a1, raw_imm);
+    let h0_ok: bool = valid_payload && |pw_cod|::w_u64(out, oidx) && |pw_cod|::w_u8(out, 0);
     let h1_ok: bool = match h0_ok {
         true ->
             match dst > 0 {
@@ -1677,31 +1699,15 @@ public machine decode_op_row(
     let oid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
     let reach: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
     let rtag: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
-    transition oid.ok && reach.ok && rtag.ok {
-        true -> check_reach(buf, m, reach.val, rtag.val),
-        _ -> false
-    }
-    machine check_reach(
-        buf: @mutable |pw_cod|::PsiBuffer,
-        m: @mutable |pw_cod|::PsiModule,
-        reach: u8,
-        rtag: u8
-    ) -> bool {
-        transition reach <= 1 && rtag <= 2 {
-            true -> read_res(buf, m, rtag),
-            _ -> fail_tag(buf)
-        }
-    }
-    machine read_res(
-        buf: @mutable |pw_cod|::PsiBuffer,
-        m: @mutable |pw_cod|::PsiModule,
-        rtag: u8
-    ) -> bool {
-        transition rtag {
-            0 -> read_op_tag(buf, m, 0, |psi|::TY_UNIT),
-            1 -> read_scalar_res(buf, m),
-            _ -> fail_tag(buf)
-        }
+    // A sync row must have the canonical ID and reach, and no result.
+    // Keep result presence distinct from an explicit scalar with ID zero.
+    let canonical: bool = reach.val == 0 && oid.val > 0 && oid.val - 1 == m.op_count;
+    transition {
+        !(oid.ok && reach.ok && rtag.ok) -> false,
+        reach.val > 1 -> fail_tag(buf),
+        rtag.val == 0 -> read_op_tag(buf, m, 0, |psi|::TY_UNIT, canonical),
+        rtag.val == 1 -> read_scalar_res(buf, m),
+        _ -> fail_tag(buf)
     }
     machine read_scalar_res(
         buf: @mutable |pw_cod|::PsiBuffer,
@@ -1711,7 +1717,7 @@ public machine decode_op_row(
         let rty: |pw_cod|::ReadTy = r_scalar_type(buf);
         let qset: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         transition vid.ok && rty.ok && qset.ok {
-            true -> read_op_tag(buf, m, vid.val, rty.ty),
+            true -> read_op_tag(buf, m, vid.val, rty.ty, false),
             _ -> false
         }
     }
@@ -1719,12 +1725,14 @@ public machine decode_op_row(
         buf: @mutable |pw_cod|::PsiBuffer,
         m: @mutable |pw_cod|::PsiModule,
         dst: u64,
-        rty: u16
+        rty: u16,
+        sync_header: bool
     ) -> bool {
         let t: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
-        transition t.ok {
-            true -> validate_op_tag(buf, m, dst, rty, t.val),
-            _ -> false
+        transition {
+            !t.ok -> false,
+            !sync_header && |pw_cod|::is_sync_op(t.val) -> fail_tag(buf),
+            _ -> validate_op_tag(buf, m, dst, rty, t.val)
         }
     }
     machine validate_op_tag(
@@ -2182,6 +2190,7 @@ public machine decode_op_row(
         let bad_bitop: bool = tag == |pw_cod|::P_OP_INT_BIT_OP && !|psi|::is_valid_int_bit_op(rty, imm.val);
         transition {
             !(a0.ok && a1.ok && imm.ok && susp.ok) -> false,
+            |pw_cod|::is_sync_op(tag) && (susp.val != 0 || !|pw_cod|::valid_sync_payload(dst, rty, a0.val, a1.val, imm.val)) -> fail_tag(buf),
             bad_act_tag || bad_bobs || bad_bitop -> fail_tag(buf),
             _ -> store_op(buf, m, dst, rty, tag, a0.val, a1.val, imm.val, 2, susp.val)
         }

@@ -1,0 +1,119 @@
+// Observe the ordinary interpreter. Admission and receipt verification live
+// in PsiSaved.lean. This process by itself issues no certificate.
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as wire;
+use {omega_interpreter}/psi_wire_sync.omg as sync;
+
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    blocks?
+    terminates?
+{
+    mutable buf: |wire|::PsiBuffer;
+    buf.len = 0;
+    buf.pos = 0;
+    buf.err_code = 0;
+    buf.ok = true;
+    transition {
+        _ -> blocks? read(@mutable buf)
+    }
+    machine read(
+        buf: @mutable |wire|::PsiBuffer
+    )
+        blocks?
+        terminates?
+    {
+        let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition input {
+            |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
+            |console|::ByteRead::Byte { value } -> blocks? stage(buf, value),
+            |console|::ByteRead::Eof -> run(buf)
+        }
+    }
+    machine stage(
+        buf: @mutable |wire|::PsiBuffer,
+        value: i32
+    )
+        requires value >= 0 && value <= 255
+        blocks?
+        terminates?
+    {
+        let n: u64 = buf.len;
+        transition n < 2362 {
+            true -> {
+                buf.bytes[n] = value as u8;
+                buf.len = n + 1;
+                blocks? read(buf)
+            },
+            _ -> |process_exit|::ProcessExit::exit_process(1)
+        }
+    }
+    machine run(
+        buf: @mutable |wire|::PsiBuffer
+    ) {
+        mutable m: |wire|::PsiModule;
+        mutable st: |wire|::PsiExecState;
+        transition {
+            !|psi|::decode_psi_module(buf, 2362, @mutable m) -> |process_exit|::ProcessExit::exit_process(1),
+            m.entry_machine_id != 1 || !|sync|::closed(@m) -> |process_exit|::ProcessExit::exit_process(1),
+            !|psi|::psi_exec_init_host(@m, 64, false, 0, 0, 0, @mutable st) -> |process_exit|::ProcessExit::exit_process(1),
+            _ -> execute(@m, @mutable st, 0)
+        }
+    }
+}
+
+machine observe(
+    st: @|wire|::PsiExecState,
+    x: u64
+)
+    reaches |process_authority|::StandardOutput
+    requires x <= 16
+    terminates by 16 - x
+{
+    transition x < 16 {
+        true -> {
+            |console|::Console::write_byte(
+                match st.sync_held[x] {
+                    true -> 1,
+                    _ -> 0
+                }
+            );
+            |console|::Console::write_byte(
+                match st.sync_sent[x] {
+                    true -> 1,
+                    _ -> 0
+                }
+            );
+            observe(st, x + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine execute(
+    m: @|wire|::PsiModule,
+    st: @mutable |wire|::PsiExecState,
+    pc: u64
+)
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+    requires pc <= 63
+    terminates by 63 - pc
+{
+    let current: bool = st.frame_depth == 1 && st.frame_blk[0] == 1 && st.frame_pc[0] == pc;
+    observe(st, 0);
+    let result: |wire|::PsiHostStep = |psi|::psi_exec_step_or_host(m, st);
+    transition {
+        !current -> |process_exit|::ProcessExit::exit_process(1),
+        pc == m.op_count && result.status == |wire|::PSI_OUTCOME_RETURNED -> |process_exit|::ProcessExit::exit_process(0),
+        pc < m.op_count && pc < 63 && result.status == 0 && m.op_arg0[pc + 1] < 16 -> {
+            |console|::Console::write_byte(m.op_tag[pc + 1] as i32);
+            |console|::Console::write_byte(m.op_arg0[pc + 1] as i32);
+            execute(m, st, pc + 1)
+        },
+        _ -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}

@@ -69,9 +69,30 @@ machine representable(
         index == body.inst_count -> {
             opcode == |psi|::OP_RETURN && instruction.arg0 == 0
         },
-        instruction.arg0 < 1 -> false,
+        instruction.arg0 < 1 || instruction.arg0 > 15 -> false,
         opcode == |psi|::OP_LOCK_ACQUIRE || opcode == |psi|::OP_LOCK_RELEASE || opcode == |psi|::OP_SIGNAL_COMPLETE || opcode == |psi|::OP_SIGNAL_WAIT -> true,
         _ -> false
+    }
+}
+
+// Both the compact producer and ordinary Psi publication consume complete
+// worker bodies. Validate the exact live span before appending any row.
+public machine supported_worker(
+    body: @|psi|::TerminalMachine
+) -> bool {
+    closed_block(body) && body.inst_count <= 64 && complete_rows(body, body.inst_count)
+
+    machine complete_rows(
+        body: @|psi|::TerminalMachine,
+        index: u64
+    ) -> bool
+        terminates by index
+    {
+        transition {
+            index == 0 -> true,
+            index >= |psi|::MAX_INSTS || !representable(body, index) -> false,
+            _ -> complete_rows(body, index - 1)
+        }
     }
 }
 
@@ -86,7 +107,7 @@ machine emit_rows(
     let offset: u64 = image.length;
     transition {
         index > body.inst_count -> true,
-        index < 65 && offset < CAPACITY - 1 && representable(body, index) -> {
+        index < 65 && offset < CAPACITY - 1 -> {
             let instruction: |psi|::Inst = body.insts[index];
             transition instruction.arg0 <= 15 {
                 true -> {
@@ -111,7 +132,7 @@ public machine append_worker(
     let offset: u64 = image.length;
     let written: u64 = image.written;
     let count: u64 = body.inst_count;
-    transition written < 16 && written < image.expected && image.expected <= 16 && offset >= 9 && offset < CAPACITY && count <= 64 && closed_block(body) {
+    transition written < 16 && written < image.expected && image.expected <= 16 && offset >= 9 && offset < CAPACITY && count <= 64 && supported_worker(body) {
         true -> {
             image.bytes[offset] = count as u8;
             image.length = offset + 1;

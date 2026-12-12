@@ -3,6 +3,7 @@
 // entry. Pure computation can loop. A block pays for every call and for the
 // more expensive branch. Neither a work budget nor a single terminating
 // schedule proves that a retry can make progress.
+use psi_wire_sync.omg as sync_wire;
 use psi_wire_codec.omg as wire;
 
 const UNPROVED: u64 = 18446744073709551615u64;
@@ -340,7 +341,7 @@ public machine observations_bounded(
     module: @|wire|::PsiModule
 ) -> bool {
     match {
-        module.op_count >= |wire|::PSI_MAX_OPS || !live_layout(module) || !|wire|::progress_entry_matches(module) -> false,
+        module.op_count >= |wire|::PSI_MAX_OPS || !live_layout(module) || !|wire|::progress_entry_matches(module) || !|sync_wire|::supported(module) -> false,
         !has_observation(module, module.op_count) -> true,
         _ -> analyze(module)
     }

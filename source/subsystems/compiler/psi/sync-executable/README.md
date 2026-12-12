@@ -1,9 +1,7 @@
 # PSISYNC v1 producers
 
-Saving ordinary Psi erases the lowered lock operations. A deadlock proof
-over those operations needs an execution path that retains them. These
-producers describe complete, closed workers for the dedicated
-[PSISYNC interpreter](https://github.com/CathedralOS/omega-proofs/blob/557a3b0912c43dbac7d28b9edd99173f67d06b75/soundness/synchronization/PSISYNC.md).
+Both producers preserve complete, closed workers for the dedicated
+[PSISYNC interpreter](https://github.com/CathedralOS/omega-proofs/blob/c36cfddcacec7d2bfc13c86610d776d079fbdcb3/soundness/synchronization/PSISYNC.md).
 A successful encode establishes representability only. The independent
 Lean loader checks the exact translation, ownership and rank evidence
 before interpreting any worker.
@@ -60,10 +58,41 @@ zeros. The checker conservatively requires a previous completion by the
 same worker for each wait. It checks all workers even if the scheduler
 could finish one before starting another.
 
-The opcode values come from the lowered representation in
-[psi.omg](../psi.omg). Saved Psi uses a different vocabulary. In
-[psi_wire_codec.omg](../../../interpreter/psi_wire_codec.omg) the function
-`is_erased_fir_op` removes the lowered synchronization operations, and
-wire tags 170 and 171 describe record and subslice construction.
-Neither an ordinary saved module nor a protocol summary can be used as
-a PSISYNC executable.
+## Ordinary self-host Psi
+
+The self-host [publisher](../../../interpreter/psi_wire_eval.omg) checks
+the entire live instruction span before appending a synchronization body.
+The original tags 170–173 in [psi.omg](../psi.omg) map to saved operation
+tags 188–191 in the same order. Saved tags 170 and 171 already represent
+record and subslice construction. [The codec](../../../interpreter/psi_wire_codec.omg)
+keeps format 321 and chooses vocabulary 144 for these modules. Unaffected
+modules retain vocabulary 143. Readers reject an operation and vocabulary
+mismatch, invalid resource IDs, erased effects and unsupported mixtures.
+
+The independent saved validator accepts entry 1, one unit machine, one
+block, 1–63 synchronization instructions and a unit return. It checks
+canonical bytes including the absence of extra declarations and metadata.
+It rejects callbacks, interrupt uses, try-locks, masked acquisitions,
+resets and nonzero secondary operands. Raw decoding and execution alone
+do not validate ranks or establish the theorem.
+
+Build the Linux x86-64 [observer](../../../../application/psi-sync-runner/main.omg)
+in this checkout. Set `PROOFS` to the companion omega-proofs checkout.
+
+```sh
+build=$(mktemp -d)
+omega --no-opt --target linux_x86_64 --build-dir "$build" source/application/psi-sync-runner/build.omg
+cd "$PROOFS"
+python3 -B verify_soundness.py --psi-sync --interpreter "$build/omega-program"
+ex=soundness/synchronization/examples/saved
+python3 -B verify_soundness.py --psi-saved "$ex.sync" "$ex.psiterm" "$ex.ranks" "$build/omega-program"
+```
+
+For one worker, `--psi-publish REFERENCE PSISYNC RANKS NEW-PSITERM` can
+produce the same ordinary image from either encoder. The Lean validator
+passes the exact checked bytes over stdin to the observer. The observer
+uses the regular decoder and host step API and reports every instruction
+with the complete lock and signal tables. Lean checks the process exit
+and every snapshot against its verified transition model. The observer,
+its compilation and host I/O remain trusted. Rust portable artifacts use
+a different envelope and have no verified production execution path yet.

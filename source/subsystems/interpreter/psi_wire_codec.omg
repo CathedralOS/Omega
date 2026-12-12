@@ -148,6 +148,10 @@ public const P_OP_INT_BIT_OP: u8 = 184; // IntegerBitOp (imm: 0=ctz, 1=clz, 2=bs
 public const P_OP_IO_CALL: u8 = 185; // Host stream/IO call (OP_IO_CALL)
 public const P_OP_SIMD_PACKED: u8 = 186; // 128-bit checked packed SIMD (OP_SIMD_PACKED)
 public const P_OP_SIMD_PACKED_MEM: u8 = 187; // Memory-backed packed SIMD kernel (OP_SIMD_PACKED_MEM)
+public const P_OP_LOCK_ACQUIRE: u8 = 188;
+public const P_OP_LOCK_RELEASE: u8 = 189;
+public const P_OP_SIGNAL_COMPLETE: u8 = 190;
+public const P_OP_SIGNAL_WAIT: u8 = 191;
 public const P_OP_BYTE_SEQ_PRED: u8 = 104;
 
 // Disjoint high-bit interpreter address namespaces (counts_and_addresses.md):
@@ -433,6 +437,8 @@ public data RetainedProviderHome [copy] {
 }
 
 public data PsiExecState {
+    sync_held: [bool; 16];
+    sync_sent: [bool; 16];
     frame_depth: u64;
     frame_mid: [u64; 1024];
     frame_blk: [u64; 1024];
@@ -583,6 +589,22 @@ public machine reset_psi_module(
 
 // --- Closed-sum tag validation helpers ---
 
+public machine is_sync_op(
+    tag: u8
+) -> bool {
+    tag >= P_OP_LOCK_ACQUIRE && tag <= P_OP_SIGNAL_WAIT
+}
+
+public machine valid_sync_payload(
+    destination: u64,
+    result_type: u16,
+    resource: u64,
+    secondary: u64,
+    immediate: u64
+) -> bool {
+    destination == 0 && result_type == |psi|::TY_UNIT && resource >= 1 && resource <= 15 && secondary == 0 && immediate == 0
+}
+
 public machine is_valid_psi_op_tag(
     tag: u8
 ) -> bool {
@@ -693,6 +715,10 @@ public machine is_valid_psi_op_tag(
         185 -> true, // IoCall (console/host stream)
         186 -> true, // SimdPacked (checked packed SIMD)
         187 -> true, // SimdPackedMem
+        188 -> true, // LockAcquire
+        189 -> true, // LockRelease
+        190 -> true, // SignalComplete
+        191 -> true, // SignalWait
         // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87, 109, 110 and all unknown tags:
         _ -> false
     }
@@ -1157,6 +1183,10 @@ public machine map_fir_op_to_psi(
         146 -> P_OP_GDT, // OP_HW_INSTALL (M18)
         150 -> P_OP_FOREIGN_CALL, // OP_FOREIGN_CALL (M18)
         156 -> P_OP_ASM_HALT, // OP_ASM_HALT (M18 -> PSI_OUTCOME_HALTED = 5)
+        170 -> P_OP_LOCK_ACQUIRE,
+        171 -> P_OP_LOCK_RELEASE,
+        172 -> P_OP_SIGNAL_COMPLETE,
+        173 -> P_OP_SIGNAL_WAIT,
         177 -> P_OP_BYTE_SEQ_PRED, // OP_BYTE_OBS
         179 -> P_OP_INT_BIT_OP, // OP_INT_BIT_OP
         _ -> 0
@@ -1168,7 +1198,7 @@ public machine is_erased_fir_op(
 ) -> bool {
     op == |psi|::OP_NOP || (op >= |psi|::OP_ASSUME && op <= |psi|::OP_ASSERT_ENS) || (op >= |psi|::OP_DOMAIN_ASSERT && op <= |psi|::OP_SQUASH_ELIM)
         || op == |psi|::OP_ADDR_BOUND_CHK || op == |psi|::OP_WITNESS_LOAN || op == |psi|::OP_CONTENT_CHECK || op == |psi|::OP_ENTRY_STACK || op == |psi|::OP_CRITICAL_SECTION
-        || op == |psi|::OP_ASM_BEGIN || op == |psi|::OP_ASM_TRANSITION || op == |psi|::OP_ASM_END || (op >= |psi|::OP_QUOTIENT_PROJECT && op <= |psi|::OP_LOCK_TRY)
+        || op == |psi|::OP_ASM_BEGIN || op == |psi|::OP_ASM_TRANSITION || op == |psi|::OP_ASM_END || (op >= |psi|::OP_QUOTIENT_PROJECT && op <= |psi|::OP_PHYS_AUTH_CHK)
         || op == |psi|::OP_MATH_APP
 }
 
@@ -1811,6 +1841,14 @@ public machine reset_shapes(
         transition idx < PSI_MAX_MACHINES {
             true -> {
                 st.shapes[idx] = FrameShape { places: 0, values: 0 };
+                match idx < 16 {
+                    true -> {
+                        st.sync_held[idx] = false;
+                        st.sync_sent[idx] = false;
+                    },
+                    _ -> {
+                    }
+                };
                 loop_reset(st, idx + 1)
             },
             _ -> {
