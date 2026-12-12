@@ -102,8 +102,12 @@ fn execute_rules(
         executions.push((rule.run)(optimization, &mut context)?);
     }
     let extent = plan
-        .instructions()
-        .try_fold(0_u64, |count, _| count.checked_add(1))
+        .functions
+        .iter()
+        .flat_map(|function| function.blocks.iter())
+        .try_fold(0_u64, |count, block| {
+            count.checked_add(block.instructions.len() as u64)
+        })
         .ok_or(PostAllocationMachineOptimizationError::CountOverflow)?;
     if !usage.within(budget.for_extent(extent)) {
         return Err(PostAllocationMachineOptimizationError::BudgetExhausted { phase });
@@ -344,6 +348,7 @@ fn rewrite_declared_forms(
                 block: 0,
             })?;
         let mut table: Option<(Vec<RegisterUnitId>, UnitLivenessTable)> = None;
+        let mut extra = Vec::new();
         for block_index in 0..function.blocks.len() {
             let effect_block = &effect_function.blocks[block_index];
             if effect_block.block != function.blocks[block_index].block
@@ -355,7 +360,8 @@ fn rewrite_declared_forms(
                     block: block_index,
                 });
             }
-            for index in 0..function.blocks[block_index].instructions.len() {
+            let block_instruction_count = function.blocks[block_index].instructions.len();
+            for index in 0..block_instruction_count {
                 let effects = &effect_block.instructions[index];
                 if !admits(effects.kind) {
                     continue;
@@ -373,22 +379,28 @@ fn rewrite_declared_forms(
                 if instruction.alternative.key == form.key {
                     continue;
                 }
-                let extra = extra_units(instruction, form);
-                // The added units depend on what the instruction already
-                // writes, so a table built for another candidate's units
-                // cannot answer for this one.
-                if table.as_ref().is_none_or(|(units, _)| *units != extra) {
-                    table = Some((
-                        extra.clone(),
-                        UnitLivenessTable::compute(function, successors, &extra),
-                    ));
-                }
-                let (live, scanned) = table
-                    .as_ref()
-                    .map(|(_, table)| {
-                        table.live_after(function, successors, block_index, index, &extra)
-                    })
-                    .expect("the table was built for these units above");
+                fill_extra_units(instruction, form, &mut extra);
+                let (live, scanned) = if extra.is_empty() {
+                    // No extra units are added, so liveness is immediately false
+                    // without building or displacing a table for non-empty units.
+                    (false, (block_instruction_count - index - 1) as u64)
+                } else {
+                    // The added units depend on what the instruction already
+                    // writes, so a table built for another candidate's units
+                    // cannot answer for this one.
+                    if table.as_ref().is_none_or(|(units, _)| *units != extra) {
+                        table = Some((
+                            extra.clone(),
+                            UnitLivenessTable::compute(function, successors, &extra),
+                        ));
+                    }
+                    table
+                        .as_ref()
+                        .map(|(_, table)| {
+                            table.live_after(function, successors, block_index, index, &extra)
+                        })
+                        .expect("the table was built for these units above")
+                };
                 usage.validation_steps = usage.validation_steps.saturating_add(scanned);
                 if live {
                     continue;
@@ -423,23 +435,32 @@ fn declared_form(
     })
 }
 
-fn extra_units(
+fn fill_extra_units(
     instruction: &PostAllocationMachineInstruction,
     form: &MachineAlternative,
-) -> Vec<RegisterUnitId> {
-    let mut extra = form
-        .encoded
-        .implicit_unit_defs
-        .iter()
-        .chain(&form.encoded.implicit_unit_clobbers)
-        .copied()
-        .filter(|unit| {
-            !(instruction.unit_defs.contains(unit) || instruction.unit_clobbers.contains(unit))
-        })
-        .collect::<Vec<_>>();
-    extra.sort_unstable();
-    extra.dedup();
-    extra
+    extra: &mut Vec<RegisterUnitId>,
+) {
+    extra.clear();
+    extra.extend(
+        form.encoded
+            .implicit_unit_defs
+            .iter()
+            .chain(&form.encoded.implicit_unit_clobbers)
+            .copied()
+            .filter(|unit| {
+                !(instruction.unit_defs.contains(unit) || instruction.unit_clobbers.contains(unit))
+            }),
+    );
+    if extra.len() > 1 {
+        if !extra.is_sorted() {
+            extra.sort_unstable();
+        }
+        extra.dedup();
+    }
+}
+
+fn is_strictly_sorted(units: &[RegisterUnitId]) -> bool {
+    units.windows(2).all(|pair| pair[0] < pair[1])
 }
 
 fn apply_form(
@@ -447,31 +468,52 @@ fn apply_form(
     form: &std::sync::Arc<MachineAlternative>,
 ) {
     instruction.alternative = std::sync::Arc::clone(form);
-    instruction.implicit_unit_uses = sorted(form.encoded.implicit_unit_uses.iter().copied());
-    instruction.implicit_unit_defs = sorted(form.encoded.implicit_unit_defs.iter().copied());
-    instruction.implicit_unit_clobbers =
-        sorted(form.encoded.implicit_unit_clobbers.iter().copied());
-    instruction.unit_uses = sorted(
-        instruction
-            .unit_uses
-            .iter()
-            .chain(&form.encoded.implicit_unit_uses)
-            .copied(),
-    );
-    instruction.unit_defs = sorted(
-        instruction
-            .unit_defs
-            .iter()
-            .chain(&form.encoded.implicit_unit_defs)
-            .copied(),
-    );
-    instruction.unit_clobbers = sorted(
-        instruction
-            .unit_clobbers
-            .iter()
-            .chain(&form.encoded.implicit_unit_clobbers)
-            .copied(),
-    );
+    if form.encoded.implicit_unit_uses.is_empty() {
+        instruction.implicit_unit_uses = register_model::RegisterUnitList::new();
+        if !is_strictly_sorted(&instruction.unit_uses) {
+            instruction.unit_uses = sorted(instruction.unit_uses.iter().copied());
+        }
+    } else {
+        instruction.implicit_unit_uses = sorted(form.encoded.implicit_unit_uses.iter().copied());
+        instruction.unit_uses = sorted(
+            instruction
+                .unit_uses
+                .iter()
+                .chain(&form.encoded.implicit_unit_uses)
+                .copied(),
+        );
+    }
+    if form.encoded.implicit_unit_defs.is_empty() {
+        instruction.implicit_unit_defs = register_model::RegisterUnitList::new();
+        if !is_strictly_sorted(&instruction.unit_defs) {
+            instruction.unit_defs = sorted(instruction.unit_defs.iter().copied());
+        }
+    } else {
+        instruction.implicit_unit_defs = sorted(form.encoded.implicit_unit_defs.iter().copied());
+        instruction.unit_defs = sorted(
+            instruction
+                .unit_defs
+                .iter()
+                .chain(&form.encoded.implicit_unit_defs)
+                .copied(),
+        );
+    }
+    if form.encoded.implicit_unit_clobbers.is_empty() {
+        instruction.implicit_unit_clobbers = register_model::RegisterUnitList::new();
+        if !is_strictly_sorted(&instruction.unit_clobbers) {
+            instruction.unit_clobbers = sorted(instruction.unit_clobbers.iter().copied());
+        }
+    } else {
+        instruction.implicit_unit_clobbers =
+            sorted(form.encoded.implicit_unit_clobbers.iter().copied());
+        instruction.unit_clobbers = sorted(
+            instruction
+                .unit_clobbers
+                .iter()
+                .chain(&form.encoded.implicit_unit_clobbers)
+                .copied(),
+        );
+    }
 }
 
 fn sorted(units: impl Iterator<Item = RegisterUnitId>) -> register_model::RegisterUnitList {
@@ -515,6 +557,7 @@ impl UnitLivenessTable {
         let mut suffix_effects = vec![BlockEffect::Transparent; total_instructions];
         let mut live_in = vec![false; block_count];
         let mut worklist = Vec::new();
+        let mut has_transparent = false;
         let mut cursor = 0_usize;
         for (block_idx, block) in function.blocks.iter().enumerate() {
             suffix_offsets.push(cursor);
@@ -525,15 +568,21 @@ impl UnitLivenessTable {
                 &mut suffix_effects[cursor..cursor + len],
             );
             cursor += len;
-            if block_eff == BlockEffect::Reads {
-                live_in[block_idx] = true;
-                worklist.push(block_idx);
+            match block_eff {
+                BlockEffect::Reads => {
+                    live_in[block_idx] = true;
+                    worklist.push(block_idx);
+                }
+                BlockEffect::Transparent => {
+                    has_transparent = true;
+                }
+                BlockEffect::Kills => {}
             }
             effects.push(block_eff);
         }
         suffix_offsets.push(cursor);
-        if !worklist.is_empty() {
-            // Flat CSR of transparent predecessors: two O(V + E) passes, two heap allocations total.
+        if has_transparent && !worklist.is_empty() {
+            // Flat CSR of transparent predecessors: reuse `pred_counts` as write cursor.
             let mut pred_counts = vec![0_usize; block_count];
             for (block_idx, &effect) in effects.iter().enumerate() {
                 if effect == BlockEffect::Transparent
@@ -553,27 +602,29 @@ impl UnitLivenessTable {
                 total_preds += count;
             }
             pred_offsets.push(total_preds);
-            let mut pred_blocks = vec![0_usize; total_preds];
-            let mut write_pos = pred_offsets[..block_count].to_vec();
-            for (block_idx, &effect) in effects.iter().enumerate() {
-                if effect == BlockEffect::Transparent
-                    && let Some(succs) = successors.get(block_idx)
-                {
-                    for &succ in succs {
-                        if let Some(slot) = write_pos.get_mut(succ) {
-                            pred_blocks[*slot] = block_idx;
-                            *slot += 1;
+            if total_preds > 0 {
+                let mut pred_blocks = vec![0_usize; total_preds];
+                pred_counts.copy_from_slice(&pred_offsets[..block_count]);
+                for (block_idx, &effect) in effects.iter().enumerate() {
+                    if effect == BlockEffect::Transparent
+                        && let Some(succs) = successors.get(block_idx)
+                    {
+                        for &succ in succs {
+                            if let Some(slot) = pred_counts.get_mut(succ) {
+                                pred_blocks[*slot] = block_idx;
+                                *slot += 1;
+                            }
                         }
                     }
                 }
-            }
-            while let Some(node) = worklist.pop() {
-                let start = pred_offsets[node];
-                let end = pred_offsets[node + 1];
-                for &pred in &pred_blocks[start..end] {
-                    if !live_in[pred] {
-                        live_in[pred] = true;
-                        worklist.push(pred);
+                while let Some(node) = worklist.pop() {
+                    let start = pred_offsets[node];
+                    let end = pred_offsets[node + 1];
+                    for &pred in &pred_blocks[start..end] {
+                        if !live_in[pred] {
+                            live_in[pred] = true;
+                            worklist.push(pred);
+                        }
                     }
                 }
             }
@@ -1109,6 +1160,35 @@ mod tests {
             function.blocks[0].instructions[0].alternative.key.variant,
             0
         );
+    }
+
+    #[test]
+    fn empty_extra_candidate_preserves_liveness_judgment_for_neighbors() {
+        let (function, rows) = roster(vec![(
+            vec![
+                instruction(1, &[], &[]),
+                instruction(2, &[], &[FLAGS]),
+                instruction(3, &[], &[]),
+                instruction(4, &[FLAGS], &[]),
+            ],
+            vec![
+                effects(1, zero(), true),
+                effects(2, zero(), true),
+                effects(3, zero(), true),
+                effects(4, seven(), false),
+            ],
+        )]);
+        let (result, function, usage) = run(function, rows, vec![vec![]]);
+        let execution = result.unwrap();
+        assert_eq!(execution.candidates(), 3);
+        assert_eq!(execution.actions().len(), 2);
+        assert_eq!(execution.actions()[0].instruction, SelectedInstructionId(1));
+        assert_eq!(execution.actions()[1].instruction, SelectedInstructionId(2));
+        assert_eq!(
+            function.blocks[0].instructions[2].alternative.key.variant,
+            0
+        );
+        assert_eq!(usage.commits, 2);
     }
 
     #[test]
