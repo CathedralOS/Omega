@@ -195,7 +195,8 @@ machine find_free_inflight_step(
     slots: @[InFlightMachine],
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= slots.length
+    terminates by slots.length - idx
 {
     match idx < slots.length {
         false -> slots.length,
@@ -212,7 +213,8 @@ machine find_inflight_by_token_step(
     token: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= slots.length
+    terminates by slots.length - idx
 {
     match idx < slots.length {
         false -> slots.length,
@@ -233,9 +235,7 @@ public machine start_in_flight(
     started_ms: u64,
     obligations: u64,
     knowledge: u64
-) -> StartResult
-    terminates?
-{
+) -> StartResult {
     let idx: u64 = find_free_inflight_step(slots, 0u64);
     match idx < slots.length {
         false -> StartResult { token: 0u64, next_token: next_token },
@@ -275,9 +275,7 @@ public machine update_subphase(
     new_subphase_id: u64,
     knowledge: u64,
     samples: @mutable [SubphaseSample]
-) -> SubphaseTracker
-    terminates?
-{
+) -> SubphaseTracker {
     let next_samples_len: u64 = match tracker.subphase_id != 0u64 {
         true -> {
             let dur: u64 = saturating_sub_u64(now_ms, tracker.started_ms);
@@ -329,9 +327,7 @@ public machine finish_in_flight(
     final_knowledge: u64,
     completed: @mutable [CompletedMachine],
     completed_len: u64
-) -> FinishResult
-    terminates?
-{
+) -> FinishResult {
     let idx: u64 = find_inflight_by_token_step(slots, token, 0u64);
     match idx < slots.length {
         false -> FinishResult { exceeded_threshold: false, completed_len: completed_len },
@@ -368,7 +364,8 @@ machine poll_machines_step(
     out_machine_ids: @mutable [u64],
     reported: u64
 ) -> u64
-    terminates?
+    requires idx <= slots.length
+    terminates by slots.length - idx
 {
     match idx < slots.length {
         false -> reported,
@@ -421,9 +418,7 @@ public machine poll_slow_tick(
     now_ms: u64,
     threshold_ms: u64,
     out_machine_ids: @mutable [u64]
-) -> PollReport
-    terminates?
-{
+) -> PollReport {
     let m_count: u64 = poll_machines_step(slots, 0u64, now_ms, threshold_ms, out_machine_ids, 0u64);
     match m_count > 0u64 {
         true -> PollReport {
@@ -474,7 +469,7 @@ machine insert_top_step(
     cur: u64,
     item: CompletedMachine
 )
-    terminates?
+    terminates by cur
 {
     match cur > 0u64 && cur < top.length {
         true -> {
@@ -509,7 +504,8 @@ machine select_top_step(
     out_top: @mutable [CompletedMachine],
     top_len: u64
 ) -> u64
-    terminates?
+    requires idx <= completed.length
+    terminates by completed.length - idx
 {
     match idx < completed_len && idx < completed.length {
         false -> top_len,
@@ -549,9 +545,7 @@ public machine select_top_slowest(
     completed_len: u64,
     limit: u64,
     out_top: @mutable [CompletedMachine]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match closure_elapsed_ms < threshold_ms || completed_len == 0u64 || limit == 0u64 {
         true -> 0u64,
         false -> select_top_step(completed, completed_len, 0u64, limit, out_top, 0u64)

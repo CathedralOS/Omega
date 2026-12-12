@@ -5,8 +5,7 @@ use slow_check.omg as sc;
 
 public trait Stage06ReportsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_branch_query_points_and_first_contradiction()
     satisfies Stage06ReportsTests::run
     crashes? Trap
-    terminates?
 {
     let blocks: [|bw|::BlockTail; 4] = [
         |bw|::BlockTail { block_id: 1u64, has_last_op: true, last_op_id: 10u64 },
@@ -131,7 +129,6 @@ public machine test_branch_query_points_and_first_contradiction()
 public machine test_branch_citation_verification()
     satisfies Stage06ReportsTests::run
     crashes? Trap
-    terminates?
 {
     let assumption_rows: [u64; 4] = [11u64, 22u64, 33u64, 44u64];
     let assumption_hashes: [u64; 4] = [901u64, 902u64, 903u64, 904u64];
@@ -170,7 +167,6 @@ public machine test_branch_citation_verification()
 public machine test_slow_check_threshold_and_subphases()
     satisfies Stage06ReportsTests::run
     crashes? Trap
-    terminates?
 {
     let disabled: |sc|::ThresholdConfig = |sc|::effective_threshold_ms(true, 0u64, 2u64);
     assert_true(!disabled.enabled);
@@ -234,7 +230,6 @@ public machine test_slow_check_threshold_and_subphases()
 public machine test_slow_check_polling_and_top_five_ranking()
     satisfies Stage06ReportsTests::run
     crashes? Trap
-    terminates?
 {
     let e0: |sc|::InFlightMachine = |sc|::empty_in_flight();
     mutable slots: [|sc|::InFlightMachine; 4] = [e0, e0, e0, e0];

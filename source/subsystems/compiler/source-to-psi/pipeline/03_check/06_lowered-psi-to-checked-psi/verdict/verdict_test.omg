@@ -6,8 +6,7 @@ use witnesses.omg as wt;
 
 public trait VerdictTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -29,7 +28,6 @@ machine assert_true(
 public machine test_refusal_and_reference_end_classification()
     satisfies VerdictTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_CYCLIC_ANCESTRY) == |vd|::REASON_UNSUPPORTED);
     assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_INFINITE_SLOTS) == |vd|::REASON_UNSUPPORTED);
@@ -98,7 +96,6 @@ public machine test_refusal_and_reference_end_classification()
 public machine test_restated_clauses_and_verdict_precedence()
     satisfies VerdictTests::run
     crashes? Trap
-    terminates?
 {
     // Obligation 0: NormalGuarantee(published_target = 100), is_incomplete = true
     // Obligation 1: PublishedGuarantee(source_obligation = 100), is_incomplete = false (restated -> MUST drop!)
@@ -151,7 +148,6 @@ public machine test_restated_clauses_and_verdict_precedence()
 public machine test_unsupported_dedup_and_site_upgrade()
     satisfies VerdictTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|vd|::UnsupportedEntry; 4];
     let c1: u64 = |vd|::note_unsupported(
@@ -205,7 +201,6 @@ public machine test_unsupported_dedup_and_site_upgrade()
 public machine test_witness_scheduling_and_carried_forms()
     satisfies VerdictTests::run
     crashes? Trap
-    terminates?
 {
     let block_counts: [u64; 5] = [120u64, 650u64, 499u64, 500u64, 30u64];
     mutable small: [|wt|::WitnessItem; 5];

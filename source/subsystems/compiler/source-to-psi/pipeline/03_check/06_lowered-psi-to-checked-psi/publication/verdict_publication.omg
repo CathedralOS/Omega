@@ -118,9 +118,7 @@ public machine accept_compilation_judgment(
     witness_start: u64,
     witness_count: u64,
     failing_witnesses_out: @mutable [u64]
-) -> PublicationDecision
-    terminates?
-{
+) -> PublicationDecision {
     let witness_end: u64 = match witness_count <= 18446744073709551615u64 - witness_start {
         true -> witness_start + witness_count,
         false -> 18446744073709551615u64
@@ -143,7 +141,7 @@ machine accept_judgment_step(
     failing_witnesses_out: @mutable [u64]
 ) -> PublicationDecision
     requires pos <= verdicts.length && failing_witness_count <= failing_witnesses_out.length
-    terminates?
+    terminates by verdicts.length - pos
 {
     match pos < verdicts.length {
         false ->

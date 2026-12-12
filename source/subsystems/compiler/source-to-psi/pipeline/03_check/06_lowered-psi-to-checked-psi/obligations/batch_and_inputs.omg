@@ -162,7 +162,7 @@ machine insert_lpt_job_step(
     cur: u64,
     key: BatchJobRow
 )
-    terminates?
+    terminates by cur
 {
     match cur > 0u64 && cur < jobs.length {
         true -> {
@@ -193,7 +193,8 @@ machine sort_lpt_jobs_step(
     len: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= jobs.length
+    terminates by jobs.length - idx
 {
     match idx < len && idx < jobs.length {
         true -> {
@@ -212,7 +213,8 @@ machine populate_lpt_jobs_step(
     out_jobs: @mutable [BatchJobRow],
     written: u64
 ) -> u64
-    terminates?
+    requires idx <= input_jobs.length
+    terminates by input_jobs.length - idx
 {
     match idx < input_jobs.length && written < out_jobs.length {
         false -> written,
@@ -234,11 +236,15 @@ machine populate_lpt_jobs_step(
 public machine schedule_lpt_jobs(
     input_jobs: @[BatchJobRow],
     out_jobs: @mutable [BatchJobRow]
-) -> u64
-    terminates?
-{
+) -> u64 {
     let len: u64 = populate_lpt_jobs_step(input_jobs, 0u64, out_jobs, 0u64);
-    sort_lpt_jobs_step(out_jobs, len, 1u64);
+    match out_jobs.length > 1u64 {
+        true -> {
+            sort_lpt_jobs_step(out_jobs, len, 1u64);
+        },
+        false -> {
+        }
+    };
     len
 }
 
@@ -247,7 +253,8 @@ machine find_outcome_spec_step(
     machine_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= specs.length
+    terminates by specs.length - idx
 {
     match idx < specs.length {
         false -> specs.length,
@@ -264,7 +271,7 @@ machine insert_verdict_by_id_step(
     cur: u64,
     key: BatchVerdictRow
 )
-    terminates?
+    terminates by cur
 {
     match cur > 0u64 && cur < verdicts.length {
         true -> {
@@ -295,7 +302,8 @@ machine sort_verdicts_by_id_step(
     len: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= verdicts.length
+    terminates by verdicts.length - idx
 {
     match idx < len && idx < verdicts.length {
         true -> {
@@ -318,7 +326,8 @@ machine run_lpt_step(
     executed: u64,
     skipped: u64
 ) -> BatchSummary
-    terminates?
+    requires idx <= scheduled.length
+    terminates by scheduled.length - idx
 {
     match idx < len && idx < scheduled.length && idx < out_verdicts.length {
         false ->
@@ -388,7 +397,8 @@ machine sum_search_steps_step(
     idx: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires idx <= verdicts.length
+    terminates by verdicts.length - idx
 {
     match idx < len && idx < verdicts.length {
         false -> acc,
@@ -405,7 +415,8 @@ machine select_first_refusal_step(
     executed: u64,
     skipped: u64
 ) -> BatchSummary
-    terminates?
+    requires idx <= verdicts.length
+    terminates by verdicts.length - idx
 {
     match idx < len && idx < verdicts.length {
         false ->
@@ -454,11 +465,15 @@ public machine execute_lpt_batch(
     len: u64,
     specs: @[JobOutcomeSpec],
     out_verdicts: @mutable [BatchVerdictRow]
-) -> BatchSummary
-    terminates?
-{
+) -> BatchSummary {
     let run_stats: BatchSummary = run_lpt_step(scheduled, len, 0u64, specs, U64_MAX, out_verdicts, 0u64, 0u64);
-    sort_verdicts_by_id_step(out_verdicts, len, 1u64);
+    match out_verdicts.length > 1u64 {
+        true -> {
+            sort_verdicts_by_id_step(out_verdicts, len, 1u64);
+        },
+        false -> {
+        }
+    };
     let total_steps: u64 = sum_search_steps_step(out_verdicts, len, 0u64, 0u64);
     select_first_refusal_step(out_verdicts, len, 0u64, total_steps, run_stats.executed_jobs, run_stats.skipped_jobs)
 }
@@ -470,7 +485,8 @@ machine init_machine_inputs_step(
     machine_count: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= out_inputs.length
+    terminates by out_inputs.length - idx
 {
     match idx < machine_count && idx < out_inputs.length {
         false -> idx,
@@ -488,7 +504,8 @@ machine attach_sources_step(
     machine_count: u64,
     visits: u64
 ) -> u64
-    terminates?
+    requires idx <= sources.length
+    terminates by sources.length - idx
 {
     match idx < sources.length {
         false -> visits,
@@ -521,7 +538,8 @@ machine attach_requirements_step(
     machine_count: u64,
     visits: u64
 ) -> u64
-    terminates?
+    requires idx <= requirements.length
+    terminates by requirements.length - idx
 {
     match idx < requirements.length {
         false -> visits,
@@ -554,7 +572,8 @@ machine attach_carried_step(
     machine_count: u64,
     visits: u64
 ) -> u64
-    terminates?
+    requires idx <= carried.length
+    terminates by carried.length - idx
 {
     match idx < carried.length {
         false -> visits,
@@ -593,9 +612,7 @@ public machine prepare_machine_inputs(
     requirements: @[u64],
     carried: @[CarriedOfferRow],
     out_inputs: @mutable [MachineInputRow]
-) -> PreparedInputsSummary
-    terminates?
-{
+) -> PreparedInputsSummary {
     let init_len: u64 = init_machine_inputs_step(out_inputs, machine_count, 0u64);
     let v1: u64 = attach_sources_step(sources, 0u64, out_inputs, init_len, init_len);
     let v2: u64 = attach_requirements_step(requirements, 0u64, out_inputs, init_len, v1);

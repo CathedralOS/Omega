@@ -7,8 +7,7 @@ use verdict_publication.omg as vp;
 
 public trait Stage06PublicationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -29,7 +28,6 @@ machine assert_true(
 public machine test_advisory_group_aggregation_and_rejection_dedup()
     satisfies Stage06PublicationTests::run
     crashes? Trap
-    terminates?
 {
     let w1: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
         severity: |am|::SEV_WARNING,
@@ -91,7 +89,6 @@ public machine test_advisory_group_aggregation_and_rejection_dedup()
 public machine test_mathematical_carrier_publish_merge_and_conflict()
     satisfies Stage06PublicationTests::run
     crashes? Trap
-    terminates?
 {
     mutable table: [|am|::MathCarrierRow; 4] = [
         |am|::MathCarrierRow { type_identity: 20u64, carrier_key: 200u64 },
@@ -117,7 +114,6 @@ public machine test_mathematical_carrier_publish_merge_and_conflict()
 public machine test_accept_compilation_judgment_witness_vs_root_and_defects()
     satisfies Stage06PublicationTests::run
     crashes? Trap
-    terminates?
 {
     let ok_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
         kind: |vp|::VERDICT_ACCEPTED,
@@ -164,7 +160,6 @@ public machine test_accept_compilation_judgment_witness_vs_root_and_defects()
 public machine test_goal_form_provision_and_optimization_recheck_classification()
     satisfies Stage06PublicationTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_NO_RULE_FOR_GOAL_FORM, true) == |vp|::PROV_GOAL_FORM);
     assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_GOAL_STEPS_EXHAUSTED, true) == |vp|::PROV_GOAL_STEPS);
