@@ -3,8 +3,7 @@ use outcome_ensures_validation.omg;
 
 public trait Stage01ContractsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -26,7 +25,6 @@ machine assert_equal_u32(
 public machine test_crash_cause_and_retired_reach_classification()
     satisfies Stage01ContractsTests::run
     crashes? Trap
-    terminates?
 {
     mutable trap_word: [u8; 4];
     trap_word[0u64] = 84u8;
@@ -58,7 +56,6 @@ public machine test_crash_cause_and_retired_reach_classification()
 public machine test_single_lookup_clause_word_dispatch()
     satisfies Stage01ContractsTests::run
     crashes? Trap
-    terminates?
 {
     mutable requires_word: [u8; 8];
     requires_word[0u64] = 114u8;
@@ -101,7 +98,6 @@ public machine test_single_lookup_clause_word_dispatch()
 public machine test_reaches_and_stack_demand_validation()
     satisfies Stage01ContractsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(|effects_and_clauses|::validate_reaches_clause_transition(false, 0u32, true, false, false, false), |effects_and_clauses|::REACHES_CHECK_OK);
     assert_equal_u32(
@@ -121,7 +117,6 @@ public machine test_reaches_and_stack_demand_validation()
 public machine test_outcome_ensures_single_pass_guard_scanner()
     satisfies Stage01ContractsTests::run
     crashes? Trap
-    terminates?
 {
     // `x == 0 -> { ... }` -> rejects Boolean guard.
     mutable boolean_guard: [u32; 5];

@@ -29,9 +29,7 @@ public const TERMINATES_CONFLICT_QUESTION_AND_BY: u32 = 2u32;
 // another malformed outcome path.
 public machine scan_ambiguous_outcome_ensures_guard(
     token_classes: @[u32]
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_tokens(token_classes, 0u64, 0u32, false, false)
 
     machine scan_tokens(
@@ -41,20 +39,21 @@ public machine scan_ambiguous_outcome_ensures_guard(
         saw_equal_equal: bool,
         saw_group_open: bool
     ) -> u32
-        terminates?
+        requires token_index <= token_classes.length
+        terminates by token_classes.length - token_index
     {
         transition token_index >= token_classes.length {
             true -> ENSURES_GUARD_NOT_AMBIGUOUS,
             false -> {
                 let current_class: u32 = token_classes[token_index];
+                let next_index: u64 = token_index + 1u64;
                 match current_class {
                     8u32 -> ENSURES_GUARD_NOT_AMBIGUOUS,
                     9u32 -> ENSURES_GUARD_NOT_AMBIGUOUS,
                     7u32 ->
                         match nesting_depth == 0u32 {
-                            false -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth, saw_equal_equal, saw_group_open),
+                            false -> scan_tokens(token_classes, next_index, nesting_depth, saw_equal_equal, saw_group_open),
                             true -> {
-                                let next_index: u64 = token_index +% 1u64;
                                 transition next_index >= token_classes.length {
                                     true -> ENSURES_GUARD_NOT_AMBIGUOUS,
                                     false ->
@@ -73,32 +72,32 @@ public machine scan_ambiguous_outcome_ensures_guard(
                                 }
                             }
                         },
-                    1u32 -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth +% 1u32, saw_equal_equal, true),
-                    3u32 -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth +% 1u32, saw_equal_equal, saw_group_open),
-                    5u32 -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth +% 1u32, saw_equal_equal, true),
+                    1u32 -> scan_tokens(token_classes, next_index, nesting_depth +% 1u32, saw_equal_equal, true),
+                    3u32 -> scan_tokens(token_classes, next_index, nesting_depth +% 1u32, saw_equal_equal, saw_group_open),
+                    5u32 -> scan_tokens(token_classes, next_index, nesting_depth +% 1u32, saw_equal_equal, true),
                     2u32 -> {
                         let next_depth: u32 = match nesting_depth > 0u32 {
                             true -> nesting_depth - 1u32,
                             false -> 0u32
                         };
-                        scan_tokens(token_classes, token_index +% 1u64, next_depth, saw_equal_equal, saw_group_open)
+                        scan_tokens(token_classes, next_index, next_depth, saw_equal_equal, saw_group_open)
                     },
                     4u32 -> {
                         let next_depth: u32 = match nesting_depth > 0u32 {
                             true -> nesting_depth - 1u32,
                             false -> 0u32
                         };
-                        scan_tokens(token_classes, token_index +% 1u64, next_depth, saw_equal_equal, saw_group_open)
+                        scan_tokens(token_classes, next_index, next_depth, saw_equal_equal, saw_group_open)
                     },
                     6u32 -> {
                         let next_depth: u32 = match nesting_depth > 0u32 {
                             true -> nesting_depth - 1u32,
                             false -> 0u32
                         };
-                        scan_tokens(token_classes, token_index +% 1u64, next_depth, saw_equal_equal, saw_group_open)
+                        scan_tokens(token_classes, next_index, next_depth, saw_equal_equal, saw_group_open)
                     },
-                    10u32 -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth, true, saw_group_open),
-                    _ -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth, saw_equal_equal, saw_group_open)
+                    10u32 -> scan_tokens(token_classes, next_index, nesting_depth, true, saw_group_open),
+                    _ -> scan_tokens(token_classes, next_index, nesting_depth, saw_equal_equal, saw_group_open)
                 }
             }
         }

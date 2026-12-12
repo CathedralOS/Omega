@@ -252,18 +252,16 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
     }
 
     if all_bindings.len() > 1 {
-        let mut binding_subjects: Vec<(&str, usize)> = Vec::new();
-        for (subject, bindings) in all_bindings.iter().enumerate() {
+        let mut binding_subjects = FlatBindingSubjectSet::new();
+        for (subject_index, bindings) in all_bindings.iter().enumerate() {
             for field in &bindings.fields {
                 let name = field.binding.as_str(syntax_trees);
-                match binding_subjects.binary_search_by_key(&name, |&(existing, _)| existing) {
-                    Ok(slot) if binding_subjects[slot].1 != subject => {
-                        return Err(input.error_here(format!(
-                            "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
-                        )));
-                    }
-                    Ok(_) => {}
-                    Err(slot) => binding_subjects.insert(slot, (name, subject)),
+                if let Some(existing_subject) = binding_subjects.record(name, subject_index)
+                    && existing_subject != subject_index
+                {
+                    return Err(input.error_here(format!(
+                        "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
+                    )));
                 }
             }
         }
@@ -274,6 +272,94 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
         patterns: patterns.into_boxed_slice(),
         bindings: all_bindings,
     })
+}
+
+const FLAT_BINDING_HASH_THRESHOLD: usize = 16;
+
+struct FlatBindingSubjectSet<'a> {
+    entries: Vec<(&'a str, usize)>,
+    buckets: Vec<usize>,
+}
+
+impl<'a> FlatBindingSubjectSet<'a> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn hash_name(name: &str) -> usize {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in name.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        (hash ^ (hash >> 32)) as usize
+    }
+
+    fn rebuild_buckets(&mut self, min_entries: usize) {
+        let bucket_count = (min_entries.saturating_mul(2)).max(32).next_power_of_two();
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, usize::MAX);
+        let mask = bucket_count - 1;
+        for (entry_index, &(name, _)) in self.entries.iter().enumerate() {
+            let mut bucket_index = Self::hash_name(name) & mask;
+            while self.buckets[bucket_index] != usize::MAX {
+                bucket_index = (bucket_index + 1) & mask;
+            }
+            self.buckets[bucket_index] = entry_index;
+        }
+    }
+
+    fn record(&mut self, name: &'a str, subject_index: usize) -> Option<usize> {
+        if self.buckets.is_empty() {
+            match self.entries.last().copied() {
+                None => {
+                    self.entries.push((name, subject_index));
+                    return None;
+                }
+                Some((last_name, _)) if name > last_name => {
+                    self.entries.push((name, subject_index));
+                    return None;
+                }
+                Some((last_name, last_subject)) if name == last_name => return Some(last_subject),
+                Some(_) => {}
+            }
+            if self.entries.len() < FLAT_BINDING_HASH_THRESHOLD {
+                match self
+                    .entries
+                    .binary_search_by_key(&name, |&(existing, _)| existing)
+                {
+                    Ok(slot) => return Some(self.entries[slot].1),
+                    Err(slot) => {
+                        self.entries.insert(slot, (name, subject_index));
+                        return None;
+                    }
+                }
+            }
+            self.rebuild_buckets(self.entries.len() + 1);
+        } else if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            self.rebuild_buckets(self.entries.len() + 1);
+        }
+
+        let mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_name(name) & mask;
+        loop {
+            let entry_index = self.buckets[bucket_index];
+            if entry_index == usize::MAX {
+                let new_index = self.entries.len();
+                self.entries.push((name, subject_index));
+                self.buckets[bucket_index] = new_index;
+                return None;
+            }
+            let (existing_name, existing_subject) = self.entries[entry_index];
+            if existing_name == name {
+                return Some(existing_subject);
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
+    }
 }
 
 fn parse_row_guard(

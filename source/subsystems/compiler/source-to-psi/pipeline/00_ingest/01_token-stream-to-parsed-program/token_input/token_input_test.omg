@@ -11,15 +11,13 @@ public trait TokenInputTests {
     machine run(
         bufs: @mutable TokenInputTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TokenInputTestFn = machine(bufs: @mutable TokenInputTestBufs) crashes? Trap terminates?;
+public data TokenInputTestFn = machine(bufs: @mutable TokenInputTestBufs) crashes? Trap;
 
 public machine with_token_input_bufs<const Test: TokenInputTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TokenInputTestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,6 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
 )
     satisfies TokenInputTests::run
     crashes? Trap
-    terminates?
 {
     // Simulates: " f(a, [b; c]);" (len 14)
     // 0: WS (0..1)

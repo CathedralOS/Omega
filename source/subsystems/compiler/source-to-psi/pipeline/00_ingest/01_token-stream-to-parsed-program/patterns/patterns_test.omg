@@ -15,15 +15,13 @@ public trait PatternsTests {
     machine run(
         bufs: @mutable PatternsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PatternsTestFn = machine(bufs: @mutable PatternsTestBufs) crashes? Trap terminates?;
+public data PatternsTestFn = machine(bufs: @mutable PatternsTestBufs) crashes? Trap;
 
 public machine with_patterns_bufs<const Test: PatternsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PatternsTestBufs;
     Test(@mutable bufs);
@@ -53,13 +51,13 @@ machine push_tok(
     start: u32,
     end: u32
 ) {
-    let idx: u64 = st.token_len;
-    match idx < |cm|::COMPACT_MAX_TOKENS {
+    let token_index: u64 = st.token_len;
+    match token_index < |cm|::COMPACT_MAX_TOKENS {
         true -> {
-            st.kinds[idx] = code;
-            st.starts[idx] = start;
-            st.starts[idx + 1u64] = end;
-            st.token_len = idx + 1u64;
+            st.kinds[token_index] = code;
+            st.starts[token_index] = start;
+            st.starts[token_index + 1u64] = end;
+            st.token_len = token_index + 1u64;
         },
         _ -> {
         }
@@ -71,7 +69,6 @@ public machine test_starts_positional_arm_and_parse(
 )
     satisfies PatternsTests::run
     crashes? Trap
-    terminates?
 {
     // Source slice layout:
     // 0: 'a', 1: '_', 2: 'b', 3..7: "true"
@@ -151,7 +148,6 @@ public machine test_type_properties_and_binding_relevance(
 )
     satisfies PatternsTests::run
     crashes? Trap
-    terminates?
 {
     // 0..4: "copy", 4..10: "linear", 10..16: "erased", 16..20: "send"
     bufs.src[0u64] = 99u8;
