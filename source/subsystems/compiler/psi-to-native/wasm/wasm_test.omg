@@ -8,6 +8,7 @@ use lower_storage_and_scalar.omg as lss;
 use memory_arena_and_validator.omg as mav;
 use memory_layout.omg as mlay;
 use module_codec.omg as mc;
+use simd_v128.omg as simd;
 use validator_binary.omg as vb;
 use wit_and_wasi_p2.omg as wwp;
 use wit_kebab_and_render.omg as wkr;
@@ -1406,4 +1407,103 @@ public machine test_wasm_wit_kebab_ident_and_syntax_rendering(
     };
     require_ok(run_res.status == |leb|::CODEC_OK && run_res.next_cursor == 73u64);
     require_ok(bufs.section_scratch[44u64] == 0x20u8 && bufs.section_scratch[46u64] == 0x65u8 && bufs.section_scratch[72u64] == 0x0Au8);
+}
+
+public machine test_wasm_simd_v128_prefixed_encoding_and_address_helpers(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // 1. v128.const: 0xFD, 0x0C, 16 immediate bytes -> 18 bytes total.
+    let const_payload: [u8; 16] = [
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8
+    ];
+    let c_res: |leb|::EncodeResult = |simd|::encode_prefixed_op(@mutable bufs.bytes_buf[..], 0u64, |simd|::v128_const(const_payload));
+    require_ok(c_res.status == |leb|::CODEC_OK && c_res.next_cursor == 18u64);
+    require_ok(bufs.bytes_buf[0u64] == 0xFDu8 && bufs.bytes_buf[1u64] == 0x0Cu8);
+    require_ok(bufs.bytes_buf[2u64] == 0u8 && bufs.bytes_buf[17u64] == 15u8);
+
+    // 2. i8x16.shuffle: 0xFD, 0x0D, 16 lane indices -> 18 bytes total.
+    let lanes: [u8; 16] = [
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8
+    ];
+    let sh_res: |leb|::EncodeResult = |simd|::encode_prefixed_op(@mutable bufs.bytes_buf[..], 0u64, |simd|::i8x16_shuffle(lanes));
+    require_ok(sh_res.status == |leb|::CODEC_OK && sh_res.next_cursor == 18u64);
+    require_ok(bufs.bytes_buf[0u64] == 0xFDu8 && bufs.bytes_buf[1u64] == 0x0Du8);
+    require_ok(bufs.bytes_buf[2u64] == 16u8 && bufs.bytes_buf[17u64] == 7u8);
+
+    // 3. v128.store64_lane(offset=8, lane=1): 0xFD, 0x5B, align_log2=0, offset=8, lane=1 -> 5 bytes.
+    let st_res: |leb|::EncodeResult = |simd|::encode_prefixed_op(@mutable bufs.bytes_buf[..], 0u64, |simd|::v128_store64_lane(8u64, 1u8));
+    require_ok(st_res.status == |leb|::CODEC_OK && st_res.next_cursor == 5u64);
+    require_ok(bufs.bytes_buf[0u64] == 0xFDu8 && bufs.bytes_buf[1u64] == 0x5Bu8 && bufs.bytes_buf[2u64] == 0x00u8 && bufs.bytes_buf[3u64] == 0x08u8
+        && bufs.bytes_buf[4u64] == 0x01u8);
+
+    // 4. i32x4.extract_lane 3: 0xFD, 0x1B, 0x03 -> 3 bytes.
+    let ex_res: |leb|::EncodeResult = |simd|::encode_prefixed_op(@mutable bufs.bytes_buf[..], 0u64, |simd|::simd_lane_op(|simd|::SUBOP_I32X4_EXTRACT_LANE, 3u8));
+    require_ok(ex_res.status == |leb|::CODEC_OK && ex_res.next_cursor == 3u64);
+    require_ok(bufs.bytes_buf[0u64] == 0xFDu8 && bufs.bytes_buf[1u64] == 0x1Bu8 && bufs.bytes_buf[2u64] == 0x03u8);
+
+    // 5. atomic.fence: 0xFE, 0x03, 0x00 -> 3 bytes.
+    let f_res: |leb|::EncodeResult = |simd|::encode_prefixed_op(@mutable bufs.bytes_buf[..], 0u64, |simd|::atomic_fence_prefixed());
+    require_ok(f_res.status == |leb|::CODEC_OK && f_res.next_cursor == 3u64);
+    require_ok(bufs.bytes_buf[0u64] == 0xFEu8 && bufs.bytes_buf[1u64] == 0x03u8 && bufs.bytes_buf[2u64] == 0x00u8);
+
+    // 6. memory.init 300 0 (300 = 0xAC 0x02) -> 5 bytes; data.drop 300 -> 4 bytes.
+    let mi_res: |leb|::EncodeResult = |simd|::encode_memory_init_op(@mutable bufs.bytes_buf[..], 0u64, 300u32);
+    require_ok(mi_res.status == |leb|::CODEC_OK && mi_res.next_cursor == 5u64);
+    require_ok(bufs.bytes_buf[0u64] == 0xFCu8 && bufs.bytes_buf[1u64] == 0x08u8 && bufs.bytes_buf[2u64] == 0xACu8 && bufs.bytes_buf[3u64] == 0x02u8
+        && bufs.bytes_buf[4u64] == 0x00u8);
+
+    let dd_res: |leb|::EncodeResult = |simd|::encode_data_drop_op(@mutable bufs.bytes_buf[..], 0u64, 300u32);
+    require_ok(dd_res.status == |leb|::CODEC_OK && dd_res.next_cursor == 4u64);
+    require_ok(bufs.bytes_buf[0u64] == 0xFCu8 && bufs.bytes_buf[1u64] == 0x09u8 && bufs.bytes_buf[2u64] == 0xACu8 && bufs.bytes_buf[3u64] == 0x02u8);
+
+    // Negative twin: tiny output slice rejects 18-byte v128.const cleanly.
+    let tiny_res: |leb|::EncodeResult = |simd|::encode_prefixed_op(@mutable bufs.bytes_buf[0u64..8u64], 0u64, |simd|::v128_const(const_payload));
+    require_ok(tiny_res.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL);
+
+    // 7. Packed address-offset emitters (wasm32 + wasm64, zero-offset elision vs scaled+displaced).
+    let a0: |am|::EmitStreamResult = |simd|::emit_addr_offset_const(@mutable bufs.ops[..], 0u64, 2u32, 0u64, false);
+    require_ok(a0.ok && a0.count == 1u64 && bufs.ops[0u64].kind == |am|::OP_LOCAL_GET && bufs.ops[0u64].imm_u32 == 2u32);
+
+    let a32: |am|::EmitStreamResult = |simd|::emit_addr_offset_const(@mutable bufs.ops[..], 0u64, 2u32, 16u64, false);
+    require_ok(a32.ok && a32.count == 3u64 && bufs.ops[1u64].kind == |am|::OP_I32_CONST && bufs.ops[1u64].imm_u32 == 16u32 && bufs.ops[2u64].kind == |simd|::OP_I32_ADD_TAG);
+
+    let sc64: |am|::EmitStreamResult = |simd|::emit_addr_scaled_offset(@mutable bufs.ops[..], 0u64, 1u32, 2u32, 16u64, 32u64, true);
+    require_ok(sc64.ok && sc64.count == 7u64);
+    require_ok(bufs.ops[2u64].kind == |am|::OP_I64_CONST && bufs.ops[2u64].imm_u64 == 16u64);
+    require_ok(bufs.ops[3u64].kind == |simd|::OP_I64_MUL_TAG && bufs.ops[4u64].kind == |am|::OP_I64_ADD);
+    require_ok(bufs.ops[5u64].kind == |am|::OP_I64_CONST && bufs.ops[5u64].imm_u64 == 32u64);
+    require_ok(bufs.ops[6u64].kind == |am|::OP_I64_ADD);
 }

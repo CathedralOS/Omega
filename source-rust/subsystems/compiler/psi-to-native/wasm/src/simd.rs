@@ -1,7 +1,7 @@
 //! M3 WebAssembly Fixed-Width SIMD (`0xFD` prefix, `v128`) instruction
 //! helpers and lowering for all `PackedInteger*` and `PackedFloat*` operations.
 
-use crate::wasm::codec::module::{BlockType, Instruction, MemArg, ValType};
+use crate::wasm::codec::module::{BlockType, Instruction, MemArg, PrefixedImm, ValType};
 use semantic_vocabulary::{
     PackedFloatBinaryOperation, PackedFloatTernaryOperation, PackedFloatUnaryOperation,
     PackedIntegerBinaryOperation, PackedIntegerTernaryOperation, PackedIntegerUnaryOperation,
@@ -179,10 +179,10 @@ pub const fn v128_val_type() -> ValType {
 }
 
 /// Encodes a `0xFD` Wasm SIMD instruction through `Instruction::Prefixed`.
-pub fn simd_instruction(
+pub const fn simd_instruction(
     subopcode: u32,
     memarg: Option<MemArg>,
-    lane_or_imm: Option<Vec<u8>>,
+    lane_or_imm: PrefixedImm,
 ) -> Instruction {
     Instruction::Prefixed {
         prefix: 0xFD,
@@ -192,39 +192,59 @@ pub fn simd_instruction(
     }
 }
 
-pub fn simd_op(subopcode: u32) -> Instruction {
-    simd_instruction(subopcode, None, None)
+pub const fn simd_op(subopcode: u32) -> Instruction {
+    simd_instruction(subopcode, None, PrefixedImm::NONE)
 }
 
-pub fn simd_lane_op(subopcode: u32, lane: u8) -> Instruction {
-    simd_instruction(subopcode, None, Some(vec![lane]))
+pub const fn simd_lane_op(subopcode: u32, lane: u8) -> Instruction {
+    simd_instruction(subopcode, None, PrefixedImm::byte(lane))
 }
 
 pub fn v128_load(offset: u64) -> Instruction {
-    simd_instruction(SUBOP_V128_LOAD, Some(MemArg::new(1, offset)), None)
+    simd_instruction(
+        SUBOP_V128_LOAD,
+        Some(MemArg::new(1, offset)),
+        PrefixedImm::NONE,
+    )
 }
 
 pub fn v128_load32_zero(offset: u64) -> Instruction {
-    simd_instruction(SUBOP_V128_LOAD32_ZERO, Some(MemArg::new(1, offset)), None)
+    simd_instruction(
+        SUBOP_V128_LOAD32_ZERO,
+        Some(MemArg::new(1, offset)),
+        PrefixedImm::NONE,
+    )
 }
 
 pub fn v128_load64_zero(offset: u64) -> Instruction {
-    simd_instruction(SUBOP_V128_LOAD64_ZERO, Some(MemArg::new(1, offset)), None)
+    simd_instruction(
+        SUBOP_V128_LOAD64_ZERO,
+        Some(MemArg::new(1, offset)),
+        PrefixedImm::NONE,
+    )
 }
 
 pub fn v128_load32_splat(offset: u64) -> Instruction {
-    simd_instruction(SUBOP_V128_LOAD32_SPLAT, Some(MemArg::new(1, offset)), None)
+    simd_instruction(
+        SUBOP_V128_LOAD32_SPLAT,
+        Some(MemArg::new(1, offset)),
+        PrefixedImm::NONE,
+    )
 }
 
 pub fn v128_store(offset: u64) -> Instruction {
-    simd_instruction(SUBOP_V128_STORE, Some(MemArg::new(1, offset)), None)
+    simd_instruction(
+        SUBOP_V128_STORE,
+        Some(MemArg::new(1, offset)),
+        PrefixedImm::NONE,
+    )
 }
 
 pub fn v128_store32_lane(offset: u64, lane: u8) -> Instruction {
     simd_instruction(
         SUBOP_V128_STORE32_LANE,
         Some(MemArg::new(1, offset)),
-        Some(vec![lane]),
+        PrefixedImm::byte(lane),
     )
 }
 
@@ -232,16 +252,16 @@ pub fn v128_store64_lane(offset: u64, lane: u8) -> Instruction {
     simd_instruction(
         SUBOP_V128_STORE64_LANE,
         Some(MemArg::new(1, offset)),
-        Some(vec![lane]),
+        PrefixedImm::byte(lane),
     )
 }
 
-pub fn v128_const(bytes: [u8; 16]) -> Instruction {
-    simd_instruction(SUBOP_V128_CONST, None, Some(bytes.to_vec()))
+pub const fn v128_const(bytes: [u8; 16]) -> Instruction {
+    simd_instruction(SUBOP_V128_CONST, None, PrefixedImm::bytes16(bytes))
 }
 
-pub fn i8x16_shuffle(lanes: [u8; 16]) -> Instruction {
-    simd_instruction(SUBOP_I8X16_SHUFFLE, None, Some(lanes.to_vec()))
+pub const fn i8x16_shuffle(lanes: [u8; 16]) -> Instruction {
+    simd_instruction(SUBOP_I8X16_SHUFFLE, None, PrefixedImm::bytes16(lanes))
 }
 
 pub fn emit_addr_offset_const(
@@ -1612,7 +1632,11 @@ pub fn emit_packed_integer_binary(
                 out.extend([
                     Instruction::LocalGet(dst_ptr),
                     Instruction::LocalGet(src),
-                    simd_instruction(SUBOP_V128_LOAD64_SPLAT, Some(MemArg::new(1, 0)), None),
+                    simd_instruction(
+                        SUBOP_V128_LOAD64_SPLAT,
+                        Some(MemArg::new(1, 0)),
+                        PrefixedImm::NONE,
+                    ),
                     v128_store(off),
                 ]);
             }

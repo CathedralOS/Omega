@@ -1,0 +1,557 @@
+// WebAssembly Fixed-Width SIMD (`0xFD` prefix, `v128`) inline prefixed
+// instruction model, binary wire encoder, and packed address-offset emitters.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/wasm/src/simd.rs` and
+// `codec/module.rs::{PrefixedImm, Instruction::Prefixed}` 1:1 with zero heap
+// allocation and proved totality.
+
+use atomics_and_memory64.omg as am;
+use leb128.omg as leb;
+
+public const PREFIX_SIMD_FD: u8 = 0xFDu8;
+public const VALTYPE_V128: u8 = 0x7Bu8;
+
+// Extra WasmOp tags for packed address-offset arithmetic.
+public const OP_I32_ADD_TAG: u8 = 39u8;
+public const OP_I32_MUL_TAG: u8 = 40u8;
+public const OP_I64_MUL_TAG: u8 = 41u8;
+
+// `0xFD` SIMD subopcodes (WebAssembly Fixed-Width SIMD spec).
+public const SUBOP_V128_LOAD: u32 = 0x00u32;
+public const SUBOP_V128_LOAD8X8_S: u32 = 0x01u32;
+public const SUBOP_V128_LOAD8X8_U: u32 = 0x02u32;
+public const SUBOP_V128_LOAD16X4_S: u32 = 0x03u32;
+public const SUBOP_V128_LOAD16X4_U: u32 = 0x04u32;
+public const SUBOP_V128_LOAD32X2_S: u32 = 0x05u32;
+public const SUBOP_V128_LOAD32X2_U: u32 = 0x06u32;
+public const SUBOP_V128_LOAD8_SPLAT: u32 = 0x07u32;
+public const SUBOP_V128_LOAD16_SPLAT: u32 = 0x08u32;
+public const SUBOP_V128_LOAD32_SPLAT: u32 = 0x09u32;
+public const SUBOP_V128_LOAD64_SPLAT: u32 = 0x0Au32;
+public const SUBOP_V128_STORE: u32 = 0x0Bu32;
+public const SUBOP_V128_CONST: u32 = 0x0Cu32;
+public const SUBOP_I8X16_SHUFFLE: u32 = 0x0Du32;
+public const SUBOP_I8X16_SWIZZLE: u32 = 0x0Eu32;
+
+public const SUBOP_I8X16_SPLAT: u32 = 0x0Fu32;
+public const SUBOP_I16X8_SPLAT: u32 = 0x10u32;
+public const SUBOP_I32X4_SPLAT: u32 = 0x11u32;
+public const SUBOP_I64X2_SPLAT: u32 = 0x12u32;
+public const SUBOP_F32X4_SPLAT: u32 = 0x13u32;
+public const SUBOP_F64X2_SPLAT: u32 = 0x14u32;
+
+public const SUBOP_I8X16_EXTRACT_LANE_S: u32 = 0x15u32;
+public const SUBOP_I8X16_EXTRACT_LANE_U: u32 = 0x16u32;
+public const SUBOP_I8X16_REPLACE_LANE: u32 = 0x17u32;
+public const SUBOP_I16X8_EXTRACT_LANE_S: u32 = 0x18u32;
+public const SUBOP_I16X8_EXTRACT_LANE_U: u32 = 0x19u32;
+public const SUBOP_I16X8_REPLACE_LANE: u32 = 0x1Au32;
+public const SUBOP_I32X4_EXTRACT_LANE: u32 = 0x1Bu32;
+public const SUBOP_I32X4_REPLACE_LANE: u32 = 0x1Cu32;
+public const SUBOP_I64X2_EXTRACT_LANE: u32 = 0x1Du32;
+public const SUBOP_I64X2_REPLACE_LANE: u32 = 0x1Eu32;
+public const SUBOP_F32X4_EXTRACT_LANE: u32 = 0x1Fu32;
+public const SUBOP_F32X4_REPLACE_LANE: u32 = 0x20u32;
+public const SUBOP_F64X2_EXTRACT_LANE: u32 = 0x21u32;
+public const SUBOP_F64X2_REPLACE_LANE: u32 = 0x22u32;
+
+public const SUBOP_V128_NOT: u32 = 0x4Du32;
+public const SUBOP_V128_AND: u32 = 0x4Eu32;
+public const SUBOP_V128_ANDNOT: u32 = 0x4Fu32;
+public const SUBOP_V128_OR: u32 = 0x50u32;
+public const SUBOP_V128_XOR: u32 = 0x51u32;
+public const SUBOP_V128_BITSELECT: u32 = 0x52u32;
+public const SUBOP_V128_ANY_TRUE: u32 = 0x53u32;
+
+public const SUBOP_V128_LOAD8_LANE: u32 = 0x54u32;
+public const SUBOP_V128_LOAD16_LANE: u32 = 0x55u32;
+public const SUBOP_V128_LOAD32_LANE: u32 = 0x56u32;
+public const SUBOP_V128_LOAD64_LANE: u32 = 0x57u32;
+public const SUBOP_V128_STORE8_LANE: u32 = 0x58u32;
+public const SUBOP_V128_STORE16_LANE: u32 = 0x59u32;
+public const SUBOP_V128_STORE32_LANE: u32 = 0x5Au32;
+public const SUBOP_V128_STORE64_LANE: u32 = 0x5Bu32;
+public const SUBOP_V128_LOAD32_ZERO: u32 = 0x5Cu32;
+public const SUBOP_V128_LOAD64_ZERO: u32 = 0x5Du32;
+
+public const SUBOP_I8X16_ADD: u32 = 0x6Eu32;
+public const SUBOP_I16X8_ADD: u32 = 0x8Eu32;
+public const SUBOP_I32X4_ADD: u32 = 0xAEu32;
+public const SUBOP_I64X2_ADD: u32 = 0xCEu32;
+public const SUBOP_F32X4_ADD: u32 = 0xE4u32;
+public const SUBOP_F64X2_ADD: u32 = 0xF0u32;
+
+/// Inline immediate payload (0, 1, or 16 bytes) matching Rust `PrefixedImm`.
+public data PrefixedImm [copy] {
+    bytes: [u8; 16];
+    byte_len: u8;
+}
+
+/// Zero-allocation prefixed Wasm instruction (`0xFD` SIMD or `0xFE` Atomics).
+public data WasmPrefixedOp [copy] {
+    prefix: u8;
+    subopcode: u32;
+    has_memarg: bool;
+    mem_align_log2: u32;
+    mem_offset: u64;
+    imm: PrefixedImm;
+}
+
+public machine prefixed_imm_none(
+) -> PrefixedImm {
+    let zeros: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    PrefixedImm { bytes: zeros, byte_len: 0u8 }
+}
+
+public machine prefixed_imm_byte(
+    value: u8
+) -> PrefixedImm {
+    let payload: [u8; 16] = [
+        value,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    PrefixedImm { bytes: payload, byte_len: 1u8 }
+}
+
+public machine prefixed_imm_bytes16(
+    payload: [u8; 16]
+) -> PrefixedImm {
+    PrefixedImm { bytes: payload, byte_len: 16u8 }
+}
+
+public machine simd_instruction(
+    subopcode: u32,
+    has_memarg: bool,
+    mem_align_log2: u32,
+    mem_offset: u64,
+    imm: PrefixedImm
+) -> WasmPrefixedOp {
+    WasmPrefixedOp {
+        prefix: PREFIX_SIMD_FD,
+        subopcode: subopcode,
+        has_memarg: has_memarg,
+        mem_align_log2: mem_align_log2,
+        mem_offset: mem_offset,
+        imm: imm
+    }
+}
+
+public machine simd_op(
+    subopcode: u32
+) -> WasmPrefixedOp {
+    simd_instruction(subopcode, false, 0u32, 0u64, prefixed_imm_none())
+}
+
+public machine simd_lane_op(
+    subopcode: u32,
+    lane_index: u8
+) -> WasmPrefixedOp {
+    simd_instruction(subopcode, false, 0u32, 0u64, prefixed_imm_byte(lane_index))
+}
+
+public machine v128_load(
+    byte_offset: u64
+) -> WasmPrefixedOp {
+    simd_instruction(SUBOP_V128_LOAD, true, 0u32, byte_offset, prefixed_imm_none())
+}
+
+public machine v128_load32_zero(
+    byte_offset: u64
+) -> WasmPrefixedOp {
+    simd_instruction(SUBOP_V128_LOAD32_ZERO, true, 0u32, byte_offset, prefixed_imm_none())
+}
+
+public machine v128_load64_zero(
+    byte_offset: u64
+) -> WasmPrefixedOp {
+    simd_instruction(SUBOP_V128_LOAD64_ZERO, true, 0u32, byte_offset, prefixed_imm_none())
+}
+
+public machine v128_load32_splat(
+    byte_offset: u64
+) -> WasmPrefixedOp {
+    simd_instruction(SUBOP_V128_LOAD32_SPLAT, true, 0u32, byte_offset, prefixed_imm_none())
+}
+
+public machine v128_load64_splat(
+    byte_offset: u64
+) -> WasmPrefixedOp {
+    simd_instruction(SUBOP_V128_LOAD64_SPLAT, true, 0u32, byte_offset, prefixed_imm_none())
+}
+
+public machine v128_store(
+    byte_offset: u64
+) -> WasmPrefixedOp {
+    simd_instruction(SUBOP_V128_STORE, true, 0u32, byte_offset, prefixed_imm_none())
+}
+
+public machine v128_store32_lane(
+    byte_offset: u64,
+    lane_index: u8
+) -> WasmPrefixedOp {
+    simd_instruction(SUBOP_V128_STORE32_LANE, true, 0u32, byte_offset, prefixed_imm_byte(lane_index))
+}
+
+public machine v128_store64_lane(
+    byte_offset: u64,
+    lane_index: u8
+) -> WasmPrefixedOp {
+    simd_instruction(SUBOP_V128_STORE64_LANE, true, 0u32, byte_offset, prefixed_imm_byte(lane_index))
+}
+
+public machine v128_const(
+    payload: [u8; 16]
+) -> WasmPrefixedOp {
+    simd_instruction(SUBOP_V128_CONST, false, 0u32, 0u64, prefixed_imm_bytes16(payload))
+}
+
+public machine i8x16_shuffle(
+    lane_indices: [u8; 16]
+) -> WasmPrefixedOp {
+    simd_instruction(SUBOP_I8X16_SHUFFLE, false, 0u32, 0u64, prefixed_imm_bytes16(lane_indices))
+}
+
+public machine atomic_fence_prefixed(
+) -> WasmPrefixedOp {
+    WasmPrefixedOp {
+        prefix: |am|::PREFIX_ATOMICS_FE,
+        subopcode: |am|::SUBOP_ATOMIC_FENCE,
+        has_memarg: false,
+        mem_align_log2: 0u32,
+        mem_offset: 0u64,
+        imm: prefixed_imm_byte(0x00u8)
+    }
+}
+
+machine copy_imm_bytes_loop(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    imm_bytes: @[u8],
+    byte_index: u64,
+    byte_count: u64
+) -> |leb|::EncodeResult
+    requires byte_count <= imm_bytes.length && byte_index <= byte_count && out_cursor <= out_bytes.length
+    terminates by byte_count - byte_index
+{
+    transition byte_index < byte_count {
+        false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+        _ ->
+            match out_cursor < out_bytes.length {
+                false -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                        next_cursor: out_cursor
+                    },
+                _ -> {
+                    out_bytes[out_cursor] = imm_bytes[byte_index];
+                    copy_imm_bytes_loop(out_bytes, out_cursor + 1u64, imm_bytes, byte_index + 1u64, byte_count)
+                }
+            }
+    }
+}
+
+/// Encodes a `WasmPrefixedOp` to its exact Wasm binary wire representation:
+/// `prefix`, `uleb128(subopcode)`, optional `(uleb128(align_log2), uleb128(offset))`,
+/// and inline `imm.bytes[0..imm.byte_len]`.
+public machine encode_prefixed_op(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    op: WasmPrefixedOp
+) -> |leb|::EncodeResult
+    requires start_cursor <= out_bytes.length
+{
+    match start_cursor < out_bytes.length {
+        false -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            out_bytes[start_cursor] = op.prefix;
+            let after_subop: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor + 1u64, op.subopcode);
+            match after_subop.status == |leb|::CODEC_OK && after_subop.next_cursor <= out_bytes.length {
+                false -> after_subop,
+                _ -> {
+                    let after_mem: |leb|::EncodeResult = match op.has_memarg {
+                        false -> after_subop,
+                        _ -> {
+                            let after_align: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, after_subop.next_cursor, op.mem_align_log2);
+                            match after_align.status == |leb|::CODEC_OK && after_align.next_cursor <= out_bytes.length {
+                                false -> after_align,
+                                _ -> |leb|::encode_u64(out_bytes, after_align.next_cursor, op.mem_offset)
+                            }
+                        }
+                    };
+                    match after_mem.status == |leb|::CODEC_OK && after_mem.next_cursor <= out_bytes.length {
+                        false -> after_mem,
+                        _ -> {
+                            let imm_len: u64 = match op.imm.byte_len <= 16u8 {
+                                true -> op.imm.byte_len as u64,
+                                _ -> 16u64
+                            };
+                            copy_imm_bytes_loop(out_bytes, after_mem.next_cursor, @op.imm.bytes[..], 0u64, imm_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Encodes `memory.init data_idx 0`: `0xFC`, `0x08`, `uleb128(data_idx)`, `0x00`.
+public machine encode_memory_init_op(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    data_segment_index: u32
+) -> |leb|::EncodeResult
+    requires start_cursor <= out_bytes.length
+{
+    match start_cursor < out_bytes.length {
+        false -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            out_bytes[start_cursor] = |am|::PREFIX_MISC_FC;
+            let after_prefix: u64 = start_cursor + 1u64;
+            match after_prefix < out_bytes.length {
+                false -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                        next_cursor: start_cursor
+                    },
+                _ -> {
+                    out_bytes[after_prefix] = 8u8;
+                    let after_idx: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, after_prefix + 1u64, data_segment_index);
+                    match after_idx.status == |leb|::CODEC_OK && after_idx.next_cursor < out_bytes.length {
+                        false -> |leb|::EncodeResult {
+                                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                next_cursor: start_cursor
+                            },
+                        _ -> {
+                            out_bytes[after_idx.next_cursor] = 0x00u8;
+                            |leb|::EncodeResult {
+                                status: |leb|::CODEC_OK,
+                                next_cursor: after_idx.next_cursor + 1u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Encodes `data.drop data_idx`: `0xFC`, `0x09`, `uleb128(data_idx)`.
+public machine encode_data_drop_op(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    data_segment_index: u32
+) -> |leb|::EncodeResult
+    requires start_cursor <= out_bytes.length
+{
+    match start_cursor < out_bytes.length {
+        false -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            out_bytes[start_cursor] = |am|::PREFIX_MISC_FC;
+            let after_prefix: u64 = start_cursor + 1u64;
+            match after_prefix < out_bytes.length {
+                false -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                        next_cursor: start_cursor
+                    },
+                _ -> {
+                    out_bytes[after_prefix] = 9u8;
+                    |leb|::encode_u32(out_bytes, after_prefix + 1u64, data_segment_index)
+                }
+            }
+        }
+    }
+}
+
+machine push_wasm_op(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    op: |am|::WasmOp
+) -> |am|::EmitStreamResult
+    requires cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    match cursor < out_ops.length {
+        false -> |am|::EmitStreamResult { ok: false, count: cursor },
+        _ -> {
+            out_ops[cursor] = op;
+            |am|::EmitStreamResult { ok: true, count: cursor + 1u64 }
+        }
+    }
+}
+
+/// Emits `local.get addr_local` plus optional constant offset addition
+/// matching `simd.rs::emit_addr_offset_const` 1:1.
+public machine emit_addr_offset_const(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    addr_local: u32,
+    byte_offset: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let r1: |am|::EmitStreamResult = push_wasm_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, addr_local));
+    match !r1.ok || byte_offset == 0u64 {
+        true -> r1,
+        _ ->
+            match is_memory64 {
+                true -> {
+                    let r2: |am|::EmitStreamResult = push_wasm_op(out_ops, r1.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, byte_offset));
+                    match r2.ok {
+                        false -> r2,
+                        _ -> push_wasm_op(out_ops, r2.count, |am|::wasm_op_simple(|am|::OP_I64_ADD))
+                    }
+                },
+                _ ->
+                    match byte_offset <= 0xFFFFFFFFu64 {
+                        false -> |am|::EmitStreamResult { ok: false, count: r1.count },
+                        _ -> {
+                            let r2: |am|::EmitStreamResult = push_wasm_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_I32_CONST, byte_offset as u32));
+                            match r2.ok {
+                                false -> r2,
+                                _ -> push_wasm_op(out_ops, r2.count, |am|::wasm_op_simple(OP_I32_ADD_TAG))
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+/// Emits `addr_local + index_addr_local * byte_scale + byte_disp`
+/// matching `simd.rs::emit_addr_scaled_offset` 1:1.
+public machine emit_addr_scaled_offset(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    addr_local: u32,
+    index_addr_local: u32,
+    byte_scale: u64,
+    byte_disp: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let r1: |am|::EmitStreamResult = push_wasm_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, addr_local));
+    match r1.ok {
+        false -> r1,
+        _ -> {
+            let r2: |am|::EmitStreamResult = push_wasm_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, index_addr_local));
+            match r2.ok {
+                false -> r2,
+                _ ->
+                    match is_memory64 {
+                        true -> {
+                            let r3: |am|::EmitStreamResult = match byte_scale == 1u64 {
+                                true -> r2,
+                                _ -> {
+                                    let rs: |am|::EmitStreamResult = push_wasm_op(out_ops, r2.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, byte_scale));
+                                    match rs.ok {
+                                        false -> rs,
+                                        _ -> push_wasm_op(out_ops, rs.count, |am|::wasm_op_simple(OP_I64_MUL_TAG))
+                                    }
+                                }
+                            };
+                            match r3.ok {
+                                false -> r3,
+                                _ -> {
+                                    let r4: |am|::EmitStreamResult = push_wasm_op(out_ops, r3.count, |am|::wasm_op_simple(|am|::OP_I64_ADD));
+                                    match !r4.ok || byte_disp == 0u64 {
+                                        true -> r4,
+                                        _ -> {
+                                            let r5: |am|::EmitStreamResult = push_wasm_op(out_ops, r4.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, byte_disp));
+                                            match r5.ok {
+                                                false -> r5,
+                                                _ -> push_wasm_op(out_ops, r5.count, |am|::wasm_op_simple(|am|::OP_I64_ADD))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let r3: |am|::EmitStreamResult = match byte_scale == 1u64 {
+                                true -> r2,
+                                _ ->
+                                    match byte_scale <= 0xFFFFFFFFu64 {
+                                        false -> |am|::EmitStreamResult { ok: false, count: r2.count },
+                                        _ -> {
+                                            let rs: |am|::EmitStreamResult = push_wasm_op(
+                                                out_ops,
+                                                r2.count,
+                                                |am|::wasm_op_u32(|am|::OP_I32_CONST, byte_scale as u32)
+                                            );
+                                            match rs.ok {
+                                                false -> rs,
+                                                _ -> push_wasm_op(out_ops, rs.count, |am|::wasm_op_simple(OP_I32_MUL_TAG))
+                                            }
+                                        }
+                                    }
+                            };
+                            match r3.ok {
+                                false -> r3,
+                                _ -> {
+                                    let r4: |am|::EmitStreamResult = push_wasm_op(out_ops, r3.count, |am|::wasm_op_simple(OP_I32_ADD_TAG));
+                                    match !r4.ok || byte_disp == 0u64 {
+                                        true -> r4,
+                                        _ ->
+                                            match byte_disp <= 0xFFFFFFFFu64 {
+                                                false -> |am|::EmitStreamResult { ok: false, count: r4.count },
+                                                _ -> {
+                                                    let r5: |am|::EmitStreamResult = push_wasm_op(
+                                                        out_ops,
+                                                        r4.count,
+                                                        |am|::wasm_op_u32(|am|::OP_I32_CONST, byte_disp as u32)
+                                                    );
+                                                    match r5.ok {
+                                                        false -> r5,
+                                                        _ -> push_wasm_op(out_ops, r5.count, |am|::wasm_op_simple(OP_I32_ADD_TAG))
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

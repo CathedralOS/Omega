@@ -474,8 +474,41 @@ pub enum Instruction {
         prefix: u8,
         subopcode: u32,
         memarg: Option<MemArg>,
-        lane_or_imm: Option<Vec<u8>>,
+        lane_or_imm: PrefixedImm,
     },
+}
+
+/// Inline immediate payload for `Instruction::Prefixed` (0 bytes, 1-byte lane/fence,
+/// or 16-byte `v128.const`/`i8x16.shuffle`), avoiding per-instruction heap allocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PrefixedImm {
+    bytes: [u8; 16],
+    len: u8,
+}
+
+impl PrefixedImm {
+    pub const NONE: Self = Self {
+        bytes: [0u8; 16],
+        len: 0,
+    };
+
+    pub const fn byte(value: u8) -> Self {
+        let mut bytes = [0u8; 16];
+        bytes[0] = value;
+        Self { bytes, len: 1 }
+    }
+
+    pub const fn bytes16(bytes: [u8; 16]) -> Self {
+        Self { bytes, len: 16 }
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1311,8 +1344,8 @@ fn encode_instruction(out: &mut Vec<u8>, insn: &Instruction) {
             if let Some(m) = memarg {
                 encode_memarg(out, *m);
             }
-            if let Some(extra) = lane_or_imm {
-                out.extend_from_slice(extra);
+            if !lane_or_imm.is_empty() {
+                out.extend_from_slice(lane_or_imm.as_slice());
             }
         }
     }
@@ -1474,5 +1507,52 @@ mod tests {
             encode_u32(&mut buf, value);
             assert_eq!(uleb128_u32_len(value), buf.len());
         }
+    }
+
+    #[test]
+    fn prefixed_imm_encodes_simd_atomic_and_bulk_memory_without_alloc() {
+        use crate::wasm::atomics::{atomic_fence, data_drop_instruction, memory_init_instruction};
+        use crate::wasm::simd::{
+            SUBOP_I32X4_EXTRACT_LANE, i8x16_shuffle, simd_lane_op, v128_const, v128_store64_lane,
+        };
+
+        let mut buf = Vec::new();
+
+        // v128.const: 0xFD, 0x0C, 16 immediate bytes.
+        let const_bytes: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        encode_instruction(&mut buf, &v128_const(const_bytes));
+        assert_eq!(&buf[..2], &[0xFD, 0x0C]);
+        assert_eq!(&buf[2..18], &const_bytes);
+
+        // i8x16.shuffle: 0xFD, 0x0D, 16 lane indices.
+        buf.clear();
+        let lanes: [u8; 16] = [16, 17, 18, 19, 0, 1, 2, 3, 20, 21, 22, 23, 4, 5, 6, 7];
+        encode_instruction(&mut buf, &i8x16_shuffle(lanes));
+        assert_eq!(&buf[..2], &[0xFD, 0x0D]);
+        assert_eq!(&buf[2..18], &lanes);
+
+        // v128.store64_lane (offset 8, lane 1): 0xFD, 0x5B, align=0 (2^0=1), offset=8, lane=1.
+        buf.clear();
+        encode_instruction(&mut buf, &v128_store64_lane(8, 1));
+        assert_eq!(buf, vec![0xFD, 0x5B, 0x00, 0x08, 0x01]);
+
+        // i32x4.extract_lane 3: 0xFD, 0x1B, 0x03.
+        buf.clear();
+        encode_instruction(&mut buf, &simd_lane_op(SUBOP_I32X4_EXTRACT_LANE, 3));
+        assert_eq!(buf, vec![0xFD, 0x1B, 0x03]);
+
+        // atomic.fence: 0xFE, 0x03, 0x00.
+        buf.clear();
+        encode_instruction(&mut buf, &atomic_fence());
+        assert_eq!(buf, vec![0xFE, 0x03, 0x00]);
+
+        // memory.init 300 0 (300 = 0xAC 0x02 in ULEB128) and data.drop 300.
+        buf.clear();
+        encode_instruction(&mut buf, &memory_init_instruction(300));
+        assert_eq!(buf, vec![0xFC, 0x08, 0xAC, 0x02, 0x00]);
+
+        buf.clear();
+        encode_instruction(&mut buf, &data_drop_instruction(300));
+        assert_eq!(buf, vec![0xFC, 0x09, 0xAC, 0x02]);
     }
 }

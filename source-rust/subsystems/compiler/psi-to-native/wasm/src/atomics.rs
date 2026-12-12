@@ -1,8 +1,8 @@
-﻿//! WebAssembly Threads & Atomics (`0xFE` prefix, shared linear memory,
+//! WebAssembly Threads & Atomics (`0xFE` prefix, shared linear memory,
 //! `memory.atomic.wait32`, `memory.atomic.wait64`, `memory.atomic.notify`,
 //! and passive data segment init-once helpers).
 
-use crate::wasm::codec::module::{BlockType, Instruction, MemArg};
+use crate::wasm::codec::module::{BlockType, Instruction, MemArg, PrefixedImm};
 use crate::wasm::memory::arena::GLOBAL_INIT_ONCE;
 
 pub const SUBOP_MEMORY_ATOMIC_NOTIFY: u32 = 0x00;
@@ -89,11 +89,11 @@ pub struct AtomicsCapabilities {
 }
 
 /// Encodes a `0xFE` Wasm atomic instruction through `Instruction::Prefixed`.
-pub fn atomic_instruction(subopcode: u32, memarg: Option<MemArg>) -> Instruction {
+pub const fn atomic_instruction(subopcode: u32, memarg: Option<MemArg>) -> Instruction {
     let lane_or_imm = if subopcode == SUBOP_ATOMIC_FENCE {
-        Some(vec![0x00])
+        PrefixedImm::byte(0x00)
     } else {
-        None
+        PrefixedImm::NONE
     };
     Instruction::Prefixed {
         prefix: 0xFE,
@@ -103,7 +103,7 @@ pub fn atomic_instruction(subopcode: u32, memarg: Option<MemArg>) -> Instruction
     }
 }
 
-pub fn atomic_fence() -> Instruction {
+pub const fn atomic_fence() -> Instruction {
     atomic_instruction(SUBOP_ATOMIC_FENCE, None)
 }
 
@@ -269,37 +269,13 @@ pub fn build_shared_memory_init_body(
     out
 }
 
-pub fn memory_init_instruction(data_idx: u32) -> Instruction {
-    let mut imm = Vec::with_capacity(6);
-    encode_leb_u32(data_idx, &mut imm);
-    imm.push(0x00); // memory 0
-    Instruction::Prefixed {
-        prefix: 0xFC,
-        subopcode: 8,
-        memarg: None,
-        lane_or_imm: Some(imm),
+pub const fn memory_init_instruction(data_idx: u32) -> Instruction {
+    Instruction::MemoryInit {
+        data_idx,
+        mem_idx: 0,
     }
 }
 
-pub fn data_drop_instruction(data_idx: u32) -> Instruction {
-    let mut imm = Vec::with_capacity(5);
-    encode_leb_u32(data_idx, &mut imm);
-    Instruction::Prefixed {
-        prefix: 0xFC,
-        subopcode: 9,
-        memarg: None,
-        lane_or_imm: Some(imm),
-    }
-}
-
-fn encode_leb_u32(mut v: u32, out: &mut Vec<u8>) {
-    loop {
-        let byte = (v & 0x7F) as u8;
-        v >>= 7;
-        if v == 0 {
-            out.push(byte);
-            break;
-        }
-        out.push(byte | 0x80);
-    }
+pub const fn data_drop_instruction(data_idx: u32) -> Instruction {
+    Instruction::DataDrop(data_idx)
 }
