@@ -1,0 +1,369 @@
+// Port of Stage 02 declaration scope extension, owned conformance realization validation,
+// binder role lookup, and single-pass lexical trait requirement lookup from:
+// - source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/namespaces/scopes.rs
+//
+// Pure tail-recursive Omega over flat dense tables (zero dynamic allocation).
+
+public const SCOPE_SYM_INVALID: u32 = 4294967295u32;
+
+public const BINDER_ROLE_TYPE: u8 = 0u8;
+public const BINDER_ROLE_VALUE: u8 = 1u8;
+public const BINDER_ROLE_CALLABLE: u8 = 2u8;
+public const BINDER_ROLE_IMPLEMENTATION: u8 = 3u8;
+public const BINDER_ROLE_DECLARATION: u8 = 4u8;
+
+public const PARAM_KIND_TYPE: u8 = 0u8;
+public const PARAM_KIND_SOME_TYPE: u8 = 1u8;
+public const PARAM_KIND_CONST: u8 = 2u8;
+public const PARAM_KIND_VALUE: u8 = 3u8;
+public const PARAM_KIND_MACHINE: u8 = 4u8;
+public const PARAM_KIND_PROOF: u8 = 5u8;
+public const PARAM_KIND_IMPLEMENTATION: u8 = 6u8;
+public const PARAM_KIND_PROPOSITION: u8 = 7u8;
+
+public const SYM_KIND_OTHER: u8 = 0u8;
+public const SYM_KIND_STATE: u8 = 1u8;
+public const SYM_KIND_MACHINE: u8 = 2u8;
+public const SYM_KIND_TRAIT: u8 = 3u8;
+
+public const REQ_NOT_FOUND: u8 = 0u8;
+public const REQ_UNIQUE: u8 = 1u8;
+public const REQ_AMBIGUOUS: u8 = 2u8;
+
+public const REALIZATION_OK: u8 = 0u8;
+public const REALIZATION_ERR_UNOWNED: u8 = 1u8;
+public const REALIZATION_ERR_BAD_ORDINAL: u8 = 2u8;
+public const REALIZATION_ERR_MISMATCH_OR_MISSING: u8 = 3u8;
+public const REALIZATION_ERR_NON_UNIQUE: u8 = 4u8;
+
+public data BinderRoleRangeRow [copy] {
+    decl_symbol: u32;
+    start: u32;
+    end: u32;
+}
+
+public data LexicalReqRow [copy] {
+    member_symbol: u32;
+    parent_trait: u32;
+    name_hash: u64;
+    source_is_selected: bool;
+}
+
+public data SinglePassReqLookup [copy] {
+    status: u8;
+    symbol: u32;
+}
+
+public data ScopeBinderRow [copy] {
+    symbol: u32;
+    name_hash: u64;
+}
+
+public data RealizationCheckResult [copy] {
+    status: u8;
+    selected_machine: u32;
+}
+
+// Mirrors `scopes.rs::BinderRole::of`:
+// `const P: Trait` reads as Implementation, `const N: u64` as Value.
+public machine classify_binder_role(
+    param_kind: u8,
+    const_type_names_trait: bool
+) -> u8 {
+    match param_kind == PARAM_KIND_TYPE || param_kind == PARAM_KIND_SOME_TYPE {
+        true -> BINDER_ROLE_TYPE,
+        false ->
+            match param_kind == PARAM_KIND_CONST {
+                true ->
+                    match const_type_names_trait {
+                        true -> BINDER_ROLE_IMPLEMENTATION,
+                        false -> BINDER_ROLE_VALUE
+                    },
+                false ->
+                    match param_kind == PARAM_KIND_VALUE {
+                        true -> BINDER_ROLE_VALUE,
+                        false ->
+                            match param_kind == PARAM_KIND_MACHINE || param_kind == PARAM_KIND_PROOF {
+                                true -> BINDER_ROLE_CALLABLE,
+                                false ->
+                                    match param_kind == PARAM_KIND_IMPLEMENTATION {
+                                        true -> BINDER_ROLE_IMPLEMENTATION,
+                                        false -> BINDER_ROLE_DECLARATION
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine bsearch_decl_range(
+    ranges: @[BinderRoleRangeRow],
+    target: u32,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= ranges.length
+    ensures result <= ranges.length
+    terminates by budget
+{
+    match budget == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < hi {
+                false -> lo,
+                true ->
+                    match ranges[mid].decl_symbol < target {
+                        true -> bsearch_decl_range(ranges, target, mid + 1u64, hi, budget - 1u64),
+                        false -> bsearch_decl_range(ranges, target, lo, mid, budget - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `scopes.rs::BinderRoles::role` + `for_declaration`:
+// Maps State of Machine -> Machine, State of Trait -> State itself, Machine -> Machine;
+// binary searches the sorted declaration range table and returns Declaration out of bounds.
+public machine lookup_binder_role_at(
+    ranges: @[BinderRoleRangeRow],
+    roles: @[u8],
+    target: u32,
+    target_kind: u8,
+    parent: u32,
+    parent_kind: u8,
+    position: u64
+) -> u8 {
+    match target == SCOPE_SYM_INVALID {
+        true -> BINDER_ROLE_DECLARATION,
+        false -> {
+            let decl: u32 = match target_kind == SYM_KIND_STATE {
+                true ->
+                    match parent_kind == SYM_KIND_TRAIT {
+                        true -> target,
+                        false -> parent
+                    },
+                false ->
+                    match target_kind == SYM_KIND_MACHINE {
+                        true -> target,
+                        false -> SCOPE_SYM_INVALID
+                    }
+            };
+            match decl == SCOPE_SYM_INVALID {
+                true -> BINDER_ROLE_DECLARATION,
+                false -> {
+                    let slot: u64 = bsearch_decl_range(ranges, decl, 0u64, ranges.length, 65u64);
+                    match slot < ranges.length {
+                        false -> BINDER_ROLE_DECLARATION,
+                        true -> {
+                            let row: BinderRoleRangeRow = ranges[slot];
+                            match row.decl_symbol == decl && row.start <= row.end {
+                                false -> BINDER_ROLE_DECLARATION,
+                                true -> {
+                                    let len: u64 = (row.end - row.start) as u64;
+                                    match position < len {
+                                        false -> BINDER_ROLE_DECLARATION,
+                                        true -> {
+                                            let role_idx: u64 = (row.start as u64) +% position;
+                                            match role_idx < roles.length {
+                                                true -> roles[role_idx],
+                                                false -> BINDER_ROLE_DECLARATION
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_lexical_req_loop(
+    rows: @[LexicalReqRow],
+    owner: u32,
+    name_hash: u64,
+    idx: u64,
+    own_first: u32,
+    any_first: u32,
+    any_ambig: bool
+) -> SinglePassReqLookup
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false ->
+            match own_first != SCOPE_SYM_INVALID {
+                true -> SinglePassReqLookup { status: REQ_UNIQUE, symbol: own_first },
+                false ->
+                    match any_ambig {
+                        true -> SinglePassReqLookup { status: REQ_AMBIGUOUS, symbol: SCOPE_SYM_INVALID },
+                        false ->
+                            match any_first != SCOPE_SYM_INVALID {
+                                true -> SinglePassReqLookup { status: REQ_UNIQUE, symbol: any_first },
+                                false -> SinglePassReqLookup { status: REQ_NOT_FOUND, symbol: SCOPE_SYM_INVALID }
+                            }
+                    }
+            },
+        true -> {
+            let row: LexicalReqRow = rows[idx];
+            match row.name_hash == name_hash && row.source_is_selected {
+                false -> scan_lexical_req_loop(rows, owner, name_hash, idx + 1u64, own_first, any_first, any_ambig),
+                true ->
+                    match row.parent_trait == owner {
+                        true ->
+                            match own_first != SCOPE_SYM_INVALID {
+                                // Two own requirements with same name -> short-circuit immediately as Ambiguous!
+                                true -> SinglePassReqLookup { status: REQ_AMBIGUOUS, symbol: SCOPE_SYM_INVALID },
+                                false -> scan_lexical_req_loop(rows, owner, name_hash, idx + 1u64, row.member_symbol, any_first, any_ambig)
+                            },
+                        false ->
+                            match own_first != SCOPE_SYM_INVALID {
+                                // Already found an own requirement; inherited ones cannot change own uniqueness.
+                                true -> scan_lexical_req_loop(rows, owner, name_hash, idx + 1u64, own_first, any_first, any_ambig),
+                                false ->
+                                    match any_first != SCOPE_SYM_INVALID {
+                                        true -> scan_lexical_req_loop(rows, owner, name_hash, idx + 1u64, own_first, any_first, true),
+                                        false -> scan_lexical_req_loop(rows, owner, name_hash, idx + 1u64, own_first, row.member_symbol, false)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Single-pass lexical requirement lookup matching our optimized `scopes.rs::LexicalRequirements::lookup_in`:
+// Own requirements shadow inherited ones; two own requirements short-circuit immediately as Ambiguous.
+public machine lookup_lexical_requirement_single_pass(
+    rows: @[LexicalReqRow],
+    owner: u32,
+    name_hash: u64
+) -> SinglePassReqLookup {
+    match owner == SCOPE_SYM_INVALID {
+        true -> SinglePassReqLookup { status: REQ_NOT_FOUND, symbol: SCOPE_SYM_INVALID },
+        false -> scan_lexical_req_loop(rows, owner, name_hash, 0u64, SCOPE_SYM_INVALID, SCOPE_SYM_INVALID, false)
+    }
+}
+
+machine prefix_has_name(
+    buf: @[ScopeBinderRow],
+    prefix_len: u64,
+    name_hash: u64,
+    idx: u64
+) -> bool
+    requires prefix_len <= buf.length
+    requires idx <= prefix_len
+    terminates by prefix_len - idx
+{
+    match idx < prefix_len {
+        false -> false,
+        true ->
+            match buf[idx].name_hash == name_hash {
+                true -> true,
+                false -> prefix_has_name(buf, prefix_len, name_hash, idx + 1u64)
+            }
+    }
+}
+
+machine extend_scope_loop(
+    buf: @mutable [ScopeBinderRow],
+    prefix_len: u64,
+    write_len: u64,
+    inherited: @[ScopeBinderRow],
+    idx: u64
+) -> u64
+    requires prefix_len <= write_len
+    requires write_len <= buf.length
+    requires idx <= inherited.length
+    ensures result <= buf.length
+    terminates by inherited.length - idx
+{
+    match idx < inherited.length {
+        false -> write_len,
+        true -> {
+            let item: ScopeBinderRow = inherited[idx];
+            match prefix_has_name(buf, prefix_len, item.name_hash, 0u64) {
+                true -> extend_scope_loop(buf, prefix_len, write_len, inherited, idx + 1u64),
+                false ->
+                    match write_len < buf.length {
+                        false -> write_len,
+                        true -> {
+                            buf[write_len] = item;
+                            extend_scope_loop(buf, prefix_len, write_len + 1u64, inherited, idx + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `scopes.rs::extend_declaration_type_scope`:
+// Appends non-shadowed inherited binders in place, checking only against the initial prefix.
+public machine extend_declaration_type_scope_in_place(
+    buf: @mutable [ScopeBinderRow],
+    initial_len: u64,
+    inherited: @[ScopeBinderRow]
+) -> u64
+    requires initial_len <= buf.length
+    ensures result <= buf.length
+{
+    extend_scope_loop(buf, initial_len, initial_len, inherited, 0u64)
+}
+
+// Mirrors `scopes.rs::owned_conformance_realization`:
+// Validates consistency between provisional ordinal and retained realization symbol.
+public machine validate_owned_conformance_realization(
+    owns_realization: bool,
+    has_provisional: bool,
+    provisional_in_bounds: bool,
+    provisional_sym: u32,
+    retained_sym: u32,
+    selected_is_unique_machine: bool
+) -> RealizationCheckResult {
+    match !owns_realization {
+        true -> RealizationCheckResult {
+                status: REALIZATION_ERR_UNOWNED,
+                selected_machine: SCOPE_SYM_INVALID
+            },
+        false ->
+            match has_provisional && !provisional_in_bounds {
+                true -> RealizationCheckResult {
+                        status: REALIZATION_ERR_BAD_ORDINAL,
+                        selected_machine: SCOPE_SYM_INVALID
+                    },
+                false -> {
+                    let selected: u32 = match retained_sym != SCOPE_SYM_INVALID {
+                        true ->
+                            match !has_provisional || provisional_sym == retained_sym {
+                                true -> retained_sym,
+                                false -> SCOPE_SYM_INVALID
+                            },
+                        false ->
+                            match has_provisional {
+                                true -> provisional_sym,
+                                false -> SCOPE_SYM_INVALID
+                            }
+                    };
+                    match selected == SCOPE_SYM_INVALID {
+                        true -> RealizationCheckResult {
+                                status: REALIZATION_ERR_MISMATCH_OR_MISSING,
+                                selected_machine: SCOPE_SYM_INVALID
+                            },
+                        false ->
+                            match selected_is_unique_machine {
+                                true -> RealizationCheckResult { status: REALIZATION_OK, selected_machine: selected },
+                                false -> RealizationCheckResult {
+                                        status: REALIZATION_ERR_NON_UNIQUE,
+                                        selected_machine: SCOPE_SYM_INVALID
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}

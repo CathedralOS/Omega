@@ -1,5 +1,6 @@
 use declaration_and_trait_scopes.omg;
 use path_and_constructor_lookup.omg;
+use binder_roles_and_lexical_lookup.omg as brl;
 
 public trait Stage02NamespaceResolutionTests {
     machine run()
@@ -324,4 +325,119 @@ public machine test_declaration_type_scope_attached_call_and_self_chain()
     hops[1u64] = 20u64;
     let final_carrier: u32 = |declaration_and_trait_scopes|::walk_nested_self_chain_type(70u32, @fields[..], @hops[..]);
     assert_equal_u32(final_carrier, 90u32);
+}
+
+// 5. Binder role classification and binary-searched declaration role lookup (State->Machine vs State->Trait).
+public machine test_binder_role_classification_and_table_lookup()
+    satisfies Stage02NamespaceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_CONST, true) as u32, |brl|::BINDER_ROLE_IMPLEMENTATION as u32);
+    assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_CONST, false) as u32, |brl|::BINDER_ROLE_VALUE as u32);
+    assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_PROOF, false) as u32, |brl|::BINDER_ROLE_CALLABLE as u32);
+    assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_PROPOSITION, false) as u32, |brl|::BINDER_ROLE_DECLARATION as u32);
+
+    mutable ranges: [|brl|::BinderRoleRangeRow; 2];
+    // Machine 100 has roles [Type, Value]; Trait requirement State 200 has role [Callable].
+    ranges[0u64] = |brl|::BinderRoleRangeRow { decl_symbol: 100u32, start: 0u32, end: 2u32 };
+    ranges[1u64] = |brl|::BinderRoleRangeRow { decl_symbol: 200u32, start: 2u32, end: 3u32 };
+    mutable roles: [u8; 3];
+    roles[0u64] = |brl|::BINDER_ROLE_TYPE;
+    roles[1u64] = |brl|::BINDER_ROLE_VALUE;
+    roles[2u64] = |brl|::BINDER_ROLE_CALLABLE;
+
+    // Entry state 101 of Machine 100 resolves via parent 100 -> slot 1 is Value.
+    assert_equal_u32(
+        |brl|::lookup_binder_role_at(@ranges[..], @roles[..], 101u32, |brl|::SYM_KIND_STATE, 100u32, |brl|::SYM_KIND_MACHINE, 1u64) as u32,
+        |brl|::BINDER_ROLE_VALUE as u32
+    );
+    // Out-of-bounds slot returns Declaration.
+    assert_equal_u32(
+        |brl|::lookup_binder_role_at(@ranges[..], @roles[..], 101u32, |brl|::SYM_KIND_STATE, 100u32, |brl|::SYM_KIND_MACHINE, 2u64) as u32,
+        |brl|::BINDER_ROLE_DECLARATION as u32
+    );
+    // Trait requirement state 200 (parent kind Trait) resolves directly on 200 -> slot 0 is Callable.
+    assert_equal_u32(
+        |brl|::lookup_binder_role_at(@ranges[..], @roles[..], 200u32, |brl|::SYM_KIND_STATE, 199u32, |brl|::SYM_KIND_TRAIT, 0u64) as u32,
+        |brl|::BINDER_ROLE_CALLABLE as u32
+    );
+}
+
+// 6. Single-pass lexical requirement lookup: own shadows inherited, duplicate own short-circuits Ambiguous.
+public machine test_single_pass_lexical_requirement_lookup()
+    satisfies Stage02NamespaceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|brl|::LexicalReqRow; 4];
+    rows[0u64] = |brl|::LexicalReqRow {
+        member_symbol: 10u32,
+        parent_trait: 2u32,
+        name_hash: 50u64,
+        source_is_selected: true
+    };
+    rows[1u64] = |brl|::LexicalReqRow {
+        member_symbol: 11u32,
+        parent_trait: 3u32,
+        name_hash: 50u64,
+        source_is_selected: true
+    };
+    rows[2u64] = |brl|::LexicalReqRow {
+        member_symbol: 12u32,
+        parent_trait: 1u32,
+        name_hash: 50u64,
+        source_is_selected: true
+    };
+    rows[3u64] = |brl|::LexicalReqRow {
+        member_symbol: 13u32,
+        parent_trait: 2u32,
+        name_hash: 60u64,
+        source_is_selected: true
+    };
+
+    // Owner 1 has unique own member 12 that shadows the two inherited members (10, 11).
+    let own_wins: |brl|::SinglePassReqLookup = |brl|::lookup_lexical_requirement_single_pass(@rows[..], 1u32, 50u64);
+    assert_equal_u32(own_wins.status as u32, |brl|::REQ_UNIQUE as u32);
+    assert_equal_u32(own_wins.symbol, 12u32);
+
+    // Owner 4 has no own member for hash 50 -> two inherited members (10, 11) -> Ambiguous.
+    let inherited_ambig: |brl|::SinglePassReqLookup = |brl|::lookup_lexical_requirement_single_pass(@rows[..], 4u32, 50u64);
+    assert_equal_u32(inherited_ambig.status as u32, |brl|::REQ_AMBIGUOUS as u32);
+
+    // Owner 4 finds unique inherited member 13 for hash 60.
+    let inherited_unique: |brl|::SinglePassReqLookup = |brl|::lookup_lexical_requirement_single_pass(@rows[..], 4u32, 60u64);
+    assert_equal_u32(inherited_unique.status as u32, |brl|::REQ_UNIQUE as u32);
+    assert_equal_u32(inherited_unique.symbol, 13u32);
+}
+
+// 7. In-place declaration scope extension and owned conformance realization validation.
+public machine test_in_place_scope_extension_and_realization_validation()
+    satisfies Stage02NamespaceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [|brl|::ScopeBinderRow; 4];
+    buf[0u64] = |brl|::ScopeBinderRow { symbol: 1u32, name_hash: 100u64 };
+    mutable inherited: [|brl|::ScopeBinderRow; 3];
+    inherited[0u64] = |brl|::ScopeBinderRow { symbol: 2u32, name_hash: 100u64 }; // shadowed by initial prefix
+    inherited[1u64] = |brl|::ScopeBinderRow { symbol: 3u32, name_hash: 200u64 };
+    inherited[2u64] = |brl|::ScopeBinderRow { symbol: 4u32, name_hash: 300u64 };
+
+    let final_len: u64 = |brl|::extend_declaration_type_scope_in_place(@mutable buf[..], 1u64, @inherited[..]);
+    assert_equal_u32(final_len as u32, 3u32);
+    assert_equal_u32(buf[0u64].symbol, 1u32);
+    assert_equal_u32(buf[1u64].symbol, 3u32);
+    assert_equal_u32(buf[2u64].symbol, 4u32);
+
+    // Realization validation: matching provisional & retained passes; mismatched refuses.
+    let ok: |brl|::RealizationCheckResult = |brl|::validate_owned_conformance_realization(true, true, true, 50u32, 50u32, true);
+    assert_equal_u32(ok.status as u32, |brl|::REALIZATION_OK as u32);
+    assert_equal_u32(ok.selected_machine, 50u32);
+
+    let mismatch: |brl|::RealizationCheckResult = |brl|::validate_owned_conformance_realization(true, true, true, 50u32, 51u32, true);
+    assert_equal_u32(mismatch.status as u32, |brl|::REALIZATION_ERR_MISMATCH_OR_MISSING as u32);
+
+    let bad_ord: |brl|::RealizationCheckResult = |brl|::validate_owned_conformance_realization(true, true, false, 50u32, 50u32, true);
+    assert_equal_u32(bad_ord.status as u32, |brl|::REALIZATION_ERR_BAD_ORDINAL as u32);
 }

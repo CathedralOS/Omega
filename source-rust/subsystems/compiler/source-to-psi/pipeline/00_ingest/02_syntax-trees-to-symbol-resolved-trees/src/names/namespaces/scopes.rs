@@ -19,18 +19,34 @@ pub(in crate::names) fn declaration_type_scope(
     local_parameters: &[TypeParameter],
     owner_parameters: &[TypeParameter],
 ) -> Vec<TypeParameter> {
-    let mut parameters = local_parameters.to_vec();
-    parameters.extend(
-        owner_parameters
-            .iter()
-            .filter(|owner| {
-                !local_parameters
-                    .iter()
-                    .any(|local| local.name == owner.name)
-            })
-            .cloned(),
-    );
+    if owner_parameters.is_empty() {
+        return local_parameters.to_vec();
+    }
+    if local_parameters.is_empty() {
+        return owner_parameters.to_vec();
+    }
+    let mut parameters = Vec::with_capacity(local_parameters.len() + owner_parameters.len());
+    parameters.extend_from_slice(local_parameters);
+    extend_declaration_type_scope(&mut parameters, owner_parameters);
     parameters
+}
+
+fn extend_declaration_type_scope(
+    parameters: &mut Vec<TypeParameter>,
+    owner_parameters: &[TypeParameter],
+) {
+    if owner_parameters.is_empty() {
+        return;
+    }
+    let local_count = parameters.len();
+    for owner in owner_parameters {
+        if !parameters[..local_count]
+            .iter()
+            .any(|local| local.name == owner.name)
+        {
+            parameters.push(owner.clone());
+        }
+    }
 }
 
 /*
@@ -337,16 +353,16 @@ impl DeclarationTypeScopes {
             let mut parameters = program.machine_type_parameters(parent).to_vec();
             parameters.extend(evidence_type_parameters(&parent.conformance_bounds));
             if let Some(inherited) = owned.get(parent.symbol) {
-                parameters = declaration_type_scope(&parameters, inherited);
+                extend_declaration_type_scope(&mut parameters, inherited);
             }
             if let Some(data) = program.data_definition_by_symbol(parent.attached_data_symbol) {
-                parameters = declaration_type_scope(
-                    &parameters,
+                extend_declaration_type_scope(
+                    &mut parameters,
                     program.data_type_parameters(data.type_parameters),
                 );
             }
             if let Some(inherited) = owned.get_mut(machine.symbol) {
-                *inherited = declaration_type_scope(inherited, &parameters);
+                extend_declaration_type_scope(inherited, &parameters);
             } else {
                 owned.insert(machine.symbol, parameters);
             }
@@ -428,13 +444,16 @@ pub(in crate::names) fn attached_machines(program: &SymbolResolvedTrees) -> Atta
 }
 
 fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> {
-    let mut closed_ordinals = vec![false; program.machines.len()];
+    let mut closed_ordinals: Vec<bool> = Vec::new();
     let mut closed_symbols = arena::HandleSet::<symbols::Symbol>::new();
     for row in program.conformances.iter().flat_map(|c| &c.rows) {
         if row.source.owns_realization() {
             if let Some(index) = row.provisional_realization_ordinal {
-                if let Some(closed) = closed_ordinals.get_mut(index) {
-                    *closed = true;
+                if index < program.machines.len() {
+                    if closed_ordinals.is_empty() {
+                        closed_ordinals.resize(program.machines.len(), false);
+                    }
+                    closed_ordinals[index] = true;
                 }
             } else if row.realization_machine.is_valid() {
                 closed_symbols.insert(row.realization_machine);
@@ -446,7 +465,7 @@ fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> 
         .iter()
         .enumerate()
         .filter_map(|(ordinal, machine)| {
-            let closed_realization = closed_ordinals[ordinal]
+            let closed_realization = closed_ordinals.get(ordinal).copied().unwrap_or(false)
                 || (!closed_symbols.is_empty() && closed_symbols.contains(&machine.symbol));
             (!closed_realization
                 && machine.symbol.is_valid()
@@ -608,7 +627,12 @@ impl BinderRoles {
                 declarations.push((domain.symbol, start, roles.len() as u32));
             }
         }
-        declarations.sort_unstable_by_key(|(symbol, _, _)| symbol.arena_index());
+        if !declarations
+            .windows(2)
+            .all(|pair| pair[0].0.arena_index() <= pair[1].0.arena_index())
+        {
+            declarations.sort_unstable_by_key(|(symbol, _, _)| symbol.arena_index());
+        }
         Self {
             declarations,
             roles,
@@ -815,6 +839,8 @@ impl TraitLexicalScopes {
             let declaring = root.trait_default_origin.declaring_trait;
             let owner = if declaring.is_valid() {
                 Some(declaring)
+            } else if trait_by_implementation.is_empty() {
+                None
             } else {
                 let owner_key = symbol_key(symbols.get(root.symbol).declaration_owner);
                 trait_by_implementation
@@ -970,20 +996,35 @@ impl LexicalRequirements<'_> {
         };
         // A targeted refinement clause has its own symbol for checking its
         // text. Only the base requirement it narrows can be called.
-        let matching = requirements.iter().copied().filter(|&member| {
-            symbols.name(member) == name && symbols.symbol_source_is_selected(member)
-        });
-        let mut own = matching
-            .clone()
-            .filter(|&member| symbols.get(member).parent == owner);
-        if let Some(member) = own.next() {
-            return if own.next().is_none() {
-                RequirementLookup::Unique(member)
-            } else {
-                RequirementLookup::Ambiguous
-            };
+        let mut own_first: Option<SymbolHandle> = None;
+        let mut any_first: Option<SymbolHandle> = None;
+        let mut any_ambiguous = false;
+        for &member in requirements {
+            if symbols.name(member) != name || !symbols.symbol_source_is_selected(member) {
+                continue;
+            }
+            if symbols.get(member).parent == owner {
+                if own_first.is_some() {
+                    return RequirementLookup::Ambiguous;
+                }
+                own_first = Some(member);
+            } else if own_first.is_none() {
+                if any_first.is_some() {
+                    any_ambiguous = true;
+                } else {
+                    any_first = Some(member);
+                }
+            }
         }
-        unique_requirement_lookup(matching)
+        if let Some(member) = own_first {
+            RequirementLookup::Unique(member)
+        } else if any_ambiguous {
+            RequirementLookup::Ambiguous
+        } else if let Some(member) = any_first {
+            RequirementLookup::Unique(member)
+        } else {
+            RequirementLookup::NotFound
+        }
     }
 
     pub(in crate::names) fn select_in(
@@ -1224,6 +1265,7 @@ impl MachineScope<'_> {
             return SymbolHandle::invalid();
         }
         let mut owner_machines: Option<crate::tables::HandleSet<symbols::Symbol>> = None;
+        let mut qualified_scratch = String::new();
         for attachment in owner_attachments
             .iter()
             .map(|index| &self.attached_machines.list[*index])
@@ -1258,7 +1300,11 @@ impl MachineScope<'_> {
                     let mut prefix_end = 0;
                     for member in import.split("::") {
                         prefix_end += member.len();
-                        if selects(&format!("{}::{path}", &import[..prefix_end])) {
+                        qualified_scratch.clear();
+                        qualified_scratch.push_str(&import[..prefix_end]);
+                        qualified_scratch.push_str("::");
+                        qualified_scratch.push_str(&path);
+                        if selects(&qualified_scratch) {
                             visible = true;
                             break;
                         }
