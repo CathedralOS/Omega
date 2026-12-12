@@ -1,0 +1,152 @@
+// Stage 02 body statement scope routing: assembly-presence fast path,
+// state-parameter frontier copy gating, ranking-view selection, call static
+// argument gating, and transition pattern test classification.
+//
+// Mirrors `names/bodies/statements/{statements.rs, assembly.rs, blocks.rs, routing.rs}`.
+
+public const STMT_KIND_LOCAL: u8 = 0u8;
+public const STMT_KIND_CALL: u8 = 1u8;
+public const STMT_KIND_ASSIGN: u8 = 2u8;
+public const STMT_KIND_TRANSITION: u8 = 3u8;
+public const STMT_KIND_ASSEMBLY: u8 = 4u8;
+public const STMT_KIND_OTHER: u8 = 5u8;
+
+public const LOOKUP_UNIQUE: u8 = 0u8;
+public const LOOKUP_AMBIGUOUS: u8 = 1u8;
+public const LOOKUP_NOT_FOUND: u8 = 2u8;
+
+public const RANKING_VIEW_DECLARATION: u8 = 0u8;
+public const RANKING_VIEW_BUILTIN_SLICE_LENGTH: u8 = 1u8;
+public const RANKING_VIEW_UNRESOLVED: u8 = 2u8;
+
+public const SYM_KIND_OTHER: u8 = 0u8;
+public const SYM_KIND_VARIANT: u8 = 1u8;
+public const SYM_KIND_DOMAIN: u8 = 2u8;
+
+public const TRANS_PATTERN_SKIP_IRREFUTABLE: u8 = 0u8;
+public const TRANS_PATTERN_NONE: u8 = 1u8;
+public const TRANS_PATTERN_CASE_MEMBERSHIP: u8 = 2u8;
+public const TRANS_PATTERN_DOMAIN_MEMBERSHIP: u8 = 3u8;
+public const TRANS_PATTERN_SCALAR_EQUALITY: u8 = 4u8;
+
+// Fast-path scan checking whether a state body contains any inline assembly
+// statement before cloning the enclosing statement slice for assembly routing.
+machine scan_has_assembly_loop(
+    stmt_kinds: @[u8],
+    index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 || index >= stmt_kinds.length {
+        true -> false,
+        false ->
+            match stmt_kinds[index] == STMT_KIND_ASSEMBLY {
+                true -> true,
+                false -> scan_has_assembly_loop(stmt_kinds, index + 1u64, remaining - 1u64)
+            }
+    }
+}
+
+public machine should_run_assembly_scope_routing(
+    stmt_kinds: @[u8]
+) -> bool {
+    scan_has_assembly_loop(stmt_kinds, 0u64, stmt_kinds.length)
+}
+
+// Check whether a state's parameter frontier requires cloning into a mutable
+// scratch Vec or can be borrowed directly from the declaration arena.
+machine any_true_loop(
+    flags: @[bool],
+    index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 || index >= flags.length {
+        true -> false,
+        false ->
+            match flags[index] {
+                true -> true,
+                false -> any_true_loop(flags, index + 1u64, remaining - 1u64)
+            }
+    }
+}
+
+public machine state_parameter_frontier_needs_copy(
+    has_package_openings: bool,
+    param_needs_value_res: @[bool]
+) -> bool {
+    match param_needs_value_res.length == 0u64 {
+        true -> false,
+        false ->
+            match has_package_openings {
+                true -> true,
+                false -> any_true_loop(param_needs_value_res, 0u64, param_needs_value_res.length)
+            }
+    }
+}
+
+// Classify ranking view resolution: authored declarations shadow the builtin
+// `Slice::Length` view; ambiguous or unknown names remain unresolved.
+public machine classify_ranking_view_selection(
+    member_count: u64,
+    lookup_outcome: u8,
+    is_slice_length_spelling: bool
+) -> u8 {
+    match member_count == 0u64 {
+        true -> RANKING_VIEW_UNRESOLVED,
+        false ->
+            match lookup_outcome == LOOKUP_UNIQUE {
+                true -> RANKING_VIEW_DECLARATION,
+                false ->
+                    match lookup_outcome == LOOKUP_NOT_FOUND && is_slice_length_spelling {
+                        true -> RANKING_VIEW_BUILTIN_SLICE_LENGTH,
+                        false -> RANKING_VIEW_UNRESOLVED
+                    }
+            }
+    }
+}
+
+// Classify the predicate synthesized for one retained transition pattern.
+public machine classify_transition_pattern_test(
+    has_subject_binding: bool,
+    has_guard: bool,
+    selected_sym_kind: u8,
+    has_leading_domain_test: bool,
+    is_structural: bool,
+    has_valid_head: bool
+) -> u8 {
+    match has_subject_binding && !has_guard {
+        true -> TRANS_PATTERN_SKIP_IRREFUTABLE,
+        false ->
+            match selected_sym_kind == SYM_KIND_DOMAIN && has_leading_domain_test {
+                true -> TRANS_PATTERN_NONE,
+                false ->
+                    match selected_sym_kind == SYM_KIND_VARIANT {
+                        true -> TRANS_PATTERN_CASE_MEMBERSHIP,
+                        false ->
+                            match selected_sym_kind == SYM_KIND_DOMAIN {
+                                true -> TRANS_PATTERN_DOMAIN_MEMBERSHIP,
+                                false ->
+                                    match !is_structural && has_valid_head {
+                                        true -> TRANS_PATTERN_SCALAR_EQUALITY,
+                                        false -> TRANS_PATTERN_NONE
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine should_run_call_machine_argument_resolution(
+    machine_arg_count: u64
+) -> bool {
+    machine_arg_count > 0u64
+}
+
+public machine should_snapshot_transition_source_guard(
+    pattern_count: u64
+) -> bool {
+    pattern_count > 0u64
+}

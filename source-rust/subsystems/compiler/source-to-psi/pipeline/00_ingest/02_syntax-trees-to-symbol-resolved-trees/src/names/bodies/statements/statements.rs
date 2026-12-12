@@ -113,11 +113,11 @@ fn assign_machine_references(
         let data_definition = data_definitions.by_symbol(machine.attached_data_symbol);
         let inherited_data_members = data_definition
             .map(|data_definition| data_members.span_or_empty(data_definition.members));
-        let invocation_scope = crate::names::scopes::declaration_type_scope(
+        let invocation_scope = scoped_type_parameters(
             data_type_parameters.span_or_empty(machine_type_parameters),
             conformance_scopes.parameters(machine_symbol),
         );
-        let lexical_type_parameters = crate::names::scopes::declaration_type_scope(
+        let lexical_type_parameters = scoped_type_parameters(
             &invocation_scope,
             data_definition.map_or(&[], |owner| {
                 data_type_parameters.span_or_empty(owner.type_parameters)
@@ -165,15 +165,17 @@ fn assign_machine_references(
             let entry = machine_states.get(*entry);
             let parameters = state_parameters.span_or_empty(entry.parameters);
             for expressions in [*ranking_subjects, *ranking_view_arguments] {
-                assign_expression_span_symbols(
-                    symbols,
-                    &machine_scope,
-                    parameters,
-                    entry.symbol,
-                    expression_table,
-                    child_type_references,
-                    expressions,
-                );
+                if !expressions.is_empty() {
+                    assign_expression_span_symbols(
+                        symbols,
+                        &machine_scope,
+                        parameters,
+                        entry.symbol,
+                        expression_table,
+                        child_type_references,
+                        expressions,
+                    );
+                }
             }
             assign_statement_expression_symbols(
                 symbols,
@@ -185,38 +187,72 @@ fn assign_machine_references(
                 *ranking_range,
             );
         }
+        let has_openings = !child_type_references.package_openings.is_empty();
         for state_handle in machine_state_handles.span_or_empty(*states).iter().copied() {
             let state = machine_states.get_mut(state_handle);
             let state_symbol = state.symbol;
-            let parameter_frontier = state_parameters.span_or_empty(state.parameters).to_vec();
-            let parameters = parameter_frontier.as_slice();
+            let needs_parameter_update = {
+                let raw_parameters = state_parameters.span_or_empty(state.parameters);
+                !raw_parameters.is_empty()
+                    && (has_openings
+                        || raw_parameters.iter().any(|parameter| {
+                            type_reference_needs_value_resolution(&parameter.type_reference)
+                        }))
+            };
+            if needs_parameter_update {
+                let parameter_frontier = state_parameters.span_or_empty(state.parameters).to_vec();
+                let visible = crate::names::scopes::with_openings(
+                    machine_scope.type_parameters,
+                    child_type_references,
+                    parameter_frontier
+                        .iter()
+                        .map(|parameter| &parameter.type_reference),
+                );
+                let update_scope = MachineScope {
+                    type_parameters: &visible,
+                    ..machine_scope
+                };
+                for (offset, parameter) in parameter_frontier.iter().enumerate() {
+                    if !has_openings
+                        && !type_reference_needs_value_resolution(&parameter.type_reference)
+                    {
+                        continue;
+                    }
+                    let mut type_reference = parameter.type_reference.clone();
+                    if has_openings {
+                        crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+                            symbols,
+                            child_type_references,
+                            type_constraints,
+                            &visible,
+                            &mut type_reference,
+                        );
+                    }
+                    crate::names::type_references::assign_type_value_expression_symbols(
+                        symbols,
+                        &update_scope,
+                        &parameter_frontier,
+                        state_symbol,
+                        expression_table,
+                        child_type_references,
+                        &mut type_reference,
+                    );
+                    let handle = state.parameters.handle_at(offset as u32);
+                    state_parameters.get_mut(handle).type_reference = type_reference;
+                }
+            }
+            let parameters = state_parameters.span_or_empty(state.parameters);
             let visible = crate::names::scopes::with_openings(
                 machine_scope.type_parameters,
                 child_type_references,
                 parameters.iter().map(|parameter| &parameter.type_reference),
             );
-            let machine_scope = MachineScope { type_parameters: &visible, ..machine_scope };
-            for (offset, parameter) in parameters.iter().enumerate() {
-                let mut type_reference = parameter.type_reference.clone();
-                if !child_type_references.package_openings.is_empty() {
-                    crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
-                        symbols, child_type_references, type_constraints, &visible, &mut type_reference,
-                    );
-                }
-                crate::names::type_references::assign_type_value_expression_symbols(
-                    symbols,
-                    &machine_scope,
-                    parameters,
-                    state_symbol,
-                    expression_table,
-                    child_type_references,
-                    &mut type_reference,
-                );
-                let handle = state.parameters.handle_at(offset as u32);
-                state_parameters.get_mut(handle).type_reference = type_reference;
-            }
+            let machine_scope = MachineScope {
+                type_parameters: &visible,
+                ..machine_scope
+            };
             if let Some(type_reference) = &mut state.return_type {
-                if !child_type_references.package_openings.is_empty() {
+                if has_openings {
                     crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                         symbols, child_type_references, type_constraints, &visible, type_reference,
                     );
@@ -271,8 +307,11 @@ fn assign_machine_references(
             if selected_bodies.is_none() {
                 continue;
             }
-            let statements =
-                state_statements.span_mut_or_empty(state.construction_statement_span());
+            let statements_span = state.construction_statement_span();
+            if statements_span.is_empty() {
+                continue;
+            }
+            let statements = state_statements.span_mut_or_empty(statements_span);
             routing::assign_statement_slice_symbols(
                 &machine_scope,
                 statements,
@@ -299,7 +338,7 @@ fn assign_machine_references(
                 &machine_scope,
                 parameters,
                 state_symbol,
-                state.construction_statement_span(),
+                statements_span,
             );
             blocks::BlockScopeRouting {
                 statements: state_statements,
@@ -313,11 +352,38 @@ fn assign_machine_references(
                 &machine_scope,
                 parameters,
                 state_symbol,
-                state.construction_statement_span(),
+                statements_span,
             );
         }
     });
     Ok(())
+}
+
+fn scoped_type_parameters<'scope>(
+    local: &'scope [crate::source_resolved::data::TypeParameter],
+    owner: &'scope [crate::source_resolved::data::TypeParameter],
+) -> std::borrow::Cow<'scope, [crate::source_resolved::data::TypeParameter]> {
+    if local.is_empty() {
+        std::borrow::Cow::Borrowed(owner)
+    } else if owner.is_empty() {
+        std::borrow::Cow::Borrowed(local)
+    } else {
+        std::borrow::Cow::Owned(crate::names::scopes::declaration_type_scope(local, owner))
+    }
+}
+
+fn type_reference_needs_value_resolution(
+    type_reference: &crate::source_resolved::types::TypeReference,
+) -> bool {
+    use crate::source_resolved::types::TypeReference;
+    match type_reference {
+        TypeReference::Named {
+            supplied_operand_owner,
+            ..
+        } => supplied_operand_owner.is_valid(),
+        TypeReference::Callable { .. } | TypeReference::Unit => false,
+        _ => true,
+    }
 }
 
 /// Ranking names use ordinary declaration precedence. The closed slice-length
@@ -327,18 +393,14 @@ fn resolve_ranking_view(
     machine: symbols::SymbolHandle,
     members: &[crate::source_resolved::name::DiagnosticName],
 ) -> source_declarations::RankingViewSelection {
-    use crate::source_symbols::SymbolLookup;
+    use crate::source_symbols::{JoinedPath, SymbolLookup};
     use semantic_vocabulary::RankingViewId;
     use source_declarations::RankingViewSelection;
     use symbols::SymbolKind;
     if members.is_empty() {
         return RankingViewSelection::Unresolved;
     }
-    let path = members
-        .iter()
-        .map(|member| member.as_str())
-        .collect::<Vec<_>>()
-        .join("::");
+    let path = members.joined_path();
     let kinds = &[SymbolKind::Machine, SymbolKind::Measure];
     let lexical = crate::names::lookup::lexical_declaration_lookup(symbols, machine, &path, kinds);
     let selected = match lexical {

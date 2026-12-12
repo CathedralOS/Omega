@@ -1,4 +1,5 @@
 use body_expression_symbols.omg as bes;
+use statement_scope_routing.omg as ssr;
 
 public trait Stage02BodyExpressionSymbolsTests {
     machine run()
@@ -154,4 +155,62 @@ public machine test_match_pattern_rewrite_and_declaration_scope_gating()
     assert_equal_bool(|bes|::should_use_declaration_scope_for_expr(0u64, true), false);
     assert_equal_bool(|bes|::should_use_declaration_scope_for_expr(2u64, true), true);
     assert_equal_bool(|bes|::should_use_declaration_scope_for_expr(2u64, false), false);
+}
+
+// 4. Assembly scope routing skips non-assembly states and parameter frontier skips copy when unnecessary.
+public machine test_assembly_presence_and_parameter_frontier_fast_paths()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable no_asm: [u8; 3];
+    no_asm[0u64] = |ssr|::STMT_KIND_LOCAL;
+    no_asm[1u64] = |ssr|::STMT_KIND_CALL;
+    no_asm[2u64] = |ssr|::STMT_KIND_TRANSITION;
+    assert_equal_bool(|ssr|::should_run_assembly_scope_routing(@no_asm[..]), false);
+
+    no_asm[1u64] = |ssr|::STMT_KIND_ASSEMBLY;
+    assert_equal_bool(|ssr|::should_run_assembly_scope_routing(@no_asm[..]), true);
+
+    mutable param_flags: [bool; 2];
+    param_flags[0u64] = false;
+    param_flags[1u64] = false;
+    assert_equal_bool(|ssr|::state_parameter_frontier_needs_copy(false, @param_flags[..]), false);
+    assert_equal_bool(|ssr|::state_parameter_frontier_needs_copy(true, @param_flags[..]), true);
+    assert_equal_bool(|ssr|::state_parameter_frontier_needs_copy(true, @param_flags[0u64..0u64]), false);
+
+    param_flags[1u64] = true;
+    assert_equal_bool(|ssr|::state_parameter_frontier_needs_copy(false, @param_flags[..]), true);
+}
+
+// 5. Ranking view selection prefers authored declarations over builtin Slice::Length.
+public machine test_ranking_view_selection_precedence()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u8(|ssr|::classify_ranking_view_selection(0u64, |ssr|::LOOKUP_NOT_FOUND, true), |ssr|::RANKING_VIEW_UNRESOLVED);
+    assert_equal_u8(|ssr|::classify_ranking_view_selection(2u64, |ssr|::LOOKUP_UNIQUE, true), |ssr|::RANKING_VIEW_DECLARATION);
+    assert_equal_u8(|ssr|::classify_ranking_view_selection(2u64, |ssr|::LOOKUP_NOT_FOUND, true), |ssr|::RANKING_VIEW_BUILTIN_SLICE_LENGTH);
+    assert_equal_u8(|ssr|::classify_ranking_view_selection(2u64, |ssr|::LOOKUP_NOT_FOUND, false), |ssr|::RANKING_VIEW_UNRESOLVED);
+    assert_equal_u8(|ssr|::classify_ranking_view_selection(2u64, |ssr|::LOOKUP_AMBIGUOUS, true), |ssr|::RANKING_VIEW_UNRESOLVED);
+}
+
+// 6. Transition pattern test synthesis and empty call/pattern guard fast paths.
+public machine test_transition_pattern_classification_and_empty_gates()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u8(|ssr|::classify_transition_pattern_test(true, false, |ssr|::SYM_KIND_OTHER, false, false, true), |ssr|::TRANS_PATTERN_SKIP_IRREFUTABLE);
+    assert_equal_u8(|ssr|::classify_transition_pattern_test(false, false, |ssr|::SYM_KIND_DOMAIN, true, false, true), |ssr|::TRANS_PATTERN_NONE);
+    assert_equal_u8(|ssr|::classify_transition_pattern_test(false, false, |ssr|::SYM_KIND_VARIANT, false, true, true), |ssr|::TRANS_PATTERN_CASE_MEMBERSHIP);
+    assert_equal_u8(|ssr|::classify_transition_pattern_test(false, false, |ssr|::SYM_KIND_DOMAIN, false, false, true), |ssr|::TRANS_PATTERN_DOMAIN_MEMBERSHIP);
+    assert_equal_u8(|ssr|::classify_transition_pattern_test(false, false, |ssr|::SYM_KIND_OTHER, false, false, true), |ssr|::TRANS_PATTERN_SCALAR_EQUALITY);
+    assert_equal_u8(|ssr|::classify_transition_pattern_test(false, false, |ssr|::SYM_KIND_OTHER, false, true, true), |ssr|::TRANS_PATTERN_NONE);
+
+    assert_equal_bool(|ssr|::should_run_call_machine_argument_resolution(0u64), false);
+    assert_equal_bool(|ssr|::should_run_call_machine_argument_resolution(2u64), true);
+    assert_equal_bool(|ssr|::should_snapshot_transition_source_guard(0u64), false);
+    assert_equal_bool(|ssr|::should_snapshot_transition_source_guard(1u64), true);
 }

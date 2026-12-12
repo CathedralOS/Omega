@@ -31,7 +31,14 @@ impl AssemblyScopeRouting<'_> {
         state: SymbolHandle,
         outer: HandleSpan<statement::Statement>,
     ) {
-        let outer = self.statements.span_or_empty(outer).to_vec();
+        let outer_slice = self.statements.span_or_empty(outer);
+        if !outer_slice
+            .iter()
+            .any(|statement| matches!(statement, statement::Statement::Assembly(_)))
+        {
+            return;
+        }
+        let outer = outer_slice.to_vec();
         for (index, statement) in outer.iter().enumerate() {
             let statement::Statement::Assembly(handle) = statement else {
                 continue;
@@ -90,8 +97,10 @@ impl AssemblyScopeRouting<'_> {
                         *expression,
                     );
                 }
-                let mut sequence = prefix.to_vec();
-                sequence.extend_from_slice(self.statements.span_or_empty(block.instructions));
+                let block_instructions = self.statements.span_or_empty(block.instructions);
+                let mut sequence = Vec::with_capacity(prefix.len() + block_instructions.len());
+                sequence.extend_from_slice(prefix);
+                sequence.extend_from_slice(block_instructions);
                 for index in prefix.len()..sequence.len() {
                     let (prior, next) = sequence.split_at_mut(index);
                     let scope = MachineScope {
@@ -125,9 +134,11 @@ impl AssemblyScopeRouting<'_> {
                         *expression,
                     );
                 }
-                self.statements
-                    .span_mut_or_empty(block.instructions)
-                    .clone_from_slice(&sequence[prefix.len()..]);
+                if !block.instructions.is_empty() {
+                    self.statements
+                        .span_mut_or_empty(block.instructions)
+                        .clone_from_slice(&sequence[prefix.len()..]);
+                }
             }
         }
     }
