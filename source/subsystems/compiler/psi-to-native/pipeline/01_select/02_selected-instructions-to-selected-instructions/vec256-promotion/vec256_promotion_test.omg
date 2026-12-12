@@ -608,3 +608,50 @@ public machine test_exit_flush_and_edge_argument_copy_classification()
     require_true(|sbp|::classify_edge_argument_copy(early_clobber) == |sbp|::COPY_REASON_EARLY_CLOBBER);
     require_true(|sbp|::classify_edge_argument_copy(dup_chunk) == |sbp|::COPY_REASON_DUPLICATE_OTHER_CHUNK);
 }
+
+public machine test_wide_liveness_skip_gate_and_sparse_block_slots()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    // Tree CFG: B0 (entry) -> B1 (inherits from B0), so no block can receive wide block params -> skip liveness!
+    let tree_blocks: [|sbp|::BlockParamEligibility; 2] = [
+        |sbp|::BlockParamEligibility {
+            is_reachable: true,
+            in_call_cycle: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false,
+            written_on_entry_chunk_mask: 0u64
+        },
+        |sbp|::BlockParamEligibility {
+            is_reachable: true,
+            in_call_cycle: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false,
+            written_on_entry_chunk_mask: 0u64
+        }
+    ];
+    let tree_inherits: [u32; 2] = [|sbp|::NO_BLOCK, 0u32];
+    let tree_incoming: [u32; 2] = [0u32, 1u32];
+    require_true(|sbp|::can_skip_wide_chunk_liveness(true, @tree_blocks[..], @tree_inherits[..], @tree_incoming[..], 0u32));
+
+    // Loop header B1 does not inherit and has 2 incoming edges -> cannot skip liveness when local pointers exist,
+    // but CAN skip when no local slot pointers exist.
+    let loop_inherits: [u32; 2] = [|sbp|::NO_BLOCK, |sbp|::NO_BLOCK];
+    let loop_incoming: [u32; 2] = [0u32, 2u32];
+    require_true(!|sbp|::can_skip_wide_chunk_liveness(true, @tree_blocks[..], @loop_inherits[..], @loop_incoming[..], 0u32));
+    require_true(|sbp|::can_skip_wide_chunk_liveness(false, @tree_blocks[..], @loop_inherits[..], @loop_incoming[..], 0u32));
+
+    // Sparse sorted (block_index, slot_id) lookup.
+    let sparse_slots: [|sbp|::SparseBlockSlotEntry; 3] = [
+        |sbp|::SparseBlockSlotEntry { block_index: 1u32, slot_id: 2u32 },
+        |sbp|::SparseBlockSlotEntry { block_index: 1u32, slot_id: 7u32 },
+        |sbp|::SparseBlockSlotEntry { block_index: 4u32, slot_id: 0u32 }
+    ];
+    require_true(|sbp|::has_sparse_block_slot(@sparse_slots[..], 1u32, 2u32));
+    require_true(|sbp|::has_sparse_block_slot(@sparse_slots[..], 1u32, 7u32));
+    require_true(|sbp|::has_sparse_block_slot(@sparse_slots[..], 4u32, 0u32));
+    require_true(!|sbp|::has_sparse_block_slot(@sparse_slots[..], 1u32, 5u32));
+    require_true(!|sbp|::has_sparse_block_slot(@sparse_slots[..], 2u32, 0u32));
+    let empty_slots: [|sbp|::SparseBlockSlotEntry; 0] = [];
+    require_true(!|sbp|::has_sparse_block_slot(@empty_slots[..], 0u32, 0u32));
+}

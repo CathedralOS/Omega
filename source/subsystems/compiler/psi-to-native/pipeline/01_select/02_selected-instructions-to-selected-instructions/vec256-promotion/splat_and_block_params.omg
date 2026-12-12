@@ -866,3 +866,104 @@ public machine classify_edge_argument_copy(
         }
     }
 }
+
+// 1:1 port of the `vec256_promotion.rs::promote_wide_vectors` liveness-skip gate:
+// returns true iff no block can receive wide block parameters (or no local slot
+// pointers exist), allowing `compute_wide_chunk_liveness` to be bypassed cleanly.
+public machine can_skip_wide_chunk_liveness(
+    has_local_slot_pointers: bool,
+    blocks: @[BlockParamEligibility],
+    inherits_from_predecessor: @[u32],
+    incoming_edge_counts: @[u32],
+    entry_block: u32
+) -> bool {
+    match !has_local_slot_pointers {
+        true -> true,
+        false -> !has_any_parameter_candidate(blocks, inherits_from_predecessor, incoming_edge_counts, entry_block, 0u64)
+    }
+
+    machine has_any_parameter_candidate(
+        blocks: @[BlockParamEligibility],
+        inherits_from_predecessor: @[u32],
+        incoming_edge_counts: @[u32],
+        entry_block: u32,
+        block_index: u64
+    ) -> bool
+        requires block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        transition block_index < blocks.length {
+            false -> false,
+            true -> {
+                let info: BlockParamEligibility = blocks[block_index];
+                let inherits: bool = match block_index < inherits_from_predecessor.length {
+                    true -> inherits_from_predecessor[block_index] != NO_BLOCK,
+                    false -> false
+                };
+                let incoming_count: u32 = match block_index < incoming_edge_counts.length {
+                    true -> incoming_edge_counts[block_index],
+                    false -> 0u32
+                };
+                let is_candidate: bool = info.is_reachable && block_index != (entry_block as u64) && !inherits && incoming_count > 0u32 && !info.in_call_cycle
+                    && info.is_source_origin;
+                match is_candidate {
+                    true -> true,
+                    false -> has_any_parameter_candidate(blocks, inherits_from_predecessor, incoming_edge_counts, entry_block, block_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `WideSlotAnalysis::is_edge_read_slot` / `is_edge_written_slot`
+// over a flat sorted sparse `(block_index, slot_id)` table.
+public data SparseBlockSlotEntry [copy] {
+    block_index: u32;
+    slot_id: u32;
+}
+
+public machine has_sparse_block_slot(
+    entries: @[SparseBlockSlotEntry],
+    target_block: u32,
+    target_slot: u32
+) -> bool {
+    search_slot_pair(entries, target_block, target_slot, 0u64, entries.length)
+
+    machine search_slot_pair(
+        entries: @[SparseBlockSlotEntry],
+        target_block: u32,
+        target_slot: u32,
+        lower_bound: u64,
+        span_length: u64
+    ) -> bool
+        requires lower_bound <= entries.length && span_length <= entries.length - lower_bound
+        terminates by span_length
+    {
+        match span_length == 0u64 {
+            true -> false,
+            false -> {
+                let span_minus_one: u64 = span_length - 1u64;
+                let half_span: u64 = span_length / 2u64;
+                transition half_span <= span_minus_one && half_span < entries.length - lower_bound {
+                    false -> false,
+                    true -> {
+                        let mid_index: u64 = lower_bound + half_span;
+                        let entry: SparseBlockSlotEntry = entries[mid_index];
+                        match entry.block_index == target_block && entry.slot_id == target_slot {
+                            true -> true,
+                            false -> {
+                                let entry_less: bool = entry.block_index < target_block || (entry.block_index == target_block && entry.slot_id < target_slot);
+                                match entry_less {
+                                    true -> search_slot_pair(entries, target_block, target_slot, mid_index + 1u64, span_minus_one - half_span),
+                                    false -> search_slot_pair(entries, target_block, target_slot, lower_bound, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
