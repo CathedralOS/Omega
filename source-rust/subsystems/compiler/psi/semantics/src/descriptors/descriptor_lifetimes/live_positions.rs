@@ -131,7 +131,13 @@ impl LivePositionsScratch {
         if self.stamp == 0 || self.pos_count != pos_count {
             self.pos_count = pos_count;
             self.stamp = 1;
-            self.first_occurrence.resize(pos_count, u32::MAX);
+            // Oversized walks discard position scratch after every query.
+            // Keep their occurrence index sparse even on a short walk.
+            if pos_count <= SCRATCH_RETENTION_LIMIT {
+                self.first_occurrence.resize(pos_count, u32::MAX);
+            } else {
+                self.first_occurrence.clear();
+            }
             self.live_pos_stamp.clear();
             self.live_pos_stamp.resize(pos_count, 0);
             self.escaped_pos_stamp.clear();
@@ -335,7 +341,9 @@ impl LivePositionsScratch {
 
     #[inline]
     fn intern_occ(&mut self, position_index: u32, location_index: u32) -> u32 {
-        let first = self.first_occurrence[position_index as usize];
+        let Some(&first) = self.first_occurrence.get(position_index as usize) else {
+            return self.intern_additional_occurrence(position_index, location_index);
+        };
         // reset clears occ_pos. A reused ID belonging to a different
         // position cannot match, so no per-walk table clear is necessary.
         if self.occ_pos.get(first as usize) != Some(&position_index) {
@@ -854,4 +862,12 @@ fn occurrence_ids_match_first_visit_order_across_walks() {
     assert_eq!(scratch.intern_occ(2, 4), 0);
     assert_eq!(scratch.intern_occ(1, 4), 1);
     assert_eq!(scratch.intern_occ(2, 4), 0);
+    for _ in 0..2 {
+        scratch.reset(SCRATCH_RETENTION_LIMIT + 1);
+        assert!(scratch.first_occurrence.is_empty());
+        assert_eq!(scratch.intern_occ(7, 4), 0);
+        assert_eq!(scratch.intern_occ(7, 5), 1);
+        assert_eq!(scratch.intern_occ(7, 4), 0);
+        scratch.release_oversized();
+    }
 }

@@ -103,6 +103,31 @@ fn byte_checks_validate_declarations_even_without_matching_changes() {
         "a structural place declares its memberships twice"
     );
     machine.contract.structural_parameters.pop();
+    machine.blocks.push(terminal_psi::Block {
+        id: machine.entry,
+        parameters: Vec::new(),
+        erased_scalar_formals: Vec::new(),
+        erased_proof_formals: Vec::new(),
+        structural_parameters: Vec::new(),
+        assembly_exit: None,
+        operations: Vec::new(),
+        terminator: terminal_psi::Terminator::Jump {
+            edge: EdgeId::new(1).unwrap(),
+            target: BlockId::new(2).unwrap(),
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            cleanup_actions: Vec::new(),
+        },
+    });
+    let error = check(&module, &machine, &mut analysis).unwrap_err();
+    assert_eq!(error.machine, Some(machine.id));
+    assert_eq!(
+        error.detail,
+        "byte qualification successor names an absent block"
+    );
+    machine.blocks.clear();
 
     let change = terminal_psi::StructuralQualificationChange {
         machine: machine.id,
