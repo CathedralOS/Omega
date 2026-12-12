@@ -24,7 +24,7 @@ pub use target::InvocationTarget;
 pub struct PreparedBuildMachineProgram {
     source: Arc<TypedTrees>,
     publication: terminal_codec::TerminalPublication,
-    exact_toolchain_sources: Box<[(source_text::SourceId, [u8; 32])]>,
+    exact_toolchain_sources: Arc<[(source_text::SourceId, [u8; 32])]>,
     authority: Option<Arc<PackageDeclarationScope>>,
     purpose: source_provenance::DependencyScope,
     source_consent: Option<Arc<dyn crate::compile_time_invocations::InvocationSourceConsent>>,
@@ -166,12 +166,12 @@ impl PreparedBuildMachineProgram {
     ) -> Result<Self, Vec<Diagnostic>> {
         // Retaining source is preparation, not acceptance. Each actual job is
         // checked with its materialized arguments before any execution starts.
-        let exact_toolchain_sources = source
-            .symbols
-            .toolchain_source_identities()
-            .map_err(invocation_error)?
-            .to_vec()
-            .into_boxed_slice();
+        let exact_toolchain_sources: Arc<[(source_text::SourceId, [u8; 32])]> = Arc::from(
+            source
+                .symbols
+                .toolchain_source_identities()
+                .map_err(invocation_error)?,
+        );
         let dependencies_machine_count = source.machines().len();
         Ok(Self {
             source,
@@ -434,15 +434,20 @@ impl PreparedBuildMachineProgram {
             .iter()
             .flat_map(crate::compile_product::provider_settlement::selected_supplies)
             .collect();
-        supplies.sort_unstable_by_key(|row| {
-            (
-                row.slot.arena_index(),
-                row.slot.generation(),
-                row.provider.arena_index(),
-                row.provider.generation(),
-            )
-        });
-        supplies.dedup();
+        if supplies.len() > 1 {
+            let supply_key = |row: &crate::source_state::trait_definition::Supply| {
+                (
+                    row.slot.arena_index(),
+                    row.slot.generation(),
+                    row.provider.arena_index(),
+                    row.provider.generation(),
+                )
+            };
+            if !supplies.is_sorted_by_key(supply_key) {
+                supplies.sort_unstable_by_key(supply_key);
+            }
+            supplies.dedup();
+        }
         let selected: Vec<_> = selections
             .iter()
             .map(|selection| {
@@ -575,7 +580,8 @@ impl PreparedBuildMachineProgram {
         let dependencies = self.source_dependencies.as_deref()?;
         let extra_machines = (self.dependencies_machine_count..probe.machines().len())
             .filter_map(|index| probe.machines().get(index));
-        let mut roots = vec![caller];
+        let mut roots = Vec::with_capacity(3 + supplies.len().saturating_mul(3));
+        roots.push(caller);
         match declaration {
             crate::source_state::callable_signature_shapes::CallableDeclaration::Machine(
                 symbol,
@@ -1193,30 +1199,30 @@ impl PreparedBuildMachineProgram {
                 "selected source invocation has no retained implementation declaration".into(),
             );
         }
-        let mut operands = vec![selection];
-        while let Some(operand) = operands.pop() {
+        fn validate_selection_operands(
+            source: &TypedTrees,
+            operand: &crate::source_state::expression::StaticMachineArgument,
+        ) -> Result<(), &'static str> {
             if operand.symbol.is_valid()
-                && !self
-                    .source
-                    .symbols
-                    .symbols()
-                    .nodes()
-                    .is_valid(operand.symbol)
+                && !source.symbols.symbols().nodes().is_valid(operand.symbol)
             {
-                return Err("selected source invocation has a stale operand declaration".into());
+                return Err("selected source invocation has a stale operand declaration");
             }
             if operand.type_reference.is_valid()
-                && !self
-                    .source
+                && !source
                     .type_reference_table
                     .contains_type_reference(operand.type_reference)
             {
-                return Err("selected source invocation has a stale operand reference".into());
+                return Err("selected source invocation has a stale operand reference");
             }
             if let Some(application) = &operand.application {
-                operands.extend(application.arguments.iter());
+                for arg in &application.arguments {
+                    validate_selection_operands(source, arg)?;
+                }
             }
+            Ok(())
         }
+        validate_selection_operands(&self.source, selection)?;
         self.source
             .static_operand_region_supplier(selection, selection_owner)?;
         let identity = |operand: &crate::source_state::expression::StaticMachineArgument, form| {
@@ -1238,10 +1244,12 @@ impl PreparedBuildMachineProgram {
                 })
         };
         let retained = identity(selection, "retained")?;
-        let mut explicit = selection.clone();
-        explicit.type_reference = Default::default();
-        if identity(&explicit, "explicit")? != retained {
-            return Err("selected source invocation changed its complete operand tuple".into());
+        if selection.type_reference.is_valid() {
+            let mut explicit = selection.clone();
+            explicit.type_reference = Default::default();
+            if identity(&explicit, "explicit")? != retained {
+                return Err("selected source invocation changed its complete operand tuple".into());
+            }
         }
         // This is the requested public declaration only. The probe closes its
         // exact application and authenticates the supplying row before reading

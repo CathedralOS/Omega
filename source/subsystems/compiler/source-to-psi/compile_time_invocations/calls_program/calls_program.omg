@@ -1,0 +1,867 @@
+// 1:1 port of core pure decision and validation logic from
+// `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/calls/calls.rs`.
+
+public const INVALID_SYMBOL: u32 = 0u32;
+
+public const DECL_MACHINE: u8 = 0u8;
+public const DECL_SIGNATURE: u8 = 1u8;
+
+public const PLAN_OK: u8 = 0u8;
+public const PLAN_ERR_OWNER_INVALID: u8 = 1u8;
+public const PLAN_ERR_NOT_CONFORMANCE: u8 = 2u8;
+public const PLAN_ERR_STALE_SYMBOL: u8 = 3u8;
+public const PLAN_ERR_STALE_TYPE_REF: u8 = 4u8;
+public const PLAN_ERR_REGION_SUPPLIER: u8 = 5u8;
+public const PLAN_ERR_IDENTITY_MISSING: u8 = 6u8;
+public const PLAN_ERR_IDENTITY_MISMATCH: u8 = 7u8;
+public const PLAN_ERR_NO_REQUIREMENT_SIG: u8 = 8u8;
+public const PLAN_ERR_INCOMPLETE_APP: u8 = 9u8;
+
+public const ACCEPT_OK: u8 = 0u8;
+public const ACCEPT_ERR_NO_ENTRY: u8 = 1u8;
+public const ACCEPT_ERR_WRONG_CALLER: u8 = 2u8;
+public const ACCEPT_ERR_SCHEMA_ADMIT: u8 = 3u8;
+public const ACCEPT_ERR_LOST_CALL: u8 = 4u8;
+public const ACCEPT_ERR_NO_CONCRETE_BODY: u8 = 5u8;
+public const ACCEPT_ERR_CHANGED_CONCRETE: u8 = 6u8;
+public const ACCEPT_ERR_CHANGED_REQUIREMENT: u8 = 7u8;
+public const ACCEPT_ERR_CALL_SITE_COUNT: u8 = 8u8;
+public const ACCEPT_ERR_LOST_OPERATION: u8 = 9u8;
+public const ACCEPT_ERR_LOST_CONTRACT: u8 = 10u8;
+public const ACCEPT_ERR_SIGNATURE_MISMATCH: u8 = 11u8;
+public const ACCEPT_ERR_LOST_BODY_SOURCE: u8 = 12u8;
+
+public data BoundaryExecutionRow [copy] {
+    has_declaration: bool;
+    compiler_owned: bool;
+}
+
+public data SupplyRow [copy] {
+    slot_idx: u32;
+    slot_gen: u32;
+    provider_idx: u32;
+    provider_gen: u32;
+}
+
+public data StaticOperandNode [copy] {
+    has_symbol: bool;
+    symbol_valid: bool;
+    has_type_ref: bool;
+    type_ref_valid: bool;
+    child_start: u64;
+    child_end: u64;
+}
+
+public data SelectedPlanSummary [copy] {
+    owner_valid: bool;
+    owner_has_provenance: bool;
+    selection_is_conformance: bool;
+    region_supplier_ok: bool;
+    has_type_ref: bool;
+    retained_identity_ok: bool;
+    retained_identity_id: u64;
+    explicit_identity_ok: bool;
+    explicit_identity_id: u64;
+    has_requirement_sig: bool;
+    has_app_member: bool;
+    has_const_literal: bool;
+    has_evidence_term: bool;
+}
+
+public data PlanSelectedResult [copy] {
+    status: u8;
+    checked_explicit_identity: bool;
+}
+
+public data ScopeSupplySpec [copy] {
+    slot: u32;
+    slot_valid: bool;
+    provider: u32;
+    provider_is_conformance: bool;
+    header_dep_start: u64;
+    header_dep_end: u64;
+    req_start: u64;
+    req_end: u64;
+}
+
+public data ScopeRequirementRow [copy] {
+    requirement: u32;
+    has_realization: bool;
+    realization_symbol: u32;
+    needs_method_supply: bool;
+}
+
+public data TightScopeCounts [copy] {
+    root_count: u64;
+    header_count: u64;
+    supplied_method_count: u64;
+}
+
+public data AcceptedEntryCheck [copy] {
+    has_entry: bool;
+    caller_matches: bool;
+    has_schema_type: bool;
+    schema_admitted: bool;
+    has_actual_call: bool;
+    decl_kind: u8;
+    required_symbol: u32;
+    concrete_body_symbol: u32;
+    has_instantiation_link: bool;
+    original_requirement: u32;
+    actual_requirement: u32;
+    emitted_site_count: u64;
+    has_canonical_op: bool;
+    has_public_contract: bool;
+    signature_matches: bool;
+    has_selected_application: bool;
+    callee_body_symbol: u32;
+}
+
+public data AcceptedEntryOutcome [copy] {
+    status: u8;
+    physical_symbol: u32;
+}
+
+// 1:1 port of `PreparedBuildMachineEntry::uses_target_layout`.
+public machine uses_target_layout(
+    target_layout_application_count: u64,
+    scalar_declaration_count: u64
+) -> bool
+    reaches none
+{
+    target_layout_application_count > 0u64 || scalar_declaration_count > 0u64
+}
+
+// 1:1 port of `PreparedBuildMachineEntry::needs_selected_provider`.
+public machine needs_selected_provider(
+    boundaries: @[BoundaryExecutionRow]
+) -> bool
+    reaches none
+{
+    scan(boundaries, 0u64)
+
+    machine scan(
+        rows: @[BoundaryExecutionRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx == rows.length {
+            true -> false,
+            false -> {
+                let row: BoundaryExecutionRow = rows[idx];
+                match row.has_declaration && !row.compiler_owned {
+                    true -> true,
+                    false -> scan(rows, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine supply_lt(
+    a: SupplyRow,
+    b: SupplyRow
+) -> bool
+    reaches none
+{
+    match a.slot_idx != b.slot_idx {
+        true -> a.slot_idx < b.slot_idx,
+        false ->
+            match a.slot_gen != b.slot_gen {
+                true -> a.slot_gen < b.slot_gen,
+                false ->
+                    match a.provider_idx != b.provider_idx {
+                        true -> a.provider_idx < b.provider_idx,
+                        false -> a.provider_gen < b.provider_gen
+                    }
+            }
+    }
+}
+
+machine supply_eq(
+    a: SupplyRow,
+    b: SupplyRow
+) -> bool
+    reaches none
+{
+    a.slot_idx == b.slot_idx && a.slot_gen == b.slot_gen && a.provider_idx == b.provider_idx && a.provider_gen == b.provider_gen
+}
+
+machine supplies_are_sorted(
+    supplies: @[SupplyRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= supplies.length
+    requires idx <= count
+    reaches none
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match idx + 1u64 == count {
+                true -> true,
+                false ->
+                    match supply_lt(supplies[idx + 1u64], supplies[idx]) {
+                        true -> false,
+                        false -> supplies_are_sorted(supplies, count, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine insert_supply_back(
+    supplies: @mutable [SupplyRow],
+    pos: u64
+)
+    requires pos < supplies.length
+    reaches none
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+        },
+        false -> {
+            let prev: SupplyRow = supplies[pos - 1u64];
+            let cur: SupplyRow = supplies[pos];
+            match supply_lt(cur, prev) {
+                true -> {
+                    supplies[pos - 1u64] = cur;
+                    supplies[pos] = prev;
+                    insert_supply_back(supplies, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine insertion_sort_supplies(
+    supplies: @mutable [SupplyRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= supplies.length
+    requires idx <= count
+    reaches none
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            insert_supply_back(supplies, idx);
+            insertion_sort_supplies(supplies, count, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_supplies(
+    supplies: @mutable [SupplyRow],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= supplies.length
+    requires write_idx >= 1u64
+    requires write_idx <= read_idx
+    requires read_idx <= count
+    ensures result <= count
+    reaches none
+    terminates by count - read_idx
+{
+    match read_idx < count && write_idx < count {
+        false -> write_idx,
+        true -> {
+            let cur: SupplyRow = supplies[read_idx];
+            let prev: SupplyRow = supplies[write_idx - 1u64];
+            match supply_eq(cur, prev) {
+                true -> dedup_sorted_supplies(supplies, count, read_idx + 1u64, write_idx),
+                false -> {
+                    supplies[write_idx] = cur;
+                    dedup_sorted_supplies(supplies, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of supply canonicalization in `bind_invocation_providers`, with an
+// already-sorted fast path.
+public machine sort_and_dedup_supplies(
+    supplies: @mutable [SupplyRow],
+    count: u64
+) -> u64
+    requires count <= supplies.length
+    ensures result <= count
+    reaches none
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            match supplies_are_sorted(@supplies[..], count, 0u64) {
+                true -> {
+                },
+                false -> insertion_sort_supplies(supplies, count, 1u64)
+            };
+            dedup_sorted_supplies(supplies, count, 1u64, 1u64)
+        }
+    }
+}
+
+// 1:1 port of the operand validity walk in `plan_selected`.
+// Walks the operand tree via an explicit stack with visited-node accounting
+// so cyclic tables fail closed without synthetic fuel.
+public machine validate_selection_operands(
+    operands: @[StaticOperandNode],
+    root: u64
+) -> u8
+    requires operands.length <= 64u64
+    reaches none
+{
+    match root >= operands.length {
+        true -> PLAN_OK,
+        false -> {
+            mutable stack: [u64; 64];
+            mutable visited: [u8; 64];
+            zero_visited(@mutable visited, 0u64, operands.length);
+            stack[0u64] = root;
+            walk(operands, @mutable stack, @mutable visited, 1u64, operands.length)
+        }
+    }
+
+    machine zero_visited(
+        visited: @mutable [u8; 64],
+        idx: u64,
+        len: u64
+    )
+        requires len <= 64u64
+        requires idx <= len
+        reaches none
+        terminates by len - idx
+    {
+        match idx == len {
+            true -> {
+            },
+            false -> {
+                visited[idx] = 0u8;
+                zero_visited(visited, idx + 1u64, len)
+            }
+        }
+    }
+
+    machine push_children(
+        stack: @mutable [u64; 64],
+        sp: u64,
+        cur: u64,
+        end: u64,
+        node_count: u64
+    ) -> u64
+        requires sp <= 64u64
+        requires cur <= end
+        ensures result <= 64u64
+        reaches none
+        terminates by end - cur
+    {
+        match cur == end || sp == 64u64 {
+            true -> sp,
+            false ->
+                match cur < node_count {
+                    false -> push_children(stack, sp, cur + 1u64, end, node_count),
+                    true -> {
+                        stack[sp] = cur;
+                        push_children(stack, sp + 1u64, cur + 1u64, end, node_count)
+                    }
+                }
+        }
+    }
+
+    machine walk(
+        table: @[StaticOperandNode],
+        stack: @mutable [u64; 64],
+        visited: @mutable [u8; 64],
+        sp: u64,
+        rem_unvisited: u64
+    ) -> u8
+        requires table.length <= 64u64
+        requires sp <= 64u64
+        requires rem_unvisited <= 64u64
+        reaches none
+        terminates by 65u64 * rem_unvisited + sp
+    {
+        match sp == 0u64 {
+            true -> PLAN_OK,
+            false -> {
+                let next_sp: u64 = sp - 1u64;
+                let idx: u64 = stack[next_sp];
+                match idx >= table.length {
+                    true -> walk(table, stack, visited, next_sp, rem_unvisited),
+                    false ->
+                        match visited[idx] != 0u8 {
+                            true -> walk(table, stack, visited, next_sp, rem_unvisited),
+                            false -> {
+                                let node: StaticOperandNode = table[idx];
+                                match node.has_symbol && !node.symbol_valid {
+                                    true -> PLAN_ERR_STALE_SYMBOL,
+                                    false ->
+                                        match node.has_type_ref && !node.type_ref_valid {
+                                            true -> PLAN_ERR_STALE_TYPE_REF,
+                                            false ->
+                                                match rem_unvisited == 0u64 {
+                                                    true -> PLAN_OK,
+                                                    false -> {
+                                                        visited[idx] = 1u8;
+                                                        match node.child_start < node.child_end {
+                                                            false -> walk(table, stack, visited, next_sp, rem_unvisited - 1u64),
+                                                            true -> {
+                                                                let pushed_sp: u64 = push_children(
+                                                                    stack,
+                                                                    next_sp,
+                                                                    node.child_start,
+                                                                    node.child_end,
+                                                                    table.length
+                                                                );
+                                                                match 65u64 * (rem_unvisited - 1u64) + pushed_sp < 65u64 * rem_unvisited + sp {
+                                                                    false -> PLAN_OK,
+                                                                    true -> walk(table, stack, visited, pushed_sp, rem_unvisited - 1u64)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the validation gates in `PreparedBuildMachineProgram::plan_selected`.
+// Skips the explicit-identity recomputation when `!summary.has_type_ref`, since
+// clearing an already-invalid `type_reference` leaves the operand identical.
+public machine plan_selected_precheck(
+    summary: SelectedPlanSummary,
+    operands: @[StaticOperandNode],
+    root: u64
+) -> PlanSelectedResult
+    requires operands.length <= 64u64
+    reaches none
+{
+    match !summary.owner_valid || !summary.owner_has_provenance {
+        true -> PlanSelectedResult {
+                status: PLAN_ERR_OWNER_INVALID,
+                checked_explicit_identity: false
+            },
+        false ->
+            match !summary.selection_is_conformance {
+                true -> PlanSelectedResult {
+                        status: PLAN_ERR_NOT_CONFORMANCE,
+                        checked_explicit_identity: false
+                    },
+                false -> {
+                    let op_status: u8 = validate_selection_operands(operands, root);
+                    match op_status != PLAN_OK {
+                        true -> PlanSelectedResult { status: op_status, checked_explicit_identity: false },
+                        false ->
+                            match !summary.region_supplier_ok {
+                                true -> PlanSelectedResult {
+                                        status: PLAN_ERR_REGION_SUPPLIER,
+                                        checked_explicit_identity: false
+                                    },
+                                false ->
+                                    match !summary.retained_identity_ok {
+                                        true -> PlanSelectedResult {
+                                                status: PLAN_ERR_IDENTITY_MISSING,
+                                                checked_explicit_identity: false
+                                            },
+                                        false -> {
+                                            let explicit_checked: bool = summary.has_type_ref;
+                                            let identity_ok: bool = match summary.has_type_ref {
+                                                false -> true,
+                                                true -> summary.explicit_identity_ok && summary.explicit_identity_id == summary.retained_identity_id
+                                            };
+                                            match !identity_ok {
+                                                true ->
+                                                    match !summary.explicit_identity_ok {
+                                                        true -> PlanSelectedResult {
+                                                                status: PLAN_ERR_IDENTITY_MISSING,
+                                                                checked_explicit_identity: true
+                                                            },
+                                                        false -> PlanSelectedResult {
+                                                                status: PLAN_ERR_IDENTITY_MISMATCH,
+                                                                checked_explicit_identity: true
+                                                            }
+                                                    },
+                                                false ->
+                                                    match !summary.has_requirement_sig {
+                                                        true ->
+                                                            PlanSelectedResult {
+                                                                status: PLAN_ERR_NO_REQUIREMENT_SIG,
+                                                                checked_explicit_identity: explicit_checked
+                                                            },
+                                                        false ->
+                                                            match summary.has_app_member || summary.has_const_literal || summary.has_evidence_term {
+                                                                true ->
+                                                                    PlanSelectedResult {
+                                                                        status: PLAN_ERR_INCOMPLETE_APP,
+                                                                        checked_explicit_identity: explicit_checked
+                                                                    },
+                                                                false -> PlanSelectedResult { status: PLAN_OK, checked_explicit_identity: explicit_checked }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine contains_u32(
+    buf: @[u32],
+    len: u64,
+    needle: u32,
+    idx: u64
+) -> bool
+    requires len <= buf.length
+    requires idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match buf[idx] == needle {
+                true -> true,
+                false -> contains_u32(buf, len, needle, idx + 1u64)
+            }
+    }
+}
+
+machine push_u32_checked(
+    buf: @mutable [u32],
+    len: u64,
+    value: u32
+) -> u64
+    requires len <= buf.length
+    ensures result <= buf.length
+    reaches none
+{
+    match len < buf.length {
+        true -> {
+            buf[len] = value;
+            len + 1u64
+        },
+        false -> len
+    }
+}
+
+machine push_slice_u32(
+    dst: @mutable [u32],
+    dst_len: u64,
+    src: @[u32],
+    cur: u64,
+    end: u64
+) -> u64
+    requires dst_len <= dst.length
+    requires cur <= end
+    requires end <= src.length
+    ensures result <= dst.length
+    reaches none
+    terminates by end - cur
+{
+    match cur == end {
+        true -> dst_len,
+        false -> {
+            let next_len: u64 = push_u32_checked(dst, dst_len, src[cur]);
+            push_slice_u32(dst, next_len, src, cur + 1u64, end)
+        }
+    }
+}
+
+// 1:1 port of root/header/supplied-method collection in `tight_scope_for_call`.
+public machine collect_tight_scope_roots(
+    caller: u32,
+    declaration_symbol: u32,
+    selected_symbol: u32,
+    supplies: @[ScopeSupplySpec],
+    header_deps: @[u32],
+    requirements: @[ScopeRequirementRow],
+    out_roots: @mutable [u32],
+    out_headers: @mutable [u32],
+    out_method_reqs: @mutable [u32],
+    out_method_syms: @mutable [u32]
+) -> TightScopeCounts
+    requires out_method_reqs.length == out_method_syms.length
+    reaches none
+{
+    let r0: u64 = push_u32_checked(out_roots, 0u64, caller);
+    let r1: u64 = match declaration_symbol != INVALID_SYMBOL {
+        true -> push_u32_checked(out_roots, r0, declaration_symbol),
+        false -> r0
+    };
+    let r2: u64 = match selected_symbol != INVALID_SYMBOL {
+        true -> push_u32_checked(out_roots, r1, selected_symbol),
+        false -> r1
+    };
+    walk_supplies(supplies, header_deps, requirements, out_roots, out_headers, out_method_reqs, out_method_syms, 0u64, r2, 0u64, 0u64)
+
+    machine walk_reqs(
+        reqs: @[ScopeRequirementRow],
+        cur: u64,
+        end: u64,
+        out_roots: @mutable [u32],
+        out_method_reqs: @mutable [u32],
+        out_method_syms: @mutable [u32],
+        r_len: u64,
+        m_len: u64
+    ) -> TightScopeCounts
+        requires cur <= end
+        requires end <= reqs.length
+        requires r_len <= out_roots.length
+        requires out_method_reqs.length == out_method_syms.length
+        requires m_len <= out_method_reqs.length
+        ensures result.root_count <= out_roots.length
+        ensures result.supplied_method_count <= out_method_reqs.length
+        reaches none
+        terminates by end - cur
+    {
+        match cur == end {
+            true -> TightScopeCounts {
+                    root_count: r_len,
+                    header_count: 0u64,
+                    supplied_method_count: m_len
+                },
+            false -> {
+                let row: ScopeRequirementRow = reqs[cur];
+                let r1: u64 = push_u32_checked(out_roots, r_len, row.requirement);
+                match row.has_realization {
+                    false -> walk_reqs(reqs, cur + 1u64, end, out_roots, out_method_reqs, out_method_syms, r1, m_len),
+                    true -> {
+                        let r2: u64 = push_u32_checked(out_roots, r1, row.realization_symbol);
+                        let m1: u64 = match row.needs_method_supply && m_len < out_method_reqs.length {
+                            true -> {
+                                out_method_reqs[m_len] = row.requirement;
+                                out_method_syms[m_len] = row.realization_symbol;
+                                m_len + 1u64
+                            },
+                            false -> m_len
+                        };
+                        walk_reqs(reqs, cur + 1u64, end, out_roots, out_method_reqs, out_method_syms, r2, m1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_supplies(
+        supplies: @[ScopeSupplySpec],
+        header_deps: @[u32],
+        reqs: @[ScopeRequirementRow],
+        out_roots: @mutable [u32],
+        out_headers: @mutable [u32],
+        out_method_reqs: @mutable [u32],
+        out_method_syms: @mutable [u32],
+        idx: u64,
+        r_len: u64,
+        h_len: u64,
+        m_len: u64
+    ) -> TightScopeCounts
+        requires idx <= supplies.length
+        requires r_len <= out_roots.length
+        requires h_len <= out_headers.length
+        requires out_method_reqs.length == out_method_syms.length
+        requires m_len <= out_method_reqs.length
+        reaches none
+        terminates by supplies.length - idx
+    {
+        match idx == supplies.length {
+            true -> TightScopeCounts {
+                    root_count: r_len,
+                    header_count: h_len,
+                    supplied_method_count: m_len
+                },
+            false -> {
+                let spec: ScopeSupplySpec = supplies[idx];
+                let r1: u64 = push_u32_checked(out_roots, r_len, spec.slot);
+                match !spec.slot_valid {
+                    true -> walk_supplies(supplies, header_deps, reqs, out_roots, out_headers, out_method_reqs, out_method_syms, idx + 1u64, r1, h_len, m_len),
+                    false -> {
+                        let next_h_len: u64 = match spec.provider_is_conformance {
+                            false -> h_len,
+                            true ->
+                                match contains_u32(@out_headers[..], h_len, spec.provider, 0u64) {
+                                    true -> h_len,
+                                    false -> push_u32_checked(out_headers, h_len, spec.provider)
+                                }
+                        };
+                        let added_header: bool = next_h_len > h_len;
+                        let r2: u64 = match spec.provider_is_conformance {
+                            false -> push_u32_checked(out_roots, r1, spec.provider),
+                            true ->
+                                match added_header && spec.header_dep_start <= spec.header_dep_end && spec.header_dep_end <= header_deps.length {
+                                    true -> push_slice_u32(out_roots, r1, header_deps, spec.header_dep_start, spec.header_dep_end),
+                                    false -> r1
+                                }
+                        };
+                        match spec.req_start <= spec.req_end && spec.req_end <= reqs.length {
+                            false ->
+                                walk_supplies(
+                                    supplies,
+                                    header_deps,
+                                    reqs,
+                                    out_roots,
+                                    out_headers,
+                                    out_method_reqs,
+                                    out_method_syms,
+                                    idx + 1u64,
+                                    r2,
+                                    next_h_len,
+                                    m_len
+                                ),
+                            true -> {
+                                let req_counts: TightScopeCounts = walk_reqs(
+                                    reqs,
+                                    spec.req_start,
+                                    spec.req_end,
+                                    out_roots,
+                                    out_method_reqs,
+                                    out_method_syms,
+                                    r2,
+                                    m_len
+                                );
+                                walk_supplies(
+                                    supplies,
+                                    header_deps,
+                                    reqs,
+                                    out_roots,
+                                    out_headers,
+                                    out_method_reqs,
+                                    out_method_syms,
+                                    idx + 1u64,
+                                    req_counts.root_count,
+                                    next_h_len,
+                                    req_counts.supplied_method_count
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of callee & contract authentication in `PreparedBuildMachineProgram::accepted_entry`.
+public machine verify_accepted_entry(
+    check: AcceptedEntryCheck
+) -> AcceptedEntryOutcome
+    reaches none
+{
+    match !check.has_entry {
+        true -> AcceptedEntryOutcome { status: ACCEPT_ERR_NO_ENTRY, physical_symbol: INVALID_SYMBOL },
+        false ->
+            match !check.caller_matches {
+                true -> AcceptedEntryOutcome {
+                        status: ACCEPT_ERR_WRONG_CALLER,
+                        physical_symbol: INVALID_SYMBOL
+                    },
+                false ->
+                    match check.has_schema_type && !check.schema_admitted {
+                        true -> AcceptedEntryOutcome {
+                                status: ACCEPT_ERR_SCHEMA_ADMIT,
+                                physical_symbol: INVALID_SYMBOL
+                            },
+                        false ->
+                            match !check.has_actual_call {
+                                true -> AcceptedEntryOutcome {
+                                        status: ACCEPT_ERR_LOST_CALL,
+                                        physical_symbol: INVALID_SYMBOL
+                                    },
+                                false ->
+                                    match check.decl_kind == DECL_MACHINE {
+                                        true ->
+                                            match check.concrete_body_symbol == INVALID_SYMBOL {
+                                                true -> AcceptedEntryOutcome {
+                                                        status: ACCEPT_ERR_NO_CONCRETE_BODY,
+                                                        physical_symbol: INVALID_SYMBOL
+                                                    },
+                                                false ->
+                                                    match check.concrete_body_symbol != check.required_symbol && !check.has_instantiation_link {
+                                                        true -> AcceptedEntryOutcome {
+                                                                status: ACCEPT_ERR_CHANGED_CONCRETE,
+                                                                physical_symbol: INVALID_SYMBOL
+                                                            },
+                                                        false -> AcceptedEntryOutcome {
+                                                                status: ACCEPT_OK,
+                                                                physical_symbol: check.concrete_body_symbol
+                                                            }
+                                                    }
+                                            },
+                                        false ->
+                                            match check.actual_requirement != check.original_requirement {
+                                                true -> AcceptedEntryOutcome {
+                                                        status: ACCEPT_ERR_CHANGED_REQUIREMENT,
+                                                        physical_symbol: INVALID_SYMBOL
+                                                    },
+                                                false ->
+                                                    match check.emitted_site_count != 1u64 {
+                                                        true -> AcceptedEntryOutcome {
+                                                                status: ACCEPT_ERR_CALL_SITE_COUNT,
+                                                                physical_symbol: INVALID_SYMBOL
+                                                            },
+                                                        false ->
+                                                            match !check.has_canonical_op {
+                                                                true ->
+                                                                    AcceptedEntryOutcome {
+                                                                        status: ACCEPT_ERR_LOST_OPERATION,
+                                                                        physical_symbol: INVALID_SYMBOL
+                                                                    },
+                                                                false ->
+                                                                    match !check.has_public_contract {
+                                                                        true ->
+                                                                            AcceptedEntryOutcome {
+                                                                                status: ACCEPT_ERR_LOST_CONTRACT,
+                                                                                physical_symbol: INVALID_SYMBOL
+                                                                            },
+                                                                        false ->
+                                                                            match !check.signature_matches || !check.has_selected_application {
+                                                                                true ->
+                                                                                    AcceptedEntryOutcome {
+                                                                                        status: ACCEPT_ERR_SIGNATURE_MISMATCH,
+                                                                                        physical_symbol: INVALID_SYMBOL
+                                                                                    },
+                                                                                false ->
+                                                                                    match check.callee_body_symbol == INVALID_SYMBOL {
+                                                                                        true ->
+                                                                                            AcceptedEntryOutcome {
+                                                                                                status: ACCEPT_ERR_LOST_BODY_SOURCE,
+                                                                                                physical_symbol: INVALID_SYMBOL
+                                                                                            },
+                                                                                        false ->
+                                                                                            AcceptedEntryOutcome {
+                                                                                                status: ACCEPT_OK,
+                                                                                                physical_symbol: check.callee_body_symbol
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

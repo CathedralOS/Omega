@@ -1,0 +1,344 @@
+use calls_program.omg as cp;
+
+public trait CompileTimeCallsProgramTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_entry_predicates_supplies_and_tight_scope()
+    satisfies CompileTimeCallsProgramTests::run
+    crashes? Trap
+{
+    assert_true(!|cp|::uses_target_layout(0u64, 0u64));
+    assert_true(|cp|::uses_target_layout(1u64, 0u64));
+    assert_true(|cp|::uses_target_layout(0u64, 2u64));
+
+    let b_compiler: [|cp|::BoundaryExecutionRow; 2] = [
+        |cp|::BoundaryExecutionRow { has_declaration: false, compiler_owned: false },
+        |cp|::BoundaryExecutionRow { has_declaration: true, compiler_owned: true }
+    ];
+    assert_true(!|cp|::needs_selected_provider(@b_compiler[..]));
+
+    let b_provider: [|cp|::BoundaryExecutionRow; 2] = [
+        |cp|::BoundaryExecutionRow { has_declaration: true, compiler_owned: true },
+        |cp|::BoundaryExecutionRow { has_declaration: true, compiler_owned: false }
+    ];
+    assert_true(|cp|::needs_selected_provider(@b_provider[..]));
+
+    mutable supplies: [|cp|::SupplyRow; 4] = [
+        |cp|::SupplyRow {
+            slot_idx: 3u32,
+            slot_gen: 1u32,
+            provider_idx: 9u32,
+            provider_gen: 1u32
+        },
+        |cp|::SupplyRow {
+            slot_idx: 1u32,
+            slot_gen: 1u32,
+            provider_idx: 5u32,
+            provider_gen: 1u32
+        },
+        |cp|::SupplyRow {
+            slot_idx: 3u32,
+            slot_gen: 1u32,
+            provider_idx: 9u32,
+            provider_gen: 1u32
+        },
+        |cp|::SupplyRow {
+            slot_idx: 1u32,
+            slot_gen: 1u32,
+            provider_idx: 2u32,
+            provider_gen: 2u32
+        }
+    ];
+    let dedup_len: u64 = |cp|::sort_and_dedup_supplies(@mutable supplies[..], 4u64);
+    assert_eq_u64(dedup_len, 3u64);
+    assert_eq_u32(supplies[0u64].provider_idx, 2u32);
+    assert_eq_u32(supplies[1u64].provider_idx, 5u32);
+    assert_eq_u32(supplies[2u64].slot_idx, 3u32);
+
+    // Already sorted fast path.
+    let dedup_len2: u64 = |cp|::sort_and_dedup_supplies(@mutable supplies[..], 3u64);
+    assert_eq_u64(dedup_len2, 3u64);
+
+    // Tight scope root/header/method collection with duplicate conformance header.
+    let scope_supplies: [|cp|::ScopeSupplySpec; 2] = [
+        |cp|::ScopeSupplySpec {
+            slot: 20u32,
+            slot_valid: true,
+            provider: 30u32,
+            provider_is_conformance: true,
+            header_dep_start: 0u64,
+            header_dep_end: 2u64,
+            req_start: 0u64,
+            req_end: 2u64
+        },
+        |cp|::ScopeSupplySpec {
+            slot: 21u32,
+            slot_valid: true,
+            provider: 30u32,
+            provider_is_conformance: true,
+            header_dep_start: 0u64,
+            header_dep_end: 2u64,
+            req_start: 2u64,
+            req_end: 2u64
+        }
+    ];
+    let header_deps: [u32; 2] = [31u32, 32u32];
+    let reqs: [|cp|::ScopeRequirementRow; 2] = [
+        |cp|::ScopeRequirementRow {
+            requirement: 40u32,
+            has_realization: true,
+            realization_symbol: 41u32,
+            needs_method_supply: true
+        },
+        |cp|::ScopeRequirementRow {
+            requirement: 42u32,
+            has_realization: true,
+            realization_symbol: 43u32,
+            needs_method_supply: false
+        }
+    ];
+    mutable out_roots: [u32; 16];
+    mutable out_headers: [u32; 4];
+    mutable out_m_reqs: [u32; 4];
+    mutable out_m_syms: [u32; 4];
+    let counts: |cp|::TightScopeCounts = |cp|::collect_tight_scope_roots(
+        10u32,
+        11u32,
+        12u32,
+        @scope_supplies[..],
+        @header_deps[..],
+        @reqs[..],
+        @mutable out_roots[..],
+        @mutable out_headers[..],
+        @mutable out_m_reqs[..],
+        @mutable out_m_syms[..]
+    );
+    // caller(10), decl(11), selected(12), slot(20), header_deps(31,32), reqs(40,41,42,43), slot(21) = 11
+    assert_eq_u64(counts.root_count, 11u64);
+    assert_eq_u64(counts.header_count, 1u64);
+    assert_eq_u32(out_headers[0u64], 30u32);
+    assert_eq_u64(counts.supplied_method_count, 1u64);
+    assert_eq_u32(out_m_reqs[0u64], 40u32);
+    assert_eq_u32(out_m_syms[0u64], 41u32);
+}
+
+public machine test_plan_selected_and_accepted_entry()
+    satisfies CompileTimeCallsProgramTests::run
+    crashes? Trap
+{
+    let good_ops: [|cp|::StaticOperandNode; 3] = [
+        |cp|::StaticOperandNode {
+            has_symbol: true,
+            symbol_valid: true,
+            has_type_ref: false,
+            type_ref_valid: false,
+            child_start: 1u64,
+            child_end: 3u64
+        },
+        |cp|::StaticOperandNode {
+            has_symbol: true,
+            symbol_valid: true,
+            has_type_ref: true,
+            type_ref_valid: true,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |cp|::StaticOperandNode {
+            has_symbol: false,
+            symbol_valid: false,
+            has_type_ref: true,
+            type_ref_valid: true,
+            child_start: 0u64,
+            child_end: 0u64
+        }
+    ];
+    assert_eq_u8(|cp|::validate_selection_operands(@good_ops[..], 0u64), |cp|::PLAN_OK);
+
+    let stale_ref_ops: [|cp|::StaticOperandNode; 2] = [
+        |cp|::StaticOperandNode {
+            has_symbol: true,
+            symbol_valid: true,
+            has_type_ref: false,
+            type_ref_valid: false,
+            child_start: 1u64,
+            child_end: 2u64
+        },
+        |cp|::StaticOperandNode {
+            has_symbol: true,
+            symbol_valid: true,
+            has_type_ref: true,
+            type_ref_valid: false,
+            child_start: 0u64,
+            child_end: 0u64
+        }
+    ];
+    assert_eq_u8(|cp|::validate_selection_operands(@stale_ref_ops[..], 0u64), |cp|::PLAN_ERR_STALE_TYPE_REF);
+
+    // Without type_ref, explicit identity check is skipped.
+    let no_ref_summary: |cp|::SelectedPlanSummary = |cp|::SelectedPlanSummary {
+        owner_valid: true,
+        owner_has_provenance: true,
+        selection_is_conformance: true,
+        region_supplier_ok: true,
+        has_type_ref: false,
+        retained_identity_ok: true,
+        retained_identity_id: 77u64,
+        explicit_identity_ok: false,
+        explicit_identity_id: 0u64,
+        has_requirement_sig: true,
+        has_app_member: false,
+        has_const_literal: false,
+        has_evidence_term: false
+    };
+    let r_no_ref: |cp|::PlanSelectedResult = |cp|::plan_selected_precheck(no_ref_summary, @good_ops[..], 0u64);
+    assert_eq_u8(r_no_ref.status, |cp|::PLAN_OK);
+    assert_true(!r_no_ref.checked_explicit_identity);
+
+    // With type_ref, explicit identity mismatch is rejected.
+    let mismatch_summary: |cp|::SelectedPlanSummary = |cp|::SelectedPlanSummary {
+        owner_valid: true,
+        owner_has_provenance: true,
+        selection_is_conformance: true,
+        region_supplier_ok: true,
+        has_type_ref: true,
+        retained_identity_ok: true,
+        retained_identity_id: 77u64,
+        explicit_identity_ok: true,
+        explicit_identity_id: 88u64,
+        has_requirement_sig: true,
+        has_app_member: false,
+        has_const_literal: false,
+        has_evidence_term: false
+    };
+    let r_mismatch: |cp|::PlanSelectedResult = |cp|::plan_selected_precheck(mismatch_summary, @good_ops[..], 0u64);
+    assert_eq_u8(r_mismatch.status, |cp|::PLAN_ERR_IDENTITY_MISMATCH);
+    assert_true(r_mismatch.checked_explicit_identity);
+
+    // Machine accepted entry with instantiation path.
+    let m_ok: |cp|::AcceptedEntryOutcome = |cp|::verify_accepted_entry(|cp|::AcceptedEntryCheck {
+        has_entry: true,
+        caller_matches: true,
+        has_schema_type: true,
+        schema_admitted: true,
+        has_actual_call: true,
+        decl_kind: |cp|::DECL_MACHINE,
+        required_symbol: 100u32,
+        concrete_body_symbol: 101u32,
+        has_instantiation_link: true,
+        original_requirement: 0u32,
+        actual_requirement: 0u32,
+        emitted_site_count: 0u64,
+        has_canonical_op: false,
+        has_public_contract: false,
+        signature_matches: false,
+        has_selected_application: false,
+        callee_body_symbol: 0u32
+    });
+    assert_eq_u8(m_ok.status, |cp|::ACCEPT_OK);
+    assert_eq_u32(m_ok.physical_symbol, 101u32);
+
+    // Signature accepted entry checks unique site, contract, and signature identity.
+    let s_ok: |cp|::AcceptedEntryOutcome = |cp|::verify_accepted_entry(|cp|::AcceptedEntryCheck {
+        has_entry: true,
+        caller_matches: true,
+        has_schema_type: false,
+        schema_admitted: false,
+        has_actual_call: true,
+        decl_kind: |cp|::DECL_SIGNATURE,
+        required_symbol: 0u32,
+        concrete_body_symbol: 0u32,
+        has_instantiation_link: false,
+        original_requirement: 200u32,
+        actual_requirement: 200u32,
+        emitted_site_count: 1u64,
+        has_canonical_op: true,
+        has_public_contract: true,
+        signature_matches: true,
+        has_selected_application: true,
+        callee_body_symbol: 205u32
+    });
+    assert_eq_u8(s_ok.status, |cp|::ACCEPT_OK);
+    assert_eq_u32(s_ok.physical_symbol, 205u32);
+
+    let s_multi_site: |cp|::AcceptedEntryOutcome = |cp|::verify_accepted_entry(|cp|::AcceptedEntryCheck {
+        has_entry: true,
+        caller_matches: true,
+        has_schema_type: false,
+        schema_admitted: false,
+        has_actual_call: true,
+        decl_kind: |cp|::DECL_SIGNATURE,
+        required_symbol: 0u32,
+        concrete_body_symbol: 0u32,
+        has_instantiation_link: false,
+        original_requirement: 200u32,
+        actual_requirement: 200u32,
+        emitted_site_count: 2u64,
+        has_canonical_op: true,
+        has_public_contract: true,
+        signature_matches: true,
+        has_selected_application: true,
+        callee_body_symbol: 205u32
+    });
+    assert_eq_u8(s_multi_site.status, |cp|::ACCEPT_ERR_CALL_SITE_COUNT);
+}
