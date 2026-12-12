@@ -373,3 +373,98 @@ public machine test_clear_abstract_requirement_envelopes_and_point_relocation()
     require_true(contracts[0u64] == 300u64);
     require_true(contracts[1u64] == 40u64);
 }
+
+public machine test_requirements_ascending_and_callee_summaries_fast_paths()
+    satisfies Stage05ElaborationTests::run
+    crashes? Trap
+{
+    let asc: [u64; 10] = [
+        1u64,
+        3u64,
+        5u64,
+        7u64,
+        9u64,
+        11u64,
+        13u64,
+        15u64,
+        17u64,
+        19u64
+    ];
+    let dup: [u64; 3] = [1u64, 5u64, 5u64];
+    require_true(|prg|::requirements_strictly_ascending(@asc[..]));
+    require_true(!|prg|::requirements_strictly_ascending(@dup[..]));
+    require_true(|prg|::is_requirement_member(@asc[..], true, 1u64));
+    require_true(|prg|::is_requirement_member(@asc[..], true, 13u64));
+    require_true(|prg|::is_requirement_member(@asc[..], true, 19u64));
+    require_true(!|prg|::is_requirement_member(@asc[..], true, 12u64));
+
+    require_true(|prg|::classify_callee_summaries_merge(5u64, 0u64) == |prg|::SUMMARY_MERGE_SKIP_OTHER_EMPTY);
+    require_true(|prg|::classify_callee_summaries_merge(0u64, 4u64) == |prg|::SUMMARY_MERGE_MOVE_INTO_EMPTY);
+    require_true(|prg|::classify_callee_summaries_merge(2u64, 3u64) == |prg|::SUMMARY_MERGE_ELEMENTWISE);
+
+    let zero: |prg|::CalleeSummaryRow = |prg|::CalleeSummaryRow {
+        key: 0u64,
+        present: false,
+        completes_normally: false,
+        fixed_inputs: false
+    };
+    mutable rows: [|prg|::CalleeSummaryRow; 4] = [zero, zero, zero, zero];
+    let r0: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable rows[..],
+        0u64,
+        |prg|::CalleeSummaryRow {
+            key: 2u64,
+            present: true,
+            completes_normally: true,
+            fixed_inputs: true
+        }
+    );
+    require_true(r0.path_kind == |prg|::SUMMARY_INSERT_APPENDED_TAIL && r0.new_count == 1u64);
+    let r1: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable rows[..],
+        r0.new_count,
+        |prg|::CalleeSummaryRow {
+            key: 5u64,
+            present: true,
+            completes_normally: true,
+            fixed_inputs: true
+        }
+    );
+    require_true(r1.path_kind == |prg|::SUMMARY_INSERT_APPENDED_TAIL && r1.new_count == 2u64);
+    // Tail merge downgrades fixed_inputs while preserving present=true.
+    let r2: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable rows[..],
+        r1.new_count,
+        |prg|::CalleeSummaryRow {
+            key: 5u64,
+            present: true,
+            completes_normally: true,
+            fixed_inputs: false
+        }
+    );
+    require_true(r2.path_kind == |prg|::SUMMARY_INSERT_MERGED_TAIL && r2.new_count == 2u64);
+    require_true(rows[1u64].present && !rows[1u64].fixed_inputs);
+    // Out-of-order insert + block.
+    let r3: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable rows[..],
+        r2.new_count,
+        |prg|::CalleeSummaryRow {
+            key: 3u64,
+            present: true,
+            completes_normally: true,
+            fixed_inputs: true
+        }
+    );
+    require_true(r3.path_kind == |prg|::SUMMARY_INSERT_BINARY && r3.new_count == 3u64);
+    let r4: |prg|::CalleeSummaryInsertResult = |prg|::insert_callee_summary_row(
+        @mutable rows[..],
+        r3.new_count,
+        |prg|::CalleeSummaryRow {
+            key: 3u64,
+            present: false,
+            completes_normally: false,
+            fixed_inputs: false
+        }
+    );
+    require_true(r4.path_kind == |prg|::SUMMARY_INSERT_BINARY && !rows[1u64].present);
+}

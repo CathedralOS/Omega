@@ -347,13 +347,18 @@ pub(super) fn lower_program_with_parallel<'source>(
     parallel: bool,
 ) -> Checked<PreparedProgram<'source>> {
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
-    let duplicate_requirement = match requirements {
-        [] | [_] => false,
-        [first, second] => first == second,
-        many => {
-            let mut required_ids = many.to_vec();
-            required_ids.sort_unstable();
-            required_ids.windows(2).any(|pair| pair[0] == pair[1])
+    let requirements_strictly_ascending =
+        requirements.len() <= 1 || requirements.windows(2).all(|pair| pair[0] < pair[1]);
+    let duplicate_requirement = if requirements_strictly_ascending {
+        false
+    } else {
+        match requirements {
+            [first, second] => first == second,
+            many => {
+                let mut required_ids = many.to_vec();
+                required_ids.sort_unstable();
+                required_ids.windows(2).any(|pair| pair[0] == pair[1])
+            }
         }
     };
     if duplicate_requirement {
@@ -496,8 +501,12 @@ pub(super) fn lower_program_with_parallel<'source>(
             _ => None,
         })
         .collect();
-    plain_primitives.sort_unstable();
-    plain_primitives.dedup();
+    if plain_primitives.len() > 1 {
+        if !plain_primitives.is_sorted() {
+            plain_primitives.sort_unstable();
+        }
+        plain_primitives.dedup();
+    }
     let mut qualifications = qualifications::Qualifications::declare(
         diagnostic,
         declarations,
@@ -540,10 +549,17 @@ pub(super) fn lower_program_with_parallel<'source>(
             }
         }
     }
-    qualifications
-        .catalog
-        .fields
-        .sort_unstable_by_key(|field| field.field);
+    if qualifications.catalog.fields.len() > 1
+        && !qualifications
+            .catalog
+            .fields
+            .is_sorted_by_key(|field| field.field)
+    {
+        qualifications
+            .catalog
+            .fields
+            .sort_unstable_by_key(|field| field.field);
+    }
     for (value_type, structural_type) in declared.records.primitive_types() {
         if let ValueType::Scalar(scalar_type, qualifier) = value_type {
             let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;
@@ -609,10 +625,17 @@ pub(super) fn lower_program_with_parallel<'source>(
             }
         }
     }
-    qualifications
-        .catalog
-        .primitives
-        .sort_unstable_by_key(|row| row.structural_type);
+    if qualifications.catalog.primitives.len() > 1
+        && !qualifications
+            .catalog
+            .primitives
+            .is_sorted_by_key(|row| row.structural_type)
+    {
+        qualifications
+            .catalog
+            .primitives
+            .sort_unstable_by_key(|row| row.structural_type);
+    }
     let mut sources = IdTable::default();
     let mut declaration_envelopes = Vec::new();
     if let Some(source) = declarations {
@@ -708,6 +731,11 @@ pub(super) fn lower_program_with_parallel<'source>(
                 }
             }
         }
+        let is_requirement = if requirements_strictly_ascending && requirements.len() > 8 {
+            requirements.binary_search(&id).is_ok()
+        } else {
+            requirements.contains(&id)
+        };
         let lower_members = |component: &[MachineId]| {
             lower::machine_with_read_only_qualifications(
                 id,
@@ -724,7 +752,7 @@ pub(super) fn lower_program_with_parallel<'source>(
                 &module.types.structural_types,
                 callables,
                 boundaries,
-                requirements.contains(&id),
+                is_requirement,
                 &realized_guarantees,
                 &qualifications,
             )
@@ -779,6 +807,36 @@ pub(super) fn lower_program_with_parallel<'source>(
         if source.applied_operations.is_empty() {
             return Vec::new();
         }
+        let symbol_to_machine: Option<Vec<((u32, u32), MachineId)>> =
+            if source.applied_operations.len() > 1 && source.symbols.len() > 16 {
+                let mut entries: Vec<_> = source
+                    .symbols
+                    .iter()
+                    .map(|(id, symbol)| ((symbol.arena_index(), symbol.generation()), id))
+                    .collect();
+                if !entries.is_sorted() {
+                    entries.sort_unstable();
+                }
+                Some(entries)
+            } else {
+                None
+            };
+        let find_machine = |target: symbols::SymbolHandle| -> Option<MachineId> {
+            match &symbol_to_machine {
+                Some(entries) => {
+                    let key = (target.arena_index(), target.generation());
+                    let pos = entries.partition_point(|(existing, _)| *existing < key);
+                    entries
+                        .get(pos)
+                        .filter(|(existing, _)| *existing == key)
+                        .map(|&(_, id)| id)
+                }
+                None => source
+                    .symbols
+                    .iter()
+                    .find_map(|(id, symbol)| (*symbol == target).then_some(id)),
+            }
+        };
         source
             .applied_operations
             .iter()
@@ -796,16 +854,9 @@ pub(super) fn lower_program_with_parallel<'source>(
                                 })
                             })
                         })
-                        .or_else(|| {
-                            source.symbols.iter().find_map(|(id, symbol)| {
-                                (*symbol == applied.realization).then_some(id)
-                            })
-                        })?
+                        .or_else(|| find_machine(applied.realization))?
                 } else {
-                    source
-                        .symbols
-                        .iter()
-                        .find_map(|(id, symbol)| (*symbol == applied.realization).then_some(id))?
+                    find_machine(applied.realization)?
                 };
                 Some((
                     applied.owner,
@@ -822,7 +873,13 @@ pub(super) fn lower_program_with_parallel<'source>(
             .packages
             .schemas
             .clone_from(&source.package_schemas);
-        if module.execution.packages.schemas.len() > 1 {
+        if module.execution.packages.schemas.len() > 1
+            && !module
+                .execution
+                .packages
+                .schemas
+                .is_sorted_by_key(|schema| schema.record)
+        {
             module
                 .execution
                 .packages
@@ -1016,7 +1073,13 @@ pub(super) fn lower_program_with_parallel<'source>(
         source.constructions.extend(lowered.source_constructions);
         source.folded_calls.extend(lowered.source_folded_calls);
     }
-    if module.execution.packages.sites.len() > 1 {
+    if module.execution.packages.sites.len() > 1
+        && !module
+            .execution
+            .packages
+            .sites
+            .is_sorted_by_key(|site| (site.machine, site.operation))
+    {
         module
             .execution
             .packages
@@ -1086,9 +1149,15 @@ pub(super) fn lower_program_with_parallel<'source>(
     )?;
     module.types.scalar_qualifications = qualifications.catalog;
     module.types.structural_domains = qualifications.structural;
-    qualifications
-        .structural_changes
-        .sort_unstable_by_key(|change| (change.machine, change.edge, change.argument_ordinal));
+    if qualifications.structural_changes.len() > 1
+        && !qualifications
+            .structural_changes
+            .is_sorted_by_key(|change| (change.machine, change.edge, change.argument_ordinal))
+    {
+        qualifications
+            .structural_changes
+            .sort_unstable_by_key(|change| (change.machine, change.edge, change.argument_ordinal));
+    }
     module.types.structural_qualification_changes = qualifications.structural_changes;
     // Formation questions come from the completed module, including unread
     // structural headers. This emits questions only; the actual static-binder

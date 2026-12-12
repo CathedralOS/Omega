@@ -468,41 +468,73 @@ impl CalleeSummaries {
         }
     }
 
-    fn insert_key(&mut self, key: (u32, u32), mut summary: CalleeSummary) {
+    fn merge_summary_slot(slot: &mut Option<CalleeSummary>, mut summary: CalleeSummary) {
+        if let Some(known) = slot.as_mut() {
+            // Different input precision restricts mutable stubbing only.
+            known.fixed_inputs_and_full_write_ceiling &=
+                summary.fixed_inputs_and_full_write_ceiling;
+            summary.fixed_inputs_and_full_write_ceiling = known.fixed_inputs_and_full_write_ceiling;
+            known.all_result_lifetimes_derived_from_inputs &=
+                summary.all_result_lifetimes_derived_from_inputs;
+            summary.all_result_lifetimes_derived_from_inputs =
+                known.all_result_lifetimes_derived_from_inputs;
+            if known.fixed_root_body != summary.fixed_root_body
+                || known.fixed_root_write_frame != summary.fixed_root_write_frame
+            {
+                known.fixed_root_body = None;
+                summary.fixed_root_body = None;
+                known.fixed_root_write_frame = None;
+                summary.fixed_root_write_frame = None;
+            }
+            if *known != summary {
+                *slot = None;
+            }
+        }
+    }
+
+    fn insert_key(&mut self, key: (u32, u32), summary: CalleeSummary) {
+        if let Some((last_key, last_slot)) = self.rows.last_mut() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => {
+                    self.rows.push((key, Some(summary)));
+                    return;
+                }
+                std::cmp::Ordering::Equal => {
+                    Self::merge_summary_slot(last_slot, summary);
+                    return;
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            self.rows.push((key, Some(summary)));
+            return;
+        }
         match self
             .rows
             .binary_search_by_key(&key, |(existing, _)| *existing)
         {
-            Ok(index) => {
-                if let slot @ Some(_) = &mut self.rows[index].1 {
-                    // Different input precision restricts mutable stubbing only.
-                    let known = slot.as_mut().expect("matched summary");
-                    known.fixed_inputs_and_full_write_ceiling &=
-                        summary.fixed_inputs_and_full_write_ceiling;
-                    summary.fixed_inputs_and_full_write_ceiling =
-                        known.fixed_inputs_and_full_write_ceiling;
-                    known.all_result_lifetimes_derived_from_inputs &=
-                        summary.all_result_lifetimes_derived_from_inputs;
-                    summary.all_result_lifetimes_derived_from_inputs =
-                        known.all_result_lifetimes_derived_from_inputs;
-                    if known.fixed_root_body != summary.fixed_root_body
-                        || known.fixed_root_write_frame != summary.fixed_root_write_frame
-                    {
-                        known.fixed_root_body = None;
-                        summary.fixed_root_body = None;
-                        known.fixed_root_write_frame = None;
-                        summary.fixed_root_write_frame = None;
-                    }
-                    if *known != summary {
-                        *slot = None;
-                    }
-                }
-            }
+            Ok(index) => Self::merge_summary_slot(&mut self.rows[index].1, summary),
             Err(index) => self.rows.insert(index, (key, Some(summary))),
         }
     }
 
     fn block_key(&mut self, key: (u32, u32)) {
+        if let Some((last_key, last_slot)) = self.rows.last_mut() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => {
+                    self.rows.push((key, None));
+                    return;
+                }
+                std::cmp::Ordering::Equal => {
+                    *last_slot = None;
+                    return;
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            self.rows.push((key, None));
+            return;
+        }
         match self
             .rows
             .binary_search_by_key(&key, |(existing, _)| *existing)
@@ -521,6 +553,13 @@ impl CalleeSummaries {
     }
 
     pub(crate) fn merge(&mut self, other: Self) {
+        if other.rows.is_empty() {
+            return;
+        }
+        if self.rows.is_empty() {
+            self.rows = other.rows;
+            return;
+        }
         for (key, entry) in other.rows {
             match entry {
                 Some(summary) => self.insert_key(key, summary),
@@ -530,7 +569,10 @@ impl CalleeSummaries {
     }
 
     pub(crate) fn get(&self, symbol: SymbolHandle) -> Option<&CalleeSummary> {
-        let key = Self::symbol_key(symbol);
+        self.get_key(Self::symbol_key(symbol))
+    }
+
+    fn get_key(&self, key: (u32, u32)) -> Option<&CalleeSummary> {
         self.rows
             .binary_search_by_key(&key, |(existing, _)| *existing)
             .ok()
@@ -594,4 +636,54 @@ fn prepare_form<'source>(
         None,
         parallel_machines,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CalleeSummaries, CalleeSummary};
+
+    fn sample_summary(completes_normally: bool, fixed_inputs: bool) -> CalleeSummary {
+        CalleeSummary {
+            envelope: crate::publication::reach::SourceEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
+            },
+            crash_routes: Vec::new(),
+            completes_normally,
+            all_result_lifetimes_derived_from_inputs: true,
+            fixed_inputs_and_full_write_ceiling: fixed_inputs,
+            fixed_root_body: None,
+            fixed_root_write_frame: None,
+        }
+    }
+
+    #[test]
+    fn callee_summaries_monotonic_tail_block_and_empty_merge() {
+        let mut left = CalleeSummaries::default();
+        left.insert_key((2, 1), sample_summary(true, true));
+        left.insert_key((5, 1), sample_summary(true, true));
+        // Tail merge downgrades fixed_inputs while keeping the summary intact.
+        left.insert_key((5, 1), sample_summary(true, false));
+        assert!(
+            left.get_key((5, 1))
+                .is_some_and(|s| !s.fixed_inputs_and_full_write_ceiling)
+        );
+        // Out-of-order insert + block.
+        left.insert_key((3, 0), sample_summary(true, true));
+        left.block_key((3, 0));
+        assert!(left.get_key((3, 0)).is_none());
+        // Tail disagreement clears the slot.
+        left.insert_key((5, 1), sample_summary(false, false));
+        assert!(left.get_key((5, 1)).is_none());
+
+        // Merging into an empty table moves rows directly.
+        let mut empty = CalleeSummaries::default();
+        empty.merge(left);
+        assert!(empty.get_key((2, 1)).is_some());
+        assert!(empty.get_key((3, 0)).is_none());
+        assert!(empty.get_key((5, 1)).is_none());
+    }
 }
