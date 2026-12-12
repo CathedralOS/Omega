@@ -118,6 +118,140 @@ requires slot < 2u64
 }
 
 #[test]
+fn joined_byte_view_keeps_the_index_captured_at_a_call_terminator() {
+    let source = r#"
+data Row { bytes: [u8; 2]; length: u64; }
+machine prefix(row: @Row, flag: bool) -> @[u8] {
+    transition flag && row.length <= 2 {
+        true -> (@row.bytes[0..row.length]),
+        false -> "inner"
+    }
+}
+machine measure(bytes: @[u8]) -> u64 {
+    bytes.length
+}
+machine entry(rows: @mutable [Row], index: u64, flag: bool) -> u64 {
+    let selected: @[u8] = match index < rows.length {
+        true -> prefix(@rows[index], flag),
+        false -> "outer"
+    };
+    measure(selected)
+}
+"#;
+    let shared = source.replace("@mutable [Row]", "@[Row]");
+    for readable in [source, shared.as_str()] {
+        let verdict = judge_entry(readable);
+        assert!(
+            matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+            "both levels of selection preserve the original row and image bytes: {verdict:?}"
+        );
+    }
+
+    let conflicting = source.replace(
+        "    measure(selected)",
+        "    match index < rows.length { true -> { rows[index].bytes[0] = 9u8; }, false -> {} };\n    measure(selected)",
+    );
+    let verdict = judge_entry(&conflicting);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "the selected row must still exclude writes until the last use: {verdict:?}"
+    );
+}
+
+#[test]
+fn returning_a_second_indexed_reference_preserves_its_element_selection() {
+    let source = r#"
+data Row { value: u64; }
+data Group { rows: [Row; 8]; }
+data Table { groups: [Group; 8]; }
+
+machine get(group: @Group, index: u64) -> @Row
+    requires index < 8
+{
+    (@group.rows[index])
+}
+machine read(row: @Row) -> u64 {
+    row.value
+}
+machine entry(table: @Table, outer: u64, inner: u64) -> u64
+    requires outer < 8 && inner < 8
+{
+    let row: @Row = get(@table.groups[outer], inner);
+    read(row)
+}
+"#;
+    let verdict = judge_entry(source);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "following an element returned by an indexed caller: {verdict:?}"
+    );
+}
+
+#[test]
+fn reborrowing_nested_field_windows_preserves_the_caller_index() {
+    let source = r#"
+data Row { bytes: [u8; 8]; length: u64; }
+machine trim(row: @Row) -> @[u8] {
+    transition row.length <= 8 {
+        true -> {
+            let path: @[u8] = @row.bytes[0..row.length];
+            let offset: u64 = count(path);
+            transition offset > 0 {
+                true -> (@path[0..offset - 1]),
+                false -> ""
+            }
+        },
+        false -> ""
+    }
+}
+machine count(path: @[u8]) -> u64
+    ensures result <= path.length
+{
+    transition path.length > 0 {
+        true -> (path.length - 1),
+        false -> 0
+    }
+}
+machine part(row: @Row) -> @[u8] {
+    let path: @[u8] = trim(row);
+    let end: u64 = count(path);
+    @path[0..end]
+}
+machine consume(column: u64, bytes: @[u8]) -> u64 {
+    bytes.length
+}
+machine entry(rows: @[Row], index: u64) -> u64 {
+    let selected: @[u8] = match index < rows.length {
+        true -> part(@rows[index]),
+        false -> ""
+    };
+    consume(count("test"), selected)
+}
+"#;
+    let verdict = judge_entry(source);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "slicing the returned window must keep the caller's row: {verdict:?}"
+    );
+
+    let conflicting = source.replace("rows: @[Row]", "rows: @mutable [Row]").replace(
+        "    consume(count(\"test\"), selected)",
+        "    match index < rows.length { true -> { rows[index].bytes[0] = 9u8; }, false -> {} };\n    consume(count(\"test\"), selected)",
+    );
+    let verdict = judge_entry(&conflicting);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "slicing the result must keep the row borrowed: {verdict:?}"
+    );
+}
+
+#[test]
 fn joined_byte_literal_views_can_be_reborrowed() {
     let positive = r#"
 machine first_byte(bytes: @[u8]) -> u8

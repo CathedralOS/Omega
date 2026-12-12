@@ -93,7 +93,7 @@ impl PreparedStateCache {
 
 // Plain data occupies its resident home. References, views and access
 // records carry a location or permission for other storage.
-fn carries_backing(shape: &StructuralTypeShape) -> bool {
+pub(in crate::descriptors) fn carries_backing(shape: &StructuralTypeShape) -> bool {
     shape.is_borrowed_descriptor()
         || matches!(
             shape,

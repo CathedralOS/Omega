@@ -86,6 +86,7 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
         payload_invalidations: FlatIdMap::new(),
         private_storage: Default::default(),
         unresolved_contents_writes: Default::default(),
+        indexed_call_storage: Default::default(),
         storage_derivations: Default::default(),
         calls: FlatIdMap::new(),
         normal_exits: vec![position(5)],

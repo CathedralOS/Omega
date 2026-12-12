@@ -389,6 +389,7 @@ fn adapt<'a>(
         unresolved_contents_writes: Default::default(),
         storage_derivations: Default::default(),
         calls: Default::default(),
+        indexed_call_storage: Default::default(),
         normal_exits: Vec::new(),
     };
     let places_sorted = function

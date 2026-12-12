@@ -67,6 +67,7 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
         payload_invalidations: Default::default(),
         private_storage: Default::default(),
         unresolved_contents_writes: Default::default(),
+        indexed_call_storage: Default::default(),
         storage_derivations: Default::default(),
         calls: Default::default(),
         normal_exits: vec![position((successors.len() - 1) as u32)],

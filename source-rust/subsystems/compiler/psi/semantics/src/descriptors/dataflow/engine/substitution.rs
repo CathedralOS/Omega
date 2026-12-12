@@ -438,6 +438,20 @@ impl<'a> DescriptorDataflow<'a> {
         origin: &DescriptorStoredOrigin,
         reads: &DescriptorReadDepth<'_>,
     ) -> Value {
+        if let DescriptorStoredOrigin::Parameter {
+            position,
+            projection,
+        } = origin
+            && let Some((source, address)) =
+                machine.indexed_call_storage.get(&(call.owner, *position))
+            // Only a window over inline storage can use the caller's
+            // captured address directly. A returned element reference
+            // still needs the callee's own selection through contents.
+            && projection.enclosing_window_input_path(|_| true).is_some()
+        {
+            let storage = self.captured_source_value(machine, state, source, Some(address), reads);
+            return self.project(machine, storage, Some(projection));
+        }
         if let DescriptorStoredOrigin::Provider(provider) = origin {
             return self.substitute_provider_with_depth(machine, state, call, provider, reads);
         }

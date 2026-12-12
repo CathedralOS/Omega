@@ -443,7 +443,9 @@ impl<'a> super::super::Storage<'a> {
                             if let Some(backing) =
                                 projection.captured_indexed_window_backing(|(block, position)| {
                                     self.block(block).is_ok_and(|body| {
-                                        (position as usize) < body.operations.len()
+                                        // A call can capture its argument at the
+                                        // terminator, just after the last operation.
+                                        (position as usize) <= body.operations.len()
                                     })
                                 })
                                 && !self.is_borrowed_arrival(*source, concerns)?
