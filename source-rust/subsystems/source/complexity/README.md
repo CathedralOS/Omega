@@ -25,7 +25,8 @@ Their input ceilings give 16 × 32 potential visits. In `single`, both calls
 are outside any loop. In `pairs` the inner scan starts with one fewer item
 than the current outer counter. The resulting 15 + 14 + … + 1 visits give
 at most 120 unordered index pairs. This says nothing about equality of the
-items themselves. Borrowing a slice supplies no maximum length.
+items themselves. Borrowing a slice supplies no maximum length. A symbolic length refers to
+the greatest length at that operation over the invocation.
 
 ## Reading the result
 
@@ -49,7 +50,8 @@ summaries leave the total unknown. Waiting requires a separate response
 contract.
 
 The default `--analysis-limit` is 250000 steps, capped at 2000000. It
-covers graph rows, path visits and scalar state copying after publication.
+covers graph rows, path visits, expression storage and scalar state copying
+after publication.
 There are separate limits for nesting, expression size and printed detail.
 Exhaustion or unrepresentable work produces no numeric ceiling. This option
 does not limit compilation or change a program's work budget.

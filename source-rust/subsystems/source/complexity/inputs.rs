@@ -104,12 +104,18 @@ impl Facts {
             fuel.pay(size - self.0.len())?;
             self.0.resize(size, None);
         }
+        if let Some(number) = &value {
+            fuel.pay(number.bound.storage_steps()?)?;
+        }
         self.0[slot] = value;
         Ok(())
     }
 
     pub fn fork(&self, fuel: &mut super::Fuel) -> Result<Self, Failure> {
         fuel.pay(self.0.len())?;
+        for number in self.0.iter().flatten() {
+            fuel.pay(number.bound.storage_steps()?)?;
+        }
         Ok(self.clone())
     }
 

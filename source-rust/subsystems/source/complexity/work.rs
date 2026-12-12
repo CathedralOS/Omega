@@ -2,6 +2,8 @@
 use super::Failure;
 use std::fmt;
 
+const MAX_EXPRESSION_BYTES: usize = 2048;
+
 /// Keep the constant summand separate. Otherwise one symbolic call inside
 /// a long block generates a parenthesized "+ 1" per subsequent operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +43,15 @@ impl Bound {
         }
     }
 
+    // Input transfers can build expressions without composing two costs.
+    // Account for retained text on those paths and when cloning scalar facts.
+    pub fn storage_steps(&self) -> Result<usize, Failure> {
+        if self.term.len() > MAX_EXPRESSION_BYTES {
+            return Err(Failure::Limit);
+        }
+        Ok(self.term.len().div_ceil(16))
+    }
+
     pub fn reduced(&self) -> Self {
         if self.term.is_empty() {
             return Self::units(self.offset.saturating_sub(1));
@@ -58,7 +69,7 @@ impl Bound {
         term: String,
         offset: u64,
     ) -> Result<Self, Failure> {
-        if term.len() > 2048 {
+        if term.len() > MAX_EXPRESSION_BYTES {
             return Err(Failure::Limit);
         }
         let maximum = self
@@ -207,6 +218,16 @@ mod tests {
             Some(12)
         );
     }
+    #[test]
+    fn scalar_transfers_cannot_grow_expressions_indefinitely() {
+        let input = Bound::input("a".repeat(MAX_EXPRESSION_BYTES), None);
+        assert!(input.storage_steps().is_ok());
+        assert!(matches!(
+            input.reduced().storage_steps(),
+            Err(Failure::Limit)
+        ));
+    }
+
     #[test]
     fn overflow_never_saturates() {
         let large = Bound::units(u64::MAX);
