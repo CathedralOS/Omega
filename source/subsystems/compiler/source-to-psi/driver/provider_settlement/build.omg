@@ -1,0 +1,8 @@
+use provider_settlement_test.omg as settlement_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_provider_settlement" };
+    _ = builder.tests.group::<|settlement_tests|::CompilerDriverProviderSettlementTests::run>();
+}

@@ -220,6 +220,35 @@ impl<'a> ModuleDemand<'a> {
     }
 }
 
+fn has_chosen_default(
+    rows: &[ChosenDefaultLayout],
+    target: &str,
+    selection: &crate::compile_product::provider_declarations::ProviderSelection,
+) -> bool {
+    rows.iter()
+        .any(|existing| existing.target == target && existing.selection == *selection)
+}
+
+fn for_each_selection_slot(
+    selection: &crate::compile_product::provider_declarations::ProviderSelection,
+    mut visit: impl FnMut(symbols::SymbolHandle),
+) {
+    use crate::compile_product::provider_declarations::ProviderSelectionSubject;
+    match &selection.subject {
+        ProviderSelectionSubject::BoundaryTrait(identity)
+        | ProviderSelectionSubject::BoundaryRequirement(identity) => visit(identity.symbol),
+        ProviderSelectionSubject::BoundaryOperatorFamily(family) => {
+            for coordinate in family.coordinates() {
+                visit(coordinate.symbol);
+            }
+        }
+    }
+}
+
+fn symbol_order_key(symbol: symbols::SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn scan_provider_work(
     demand: &ModuleDemand<'_>,
@@ -260,15 +289,25 @@ fn scan_provider_work(
                 .iter()
                 .any(|row| row.selections.contains(selection))
             {
-                let layout = ChosenDefaultLayout {
-                    target: profile.numeric_support.target.to_owned(),
-                    selection: selection.clone(),
-                };
-                if !layout_prepared.contains(&layout) && !unprepared.contains(&layout) {
-                    unprepared.push(layout.clone());
-                }
-                if !chosen_layouts.contains(&layout) {
-                    chosen_layouts.push(layout);
+                let target_name = profile.numeric_support.target;
+                let needs_unprepared = !has_chosen_default(layout_prepared, target_name, selection)
+                    && !has_chosen_default(&unprepared, target_name, selection);
+                let needs_chosen = !has_chosen_default(&chosen_layouts, target_name, selection);
+                if needs_unprepared || needs_chosen {
+                    let layout = ChosenDefaultLayout {
+                        target: target_name.to_owned(),
+                        selection: selection.clone(),
+                    };
+                    if needs_unprepared {
+                        if needs_chosen {
+                            unprepared.push(layout.clone());
+                            chosen_layouts.push(layout);
+                        } else {
+                            unprepared.push(layout);
+                        }
+                    } else {
+                        chosen_layouts.push(layout);
+                    }
                 }
             }
             // Skip already-checked bodies; re-adding by declaration loses generic tuples.
@@ -441,6 +480,8 @@ pub(in super::super) fn predict_default_layouts(
         return predicted;
     }
     let dependencies = crate::source_state::references::ComputationDependencyRows::of(program);
+    let mut outranked_slots: Vec<(u32, u32)> = Vec::new();
+    let mut available_slot_owners: Vec<((u32, u32), usize)> = Vec::new();
     for &target in targets {
         let target_build = build
             .iter()
@@ -453,53 +494,64 @@ pub(in super::super) fn predict_default_layouts(
             .flat_map(|row| &row.selections)
             .filter(|selection| applies(selection, target))
             .collect::<Vec<_>>();
-        let slots = |selection: &ProviderSelection| {
-            selected_supplies(selection)
-                .into_iter()
-                .map(|supply| supply.slot)
-                .collect::<Vec<_>>()
+        if available.is_empty() {
+            continue;
+        }
+        outranked_slots.clear();
+        for selection in &target_build {
+            for_each_selection_slot(selection, |slot| {
+                outranked_slots.push(symbol_order_key(slot));
+            });
+        }
+        for supply in native_bindings {
+            if supply.selection.target.canonical_name() == target {
+                outranked_slots.push(symbol_order_key(supply.selection.subject));
+            }
+        }
+        available_slot_owners.clear();
+        for (available_index, selection) in available.iter().enumerate() {
+            for_each_selection_slot(selection, |slot| {
+                available_slot_owners.push((symbol_order_key(slot), available_index));
+            });
+        }
+        available_slot_owners.sort_unstable();
+        available_slot_owners.dedup();
+        for pair in available_slot_owners.windows(2) {
+            if pair[0].0 == pair[1].0 {
+                outranked_slots.push(pair[0].0);
+            }
+        }
+        outranked_slots.sort_unstable();
+        outranked_slots.dedup();
+
+        let mut scope = FixedLayoutTargetScope {
+            checks_subject: false,
+            target: target.to_owned(),
+            facts: None,
+            entry_declarations: roots.to_vec(),
+            provider_declarations: target_build,
         };
-        let outranked = |slot: symbols::SymbolHandle| {
-            target_build
-                .iter()
-                .any(|selection| slots(selection).contains(&slot))
-                || native_bindings.iter().any(|supply| {
-                    supply.selection.target.canonical_name() == target
-                        && supply.selection.subject == slot
-                })
-                || available
-                    .iter()
-                    .filter(|other| slots(other).contains(&slot))
-                    .count()
-                    > 1
-        };
+        let mut selected_available = vec![false; available.len()];
         let mut chosen: Vec<ProviderSelection> = Vec::new();
-        loop {
-            let mut scope = FixedLayoutTargetScope {
-                checks_subject: false,
-                target: target.to_owned(),
-                facts: None,
-                entry_declarations: roots.to_vec(),
-                provider_declarations: target_build.clone(),
-            };
-            scope.provider_declarations.extend(chosen.iter().cloned());
-            let Ok(reached) = scope.demanded_declarations(program, &dependencies) else {
-                // Stop predicting if the closure fails to load; normal resolution handles it.
-                break;
-            };
+        // Stop predicting if the closure fails to load; normal resolution handles it.
+        while let Ok(reached) = scope.demanded_declarations(program, &dependencies) {
             let before = chosen.len();
-            for selection in &available {
-                if chosen.contains(selection) {
+            for (available_index, selection) in available.iter().enumerate() {
+                if selected_available[available_index] {
                     continue;
                 }
                 let named = selected_supplies(selection).into_iter().any(|supply| {
-                    !outranked(supply.slot)
+                    outranked_slots
+                        .binary_search(&symbol_order_key(supply.slot))
+                        .is_err()
                         && supply
                             .requirements(program)
                             .into_iter()
                             .any(|requirement| reached.contains(requirement))
                 });
                 if named {
+                    selected_available[available_index] = true;
+                    scope.provider_declarations.push((*selection).clone());
                     chosen.push((*selection).clone());
                 }
             }

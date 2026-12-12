@@ -1,0 +1,174 @@
+use provider_settlement.omg as settlement;
+
+public trait CompilerDriverProviderSettlementTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_outranked_contested_and_transitive_default_prediction()
+    satisfies CompilerDriverProviderSettlementTests::run
+    crashes? Trap
+{
+    // Build overrides slot 10; native supply overrides slot 20;
+    // Defaults:
+    //   0: slot 10 (outranked by Build)
+    //   1: slot 20 (outranked by native binding)
+    //   2: slot 30 -> transitively demands requirement 40 (selected in round 1)
+    //   3: slot 40 (selected in round 2 via transitive demand from 2)
+    //   4 & 5: both claim slot 50 (contested -> neither predicted)
+    let build_selections: [|settlement|::ProviderSelectionDescriptor; 1] = [|settlement|::ProviderSelectionDescriptor { selection_id: 1u64, has_target: true, target_id: 7u64, subject_kind: |settlement|::SUBJECT_BOUNDARY_TRAIT, primary_slot_id: 10u64, coordinate_count: 0u64, coordinate_slot_ids: [0u64, 0u64, 0u64, 0u64], provider_symbol_id: 100u64, demands_requirement_id: 10u64, has_transitive_requirement: false, transitive_requirement_id: 0u64 }];
+    let native_supplies: [|settlement|::NativeSupplySlot; 1] = [|settlement|::NativeSupplySlot { target_id: 7u64, subject_slot_id: 20u64 }];
+    let available_defaults: [|settlement|::ProviderSelectionDescriptor; 6] = [
+        |settlement|::ProviderSelectionDescriptor {
+            selection_id: 100u64,
+            has_target: false,
+            target_id: 0u64,
+            subject_kind: |settlement|::SUBJECT_BOUNDARY_TRAIT,
+            primary_slot_id: 10u64,
+            coordinate_count: 0u64,
+            coordinate_slot_ids: [0u64, 0u64, 0u64, 0u64],
+            provider_symbol_id: 200u64,
+            demands_requirement_id: 10u64,
+            has_transitive_requirement: false,
+            transitive_requirement_id: 0u64
+        },
+        |settlement|::ProviderSelectionDescriptor {
+            selection_id: 101u64,
+            has_target: true,
+            target_id: 7u64,
+            subject_kind: |settlement|::SUBJECT_BOUNDARY_TRAIT,
+            primary_slot_id: 20u64,
+            coordinate_count: 0u64,
+            coordinate_slot_ids: [0u64, 0u64, 0u64, 0u64],
+            provider_symbol_id: 201u64,
+            demands_requirement_id: 20u64,
+            has_transitive_requirement: false,
+            transitive_requirement_id: 0u64
+        },
+        |settlement|::ProviderSelectionDescriptor {
+            selection_id: 102u64,
+            has_target: true,
+            target_id: 7u64,
+            subject_kind: |settlement|::SUBJECT_BOUNDARY_TRAIT,
+            primary_slot_id: 30u64,
+            coordinate_count: 0u64,
+            coordinate_slot_ids: [0u64, 0u64, 0u64, 0u64],
+            provider_symbol_id: 202u64,
+            demands_requirement_id: 30u64,
+            has_transitive_requirement: true,
+            transitive_requirement_id: 40u64
+        },
+        |settlement|::ProviderSelectionDescriptor {
+            selection_id: 103u64,
+            has_target: false,
+            target_id: 0u64,
+            subject_kind: |settlement|::SUBJECT_BOUNDARY_TRAIT,
+            primary_slot_id: 40u64,
+            coordinate_count: 0u64,
+            coordinate_slot_ids: [0u64, 0u64, 0u64, 0u64],
+            provider_symbol_id: 203u64,
+            demands_requirement_id: 40u64,
+            has_transitive_requirement: false,
+            transitive_requirement_id: 0u64
+        },
+        |settlement|::ProviderSelectionDescriptor {
+            selection_id: 104u64,
+            has_target: true,
+            target_id: 7u64,
+            subject_kind: |settlement|::SUBJECT_BOUNDARY_TRAIT,
+            primary_slot_id: 50u64,
+            coordinate_count: 0u64,
+            coordinate_slot_ids: [0u64, 0u64, 0u64, 0u64],
+            provider_symbol_id: 204u64,
+            demands_requirement_id: 50u64,
+            has_transitive_requirement: false,
+            transitive_requirement_id: 0u64
+        },
+        |settlement|::ProviderSelectionDescriptor {
+            selection_id: 105u64,
+            has_target: false,
+            target_id: 0u64,
+            subject_kind: |settlement|::SUBJECT_BOUNDARY_TRAIT,
+            primary_slot_id: 50u64,
+            coordinate_count: 0u64,
+            coordinate_slot_ids: [0u64, 0u64, 0u64, 0u64],
+            provider_symbol_id: 205u64,
+            demands_requirement_id: 50u64,
+            has_transitive_requirement: false,
+            transitive_requirement_id: 0u64
+        }
+    ];
+    let initial_reached: [u64; 4] = [10u64, 20u64, 30u64, 50u64];
+
+    mutable predicted: |settlement|::PredictedDefaultLayoutSet;
+    let count: u64 = |settlement|::predict_target_default_layouts(
+        7u64,
+        0u64,
+        initial_reached[0u64..4u64],
+        build_selections[0u64..1u64],
+        native_supplies[0u64..1u64],
+        available_defaults[0u64..6u64],
+        @mutable predicted
+    );
+    require_true(count == 2u64 && predicted.count == 2u64);
+    require_true(predicted.rows[0u64].selection_id == 102u64);
+    require_true(predicted.rows[1u64].selection_id == 103u64);
+}
+
+public machine test_layout_ordering_and_lowered_prediction_confirmation()
+    satisfies CompilerDriverProviderSettlementTests::run
+    crashes? Trap
+{
+    mutable rows: [|settlement|::ChosenDefaultLayoutRow; 16];
+    rows[0u64] = |settlement|::ChosenDefaultLayoutRow {
+        target_id: 2u64,
+        selection_id: 20u64,
+        target_order_rank: 1u64,
+        declaration_order_rank: 3u64
+    };
+    rows[1u64] = |settlement|::ChosenDefaultLayoutRow {
+        target_id: 1u64,
+        selection_id: 11u64,
+        target_order_rank: 0u64,
+        declaration_order_rank: 5u64
+    };
+    rows[2u64] = |settlement|::ChosenDefaultLayoutRow {
+        target_id: 1u64,
+        selection_id: 10u64,
+        target_order_rank: 0u64,
+        declaration_order_rank: 2u64
+    };
+    |settlement|::sort_chosen_default_layouts(@mutable rows, 3u64);
+    require_true(rows[0u64].selection_id == 10u64);
+    require_true(rows[1u64].selection_id == 11u64);
+    require_true(rows[2u64].selection_id == 20u64);
+
+    // Exact match confirms predicted layouts and routes to JudgeProviders when new supplies exist
+    let confirmed_work: u8 = |settlement|::confirm_lowered_prediction(true, true, true, rows[0u64..3u64], rows[0u64..3u64], 0u64, 2u64);
+    require_true(confirmed_work == |settlement|::WORK_JUDGE_PROVIDERS);
+
+    // Negative twin 1: failed target walk invalidates predicted source
+    let failed_walk: u8 = |settlement|::confirm_lowered_prediction(true, true, false, rows[0u64..3u64], rows[0u64..3u64], 0u64, 0u64);
+    require_true(failed_walk == |settlement|::WORK_MISPREDICTED);
+
+    // Negative twin 2: lowering failure discards predicted source, but passes through unpredicted Complete
+    let mispred_lower: u8 = |settlement|::confirm_lowered_prediction(false, true, false, rows[0u64..0u64], rows[0u64..0u64], 0u64, 0u64);
+    require_true(mispred_lower == |settlement|::WORK_MISPREDICTED);
+    let unpred_lower: u8 = |settlement|::confirm_lowered_prediction(false, false, false, rows[0u64..0u64], rows[0u64..0u64], 0u64, 0u64);
+    require_true(unpred_lower == |settlement|::WORK_COMPLETE);
+}

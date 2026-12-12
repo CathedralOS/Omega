@@ -1,0 +1,718 @@
+/*
+source-to-psi/driver/provider_settlement/provider_settlement.omg:
+1:1 Omega port of driver provider settlement, outranked/contested default slot
+filtering, default-layout prediction confirmation, and canonical target/declaration
+layout ordering from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_settlement.rs`
+
+Zero `terminates?`: every traversal, binary search, and fixpoint pass uses a
+proved `terminates by` bound.
+*/
+
+public const SUBJECT_BOUNDARY_TRAIT: u8 = 0u8;
+public const SUBJECT_BOUNDARY_REQUIREMENT: u8 = 1u8;
+public const SUBJECT_OPERATOR_FAMILY: u8 = 2u8;
+
+public const WORK_COMPLETE: u8 = 0u8;
+public const WORK_JUDGE_PROVIDERS: u8 = 1u8;
+public const WORK_PREPARE_LAYOUTS: u8 = 2u8;
+public const WORK_MISPREDICTED: u8 = 3u8;
+
+public const MAX_OPERATOR_COORDINATES: u64 = 4u64;
+public const MAX_DEFAULT_CANDIDATES: u64 = 16u64;
+public const MAX_CHOSEN_LAYOUTS: u64 = 16u64;
+
+public data ProviderSelectionDescriptor [copy] {
+    selection_id: u64;
+    has_target: bool;
+    target_id: u64;
+    subject_kind: u8;
+    primary_slot_id: u64;
+    coordinate_count: u64;
+    coordinate_slot_ids: [u64; 4];
+    provider_symbol_id: u64;
+    demands_requirement_id: u64;
+    has_transitive_requirement: bool;
+    transitive_requirement_id: u64;
+}
+
+public data NativeSupplySlot [copy] {
+    target_id: u64;
+    subject_slot_id: u64;
+}
+
+public data ChosenDefaultLayoutRow [copy] {
+    target_id: u64;
+    selection_id: u64;
+    target_order_rank: u64;
+    declaration_order_rank: u64;
+}
+
+public data PredictedDefaultLayoutSet [copy] {
+    count: u64;
+    rows: [ChosenDefaultLayoutRow; 16];
+}
+
+public machine selection_applies_to_target(
+    selection: ProviderSelectionDescriptor,
+    target_id: u64
+) -> bool
+    reaches none
+{
+    !selection.has_target || selection.target_id == target_id
+}
+
+public machine selection_covers_slot(
+    selection: ProviderSelectionDescriptor,
+    slot_id: u64
+) -> bool
+    reaches none
+{
+    match selection.subject_kind == SUBJECT_OPERATOR_FAMILY {
+        false -> selection.primary_slot_id == slot_id,
+        true -> {
+            let bounded_count: u64 = match selection.coordinate_count <= MAX_OPERATOR_COORDINATES {
+                true -> selection.coordinate_count,
+                false -> MAX_OPERATOR_COORDINATES
+            };
+            scan_coords(selection, slot_id, 0u64, bounded_count)
+        }
+    }
+
+    machine scan_coords(
+        selection: ProviderSelectionDescriptor,
+        slot_id: u64,
+        coord_index: u64,
+        bounded_count: u64
+    ) -> bool
+        reaches none
+        requires bounded_count <= MAX_OPERATOR_COORDINATES
+        requires coord_index <= bounded_count
+        terminates by bounded_count - coord_index
+    {
+        match coord_index == bounded_count {
+            true -> false,
+            false ->
+                match selection.coordinate_slot_ids[coord_index] == slot_id {
+                    true -> true,
+                    false -> scan_coords(selection, slot_id, coord_index + 1u64, bounded_count)
+                }
+        }
+    }
+}
+
+public machine slot_is_outranked(
+    target_id: u64,
+    slot_id: u64,
+    build_selections: @[ProviderSelectionDescriptor],
+    native_supplies: @[NativeSupplySlot],
+    available_defaults: @[ProviderSelectionDescriptor]
+) -> bool
+    reaches none
+{
+    let covered_by_build: bool = scan_build(target_id, slot_id, build_selections, 0u64);
+    match covered_by_build {
+        true -> true,
+        false -> {
+            let covered_by_native: bool = scan_native(target_id, slot_id, native_supplies, 0u64);
+            match covered_by_native {
+                true -> true,
+                false -> count_default_claims(target_id, slot_id, available_defaults, 0u64, 0u64) > 1u64
+            }
+        }
+    }
+
+    machine scan_build(
+        target_id: u64,
+        slot_id: u64,
+        build_selections: @[ProviderSelectionDescriptor],
+        selection_index: u64
+    ) -> bool
+        reaches none
+        requires selection_index <= build_selections.length
+        terminates by build_selections.length - selection_index
+    {
+        match selection_index == build_selections.length {
+            true -> false,
+            false -> {
+                let row: ProviderSelectionDescriptor = build_selections[selection_index];
+                match selection_applies_to_target(row, target_id) && selection_covers_slot(row, slot_id) {
+                    true -> true,
+                    false -> scan_build(target_id, slot_id, build_selections, selection_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_native(
+        target_id: u64,
+        slot_id: u64,
+        native_supplies: @[NativeSupplySlot],
+        supply_index: u64
+    ) -> bool
+        reaches none
+        requires supply_index <= native_supplies.length
+        terminates by native_supplies.length - supply_index
+    {
+        match supply_index == native_supplies.length {
+            true -> false,
+            false -> {
+                let row: NativeSupplySlot = native_supplies[supply_index];
+                match row.target_id == target_id && row.subject_slot_id == slot_id {
+                    true -> true,
+                    false -> scan_native(target_id, slot_id, native_supplies, supply_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine count_default_claims(
+        target_id: u64,
+        slot_id: u64,
+        available_defaults: @[ProviderSelectionDescriptor],
+        default_index: u64,
+        claim_count: u64
+    ) -> u64
+        reaches none
+        requires default_index <= available_defaults.length
+        requires claim_count <= available_defaults.length
+        terminates by available_defaults.length - default_index
+    {
+        match default_index == available_defaults.length || claim_count >= 2u64 {
+            true -> claim_count,
+            false -> {
+                let row: ProviderSelectionDescriptor = available_defaults[default_index];
+                let claims_slot: bool = selection_applies_to_target(row, target_id) && selection_covers_slot(row, slot_id);
+                let next_count: u64 = match claims_slot && claim_count < available_defaults.length {
+                    true -> claim_count + 1u64,
+                    false -> claim_count
+                };
+                count_default_claims(target_id, slot_id, available_defaults, default_index + 1u64, next_count)
+            }
+        }
+    }
+}
+
+public machine selection_has_unoutranked_reached_slot(
+    target_id: u64,
+    selection: ProviderSelectionDescriptor,
+    build_selections: @[ProviderSelectionDescriptor],
+    native_supplies: @[NativeSupplySlot],
+    available_defaults: @[ProviderSelectionDescriptor],
+    reached_requirements: @[u64],
+    reached_count: u64
+) -> bool
+    reaches none
+    requires reached_count <= reached_requirements.length
+{
+    match selection.subject_kind == SUBJECT_OPERATOR_FAMILY {
+        false ->
+            !slot_is_outranked(target_id, selection.primary_slot_id, build_selections, native_supplies, available_defaults) && requirement_is_reached(
+                reached_requirements,
+                reached_count,
+                selection.demands_requirement_id,
+                0u64
+            ),
+        true -> {
+            let bounded_count: u64 = match selection.coordinate_count <= MAX_OPERATOR_COORDINATES {
+                true -> selection.coordinate_count,
+                false -> MAX_OPERATOR_COORDINATES
+            };
+            scan_family_slots(
+                target_id,
+                selection,
+                build_selections,
+                native_supplies,
+                available_defaults,
+                reached_requirements,
+                reached_count,
+                0u64,
+                bounded_count
+            )
+        }
+    }
+
+    machine requirement_is_reached(
+        reached_requirements: @[u64],
+        reached_count: u64,
+        requirement_id: u64,
+        scan_index: u64
+    ) -> bool
+        reaches none
+        requires reached_count <= reached_requirements.length
+        requires scan_index <= reached_count
+        terminates by reached_count - scan_index
+    {
+        match scan_index == reached_count {
+            true -> false,
+            false ->
+                match reached_requirements[scan_index] == requirement_id {
+                    true -> true,
+                    false -> requirement_is_reached(reached_requirements, reached_count, requirement_id, scan_index + 1u64)
+                }
+        }
+    }
+
+    machine scan_family_slots(
+        target_id: u64,
+        selection: ProviderSelectionDescriptor,
+        build_selections: @[ProviderSelectionDescriptor],
+        native_supplies: @[NativeSupplySlot],
+        available_defaults: @[ProviderSelectionDescriptor],
+        reached_requirements: @[u64],
+        reached_count: u64,
+        coord_index: u64,
+        bounded_count: u64
+    ) -> bool
+        reaches none
+        requires reached_count <= reached_requirements.length
+        requires bounded_count <= MAX_OPERATOR_COORDINATES
+        requires coord_index <= bounded_count
+        terminates by bounded_count - coord_index
+    {
+        match coord_index == bounded_count {
+            true -> false,
+            false -> {
+                let slot_id: u64 = selection.coordinate_slot_ids[coord_index];
+                let unoutranked: bool = !slot_is_outranked(target_id, slot_id, build_selections, native_supplies, available_defaults);
+                match unoutranked && requirement_is_reached(reached_requirements, reached_count, slot_id, 0u64) {
+                    true -> true,
+                    false ->
+                        scan_family_slots(
+                            target_id,
+                            selection,
+                            build_selections,
+                            native_supplies,
+                            available_defaults,
+                            reached_requirements,
+                            reached_count,
+                            coord_index + 1u64,
+                            bounded_count
+                        )
+                }
+            }
+        }
+    }
+}
+
+public machine predict_target_default_layouts(
+    target_id: u64,
+    target_order_rank: u64,
+    initial_reached_requirements: @[u64],
+    build_selections: @[ProviderSelectionDescriptor],
+    native_supplies: @[NativeSupplySlot],
+    available_defaults: @[ProviderSelectionDescriptor],
+    output: @mutable PredictedDefaultLayoutSet
+) -> u64
+    reaches none
+{
+    output.count = 0u64;
+    mutable reached_buffer: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable selected_flags: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let seeded_count: u64 = seed_reached(initial_reached_requirements, 0u64, @mutable reached_buffer, 0u64);
+    let bounded_defaults: u64 = match available_defaults.length <= MAX_DEFAULT_CANDIDATES {
+        true -> available_defaults.length,
+        false -> MAX_DEFAULT_CANDIDATES
+    };
+    fixpoint(
+        target_id,
+        target_order_rank,
+        build_selections,
+        native_supplies,
+        available_defaults,
+        bounded_defaults,
+        @mutable reached_buffer,
+        seeded_count,
+        @mutable selected_flags,
+        output,
+        bounded_defaults
+    );
+    output.count
+
+    machine seed_reached(
+        source_requirements: @[u64],
+        read_index: u64,
+        buffer: @mutable [u64; 32],
+        write_count: u64
+    ) -> u64
+        reaches none
+        requires read_index <= source_requirements.length
+        requires write_count <= 32u64
+        ensures result <= 32u64
+        terminates by source_requirements.length - read_index
+    {
+        match read_index == source_requirements.length || write_count >= 32u64 {
+            true -> write_count,
+            false -> {
+                buffer[write_count] = source_requirements[read_index];
+                seed_reached(source_requirements, read_index + 1u64, buffer, write_count + 1u64)
+            }
+        }
+    }
+
+    machine scan_round(
+        target_id: u64,
+        target_order_rank: u64,
+        build_selections: @[ProviderSelectionDescriptor],
+        native_supplies: @[NativeSupplySlot],
+        available_defaults: @[ProviderSelectionDescriptor],
+        bounded_defaults: u64,
+        default_index: u64,
+        reached_buffer: @mutable [u64; 32],
+        reached_count: u64,
+        selected_flags: @mutable [bool; 16],
+        output: @mutable PredictedDefaultLayoutSet
+    ) -> u64
+        reaches none
+        requires bounded_defaults <= available_defaults.length
+        requires bounded_defaults <= MAX_DEFAULT_CANDIDATES
+        requires default_index <= bounded_defaults
+        requires reached_count <= 32u64
+        ensures result <= 32u64
+        terminates by bounded_defaults - default_index
+    {
+        match default_index == bounded_defaults {
+            true -> reached_count,
+            false ->
+                match selected_flags[default_index] {
+                    true ->
+                        scan_round(
+                            target_id,
+                            target_order_rank,
+                            build_selections,
+                            native_supplies,
+                            available_defaults,
+                            bounded_defaults,
+                            default_index + 1u64,
+                            reached_buffer,
+                            reached_count,
+                            selected_flags,
+                            output
+                        ),
+                    false -> {
+                        let candidate: ProviderSelectionDescriptor = available_defaults[default_index];
+                        let chosen_now: bool = selection_applies_to_target(candidate, target_id) && selection_has_unoutranked_reached_slot(
+                            target_id,
+                            candidate,
+                            build_selections,
+                            native_supplies,
+                            available_defaults,
+                            reached_buffer[0u64..32u64],
+                            reached_count
+                        );
+                        match chosen_now && output.count < MAX_CHOSEN_LAYOUTS {
+                            false ->
+                                scan_round(
+                                    target_id,
+                                    target_order_rank,
+                                    build_selections,
+                                    native_supplies,
+                                    available_defaults,
+                                    bounded_defaults,
+                                    default_index + 1u64,
+                                    reached_buffer,
+                                    reached_count,
+                                    selected_flags,
+                                    output
+                                ),
+                            true -> {
+                                selected_flags[default_index] = true;
+                                let write_index: u64 = output.count;
+                                output.rows[write_index] = ChosenDefaultLayoutRow {
+                                    target_id: target_id,
+                                    selection_id: candidate.selection_id,
+                                    target_order_rank: target_order_rank,
+                                    declaration_order_rank: default_index
+                                };
+                                output.count = write_index + 1u64;
+                                let next_reached_count: u64 = match candidate.has_transitive_requirement && reached_count < 32u64 {
+                                    true -> {
+                                        reached_buffer[reached_count] = candidate.transitive_requirement_id;
+                                        reached_count + 1u64
+                                    },
+                                    false -> reached_count
+                                };
+                                scan_round(
+                                    target_id,
+                                    target_order_rank,
+                                    build_selections,
+                                    native_supplies,
+                                    available_defaults,
+                                    bounded_defaults,
+                                    default_index + 1u64,
+                                    reached_buffer,
+                                    next_reached_count,
+                                    selected_flags,
+                                    output
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine fixpoint(
+        target_id: u64,
+        target_order_rank: u64,
+        build_selections: @[ProviderSelectionDescriptor],
+        native_supplies: @[NativeSupplySlot],
+        available_defaults: @[ProviderSelectionDescriptor],
+        bounded_defaults: u64,
+        reached_buffer: @mutable [u64; 32],
+        reached_count: u64,
+        selected_flags: @mutable [bool; 16],
+        output: @mutable PredictedDefaultLayoutSet,
+        rounds_remaining: u64
+    )
+        reaches none
+        requires bounded_defaults <= available_defaults.length
+        requires bounded_defaults <= MAX_DEFAULT_CANDIDATES
+        requires reached_count <= 32u64
+        terminates by rounds_remaining
+    {
+        match rounds_remaining == 0u64 {
+            true -> {
+            },
+            false -> {
+                let count_before: u64 = output.count;
+                let next_reached: u64 = scan_round(
+                    target_id,
+                    target_order_rank,
+                    build_selections,
+                    native_supplies,
+                    available_defaults,
+                    bounded_defaults,
+                    0u64,
+                    reached_buffer,
+                    reached_count,
+                    selected_flags,
+                    output
+                );
+                match output.count == count_before {
+                    true -> {
+                    },
+                    false ->
+                        fixpoint(
+                            target_id,
+                            target_order_rank,
+                            build_selections,
+                            native_supplies,
+                            available_defaults,
+                            bounded_defaults,
+                            reached_buffer,
+                            next_reached,
+                            selected_flags,
+                            output,
+                            rounds_remaining - 1u64
+                        )
+                }
+            }
+        }
+    }
+}
+
+public machine layout_row_less(
+    left: ChosenDefaultLayoutRow,
+    right: ChosenDefaultLayoutRow
+) -> bool
+    reaches none
+{
+    match left.target_order_rank != right.target_order_rank {
+        true -> left.target_order_rank < right.target_order_rank,
+        false -> left.declaration_order_rank < right.declaration_order_rank
+    }
+}
+
+public machine sort_chosen_default_layouts(
+    rows: @mutable [ChosenDefaultLayoutRow; 16],
+    count: u64
+)
+    reaches none
+    requires count <= MAX_CHOSEN_LAYOUTS
+{
+    match count <= 1u64 {
+        true -> {
+        },
+        false -> walk_outer(rows, count, 1u64)
+    }
+
+    machine walk_outer(
+        rows: @mutable [ChosenDefaultLayoutRow; 16],
+        count: u64,
+        insert_index: u64
+    )
+        reaches none
+        requires count <= MAX_CHOSEN_LAYOUTS
+        requires insert_index <= count
+        terminates by count - insert_index
+    {
+        match insert_index == count {
+            true -> {
+            },
+            false -> {
+                let current_row: ChosenDefaultLayoutRow = rows[insert_index];
+                insert_sorted(rows, insert_index, current_row);
+                walk_outer(rows, count, insert_index + 1u64)
+            }
+        }
+    }
+
+    machine insert_sorted(
+        rows: @mutable [ChosenDefaultLayoutRow; 16],
+        hole_index: u64,
+        current_row: ChosenDefaultLayoutRow
+    )
+        reaches none
+        requires hole_index < MAX_CHOSEN_LAYOUTS
+        terminates by hole_index
+    {
+        match hole_index == 0u64 {
+            true -> {
+                rows[0u64] = current_row;
+            },
+            false -> {
+                let prev_index: u64 = hole_index - 1u64;
+                let prev_row: ChosenDefaultLayoutRow = rows[prev_index];
+                match layout_row_less(current_row, prev_row) {
+                    true -> {
+                        rows[hole_index] = prev_row;
+                        insert_sorted(rows, prev_index, current_row)
+                    },
+                    false -> {
+                        rows[hole_index] = current_row;
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine confirm_lowered_prediction(
+    has_closure: bool,
+    was_predicted: bool,
+    every_target_walked: bool,
+    prepared_layouts: @[ChosenDefaultLayoutRow],
+    chosen_layouts: @[ChosenDefaultLayoutRow],
+    unprepared_count: u64,
+    new_supply_count: u64
+) -> u8
+    reaches none
+{
+    match !has_closure {
+        true ->
+            match was_predicted {
+                true -> WORK_MISPREDICTED,
+                false -> WORK_COMPLETE
+            },
+        false -> {
+            let exact_match: bool = every_target_walked && chosen_layouts.length == prepared_layouts.length && all_present(
+                prepared_layouts,
+                chosen_layouts,
+                0u64
+            );
+            match was_predicted && !exact_match {
+                true -> WORK_MISPREDICTED,
+                false ->
+                    match unprepared_count > 0u64 {
+                        true -> WORK_PREPARE_LAYOUTS,
+                        false ->
+                            match new_supply_count == 0u64 {
+                                true -> WORK_COMPLETE,
+                                false -> WORK_JUDGE_PROVIDERS
+                            }
+                    }
+            }
+        }
+    }
+
+    machine contains_layout(
+        haystack: @[ChosenDefaultLayoutRow],
+        target_row: ChosenDefaultLayoutRow,
+        scan_index: u64
+    ) -> bool
+        reaches none
+        requires scan_index <= haystack.length
+        terminates by haystack.length - scan_index
+    {
+        match scan_index == haystack.length {
+            true -> false,
+            false -> {
+                let candidate: ChosenDefaultLayoutRow = haystack[scan_index];
+                match candidate.target_id == target_row.target_id && candidate.selection_id == target_row.selection_id {
+                    true -> true,
+                    false -> contains_layout(haystack, target_row, scan_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine all_present(
+        prepared_layouts: @[ChosenDefaultLayoutRow],
+        chosen_layouts: @[ChosenDefaultLayoutRow],
+        prepared_index: u64
+    ) -> bool
+        reaches none
+        requires prepared_index <= prepared_layouts.length
+        terminates by prepared_layouts.length - prepared_index
+    {
+        match prepared_index == prepared_layouts.length {
+            true -> true,
+            false ->
+                match contains_layout(chosen_layouts, prepared_layouts[prepared_index], 0u64) {
+                    false -> false,
+                    true -> all_present(prepared_layouts, chosen_layouts, prepared_index + 1u64)
+                }
+        }
+    }
+}
