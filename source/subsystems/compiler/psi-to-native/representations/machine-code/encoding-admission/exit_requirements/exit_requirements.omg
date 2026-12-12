@@ -198,7 +198,10 @@ public machine scalar_return_view(
                 true -> ReturnViewResult { status: ERR_RETURN_OPERAND_MISMATCH, view_id: 0u64 },
                 false -> {
                     let op: SelectedOperandInfo = operands[0u64];
-                    let vreg_idx: u64 = find_vreg_loop(vregs, op.virtual_register, 0u64);
+                    let vreg_idx: u64 = match op.virtual_register < vregs.length && vregs[op.virtual_register].id == op.virtual_register {
+                        true -> op.virtual_register,
+                        false -> find_vreg_loop(vregs, op.virtual_register, 0u64)
+                    };
                     match vreg_idx < vregs.length {
                         false -> ReturnViewResult { status: ERR_RETURN_OPERAND_MISMATCH, view_id: 0u64 },
                         true -> {
@@ -524,26 +527,34 @@ public machine validate_non_return_effects(
     effects: EncodedEffectsSummary
 ) -> u64 {
     let expected_control: u64 = expected_non_return_control(kind);
-    let temp_stack: bool = balanced_temporary_stack(architecture, kind, x86_rsp_view, effects);
-    match effects.stack_kind != STACK_UNCHANGED && !temp_stack {
-        true -> ERR_NON_RETURN_STACK_EFFECT,
+    match effects.stack_kind == STACK_UNCHANGED && effects.memory_kind == MEM_NONE {
+        true ->
+            match effects.control == expected_control {
+                true -> STATUS_OK,
+                false -> ERR_NON_RETURN_CONTROL_EFFECT
+            },
         false -> {
-            let mem_ok: bool = match effects.memory_kind == MEM_NONE {
-                true -> true,
-                false ->
-                    match effects.memory_kind == MEM_TEMP_STACK_STORAGE || effects.memory_kind == MEM_INTERRUPT_CPU_CHECK || effects.memory_kind == MEM_INTERRUPT_TASK_COMMIT
-                            || effects.memory_kind == MEM_SEGMENT_RELOAD || effects.memory_kind == MEM_TASK_REG_ACTIVATE {
-                        true -> temp_stack,
-                        false -> false
+            let temp_stack: bool = balanced_temporary_stack(architecture, kind, x86_rsp_view, effects);
+            match effects.stack_kind != STACK_UNCHANGED && !temp_stack {
+                true -> ERR_NON_RETURN_STACK_EFFECT,
+                false -> {
+                    let mem_ok: bool = match effects.memory_kind == MEM_NONE {
+                        true -> true,
+                        false ->
+                            match effects.memory_kind >= MEM_TEMP_STACK_STORAGE && effects.memory_kind <= MEM_TASK_REG_ACTIVATE {
+                                true -> temp_stack,
+                                false -> false
+                            }
+                    };
+                    match mem_ok {
+                        false -> ERR_NON_RETURN_MEMORY_EFFECT,
+                        true ->
+                            match effects.control == expected_control {
+                                true -> STATUS_OK,
+                                false -> ERR_NON_RETURN_CONTROL_EFFECT
+                            }
                     }
-            };
-            match mem_ok {
-                false -> ERR_NON_RETURN_MEMORY_EFFECT,
-                true ->
-                    match effects.control == expected_control {
-                        true -> STATUS_OK,
-                        false -> ERR_NON_RETURN_CONTROL_EFFECT
-                    }
+                }
             }
         }
     }

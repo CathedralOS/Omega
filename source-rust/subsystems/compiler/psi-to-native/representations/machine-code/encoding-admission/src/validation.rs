@@ -222,6 +222,8 @@ pub fn validate_row(
                 return Err(Error::ArtifactMismatch);
             }
             let (bytes, footprint) = encoded_row(row, encoded)?;
+            let views = operand_views(machine);
+            let views = views.as_slice();
             if architecture == Architecture::Aarch64 {
                 let encoded = if matches!(kind, SelectedInstructionKind::HostedWriteByteI32 { .. })
                 {
@@ -230,7 +232,7 @@ pub fn validate_row(
                         physical,
                         kind,
                         machine.alternative.key,
-                        &operand_views(machine),
+                        views,
                         address.displacement,
                         bytes,
                     )
@@ -240,7 +242,7 @@ pub fn validate_row(
                         physical,
                         kind,
                         machine.alternative.key,
-                        &operand_views(machine),
+                        views,
                         address.displacement,
                         bytes,
                     )
@@ -266,7 +268,7 @@ pub fn validate_row(
                         physical,
                         kind,
                         machine.alternative.key,
-                        &operand_views(machine),
+                        views,
                         u32::try_from(address.displacement).map_err(|_| Error::ArtifactMismatch)?,
                         address.frame_alignment_bytes,
                         bytes,
@@ -276,7 +278,7 @@ pub fn validate_row(
                         physical,
                         kind,
                         machine.alternative.key,
-                        &operand_views(machine),
+                        views,
                         address.displacement,
                         bytes,
                     )
@@ -297,7 +299,7 @@ pub fn validate_row(
                         physical,
                         kind,
                         machine.alternative.key,
-                        &operand_views(machine),
+                        views,
                         address.displacement,
                         bytes,
                     )
@@ -307,7 +309,7 @@ pub fn validate_row(
                         physical,
                         kind,
                         machine.alternative.key,
-                        &operand_views(machine),
+                        views,
                         address.displacement,
                         bytes,
                     )
@@ -331,7 +333,7 @@ pub fn validate_row(
                         physical,
                         kind,
                         machine.alternative.key,
-                        &operand_views(machine),
+                        views,
                         address.displacement,
                         address.frame_alignment_bytes,
                         bytes,
@@ -341,7 +343,7 @@ pub fn validate_row(
                         physical,
                         kind,
                         machine.alternative.key,
-                        &operand_views(machine),
+                        views,
                         address.displacement,
                         bytes,
                     )
@@ -631,6 +633,7 @@ fn validate_baseline_encoded(
         return Err(Error::ArtifactMismatch);
     }
     let views = operand_views(machine);
+    let views = views.as_slice();
     match target.architecture {
         Architecture::X86_64 => {
             let decoded = if kind == SelectedInstructionKind::HostedExitProcessI32 {
@@ -639,7 +642,7 @@ fn validate_baseline_encoded(
                     physical,
                     kind,
                     machine.alternative.key,
-                    &views,
+                    views,
                     bytes,
                 )
             } else {
@@ -647,7 +650,7 @@ fn validate_baseline_encoded(
                     physical,
                     kind,
                     machine.alternative.key,
-                    &views,
+                    views,
                     bytes,
                 )
             };
@@ -667,7 +670,7 @@ fn validate_baseline_encoded(
                     physical,
                     kind,
                     machine.alternative.key,
-                    &views,
+                    views,
                     bytes,
                 )
             } else {
@@ -675,7 +678,7 @@ fn validate_baseline_encoded(
                     physical,
                     kind,
                     machine.alternative.key,
-                    &views,
+                    views,
                     bytes,
                 )
             };
@@ -822,20 +825,57 @@ pub fn validate_size(
     Ok(())
 }
 
-fn operand_views(machine: &PostAllocationMachineInstruction) -> Vec<RegisterViewId> {
-    machine
-        .operands
-        .iter()
-        .map(|operand| operand.view)
-        .collect()
+enum InlineSlice<T: Copy> {
+    Empty,
+    Stack { buf: [T; 8], len: usize },
+    Heap(Vec<T>),
 }
 
-fn operand_accesses(machine: &PostAllocationMachineInstruction) -> Vec<RegisterOperandAccess> {
-    machine
-        .operands
-        .iter()
-        .map(|operand| operand.access)
-        .collect()
+impl<T: Copy> InlineSlice<T> {
+    fn from_iter<I: ExactSizeIterator<Item = T>>(mut iter: I) -> Self {
+        let len = iter.len();
+        if len == 0 {
+            return Self::Empty;
+        }
+        if len <= 8 {
+            let first = iter.next().expect("non-empty ExactSizeIterator");
+            let mut buf = [first; 8];
+            for slot in &mut buf[1..len] {
+                if let Some(value) = iter.next() {
+                    *slot = value;
+                }
+            }
+            Self::Stack { buf, len }
+        } else {
+            Self::Heap(iter.collect())
+        }
+    }
+
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Empty => &[],
+            Self::Stack { buf, len } => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+}
+
+impl<T: Copy> std::ops::Deref for InlineSlice<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+fn operand_views(machine: &PostAllocationMachineInstruction) -> InlineSlice<RegisterViewId> {
+    InlineSlice::from_iter(machine.operands.iter().map(|operand| operand.view))
+}
+
+fn operand_accesses(
+    machine: &PostAllocationMachineInstruction,
+) -> InlineSlice<RegisterOperandAccess> {
+    InlineSlice::from_iter(machine.operands.iter().map(|operand| operand.access))
 }
 
 fn validate_scalar_call(
