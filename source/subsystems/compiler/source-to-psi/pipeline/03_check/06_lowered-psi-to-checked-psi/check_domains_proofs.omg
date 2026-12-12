@@ -3502,6 +3502,104 @@ machine proves_weighted_bound(
     }
 }
 
+// From total <= count * scale, prove total + delta <= (count + step) * scale.
+// Both occurrences of a parameter must denote the same immutable storage
+// version. Compare the largest delta to the smallest scaled step by division
+// so the proof never forms an unchecked machine product.
+machine proves_scaled_step(
+    ir: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    premise: |psi|::Inst,
+    premise_index: u64,
+    goal: |psi|::Inst,
+    goal_index: u64
+) -> bool {
+    let total: u64 = immutable_parameter(ir, state, premise.arg0, |psi|::defining_inst(ir, premise.arg0, premise_index));
+    let original: LiteralOperand = scaled_operand(ir, state, premise.arg1, premise_index);
+    let changed: LiteralOperand = scaled_operand(ir, state, goal.arg1, goal_index);
+    let count: u64 = immutable_parameter(ir, state, original.other, |psi|::defining_inst(ir, original.other, premise_index));
+    transition total > 0 && count > 0 && original.literal > 0 && changed.literal == original.literal {
+        true -> {
+            let delta: u64 = added_amount(ir, state, goal.arg0, goal_index, total);
+            let step: u64 = added_amount(ir, state, changed.other, goal_index, count);
+            let high: |cint|::SmOpt = integer_endpoint(ir, state, delta, goal_index, false);
+            let low: |cint|::SmOpt = integer_endpoint(ir, state, step, goal_index, true);
+            high.ok && low.ok && high.val.neg == 0 && low.val.neg == 0 && (high.val.mag / original.literal < low.val.mag || (high.val.mag / original.literal == low.val.mag
+                && high.val.mag % original.literal == 0))
+        },
+        _ -> false
+    }
+
+    machine exact_operation(
+        ir: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        value: u64,
+        before: u64,
+        operation: u8
+    ) -> |psi|::Inst {
+        let definition: u64 = |psi|::defining_inst(ir, value, before);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && value > 0 && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 {
+            true -> {
+                let instruction: |psi|::Inst = ir.insts[definition];
+                match instruction.op == operation && instruction.type_id == |psi|::TY_U64 && (instruction.imm == |psi|::ARITH_EXACT || instruction.imm == |psi|::ARITH_TRAP)
+                        && exact_unsigned_step(state, instruction) {
+                    true -> instruction,
+                    _ -> |psi|::Inst { .. }
+                }
+            },
+            _ -> |psi|::Inst { .. }
+        }
+    }
+
+    machine scaled_operand(
+        ir: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        value: u64,
+        before: u64
+    ) -> LiteralOperand {
+        let product: |psi|::Inst = exact_operation(ir, state, value, before, |psi|::OP_MUL_TRAP);
+        split_literal(ir, product, |psi|::defining_inst(ir, value, before))
+    }
+
+    machine added_amount(
+        ir: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        value: u64,
+        before: u64,
+        parameter: u64
+    ) -> u64 {
+        let sum: |psi|::Inst = exact_operation(ir, state, value, before, |psi|::OP_ADD_TRAP);
+        let definition: u64 = |psi|::defining_inst(ir, value, before);
+        transition {
+            immutable_parameter(ir, state, sum.arg0, |psi|::defining_inst(ir, sum.arg0, definition)) == parameter -> sum.arg1,
+            immutable_parameter(ir, state, sum.arg1, |psi|::defining_inst(ir, sum.arg1, definition)) == parameter -> sum.arg0,
+            _ -> 0
+        }
+    }
+}
+
+machine exact_unsigned_step(
+    cs: @|cst|::CheckState,
+    instruction: |psi|::Inst
+) -> bool {
+    let left: u64 = instruction.arg0;
+    let right: u64 = instruction.arg1;
+    transition left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && cs.val_known[left] == 1 && cs.val_known[right] == 1
+            && cs.val_lo_neg[left] == 0 && cs.val_hi_neg[left] == 0 && cs.val_lo_neg[right] == 0 && cs.val_hi_neg[right] == 0 {
+        true -> {
+            let high: u64 = cs.val_hi[left];
+            let other_high: u64 = cs.val_hi[right];
+            match instruction.op {
+                |psi|::OP_ADD_TRAP -> other_high <= |cint|::U64_MAX - high,
+                |psi|::OP_SUB_TRAP -> other_high <= cs.val_lo[left],
+                |psi|::OP_MUL_TRAP -> high == 0 || other_high <= |cint|::U64_MAX / high,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
 // Lift bounded, exact unsigned arithmetic into the integer ring. Shift
 // immutable parameters by their current lower bounds so a nonnegative
 // coefficient difference proves the order directly.
@@ -3550,7 +3648,8 @@ machine proves_product_premise(
                 let proved: bool = match usable && definition < |psi|::MAX_INSTS {
                     true ->
                         (goal_low.status == |polynomial|::POLY_OK && bridges_premise(ir, cs, ir.insts[definition], definition, goal_high, goal_low.form))
-                            || (bound.place > 0 && proves_weighted_bound(prog, ir, cs, ir.insts[definition], definition, bound)),
+                            || (bound.place > 0 && proves_weighted_bound(prog, ir, cs, ir.insts[definition], definition, bound)) || (before < |psi|::MAX_INSTS
+                            && proves_scaled_step(ir, cs, ir.insts[definition], definition, ir.insts[before], before)),
                     _ -> false
                 };
                 transition proved {
@@ -3808,27 +3907,6 @@ machine normalize_unsigned(
                 |polynomial|::poly_merge(|polynomial|::poly_atom(place as u32, 0i64), |polynomial|::poly_constant(offset as i64, 0i64), false, 0i64)
             },
             _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-        }
-    }
-    machine exact_unsigned_step(
-        cs: @|cst|::CheckState,
-        instruction: |psi|::Inst
-    ) -> bool {
-        let left: u64 = instruction.arg0;
-        let right: u64 = instruction.arg1;
-        transition left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && cs.val_known[left] == 1 && cs.val_known[right] == 1
-                && cs.val_lo_neg[left] == 0 && cs.val_hi_neg[left] == 0 && cs.val_lo_neg[right] == 0 && cs.val_hi_neg[right] == 0 {
-            true -> {
-                let high: u64 = cs.val_hi[left];
-                let other_high: u64 = cs.val_hi[right];
-                match instruction.op {
-                    |psi|::OP_ADD_TRAP -> other_high <= |cint|::U64_MAX - high,
-                    |psi|::OP_SUB_TRAP -> other_high <= cs.val_lo[left],
-                    |psi|::OP_MUL_TRAP -> high == 0 || other_high <= |cint|::U64_MAX / high,
-                    _ -> false
-                }
-            },
-            _ -> false
         }
     }
 }

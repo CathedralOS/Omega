@@ -6691,7 +6691,7 @@ public machine compute_atom_base_exp(
     let is_call_head: bool = (k0 == |lex|::TOK_IDENT && (k1 == |lex|::TOK_LPAREN || k1 == |lex|::TOK_DOT)) || is_qual_call_tok(ts, i);
     match has_cast {
         true ->
-            match is_int_lit && is_dom_cast {
+            match is_dom_cast && (is_int_lit || (k0 == |lex|::TOK_STRING && |psi|::strip_domains(prog, expected_ty) == |psi|::TY_ARRAY)) {
                 true -> |psi|::strip_domains(prog, expected_ty),
                 _ -> |psi|::TY_NONE
             },

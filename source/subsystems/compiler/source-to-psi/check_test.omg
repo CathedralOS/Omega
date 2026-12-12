@@ -4750,6 +4750,79 @@ machine check_record_caller(
     )
 }
 
+machine check_qualified_byte_array(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8;4]::Text requires |bytes|::valid_utf8(@self[..]); machine accept(text: @[u8;4] in Text) {} machine f() { let text: [u8;4] in Text = \"quit\" as +Text; accept(@text); }";
+    require_true(compile_and_check_mono(valid, tokens, program, mono, ir, state) && state.ok);
+    let invalid: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8;4]::Text requires |bytes|::valid_utf8(@self[..]); machine f() { let text: [u8;4] in Text = \"qu\\xFFt\" as +Text; }";
+    require_true(!compile_and_check_mono(invalid, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_DOMAIN_PREDICATE);
+    let implicit: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8;4]::Text requires |bytes|::valid_utf8(@self[..]); machine f() { let text: [u8;4] in Text = \"quit\"; }";
+    require_true(!compile_and_check_mono(implicit, tokens, program, mono, ir, state) && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH);
+    let wrong_length: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8;4]::Text requires |bytes|::valid_utf8(@self[..]); machine f() { let text: [u8;4] in Text = \"quit!\" as +Text; }";
+    require_true(!compile_and_check_mono(wrong_length, tokens, program, mono, ir, state));
+    let valid_parameter: @[u8] = "machine f(input:[u8;4]) { let text:[u8;4] = input; }";
+    require_true(compile_and_check_mono(valid_parameter, tokens, program, mono, ir, state) && state.ok);
+    let wrong_parameter: @[u8] = "machine f(input:[u8;5]) { let text:[u8;4] = input; }";
+    require_true(!compile_and_check_mono(wrong_parameter, tokens, program, mono, ir, state));
+    let wrong_element: @[u8] = "machine f(input:[u16;4]) { let text:[u8;4] = input; }";
+    require_true(!compile_and_check_mono(wrong_element, tokens, program, mono, ir, state));
+    let valid_call: @[u8] = "machine build() -> [u8;4] { let value:[u8;4] = \"quit\"; value } machine f() { let text:[u8;4] = build(); }";
+    require_true(compile_and_check_mono(valid_call, tokens, program, mono, ir, state) && state.ok);
+    let wrong_call: @[u8] = "machine build() -> [u8;5] { let value:[u8;5] = \"quit!\"; value } machine f() { let text:[u8;4] = build(); }";
+    require_true(!compile_and_check_mono(wrong_call, tokens, program, mono, ir, state));
+}
+
+machine check_scaled_call_bound(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "machine add(index:u64,total:u64,cost:u64) requires index<12 requires total<=index*1000000 requires cost<=1000000 { score(index+1,total+cost); } machine score(index:u64,total:u64) requires index<=12 requires total<=index*1000000 {}";
+    require_true(compile_and_check_mono(valid, tokens, program, mono, ir, state) && state.ok);
+    let commuted: @[u8] = "machine advance(count:u64,total:u64,cost:u64) requires count<=20 requires total<=17*count requires cost<=34 { accept(2+count,cost+total); } machine accept(count:u64,total:u64) requires count<=22 requires total<=17*count {}";
+    require_true(compile_and_check_mono(commuted, tokens, program, mono, ir, state) && state.ok);
+    let excessive: @[u8] = "machine advance(count:u64,total:u64,cost:u64) requires count<=20 requires total<=17*count requires cost<=35 { accept(2+count,cost+total); } machine accept(count:u64,total:u64) requires count<=22 requires total<=17*count {}";
+    require_true(!compile_and_check_mono(excessive, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let wrong_subject: @[u8] = "machine advance(count:u64,other:u64,total:u64,cost:u64) requires count<=20 requires other<=20 requires total<=17*count requires cost<=34 { accept(2+other,cost+total); } machine accept(count:u64,total:u64) requires count<=22 requires total<=17*count {}";
+    require_true(!compile_and_check_mono(wrong_subject, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let changed_scale: @[u8] = "machine advance(count:u64,total:u64,cost:u64) requires count<=20 requires total<=18*count requires cost<=34 { accept(2+count,cost+total); } machine accept(count:u64,total:u64) requires count<=22 requires total<=17*count {}";
+    require_true(!compile_and_check_mono(changed_scale, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let unrelated_total: @[u8] = "machine advance(count:u64,other:u64,total:u64,cost:u64) requires count<=20 requires other<=1000 requires total<=17*count requires cost<=34 { accept(2+count,cost+other); } machine accept(count:u64,total:u64) requires count<=22 requires total<=17*count {}";
+    require_true(!compile_and_check_mono(unrelated_total, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine check_generic_ordering_argument(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid_generic: @[u8] = "data Heap<T> { items: [T; 16]; length: u64; } data Order<T> = machine(left:@T,right:@T) -> bool; machine less(left:@u64,right:@u64) -> bool { $left < $right } machine pick<T [copy], const Less: Order<T>>(h:@mutable Heap<T>,left:u64,right:u64) -> u64 requires left<16 requires right<16 { match Less(@h.items[right],@h.items[left]) {true -> right, _ -> left} } machine main() -> u64 { mutable heap:Heap<u64>; pick::<u64,less>(@mutable heap,0,1) }";
+    require_true(compile_and_check_mono(valid_generic, tokens, program, mono, ir, state) && state.ok);
+    let wrong_bound: @[u8] = "data Heap<T> { items: [T; 16]; length: u64; } data Order<T> = machine(left:@T,right:@T) -> bool; machine less(left:@u64,right:@u64) -> bool { $left < $right } machine pick<T [copy], const Less: Order<T>>(h:@mutable Heap<T>,left:u64,right:u64) -> u64 requires left<16 requires right<17 { match Less(@h.items[right],@h.items[left]) {true -> right, _ -> left} } machine main() -> u64 { mutable heap:Heap<u64>; pick::<u64,less>(@mutable heap,0,1) }";
+    require_true(!compile_and_check_mono(wrong_bound, tokens, program, mono, ir, state));
+}
+
 machine check_projected_record_calls(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
