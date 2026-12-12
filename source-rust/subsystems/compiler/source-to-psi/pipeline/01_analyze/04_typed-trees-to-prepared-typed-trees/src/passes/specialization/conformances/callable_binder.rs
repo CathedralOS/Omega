@@ -20,8 +20,6 @@ use symbols::SymbolHandle;
 pub(super) enum Bound {
     /// An enclosing type parameter, bound at this call.
     Type(TypeReferenceHandle),
-    /// The binder's type parameter, matched by the callback's own one.
-    Parameter(SymbolHandle),
 }
 
 /// The callback must refine the published binder (generics.md). This checks
@@ -189,13 +187,6 @@ pub(super) fn binder_shape(
     {
         return Err(refuse("its static parameters do not match the binder's"));
     }
-    let mut map = bound.to_vec();
-    map.extend(
-        required_parameters
-            .iter()
-            .zip(&supplied_parameters)
-            .map(|(required, supplied)| (required.symbol, Bound::Parameter(supplied.symbol))),
-    );
     let entry = program
         .machine_states(machine)
         .first()
@@ -209,30 +200,19 @@ pub(super) fn binder_shape(
             supplied.len()
         )));
     }
-    let substitutions = map
+    let substitutions = bound
         .iter()
-        .filter_map(|(parameter, bound)| match bound {
-            Bound::Type(actual) => Some((*parameter, *actual)),
-            Bound::Parameter(_) => None,
+        .map(|&(parameter, Bound::Type(actual))| (parameter, actual))
+        .collect::<Vec<_>>();
+    let corresponding_parameters = required_parameters
+        .iter()
+        .zip(&supplied_parameters)
+        .map(|(required_parameter, supplied_parameter)| {
+            (required_parameter.symbol, supplied_parameter.symbol)
         })
         .collect::<Vec<_>>();
-    let corresponding_parameters = map
-        .iter()
-        .filter_map(|(parameter, bound)| match bound {
-            Bound::Parameter(supplied) => Some((*parameter, *supplied)),
-            Bound::Type(_) => None,
-        })
-        .collect::<Vec<_>>();
-    let required_binders = corresponding_parameters
-        .iter()
-        .enumerate()
-        .map(|(position, (binder, _))| (*binder, format!("$T{position}")))
-        .collect::<Vec<_>>();
-    let supplied_binders = corresponding_parameters
-        .iter()
-        .enumerate()
-        .map(|(position, (_, callback))| (*callback, format!("$T{position}")))
-        .collect::<Vec<_>>();
+    let mut carrier_binders: Option<(Vec<(SymbolHandle, String)>, Vec<(SymbolHandle, String)>)> =
+        None;
     for (supplied, required) in supplied_parameters.iter().zip(required_parameters) {
         let matched = match (&supplied.kind, &required.kind) {
             (TypeParameterKind::Type, TypeParameterKind::Type) => properties_match(
@@ -267,9 +247,24 @@ pub(super) fn binder_shape(
                             "a callback binder's static parameter type could not be compared",
                         ));
                     }
+                    let (required_binders, supplied_binders) =
+                        carrier_binders.get_or_insert_with(|| {
+                            let mut required_names =
+                                Vec::with_capacity(corresponding_parameters.len());
+                            let mut supplied_names =
+                                Vec::with_capacity(corresponding_parameters.len());
+                            for (position, &(binder_symbol, callback_symbol)) in
+                                corresponding_parameters.iter().enumerate()
+                            {
+                                let label = format!("$T{position}");
+                                required_names.push((binder_symbol, label.clone()));
+                                supplied_names.push((callback_symbol, label));
+                            }
+                            (required_names, supplied_names)
+                        });
                     let required_identity = program.type_identity(
                         crate::source_state::type_identity::TypeIdentityRequest {
-                            binders: &required_binders,
+                            binders: required_binders,
                             substitutions: &substitutions,
                             ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
                                 *required_carrier,
@@ -278,7 +273,7 @@ pub(super) fn binder_shape(
                     );
                     let supplied_identity = program.type_identity(
                         crate::source_state::type_identity::TypeIdentityRequest {
-                            binders: &supplied_binders,
+                            binders: supplied_binders,
                             ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
                                 *supplied_carrier,
                             )
@@ -376,7 +371,10 @@ fn admits_types_only(
                 *root,
                 crate::source_state::SubtreeEdges::default(),
                 |_, node| {
-                    types_only &= matches!(
+                    if !types_only {
+                        return;
+                    }
+                    types_only = matches!(
                         node,
                         ExpressionNode::TypeExpression(_)
                             | ExpressionNode::Boolean(_)
@@ -550,5 +548,121 @@ mod tests {
             Some(&[shared, exclusive])
         ));
         assert!(properties_match(&program, &required, &supplied, Some(&[])));
+    }
+
+    #[test]
+    fn callback_binder_compares_const_carriers_and_rejects_effect_widening() {
+        use crate::source_state::name::Identifier;
+        use crate::source_state::state::State;
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+
+        let mut symbols = SymbolTableBuilder::default();
+        let owner = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("owner"));
+        let callback = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("callback"));
+        let req_type = symbols.insert_root(SymbolKind::TypeParameter, SymbolNameRef::Static("T"));
+        let sup_type = symbols.insert_root(SymbolKind::TypeParameter, SymbolNameRef::Static("U"));
+        let req_const = symbols.insert_root(SymbolKind::TypeParameter, SymbolNameRef::Static("N"));
+        let sup_const = symbols.insert_root(SymbolKind::TypeParameter, SymbolNameRef::Static("M"));
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let unit = program.type_reference_table.insert(TypeReferenceNode::Unit);
+        let req_carrier = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol: req_type,
+                name: Identifier::from("T"),
+            });
+        let sup_carrier = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol: sup_type,
+                name: Identifier::from("U"),
+            });
+        let binder = StateSignature {
+            symbol: owner,
+            type_parameters: program.data_type_parameters.insert_many([
+                TypeParameter {
+                    symbol: req_type,
+                    name: Identifier::from("T"),
+                    kind: TypeParameterKind::Type,
+                    ..Default::default()
+                },
+                TypeParameter {
+                    symbol: req_const,
+                    name: Identifier::from("N"),
+                    kind: TypeParameterKind::Const {
+                        type_reference: req_carrier,
+                    },
+                    ..Default::default()
+                },
+            ]),
+            return_type: unit,
+            ..Default::default()
+        };
+        let mut matching = Machine {
+            symbol: callback,
+            name: Identifier::from("callback"),
+            type_parameters: program.data_type_parameters.insert_many([
+                TypeParameter {
+                    symbol: sup_type,
+                    name: Identifier::from("U"),
+                    kind: TypeParameterKind::Type,
+                    ..Default::default()
+                },
+                TypeParameter {
+                    symbol: sup_const,
+                    name: Identifier::from("M"),
+                    kind: TypeParameterKind::Const {
+                        type_reference: sup_carrier,
+                    },
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        };
+        program.push_machine_state(
+            &mut matching,
+            State {
+                symbol: callback,
+                return_type: unit,
+                ..Default::default()
+            },
+        );
+        program.push_machine(matching.clone());
+        assert!(satisfies_binder(&program, &binder, &matching, "test", &[], None).is_ok());
+
+        // Suspending callback fails against a non-suspending binder.
+        let mut suspending = matching.clone();
+        suspending.suspends = true;
+        assert!(matches!(
+            satisfies_binder(&program, &binder, &suspending, "test", &[], None),
+            Err(Stop::Rejected(message)) if message.contains("suspend or block")
+        ));
+
+        // Mismatched const carrier fails static parameter comparison.
+        let mut mismatched_carrier = matching;
+        mismatched_carrier.type_parameters = program.data_type_parameters.insert_many([
+            TypeParameter {
+                symbol: sup_type,
+                name: Identifier::from("U"),
+                kind: TypeParameterKind::Type,
+                ..Default::default()
+            },
+            TypeParameter {
+                symbol: sup_const,
+                name: Identifier::from("M"),
+                kind: TypeParameterKind::Const {
+                    type_reference: unit,
+                },
+                ..Default::default()
+            },
+        ]);
+        assert!(matches!(
+            satisfies_binder(&program, &binder, &mismatched_carrier, "test", &[], None),
+            Err(Stop::Rejected(message)) if message.contains("static parameters")
+        ));
     }
 }
