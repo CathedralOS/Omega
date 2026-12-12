@@ -153,6 +153,7 @@ pub(super) fn expression_candidates(
     type_predicates: &SortedExpressionHandles,
     type_operands: &SortedExpressionHandles,
     contract_clause_expressions: &SortedExpressionHandles,
+    path_scratch: &mut Vec<StaticArgumentStep>,
     candidates: &mut Vec<Candidate>,
 ) -> Result<(), Diagnostic> {
     let expressions = &program.tables.bodies.expressions;
@@ -171,35 +172,32 @@ pub(super) fn expression_candidates(
             })
         }
         ExpressionNode::Call(call) => {
-            let unbound_contract_call = !call.target_symbol.is_valid()
-                && !call.receiver.is_valid()
-                && contract_clause_expressions.contains(expression)
-                && matches!(
-                    program
-                        .symbols
-                        .lookup_top_level_by_name_and_kinds_from_source_matching(
-                            call.target.as_str(),
-                            super::super::ANY_DECLARATION_LOOKUP_KINDS,
-                            call.target.source_span(),
-                            |_| true,
-                        ),
-                    SymbolLookup::NotFound
-                );
-            let data_layout_query =
-                language_core::data_layout_queries::is_data_layout_query_spelling(
+            if call.operational_acknowledgement.origin
+                == language_core::CallOperationalAcknowledgementOrigin::Source
+                && !call.callback_result_relation.is_valid()
+                && !language_core::data_layout_queries::is_data_layout_query_spelling(
                     call.target.as_str(),
                     call.target_symbol.is_valid(),
                     call.receiver.is_valid(),
-                );
-            if call.operational_acknowledgement.origin
-                == language_core::CallOperationalAcknowledgementOrigin::Source
-                && !unbound_contract_call
-                && !data_layout_query
-                && !call.callback_result_relation.is_valid()
+                )
                 && !program
                     .symbols
                     .builtin_function_for_symbol(call.target_symbol)
                     .is_some_and(symbols::BuiltinFunction::is_source_special_form)
+                && !(!call.target_symbol.is_valid()
+                    && !call.receiver.is_valid()
+                    && contract_clause_expressions.contains(expression)
+                    && matches!(
+                        program
+                            .symbols
+                            .lookup_top_level_by_name_and_kinds_from_source_matching(
+                                call.target.as_str(),
+                                super::super::ANY_DECLARATION_LOOKUP_KINDS,
+                                call.target.source_span(),
+                                |_| true,
+                            ),
+                        SymbolLookup::NotFound
+                    ))
             {
                 candidates.push(Candidate {
                     argument_path: None,
@@ -209,16 +207,20 @@ pub(super) fn expression_candidates(
                     target: resolved_or_late(call.target_symbol, LateBinding::CheckedCall),
                 });
             }
-            collect_static_argument_candidates(
-                program,
-                expression,
-                &call.machine_arguments,
-                &[],
-                BuildOperation::from_call_target(call.target.as_str())
-                    .is_some_and(BuildOperation::selects_product_declarations)
-                    && !call.target_symbol.is_valid(),
-                candidates,
-            );
+            if !call.machine_arguments.is_empty() {
+                path_scratch.clear();
+                let defer_call_arguments = !call.target_symbol.is_valid()
+                    && BuildOperation::from_call_target(call.target.as_str())
+                        .is_some_and(BuildOperation::selects_product_declarations);
+                collect_static_argument_candidates(
+                    program,
+                    expression,
+                    &call.machine_arguments,
+                    path_scratch,
+                    defer_call_arguments,
+                    candidates,
+                );
+            }
         }
         ExpressionNode::Cast(cast) if !cast.semantic_domain.is_empty() => {
             let members = expressions.name_path_members(cast.semantic_domain);
@@ -308,11 +310,12 @@ pub(super) fn expression_candidates(
                             diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
                         )
                 })?;
+            path_scratch.clear();
             collect_static_argument_candidates(
                 program,
                 expression,
                 std::slice::from_ref(selected),
-                &[],
+                path_scratch,
                 false,
                 candidates,
             );
@@ -442,74 +445,85 @@ pub(super) fn collect_static_argument_candidates(
     program: &SymbolResolvedTrees,
     expression: ExpressionHandle,
     arguments: &[crate::source_resolved::expression::StaticMachineArgument],
-    parent_path: &[StaticArgumentStep],
+    path_scratch: &mut Vec<StaticArgumentStep>,
     defer_call_arguments: bool,
     candidates: &mut Vec<Candidate>,
 ) {
     for (position, argument) in arguments.iter().enumerate() {
-        let mut path = parent_path.to_vec();
-        path.push(StaticArgumentStep::Argument(position));
-        if has_authored_static_declaration(program, argument) {
-            candidates.push(Candidate {
-                argument_path: Some(path.clone()),
-                expression,
-                source_span: path_span(
-                    &argument.path,
-                    program.tables.bodies.expressions.source_span(expression),
-                ),
-                kind: static_argument_kind(program, argument.symbol),
-                target: if defer_call_arguments {
-                    CandidateTarget::LateBound(LateBinding::CheckedStaticArgument)
-                } else {
-                    resolved_or_late(argument.symbol, LateBinding::CheckedStaticArgument)
-                },
-            });
-        } else if let Some((source_span, symbol)) =
-            requirement_binding_static_argument_candidate(program, argument)
+        path_scratch.push(StaticArgumentStep::Argument(position));
+        collect_single_static_argument_candidate(
+            program,
+            expression,
+            argument,
+            path_scratch,
+            defer_call_arguments,
+            candidates,
+        );
+        path_scratch.pop();
+    }
+}
+
+fn collect_single_static_argument_candidate(
+    program: &SymbolResolvedTrees,
+    expression: ExpressionHandle,
+    argument: &crate::source_resolved::expression::StaticMachineArgument,
+    path_scratch: &mut Vec<StaticArgumentStep>,
+    defer_call_arguments: bool,
+    candidates: &mut Vec<Candidate>,
+) {
+    if has_authored_static_declaration(program, argument) {
+        candidates.push(Candidate {
+            argument_path: Some(path_scratch.clone()),
+            expression,
+            source_span: path_span(
+                &argument.path,
+                program.tables.bodies.expressions.source_span(expression),
+            ),
+            kind: static_argument_kind(program, argument.symbol),
+            target: if defer_call_arguments {
+                CandidateTarget::LateBound(LateBinding::CheckedStaticArgument)
+            } else {
+                resolved_or_late(argument.symbol, LateBinding::CheckedStaticArgument)
+            },
+        });
+    } else if let Some((source_span, symbol)) =
+        requirement_binding_static_argument_candidate(program, argument)
+    {
+        candidates.push(Candidate {
+            argument_path: Some(path_scratch.clone()),
+            expression,
+            source_span,
+            kind: Kind::StaticArgument,
+            target: if defer_call_arguments {
+                CandidateTarget::LateBound(LateBinding::CheckedStaticArgument)
+            } else {
+                resolved_or_late(symbol, LateBinding::CheckedStaticArgument)
+            },
+        });
+    }
+    if let Some(application) = &argument.application {
+        collect_static_argument_candidates(
+            program,
+            expression,
+            &application.arguments,
+            path_scratch,
+            defer_call_arguments,
+            candidates,
+        );
+        if application.member.is_valid()
+            && let Some(member) = body_expressions(program).static_member(application.member)
         {
-            candidates.push(Candidate {
-                argument_path: Some(path.clone()),
-                expression,
-                source_span,
-                kind: Kind::StaticArgument,
-                target: if defer_call_arguments {
-                    CandidateTarget::LateBound(LateBinding::CheckedStaticArgument)
-                } else {
-                    resolved_or_late(symbol, LateBinding::CheckedStaticArgument)
-                },
-            });
-        }
-        if let Some(application) = &argument.application {
-            collect_static_argument_candidates(
+            // A member is one operand, rather than another argument list.
+            path_scratch.push(StaticArgumentStep::Member);
+            collect_single_static_argument_candidate(
                 program,
                 expression,
-                &application.arguments,
-                &path,
+                member,
+                path_scratch,
                 defer_call_arguments,
                 candidates,
             );
-            if application.member.is_valid()
-                && let Some(member) = body_expressions(program).static_member(application.member)
-            {
-                let mut member_path = path.clone();
-                member_path.push(StaticArgumentStep::Member);
-                // A member is one operand, rather than another argument list.
-                let mut nested = Vec::new();
-                collect_static_argument_candidates(
-                    program,
-                    expression,
-                    std::slice::from_ref(member),
-                    &member_path,
-                    defer_call_arguments,
-                    &mut nested,
-                );
-                for candidate in &mut nested {
-                    if let Some(address) = &mut candidate.argument_path {
-                        address.remove(member_path.len());
-                    }
-                }
-                candidates.extend(nested);
-            }
+            path_scratch.pop();
         }
     }
 }
