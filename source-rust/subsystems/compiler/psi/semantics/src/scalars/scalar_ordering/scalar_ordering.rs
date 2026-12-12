@@ -122,8 +122,7 @@ impl State {
                     }),
             )
             .collect::<Vec<_>>();
-        candidates.sort_unstable();
-        candidates.dedup();
+        sort_dedup_if_needed(&mut candidates);
         let mut matching = candidates.into_iter().filter(|literal| {
             self.proves(Term::Value(value), Term::Unsigned(*literal), false)
                 && self.proves(Term::Unsigned(*literal), Term::Value(value), false)
@@ -139,6 +138,14 @@ impl State {
         };
         if !valid(left) || !valid(right) {
             return false;
+        }
+        if left == right && !strict {
+            return true;
+        }
+        if let (Term::Unsigned(left_value), Term::Unsigned(right_value)) = (left, right)
+            && ((!strict && left_value <= right_value) || (strict && left_value < right_value))
+        {
+            return true;
         }
         let mut constants = Vec::new();
         for relation in &self.relations {
@@ -160,8 +167,7 @@ impl State {
         if let Term::Unsigned(value) = right {
             constants.push(value);
         }
-        constants.sort_unstable();
-        constants.dedup();
+        sort_dedup_if_needed(&mut constants);
         let mut pending = vec![(left, false)];
         let mut visited = Vec::new();
         while let Some((term, already_strict)) = pending.pop() {
@@ -174,9 +180,12 @@ impl State {
             visited.push((term, already_strict));
             match term {
                 Term::Unsigned(literal) => {
-                    let start = constants.partition_point(|other| *other < literal);
-                    for &other in &constants[start..] {
-                        pending.push((Term::Unsigned(other), already_strict || literal < other));
+                    // Advancing only to the immediate next sorted constant
+                    // preserves exact transitive reachability across all larger
+                    // constants with O(C) edges instead of O(C^2).
+                    let next_constant_index = constants.partition_point(|other| *other <= literal);
+                    if let Some(&next_constant) = constants.get(next_constant_index) {
+                        pending.push((Term::Unsigned(next_constant), true));
                     }
                     for &(value, lit) in &self.literals {
                         if u64::try_from(lit).ok() == Some(literal) {
@@ -252,8 +261,7 @@ impl State {
                 self.relations.push(relation);
             }
         }
-        self.relations.sort_unstable();
-        self.relations.dedup();
+        sort_dedup_if_needed(&mut self.relations);
     }
 
     fn after(&self, step: &Step) -> Self {
@@ -409,58 +417,56 @@ impl State {
         }
         if edge.parameters.is_empty() {
             source.storage.clear();
-            source.relations.sort_unstable();
-            source.relations.dedup();
-            source.comparisons.sort_unstable();
-            source.comparisons.dedup();
-            source.types.sort_unstable();
-            source.types.dedup();
-            source.literals.sort_unstable();
-            source.literals.dedup();
+            sort_dedup_if_needed(&mut source.relations);
+            sort_dedup_if_needed(&mut source.comparisons);
+            sort_dedup_if_needed(&mut source.types);
+            sort_dedup_if_needed(&mut source.literals);
             return source;
         }
-        let aliases = |value| {
-            (!edge
+        fn for_each_alias(edge: &Edge, value: ValueId, mut visit: impl FnMut(ValueId)) {
+            if !edge
                 .parameters
                 .iter()
-                .any(|(parameter, _)| *parameter == value))
-            .then_some(value)
-            .into_iter()
-            .chain(edge.bindings.iter().filter_map(move |binding| {
-                (binding.argument == value).then_some(binding.parameter)
-            }))
-            .collect::<Vec<_>>()
-        };
+                .any(|(parameter, _)| *parameter == value)
+            {
+                visit(value);
+            }
+            for binding in &edge.bindings {
+                if binding.argument == value {
+                    visit(binding.parameter);
+                }
+            }
+        }
+        fn for_each_term_alias(edge: &Edge, term: Term, mut visit: impl FnMut(Term)) {
+            match term {
+                Term::Value(value) => {
+                    for_each_alias(edge, value, |alias| visit(Term::Value(alias)))
+                }
+                Term::Unsigned(_) => visit(term),
+            }
+        }
         let mut result = Self::default();
-        for (value, scalar_type) in &source.types {
-            for alias in aliases(*value) {
-                result.types.push((alias, *scalar_type));
-            }
+        for &(value, scalar_type) in &source.types {
+            for_each_alias(edge, value, |alias| result.types.push((alias, scalar_type)));
         }
-        for (value, literal) in &source.literals {
-            for alias in aliases(*value) {
-                result.literals.push((alias, *literal));
-            }
+        for &(value, literal) in &source.literals {
+            for_each_alias(edge, value, |alias| result.literals.push((alias, literal)));
         }
-        let term_aliases = |term| match term {
-            Term::Value(value) => aliases(value).into_iter().map(Term::Value).collect(),
-            Term::Unsigned(_) => vec![term],
-        };
         for relation in &source.relations {
-            for left in term_aliases(relation.left) {
-                for right in term_aliases(relation.right) {
+            for_each_term_alias(edge, relation.left, |left| {
+                for_each_term_alias(edge, relation.right, |right| {
                     result.relations.push(Relation {
                         left,
                         right,
                         strict: relation.strict,
                     });
-                }
-            }
+                });
+            });
         }
-        for (value, relation) in &source.comparisons {
-            for alias in aliases(*value) {
-                for left in term_aliases(relation.left) {
-                    for right in term_aliases(relation.right) {
+        for &(value, relation) in &source.comparisons {
+            for_each_alias(edge, value, |alias| {
+                for_each_term_alias(edge, relation.left, |left| {
+                    for_each_term_alias(edge, relation.right, |right| {
                         result.comparisons.push((
                             alias,
                             Relation {
@@ -469,20 +475,26 @@ impl State {
                                 strict: relation.strict,
                             },
                         ));
-                    }
-                }
-            }
+                    });
+                });
+            });
         }
-        result.relations.sort_unstable();
-        result.relations.dedup();
-        result.comparisons.sort_unstable();
-        result.comparisons.dedup();
-        result.types.sort_unstable();
-        result.types.dedup();
-        result.literals.sort_unstable();
-        result.literals.dedup();
+        sort_dedup_if_needed(&mut result.relations);
+        sort_dedup_if_needed(&mut result.comparisons);
+        sort_dedup_if_needed(&mut result.types);
+        sort_dedup_if_needed(&mut result.literals);
         result
     }
+}
+
+fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
+    if items.len() <= 1 || items.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    if !items.is_sorted() {
+        items.sort_unstable();
+    }
+    items.dedup();
 }
 
 pub struct ScalarOrdering {
@@ -507,13 +519,20 @@ impl ScalarOrdering {
             states: vec![None; steps.len()],
             steps,
         };
-        let mut sorted_positions = positions.clone();
-        sorted_positions.sort_unstable();
+        let has_duplicate_positions = if positions.windows(2).all(|pair| pair[0] < pair[1]) {
+            false
+        } else {
+            let mut sorted_positions = positions.clone();
+            if !sorted_positions.is_sorted() {
+                sorted_positions.sort_unstable();
+            }
+            sorted_positions.windows(2).any(|pair| pair[0] == pair[1])
+        };
         if result.steps.iter().any(|step| {
             step.successors
                 .iter()
                 .any(|edge| edge.target >= result.steps.len())
-        }) || sorted_positions.windows(2).any(|pair| pair[0] == pair[1])
+        }) || has_duplicate_positions
         {
             return result;
         }

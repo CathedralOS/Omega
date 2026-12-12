@@ -179,9 +179,13 @@ struct ScalarValues<'a>(Vec<&'a ValueDeclaration>);
 impl<'a> ScalarValues<'a> {
     fn new(machine: &'a TerminalMachine) -> Result<Self, ScalarQualificationError> {
         let mut rows: Vec<_> = values(machine).collect();
-        rows.sort_unstable_by_key(|value| value.id);
-        if rows.windows(2).any(|pair| pair[0].id == pair[1].id) {
-            return malformed("scalar transfer has duplicate value declarations");
+        if rows.len() > 1 && !rows.windows(2).all(|pair| pair[0].id < pair[1].id) {
+            if !rows.is_sorted_by_key(|value| value.id) {
+                rows.sort_unstable_by_key(|value| value.id);
+            }
+            if rows.windows(2).any(|pair| pair[0].id == pair[1].id) {
+                return malformed("scalar transfer has duplicate value declarations");
+            }
         }
         Ok(Self(rows))
     }
@@ -326,7 +330,9 @@ fn scalar_zero_values(machine: &TerminalMachine) -> Vec<ValueId> {
             _ => None,
         })
         .collect();
-    zeros.sort_unstable();
+    if zeros.len() > 1 && !zeros.is_sorted() {
+        zeros.sort_unstable();
+    }
     zeros
 }
 
@@ -1209,7 +1215,9 @@ fn validate_arguments(
                     .filter(|row| row.argument_index as usize == index)
                     .map(|row| row.domain)
                     .collect();
-                required.sort_unstable();
+                if required.len() > 1 && !required.is_sorted() {
+                    required.sort_unstable();
+                }
                 if actual.scalar_type != *carrier
                     || qualification_domains(module, actual.qualifications)
                         != Some(required.as_slice())
@@ -1328,8 +1336,12 @@ fn map_structural_to_scalar_domains(
         }
         mapped.push(found.id);
     }
-    mapped.sort_unstable();
-    mapped.dedup();
+    if mapped.len() > 1 && !mapped.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !mapped.is_sorted() {
+            mapped.sort_unstable();
+        }
+        mapped.dedup();
+    }
     Ok(mapped)
 }
 
@@ -1844,9 +1856,13 @@ fn validate_bodies_into(
         .iter()
         .map(|set| set.domains.as_slice())
         .collect();
-    sets.sort_unstable();
-    if sets.windows(2).any(|pair| pair[0] == pair[1]) {
-        return malformed("scalar qualification catalog repeats an equivalent set");
+    if sets.len() > 1 && !sets.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !sets.is_sorted() {
+            sets.sort_unstable();
+        }
+        if sets.windows(2).any(|pair| pair[0] == pair[1]) {
+            return malformed("scalar qualification catalog repeats an equivalent set");
+        }
     }
     let types =
         crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
@@ -2492,7 +2508,9 @@ fn reorder_predicate_in_place(proposition: &mut Proposition) {
             for part in parts.iter_mut() {
                 reorder_predicate_in_place(part);
             }
-            parts.sort_unstable();
+            if parts.len() > 1 && !parts.is_sorted() {
+                parts.sort_unstable();
+            }
         }
         Proposition::Implication {
             premise,
