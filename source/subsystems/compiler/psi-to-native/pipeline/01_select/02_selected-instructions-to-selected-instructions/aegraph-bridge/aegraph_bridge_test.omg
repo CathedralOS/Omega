@@ -507,3 +507,77 @@ machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazard
     );
     require_true(!miss_prefix.found);
 }
+
+public machine test_collect_region_live_units_and_clobber_check(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    bufs.insts[0u64] = |rp|::BridgeInst {
+        id: 1u32,
+        kind: |rp|::BK_PURE,
+        op0: 0u32,
+        op1: 0u32,
+        op2: 0u32,
+        dst: 1u32,
+        use_count: 1u8,
+        has_dst: true,
+        cmp_imm: 0u64,
+        implicit_use_mask: 0u64,
+        implicit_def_mask: 0u64,
+        clobber_mask: 0u64,
+        is_eligible_pure: true
+    };
+    bufs.insts[1u64] = |rp|::BridgeInst {
+        id: 2u32,
+        kind: |rp|::BK_SELECT,
+        op0: 1u32,
+        op1: 0u32,
+        op2: 0u32,
+        dst: 2u32,
+        use_count: 1u8,
+        has_dst: true,
+        cmp_imm: 0u64,
+        implicit_use_mask: 4u64,
+        implicit_def_mask: 0u64,
+        clobber_mask: 0u64,
+        is_eligible_pure: true
+    };
+    bufs.insts[2u64] = |rp|::BridgeInst {
+        id: 3u32,
+        kind: |rp|::BK_PURE,
+        op0: 2u32,
+        op1: 0u32,
+        op2: 0u32,
+        dst: 3u32,
+        use_count: 1u8,
+        has_dst: true,
+        cmp_imm: 0u64,
+        implicit_use_mask: 0u64,
+        implicit_def_mask: 1u64,
+        clobber_mask: 0u64,
+        is_eligible_pure: true
+    };
+    bufs.live_after[0u64] = 0u64;
+    bufs.live_after[1u64] = 0u64;
+    bufs.live_after[2u64] = 0u64;
+    // Terminator reads unit bit 0 (mask 1). inst[2] defines bit 0, inst[1] reads bit 2 (mask 4).
+    let entry_live: u64 = |rp|::compute_live_implicit_units_masks(@bufs.insts[0u64..3u64], 3u64, 1u64, @mutable bufs.live_after[0u64..3u64]);
+    require_true(entry_live == 4u64);
+    require_true(bufs.live_after[2u64] == 1u64);
+    require_true(bufs.live_after[1u64] == 0u64);
+    require_true(bufs.live_after[0u64] == 4u64);
+
+    // Region [0..2) unions live_after[0..2) (4) | implicit_uses[0..2) (4) = 4.
+    let mask_02: u64 = |rp|::collect_region_live_unit_mask(@bufs.insts[0u64..3u64], @bufs.live_after[0u64..3u64], 0u64, 2u64);
+    require_true(mask_02 == 4u64);
+    // Region [0..3) also includes live_after[2] (1) -> 5.
+    let mask_03: u64 = |rp|::collect_region_live_unit_mask(@bufs.insts[0u64..3u64], @bufs.live_after[0u64..3u64], 0u64, 3u64);
+    require_true(mask_03 == 5u64);
+
+    require_true(|rp|::clobbers_live_unit_at(@bufs.live_after[0u64..3u64], 0u64, 4u64));
+    require_true(!|rp|::clobbers_live_unit_at(@bufs.live_after[0u64..3u64], 0u64, 1u64));
+    require_true(!|rp|::clobbers_live_unit_at(@bufs.live_after[0u64..3u64], 1u64, 5u64));
+    require_true(|rp|::clobbers_live_unit_at(@bufs.live_after[0u64..3u64], 2u64, 1u64));
+}

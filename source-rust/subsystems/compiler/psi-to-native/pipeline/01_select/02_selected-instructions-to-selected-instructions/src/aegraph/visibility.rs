@@ -15,7 +15,7 @@ pub(super) fn foldable_tail(
     definitions: &[u32],
     uses: &[u32],
     edge_arguments: &[bool],
-    live_after: &[Vec<RegisterUnitId>],
+    live_after: &LiveImplicitUnits,
     protected_foreign_ops: &[semantic_vocabulary::OperationId],
 ) -> Option<usize> {
     use SelectedInstructionKind::*;
@@ -60,10 +60,7 @@ pub(super) fn foldable_tail(
     if producer.vreg_uses().any(|source| {
         let index = source.0 as usize;
         definitions[index] != 1 || edge_arguments[index]
-    }) || producer
-        .clobbers
-        .iter()
-        .any(|unit| live_after[position].contains(unit))
+    }) || live_after.clobbers_live_at(position, &producer.clobbers)
     {
         return None;
     }
