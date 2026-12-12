@@ -65,3 +65,85 @@ fn selects_and_prunes_only_the_exact_subtree_at_identity_extremes() {
         );
     }
 }
+
+#[test]
+fn prune_rows_handles_empty_root_single_and_multi_child_subtrees() {
+    let field = StructuralFieldId::new(1).unwrap();
+    let mut rows = crate::storage::runtime_rows::RuntimeRows::new(None);
+    let root_empty = StructuralRuntimePlace::identity_start(42);
+    prune_rows(&mut rows, &root_empty);
+    assert!(rows.is_empty());
+
+    let child_zero = StructuralRuntimePlace {
+        opaque_identity: 42,
+        path: vec![StructuralPathSegment::FixedIndex(0)],
+    };
+    let child_one = StructuralRuntimePlace {
+        opaque_identity: 42,
+        path: vec![StructuralPathSegment::FixedIndex(1)],
+    };
+    let other_identity = StructuralRuntimePlace {
+        opaque_identity: 43,
+        path: vec![StructuralPathSegment::FixedIndex(0)],
+    };
+
+    rows.insert(
+        StructuralScalarRuntimeField::member(child_zero.clone(), field),
+        10u32,
+    )
+    .unwrap();
+    rows.insert(
+        StructuralScalarRuntimeField {
+            parent: child_zero.clone(),
+            namespace: StructuralFieldNamespace::CasePayload,
+            field,
+        },
+        11,
+    )
+    .unwrap();
+    rows.insert(
+        StructuralScalarRuntimeField::member(child_one.clone(), field),
+        20,
+    )
+    .unwrap();
+    rows.insert(
+        StructuralScalarRuntimeField::member(other_identity.clone(), field),
+        30,
+    )
+    .unwrap();
+
+    // Multi-child subtree prune under non-empty path preserves sibling and other identity.
+    prune_rows(&mut rows, &child_zero);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.get(&StructuralScalarRuntimeField::member(
+            child_one.clone(),
+            field
+        )),
+        Some(&20)
+    );
+    assert_eq!(
+        rows.get(&StructuralScalarRuntimeField::member(
+            other_identity.clone(),
+            field
+        )),
+        Some(&30)
+    );
+
+    // Single-child subtree prune under non-empty path.
+    prune_rows(&mut rows, &child_one);
+    assert_eq!(rows.len(), 1);
+
+    // Root-path prune uses direct range extraction and leaves other identities untouched.
+    rows.insert(
+        StructuralScalarRuntimeField::member(child_zero.clone(), field),
+        99,
+    )
+    .unwrap();
+    prune_rows(&mut rows, &root_empty);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows.get(&StructuralScalarRuntimeField::member(other_identity, field)),
+        Some(&30)
+    );
+}
