@@ -111,6 +111,7 @@ machine is_falsehood(
 
 data CopyResult [copy] {
     ok: bool;
+    short_circuited: bool;
     written: u64;
 }
 
@@ -119,66 +120,88 @@ machine copy_filtered_children_loop(
     node_count: u64,
     items: @[u64],
     item_count: u64,
+    short_circuit_kind: u64,
     skip_kind: u64,
     children: @mutable [u64],
     child_start: u64,
     idx: u64,
-    written: u64
+    written: u64,
+    overflowed: bool
 ) -> CopyResult
     requires item_count <= items.length
     requires idx <= item_count
     requires written <= idx
     requires child_start <= children.length
-    terminates?
+    terminates by item_count - idx
 {
     match idx < item_count {
-        false -> CopyResult { ok: true, written: written },
+        false -> CopyResult { ok: !overflowed, short_circuited: false, written: written },
         true -> {
             let item: u64 = items[idx];
-            let keep: bool = match item < node_count && item < nodes.length {
-                true -> nodes[item].kind != skip_kind,
-                false -> true
+            let has_node: bool = item < node_count && item < nodes.length;
+            let hit_short: bool = match has_node {
+                true -> nodes[item].kind == short_circuit_kind,
+                false -> false
             };
-            match keep {
-                false -> copy_filtered_children_loop(nodes, node_count, items, item_count, skip_kind, children, child_start, idx + 1u64, written),
-                true -> {
-                    let remaining: u64 = children.length - child_start;
-                    match written < remaining {
-                        false -> CopyResult { ok: false, written: 0u64 },
+            match hit_short {
+                true -> CopyResult { ok: true, short_circuited: true, written: 0u64 },
+                false -> {
+                    let keep: bool = match has_node {
+                        true -> nodes[item].kind != skip_kind,
+                        false -> true
+                    };
+                    match keep {
+                        false ->
+                            copy_filtered_children_loop(
+                                nodes,
+                                node_count,
+                                items,
+                                item_count,
+                                short_circuit_kind,
+                                skip_kind,
+                                children,
+                                child_start,
+                                idx + 1u64,
+                                written,
+                                overflowed
+                            ),
                         true -> {
-                            children[child_start + written] = item;
-                            copy_filtered_children_loop(nodes, node_count, items, item_count, skip_kind, children, child_start, idx + 1u64, written + 1u64)
+                            let remaining: u64 = children.length - child_start;
+                            match !overflowed && written < remaining {
+                                false ->
+                                    copy_filtered_children_loop(
+                                        nodes,
+                                        node_count,
+                                        items,
+                                        item_count,
+                                        short_circuit_kind,
+                                        skip_kind,
+                                        children,
+                                        child_start,
+                                        idx + 1u64,
+                                        written,
+                                        true
+                                    ),
+                                true -> {
+                                    children[child_start + written] = item;
+                                    copy_filtered_children_loop(
+                                        nodes,
+                                        node_count,
+                                        items,
+                                        item_count,
+                                        short_circuit_kind,
+                                        skip_kind,
+                                        children,
+                                        child_start,
+                                        idx + 1u64,
+                                        written + 1u64,
+                                        false
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-machine any_item_has_kind_loop(
-    nodes: @[PropNode],
-    node_count: u64,
-    items: @[u64],
-    item_count: u64,
-    target_kind: u64,
-    idx: u64
-) -> bool
-    requires item_count <= items.length
-    requires idx <= item_count
-    terminates?
-{
-    match idx < item_count {
-        false -> false,
-        true -> {
-            let item: u64 = items[idx];
-            let hit: bool = match item < node_count && item < nodes.length {
-                true -> nodes[item].kind == target_kind,
-                false -> false
-            };
-            match hit {
-                true -> true,
-                false -> any_item_has_kind_loop(nodes, node_count, items, item_count, target_kind, idx + 1u64)
             }
         }
     }
@@ -193,50 +216,64 @@ public machine build_all_props(
     item_count: u64
 ) -> PropBuild
     requires item_count <= items.length
-    terminates?
 {
-    match any_item_has_kind_loop(nodes, node_count, items, item_count, PROP_FALSEHOOD, 0u64) {
+    let init_overflow: bool = child_count > children.length;
+    let safe_start: u64 = match init_overflow {
+        false -> child_count,
+        true -> children.length
+    };
+    let copied: CopyResult = copy_filtered_children_loop(
+        nodes,
+        node_count,
+        items,
+        item_count,
+        PROP_FALSEHOOD,
+        PROP_TRUTH,
+        children,
+        safe_start,
+        0u64,
+        0u64,
+        init_overflow
+    );
+    match copied.short_circuited {
         true -> push_falsehood(nodes, node_count, child_count),
         false ->
-            match child_count <= children.length {
+            match copied.ok {
                 false -> PropBuild {
                         status: FIXED_ERR_ARENA_OVERFLOW,
                         node_count: node_count,
                         child_count: child_count,
                         root: 0u64
                     },
-                true -> {
-                    let copied: CopyResult = copy_filtered_children_loop(nodes, node_count, items, item_count, PROP_TRUTH, children, child_count, 0u64, 0u64);
-                    match copied.ok {
-                        false -> PropBuild {
-                                status: FIXED_ERR_ARENA_OVERFLOW,
-                                node_count: node_count,
-                                child_count: child_count,
-                                root: 0u64
-                            },
-                        true ->
-                            match copied.written == 0u64 {
-                                true -> push_truth(nodes, node_count, child_count),
-                                false ->
-                                    match copied.written == 1u64 {
-                                        true ->
-                                            match child_count < children.length {
-                                                true ->
-                                                    PropBuild {
-                                                        status: FIXED_OK,
-                                                        node_count: node_count,
-                                                        child_count: child_count,
-                                                        root: children[child_count]
-                                                    },
-                                                false ->
-                                                    PropBuild {
-                                                        status: FIXED_ERR_ARENA_OVERFLOW,
-                                                        node_count: node_count,
-                                                        child_count: child_count,
-                                                        root: 0u64
-                                                    }
+                true ->
+                    match copied.written == 0u64 {
+                        true -> push_truth(nodes, node_count, child_count),
+                        false ->
+                            match copied.written == 1u64 {
+                                true ->
+                                    match child_count < children.length {
+                                        true -> PropBuild {
+                                                status: FIXED_OK,
+                                                node_count: node_count,
+                                                child_count: child_count,
+                                                root: children[child_count]
                                             },
-                                        false -> {
+                                        false -> PropBuild {
+                                                status: FIXED_ERR_ARENA_OVERFLOW,
+                                                node_count: node_count,
+                                                child_count: child_count,
+                                                root: 0u64
+                                            }
+                                    },
+                                false ->
+                                    match child_count <= children.length {
+                                        false -> PropBuild {
+                                                status: FIXED_ERR_ARENA_OVERFLOW,
+                                                node_count: node_count,
+                                                child_count: child_count,
+                                                root: 0u64
+                                            },
+                                        true -> {
                                             let remaining: u64 = children.length - child_count;
                                             match copied.written <= remaining {
                                                 false ->
@@ -258,7 +295,6 @@ public machine build_all_props(
                                     }
                             }
                     }
-                }
             }
     }
 }
@@ -272,60 +308,64 @@ public machine build_any_props(
     item_count: u64
 ) -> PropBuild
     requires item_count <= items.length
-    terminates?
 {
-    match any_item_has_kind_loop(nodes, node_count, items, item_count, PROP_TRUTH, 0u64) {
+    let init_overflow: bool = child_count > children.length;
+    let safe_start: u64 = match init_overflow {
+        false -> child_count,
+        true -> children.length
+    };
+    let copied: CopyResult = copy_filtered_children_loop(
+        nodes,
+        node_count,
+        items,
+        item_count,
+        PROP_TRUTH,
+        PROP_FALSEHOOD,
+        children,
+        safe_start,
+        0u64,
+        0u64,
+        init_overflow
+    );
+    match copied.short_circuited {
         true -> push_truth(nodes, node_count, child_count),
         false ->
-            match child_count <= children.length {
+            match copied.ok {
                 false -> PropBuild {
                         status: FIXED_ERR_ARENA_OVERFLOW,
                         node_count: node_count,
                         child_count: child_count,
                         root: 0u64
                     },
-                true -> {
-                    let copied: CopyResult = copy_filtered_children_loop(
-                        nodes,
-                        node_count,
-                        items,
-                        item_count,
-                        PROP_FALSEHOOD,
-                        children,
-                        child_count,
-                        0u64,
-                        0u64
-                    );
-                    match copied.ok {
-                        false -> PropBuild {
-                                status: FIXED_ERR_ARENA_OVERFLOW,
-                                node_count: node_count,
-                                child_count: child_count,
-                                root: 0u64
-                            },
-                        true ->
-                            match copied.written == 0u64 {
-                                true -> push_falsehood(nodes, node_count, child_count),
-                                false ->
-                                    match copied.written == 1u64 {
-                                        true ->
-                                            match child_count < children.length {
-                                                true ->
-                                                    PropBuild {
-                                                        status: FIXED_OK,
-                                                        node_count: node_count,
-                                                        child_count: child_count,
-                                                        root: children[child_count]
-                                                    },
-                                                false ->
-                                                    PropBuild {
-                                                        status: FIXED_ERR_ARENA_OVERFLOW,
-                                                        node_count: node_count,
-                                                        child_count: child_count,
-                                                        root: 0u64
-                                                    }
+                true ->
+                    match copied.written == 0u64 {
+                        true -> push_falsehood(nodes, node_count, child_count),
+                        false ->
+                            match copied.written == 1u64 {
+                                true ->
+                                    match child_count < children.length {
+                                        true -> PropBuild {
+                                                status: FIXED_OK,
+                                                node_count: node_count,
+                                                child_count: child_count,
+                                                root: children[child_count]
                                             },
-                                        false -> {
+                                        false -> PropBuild {
+                                                status: FIXED_ERR_ARENA_OVERFLOW,
+                                                node_count: node_count,
+                                                child_count: child_count,
+                                                root: 0u64
+                                            }
+                                    },
+                                false ->
+                                    match child_count <= children.length {
+                                        false -> PropBuild {
+                                                status: FIXED_ERR_ARENA_OVERFLOW,
+                                                node_count: node_count,
+                                                child_count: child_count,
+                                                root: 0u64
+                                            },
+                                        true -> {
                                             let remaining: u64 = children.length - child_count;
                                             match copied.written <= remaining {
                                                 false ->
@@ -347,7 +387,6 @@ public machine build_any_props(
                                     }
                             }
                     }
-                }
             }
     }
 }
@@ -376,9 +415,7 @@ public machine build_within(
     position: u64,
     low: u64,
     high: u64
-) -> PropBuild
-    terminates?
-{
+) -> PropBuild {
     match position >= length {
         true -> push_falsehood(nodes, node_count, child_count),
         false ->
@@ -435,9 +472,7 @@ machine build_continuation(
     child_count: u64,
     length: u64,
     position: u64
-) -> PropBuild
-    terminates?
-{
+) -> PropBuild {
     build_within(nodes, children, node_count, child_count, length, position, 128u64, 191u64)
 }
 
@@ -449,9 +484,7 @@ machine build_continuations_2(
     child_count: u64,
     length: u64,
     start: u64
-) -> PropBuild
-    terminates?
-{
+) -> PropBuild {
     match length < 2u64 || start > length - 2u64 {
         true -> push_falsehood(nodes, node_count, child_count),
         false -> {
@@ -482,9 +515,7 @@ machine build_continuations_3(
     child_count: u64,
     length: u64,
     start: u64
-) -> PropBuild
-    terminates?
-{
+) -> PropBuild {
     match length < 3u64 || start > length - 3u64 {
         true -> push_falsehood(nodes, node_count, child_count),
         false -> {
@@ -524,7 +555,6 @@ machine build_utf8_byte_rules(
     idx: u64
 ) -> PropBuild
     requires idx < length
-    terminates?
 {
     mutable byte_rules: [u64; 9];
 
@@ -726,7 +756,6 @@ machine build_utf8_byte_rules_part2(
     byte_rules: @mutable [u64; 9]
 ) -> PropBuild
     requires idx < length
-    terminates?
 {
     // Rule 5: Four-byte lead F0..F4 -> 3 continuations.
     let r5p: PropBuild = build_within(nodes, children, node_count, child_count, length, idx, 240u64, 244u64);
@@ -835,7 +864,6 @@ machine build_utf8_claimed_rule(
     byte_rules: @mutable [u64; 9]
 ) -> PropBuild
     requires idx < length
-    terminates?
 {
     let cont_i: PropBuild = build_continuation(nodes, children, node_count, child_count, length, idx);
     match cont_i.status != FIXED_OK {
@@ -1047,7 +1075,7 @@ machine build_byte_range_loop(
 ) -> PropBuild
     requires length <= scratch.length
     requires idx <= length
-    terminates?
+    terminates by length - idx
 {
     match idx < length {
         false -> build_all_props(nodes, children, node_count, child_count, scratch, length),
@@ -1075,7 +1103,7 @@ machine build_utf8_loop(
 ) -> PropBuild
     requires length <= scratch.length
     requires idx <= length
-    terminates?
+    terminates by length - idx
 {
     match idx < length {
         false -> build_all_props(nodes, children, node_count, child_count, scratch, length),
@@ -1098,9 +1126,7 @@ public machine fixed_byte_predicate_clause(
     nodes: @mutable [PropNode],
     children: @mutable [u64],
     scratch: @mutable [u64]
-) -> PropBuild
-    terminates?
-{
+) -> PropBuild {
     match desc.is_readable_array {
         false -> PropBuild {
                 status: FIXED_ERR_NOT_BYTE_ARRAY,
@@ -1166,7 +1192,7 @@ machine eval_all_children_loop(
 ) -> bool
     requires idx <= count
     requires node_idx <= vals.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> true,
@@ -1206,7 +1232,7 @@ machine eval_any_children_loop(
 ) -> bool
     requires idx <= count
     requires node_idx <= vals.length
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> false,
@@ -1249,7 +1275,7 @@ machine eval_arena_loop(
     requires limit <= nodes.length
     requires limit <= vals.length
     requires idx <= limit
-    terminates?
+    terminates by limit - idx
 {
     match idx < limit {
         false -> true,
@@ -1314,7 +1340,6 @@ public machine eval_prop(
     byte_len: u64
 ) -> bool
     requires byte_len <= bytes.length
-    terminates?
 {
     mutable vals: [bool; 512];
     match prop_id < node_count && node_count <= nodes.length && node_count <= vals.length {
@@ -1334,7 +1359,7 @@ machine oracle_ascii_loop(
 ) -> bool
     requires byte_len <= bytes.length
     requires idx <= byte_len
-    terminates?
+    terminates by byte_len - idx
 {
     match idx < byte_len {
         false -> true,
@@ -1353,7 +1378,7 @@ machine oracle_no_nul_loop(
 ) -> bool
     requires byte_len <= bytes.length
     requires idx <= byte_len
-    terminates?
+    terminates by byte_len - idx
 {
     match idx < byte_len {
         false -> true,
@@ -1378,7 +1403,7 @@ machine oracle_utf8_loop(
 ) -> bool
     requires byte_len <= bytes.length
     requires idx <= byte_len
-    terminates?
+    terminates by byte_len - idx
 {
     match idx < byte_len {
         false -> true,
@@ -1475,7 +1500,6 @@ public machine oracle_holds_for(
     byte_len: u64
 ) -> bool
     requires byte_len <= bytes.length
-    terminates?
 {
     match predicate == |obs|::PREDICATE_NON_EMPTY {
         true -> byte_len > 0u64,

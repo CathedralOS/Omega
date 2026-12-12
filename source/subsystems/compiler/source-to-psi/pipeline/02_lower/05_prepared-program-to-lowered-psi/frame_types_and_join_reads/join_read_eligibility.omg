@@ -41,9 +41,7 @@ public machine classify_join_read_eligibility(
     place_rows: @[PlaceHierarchyRow],
     leaf_place_handle: u32,
     branch_written_places: @[u32]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let basic_match: bool = context.is_integer_carrier && context.current_block_matches_join && context.root_identifier <= context.roots_before_split;
     match basic_match {
         false -> JOIN_READ_INELIGIBLE,
@@ -67,7 +65,8 @@ public machine classify_join_read_eligibility(
         values_before_split: u64,
         step_index: u64
     ) -> bool
-        terminates?
+        requires step_index <= projection_steps.length
+        terminates by projection_steps.length - step_index
     {
         transition step_index >= projection_steps.length {
             true -> true,
@@ -75,7 +74,7 @@ public machine classify_join_read_eligibility(
                 let step: JoinProjectionStep = projection_steps[step_index];
                 match step.is_runtime_index_step && step.selector_value_identifier > values_before_split {
                     true -> false,
-                    false -> all_selectors_dominate_split(projection_steps, values_before_split, step_index +% 1u64)
+                    false -> all_selectors_dominate_split(projection_steps, values_before_split, step_index + 1u64)
                 }
             }
         }
@@ -86,14 +85,15 @@ public machine classify_join_read_eligibility(
         target_place: u32,
         write_index: u64
     ) -> bool
-        terminates?
+        requires write_index <= branch_written_places.length
+        terminates by branch_written_places.length - write_index
     {
         transition write_index >= branch_written_places.length {
             true -> false,
             false ->
                 match branch_written_places[write_index] == target_place {
                     true -> true,
-                    false -> slice_contains_place(branch_written_places, target_place, write_index +% 1u64)
+                    false -> slice_contains_place(branch_written_places, target_place, write_index + 1u64)
                 }
         }
     }
@@ -104,7 +104,7 @@ public machine classify_join_read_eligibility(
         branch_written_places: @[u32],
         remaining_steps: u32
     ) -> bool
-        terminates?
+        terminates by remaining_steps
     {
         let place_slot: u64 = current_place as u64;
         transition remaining_steps == 0u32 || current_place == PLACE_PARENT_ABSENT || place_slot >= place_rows.length {

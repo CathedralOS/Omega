@@ -57,7 +57,7 @@ machine any_valid_symbol(
     idx: u64
 ) -> bool
     requires idx <= symbols.length
-    terminates?
+    terminates by symbols.length - idx
 {
     match idx < symbols.length {
         false -> false,
@@ -80,9 +80,7 @@ public machine admit_static_requirement(
     is_default: bool,
     abstract_schema: bool,
     binder_symbols: @[u64]
-) -> StaticReqCheck
-    terminates?
-{
+) -> StaticReqCheck {
     let bad_type_params: bool = !abstract_schema && has_type_params;
     let bad_bounds: bool = has_conformance_bounds && (!(abstract_schema || has_closed_app) || !conformance_bounds_served);
     let bad_default: bool = is_boundary && is_default;
@@ -123,7 +121,7 @@ machine contains_retained_view(
 ) -> bool
     requires len <= views.length
     requires idx <= len
-    terminates?
+    terminates by len - idx
 {
     match idx < len {
         false -> false,
@@ -147,7 +145,6 @@ public machine retain_signature_view_insert(
 ) -> RetainResult
     requires cur_len <= views.length
     ensures result.new_len <= views.length
-    terminates?
 {
     match contains_retained_view(@views[..], cur_len, owner, sig_id, 0u64) {
         true -> RetainResult { inserted: false, new_len: cur_len },
@@ -170,7 +167,7 @@ machine rigid_has_symbol(
 ) -> bool
     requires len <= rigid.length
     requires idx <= len
-    terminates?
+    terminates by len - idx
 {
     match idx < len {
         false -> false,
@@ -190,7 +187,7 @@ machine rigid_has_same_origin_name(
 ) -> bool
     requires len <= rigid.length
     requires idx <= len
-    terminates?
+    terminates by len - idx
 {
     match idx < len {
         false -> false,
@@ -210,7 +207,7 @@ machine bound_has_symbol(
     idx: u64
 ) -> bool
     requires idx <= bound_symbols.length
-    terminates?
+    terminates by bound_symbols.length - idx
 {
     match idx < bound_symbols.length {
         false -> false,
@@ -235,7 +232,7 @@ machine enclosing_const_loop(
     requires idx <= const_scope.length
     requires rigid_len <= rigid.length
     ensures result <= rigid.length
-    terminates?
+    terminates by const_scope.length - idx
 {
     match idx < const_scope.length {
         false -> rigid_len,
@@ -290,7 +287,6 @@ public machine collect_enclosing_const_binders(
     requires rigid_len <= rigid.length
     requires first_enclosing <= rigid_len
     ensures result.new_rigid_len <= rigid.length
-    terminates?
 {
     match !has_view_owner || const_scope.length == 0u64 {
         true -> EnclosingBindersResult {
@@ -319,7 +315,7 @@ machine lookup_remap(
     idx: u64
 ) -> u64
     requires idx <= remap.length
-    terminates?
+    terminates by remap.length - idx
 {
     match idx < remap.length {
         false -> id,
@@ -337,7 +333,7 @@ machine remap_ids_loop(
     idx: u64
 )
     requires idx <= ids.length
-    terminates?
+    terminates by ids.length - idx
 {
     match idx < ids.length {
         false -> {
@@ -353,9 +349,7 @@ machine remap_ids_loop(
 public machine remap_bound_value_ids(
     ids: @mutable [u64],
     remap: @[RemapEntry]
-)
-    terminates?
-{
+) {
     match ids.length == 0u64 || remap.length == 0u64 {
         true -> {
         },

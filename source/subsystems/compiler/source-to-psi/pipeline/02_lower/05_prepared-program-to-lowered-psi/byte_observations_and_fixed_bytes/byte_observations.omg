@@ -96,7 +96,7 @@ machine find_decl_loop(
     idx: u64
 ) -> DeclLookup
     requires idx <= decls.length
-    terminates?
+    terminates by decls.length - idx
 {
     match idx < decls.length {
         false -> DeclLookup { found: false, index: 0u64 },
@@ -113,9 +113,7 @@ machine find_decl_loop(
 public machine lookup_byte_observation_declaration(
     decls: @[ByteObservationDecl],
     target_symbol: u64
-) -> DeclLookup
-    terminates?
-{
+) -> DeclLookup {
     find_decl_loop(decls, target_symbol, 0u64)
 }
 
@@ -148,9 +146,7 @@ machine unify_single_region(
 public machine lower_byte_observation_runtime(
     decls: @[ByteObservationDecl],
     input: ByteObservationRuntimeInput
-) -> ByteObservationLowerResult
-    terminates?
-{
+) -> ByteObservationLowerResult {
     let found: DeclLookup = lookup_byte_observation_declaration(decls, input.target_symbol);
     match found.found && found.index < decls.length {
         false ->
@@ -303,9 +299,7 @@ public machine has_conflicting_clause_call_operation(
 public machine read_byte_observation_clause_call(
     decls: @[ByteObservationDecl],
     call: ByteObservationClauseCall
-) -> ByteObservationClauseResult
-    terminates?
-{
+) -> ByteObservationClauseResult {
     let found: DeclLookup = lookup_byte_observation_declaration(decls, call.target_symbol);
     match found.found && found.index < decls.length {
         false -> ByteObservationClauseResult { status: OBS_NONE, predicate: 0u64, argument_expr: 0u64 },

@@ -67,7 +67,7 @@ machine match_prepared_loop(
 ) -> bool
     requires prepared.length == sig.length
     requires idx <= prepared.length
-    terminates?
+    terminates by prepared.length - idx
 {
     match idx < prepared.length {
         false -> true,
@@ -89,9 +89,7 @@ public machine prepared_formal_values_match(
     prepared_result_declared: bool,
     sig: @[PreparedFormalRow],
     sig_result_declared: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     match prepared.length != sig.length || prepared_result_declared != sig_result_declared {
         true -> false,
         false -> match_prepared_loop(prepared, sig, 0u64)
@@ -107,7 +105,7 @@ machine all_slots_have_values_loop(
 ) -> bool
     requires end_idx <= has_value.length
     requires idx <= end_idx
-    terminates?
+    terminates by end_idx - idx
 {
     match idx < end_idx {
         false -> true,
@@ -123,9 +121,7 @@ public machine validate_open_binder_slices(
     prepared_has_value: @[bool],
     width_count: u64,
     extent_count: u64
-) -> OpenBinderSliceResult
-    terminates?
-{
+) -> OpenBinderSliceResult {
     match extent_count > prepared_has_value.length {
         true -> OpenBinderSliceResult { status: MM_FOREIGN, width_start: 0u64, extent_start: 0u64 },
         false -> {
@@ -168,7 +164,7 @@ machine find_enclosing_const_index_loop(
 ) -> u64
     requires idx <= params.length
     requires scalars <= idx
-    terminates?
+    terminates by params.length - idx
 {
     match idx < params.length {
         false -> params.length,
@@ -198,7 +194,7 @@ machine find_nth_parent_const_loop(
     requires idx <= const_scope.length
     requires seen <= idx
     ensures result <= const_scope.length
-    terminates?
+    terminates by const_scope.length - idx
 {
     match idx < const_scope.length {
         false -> const_scope.length,
@@ -224,7 +220,7 @@ machine find_fixed_array_row_loop(
 ) -> u64
     requires idx <= rows.length
     ensures result <= rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     match idx < rows.length {
         false -> rows.length,
@@ -252,9 +248,7 @@ public machine callback_formal_owner_row(
     params: @[CallbackParamDesc],
     const_scope: @[ConstScopeBinding],
     fixed_arrays: @[FixedArrayRow]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match array_owner != machine_id {
         true -> original_record_row,
         false -> {
@@ -285,7 +279,7 @@ machine has_exclusive_borrow_loop(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates?
+    terminates by params.length - idx
 {
     match idx < params.length {
         false -> false,
@@ -312,7 +306,7 @@ machine build_relation_params_loop(
     requires place_count <= idx
     requires params.length <= 1000000u64
     requires params.length + 3u64 <= out_values.length
-    terminates?
+    terminates by params.length - idx
 {
     match idx < params.length {
         true -> {
@@ -425,7 +419,6 @@ public machine build_callback_result_relation(
 ) -> CallbackRelationResult
     requires params.length <= 1000000u64
     requires params.length + 3u64 <= out_values.length
-    terminates?
 {
     match has_erased || has_exclusive_borrow_loop(params, 0u64) {
         true -> CallbackRelationResult {

@@ -240,7 +240,7 @@ machine visited_has_handle(
 ) -> bool
     requires count <= visited.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> false,
@@ -263,7 +263,7 @@ machine unqual_peel_loop(
 ) -> UnqualResult
     requires vlen <= visited.length
     requires step <= 64u64
-    terminates?
+    terminates by 64u64 - step
 {
     match step == 64u64 || handle >= nodes.length {
         true -> UnqualResult { status: MC_FOREIGN, handle: 0u64, peeled_depth: step },
@@ -292,9 +292,7 @@ public machine unqualified_type_reference(
     nodes: @[TypeRefNode],
     start: u64,
     visited: @mutable [u64]
-) -> UnqualResult
-    terminates?
-{
+) -> UnqualResult {
     match start < nodes.length {
         false -> UnqualResult { status: MC_FOREIGN, handle: 0u64, peeled_depth: 0u64 },
         true -> {
@@ -346,44 +344,49 @@ machine states_nothing_loop(
     premise_reading: bool,
     stack: @mutable [u64],
     sp: u64,
-    nothing: bool
+    nothing: bool,
+    steps_left: u64
 ) -> StatesNothingResult
     requires sp <= stack.length
-    terminates?
+    terminates by steps_left
 {
     match sp == 0u64 {
         true -> StatesNothingResult { status: MC_OK, nothing: nothing },
-        false -> {
-            let top: u64 = sp - 1u64;
-            let eid: u64 = stack[top];
-            match eid < exprs.length {
-                false -> StatesNothingResult { status: MC_OK, nothing: false },
-                true -> {
-                    let node: ClauseExprNode = exprs[eid];
-                    match node.kind == EXPR_AND && node.truth == TRUTH_NONE {
-                        true ->
-                            match sp < stack.length {
-                                false -> StatesNothingResult { status: MC_FOREIGN, nothing: false },
-                                true -> {
-                                    stack[top] = node.right;
-                                    stack[sp] = node.left;
-                                    states_nothing_loop(exprs, requirement, premise_reading, stack, sp + 1u64, nothing)
-                                }
-                            },
-                        false -> {
-                            let step: StatesNothingResult = eval_conjunct_truth(node.truth, requirement, premise_reading);
-                            match step.status != MC_OK {
-                                true -> step,
+        false ->
+            match steps_left == 0u64 {
+                true -> StatesNothingResult { status: MC_FOREIGN, nothing: false },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let eid: u64 = stack[top];
+                    match eid < exprs.length {
+                        false -> StatesNothingResult { status: MC_OK, nothing: false },
+                        true -> {
+                            let node: ClauseExprNode = exprs[eid];
+                            match node.kind == EXPR_AND && node.truth == TRUTH_NONE {
+                                true ->
+                                    match sp < stack.length {
+                                        false -> StatesNothingResult { status: MC_FOREIGN, nothing: false },
+                                        true -> {
+                                            stack[top] = node.right;
+                                            stack[sp] = node.left;
+                                            states_nothing_loop(exprs, requirement, premise_reading, stack, sp + 1u64, nothing, steps_left - 1u64)
+                                        }
+                                    },
                                 false -> {
-                                    let next_nothing: bool = nothing && step.nothing;
-                                    states_nothing_loop(exprs, requirement, premise_reading, stack, top, next_nothing)
+                                    let step: StatesNothingResult = eval_conjunct_truth(node.truth, requirement, premise_reading);
+                                    match step.status != MC_OK {
+                                        true -> step,
+                                        false -> {
+                                            let next_nothing: bool = nothing && step.nothing;
+                                            states_nothing_loop(exprs, requirement, premise_reading, stack, top, next_nothing, steps_left - 1u64)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -393,9 +396,7 @@ public machine states_nothing(
     requirement: bool,
     premise_reading: bool,
     stack: @mutable [u64]
-) -> StatesNothingResult
-    terminates?
-{
+) -> StatesNothingResult {
     match root < exprs.length {
         false -> StatesNothingResult { status: MC_OK, nothing: false },
         true -> {
@@ -411,7 +412,11 @@ public machine states_nothing(
                                 false -> {
                                     stack[0u64] = node.right;
                                     stack[1u64] = node.left;
-                                    states_nothing_loop(exprs, requirement, premise_reading, stack, 2u64, true)
+                                    let step_budget: u64 = match exprs.length <= 1048576u64 {
+                                        true -> exprs.length * 2u64 + 1u64,
+                                        false -> exprs.length
+                                    };
+                                    states_nothing_loop(exprs, requirement, premise_reading, stack, 2u64, true, step_budget)
                                 }
                             }
                     }
@@ -439,7 +444,7 @@ machine count_scalar_formals_loop(
     requires idx <= slots.length
     requires count <= idx
     ensures result <= slots.length
-    terminates?
+    terminates by slots.length - idx
 {
     match idx < slots.length {
         false -> count,
@@ -458,7 +463,6 @@ public machine result_value_id(
     slots: @[FormalSlotSummary]
 ) -> u64
     requires slots.length < 1000000u64
-    terminates?
 {
     count_scalar_formals_loop(slots, 0u64, 0u64) + 1u64
 }

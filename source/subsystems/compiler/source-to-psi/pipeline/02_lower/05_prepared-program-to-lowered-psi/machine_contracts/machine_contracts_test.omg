@@ -3,8 +3,7 @@ use machine.omg as mc;
 
 public trait Stage05MachineContractsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_crash_ceilings_and_formal_validation()
     satisfies Stage05MachineContractsTests::run
     crashes? Trap
-    terminates?
 {
     // Declared none without crash clauses -> DeclaredNone; beside crash clauses -> Reject.
     let none_ok: |ct|::CrashCeilingResult = |ct|::resolve_crash_ceiling(|ct|::DECLARER_MACHINE, false, true, false);
@@ -111,7 +109,6 @@ public machine test_crash_ceilings_and_formal_validation()
 public machine test_unqualified_peeling_and_states_nothing()
     satisfies Stage05MachineContractsTests::run
     crashes? Trap
-    terminates?
 {
     // Type reference table:
     // 0: plain (TY_OTHER)
@@ -239,7 +236,6 @@ public machine test_unqualified_peeling_and_states_nothing()
 public machine test_prepared_formals_and_open_binder_slices()
     satisfies Stage05MachineContractsTests::run
     crashes? Trap
-    terminates?
 {
     let prep: [|mc|::PreparedFormalRow; 2] = [
         |mc|::PreparedFormalRow {
@@ -307,7 +303,6 @@ public machine test_prepared_formals_and_open_binder_slices()
 public machine test_callback_owner_row_and_result_relation()
     satisfies Stage05MachineContractsTests::run
     crashes? Trap
-    terminates?
 {
     // Callback signature: formal 0 = borrowed record, formal 1 = enclosing const Count (scalar #1).
     let cb_params: [|mc|::CallbackParamDesc; 2] = [
