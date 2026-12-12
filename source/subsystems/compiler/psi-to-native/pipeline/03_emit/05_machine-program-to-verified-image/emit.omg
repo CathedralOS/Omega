@@ -564,7 +564,7 @@ machine emit_make_subslice(
     {
         let a_off: u64 = |xops|::place_off(ir, arr_p);
         let h_off: u64 = |xops|::place_off(ir, hdr_p);
-        let elem_ty: u16 = ir.places[arr_p].elem_type;
+        let elem_ty: u16 = |psi|::strip_domains(prog, ir.places[arr_p].elem_type);
         let stride: u64 = match |xops|::is_record_or_layout(elem_ty) {
             true -> |xops|::type_byte_size(prog, elem_ty),
             _ -> |psi|::scalar_byte_size(elem_ty)
@@ -4723,7 +4723,7 @@ public machine emit_x64_with_ready_plan(
                 33 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 1, 0, true, ins.type_id == |psi|::TY_U32_WRAP), // OP_ADD_WRAP
                 34 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 41, 5, false, ins.type_id == |psi|::TY_U32_WRAP), // OP_SUB_WRAP
                 35 -> |xops|::emit_slice_len(ir, out, plan, vb, ins.dst, ins.arg0), // OP_SLICE_LEN
-                36 -> |xpln|::emit_slice_read(prog, ir, out, plan, vb, ins), // OP_SLICE_READ
+                36 -> |xpln|::emit_slice_read(prog, ir, out, plan, vb, ins, bty), // OP_SLICE_READ
                 37 -> |xops|::emit_make_slice(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_SLICE
                 38 -> |xops|::emit_io_call(ir, out, plan, vb, ins, abi, call_sret_off), // OP_IO_CALL
                 39 ->
@@ -4733,7 +4733,7 @@ public machine emit_x64_with_ready_plan(
                     }, // OP_NEG_TRAP
                 40 -> emit_bit_not_plan(ir, plan, out, vb, ins.dst, ins.arg0, bty), // OP_BIT_NOT
                 41 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 49, 6, true, false), // OP_BIT_XOR
-                42 -> |xpln|::emit_slice_write(prog, ir, out, plan, vb, ins), // OP_SLICE_WRITE
+                42 -> |xpln|::emit_slice_write(prog, ir, out, plan, vb, ins, bty), // OP_SLICE_WRITE
                 43 -> emit_make_subslice(prog, ir, plan, out, vb, ins), // OP_MAKE_SUBSLICE
                 44 -> emit_make_case(prog, ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_CASE
                 45 -> |xpln|::emit_get_tag(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm), // OP_GET_TAG

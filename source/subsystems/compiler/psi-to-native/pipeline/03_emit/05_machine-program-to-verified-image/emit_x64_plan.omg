@@ -1782,14 +1782,15 @@ public machine emit_slice_read(
     out: @mutable |obuf|::OutputBuffer,
     plan: @|ra|::RegAllocPlan,
     vb: u64,
-    ins: |psi|::Inst
+    ins: |psi|::Inst,
+    carrier: u16
 ) -> bool {
     let dst_v: u64 = ins.dst;
     let slice_p: u64 = ins.arg0;
     let idx_v: u64 = ins.arg1;
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |psi|::MAX_VALS && idx_v > 0 && idx_v <= |psi|::MAX_VALS && slice_p > 0 && slice_p <= ir.place_count
             && slice_p < |psi|::MAX_PLACES {
-        true -> do_sr(prog, ir, out, plan, vb, dst_v, slice_p, idx_v, ins.imm, ins.type_id),
+        true -> do_sr(prog, ir, out, plan, vb, dst_v, slice_p, idx_v, ins.imm, carrier),
         _ -> false
     }
     machine do_sr(
@@ -1808,11 +1809,12 @@ public machine emit_slice_read(
     {
         let is_agg: bool = |xops|::is_record_or_layout(ety);
         transition imm == 0 && !is_agg {
-            true -> do_sr_sib(ir, out, plan, vb, dst_v, slice_p, idx_v, ety),
+            true -> do_sr_sib(prog, ir, out, plan, vb, dst_v, slice_p, idx_v, ety),
             _ -> do_sr_gen(prog, ir, out, plan, vb, dst_v, slice_p, idx_v, imm, ety, is_agg)
         }
     }
     machine do_sr_sib(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         out: @mutable |obuf|::OutputBuffer,
         plan: @|ra|::RegAllocPlan,
@@ -1824,7 +1826,7 @@ public machine emit_slice_read(
     ) -> bool
         requires vb <= 16777216, dst_v <= |psi|::MAX_VALS, idx_v <= |psi|::MAX_VALS, slice_p < |psi|::MAX_PLACES
     {
-        let elem_ty: u16 = ir.places[slice_p].elem_type;
+        let elem_ty: u16 = |psi|::strip_domains(prog, ir.places[slice_p].elem_type);
         let stride: u64 = match elem_ty != |psi|::TY_NONE && !|xops|::is_record_or_layout(elem_ty) {
             true -> |psi|::scalar_byte_size(elem_ty),
             _ -> |psi|::scalar_byte_size(ety)
@@ -1911,14 +1913,15 @@ public machine emit_slice_write(
     out: @mutable |obuf|::OutputBuffer,
     plan: @|ra|::RegAllocPlan,
     vb: u64,
-    ins: |psi|::Inst
+    ins: |psi|::Inst,
+    carrier: u16
 ) -> bool {
     let slice_p: u64 = ins.dst;
     let idx_v: u64 = ins.arg0;
     let val_v: u64 = ins.arg1;
     transition vb <= 16777216 && idx_v > 0 && idx_v <= |psi|::MAX_VALS && val_v > 0 && val_v <= |psi|::MAX_VALS && slice_p > 0 && slice_p <= ir.place_count
             && slice_p < |psi|::MAX_PLACES {
-        true -> do_sw(prog, ir, out, plan, vb, slice_p, idx_v, val_v, ins.imm, ins.type_id),
+        true -> do_sw(prog, ir, out, plan, vb, slice_p, idx_v, val_v, ins.imm, carrier),
         _ -> false
     }
     machine do_sw(
@@ -1938,11 +1941,12 @@ public machine emit_slice_write(
         let is_agg: bool = |xops|::is_record_or_layout(ety) || ety == |psi|::TY_SLICE;
         let is_zero_const: bool = val_v < |psi|::MAX_VALS && ir.vals[val_v].kind == |psi|::VAL_CONST_INT;
         transition imm == 0 && !is_agg {
-            true -> do_sw_sib(ir, out, plan, vb, slice_p, idx_v, val_v, ety),
+            true -> do_sw_sib(prog, ir, out, plan, vb, slice_p, idx_v, val_v, ety),
             _ -> do_sw_gen(prog, ir, out, plan, vb, slice_p, idx_v, val_v, imm, ety, is_agg, is_zero_const)
         }
     }
     machine do_sw_sib(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         out: @mutable |obuf|::OutputBuffer,
         plan: @|ra|::RegAllocPlan,
@@ -1954,7 +1958,7 @@ public machine emit_slice_write(
     ) -> bool
         requires vb <= 16777216, idx_v <= |psi|::MAX_VALS, val_v <= |psi|::MAX_VALS, slice_p < |psi|::MAX_PLACES
     {
-        let elem_ty: u16 = ir.places[slice_p].elem_type;
+        let elem_ty: u16 = |psi|::strip_domains(prog, ir.places[slice_p].elem_type);
         let stride: u64 = match elem_ty != |psi|::TY_NONE && !|xops|::is_record_or_layout(elem_ty) {
             true -> |psi|::scalar_byte_size(elem_ty),
             _ -> |psi|::scalar_byte_size(ety)
