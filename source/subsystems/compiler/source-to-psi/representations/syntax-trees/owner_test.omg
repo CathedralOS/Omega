@@ -13,15 +13,13 @@ public trait OwnerTests {
     machine run(
         bufs: @mutable OwnerTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data OwnerTestFn = machine(bufs: @mutable OwnerTestBufs) crashes? Trap terminates?;
+public data OwnerTestFn = machine(bufs: @mutable OwnerTestBufs) crashes? Trap;
 
 public machine with_owner_bufs<const Test: OwnerTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: OwnerTestBufs;
     Test(@mutable bufs);
@@ -50,7 +48,6 @@ public machine test_retain_lookup_merge_and_generation_validation(
 )
     satisfies OwnerTests::run
     crashes? Trap
-    terminates?
 {
     // Left owns generations 2, 6, 10; right owns 1, 6 (duplicate), 8, 12
     |own|::owner_init(@mutable bufs.left);

@@ -75,24 +75,31 @@ public machine owner_retain(
 
 machine bsearch_generation(
     sources: @[RetainedSourceEntry; 32],
-    lo: u64,
-    hi: u64,
+    low_index: u64,
+    remaining_span: u64,
     generation: u32
 ) -> u64
-    requires lo <= hi && hi <= MAX_RETAINED_SOURCES
+    requires low_index <= MAX_RETAINED_SOURCES && remaining_span <= MAX_RETAINED_SOURCES - low_index
     ensures result <= MAX_RETAINED_SOURCES
-    terminates?
+    terminates by remaining_span
 {
-    transition lo < hi {
+    transition remaining_span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let g: u32 = sources[mid].generation;
-            transition g == generation {
-                true -> mid,
-                _ -> {
-                    transition g < generation {
-                        true -> bsearch_generation(sources, mid + 1u64, hi, generation),
-                        _ -> bsearch_generation(sources, lo, mid, generation)
+            let remaining_after_mid: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span <= remaining_after_mid {
+                false -> MAX_RETAINED_SOURCES,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let entry_generation: u32 = sources[mid_index].generation;
+                    transition entry_generation == generation {
+                        true -> mid_index,
+                        _ -> {
+                            transition entry_generation < generation {
+                                true -> bsearch_generation(sources, mid_index + 1u64, remaining_after_mid - half_span, generation),
+                                _ -> bsearch_generation(sources, low_index, half_span, generation)
+                            }
+                        }
                     }
                 }
             }
@@ -106,21 +113,19 @@ machine bsearch_generation(
 public machine owner_lookup(
     owner: @SyntaxTextOwner,
     handle: RetainedSourceHandle
-) -> OwnerLookupResult
-    terminates?
-{
+) -> OwnerLookupResult {
     let empty: RetainedSourceEntry = RetainedSourceEntry { generation: 0u32, text_offset: 0u32, text_len: 0u32 };
-    let n: u64 = owner.count;
-    transition handle.arena_index != RETAINED_SOURCE_ARENA_INDEX || n == 0u64 || n > MAX_RETAINED_SOURCES {
+    let source_count: u64 = owner.count;
+    transition handle.arena_index != RETAINED_SOURCE_ARENA_INDEX || source_count == 0u64 || source_count > MAX_RETAINED_SOURCES {
         true -> OwnerLookupResult { found: false, entry: empty },
         _ -> {
-            let last: RetainedSourceEntry = owner.sources[n - 1u64];
+            let last: RetainedSourceEntry = owner.sources[source_count - 1u64];
             transition last.generation == handle.generation {
                 true -> OwnerLookupResult { found: true, entry: last },
                 _ -> {
-                    let idx: u64 = bsearch_generation(@owner.sources, 0u64, n, handle.generation);
-                    transition idx < n {
-                        true -> OwnerLookupResult { found: true, entry: owner.sources[idx] },
+                    let found_index: u64 = bsearch_generation(@owner.sources, 0u64, source_count, handle.generation);
+                    transition found_index < source_count {
+                        true -> OwnerLookupResult { found: true, entry: owner.sources[found_index] },
                         _ -> OwnerLookupResult { found: false, entry: empty }
                     }
                 }
@@ -132,16 +137,16 @@ public machine owner_lookup(
 machine copy_entries(
     src: @[RetainedSourceEntry; 32],
     dst: @mutable [RetainedSourceEntry; 32],
-    i: u64,
-    n: u64
+    entry_index: u64,
+    entry_count: u64
 )
-    requires i <= n && n <= MAX_RETAINED_SOURCES
-    terminates?
+    requires entry_index <= entry_count && entry_count <= MAX_RETAINED_SOURCES
+    terminates by entry_count - entry_index
 {
-    transition i < n {
+    transition entry_index < entry_count {
         true -> {
-            dst[i] = src[i];
-            copy_entries(src, dst, i + 1u64, n)
+            dst[entry_index] = src[entry_index];
+            copy_entries(src, dst, entry_index + 1u64, entry_count)
         },
         _ -> {
         }
@@ -151,18 +156,18 @@ machine copy_entries(
 machine append_entries(
     src: @[RetainedSourceEntry; 32],
     dst: @mutable [RetainedSourceEntry; 32],
-    src_i: u64,
-    src_n: u64,
-    dst_i: u64
+    src_index: u64,
+    src_count: u64,
+    dst_index: u64
 )
-    requires src_i <= src_n && src_n <= MAX_RETAINED_SOURCES
-    requires dst_i <= MAX_RETAINED_SOURCES
-    terminates?
+    requires src_index <= src_count && src_count <= MAX_RETAINED_SOURCES
+    requires dst_index <= MAX_RETAINED_SOURCES
+    terminates by src_count - src_index
 {
-    transition src_i < src_n && dst_i < MAX_RETAINED_SOURCES {
+    transition src_index < src_count && dst_index < MAX_RETAINED_SOURCES {
         true -> {
-            dst[dst_i] = src[src_i];
-            append_entries(src, dst, src_i + 1u64, src_n, dst_i + 1u64)
+            dst[dst_index] = src[src_index];
+            append_entries(src, dst, src_index + 1u64, src_count, dst_index + 1u64)
         },
         _ -> {
         }
@@ -176,45 +181,43 @@ public machine owner_merge_into(
     left: @SyntaxTextOwner,
     right: @SyntaxTextOwner,
     out: @mutable SyntaxTextOwner
-) -> bool
-    terminates?
-{
-    let ln: u64 = left.count;
-    let rn: u64 = right.count;
-    transition ln > MAX_RETAINED_SOURCES || rn > MAX_RETAINED_SOURCES {
+) -> bool {
+    let left_count: u64 = left.count;
+    let right_count: u64 = right.count;
+    transition left_count > MAX_RETAINED_SOURCES || right_count > MAX_RETAINED_SOURCES {
         true -> false,
         _ -> {
-            transition rn == 0u64 {
+            transition right_count == 0u64 {
                 true -> {
-                    copy_entries(@left.sources, @mutable out.sources, 0u64, ln);
-                    out.count = ln;
+                    copy_entries(@left.sources, @mutable out.sources, 0u64, left_count);
+                    out.count = left_count;
                     true
                 },
                 _ -> {
-                    transition ln == 0u64 {
+                    transition left_count == 0u64 {
                         true -> {
-                            copy_entries(@right.sources, @mutable out.sources, 0u64, rn);
-                            out.count = rn;
+                            copy_entries(@right.sources, @mutable out.sources, 0u64, right_count);
+                            out.count = right_count;
                             true
                         },
                         _ -> {
                             // Fast path: disjoint strictly-greater tail append
-                            let can_append: bool = left.sources[ln - 1u64].generation < right.sources[0u64].generation;
+                            let can_append: bool = left.sources[left_count - 1u64].generation < right.sources[0u64].generation;
                             transition can_append {
                                 true -> {
-                                    transition rn <= MAX_RETAINED_SOURCES - ln {
+                                    transition right_count <= MAX_RETAINED_SOURCES - left_count {
                                         false -> false,
                                         _ -> {
-                                            copy_entries(@left.sources, @mutable out.sources, 0u64, ln);
-                                            append_entries(@right.sources, @mutable out.sources, 0u64, rn, ln);
-                                            out.count = ln + rn;
+                                            copy_entries(@left.sources, @mutable out.sources, 0u64, left_count);
+                                            append_entries(@right.sources, @mutable out.sources, 0u64, right_count, left_count);
+                                            out.count = left_count + right_count;
                                             true
                                         }
                                     }
                                 },
                                 _ -> {
                                     out.count = 0u64;
-                                    merge_step(left, right, 0u64, ln, 0u64, rn, out)
+                                    merge_step(left, right, 0u64, left_count, 0u64, right_count, out)
                                 }
                             }
                         }
@@ -227,42 +230,42 @@ public machine owner_merge_into(
     machine merge_step(
         left: @SyntaxTextOwner,
         right: @SyntaxTextOwner,
-        li: u64,
-        ln: u64,
-        ri: u64,
-        rn: u64,
+        left_index: u64,
+        left_count: u64,
+        right_index: u64,
+        right_count: u64,
         out: @mutable SyntaxTextOwner
     ) -> bool
-        requires li <= ln && ln <= MAX_RETAINED_SOURCES
-        requires ri <= rn && rn <= MAX_RETAINED_SOURCES
+        requires left_index <= left_count && left_count <= MAX_RETAINED_SOURCES
+        requires right_index <= right_count && right_count <= MAX_RETAINED_SOURCES
         requires out.count <= MAX_RETAINED_SOURCES
-        terminates?
+        terminates by left_count - left_index + (right_count - right_index)
     {
-        transition li < ln && ri < rn {
+        transition left_index < left_count && right_index < right_count {
             true -> {
-                let le: RetainedSourceEntry = left.sources[li];
-                let re: RetainedSourceEntry = right.sources[ri];
-                let k: u64 = out.count;
-                transition k >= MAX_RETAINED_SOURCES {
+                let left_entry: RetainedSourceEntry = left.sources[left_index];
+                let right_entry: RetainedSourceEntry = right.sources[right_index];
+                let out_index: u64 = out.count;
+                transition out_index >= MAX_RETAINED_SOURCES {
                     true -> false,
                     _ -> {
-                        transition le.generation < re.generation {
+                        transition left_entry.generation < right_entry.generation {
                             true -> {
-                                out.sources[k] = le;
-                                out.count = k + 1u64;
-                                merge_step(left, right, li + 1u64, ln, ri, rn, out)
+                                out.sources[out_index] = left_entry;
+                                out.count = out_index + 1u64;
+                                merge_step(left, right, left_index + 1u64, left_count, right_index, right_count, out)
                             },
                             _ -> {
-                                transition le.generation == re.generation {
+                                transition left_entry.generation == right_entry.generation {
                                     true -> {
-                                        out.sources[k] = le;
-                                        out.count = k + 1u64;
-                                        merge_step(left, right, li + 1u64, ln, ri + 1u64, rn, out)
+                                        out.sources[out_index] = left_entry;
+                                        out.count = out_index + 1u64;
+                                        merge_step(left, right, left_index + 1u64, left_count, right_index + 1u64, right_count, out)
                                     },
                                     _ -> {
-                                        out.sources[k] = re;
-                                        out.count = k + 1u64;
-                                        merge_step(left, right, li, ln, ri + 1u64, rn, out)
+                                        out.sources[out_index] = right_entry;
+                                        out.count = out_index + 1u64;
+                                        merge_step(left, right, left_index, left_count, right_index + 1u64, right_count, out)
                                     }
                                 }
                             }
@@ -271,28 +274,28 @@ public machine owner_merge_into(
                 }
             },
             _ -> {
-                transition li < ln {
+                transition left_index < left_count {
                     true -> {
-                        let k: u64 = out.count;
-                        transition k >= MAX_RETAINED_SOURCES {
+                        let out_index: u64 = out.count;
+                        transition out_index >= MAX_RETAINED_SOURCES {
                             true -> false,
                             _ -> {
-                                out.sources[k] = left.sources[li];
-                                out.count = k + 1u64;
-                                merge_step(left, right, li + 1u64, ln, ri, rn, out)
+                                out.sources[out_index] = left.sources[left_index];
+                                out.count = out_index + 1u64;
+                                merge_step(left, right, left_index + 1u64, left_count, right_index, right_count, out)
                             }
                         }
                     },
                     _ -> {
-                        transition ri < rn {
+                        transition right_index < right_count {
                             true -> {
-                                let k: u64 = out.count;
-                                transition k >= MAX_RETAINED_SOURCES {
+                                let out_index: u64 = out.count;
+                                transition out_index >= MAX_RETAINED_SOURCES {
                                     true -> false,
                                     _ -> {
-                                        out.sources[k] = right.sources[ri];
-                                        out.count = k + 1u64;
-                                        merge_step(left, right, li, ln, ri + 1u64, rn, out)
+                                        out.sources[out_index] = right.sources[right_index];
+                                        out.count = out_index + 1u64;
+                                        merge_step(left, right, left_index, left_count, right_index + 1u64, right_count, out)
                                     }
                                 }
                             },
@@ -311,25 +314,24 @@ public machine validate_strict_generations(
     count: u64
 ) -> bool
     requires count <= gens.length
-    terminates?
 {
     check(gens, 0u64, count, 0u32)
 
     machine check(
         gens: @[u32],
-        i: u64,
+        generation_index: u64,
         count: u64,
-        prev: u32
+        previous_generation: u32
     ) -> bool
-        requires i <= count && count <= gens.length
-        terminates?
+        requires generation_index <= count && count <= gens.length
+        terminates by count - generation_index
     {
-        transition i < count {
+        transition generation_index < count {
             true -> {
-                let g: u32 = gens[i];
-                transition g <= prev {
+                let current_generation: u32 = gens[generation_index];
+                transition current_generation <= previous_generation {
                     true -> false,
-                    _ -> check(gens, i + 1u64, count, g)
+                    _ -> check(gens, generation_index + 1u64, count, current_generation)
                 }
             },
             _ -> true

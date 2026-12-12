@@ -200,7 +200,9 @@ impl record_storage::Record for SyntaxTextOwner {
             }
             Ok(sources)
         })?;
-        sources.sort_unstable_by_key(|source| source.generation);
+        if !sources.is_sorted_by_key(|source| source.generation) {
+            sources.sort_unstable_by_key(|source| source.generation);
+        }
         Ok(Self { sources })
     }
 }

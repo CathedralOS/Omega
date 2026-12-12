@@ -14,15 +14,13 @@ public trait FloatSpellingTests {
     machine run(
         bufs: @mutable FloatSpellingTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data FloatSpellingTestFn = machine(bufs: @mutable FloatSpellingTestBufs) crashes? Trap terminates?;
+public data FloatSpellingTestFn = machine(bufs: @mutable FloatSpellingTestBufs) crashes? Trap;
 
 public machine with_float_spelling_bufs<const Test: FloatSpellingTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: FloatSpellingTestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine test_float_spelling_equivalence_negation_and_nan_payload(
 )
     satisfies FloatSpellingTests::run
     crashes? Trap
-    terminates?
 {
     // Left slab: "1.25f32" at offset 0 (len 7).
     bufs.left_slab[0u64] = 49u8;
