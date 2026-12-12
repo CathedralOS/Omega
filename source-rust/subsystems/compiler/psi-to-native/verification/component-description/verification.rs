@@ -651,7 +651,7 @@ fn check_outgoing(
     derived_keys.sort_by(|a, b| a.0.cmp(&b.0));
     derived_keys.dedup_by(|a, b| a.0 == b.0);
 
-    let mut sealed_by_identity = std::collections::BTreeMap::<String, [u8; 32]>::new();
+    let mut sealed_by_identity: Vec<(String, [u8; 32])> = Vec::new();
     for row in &description.outgoing {
         let expected = derived_keys
             .binary_search_by(|((c, id), _)| {
@@ -686,7 +686,7 @@ fn check_outgoing(
                         row.identity.clone(),
                     ));
                 }
-                sealed_by_identity.insert(row.identity.clone(), plan_digest);
+                sealed_by_identity.push((row.identity.clone(), plan_digest));
             }
             (OutgoingAuthorityClass::ServiceCeiling, OutgoingEvidence::ModuleDerived, true) => {}
             (
@@ -732,14 +732,18 @@ fn check_outgoing(
 
     // Each called requirement reads the first boundary-requirement row that
     // names it, so keep only the first evidence per identity.
-    let mut boundary_evidence_by_identity =
-        std::collections::BTreeMap::<&str, OutgoingEvidence>::new();
-    for row in &description.outgoing {
-        if row.class == OutgoingAuthorityClass::BoundaryRequirement {
-            boundary_evidence_by_identity
-                .entry(row.identity.as_str())
-                .or_insert(row.evidence);
-        }
+    let mut boundary_evidence_by_identity: Vec<(&str, OutgoingEvidence)> = description
+        .outgoing
+        .iter()
+        .filter(|row| row.class == OutgoingAuthorityClass::BoundaryRequirement)
+        .map(|row| (row.identity.as_str(), row.evidence))
+        .collect();
+    if !boundary_evidence_by_identity
+        .windows(2)
+        .all(|pair| pair[0].0 < pair[1].0)
+    {
+        boundary_evidence_by_identity.sort_by_key(|&(identity, _)| identity);
+        boundary_evidence_by_identity.dedup_by(|later, earlier| later.0 == earlier.0);
     }
     let mut imported: Vec<&str> = description
         .imports
@@ -752,8 +756,9 @@ fn check_outgoing(
     imported.dedup();
     for requirement in &inventory.called_requirement_identities {
         let ev = boundary_evidence_by_identity
-            .get(requirement.as_str())
-            .copied();
+            .binary_search_by_key(&requirement.as_str(), |&(id, _)| id)
+            .ok()
+            .map(|idx| boundary_evidence_by_identity[idx].1);
         match ev {
             Some(OutgoingEvidence::ProviderSealed(_)) => {}
             Some(OutgoingEvidence::ModuleDerived) => {
@@ -770,7 +775,27 @@ fn check_outgoing(
             }
         }
     }
-    Ok(sealed_by_identity.into_iter().collect())
+    if !sealed_by_identity
+        .windows(2)
+        .all(|pair| pair[0].0 < pair[1].0)
+    {
+        sealed_by_identity.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut write_index = 0usize;
+        for read_index in 0..sealed_by_identity.len() {
+            if write_index > 0
+                && sealed_by_identity[write_index - 1].0 == sealed_by_identity[read_index].0
+            {
+                sealed_by_identity[write_index - 1].1 = sealed_by_identity[read_index].1;
+            } else {
+                if write_index != read_index {
+                    sealed_by_identity.swap(write_index, read_index);
+                }
+                write_index += 1;
+            }
+        }
+        sealed_by_identity.truncate(write_index);
+    }
+    Ok(sealed_by_identity)
 }
 
 fn check_providers(
@@ -786,10 +811,10 @@ fn check_providers(
         .collect();
     called.sort_unstable();
     called.dedup();
-    let mut claimed_requirements = std::collections::BTreeSet::<&str>::new();
-    let mut seen_plan_digests = std::collections::BTreeSet::<[u8; 32]>::new();
+    let mut claimed_requirements: Vec<&str> = Vec::new();
+    let mut seen_plan_digests: Vec<[u8; 32]> = Vec::with_capacity(description.providers.len());
     for provider in &description.providers {
-        if !seen_plan_digests.insert(provider.plan_digest) {
+        if !insert_unique_sorted(&mut seen_plan_digests, provider.plan_digest) {
             return Err(ComponentVerificationRejection::InconsistentProviderClosure(
                 "two retained providers share one plan digest",
             ));
@@ -849,7 +874,7 @@ fn check_providers(
                     requirement.to_owned(),
                 ));
             }
-            if !claimed_requirements.insert(requirement) {
+            if !insert_unique_sorted(&mut claimed_requirements, requirement) {
                 return Err(ComponentVerificationRejection::InconsistentProviderClosure(
                     "two providers claim the same requirement",
                 ));
@@ -862,6 +887,20 @@ fn check_providers(
         ));
     }
     Ok(())
+}
+
+fn insert_unique_sorted<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
+    if sorted.last().is_some_and(|last| *last < value) {
+        sorted.push(value);
+        return true;
+    }
+    match sorted.binary_search(&value) {
+        Ok(_) => false,
+        Err(slot) => {
+            sorted.insert(slot, value);
+            true
+        }
+    }
 }
 
 fn is_checked_export(
@@ -1082,5 +1121,61 @@ mod outgoing_premises {
             assert!(matches!(check_outgoing(&description, &inventory),
                 Err(ComponentVerificationRejection::InvalidAuthorityEvidence(rejected)) if rejected == identity));
         }
+    }
+
+    #[test]
+    fn duplicate_outgoing_boundary_rows_keep_first_evidence_and_last_sealed_digest() {
+        let (mut description, artifact) =
+            decode_component_description_with_artifact(&crate::tests::provider_free_component())
+                .unwrap();
+        let mut inventory = derive_component_inventory(artifact.semantic_module()).unwrap();
+        let req_a = "req::alpha".to_owned();
+        let req_b = "req::beta".to_owned();
+        let digest_first = [0x11; 32];
+        let digest_second = [0x22; 32];
+        inventory
+            .called_requirement_identities
+            .extend([req_b.clone(), req_a.clone()]);
+        description.providers.extend([
+            RetainedProvider {
+                report_identity: 1,
+                plan_digest: digest_first,
+                plan_input: Vec::new(),
+                requirement_identities: vec![req_a.clone(), req_b.clone()],
+            },
+            RetainedProvider {
+                report_identity: 2,
+                plan_digest: digest_second,
+                plan_input: Vec::new(),
+                requirement_identities: vec![req_a.clone()],
+            },
+        ]);
+        description.outgoing.extend([
+            OutgoingAuthority {
+                class: OutgoingAuthorityClass::BoundaryRequirement,
+                identity: req_b.clone(),
+                evidence: OutgoingEvidence::ProviderSealed(digest_first),
+            },
+            OutgoingAuthority {
+                class: OutgoingAuthorityClass::BoundaryRequirement,
+                identity: req_a.clone(),
+                evidence: OutgoingEvidence::ProviderSealed(digest_first),
+            },
+            OutgoingAuthority {
+                class: OutgoingAuthorityClass::BoundaryRequirement,
+                identity: req_a.clone(),
+                evidence: OutgoingEvidence::ProviderSealed(digest_second),
+            },
+        ]);
+
+        let sealed = check_outgoing(&description, &inventory).expect("sealed outgoing passes");
+        assert_eq!(sealed, vec![(req_a, digest_second), (req_b, digest_first)]);
+
+        let mut seen = Vec::new();
+        assert!(insert_unique_sorted(&mut seen, 20u32));
+        assert!(insert_unique_sorted(&mut seen, 10u32));
+        assert!(insert_unique_sorted(&mut seen, 30u32));
+        assert!(!insert_unique_sorted(&mut seen, 20u32));
+        assert_eq!(seen, vec![10, 20, 30]);
     }
 }

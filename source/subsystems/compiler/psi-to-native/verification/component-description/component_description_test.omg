@@ -527,3 +527,93 @@ public machine test_realized_permissions_and_assumption_binding_index(
     require_true(|pai|::all_assumptions_have_bound_rows(@slots[..]));
     require_true(slots[0u64].bound_count == 2u32 && slots[1u64].bound_count == 1u32);
 }
+
+public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_evidence(
+    bufs: @mutable ComponentDescriptionTestBufs
+)
+    satisfies ComponentDescriptionTests::run
+    crashes? Trap
+{
+    populate_full_description(@mutable bufs.src);
+
+    // Configure two disjoint providers with strictly sorted requirement lists:
+    // provider 0 (digest 0x70): ["req:a", "req:b"]
+    // provider 1 (digest 0x71): ["req:c"]
+    let r_a: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "req:a");
+    let r_b: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "req:b");
+    let r_c: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "req:c");
+    let r_imp: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "req:imp");
+    let pi: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "plan");
+
+    bufs.src.req_spans[0u64] = r_a;
+    bufs.src.req_spans[1u64] = r_b;
+    bufs.src.req_spans[2u64] = r_c;
+    bufs.src.req_span_count = 3u64;
+
+    bufs.src.providers[0u64] = |r|::RetainedProvider {
+        report_identity: 1u64,
+        plan_digest: make_digest(0x70u8),
+        plan_input: pi,
+        req_start: 0u32,
+        req_len: 2u32
+    };
+    bufs.src.providers[1u64] = |r|::RetainedProvider {
+        report_identity: 2u64,
+        plan_digest: make_digest(0x71u8),
+        plan_input: pi,
+        req_start: 2u32,
+        req_len: 1u32
+    };
+    bufs.src.provider_count = 2u64;
+
+    // 1. Disjoint, strictly sorted provider claims pass.
+    require_true(|ver|::verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_OK);
+
+    // 2. Duplicate requirement claimed by second provider fails.
+    bufs.src.req_spans[2u64] = r_b;
+    require_true(|ver|::verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_INCONSISTENT_PROVIDER);
+    bufs.src.req_spans[2u64] = r_c;
+
+    // 3. Non-canonical requirement order within a single provider fails.
+    bufs.src.req_spans[0u64] = r_b;
+    bufs.src.req_spans[1u64] = r_a;
+    require_true(|ver|::verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_INCONSISTENT_PROVIDER);
+    bufs.src.req_spans[0u64] = r_a;
+    bufs.src.req_spans[1u64] = r_b;
+
+    // 4. Outgoing boundary evidence: sealed to provider 0 + unsealed with import slot pass.
+    bufs.src.outgoing[0u64] = |r|::OutgoingAuthority {
+        class_tag: |r|::OUT_BOUNDARY_REQUIREMENT,
+        identity: r_a,
+        evidence_kind: |r|::OUT_EV_PROVIDER_SEALED,
+        evidence_digest: make_digest(0x70u8)
+    };
+    bufs.src.outgoing[1u64] = |r|::OutgoingAuthority {
+        class_tag: |r|::OUT_BOUNDARY_REQUIREMENT,
+        identity: r_imp,
+        evidence_kind: |r|::OUT_EV_MODULE_DERIVED,
+        ..
+    };
+    bufs.src.outgoing_count = 2u64;
+    bufs.src.imports[0u64] = |r|::ImportSlot {
+        slot: 0u32,
+        requirement_identity: r_imp,
+        contract_identity: make_digest(0x11u8)
+    };
+    bufs.src.import_count = 1u64;
+    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_OK);
+
+    // 5. Sealed boundary citing a provider that does not claim it fails with VER_UNSEALED_PROVIDER.
+    bufs.src.outgoing[0u64].evidence_digest = make_digest(0x71u8);
+    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_UNSEALED_PROVIDER);
+    bufs.src.outgoing[0u64].evidence_digest = make_digest(0x70u8);
+
+    // 6. Unsealed ModuleDerived boundary without an import slot fails with VER_UNBOUND_REQUIREMENT.
+    bufs.src.import_count = 0u64;
+    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_UNBOUND_REQUIREMENT);
+    bufs.src.import_count = 1u64;
+
+    // 7. Forbidden evidence kind on a boundary requirement fails with VER_INVALID_AUTHORITY_EVIDENCE.
+    bufs.src.outgoing[1u64].evidence_kind = |r|::OUT_EV_PHYSICAL_MECHANISM;
+    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_INVALID_AUTHORITY_EVIDENCE);
+}
