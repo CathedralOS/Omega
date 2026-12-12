@@ -762,13 +762,53 @@ fn incoming_arguments(machine: &TerminalMachine) -> Option<Vec<IncomingArguments
     Some(incoming)
 }
 
+fn equal_range_by_key<T, K: Ord>(rows: &[T], target: K, key: impl Fn(&T) -> K) -> &[T] {
+    let Some(first) = rows.first() else {
+        return &[];
+    };
+    let first_key = key(first);
+    if target < first_key {
+        return &[];
+    }
+    let last_index = rows.len() - 1;
+    let last_key = key(&rows[last_index]);
+    if target > last_key {
+        return &[];
+    }
+    if target == first_key {
+        if target == last_key {
+            return rows;
+        }
+        if key(&rows[1]) != target {
+            return &rows[..1];
+        }
+        let count = 2 + rows[2..last_index].partition_point(|row| key(row) == target);
+        return &rows[..count];
+    }
+    if last_index <= 1 {
+        return if target == last_key { &rows[1..2] } else { &[] };
+    }
+    let start = 1 + rows[1..last_index].partition_point(|row| key(row) < target);
+    if target == last_key {
+        return &rows[start..];
+    }
+    let tail = &rows[start..];
+    if key(&tail[0]) != target {
+        return &[];
+    }
+    if key(&tail[1]) != target {
+        return &tail[..1];
+    }
+    let count = 2 + tail[2..tail.len() - 1].partition_point(|row| key(row) == target);
+    &tail[..count]
+}
+
 fn arrivals_to<'edges, 'machine>(
     incoming: &'edges [IncomingArguments<'machine>],
     block: BlockId,
 ) -> Option<&'edges [IncomingArguments<'machine>]> {
-    let first = incoming.partition_point(|(target, _)| *target < block);
-    let end = incoming.partition_point(|(target, _)| *target <= block);
-    (first < end).then_some(&incoming[first..end])
+    let slice = equal_range_by_key(incoming, block, |(target, _)| *target);
+    (!slice.is_empty()).then_some(slice)
 }
 
 pub fn byte_sequence_source_predicates(
@@ -1262,15 +1302,29 @@ impl ScalarConstants {
     fn index(&self, value: semantic_vocabulary::ValueId) -> Option<usize> {
         // Fast path: when ValueIds are contiguous (the common case in a machine),
         // probe the exact slot in O(1) before falling back to binary search.
-        if let Some(&(first_id, _)) = self.values.first()
-            && let Some(offset) = value.get().checked_sub(first_id.get())
+        let &(first_id, _) = self.values.first()?;
+        if value <= first_id {
+            return (value == first_id).then_some(0);
+        }
+        let last_index = self.values.len() - 1;
+        let last_id = self.values[last_index].0;
+        if value >= last_id {
+            return (value == last_id).then_some(last_index);
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        if let Some(offset) = value.get().checked_sub(first_id.get())
             && let Ok(offset) = usize::try_from(offset)
             && let Some(&(candidate, _)) = self.values.get(offset)
             && candidate == value
         {
             return Some(offset);
         }
-        self.values.binary_search_by_key(&value, |(id, _)| *id).ok()
+        self.values[1..last_index]
+            .binary_search_by_key(&value, |(id, _)| *id)
+            .ok()
+            .map(|offset| 1 + offset)
     }
 
     fn known(&self, value: semantic_vocabulary::ValueId) -> Option<KnownScalar> {
@@ -1545,10 +1599,8 @@ impl<'machine> MachineScalarIndex<'machine> {
         &self,
         value: semantic_vocabulary::ValueId,
     ) -> impl Iterator<Item = (&'machine terminal_psi::Block, usize)> + '_ {
-        let start = self.definitions.partition_point(|(id, ..)| *id < value);
-        self.definitions[start..]
+        equal_range_by_key(&self.definitions, value, |(id, ..)| *id)
             .iter()
-            .take_while(move |(id, ..)| *id == value)
             .map(|(_, block, position)| (*block, *position))
     }
 
@@ -1568,8 +1620,8 @@ impl<'machine> MachineScalarIndex<'machine> {
         &self,
         value: semantic_vocabulary::ValueId,
     ) -> Option<(semantic_vocabulary::BlockId, usize)> {
-        let start = self.parameters.partition_point(|(id, ..)| *id < value);
-        let (_, owner, ordinal, _) = *self.parameters.get(start).filter(|(id, ..)| *id == value)?;
+        let (_, owner, ordinal, _) =
+            *equal_range_by_key(&self.parameters, value, |(id, ..)| *id).first()?;
         (owner != self.machine.entry).then_some((owner, ordinal))
     }
 
@@ -1595,10 +1647,8 @@ impl<'machine> MachineScalarIndex<'machine> {
             }
             incoming
         });
-        let start = incoming.partition_point(|(target, ..)| *target < owner);
-        incoming[start..]
+        equal_range_by_key(incoming, owner, |(target, ..)| *target)
             .iter()
-            .take_while(|(target, ..)| *target == owner)
             .map(|(_, block, arguments)| Some((*block, *arguments.as_ref()?.get(ordinal)?)))
             .collect()
     }
@@ -1659,16 +1709,11 @@ impl<'machine> MachineScalarIndex<'machine> {
         semantic_vocabulary::BlockId,
         semantic_vocabulary::ScalarType,
     )> {
-        let start = self.parameters.partition_point(|(id, ..)| *id < value);
-        let parameter = self.parameters.get(start).filter(|(id, ..)| *id == value);
-        if parameter.is_some()
-            && self
-                .parameters
-                .get(start + 1)
-                .is_some_and(|(id, ..)| *id == value)
-        {
+        let matching_parameters = equal_range_by_key(&self.parameters, value, |(id, ..)| *id);
+        if matching_parameters.len() > 1 {
             return None;
         }
+        let parameter = matching_parameters.first();
         let mut definitions = self.definition_sites(value);
         match definitions.next() {
             Some((block, position)) if definitions.next().is_none() && parameter.is_none() => {

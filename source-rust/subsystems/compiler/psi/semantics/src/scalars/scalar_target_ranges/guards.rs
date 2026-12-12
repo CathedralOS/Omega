@@ -63,8 +63,9 @@ pub(super) fn branches(machine: &TerminalMachine) -> Vec<Branch> {
             continue;
         };
         for (taken, edge) in [(true, when_true), (false, when_false)] {
-            let start = targets.partition_point(|target| *target < edge.target);
-            if edge.target == machine.entry || targets.get(start + 1) == Some(&edge.target) {
+            if edge.target == machine.entry
+                || target_has_multiple_predecessors(&targets, edge.target)
+            {
                 continue;
             }
             result.push(Branch {
@@ -76,6 +77,31 @@ pub(super) fn branches(machine: &TerminalMachine) -> Vec<Branch> {
         }
     }
     result
+}
+
+fn target_has_multiple_predecessors(targets: &[BlockId], target: BlockId) -> bool {
+    let Some(&first) = targets.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    let last_index = targets.len() - 1;
+    let last = targets[last_index];
+    if target > last {
+        return false;
+    }
+    if target == first {
+        return targets.get(1) == Some(&target);
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if target == last {
+        return targets[last_index - 1] == target;
+    }
+    let start = 1 + targets[1..last_index].partition_point(|row| *row < target);
+    targets.get(start) == Some(&target) && targets.get(start + 1) == Some(&target)
 }
 
 impl GroundRange<'_, '_, '_> {
