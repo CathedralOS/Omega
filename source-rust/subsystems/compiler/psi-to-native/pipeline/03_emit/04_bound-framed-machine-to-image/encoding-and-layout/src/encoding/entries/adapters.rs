@@ -90,6 +90,122 @@ pub fn encode_instructions(instructions: &AdapterInstructions) -> Result<(Vec<u8
     Ok((bytes, call_field.ok_or(AdapterEncodingError)?))
 }
 
+fn x86_64_view_slot(register: MachineRegister) -> Option<usize> {
+    match register {
+        MachineRegister::X86Rax => Some(0),
+        MachineRegister::X86Rcx => Some(1),
+        MachineRegister::X86Rdx => Some(2),
+        MachineRegister::X86Rbx => Some(3),
+        MachineRegister::X86Rsp => Some(4),
+        MachineRegister::X86Rbp => Some(5),
+        MachineRegister::X86Rsi => Some(6),
+        MachineRegister::X86Rdi => Some(7),
+        MachineRegister::X86R8 => Some(8),
+        MachineRegister::X86R9 => Some(9),
+        MachineRegister::X86R10 => Some(10),
+        MachineRegister::X86R11 => Some(11),
+        MachineRegister::X86R12 => Some(12),
+        MachineRegister::X86R13 => Some(13),
+        MachineRegister::X86R14 => Some(14),
+        MachineRegister::X86R15 => Some(15),
+        MachineRegister::X86Xmm(number) if number < 16 => Some(16 + number as usize),
+        MachineRegister::X86Xmm(_)
+        | MachineRegister::Aarch64X(_)
+        | MachineRegister::Aarch64V(_) => None,
+    }
+}
+
+fn aarch64_view_slot(register: MachineRegister, size: u8) -> Option<usize> {
+    match register {
+        MachineRegister::Aarch64X(number) if number < 31 => Some(number as usize),
+        MachineRegister::Aarch64V(number) if number < 32 => {
+            Some(if size == 16 { 63 } else { 31 } + number as usize)
+        }
+        MachineRegister::X86Rax
+        | MachineRegister::X86Rcx
+        | MachineRegister::X86Rdx
+        | MachineRegister::X86Rbx
+        | MachineRegister::X86Rsp
+        | MachineRegister::X86Rbp
+        | MachineRegister::X86Rsi
+        | MachineRegister::X86Rdi
+        | MachineRegister::X86R8
+        | MachineRegister::X86R9
+        | MachineRegister::X86R10
+        | MachineRegister::X86R11
+        | MachineRegister::X86R12
+        | MachineRegister::X86R13
+        | MachineRegister::X86R14
+        | MachineRegister::X86R15
+        | MachineRegister::X86Xmm(_)
+        | MachineRegister::Aarch64X(_)
+        | MachineRegister::Aarch64V(_) => None,
+    }
+}
+
+fn static_x86_64_views() -> &'static [Option<RegisterViewId>; 32] {
+    static VIEWS: std::sync::OnceLock<[Option<RegisterViewId>; 32]> = std::sync::OnceLock::new();
+    VIEWS.get_or_init(|| {
+        let model = isa_x86_64::validated_x86_64_physical_register_model().model();
+        let registers = [
+            MachineRegister::X86Rax,
+            MachineRegister::X86Rcx,
+            MachineRegister::X86Rdx,
+            MachineRegister::X86Rbx,
+            MachineRegister::X86Rsp,
+            MachineRegister::X86Rbp,
+            MachineRegister::X86Rsi,
+            MachineRegister::X86Rdi,
+            MachineRegister::X86R8,
+            MachineRegister::X86R9,
+            MachineRegister::X86R10,
+            MachineRegister::X86R11,
+            MachineRegister::X86R12,
+            MachineRegister::X86R13,
+            MachineRegister::X86R14,
+            MachineRegister::X86R15,
+        ];
+        let mut table = [None; 32];
+        for (slot, register) in registers.into_iter().enumerate() {
+            table[slot] = adapter_register_view_name(register, 8)
+                .and_then(|name| model.view_named(name))
+                .map(|view| view.id);
+        }
+        for number in 0_u8..16 {
+            table[16 + number as usize] =
+                adapter_register_view_name(MachineRegister::X86Xmm(number), 16)
+                    .and_then(|name| model.view_named(name))
+                    .map(|view| view.id);
+        }
+        table
+    })
+}
+
+fn static_aarch64_views() -> &'static [Option<RegisterViewId>; 95] {
+    static VIEWS: std::sync::OnceLock<[Option<RegisterViewId>; 95]> = std::sync::OnceLock::new();
+    VIEWS.get_or_init(|| {
+        let model = isa_aarch64::validated_aarch64_physical_register_model().model();
+        let mut table = [None; 95];
+        for number in 0_u8..31 {
+            table[number as usize] =
+                adapter_register_view_name(MachineRegister::Aarch64X(number), 8)
+                    .and_then(|name| model.view_named(name))
+                    .map(|view| view.id);
+        }
+        for number in 0_u8..32 {
+            table[31 + number as usize] =
+                adapter_register_view_name(MachineRegister::Aarch64V(number), 8)
+                    .and_then(|name| model.view_named(name))
+                    .map(|view| view.id);
+            table[63 + number as usize] =
+                adapter_register_view_name(MachineRegister::Aarch64V(number), 16)
+                    .and_then(|name| model.view_named(name))
+                    .map(|view| view.id);
+        }
+        table
+    })
+}
+
 fn view(
     model: &ValidatedPhysicalRegisterModel,
     register: MachineRegister,
@@ -97,6 +213,20 @@ fn view(
 ) -> Result<RegisterViewId, Error> {
     if register.architecture() != model.model().architecture {
         return Err(AdapterEncodingError);
+    }
+    if std::ptr::eq(
+        model,
+        isa_x86_64::validated_x86_64_physical_register_model(),
+    ) {
+        let slot = x86_64_view_slot(register).ok_or(AdapterEncodingError)?;
+        return static_x86_64_views()[slot].ok_or(AdapterEncodingError);
+    }
+    if std::ptr::eq(
+        model,
+        isa_aarch64::validated_aarch64_physical_register_model(),
+    ) {
+        let slot = aarch64_view_slot(register, size).ok_or(AdapterEncodingError)?;
+        return static_aarch64_views()[slot].ok_or(AdapterEncodingError);
     }
     let name = adapter_register_view_name(register, size).ok_or(AdapterEncodingError)?;
     model
