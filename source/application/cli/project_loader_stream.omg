@@ -83,18 +83,16 @@ public machine build_chain_record_visit(
 // Copy a span already inside `pool.buf[src_s .. src_s + src_l]` into persistent `pool.buf[0..META_CAP]`.
 public machine pool_copy_span_to_meta(
     pool: @mutable |pl_pool|::ProjectPool,
-    src_s: u64,
-    src_l: u64
-) -> u64
-    terminates?
-{
-    let dst: u64 = pool.meta_len;
+    source_start: u64,
+    byte_count: u64
+) -> u64 {
+    let destination: u64 = pool.meta_len;
     let limit: u64 = |pl_pool|::metadata_limit(pool);
     transition {
-        src_l == 0 -> 0,
-        src_s < |pl_pool|::META_CAP && src_l <= |pl_pool|::META_CAP - src_s -> src_s,
-        src_s <= |pl_pool|::POOL_CAP && src_l <= |pl_pool|::POOL_CAP - src_s && dst <= |pl_pool|::META_CAP && src_l <= |pl_pool|::META_CAP - dst && dst <= limit && src_l <= limit - dst ->
-            do_cp(pool, src_s, src_l, dst),
+        byte_count == 0 -> 0,
+        source_start < |pl_pool|::META_CAP && byte_count <= |pl_pool|::META_CAP - source_start -> source_start,
+        source_start <= |pl_pool|::POOL_CAP && byte_count <= |pl_pool|::POOL_CAP - source_start && destination <= |pl_pool|::META_CAP && byte_count <= |pl_pool|::META_CAP - destination && destination <= limit && byte_count <= limit - destination ->
+            do_cp(pool, source_start, byte_count, destination),
         _ -> {
             _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP);
             |pl_pool|::POOL_CAP
@@ -102,46 +100,45 @@ public machine pool_copy_span_to_meta(
     }
     machine do_cp(
         pool: @mutable |pl_pool|::ProjectPool,
-        src_s: u64,
-        src_l: u64,
-        dst: u64
+        source_start: u64,
+        byte_count: u64,
+        destination: u64
     ) -> u64
-        requires src_s <= |pl_pool|::POOL_CAP, src_l <= |pl_pool|::POOL_CAP - src_s, dst <= |pl_pool|::META_CAP, src_l <= |pl_pool|::META_CAP - dst
-        terminates?
+        requires source_start <= |pl_pool|::POOL_CAP, byte_count <= |pl_pool|::POOL_CAP - source_start, destination <= |pl_pool|::META_CAP, byte_count <= |pl_pool|::META_CAP - destination
     {
-        cp_loop(pool, src_s, src_l, dst, 0);
-        pool.meta_len = dst + src_l;
-        dst
+        cp_loop(pool, source_start, byte_count, destination, 0);
+        pool.meta_len = destination + byte_count;
+        destination
     }
     machine cp_loop(
         pool: @mutable |pl_pool|::ProjectPool,
-        src_s: u64,
-        src_l: u64,
-        dst: u64,
-        i: u64
+        source_start: u64,
+        byte_count: u64,
+        destination: u64,
+        byte_index: u64
     )
-        requires src_s <= |pl_pool|::POOL_CAP, src_l <= |pl_pool|::POOL_CAP - src_s, dst <= |pl_pool|::META_CAP, src_l <= |pl_pool|::META_CAP - dst
-        terminates?
+        requires source_start <= |pl_pool|::POOL_CAP, byte_count <= |pl_pool|::POOL_CAP - source_start, destination <= |pl_pool|::META_CAP, byte_count <= |pl_pool|::META_CAP - destination, byte_index <= byte_count
+        terminates by byte_count - byte_index
     {
-        transition i < src_l {
-            true -> step(pool, src_s, src_l, dst, i),
+        transition byte_index < byte_count {
+            true -> step(pool, source_start, byte_count, destination, byte_index),
             _ -> {
             }
         }
     }
     machine step(
         pool: @mutable |pl_pool|::ProjectPool,
-        src_s: u64,
-        src_l: u64,
-        dst: u64,
-        i: u64
+        source_start: u64,
+        byte_count: u64,
+        destination: u64,
+        byte_index: u64
     )
-        requires src_s <= |pl_pool|::POOL_CAP, src_l <= |pl_pool|::POOL_CAP - src_s, dst <= |pl_pool|::META_CAP, src_l <= |pl_pool|::META_CAP - dst, i < src_l
-        terminates?
+        requires source_start <= |pl_pool|::POOL_CAP, byte_count <= |pl_pool|::POOL_CAP - source_start, destination <= |pl_pool|::META_CAP, byte_count <= |pl_pool|::META_CAP - destination, byte_index < byte_count
+        terminates by byte_count - byte_index
     {
-        pool.buf[dst + i] = pool.buf[src_s + i];
+        pool.buf[destination + byte_index] = pool.buf[source_start + byte_index];
         transition {
-            _ -> cp_loop(pool, src_s, src_l, dst, i + 1)
+            _ -> cp_loop(pool, source_start, byte_count, destination, byte_index + 1)
         }
     }
 }
@@ -827,9 +824,7 @@ public machine enqueue_file(
     pkg_id: u16,
     rel_s: u64,
     rel_l: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let existing: u64 = |pl_pool|::find_loaded_file(pool, pkg_id, rel_s, rel_l);
     transition {
         existing > 0 -> existing,
@@ -846,7 +841,6 @@ public machine enqueue_file(
         rel_l: u64
     ) -> u64
         requires pool.file_count < |pl_pool|::MAX_LOADED_FILES
-        terminates?
     {
         let meta_s: u64 = pool_copy_span_to_meta(pool, rel_s, rel_l);
         transition meta_s < |pl_pool|::POOL_CAP {
@@ -861,7 +855,6 @@ public machine enqueue_file(
         rel_l: u64
     ) -> u64
         requires pool.file_count < |pl_pool|::MAX_LOADED_FILES
-        terminates?
     {
         let fidx: u64 = pool.file_count;
         pool.file_pkg[fidx] = pkg_id;

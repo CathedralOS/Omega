@@ -1,0 +1,1647 @@
+// Live registered-test discovery, exact group/tag selection, default-build
+// test-body deferral, and per-test Psi execution for the Omega CLI.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use {compiler_foundation}/check_state.omg as cst;
+use {omega_interpreter}/psi_wire.omg;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
+use {omega_interpreter}/psi_memory.omg as pmem;
+use {omega_interpreter}/psi_host.omg as phost;
+use cli/standalone.omg as cli;
+use cli/standalone_core.omg as sa_cor;
+use cli/command_spec.omg as cli_spec;
+use cli/project_loader_pool.omg as pl_pool;
+use cli/build_test_groups_parse.omg as tg_parse;
+use cli/live_runner_helpers.omg as lr_hlp;
+use cli/diagnostics.omg as diag;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console.omg;
+use {system}/stderr.omg as stderr_svc;
+
+public const TEST_EXEC_INTERPRET: u8 = 0;
+public const TEST_EXEC_AVAILABLE: u8 = 1;
+public const TEST_EXEC_COMPARE: u8 = 2;
+
+const MAX_GROUP_CANDIDATES: u64 = |arena|::MAX_DECLS;
+
+public machine target_display_name(
+    target_code: u8
+) -> @[u8] {
+    match target_code {
+        |sa_cor|::TGT_LINUX_X86_64 -> "linux_x86_64",
+        |sa_cor|::TGT_LINUX_ARM64 -> "linux_arm64",
+        |sa_cor|::TGT_MACOS_ARM64 -> "macos_arm64",
+        |sa_cor|::TGT_WINDOWS_X86_64 -> "windows_x86_64",
+        |sa_cor|::TGT_WINDOWS_ARM64 -> "windows_arm64",
+        |sa_cor|::TGT_MACOS_X86_64 -> "macos_x86_64",
+        |sa_cor|::TGT_WASM32_WASI -> "wasm32_wasi",
+        |sa_cor|::TGT_WASM32_FREESTANDING -> "wasm32_freestanding",
+        |sa_cor|::TGT_WASM32_WASI_P2 -> "wasm32_wasi_p2",
+        |sa_cor|::TGT_WASM64_WASI -> "wasm64_wasi",
+        |sa_cor|::TGT_WASM64_FREESTANDING -> "wasm64_freestanding",
+        |sa_cor|::TGT_UEFI_X86_64 -> "uefi_x86_64",
+        _ -> "windows_x86_64"
+    }
+}
+
+machine slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    |pl_pool|::slice_eq_lit(left, right)
+}
+
+machine slice_less_than(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    let limit: u64 = match left.length < right.length {
+        true -> left.length,
+        false -> right.length
+    };
+    compare_bytes(left, right, limit, 0)
+
+    machine compare_bytes(
+        left: @[u8],
+        right: @[u8],
+        limit: u64,
+        byte_index: u64
+    ) -> bool
+        requires limit <= left.length, limit <= right.length, byte_index <= limit
+        terminates by limit - byte_index
+    {
+        transition byte_index < limit {
+            true -> {
+                let left_byte: u8 = left[byte_index];
+                let right_byte: u8 = right[byte_index];
+                transition {
+                    left_byte < right_byte -> true,
+                    left_byte > right_byte -> false,
+                    _ -> compare_bytes(left, right, limit, byte_index + 1)
+                }
+            },
+            false -> (left.length < right.length)
+        }
+    }
+}
+
+machine src_slice(
+    source: @[u8],
+    start: u64,
+    length: u64
+) -> @[u8] {
+    match start <= source.length && length <= source.length - start {
+        true -> @source[start..start + length],
+        false -> @source[0..0]
+    }
+}
+
+machine argv_slice(
+    argv: @|cli_spec|::CliArgv,
+    arg_index: u64
+) -> @[u8] {
+    match arg_index < argv.argc && arg_index < 32 {
+        true -> {
+            let start: u64 = argv.arg_start[arg_index] as u64;
+            let length: u64 = argv.arg_len[arg_index] as u64;
+            match start <= 2048 && length <= 2048 - start {
+                true -> @argv.buf[start..start + length],
+                false -> @argv.buf[0..0]
+            }
+        },
+        false -> @argv.buf[0..0]
+    }
+}
+
+// A qualified requirement can omit the file alias used by its registration.
+machine requirement_matches(
+    edge: @[u8],
+    group_name: @[u8]
+) -> bool {
+    transition {
+        edge.length == group_name.length -> slices_equal(edge, group_name),
+        edge.length > group_name.length && edge.length >= 5 && edge[0] == 124u8 -> {
+            let prefix_length: u64 = edge.length - group_name.length;
+            match prefix_length >= 5 && prefix_length <= edge.length {
+                true ->
+                    edge[prefix_length - 3] == 124u8 && edge[prefix_length - 2] == 58u8 && edge[prefix_length - 1] == 58u8 && |pl_pool|::buf_span_eq_lit(
+                        edge,
+                        prefix_length,
+                        group_name.length,
+                        group_name
+                    ),
+                false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// Check if a `DECL_MACHINE` in `PKG_ROOT` has a `satisfies` edge matching `group_name`.
+machine machine_satisfies_group(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    decl_id: u64,
+    group_name: @[u8]
+) -> bool
+    requires decl_id < |arena|::MAX_DECLS
+{
+    let decl: |ptab|::Decl = program.decls[decl_id];
+    let in_root_package: bool = decl.file_id > 0 && decl.file_id <= program.file_count && decl.file_id < |arena|::MAX_FILES && program.mods.file_pkg_id[decl.file_id] == |arena|::PKG_ROOT;
+    transition decl.kind == |arena|::DECL_MACHINE && in_root_package && decl.alias_type_len > 0 && decl.parent_decl == 0 {
+        true -> {
+            let edge_raw: @[u8] = src_slice(source, decl.alias_type_start, decl.alias_type_len);
+            requirement_matches(edge_raw, group_name)
+        },
+        false -> false
+    }
+}
+
+machine machine_matches_any_group_or_adapter(
+    pool: @|pl_pool|::ProjectPool,
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    decl_id: u64
+) -> bool
+    requires decl_id < |arena|::MAX_DECLS
+{
+    let decl: |ptab|::Decl = program.decls[decl_id];
+    let in_root_package: bool = decl.file_id > 0 && decl.file_id <= program.file_count && decl.file_id < |arena|::MAX_FILES && program.mods.file_pkg_id[decl.file_id] == |arena|::PKG_ROOT;
+    transition decl.kind == |arena|::DECL_MACHINE && in_root_package && decl.parent_decl == 0 {
+        true -> scan_groups(pool, source, program, decl_id, src_slice(source, decl.name_start, decl.name_len), 0),
+        false -> false
+    }
+
+    machine scan_groups(
+        pool: @|pl_pool|::ProjectPool,
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        decl_id: u64,
+        decl_name: @[u8],
+        group_index: u64
+    ) -> bool
+        requires decl_id < |arena|::MAX_DECLS, group_index <= |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+    {
+        transition group_index < pool.test_group_count && group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS {
+            true -> check_one_group(pool, source, program, decl_id, decl_name, group_index),
+            false -> false
+        }
+    }
+
+    machine check_one_group(
+        pool: @|pl_pool|::ProjectPool,
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        decl_id: u64,
+        decl_name: @[u8],
+        group_index: u64
+    ) -> bool
+        requires decl_id < |arena|::MAX_DECLS, group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+    {
+        let group_name: @[u8] = src_slice(@pool.buf[..], pool.test_group_name_start[group_index], pool.test_group_name_len[group_index]);
+        let adapter_name: @[u8] = src_slice(@pool.buf[..], pool.test_group_adapter_name_start[group_index], pool.test_group_adapter_name_len[group_index]);
+        let is_satisfier: bool = machine_satisfies_group(source, program, decl_id, group_name);
+        let is_adapter: bool = adapter_name.length > 0 && slices_equal(decl_name, adapter_name);
+        transition is_satisfier || is_adapter {
+            true -> true,
+            false -> scan_groups(pool, source, program, decl_id, decl_name, group_index + 1)
+        }
+    }
+}
+
+// Defer registered test roots, adapters and their direct private helper
+// closure. Product calls bring these declarations back through drain_needed.
+public machine compute_deferred_test_decls(
+    pool: @|pl_pool|::ProjectPool,
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    deferred: @mutable [bool; 4096]
+) {
+    mutable is_test_root: [bool; 4096];
+    mutable in_closure: [bool; 4096];
+    mutable expanded: [bool; 4096];
+    let has_any_root: bool = seed_roots(pool, source, program, @mutable is_test_root, @mutable in_closure, 1, false);
+    match has_any_root {
+        true -> {
+            expand_closure(program, @mutable in_closure, @mutable expanded, 0);
+            mark_deferred(program, @is_test_root, @in_closure, deferred, 1);
+        },
+        false -> {
+        }
+    };
+
+    machine seed_roots(
+        pool: @|pl_pool|::ProjectPool,
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        is_test_root: @mutable [bool; 4096],
+        in_closure: @mutable [bool; 4096],
+        decl_id: u64,
+        found_any: bool
+    ) -> bool
+        requires decl_id <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - decl_id
+    {
+        transition decl_id <= program.decl_count && decl_id < |arena|::MAX_DECLS {
+            true -> {
+                let matched: bool = machine_matches_any_group_or_adapter(pool, source, program, decl_id);
+                match matched {
+                    true -> {
+                        is_test_root[decl_id] = true;
+                        in_closure[decl_id] = true;
+                    },
+                    false -> {
+                    }
+                };
+                seed_roots(pool, source, program, is_test_root, in_closure, decl_id + 1, found_any || matched)
+            },
+            false -> found_any
+        }
+    }
+
+    machine find_unexpanded(
+        program: @|pops|::ProgramArena,
+        in_closure: @[bool; 4096],
+        expanded: @[bool; 4096],
+        decl_id: u64
+    ) -> u64
+        requires decl_id <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - decl_id
+    {
+        transition decl_id <= program.decl_count && decl_id < |arena|::MAX_DECLS {
+            true ->
+                match in_closure[decl_id] && !expanded[decl_id] {
+                    true -> decl_id,
+                    false -> find_unexpanded(program, in_closure, expanded, decl_id + 1)
+                },
+            false -> 0
+        }
+    }
+
+    machine expand_closure(
+        program: @|pops|::ProgramArena,
+        in_closure: @mutable [bool; 4096],
+        expanded: @mutable [bool; 4096],
+        steps: u64
+    )
+        requires steps <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - steps
+    {
+        transition steps < |arena|::MAX_DECLS {
+            true -> {
+                let next_decl: u64 = find_unexpanded(program, in_closure, expanded, 1);
+                transition next_decl > 0 && next_decl < |arena|::MAX_DECLS {
+                    true -> {
+                        expanded[next_decl] = true;
+                        follow_calls(program, program.term.cg_head[next_decl] as u64, in_closure, 0);
+                        expand_closure(program, in_closure, expanded, steps + 1)
+                    },
+                    false -> {
+                    }
+                }
+            },
+            false -> {
+            }
+        }
+    }
+
+    // Ingest already resolved these edges against file imports and nested
+    // declarations. Follow the same graph the termination checker consumes.
+    machine follow_calls(
+        program: @|pops|::ProgramArena,
+        edge: u64,
+        in_closure: @mutable [bool; 4096],
+        steps: u64
+    )
+        requires steps <= |arena|::MAX_CALL_EDGES
+        terminates by |arena|::MAX_CALL_EDGES - steps
+    {
+        transition edge > 0 && edge <= (program.term.edge_count as u64) && edge < |arena|::MAX_CALL_EDGES && steps < |arena|::MAX_CALL_EDGES {
+            true -> {
+                let callee: u64 = program.term.edge_to[edge] as u64;
+                match callee > 0 && callee <= program.decl_count && callee < |arena|::MAX_DECLS {
+                    true -> {
+                        let file: u64 = program.decls[callee].file_id;
+                        match file > 0 && file <= program.file_count && file < |arena|::MAX_FILES && program.mods.file_pkg_id[file] == |arena|::PKG_ROOT {
+                            true -> {
+                                in_closure[callee] = true;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                follow_calls(program, program.term.edge_next[edge] as u64, in_closure, steps + 1)
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine mark_deferred(
+        program: @|pops|::ProgramArena,
+        is_test_root: @[bool; 4096],
+        in_closure: @[bool; 4096],
+        deferred: @mutable [bool; 4096],
+        decl_id: u64
+    )
+        requires decl_id <= |arena|::MAX_DECLS
+        terminates by |arena|::MAX_DECLS - decl_id
+    {
+        transition decl_id <= program.decl_count && decl_id < |arena|::MAX_DECLS {
+            true -> {
+                let decl: |ptab|::Decl = program.decls[decl_id];
+                let is_private: bool = (decl.flags & |arena|::FLAG_PUBLIC) == 0;
+                match in_closure[decl_id] && (is_test_root[decl_id] || is_private) {
+                    true -> {
+                        deferred[decl_id] = true;
+                    },
+                    false -> {
+                    }
+                };
+                mark_deferred(program, is_test_root, in_closure, deferred, decl_id + 1)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+// --- Selector Validation and Group Matching (`--group`, `--tag`, `--exclude-tag`) ---
+
+machine group_has_tag_bytes(
+    pool: @|pl_pool|::ProjectPool,
+    group_index: u8,
+    requested_tag: @[u8]
+) -> bool {
+    scan_tags(pool, group_index, requested_tag, 0)
+
+    machine scan_tags(
+        pool: @|pl_pool|::ProjectPool,
+        group_index: u8,
+        requested_tag: @[u8],
+        tag_index: u64
+    ) -> bool
+        requires tag_index <= |pl_pool|::MAX_REGISTERED_TEST_TAGS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_TAGS - tag_index
+    {
+        transition tag_index < pool.test_tag_count && tag_index < |pl_pool|::MAX_REGISTERED_TEST_TAGS {
+            true -> {
+                let matches_row: bool = pool.test_tag_group[tag_index] == group_index && slices_equal(
+                    src_slice(@pool.buf[..], pool.test_tag_start[tag_index], pool.test_tag_len[tag_index]),
+                    requested_tag
+                );
+                transition matches_row {
+                    true -> true,
+                    false -> scan_tags(pool, group_index, requested_tag, tag_index + 1)
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+machine any_group_named(
+    pool: @|pl_pool|::ProjectPool,
+    requested_group: @[u8]
+) -> bool {
+    scan_groups(pool, requested_group, 0)
+
+    machine scan_groups(
+        pool: @|pl_pool|::ProjectPool,
+        requested_group: @[u8],
+        group_index: u64
+    ) -> bool
+        requires group_index <= |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+    {
+        transition group_index < pool.test_group_count && group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS {
+            true -> {
+                let name: @[u8] = src_slice(@pool.buf[..], pool.test_group_name_start[group_index], pool.test_group_name_len[group_index]);
+                transition slices_equal(name, requested_group) {
+                    true -> true,
+                    false -> scan_groups(pool, requested_group, group_index + 1)
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+machine any_tag_named(
+    pool: @|pl_pool|::ProjectPool,
+    requested_tag: @[u8]
+) -> bool {
+    scan_tags(pool, requested_tag, 0)
+
+    machine scan_tags(
+        pool: @|pl_pool|::ProjectPool,
+        requested_tag: @[u8],
+        tag_index: u64
+    ) -> bool
+        requires tag_index <= |pl_pool|::MAX_REGISTERED_TEST_TAGS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_TAGS - tag_index
+    {
+        transition tag_index < pool.test_tag_count && tag_index < |pl_pool|::MAX_REGISTERED_TEST_TAGS {
+            true -> {
+                let tag: @[u8] = src_slice(@pool.buf[..], pool.test_tag_start[tag_index], pool.test_tag_len[tag_index]);
+                transition slices_equal(tag, requested_tag) {
+                    true -> true,
+                    false -> scan_tags(pool, requested_tag, tag_index + 1)
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+machine write_available_groups(
+    pool: @|pl_pool|::ProjectPool
+)
+    reaches |process_authority|::StandardError
+{
+    transition pool.test_group_count == 0 {
+        true -> |stderr_svc|::ErrorConsole::write("(none)"),
+        false -> emit_sorted_groups(pool)
+    }
+
+    machine emit_sorted_groups(
+        pool: @|pl_pool|::ProjectPool
+    )
+        reaches |process_authority|::StandardError
+    {
+        mutable order: [u64; 32];
+        let count: u64 = fill_order(pool, @mutable order, 0);
+        sort_order(pool, @mutable order, count, 1);
+        print_order(pool, @order, count, 0);
+
+        machine fill_order(
+            pool: @|pl_pool|::ProjectPool,
+            order: @mutable [u64; 32],
+            idx: u64
+        ) -> u64
+            requires idx <= 32
+            ensures result <= 32
+            terminates by 32 - idx
+        {
+            transition idx < pool.test_group_count && idx < 32 {
+                true -> {
+                    order[idx] = idx;
+                    fill_order(pool, order, idx + 1)
+                },
+                false -> idx
+            }
+        }
+
+        machine sort_order(
+            pool: @|pl_pool|::ProjectPool,
+            order: @mutable [u64; 32],
+            count: u64,
+            cursor: u64
+        )
+            requires count <= 32, cursor <= 32
+            terminates by 32 - cursor
+        {
+            transition cursor < count {
+                true -> {
+                    sift_left(pool, order, cursor);
+                    sort_order(pool, order, count, cursor + 1)
+                },
+                false -> {
+                }
+            }
+        }
+
+        machine sift_left(
+            pool: @|pl_pool|::ProjectPool,
+            order: @mutable [u64; 32],
+            pos: u64
+        )
+            requires pos < 32
+            terminates by pos
+        {
+            transition pos > 0 {
+                true -> {
+                    let prev: u64 = order[pos - 1];
+                    let curr: u64 = order[pos];
+                    let swap_needed: bool = prev < 32 && curr < 32 && slice_less_than(
+                        src_slice(@pool.buf[..], pool.test_group_name_start[curr], pool.test_group_name_len[curr]),
+                        src_slice(@pool.buf[..], pool.test_group_name_start[prev], pool.test_group_name_len[prev])
+                    );
+                    transition swap_needed {
+                        true -> {
+                            order[pos - 1] = curr;
+                            order[pos] = prev;
+                            sift_left(pool, order, pos - 1)
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            }
+        }
+
+        machine print_order(
+            pool: @|pl_pool|::ProjectPool,
+            order: @[u64; 32],
+            count: u64,
+            idx: u64
+        )
+            requires count <= 32, idx <= 32
+            reaches |process_authority|::StandardError
+            terminates by 32 - idx
+        {
+            transition idx < count {
+                true -> {
+                    match idx > 0 {
+                        true -> |stderr_svc|::ErrorConsole::write(", "),
+                        false -> {
+                        }
+                    };
+                    let g: u64 = order[idx];
+                    match g < 32 {
+                        true -> {
+                            |stderr_svc|::ErrorConsole::write("`");
+                            |stderr_svc|::ErrorConsole::write(src_slice(@pool.buf[..], pool.test_group_name_start[g], pool.test_group_name_len[g]));
+                            |stderr_svc|::ErrorConsole::write("`");
+                        },
+                        false -> {
+                        }
+                    };
+                    print_order(pool, order, count, idx + 1)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine write_available_tags(
+    pool: @|pl_pool|::ProjectPool
+)
+    reaches |process_authority|::StandardError
+{
+    transition pool.test_tag_count == 0 {
+        true -> |stderr_svc|::ErrorConsole::write("(none)"),
+        false -> emit_unique_sorted_tags(pool)
+    }
+
+    machine emit_unique_sorted_tags(
+        pool: @|pl_pool|::ProjectPool
+    )
+        reaches |process_authority|::StandardError
+    {
+        mutable unique: [u64; 4096];
+        let count: u64 = collect_unique(pool, @mutable unique, 0, 0);
+        sort_tags(pool, @mutable unique, count, 1);
+        print_tags(pool, @unique, count, 0);
+
+        machine already_in_unique(
+            pool: @|pl_pool|::ProjectPool,
+            unique: @[u64; 4096],
+            count: u64,
+            candidate_slice: @[u8],
+            idx: u64
+        ) -> bool
+            requires count <= 64, idx <= 64
+            terminates by 64 - idx
+        {
+            transition idx < count {
+                true -> {
+                    let row: u64 = unique[idx];
+                    let same: bool = row < 64 && slices_equal(src_slice(@pool.buf[..], pool.test_tag_start[row], pool.test_tag_len[row]), candidate_slice);
+                    transition same {
+                        true -> true,
+                        false -> already_in_unique(pool, unique, count, candidate_slice, idx + 1)
+                    }
+                },
+                false -> false
+            }
+        }
+
+        machine collect_unique(
+            pool: @|pl_pool|::ProjectPool,
+            unique: @mutable [u64; 4096],
+            tag_index: u64,
+            out_count: u64
+        ) -> u64
+            requires tag_index <= 64, out_count <= 64
+            ensures result <= 64
+            terminates by 64 - tag_index
+        {
+            transition tag_index < pool.test_tag_count && tag_index < 64 {
+                true -> {
+                    let slice: @[u8] = src_slice(@pool.buf[..], pool.test_tag_start[tag_index], pool.test_tag_len[tag_index]);
+                    let dup: bool = already_in_unique(pool, unique, out_count, slice, 0);
+                    let next_count: u64 = match !dup && out_count < 64 {
+                        true -> {
+                            unique[out_count] = tag_index;
+                            out_count + 1
+                        },
+                        false -> out_count
+                    };
+                    collect_unique(pool, unique, tag_index + 1, next_count)
+                },
+                false -> out_count
+            }
+        }
+
+        machine sort_tags(
+            pool: @|pl_pool|::ProjectPool,
+            unique: @mutable [u64; 4096],
+            count: u64,
+            cursor: u64
+        )
+            requires count <= 64, cursor <= 64
+            terminates by 64 - cursor
+        {
+            transition cursor < count {
+                true -> {
+                    sift_tag(pool, unique, cursor);
+                    sort_tags(pool, unique, count, cursor + 1)
+                },
+                false -> {
+                }
+            }
+        }
+
+        machine sift_tag(
+            pool: @|pl_pool|::ProjectPool,
+            unique: @mutable [u64; 4096],
+            pos: u64
+        )
+            requires pos < 64
+            terminates by pos
+        {
+            transition pos > 0 {
+                true -> {
+                    let prev: u64 = unique[pos - 1];
+                    let curr: u64 = unique[pos];
+                    let swap_needed: bool = prev < 64 && curr < 64 && slice_less_than(
+                        src_slice(@pool.buf[..], pool.test_tag_start[curr], pool.test_tag_len[curr]),
+                        src_slice(@pool.buf[..], pool.test_tag_start[prev], pool.test_tag_len[prev])
+                    );
+                    transition swap_needed {
+                        true -> {
+                            unique[pos - 1] = curr;
+                            unique[pos] = prev;
+                            sift_tag(pool, unique, pos - 1)
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            }
+        }
+
+        machine print_tags(
+            pool: @|pl_pool|::ProjectPool,
+            unique: @[u64; 4096],
+            count: u64,
+            idx: u64
+        )
+            requires count <= 64, idx <= 64
+            reaches |process_authority|::StandardError
+            terminates by 64 - idx
+        {
+            transition idx < count {
+                true -> {
+                    match idx > 0 {
+                        true -> |stderr_svc|::ErrorConsole::write(", "),
+                        false -> {
+                        }
+                    };
+                    let row: u64 = unique[idx];
+                    match row < 64 {
+                        true -> {
+                            |stderr_svc|::ErrorConsole::write("`");
+                            |stderr_svc|::ErrorConsole::write(src_slice(@pool.buf[..], pool.test_tag_start[row], pool.test_tag_len[row]));
+                            |stderr_svc|::ErrorConsole::write("`");
+                        },
+                        false -> {
+                        }
+                    };
+                    print_tags(pool, unique, count, idx + 1)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+public machine validate_and_select_test_groups(
+    argv: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    pool: @|pl_pool|::ProjectPool,
+    selected: @mutable [bool; 32]
+) -> bool
+    reaches |process_authority|::StandardError
+{
+    let groups_ok: bool = validate_group_mask(argv, plan.test_groups_mask, pool, 0, true);
+    let tags_ok: bool = validate_tag_mask(argv, plan.test_tags_mask, "--tag", pool, 0, true);
+    let exclude_ok: bool = validate_tag_mask(argv, plan.excluded_test_tags_mask, "--exclude-tag", pool, 0, true);
+    let all_valid: bool = groups_ok && tags_ok && exclude_ok;
+    match all_valid {
+        true -> select_test_groups(argv, plan, pool, selected),
+        false -> {
+        }
+    };
+    all_valid
+
+    machine validate_group_mask(
+        argv: @|cli_spec|::CliArgv,
+        mask: u32,
+        pool: @|pl_pool|::ProjectPool,
+        bit_index: u64,
+        all_ok: bool
+    ) -> bool
+        requires bit_index <= 32
+        reaches |process_authority|::StandardError
+        terminates by 32 - bit_index
+    {
+        transition bit_index < 32 {
+            true -> {
+                let bit: u32 = 1u32 << (bit_index as u32);
+                let step_ok: bool = match (mask & bit) != 0u32 {
+                    true -> {
+                        let requested: @[u8] = argv_slice(argv, bit_index);
+                        match any_group_named(pool, requested) {
+                            true -> true,
+                            false -> {
+                                |stderr_svc|::ErrorConsole::write("error: unknown test group `");
+                                |stderr_svc|::ErrorConsole::write(requested);
+                                |stderr_svc|::ErrorConsole::write("` for --group; available groups: ");
+                                write_available_groups(pool);
+                                |stderr_svc|::ErrorConsole::write_line("");
+                                false
+                            }
+                        }
+                    },
+                    false -> true
+                };
+                validate_group_mask(argv, mask, pool, bit_index + 1, all_ok && step_ok)
+            },
+            false -> all_ok
+        }
+    }
+
+    machine validate_tag_mask(
+        argv: @|cli_spec|::CliArgv,
+        mask: u32,
+        flag_name: @[u8],
+        pool: @|pl_pool|::ProjectPool,
+        bit_index: u64,
+        all_ok: bool
+    ) -> bool
+        requires bit_index <= 32
+        reaches |process_authority|::StandardError
+        terminates by 32 - bit_index
+    {
+        transition bit_index < 32 {
+            true -> {
+                let bit: u32 = 1u32 << (bit_index as u32);
+                let step_ok: bool = match (mask & bit) != 0u32 {
+                    true -> {
+                        let requested: @[u8] = argv_slice(argv, bit_index);
+                        match any_tag_named(pool, requested) {
+                            true -> true,
+                            false -> {
+                                |stderr_svc|::ErrorConsole::write("error: unknown test tag `");
+                                |stderr_svc|::ErrorConsole::write(requested);
+                                |stderr_svc|::ErrorConsole::write("` for ");
+                                |stderr_svc|::ErrorConsole::write(flag_name);
+                                |stderr_svc|::ErrorConsole::write("; available tags: ");
+                                write_available_tags(pool);
+                                |stderr_svc|::ErrorConsole::write_line("");
+                                false
+                            }
+                        }
+                    },
+                    false -> true
+                };
+                validate_tag_mask(argv, mask, flag_name, pool, bit_index + 1, all_ok && step_ok)
+            },
+            false -> all_ok
+        }
+    }
+}
+
+// Selection is pure. The caller validates the complete selector set before
+// allowing any selected root to reach lowering.
+public machine select_test_groups(
+    argv: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    pool: @|pl_pool|::ProjectPool,
+    selected: @mutable [bool; 32]
+) {
+    evaluate_selections(argv, plan, pool, selected, 0)
+
+    machine mask_matches_group_name(
+        argv: @|cli_spec|::CliArgv,
+        mask: u32,
+        group_name: @[u8],
+        bit_index: u64
+    ) -> bool
+        requires bit_index <= 32
+        terminates by 32 - bit_index
+    {
+        transition bit_index < 32 {
+            true -> {
+                let bit: u32 = 1u32 << (bit_index as u32);
+                let hit: bool = (mask & bit) != 0u32 && slices_equal(argv_slice(argv, bit_index), group_name);
+                transition hit {
+                    true -> true,
+                    false -> mask_matches_group_name(argv, mask, group_name, bit_index + 1)
+                }
+            },
+            false -> false
+        }
+    }
+
+    machine mask_matches_group_tag(
+        argv: @|cli_spec|::CliArgv,
+        mask: u32,
+        pool: @|pl_pool|::ProjectPool,
+        group_index: u8,
+        bit_index: u64
+    ) -> bool
+        requires bit_index <= 32
+        terminates by 32 - bit_index
+    {
+        transition bit_index < 32 {
+            true -> {
+                let bit: u32 = 1u32 << (bit_index as u32);
+                let hit: bool = (mask & bit) != 0u32 && group_has_tag_bytes(pool, group_index, argv_slice(argv, bit_index));
+                transition hit {
+                    true -> true,
+                    false -> mask_matches_group_tag(argv, mask, pool, group_index, bit_index + 1)
+                }
+            },
+            false -> false
+        }
+    }
+
+    machine evaluate_selections(
+        argv: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        pool: @|pl_pool|::ProjectPool,
+        selected: @mutable [bool; 32],
+        group_index: u64
+    )
+        requires group_index <= 32
+        terminates by 32 - group_index
+    {
+        transition group_index < pool.test_group_count && group_index < 32 {
+            true -> {
+                let name: @[u8] = src_slice(@pool.buf[..], pool.test_group_name_start[group_index], pool.test_group_name_len[group_index]);
+                let group_ok: bool = plan.test_groups_mask == 0u32 || mask_matches_group_name(argv, plan.test_groups_mask, name, 0);
+                let tag_ok: bool = plan.test_tags_mask == 0u32 || mask_matches_group_tag(argv, plan.test_tags_mask, pool, group_index as u8, 0);
+                let excluded: bool = plan.excluded_test_tags_mask != 0u32 && mask_matches_group_tag(
+                    argv,
+                    plan.excluded_test_tags_mask,
+                    pool,
+                    group_index as u8,
+                    0
+                );
+                selected[group_index] = group_ok && tag_ok && !excluded;
+                evaluate_selections(argv, plan, pool, selected, group_index + 1)
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+// --- Engine Policy Lookup and Live Test Execution ---
+
+machine lookup_engine_policy(
+    pool: @|pl_pool|::ProjectPool,
+    group_index: u8,
+    target_code: u8,
+    engine_kind: u8
+) -> u8 {
+    scan_overrides(pool, group_index, target_code, engine_kind, 0)
+
+    machine scan_overrides(
+        pool: @|pl_pool|::ProjectPool,
+        group_index: u8,
+        target_code: u8,
+        engine_kind: u8,
+        row_index: u64
+    ) -> u8
+        requires row_index <= |pl_pool|::MAX_REGISTERED_TEST_ENGINES
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_ENGINES - row_index
+    {
+        transition row_index < pool.test_engine_count && row_index < |pl_pool|::MAX_REGISTERED_TEST_ENGINES {
+            true -> {
+                let matched: bool = pool.test_engine_group[row_index] == group_index && pool.test_engine_target[row_index] == target_code && pool.test_engine_kind[row_index] == engine_kind;
+                transition matched {
+                    true -> pool.test_engine_policy[row_index],
+                    false -> scan_overrides(pool, group_index, target_code, engine_kind, row_index + 1)
+                }
+            },
+            false -> |tg_parse|::TEST_ENGINE_POLICY_IF_AVAILABLE
+        }
+    }
+}
+
+machine collect_group_candidates(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    group_name: @[u8],
+    candidates: @mutable [u64; 4096]
+) -> u64
+    ensures result <= MAX_GROUP_CANDIDATES
+{
+    let count: u64 = scan_decls(source, program, group_name, candidates, 1, 0);
+    sort_candidates(source, program, candidates, count, 1);
+    count
+
+    machine scan_decls(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        group_name: @[u8],
+        candidates: @mutable [u64; 4096],
+        decl_id: u64,
+        out_count: u64
+    ) -> u64
+        requires decl_id <= |arena|::MAX_DECLS, out_count <= MAX_GROUP_CANDIDATES
+        ensures result <= MAX_GROUP_CANDIDATES
+        terminates by |arena|::MAX_DECLS - decl_id
+    {
+        transition decl_id <= program.decl_count && decl_id < |arena|::MAX_DECLS {
+            true -> {
+                let next_count: u64 = match machine_satisfies_group(source, program, decl_id, group_name) && out_count < MAX_GROUP_CANDIDATES {
+                    true -> {
+                        candidates[out_count] = decl_id;
+                        out_count + 1
+                    },
+                    false -> out_count
+                };
+                scan_decls(source, program, group_name, candidates, decl_id + 1, next_count)
+            },
+            false -> out_count
+        }
+    }
+
+    machine sort_candidates(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        candidates: @mutable [u64; 4096],
+        count: u64,
+        cursor: u64
+    )
+        requires count <= MAX_GROUP_CANDIDATES, cursor <= MAX_GROUP_CANDIDATES
+        terminates by MAX_GROUP_CANDIDATES - cursor
+    {
+        transition cursor < count {
+            true -> {
+                sift_candidate(source, program, candidates, cursor);
+                sort_candidates(source, program, candidates, count, cursor + 1)
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine sift_candidate(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        candidates: @mutable [u64; 4096],
+        pos: u64
+    )
+        requires pos < MAX_GROUP_CANDIDATES
+        terminates by pos
+    {
+        transition pos > 0 {
+            true -> {
+                let prev_id: u64 = candidates[pos - 1];
+                let curr_id: u64 = candidates[pos];
+                let swap_needed: bool = prev_id < |arena|::MAX_DECLS && curr_id < |arena|::MAX_DECLS && slice_less_than(
+                    src_slice(source, program.decls[curr_id].name_start, program.decls[curr_id].name_len),
+                    src_slice(source, program.decls[prev_id].name_start, program.decls[prev_id].name_len)
+                );
+                transition swap_needed {
+                    true -> {
+                        candidates[pos - 1] = curr_id;
+                        candidates[pos] = prev_id;
+                        sift_candidate(source, program, candidates, pos - 1)
+                    },
+                    false -> {
+                    }
+                }
+            },
+            false -> {
+            }
+        }
+    }
+}
+
+machine compile_single_test_psi(
+    source: @[u8],
+    test_decl_id: u64,
+    disable_opt_mask: u64,
+    policy: @|lr_hlp|::BuildPolicyState,
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    check_state: @mutable |cst|::CheckState,
+    psi_module: @mutable |pw_cod|::PsiModule
+) -> bool
+    requires test_decl_id < |arena|::MAX_DECLS
+    terminates?
+{
+    let decl: |ptab|::Decl = program.decls[test_decl_id];
+    let none_deferred: [bool; 4096];
+    mutable ir: |psi|::TerminalMachine;
+    mutable ef: |sa_cor|::ExclFacts;
+    mutable psi_buf: |pw_cod|::PsiBuffer;
+    mutable retention: |cli|::NativeLayoutRetention;
+    tokens.ok = true;
+    tokens.err_pos = 0;
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    check_state.ok = true;
+    check_state.err_kind = 0;
+    check_state.err_pos = 0;
+    let emitted: bool = |cli|::cli_emit_loaded_prog_psi_scoped(
+        source,
+        decl.file_id,
+        decl.name_start,
+        decl.name_len,
+        disable_opt_mask,
+        @none_deferred,
+        test_decl_id,
+        tokens,
+        program,
+        @policy.prov,
+        @mutable ef,
+        @mutable ir,
+        check_state,
+        psi_module,
+        @mutable psi_buf,
+        @mutable retention
+    );
+    let excl_rc: u8 = match emitted {
+        true -> |lr_hlp|::verify_direct_excl_and_unsafe(source, program, policy, @ef, decl.file_id, decl.name_start, decl.name_len),
+        false -> 0
+    };
+    emitted && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable psi_buf, |psi_wire|::PSI_MAX_BYTES, psi_module)
+}
+
+data SinglePsiRun [copy] {
+    outcome: u8;
+    host_err: u8;
+    process_exited: bool;
+    stdout_matches: bool;
+    stderr_matches: bool;
+}
+
+machine run_single_test_psi(
+    pool: @|pl_pool|::ProjectPool,
+    group_index: u64,
+    budget: u64,
+    psi_module: @|pw_cod|::PsiModule
+) -> SinglePsiRun
+    requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+    terminates?
+{
+    let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
+    mutable exec_st: |pw_cod|::PsiExecState;
+    mutable mem: |pmem|::PsiMemArena;
+    mutable env: |phost|::PsiHostEnv;
+    |pmem|::reset_psi_mem_arena(@mutable mem);
+    |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_ALL);
+    let mount_status: u8 = match pool.test_group_private_fs[group_index] {
+        true -> |phost|::host_vfs_add_mount(@mutable env, "/", true),
+        false -> |phost|::CHK_HOST_OK
+    };
+    let input_status: u8 = match pool.test_group_has_stdin[group_index] {
+        true -> {
+            let stdin_bytes: @[u8] = src_slice(@pool.buf[..], pool.test_group_stdin_start[group_index], pool.test_group_stdin_len[group_index]);
+            |phost|::host_console_seed_stdin(@mutable env, stdin_bytes)
+        },
+        false -> |phost|::CHK_HOST_OK
+    };
+    transition mount_status == |phost|::CHK_HOST_OK && input_status == |phost|::CHK_HOST_OK {
+        true -> run_seeded(pool, group_index, cfg, psi_module, @mutable exec_st, @mutable mem, @mutable env),
+        false ->
+            SinglePsiRun {
+                outcome: |psi_wire|::PSI_OUTCOME_UNAVAILABLE,
+                host_err: match mount_status != 0 {
+                    true -> mount_status,
+                    false -> input_status
+                },
+                process_exited: false,
+                stdout_matches: false,
+                stderr_matches: false
+            }
+    }
+    machine run_seeded(
+        pool: @|pl_pool|::ProjectPool,
+        group_index: u64,
+        cfg: |phost|::PsiHostRunConfig,
+        psi_module: @|pw_cod|::PsiModule,
+        exec_st: @mutable |pw_cod|::PsiExecState,
+        mem: @mutable |pmem|::PsiMemArena,
+        env: @mutable |phost|::PsiHostEnv
+    ) -> SinglePsiRun
+        requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates?
+    {
+        let res: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(psi_module, cfg, exec_st, mem, env);
+        let out_len: u64 = match env.stdout_len <= 2048 {
+            true -> env.stdout_len,
+            false -> 2048
+        };
+        let err_len: u64 = match env.stderr_len <= 1024 {
+            true -> env.stderr_len,
+            false -> 1024
+        };
+        let out_slice: @[u8] = @env.stdout_buf[0..out_len];
+        let err_slice: @[u8] = @env.stderr_buf[0..err_len];
+        let stdout_ok: bool = !pool.test_group_has_exp_out[group_index] || slices_equal(
+            out_slice,
+            src_slice(@pool.buf[..], pool.test_group_exp_out_start[group_index], pool.test_group_exp_out_len[group_index])
+        );
+        let stderr_ok: bool = !pool.test_group_has_exp_err[group_index] || slices_equal(
+            err_slice,
+            src_slice(@pool.buf[..], pool.test_group_exp_err_start[group_index], pool.test_group_exp_err_len[group_index])
+        );
+        SinglePsiRun {
+            outcome: res.outcome,
+            host_err: res.host_err,
+            process_exited: env.process_exited,
+            stdout_matches: stdout_ok,
+            stderr_matches: stderr_ok
+        }
+    }
+}
+
+// Freeze discovery before lowering any entry. Lowering can append declarations,
+// so looking up the next group after execution could change the test roster.
+data RegisteredTestPlan {
+    count: u64;
+    groups: [u8; 4096];
+    declarations: [u16; 4096];
+}
+
+public machine os_handle_registered_tests(
+    path: @[u8],
+    argv: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    pool: @|pl_pool|::ProjectPool,
+    source: @[u8],
+    target_code: u8,
+    execution_mode: u8,
+    disable_opt_mask: u64,
+    budget: u64,
+    policy: @|lr_hlp|::BuildPolicyState,
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+) -> i32
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+    terminates?
+{
+    mutable selected: [bool; 32];
+    let selectors_valid: bool = validate_and_select_test_groups(argv, plan, pool, @mutable selected);
+    mutable roster: RegisteredTestPlan;
+    let target_name: @[u8] = target_display_name(target_code);
+    let status: i32 = match selectors_valid {
+        true -> plan_groups(pool, @selected, source, target_code, target_name, execution_mode, @mutable roster, program, 0, 0),
+        false -> 1
+    };
+    transition status == 0 {
+        true -> execute_plan(path, pool, @roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, 0, 0),
+        false -> status
+    }
+
+    machine plan_groups(
+        pool: @|pl_pool|::ProjectPool,
+        selected: @[bool; 32],
+        source: @[u8],
+        target_code: u8,
+        target_name: @[u8],
+        execution_mode: u8,
+        roster: @mutable RegisteredTestPlan,
+        program: @|pops|::ProgramArena,
+        group_index: u64,
+        worst_rc: i32
+    ) -> i32
+        requires group_index <= |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+    {
+        transition group_index < pool.test_group_count && group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS {
+            true -> {
+                let group_rc: i32 = match selected[group_index] {
+                    true -> plan_one_group(pool, group_index, source, target_code, target_name, execution_mode, roster, program),
+                    false -> 0
+                };
+                let next_rc: i32 = match {
+                    worst_rc == 1 || group_rc == 1 -> 1,
+                    worst_rc == 2 || group_rc == 2 -> 2,
+                    _ -> 0
+                };
+                plan_groups(pool, selected, source, target_code, target_name, execution_mode, roster, program, group_index + 1, next_rc)
+            },
+            false -> worst_rc
+        }
+    }
+
+    machine plan_one_group(
+        pool: @|pl_pool|::ProjectPool,
+        group_index: u64,
+        source: @[u8],
+        target_code: u8,
+        target_name: @[u8],
+        execution_mode: u8,
+        roster: @mutable RegisteredTestPlan,
+        program: @|pops|::ProgramArena
+    ) -> i32
+        requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+    {
+        let group_name: @[u8] = src_slice(@pool.buf[..], pool.test_group_name_start[group_index], pool.test_group_name_len[group_index]);
+        transition pool.tests_global_disabled || pool.test_group_disabled[group_index] {
+            true -> {
+                |console|::Console::write("group `");
+                |console|::Console::write(group_name);
+                |console|::Console::write("` (target `");
+                |console|::Console::write(target_name);
+                |console|::Console::write_line("`): disabled; its tests were not run");
+                0
+            },
+            false -> discover_group(pool, group_index, group_name, source, target_code, target_name, execution_mode, roster, program)
+        }
+    }
+
+    machine discover_group(
+        pool: @|pl_pool|::ProjectPool,
+        group_index: u64,
+        group_name: @[u8],
+        source: @[u8],
+        target_code: u8,
+        target_name: @[u8],
+        execution_mode: u8,
+        roster: @mutable RegisteredTestPlan,
+        program: @|pops|::ProgramArena
+    ) -> i32
+        requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+    {
+        mutable candidates: [u64; 4096];
+        let candidate_count: u64 = collect_group_candidates(source, program, group_name, @mutable candidates);
+        transition candidate_count == 0 {
+            true -> {
+                |console|::Console::write("group `");
+                |console|::Console::write(group_name);
+                |console|::Console::write("` (target `");
+                |console|::Console::write(target_name);
+                |console|::Console::write_line("`): registered with no tests; nothing ran");
+                0
+            },
+            false ->
+                plan_candidates(
+                    pool,
+                    group_index,
+                    group_name,
+                    @candidates,
+                    candidate_count,
+                    source,
+                    target_code,
+                    target_name,
+                    execution_mode,
+                    roster,
+                    program,
+                    0,
+                    0
+                )
+        }
+    }
+
+    machine plan_candidates(
+        pool: @|pl_pool|::ProjectPool,
+        group_index: u64,
+        group_name: @[u8],
+        candidates: @[u64; 4096],
+        candidate_count: u64,
+        source: @[u8],
+        target_code: u8,
+        target_name: @[u8],
+        execution_mode: u8,
+        roster: @mutable RegisteredTestPlan,
+        program: @|pops|::ProgramArena,
+        candidate_index: u64,
+        worst_rc: i32
+    ) -> i32
+        requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS, candidate_count <= MAX_GROUP_CANDIDATES, candidate_index <= MAX_GROUP_CANDIDATES
+        terminates by MAX_GROUP_CANDIDATES - candidate_index
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+    {
+        transition candidate_index < candidate_count {
+            true -> {
+                let test_decl_id: u64 = candidates[candidate_index];
+                let test_rc: i32 = match test_decl_id > 0 && test_decl_id < |arena|::MAX_DECLS {
+                    true -> plan_one_test(pool, group_index, group_name, test_decl_id, source, target_code, target_name, execution_mode, roster, program),
+                    false -> 1
+                };
+                let next_rc: i32 = match {
+                    worst_rc == 1 || test_rc == 1 -> 1,
+                    worst_rc == 2 || test_rc == 2 -> 2,
+                    _ -> 0
+                };
+                plan_candidates(
+                    pool,
+                    group_index,
+                    group_name,
+                    candidates,
+                    candidate_count,
+                    source,
+                    target_code,
+                    target_name,
+                    execution_mode,
+                    roster,
+                    program,
+                    candidate_index + 1,
+                    next_rc
+                )
+            },
+            false -> worst_rc
+        }
+    }
+
+    machine plan_one_test(
+        pool: @|pl_pool|::ProjectPool,
+        group_index: u64,
+        group_name: @[u8],
+        test_decl_id: u64,
+        source: @[u8],
+        target_code: u8,
+        target_name: @[u8],
+        execution_mode: u8,
+        roster: @mutable RegisteredTestPlan,
+        program: @|pops|::ProgramArena
+    ) -> i32
+        requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS, test_decl_id < |arena|::MAX_DECLS
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+    {
+        let decl: |ptab|::Decl = program.decls[test_decl_id];
+        let test_name: @[u8] = src_slice(source, decl.name_start, decl.name_len);
+        let has_adapter: bool = pool.test_group_adapter_name_len[group_index] > 0;
+        let is_generic_or_bodyless: bool = (decl.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 || (decl.flags & |arena|::FLAG_HAS_BODY) == 0;
+        let has_unsupplied_params: bool = !has_adapter && decl.param_count > 0;
+        let psi_policy: u8 = lookup_engine_policy(pool, group_index as u8, target_code, |tg_parse|::TEST_ENGINE_KIND_PSI);
+        let native_policy: u8 = lookup_engine_policy(pool, group_index as u8, target_code, |tg_parse|::TEST_ENGINE_KIND_NATIVE);
+        let interpret_needs_native: bool = execution_mode == TEST_EXEC_INTERPRET && native_policy == |tg_parse|::TEST_ENGINE_POLICY_REQUIRED;
+        let native_required: bool = execution_mode == TEST_EXEC_COMPARE || native_policy == |tg_parse|::TEST_ENGINE_POLICY_REQUIRED;
+        transition {
+            is_generic_or_bodyless -> {
+                |stderr_svc|::ErrorConsole::write("error: test `");
+                |stderr_svc|::ErrorConsole::write(test_name);
+                |stderr_svc|::ErrorConsole::write("` in group `");
+                |stderr_svc|::ErrorConsole::write(group_name);
+                |stderr_svc|::ErrorConsole::write_line("` is not runnable: a test must be a concrete machine with a body");
+                1
+            },
+            has_adapter -> {
+                |stderr_svc|::ErrorConsole::write("incomplete test `");
+                |stderr_svc|::ErrorConsole::write(test_name);
+                |stderr_svc|::ErrorConsole::write_line("`: registered fixture adapter execution unavailable");
+                2
+            },
+            has_unsupplied_params -> {
+                |stderr_svc|::ErrorConsole::write("error: test `");
+                |stderr_svc|::ErrorConsole::write(test_name);
+                |stderr_svc|::ErrorConsole::write("` in group `");
+                |stderr_svc|::ErrorConsole::write(group_name);
+                |stderr_svc|::ErrorConsole::write_line("` is not runnable: its entry takes parameters, and no installed runner contract supplies them");
+                1
+            },
+            interpret_needs_native -> {
+                |stderr_svc|::ErrorConsole::write("error: test `");
+                |stderr_svc|::ErrorConsole::write(test_name);
+                |stderr_svc|::ErrorConsole::write("` in group `");
+                |stderr_svc|::ErrorConsole::write(group_name);
+                |stderr_svc|::ErrorConsole::write_line("`: use `omega build --tests` for required native test execution");
+                2
+            },
+            native_required || psi_policy == |tg_parse|::TEST_ENGINE_POLICY_DISABLED -> {
+                |stderr_svc|::ErrorConsole::write("error: test `");
+                |stderr_svc|::ErrorConsole::write(test_name);
+                |stderr_svc|::ErrorConsole::write("` in group `");
+                |stderr_svc|::ErrorConsole::write(group_name);
+                |stderr_svc|::ErrorConsole::write_line("`: incomplete test plan, native test execution unavailable or Psi disabled");
+                2
+            },
+            _ -> {
+                let slot: u64 = roster.count;
+                match slot < MAX_GROUP_CANDIDATES {
+                    true -> {
+                        roster.groups[slot] = group_index as u8;
+                        roster.declarations[slot] = test_decl_id as u16;
+                        roster.count = slot + 1;
+                        |console|::Console::write("test plan for `");
+                        |console|::Console::write(test_name);
+                        |console|::Console::write("` in group `");
+                        |console|::Console::write(group_name);
+                        |console|::Console::write("` (target `");
+                        |console|::Console::write(target_name);
+                        match {
+                            execution_mode == TEST_EXEC_INTERPRET -> |console|::Console::write_line("`): Psi interpreter scheduled"),
+                            native_policy == |tg_parse|::TEST_ENGINE_POLICY_DISABLED ->
+                                |console|::Console::write_line("`): Psi interpreter scheduled; native disabled"),
+                            _ -> |console|::Console::write_line("`): Psi interpreter scheduled; native unavailable (no test process runner)")
+                        };
+                        0
+                    },
+                    false -> {
+                        |stderr_svc|::ErrorConsole::write_line("incomplete test plan: too many registered tests");
+                        2
+                    }
+                }
+            }
+        }
+    }
+
+    machine execute_plan(
+        path: @[u8],
+        pool: @|pl_pool|::ProjectPool,
+        roster: @RegisteredTestPlan,
+        source: @[u8],
+        target_name: @[u8],
+        disable_opt_mask: u64,
+        budget: u64,
+        policy: @|lr_hlp|::BuildPolicyState,
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena,
+        slot: u64,
+        status: i32
+    ) -> i32
+        requires slot <= MAX_GROUP_CANDIDATES
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+        terminates?
+    {
+        transition slot < roster.count && slot < MAX_GROUP_CANDIDATES {
+            true -> {
+                let group_index: u64 = roster.groups[slot] as u64;
+                let declaration: u64 = roster.declarations[slot] as u64;
+                let result: i32 = match group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS && declaration > 0 && declaration < |arena|::MAX_DECLS {
+                    true -> {
+                        let group_name: @[u8] = src_slice(@pool.buf[..], pool.test_group_name_start[group_index], pool.test_group_name_len[group_index]);
+                        let test_name: @[u8] = src_slice(source, program.decls[declaration].name_start, program.decls[declaration].name_len);
+                        compile_and_run_test(
+                            path,
+                            pool,
+                            group_index,
+                            group_name,
+                            declaration,
+                            test_name,
+                            source,
+                            target_name,
+                            disable_opt_mask,
+                            budget,
+                            policy,
+                            tokens,
+                            program
+                        )
+                    },
+                    false -> 3
+                };
+                let next_status: i32 = match {
+                    status == 1 || result == 1 -> 1,
+                    status == 2 || result == 2 -> 2,
+                    _ -> 0
+                };
+                transition result == 3 {
+                    true -> 3,
+                    false -> execute_plan(path, pool, roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, slot + 1, next_status)
+                }
+            },
+            false -> status
+        }
+    }
+
+    machine compile_and_run_test(
+        path: @[u8],
+        pool: @|pl_pool|::ProjectPool,
+        group_index: u64,
+        group_name: @[u8],
+        test_decl_id: u64,
+        test_name: @[u8],
+        source: @[u8],
+        target_name: @[u8],
+        disable_opt_mask: u64,
+        budget: u64,
+        policy: @|lr_hlp|::BuildPolicyState,
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena
+    ) -> i32
+        requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS, test_decl_id < |arena|::MAX_DECLS
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+        terminates?
+    {
+        mutable check_state: |cst|::CheckState;
+        mutable psi_module: |pw_cod|::PsiModule;
+        let compiled_psi: bool = compile_single_test_psi(
+            source,
+            test_decl_id,
+            disable_opt_mask,
+            policy,
+            tokens,
+            program,
+            @mutable check_state,
+            @mutable psi_module
+        );
+        transition compiled_psi {
+            true -> {
+                run_checked_test(pool, group_index, group_name, test_name, target_name, budget, @psi_module)
+            },
+            false -> {
+                |stderr_svc|::ErrorConsole::write("test `");
+                |stderr_svc|::ErrorConsole::write(test_name);
+                |stderr_svc|::ErrorConsole::write("` in group `");
+                |stderr_svc|::ErrorConsole::write(group_name);
+                |stderr_svc|::ErrorConsole::write("` (target `");
+                |stderr_svc|::ErrorConsole::write(target_name);
+                |stderr_svc|::ErrorConsole::write_line("`): cannot be produced");
+                match check_state.err_kind != 0 {
+                    true -> |lr_hlp|::report_err_simple("test", path, |diag|::chk_message(check_state.err_kind)),
+                    false -> |lr_hlp|::report_err_simple("test", path, "registered test failed source checking or termination proof")
+                };
+                1
+            }
+        }
+    }
+
+    machine run_checked_test(
+        pool: @|pl_pool|::ProjectPool,
+        group_index: u64,
+        group_name: @[u8],
+        test_name: @[u8],
+        target_name: @[u8],
+        budget: u64,
+        psi_module: @|pw_cod|::PsiModule
+    ) -> i32
+        requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+        terminates?
+    {
+        let psi_run: SinglePsiRun = run_single_test_psi(pool, group_index, budget, psi_module);
+        let psi_passed: bool = psi_run.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && psi_run.host_err == 0 && !psi_run.process_exited && psi_run.stdout_matches
+            && psi_run.stderr_matches;
+        let psi_exhausted: bool = psi_run.outcome == |psi_wire|::PSI_OUTCOME_PAUSED;
+        transition {
+            psi_run.outcome == |psi_wire|::PSI_OUTCOME_UNAVAILABLE -> {
+                |stderr_svc|::ErrorConsole::write("incomplete test `");
+                |stderr_svc|::ErrorConsole::write(test_name);
+                |stderr_svc|::ErrorConsole::write_line("`: Psi fixture or service unavailable");
+                2
+            },
+            psi_exhausted -> {
+                |stderr_svc|::ErrorConsole::write("error: test `");
+                |stderr_svc|::ErrorConsole::write(test_name);
+                |stderr_svc|::ErrorConsole::write("` in group `");
+                |stderr_svc|::ErrorConsole::write(group_name);
+                |stderr_svc|::ErrorConsole::write_line("`: Psi work budget exhausted");
+                2
+            },
+            !psi_passed -> {
+                |stderr_svc|::ErrorConsole::write("error: test `");
+                |stderr_svc|::ErrorConsole::write(test_name);
+                |stderr_svc|::ErrorConsole::write("` in group `");
+                |stderr_svc|::ErrorConsole::write(group_name);
+                match {
+                    psi_run.process_exited -> |stderr_svc|::ErrorConsole::write_line("` exited the process instead of returning to the runner"),
+                    !psi_run.stdout_matches -> |stderr_svc|::ErrorConsole::write_line("` stdout did not match expected bytes"),
+                    !psi_run.stderr_matches -> |stderr_svc|::ErrorConsole::write_line("` stderr did not match expected bytes"),
+                    _ -> |stderr_svc|::ErrorConsole::write_line("` failed on Psi interpreter")
+                };
+                1
+            },
+            _ -> {
+                |console|::Console::write("test `");
+                |console|::Console::write(test_name);
+                |console|::Console::write("` in group `");
+                |console|::Console::write(group_name);
+                |console|::Console::write("` (target `");
+                |console|::Console::write(target_name);
+                |console|::Console::write_line("`): passed on Psi interpreter");
+                0
+            }
+        }
+    }
+}

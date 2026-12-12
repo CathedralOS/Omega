@@ -70,6 +70,7 @@ public const CHK_TERM_UPPER_BOUND: u8 = 235;
 public const CHK_TERM_NATURAL_CARRIER: u8 = 236;
 public const CHK_TERM_NO_DECREASE: u8 = 54;
 public const CHK_TERM_CALLS_NONTERM: u8 = 55;
+public const CHK_TERM_NON_TAIL: u8 = 246;
 public const CHK_TERM_MISSING_MEASURE: u8 = 56;
 public const CHK_ERASED_FLOW_TO_RUNTIME: u8 = 57;
 public const CHK_MATH_TYPE_IN_RUNTIME: u8 = 58;

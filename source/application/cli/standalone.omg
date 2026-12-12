@@ -3255,6 +3255,47 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
 ) -> bool
     terminates?
 {
+    let none_deferred: [bool; 4096];
+    cli_emit_loaded_prog_psi_scoped(
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        disable_opt_mask,
+        @none_deferred,
+        0,
+        ts,
+        prog,
+        prov,
+        ef,
+        ir,
+        cs,
+        psi_mod,
+        psi_buf,
+        retention
+    )
+}
+
+public machine cli_emit_loaded_prog_psi_scoped(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    disable_opt_mask: u64,
+    deferred: @[bool; 4096],
+    entry_only_did: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer,
+    retention: @mutable NativeLayoutRetention
+) -> bool
+    terminates?
+{
     |sa_cor|::reset_excl_facts(ef);
     |psi_wire|::reset_psi_module(psi_mod);
     match retention.enabled {
@@ -3284,30 +3325,65 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         ir,
         cs
     ));
+    let use_entry_only: bool = entry_only_did > 0 && entry_only_did <= prog.decl_count && entry_only_did < |arena|::MAX_DECLS;
+    match use_entry_only {
+        true -> {
+            needed[entry_only_did] = true;
+        },
+        false -> {
+        }
+    };
     let result: bool = match ok_pp && prov.ok {
         true ->
-            walk(
-                src,
-                entry_fid,
-                entry_name_s,
-                entry_name_l,
-                disable_opt_mask,
-                ts,
-                prog,
-                prov,
-                @check_prov,
-                ef,
-                @mutable mt,
-                @mutable emitted,
-                @mutable needed,
-                1,
-                0,
-                ir,
-                cs,
-                psi_mod,
-                psi_buf,
-                retention
-            ),
+            match use_entry_only {
+                true ->
+                    drain_needed(
+                        src,
+                        entry_fid,
+                        entry_name_s,
+                        entry_name_l,
+                        disable_opt_mask,
+                        ts,
+                        prog,
+                        prov,
+                        @check_prov,
+                        ef,
+                        @mutable mt,
+                        @mutable emitted,
+                        @mutable needed,
+                        entry_only_did,
+                        ir,
+                        cs,
+                        psi_mod,
+                        psi_buf,
+                        retention,
+                        0
+                    ),
+                false ->
+                    walk(
+                        src,
+                        entry_fid,
+                        entry_name_s,
+                        entry_name_l,
+                        disable_opt_mask,
+                        deferred,
+                        ts,
+                        prog,
+                        prov,
+                        @check_prov,
+                        ef,
+                        @mutable mt,
+                        @mutable emitted,
+                        @mutable needed,
+                        1,
+                        0,
+                        ir,
+                        cs,
+                        psi_mod,
+                        psi_buf,
+                        retention
+                    )
+            },
         _ -> {
             match !prov.ok {
                 true -> {
@@ -3331,6 +3407,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         ens: u64,
         enl: u64,
         disable_opt_mask: u64,
+        deferred: @[bool; 4096],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
@@ -3357,6 +3434,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
                     ens,
                     enl,
                     disable_opt_mask,
+                    deferred,
                     ts,
                     prog,
                     prov,
@@ -3669,6 +3747,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         ens: u64,
         enl: u64,
         disable_opt_mask: u64,
+        deferred: @[bool; 4096],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
@@ -3689,7 +3768,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
-        let is_m: bool = |driver|::selects_body(prog, did, true) && !emitted[did];
+        let is_m: bool = |driver|::selects_body(prog, did, true) && !deferred[did] && !emitted[did];
         let next_main: u64 = match |driver|::selects_body(prog, did, true) && |driver|::decl_matches_entry(src, d, efid, ens, enl) {
             true -> did,
             _ -> main_id
@@ -3713,6 +3792,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
                     ens,
                     enl,
                     disable_opt_mask,
+                    deferred,
                     ts,
                     prog,
                     prov,
@@ -3863,6 +3943,45 @@ public machine cli_build_loaded_prog_unlinked(
 ) -> u64
     terminates?
 {
+    let none_deferred: [bool; 4096];
+    cli_build_loaded_prog_unlinked_scoped(
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        target,
+        disable_opt_mask,
+        @none_deferred,
+        0,
+        ts,
+        prog,
+        prov,
+        ef,
+        ir,
+        cs,
+        out
+    )
+}
+
+public machine cli_build_loaded_prog_unlinked_scoped(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    target: u8,
+    disable_opt_mask: u64,
+    deferred: @[bool; 4096],
+    entry_only_did: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> u64
+    terminates?
+{
     |sa_cor|::reset_excl_facts(ef);
     |emit|::reset_output(out);
     |psi|::set_machine_address_bytes(ir, |sa_cor|::target_addr_bytes(target));
@@ -3884,31 +4003,65 @@ public machine cli_build_loaded_prog_unlinked(
         ir,
         cs
     ));
+    let use_entry_only: bool = entry_only_did > 0 && entry_only_did <= prog.decl_count && entry_only_did < |arena|::MAX_DECLS;
+    match use_entry_only {
+        true -> {
+            needed[entry_only_did] = true;
+        },
+        false -> {
+        }
+    };
     let result: u64 = match {
         |sa_cor|::target_is_wasm(target) && ok_pp && prov.ok ->
             cli_build_loaded_wasm_outbuf(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, prov, ef, @mutable mt, ir, cs, out),
         target >= 1 && target <= 6 && ok_pp && prov.ok ->
-            walk(
-                src,
-                entry_fid,
-                entry_name_s,
-                entry_name_l,
-                target,
-                disable_opt_mask,
-                ts,
-                prog,
-                prov,
-                @check_prov,
-                ef,
-                @mutable mt,
-                @mutable emitted,
-                @mutable needed,
-                1,
-                0,
-                ir,
-                cs,
-                out
-            ),
+            match use_entry_only {
+                true ->
+                    drain_needed(
+                        src,
+                        entry_fid,
+                        entry_name_s,
+                        entry_name_l,
+                        target,
+                        disable_opt_mask,
+                        ts,
+                        prog,
+                        prov,
+                        @check_prov,
+                        ef,
+                        @mutable mt,
+                        @mutable emitted,
+                        @mutable needed,
+                        entry_only_did,
+                        ir,
+                        cs,
+                        out,
+                        0
+                    ),
+                false ->
+                    walk(
+                        src,
+                        entry_fid,
+                        entry_name_s,
+                        entry_name_l,
+                        target,
+                        disable_opt_mask,
+                        deferred,
+                        ts,
+                        prog,
+                        prov,
+                        @check_prov,
+                        ef,
+                        @mutable mt,
+                        @mutable emitted,
+                        @mutable needed,
+                        1,
+                        0,
+                        ir,
+                        cs,
+                        out
+                    )
+            },
         _ -> {
             match !prov.ok {
                 true -> {
@@ -3934,6 +4087,7 @@ public machine cli_build_loaded_prog_unlinked(
         enl: u64,
         target: u8,
         disable_opt_mask: u64,
+        deferred: @[bool; 4096],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
@@ -3951,7 +4105,8 @@ public machine cli_build_loaded_prog_unlinked(
         terminates?
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, did, main_id, ir, cs, out),
+            true ->
+                step(src, efid, ens, enl, target, disable_opt_mask, deferred, ts, prog, prov, check_prov, ef, mt, emitted, needed, did, main_id, ir, cs, out),
             _ -> drain_needed(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, ir, cs, out, 0)
         }
     }
@@ -4077,6 +4232,7 @@ public machine cli_build_loaded_prog_unlinked(
         enl: u64,
         target: u8,
         disable_opt_mask: u64,
+        deferred: @[bool; 4096],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
@@ -4095,7 +4251,7 @@ public machine cli_build_loaded_prog_unlinked(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
-        let is_m: bool = |driver|::selects_body(prog, did, true) && !emitted[did];
+        let is_m: bool = |driver|::selects_body(prog, did, true) && !deferred[did] && !emitted[did];
         let next_main: u64 = match |driver|::selects_body(prog, did, true) && |driver|::decl_matches_entry(src, d, efid, ens, enl) {
             true -> did,
             _ -> main_id
@@ -4112,7 +4268,29 @@ public machine cli_build_loaded_prog_unlinked(
             _ -> true
         };
         transition ok {
-            true -> walk(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, did + 1, next_main, ir, cs, out),
+            true ->
+                walk(
+                    src,
+                    efid,
+                    ens,
+                    enl,
+                    target,
+                    disable_opt_mask,
+                    deferred,
+                    ts,
+                    prog,
+                    prov,
+                    check_prov,
+                    ef,
+                    mt,
+                    emitted,
+                    needed,
+                    did + 1,
+                    next_main,
+                    ir,
+                    cs,
+                    out
+                ),
             _ -> 0
         }
     }

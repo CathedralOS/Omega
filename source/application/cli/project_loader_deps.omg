@@ -7,6 +7,7 @@ use {compiler_psi}/psi.omg;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/project_loader_pool.omg as pl_pool;
+use cli/build_test_groups_parse.omg as tg_parse;
 
 // Append persistent metadata (paths, package names, entry names) into `pool.buf[0..META_CAP]`.
 public machine pool_append(
@@ -389,6 +390,7 @@ public machine inspect_build_tokens(
     info.sp_count = 0;
     clear_tgt_binds(info, 0);
     walk(buf, ts, 1, uses, info);
+    |tg_parse|::scan_build_test_groups(buf, ts, info);
 
     machine clear_tgt_binds(
         info: @mutable |pl_pool|::BuildParseInfo,

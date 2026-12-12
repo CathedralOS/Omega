@@ -1698,9 +1698,27 @@ public machine load_project_from_disk_for_target(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     terminates?
 {
+    blocks? load_project_from_disk_for_target_tests(root_path, target, force_stream, false, pool, ts, prog, sidx)
+}
+
+public machine load_project_from_disk_for_target_tests(
+    root_path: @[u8],
+    target: u8,
+    force_stream: bool,
+    include_test_uses: bool,
+    pool: @mutable |pl_pool|::ProjectPool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @mutable |pops|::StreamDeclIndex
+) -> bool
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    terminates?
+{
     |pl_pool|::project_pool_init(pool);
     pool.requested_target = target;
     pool.streaming_mode = force_stream;
+    pool.include_test_uses = include_test_uses;
     |arena|::reset_program(prog);
     |arena|::reset_stream_decl_index(sidx);
     blocks? |pl_stm|::find_library_root(pool);
@@ -2357,6 +2375,151 @@ public machine load_project_from_disk_for_target(
         }
     }
 
+    machine record_registered_tests(
+        pool: @mutable |pl_pool|::ProjectPool,
+        info: @|pl_pool|::BuildParseInfo
+    )
+        terminates?
+    {
+        pool.tests_global_disabled = info.tests_global_disabled;
+        copy_groups(pool, info, 0);
+        copy_engines(pool, info, 0);
+        copy_tags(pool, info, 0);
+
+        machine copy_groups(
+            pool: @mutable |pl_pool|::ProjectPool,
+            info: @|pl_pool|::BuildParseInfo,
+            group_index: u64
+        )
+            requires group_index <= |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+            terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+        {
+            transition group_index < info.tg_count && group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS {
+                true -> step_group(pool, info, group_index),
+                false -> {
+                }
+            }
+        }
+
+        machine step_group(
+            pool: @mutable |pl_pool|::ProjectPool,
+            info: @|pl_pool|::BuildParseInfo,
+            group_index: u64
+        )
+            requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+            terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+        {
+            let name_s: u64 = |pl_stm|::pool_copy_span_to_meta(pool, info.tg_name_s[group_index], info.tg_name_l[group_index]);
+            let adapter_s: u64 = match info.tg_adapter_fn_l[group_index] > 0 {
+                true -> |pl_stm|::pool_copy_span_to_meta(pool, info.tg_adapter_fn_s[group_index], info.tg_adapter_fn_l[group_index]),
+                false -> 0
+            };
+            let stdin_s: u64 = match info.tg_has_stdin[group_index] && info.tg_stdin_l[group_index] > 0 {
+                true -> |pl_stm|::pool_copy_span_to_meta(pool, info.tg_stdin_s[group_index], info.tg_stdin_l[group_index]),
+                false -> 0
+            };
+            let exp_out_s: u64 = match info.tg_has_exp_out[group_index] && info.tg_exp_out_l[group_index] > 0 {
+                true -> |pl_stm|::pool_copy_span_to_meta(pool, info.tg_exp_out_s[group_index], info.tg_exp_out_l[group_index]),
+                false -> 0
+            };
+            let exp_err_s: u64 = match info.tg_has_exp_err[group_index] && info.tg_exp_err_l[group_index] > 0 {
+                true -> |pl_stm|::pool_copy_span_to_meta(pool, info.tg_exp_err_s[group_index], info.tg_exp_err_l[group_index]),
+                false -> 0
+            };
+            let slot: u64 = pool.test_group_count;
+            match slot < |pl_pool|::MAX_REGISTERED_TEST_GROUPS && name_s < |pl_pool|::POOL_CAP {
+                true -> {
+                    pool.test_group_name_start[slot] = name_s;
+                    pool.test_group_name_len[slot] = info.tg_name_l[group_index];
+                    pool.test_group_adapter_name_start[slot] = adapter_s;
+                    pool.test_group_adapter_name_len[slot] = info.tg_adapter_fn_l[group_index];
+                    pool.test_group_disabled[slot] = info.tg_disabled[group_index];
+                    pool.test_group_private_fs[slot] = info.tg_private_fs[group_index];
+                    pool.test_group_has_stdin[slot] = info.tg_has_stdin[group_index];
+                    pool.test_group_stdin_start[slot] = stdin_s;
+                    pool.test_group_stdin_len[slot] = info.tg_stdin_l[group_index];
+                    pool.test_group_has_exp_out[slot] = info.tg_has_exp_out[group_index];
+                    pool.test_group_exp_out_start[slot] = exp_out_s;
+                    pool.test_group_exp_out_len[slot] = info.tg_exp_out_l[group_index];
+                    pool.test_group_has_exp_err[slot] = info.tg_has_exp_err[group_index];
+                    pool.test_group_exp_err_start[slot] = exp_err_s;
+                    pool.test_group_exp_err_len[slot] = info.tg_exp_err_l[group_index];
+                    pool.test_group_count = slot + 1;
+                },
+                false -> {
+                }
+            };
+            copy_groups(pool, info, group_index + 1)
+        }
+
+        machine copy_engines(
+            pool: @mutable |pl_pool|::ProjectPool,
+            info: @|pl_pool|::BuildParseInfo,
+            row_index: u64
+        )
+            requires row_index <= |pl_pool|::MAX_REGISTERED_TEST_ENGINES
+            terminates by |pl_pool|::MAX_REGISTERED_TEST_ENGINES - row_index
+        {
+            transition row_index < info.te_count && row_index < |pl_pool|::MAX_REGISTERED_TEST_ENGINES {
+                true -> {
+                    let slot: u64 = pool.test_engine_count;
+                    match slot < |pl_pool|::MAX_REGISTERED_TEST_ENGINES {
+                        true -> {
+                            pool.test_engine_group[slot] = info.te_group[row_index];
+                            pool.test_engine_target[slot] = info.te_target[row_index];
+                            pool.test_engine_kind[slot] = info.te_kind[row_index];
+                            pool.test_engine_policy[slot] = info.te_policy[row_index];
+                            pool.test_engine_count = slot + 1;
+                        },
+                        false -> {
+                        }
+                    };
+                    copy_engines(pool, info, row_index + 1)
+                },
+                false -> {
+                }
+            }
+        }
+
+        machine copy_tags(
+            pool: @mutable |pl_pool|::ProjectPool,
+            info: @|pl_pool|::BuildParseInfo,
+            tag_index: u64
+        )
+            requires tag_index <= |pl_pool|::MAX_REGISTERED_TEST_TAGS
+            terminates by |pl_pool|::MAX_REGISTERED_TEST_TAGS - tag_index
+        {
+            transition tag_index < info.tt_count && tag_index < |pl_pool|::MAX_REGISTERED_TEST_TAGS {
+                true -> step_tag(pool, info, tag_index),
+                false -> {
+                }
+            }
+        }
+
+        machine step_tag(
+            pool: @mutable |pl_pool|::ProjectPool,
+            info: @|pl_pool|::BuildParseInfo,
+            tag_index: u64
+        )
+            requires tag_index < |pl_pool|::MAX_REGISTERED_TEST_TAGS
+            terminates by |pl_pool|::MAX_REGISTERED_TEST_TAGS - tag_index
+        {
+            let tag_s: u64 = |pl_stm|::pool_copy_span_to_meta(pool, info.tt_s[tag_index], info.tt_l[tag_index]);
+            let slot: u64 = pool.test_tag_count;
+            match slot < |pl_pool|::MAX_REGISTERED_TEST_TAGS && tag_s < |pl_pool|::POOL_CAP {
+                true -> {
+                    pool.test_tag_group[slot] = info.tt_group[tag_index];
+                    pool.test_tag_start[slot] = tag_s;
+                    pool.test_tag_len[slot] = info.tt_l[tag_index];
+                    pool.test_tag_count = slot + 1;
+                },
+                false -> {
+                }
+            };
+            copy_tags(pool, info, tag_index + 1)
+        }
+    }
+
     machine follow_plan(
         dir_s: u64,
         dir_l: u64,
@@ -2374,7 +2537,9 @@ public machine load_project_from_disk_for_target(
         terminates?
     {
         pool.bound_targets = info.bound_targets;
+        pool.is_package = info.is_package;
         record_select_providers(pool, info);
+        record_registered_tests(pool, info);
         let req_t: u64 = pool.requested_target as u64;
         let has_req_tgt: bool = req_t >= 1 && req_t <= 6;
         let req_missing: bool = has_req_tgt && info.has_bind && !info.tgt_bound[req_t];
@@ -2392,7 +2557,7 @@ public machine load_project_from_disk_for_target(
         };
         let bad_build: bool = (info.is_artifact_only && info.has_prod_only_op) || (info.is_artifact_only && (info.is_package || info.is_non_app_product))
             || ((info.is_package || info.is_non_app_product) && info.has_bind) || (chain_depth == 0 && info.has_bad_build_pkg_use) || info.has_await_provider
-            || req_missing;
+            || req_missing || info.tests_parse_err != 0;
         transition {
             bad_build -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE),
             info.has_interp_entry -> blocks? follow_interp(dir_s, dir_l, info.interp_s, info.interp_l, pool, ts, prog, sidx, chain_depth),
@@ -2916,7 +3081,7 @@ public machine load_project_from_disk_for_target(
                 0
             }
         };
-        let dep_uses_enq: bool = fidx1 > 0 && enqueue_dep_buse(uses, uidx, 0, pool);
+        let dep_uses_enq: bool = fidx1 > 0 && enqueue_dep_buse(uses, uidx, 0, pool) && (!pool.include_test_uses || enqueue_test_group_uses(uses, info, 0, pool));
         pre_populate_tgt_entries(uses, info, pool, 1);
         let load_ok: bool = dep_uses_enq && fidx1 <= |pl_pool|::MAX_LOADED_FILES && blocks? load_and_index_queued_files(pool, ts, prog, sidx);
         transition load_ok && fidx1 > 0 && fidx1 <= |pl_pool|::MAX_LOADED_FILES {
@@ -3073,6 +3238,64 @@ public machine load_project_from_disk_for_target(
             transition ok {
                 true -> enqueue_dep_buse(uses, skip_i, i + 1, pool),
                 _ -> false
+            }
+        }
+
+        machine enqueue_test_group_uses(
+            uses: @|pl_pool|::BuildUseMap,
+            info: @|pl_pool|::BuildParseInfo,
+            group_index: u64,
+            pool: @mutable |pl_pool|::ProjectPool
+        ) -> bool
+            requires group_index <= |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+            terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+        {
+            transition group_index < info.tg_count && group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS {
+                true -> step_tg_use(uses, info, group_index, pool),
+                false -> true
+            }
+        }
+
+        machine step_tg_use(
+            uses: @|pl_pool|::BuildUseMap,
+            info: @|pl_pool|::BuildParseInfo,
+            group_index: u64,
+            pool: @mutable |pl_pool|::ProjectPool
+        ) -> bool
+            requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+            terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
+        {
+            let req_ok: bool = enqueue_alias_use(uses, info.tg_req_alias_s[group_index], info.tg_req_alias_l[group_index], pool);
+            let adapter_ok: bool = req_ok && enqueue_alias_use(uses, info.tg_adapter_alias_s[group_index], info.tg_adapter_alias_l[group_index], pool);
+            transition adapter_ok {
+                true -> enqueue_test_group_uses(uses, info, group_index + 1, pool),
+                false -> false
+            }
+        }
+
+        machine enqueue_alias_use(
+            uses: @|pl_pool|::BuildUseMap,
+            alias_s: u64,
+            alias_l: u64,
+            pool: @mutable |pl_pool|::ProjectPool
+        ) -> bool
+            terminates?
+        {
+            transition alias_l > 0 {
+                true -> {
+                    let use_idx: u64 = |pl_pool|::lookup_build_use(@pool.buf[..], uses, alias_s, alias_l);
+                    match use_idx < uses.count && use_idx < 16 {
+                        true -> {
+                            let pkg_id: u16 = uses.resolved_pkg[use_idx];
+                            match pkg_id != |arena|::PKG_INVALID {
+                                true -> |pl_stm|::enqueue_file(pool, pkg_id, uses.rel_s[use_idx], uses.rel_l[use_idx]) > 0,
+                                false -> false
+                            }
+                        },
+                        false -> true
+                    }
+                },
+                false -> true
             }
         }
     }

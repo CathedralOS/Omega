@@ -2186,6 +2186,43 @@ public machine os_handle_build_loaded(
     reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
+    let none_deferred: [bool; 4096];
+    blocks? os_handle_build_loaded_deferred(
+        path,
+        out_path,
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        target,
+        disable_opt_mask,
+        validator_mask,
+        @none_deferred,
+        pol,
+        ts,
+        prog
+    )
+}
+
+public machine os_handle_build_loaded_deferred(
+    path: @[u8],
+    out_path: @[u8],
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    target: u8,
+    disable_opt_mask: u64,
+    validator_mask: u64,
+    deferred: @[bool; 4096],
+    pol: @mutable |lr_hlp|::BuildPolicyState,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> i32
+    blocks?
+    reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
     let eff_target: u8 = match target == |cli|::TGT_NONE {
         true -> |cli|::TGT_WINDOWS_X86_64,
         _ -> target
@@ -2201,13 +2238,15 @@ public machine os_handle_build_loaded(
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
-    let main_id0: u64 = |cli|::cli_build_loaded_prog_unlinked(
+    let main_id0: u64 = |cli|::cli_build_loaded_prog_unlinked_scoped(
         src,
         entry_fid,
         entry_name_s,
         entry_name_l,
         eff_target,
         disable_opt_mask,
+        deferred,
+        0,
         ts,
         prog,
         @pol.prov,

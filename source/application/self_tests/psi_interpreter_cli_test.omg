@@ -20,6 +20,9 @@ are allocated only inside their own leaf group machines so frames never nest sim
 */
 
 use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_source_to_psi}/driver/driver.omg as frontend;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/pipeline_ir.omg as pir;
@@ -30,6 +33,10 @@ use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
 use cli/command_spec.omg as cspec;
+use cli/project_loader_pool.omg as pl_pool;
+use cli/build_test_groups_parse.omg as tg_parse;
+use cli/live_registered_tests.omg as registered_tests;
+use cli/standalone_core.omg as sa_cor;
 use app_test_fixtures.omg as fix;
 
 // --- Helper: Build a minimal 1-machine, 1-block, 1-op PsiModule returning `ret_val` ---
@@ -1135,4 +1142,275 @@ machine m27_g10_pipeline_debug_cli(
     terminates?
 {
     |fix|::require_true(test_pipeline_debug_cli(argv));
+}
+
+machine test_registered_test_cli_selectors(
+    argv: @mutable |cspec|::CliArgv
+) -> bool
+    terminates?
+{
+    let build_cmd: [u8; 5] = "build";
+    let run_cmd: [u8; 3] = "run";
+    let tests_flag: [u8; 7] = "--tests";
+    let compare_flag: [u8; 15] = "--compare-tests";
+    let group_flag: [u8; 7] = "--group";
+    let tag_flag: [u8; 5] = "--tag";
+    let exclude_flag: [u8; 13] = "--exclude-tag";
+    let group_arith: [u8; 17] = "Suite::arithmetic";
+    let group_storage: [u8; 14] = "Suite::storage";
+    let tag_unit: [u8; 4] = "unit";
+    let tag_slow: [u8; 4] = "slow";
+    let build_file: [u8; 9] = "build.omg";
+
+    // Positive 1: `omega build --tests --group Suite::arithmetic --tag unit --exclude-tag slow build.omg`
+    |cspec|::argv_reset(argv);
+    _ = |cspec|::argv_push(argv, @build_cmd[..]);
+    _ = |cspec|::argv_push(argv, @tests_flag[..]);
+    _ = |cspec|::argv_push(argv, @group_flag[..]);
+    _ = |cspec|::argv_push(argv, @group_arith[..]);
+    _ = |cspec|::argv_push(argv, @tag_flag[..]);
+    _ = |cspec|::argv_push(argv, @tag_unit[..]);
+    _ = |cspec|::argv_push(argv, @exclude_flag[..]);
+    _ = |cspec|::argv_push(argv, @tag_slow[..]);
+    _ = |cspec|::argv_push(argv, @build_file[..]);
+    mutable plan_build: |cspec|::SpecCliPlan;
+    let rc_build: u8 = |cspec|::parse_spec_cli(argv, @mutable plan_build);
+
+    // Positive 2: `omega run --tests --tag unit build.omg`
+    |cspec|::argv_reset(argv);
+    _ = |cspec|::argv_push(argv, @run_cmd[..]);
+    _ = |cspec|::argv_push(argv, @tests_flag[..]);
+    _ = |cspec|::argv_push(argv, @tag_flag[..]);
+    _ = |cspec|::argv_push(argv, @tag_unit[..]);
+    _ = |cspec|::argv_push(argv, @build_file[..]);
+    mutable plan_run: |cspec|::SpecCliPlan;
+    let rc_run: u8 = |cspec|::parse_spec_cli(argv, @mutable plan_run);
+
+    // Positive 3: `omega build --compare-tests --group Suite::storage build.omg`
+    |cspec|::argv_reset(argv);
+    _ = |cspec|::argv_push(argv, @build_cmd[..]);
+    _ = |cspec|::argv_push(argv, @compare_flag[..]);
+    _ = |cspec|::argv_push(argv, @group_flag[..]);
+    _ = |cspec|::argv_push(argv, @group_storage[..]);
+    _ = |cspec|::argv_push(argv, @build_file[..]);
+    mutable plan_cmp: |cspec|::SpecCliPlan;
+    let rc_cmp: u8 = |cspec|::parse_spec_cli(argv, @mutable plan_cmp);
+
+    // Negative 1: selector without `--tests` on `build` -> 64
+    |cspec|::argv_reset(argv);
+    _ = |cspec|::argv_push(argv, @build_cmd[..]);
+    _ = |cspec|::argv_push(argv, @tag_flag[..]);
+    _ = |cspec|::argv_push(argv, @tag_unit[..]);
+    _ = |cspec|::argv_push(argv, @build_file[..]);
+    mutable plan_neg_build: |cspec|::SpecCliPlan;
+    let rc_neg_build: u8 = |cspec|::parse_spec_cli(argv, @mutable plan_neg_build);
+
+    // Negative 2: selector without `--tests` on `run` -> 64
+    |cspec|::argv_reset(argv);
+    _ = |cspec|::argv_push(argv, @run_cmd[..]);
+    _ = |cspec|::argv_push(argv, @group_flag[..]);
+    _ = |cspec|::argv_push(argv, @group_arith[..]);
+    _ = |cspec|::argv_push(argv, @build_file[..]);
+    mutable plan_neg_run: |cspec|::SpecCliPlan;
+    let rc_neg_run: u8 = |cspec|::parse_spec_cli(argv, @mutable plan_neg_run);
+
+    // Negative 3: `--compare-tests` on `run` -> 64
+    |cspec|::argv_reset(argv);
+    _ = |cspec|::argv_push(argv, @run_cmd[..]);
+    _ = |cspec|::argv_push(argv, @compare_flag[..]);
+    _ = |cspec|::argv_push(argv, @build_file[..]);
+    mutable plan_neg_cmp: |cspec|::SpecCliPlan;
+    let rc_neg_cmp: u8 = |cspec|::parse_spec_cli(argv, @mutable plan_neg_cmp);
+
+    rc_build == 0 && plan_build.run_tests && plan_build.test_groups_mask != 0u32 && plan_build.test_tags_mask != 0u32 && plan_build.excluded_test_tags_mask != 0u32
+        && rc_run == 0 && plan_run.run_tests && plan_run.test_tags_mask != 0u32 && rc_cmp == 0 && plan_cmp.compare_tests && plan_cmp.test_groups_mask != 0u32
+        && rc_neg_build == 64 && rc_neg_run == 64 && rc_neg_cmp == 64
+}
+
+machine test_build_test_groups_parse(
+    tokens: @mutable |lex|::TokenStream
+) -> bool {
+    let valid_build: @[u8] = "machine build(builder: @mutable BuildPlan) { let g: TestGroup = builder.tests.group::<|app|::Suite::arithmetic>(); TestGroup::tag(g, \"unit\"); TestGroup::tag(g, \"unit\"); TestGroup::tag(g, \"memory\"); TestGroup::engine(g, linux_x86_64, TestEngine::Native, TestEnginePolicy::Required); g.disabled = true; g.inputs.private_filesystem = true; TestGroup::stdin(g, \"in\"); TestGroup::expect(g, TestOutput::Stdout, \"out\"); }";
+    |lex|::reset_tokens(tokens);
+    let lex_valid: bool = |lex|::lex_slice(valid_build, tokens);
+    mutable info_valid: |pl_pool|::BuildParseInfo;
+    |tg_parse|::scan_build_test_groups(valid_build, tokens, @mutable info_valid);
+    let ok_valid: bool = lex_valid && info_valid.tests_parse_err == |tg_parse|::TEST_PARSE_OK && info_valid.tg_count == 1 && |pl_pool|::buf_span_eq_lit(
+        valid_build,
+        info_valid.tg_name_s[0],
+        info_valid.tg_name_l[0],
+        "Suite::arithmetic"
+    ) && info_valid.tt_count == 2 && |pl_pool|::buf_span_eq_lit(valid_build, info_valid.tt_s[0], info_valid.tt_l[0], "unit") && |pl_pool|::buf_span_eq_lit(
+        valid_build,
+        info_valid.tt_s[1],
+        info_valid.tt_l[1],
+        "memory"
+    ) && info_valid.te_count == 1 && info_valid.te_target[0] == |sa_cor|::TGT_LINUX_X86_64 && info_valid.te_kind[0] == |tg_parse|::TEST_ENGINE_KIND_NATIVE
+        && info_valid.te_policy[0] == |tg_parse|::TEST_ENGINE_POLICY_REQUIRED && info_valid.tg_disabled[0] && info_valid.tg_private_fs[0] && info_valid.tg_has_stdin[0]
+        && info_valid.tg_has_exp_out[0];
+
+    let dup_build: @[u8] = "machine build(builder: @mutable BuildPlan) { _ = builder.tests.group::<Suite::a>(); _ = builder.tests.group::<Suite::a>(); }";
+    |lex|::reset_tokens(tokens);
+    let lex_dup: bool = |lex|::lex_slice(dup_build, tokens);
+    mutable info_dup: |pl_pool|::BuildParseInfo;
+    |tg_parse|::scan_build_test_groups(dup_build, tokens, @mutable info_dup);
+
+    let bad_tag_build: @[u8] = "machine build(builder: @mutable BuildPlan) { let g: TestGroup = builder.tests.group::<Suite::a>(); TestGroup::tag(g, \"\"); }";
+    |lex|::reset_tokens(tokens);
+    let lex_bad_tag: bool = |lex|::lex_slice(bad_tag_build, tokens);
+    mutable info_bad_tag: |pl_pool|::BuildParseInfo;
+    |tg_parse|::scan_build_test_groups(bad_tag_build, tokens, @mutable info_bad_tag);
+
+    let bad_output: @[u8] = "machine build(builder: @mutable BuildPlan) { let g: TestGroup = builder.tests.group::<Suite::a>(); TestGroup::expect(g, TestOutput::Unknown, \"out\"); }";
+    |lex|::reset_tokens(tokens);
+    let lex_bad_output: bool = |lex|::lex_slice(bad_output, tokens);
+    mutable info_bad_output: |pl_pool|::BuildParseInfo;
+    |tg_parse|::scan_build_test_groups(bad_output, tokens, @mutable info_bad_output);
+
+    ok_valid && lex_dup && info_dup.tests_parse_err == |tg_parse|::TEST_PARSE_DUPLICATE_GROUP && lex_bad_tag && info_bad_tag.tests_parse_err == |tg_parse|::TEST_PARSE_INVALID_TAG
+        && lex_bad_output && info_bad_output.tests_parse_err == |tg_parse|::TEST_PARSE_INVALID_CONFIG
+}
+
+machine m27_g10_registered_test_cli_selectors(
+    argv: @mutable |cspec|::CliArgv
+)
+    satisfies |fix|::AppCliArgvTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_registered_test_cli_selectors(argv));
+}
+
+machine m27_g10_build_test_groups_parse(
+    tokens: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+{
+    |fix|::require_true(test_build_test_groups_parse(tokens));
+}
+
+machine m27_g10_repeated_selectors_intersect_and_exclude(
+    argv: @mutable |cspec|::CliArgv
+)
+    satisfies |fix|::AppCliArgvTests::run
+    crashes? Trap
+    terminates?
+{
+    // A and B have the requested tags. C matches a tag but no group. D
+    // matches a group but no tag. Excluding A's tag leaves B alone.
+    mutable pool: |pl_pool|::ProjectPool;
+    pool.buf[0] = 65u8;
+    pool.buf[1] = 66u8;
+    pool.buf[2] = 67u8;
+    pool.buf[3] = 68u8;
+    pool.buf[4] = 88u8;
+    pool.buf[5] = 89u8;
+    pool.test_group_count = 4;
+    pool.test_group_name_len[0] = 1;
+    pool.test_group_name_start[1] = 1;
+    pool.test_group_name_len[1] = 1;
+    pool.test_group_name_start[2] = 2;
+    pool.test_group_name_len[2] = 1;
+    pool.test_group_name_start[3] = 3;
+    pool.test_group_name_len[3] = 1;
+    pool.test_tag_count = 3;
+    pool.test_tag_start[0] = 4;
+    pool.test_tag_len[0] = 1;
+    pool.test_tag_group[1] = 1;
+    pool.test_tag_start[1] = 5;
+    pool.test_tag_len[1] = 1;
+    pool.test_tag_group[2] = 2;
+    pool.test_tag_start[2] = 5;
+    pool.test_tag_len[2] = 1;
+
+    |cspec|::argv_reset(argv);
+    _ = |cspec|::argv_push(argv, "run");
+    _ = |cspec|::argv_push(argv, "--tests");
+    _ = |cspec|::argv_push(argv, "--group");
+    _ = |cspec|::argv_push(argv, "A");
+    _ = |cspec|::argv_push(argv, "--group");
+    _ = |cspec|::argv_push(argv, "B");
+    _ = |cspec|::argv_push(argv, "--group");
+    _ = |cspec|::argv_push(argv, "D");
+    _ = |cspec|::argv_push(argv, "--tag");
+    _ = |cspec|::argv_push(argv, "X");
+    _ = |cspec|::argv_push(argv, "--tag");
+    _ = |cspec|::argv_push(argv, "Y");
+    _ = |cspec|::argv_push(argv, "--exclude-tag");
+    _ = |cspec|::argv_push(argv, "X");
+    _ = |cspec|::argv_push(argv, "build.omg");
+    mutable plan: |cspec|::SpecCliPlan;
+    let status: u8 = |cspec|::parse_spec_cli(argv, @mutable plan);
+    mutable selected: [bool; 32];
+    |registered_tests|::select_test_groups(argv, @plan, @pool, @mutable selected);
+    |fix|::require_true(status == 0 && !selected[0] && selected[1] && !selected[2] && !selected[3]);
+}
+
+machine m27_g10_defer_only_private_callees(
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppProgTests::run
+    crashes? Trap
+{
+    // The test calls helper in file 1. Its local shadow and another file's
+    // private helper must still be checked by ordinary product builds.
+    let source: @[u8] = "test S::run helper shadow helper { let shadow: u64 = 0; helper(); }";
+    mutable pool: |pl_pool|::ProjectPool;
+    pool.test_group_count = 1;
+    pool.test_group_name_len[0] = 6;
+    pool.buf[0] = 83;
+    pool.buf[1] = 58;
+    pool.buf[2] = 58;
+    pool.buf[3] = 114;
+    pool.buf[4] = 117;
+    pool.buf[5] = 110;
+    program.decl_count = 4;
+    program.file_count = 2;
+    program.mods.file_pkg_id[1] = |arena|::PKG_ROOT;
+    program.mods.file_pkg_id[2] = |arena|::PKG_ROOT;
+    program.decls[1].kind = |arena|::DECL_MACHINE;
+    program.decls[1].flags = |arena|::FLAG_HAS_BODY;
+    program.decls[1].file_id = 1;
+    program.decls[1].name_len = 4;
+    program.decls[1].alias_type_start = 5;
+    program.decls[1].alias_type_len = 6;
+    program.decls[1].body_start = 33;
+    program.decls[1].body_len = 34;
+    program.decls[2].kind = |arena|::DECL_MACHINE;
+    program.decls[2].file_id = 1;
+    program.decls[2].name_start = 12;
+    program.decls[2].name_len = 6;
+    program.decls[3].kind = |arena|::DECL_MACHINE;
+    program.decls[3].file_id = 1;
+    program.decls[3].name_start = 19;
+    program.decls[3].name_len = 6;
+    program.decls[4].kind = |arena|::DECL_MACHINE;
+    program.decls[4].file_id = 2;
+    program.decls[4].name_start = 26;
+    program.decls[4].name_len = 6;
+    let root: bool = |arena|::index_decl(source, program, 1);
+    let called: bool = |arena|::index_decl(source, program, 2);
+    let shadow: bool = |arena|::index_decl(source, program, 3);
+    let other: bool = |arena|::index_decl(source, program, 4);
+    mutable deferred: [bool; 4096];
+    |fix|::require_true(|arena|::push_call_edge(program, 1, 2, 55) > 0);
+    |registered_tests|::compute_deferred_test_decls(@pool, source, program, @mutable deferred);
+    |fix|::require_true(root && called && shadow && other && deferred[1] && deferred[2] && !deferred[3] && !deferred[4]);
+}
+
+machine m27_g10_runtime_recursion_must_be_tail(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    let tail: @[u8] = "machine first(count: u64) -> u64 terminates? { transition count > 0 { true -> second(count - 1), false -> 0 } } machine second(count: u64) -> u64 terminates? { first(count) }";
+    let non_tail: @[u8] = "machine first(count: u64) -> u64 terminates? { transition count > 0 { true -> second(count - 1), false -> 0 } } machine second(count: u64) -> u64 terminates? { first(count) ^ 1u64 }";
+    |fix|::require_true(|frontend|::check_source(tail, tokens, program, ir, state));
+    |fix|::require_true(!|frontend|::check_source(non_tail, tokens, program, ir, state) && state.err_kind == |cst|::CHK_TERM_NON_TAIL);
 }

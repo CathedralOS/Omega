@@ -12,6 +12,7 @@ use cli/build_prelude.omg as prelude;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
 use cli/standalone.omg as cli;
+use cli/target_names.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {system}/filesystem.omg as fs;
@@ -25,6 +26,9 @@ public const STREAM_WIN_CHUNK_LIMIT: u64 = STREAM_WIN_CAP - STREAM_READ_CHUNK;
 public const MAX_PKG_ROOTS: u64 = 32;
 public const MAX_LOADED_FILES: u64 = 256;
 public const MAX_BUILD_CHAIN_DEPTH: u64 = 128;
+public const MAX_REGISTERED_TEST_GROUPS: u64 = 32;
+public const MAX_REGISTERED_TEST_TAGS: u64 = 64;
+public const MAX_REGISTERED_TEST_ENGINES: u64 = 32;
 public const PATH_BUF_CAP: u64 = 512;
 public const PATH_BUF_ERR: u64 = PATH_BUF_CAP + 1;
 
@@ -67,9 +71,7 @@ public data SourceScan {
 
 public machine metadata_limit(
     pool: @ProjectPool
-) -> u64
-    terminates?
-{
+) -> u64 {
     match pool.retained_constant_bytes <= META_CAP {
         true -> META_CAP - pool.retained_constant_bytes,
         _ -> 0
@@ -148,6 +150,36 @@ public data ProjectPool {
     select_prov_len: [u64; 32];
     select_target: [u8; 32];
     select_mode: [u8; 32];
+
+    // Registered test groups, tags, engine policies, and stream fixtures from `build.omg`
+    is_package: bool;
+    include_test_uses: bool;
+    tests_global_disabled: bool;
+    test_group_count: u64;
+    test_group_name_start: [u64; 32];
+    test_group_name_len: [u64; 32];
+    test_group_adapter_name_start: [u64; 32];
+    test_group_adapter_name_len: [u64; 32];
+    test_group_disabled: [bool; 32];
+    test_group_private_fs: [bool; 32];
+    test_group_has_stdin: [bool; 32];
+    test_group_stdin_start: [u64; 32];
+    test_group_stdin_len: [u64; 32];
+    test_group_has_exp_out: [bool; 32];
+    test_group_exp_out_start: [u64; 32];
+    test_group_exp_out_len: [u64; 32];
+    test_group_has_exp_err: [bool; 32];
+    test_group_exp_err_start: [u64; 32];
+    test_group_exp_err_len: [u64; 32];
+    test_engine_count: u64;
+    test_engine_group: [u8; 32];
+    test_engine_target: [u8; 32];
+    test_engine_kind: [u8; 32];
+    test_engine_policy: [u8; 32];
+    test_tag_count: u64;
+    test_tag_group: [u8; 64];
+    test_tag_start: [u64; 64];
+    test_tag_len: [u64; 64];
 
     // Error state
     err_stage: u8;
@@ -231,6 +263,39 @@ public data BuildParseInfo [copy] {
     sp_prov_l: [u64; 32];
     sp_tgt: [u8; 32];
     sp_mode: [u8; 32];
+    tests_global_disabled: bool;
+    tests_parse_err: u8;
+    tg_count: u64;
+    tg_handle_s: [u64; 32];
+    tg_handle_l: [u64; 32];
+    tg_req_alias_s: [u64; 32];
+    tg_req_alias_l: [u64; 32];
+    tg_name_s: [u64; 32];
+    tg_name_l: [u64; 32];
+    tg_adapter_alias_s: [u64; 32];
+    tg_adapter_alias_l: [u64; 32];
+    tg_adapter_fn_s: [u64; 32];
+    tg_adapter_fn_l: [u64; 32];
+    tg_disabled: [bool; 32];
+    tg_private_fs: [bool; 32];
+    tg_has_stdin: [bool; 32];
+    tg_stdin_s: [u64; 32];
+    tg_stdin_l: [u64; 32];
+    tg_has_exp_out: [bool; 32];
+    tg_exp_out_s: [u64; 32];
+    tg_exp_out_l: [u64; 32];
+    tg_has_exp_err: [bool; 32];
+    tg_exp_err_s: [u64; 32];
+    tg_exp_err_l: [u64; 32];
+    te_count: u64;
+    te_group: [u8; 32];
+    te_target: [u8; 32];
+    te_kind: [u8; 32];
+    te_policy: [u8; 32];
+    tt_count: u64;
+    tt_group: [u8; 64];
+    tt_s: [u64; 64];
+    tt_l: [u64; 64];
 }
 
 // --- Pool Lifecycle & Extent Conservation ---
@@ -267,6 +332,12 @@ public machine project_pool_init(
     pool.requested_target = 0;
     clear_target_entries(pool, 0);
     pool.select_provider_count = 0;
+    pool.is_package = false;
+    pool.include_test_uses = false;
+    pool.tests_global_disabled = false;
+    pool.test_group_count = 0;
+    pool.test_engine_count = 0;
+    pool.test_tag_count = 0;
     pool.err_stage = LOAD_ERR_NONE;
     pool.err_file_idx = 0;
     pool.err_is_sum_case_call = false;
@@ -311,9 +382,7 @@ public machine project_pool_release(
 public machine pool_fail(
     pool: @mutable ProjectPool,
     stage: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     pool.err_stage = stage;
     pool.ok = false;
     false
@@ -864,89 +933,24 @@ public machine pool_read_file_streaming(
 // --- Span & Path Helpers ---
 
 public machine buf_span_eq_lit(
-    buf: @[u8],
-    s: u64,
-    l: u64,
-    lit: @[u8]
-) -> bool
-    terminates?
-{
-    transition l == lit.length && s <= buf.length && l <= buf.length - s {
-        true -> walk(buf, s, lit, 0),
-        _ -> false
-    }
-    machine walk(
-        buf: @[u8],
-        s: u64,
-        lit: @[u8],
-        i: u64
-    ) -> bool
-        requires s <= buf.length, lit.length <= buf.length - s
-        terminates?
-    {
-        transition i < lit.length {
-            true -> step(buf, s, lit, i),
-            _ -> true
-        }
-    }
-    machine step(
-        buf: @[u8],
-        s: u64,
-        lit: @[u8],
-        i: u64
-    ) -> bool
-        requires s <= buf.length, lit.length <= buf.length - s, i < lit.length
-        terminates?
-    {
-        transition buf[s + i] == lit[i] {
-            true -> walk(buf, s, lit, i + 1),
-            _ -> false
-        }
-    }
+    buffer: @[u8],
+    start: u64,
+    length: u64,
+    literal: @[u8]
+) -> bool {
+    |target_names|::span_eq(buffer, start, length, literal)
 }
 
 machine buf_spans_eq(
-    buf: @[u8],
-    s1: u64,
-    l1: u64,
-    s2: u64,
-    l2: u64
-) -> bool
-    terminates?
-{
-    transition l1 == l2 && s1 <= buf.length && l1 <= buf.length - s1 && s2 <= buf.length && l2 <= buf.length - s2 {
-        true -> walk(buf, s1, s2, l1, 0),
-        _ -> false
-    }
-    machine walk(
-        buf: @[u8],
-        s1: u64,
-        s2: u64,
-        l: u64,
-        i: u64
-    ) -> bool
-        requires s1 <= buf.length, l <= buf.length - s1, s2 <= buf.length, l <= buf.length - s2
-        terminates?
-    {
-        transition i < l {
-            true -> step(buf, s1, s2, l, i),
-            _ -> true
-        }
-    }
-    machine step(
-        buf: @[u8],
-        s1: u64,
-        s2: u64,
-        l: u64,
-        i: u64
-    ) -> bool
-        requires s1 <= buf.length, l <= buf.length - s1, s2 <= buf.length, l <= buf.length - s2, i < l
-        terminates?
-    {
-        transition buf[s1 + i] == buf[s2 + i] {
-            true -> walk(buf, s1, s2, l, i + 1),
-            _ -> false
-        }
+    buffer: @[u8],
+    first_start: u64,
+    first_len: u64,
+    second_start: u64,
+    second_len: u64
+) -> bool {
+    transition second_start <= buffer.length && second_len <= buffer.length - second_start {
+        true -> buf_span_eq_lit(buffer, first_start, first_len, @buffer[second_start..second_start + second_len]),
+        false -> false
     }
 }
 
@@ -965,41 +969,10 @@ public machine buf_starts_with(
 }
 
 public machine slice_eq_lit(
-    a: @[u8],
-    b: @[u8]
-) -> bool
-    terminates?
-{
-    transition a.length == b.length {
-        true -> walk(a, b, 0),
-        _ -> false
-    }
-    machine walk(
-        a: @[u8],
-        b: @[u8],
-        i: u64
-    ) -> bool
-        requires a.length == b.length
-        terminates?
-    {
-        transition i < a.length {
-            true -> step(a, b, i),
-            _ -> true
-        }
-    }
-    machine step(
-        a: @[u8],
-        b: @[u8],
-        i: u64
-    ) -> bool
-        requires a.length == b.length, i < a.length
-        terminates?
-    {
-        transition a[i] == b[i] {
-            true -> walk(a, b, i + 1),
-            _ -> false
-        }
-    }
+    bytes: @[u8],
+    literal: @[u8]
+) -> bool {
+    buf_span_eq_lit(bytes, 0, bytes.length, literal)
 }
 
 public machine path_dir_len(
@@ -1240,21 +1213,20 @@ public machine find_loaded_file(
     pkg_id: u16,
     rel_s: u64,
     rel_l: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk(pool, pkg_id, rel_s, rel_l, 0)
     machine walk(
         pool: @ProjectPool,
         pkg_id: u16,
         rs: u64,
         rl: u64,
-        i: u64
+        row_index: u64
     ) -> u64
-        terminates?
+        requires row_index <= MAX_LOADED_FILES
+        terminates by MAX_LOADED_FILES - row_index
     {
-        transition i < pool.file_count && i < MAX_LOADED_FILES {
-            true -> step(pool, pkg_id, rs, rl, i),
+        transition row_index < pool.file_count && row_index < MAX_LOADED_FILES {
+            true -> step(pool, pkg_id, rs, rl, row_index),
             _ -> 0
         }
     }
@@ -1263,14 +1235,14 @@ public machine find_loaded_file(
         pkg_id: u16,
         rs: u64,
         rl: u64,
-        i: u64
+        row_index: u64
     ) -> u64
-        requires i < MAX_LOADED_FILES
-        terminates?
+        requires row_index < MAX_LOADED_FILES
+        terminates by MAX_LOADED_FILES - row_index
     {
-        transition pool.file_pkg[i] == pkg_id && buf_spans_eq(@pool.buf[..], pool.file_path_start[i], pool.file_path_len[i], rs, rl) {
-            true -> (i + 1),
-            _ -> walk(pool, pkg_id, rs, rl, i + 1)
+        transition pool.file_pkg[row_index] == pkg_id && buf_spans_eq(@pool.buf[..], pool.file_path_start[row_index], pool.file_path_len[row_index], rs, rl) {
+            true -> (row_index + 1),
+            _ -> walk(pool, pkg_id, rs, rl, row_index + 1)
         }
     }
 }
@@ -1812,21 +1784,20 @@ public machine lookup_build_use(
     uses: @BuildUseMap,
     alias_s: u64,
     alias_l: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk(buf, uses, alias_s, alias_l, 0)
     machine walk(
         buf: @[u8],
         uses: @BuildUseMap,
         as_s: u64,
         as_l: u64,
-        i: u64
+        row_index: u64
     ) -> u64
-        terminates?
+        requires row_index <= 16
+        terminates by 16 - row_index
     {
-        transition i < uses.count && i < 16 {
-            true -> step(buf, uses, as_s, as_l, i),
+        transition row_index < uses.count && row_index < 16 {
+            true -> step(buf, uses, as_s, as_l, row_index),
             _ -> 16
         }
     }
@@ -1835,14 +1806,14 @@ public machine lookup_build_use(
         uses: @BuildUseMap,
         as_s: u64,
         as_l: u64,
-        i: u64
+        row_index: u64
     ) -> u64
-        requires i < 16
-        terminates?
+        requires row_index < 16
+        terminates by 16 - row_index
     {
-        transition buf_spans_eq(buf, uses.alias_s[i], uses.alias_l[i], as_s, as_l) {
-            true -> i,
-            _ -> walk(buf, uses, as_s, as_l, i + 1)
+        transition buf_spans_eq(buf, uses.alias_s[row_index], uses.alias_l[row_index], as_s, as_l) {
+            true -> row_index,
+            _ -> walk(buf, uses, as_s, as_l, row_index + 1)
         }
     }
 }
@@ -1934,7 +1905,6 @@ public machine file_deps_clear(
     fidx: u64
 )
     requires fidx < MAX_LOADED_FILES
-    terminates?
 {
     let base: u64 = fidx * 4;
     pool.file_deps[base] = 0;
