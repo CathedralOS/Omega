@@ -14,6 +14,30 @@ pub enum BoundaryCrashOutcomeError {
     GuardEvaluationLimitExceeded,
 }
 
+fn lookup_crash_route_bucket(
+    buckets: &[terminal_psi::CrashRouteBucket],
+    cause: CrashCause,
+) -> Option<&terminal_psi::CrashRouteBucket> {
+    let first = buckets.first()?;
+    if cause < first.cause {
+        return None;
+    }
+    if cause == first.cause {
+        return Some(first);
+    }
+    let last = buckets.last()?;
+    if cause > last.cause {
+        return None;
+    }
+    if cause == last.cause {
+        return Some(last);
+    }
+    buckets
+        .binary_search_by_key(&cause, |bucket| bucket.cause)
+        .ok()
+        .map(|index| &buckets[index])
+}
+
 pub fn validate_boundary_crash_outcome(
     boundary: &BoundaryMachineDeclaration,
     arguments: &[ScalarTerm],
@@ -48,11 +72,8 @@ pub fn validate_boundary_crash_outcome(
     {
         return Err(BoundaryCrashOutcomeError::InvalidArguments);
     }
-    let bucket_index = boundary
-        .crash_routes
-        .binary_search_by_key(&cause, |bucket| bucket.cause)
-        .map_err(|_| BoundaryCrashOutcomeError::UndeclaredCause)?;
-    let bucket = &boundary.crash_routes[bucket_index];
+    let bucket = lookup_crash_route_bucket(&boundary.crash_routes, cause)
+        .ok_or(BoundaryCrashOutcomeError::UndeclaredCause)?;
     if bucket.alternatives == [CrashRouteGuard::Truth] {
         return Ok(());
     }

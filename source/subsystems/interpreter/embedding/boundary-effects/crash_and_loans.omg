@@ -165,6 +165,64 @@ machine binary_search_crash_bucket_loop(
     }
 }
 
+machine probe_crash_bucket_at(
+    sorted_buckets: @[CrashRouteBucket],
+    count: u64,
+    probe_index: u64,
+    target_cause_id: u32
+) -> BucketLookup
+    requires count <= sorted_buckets.length
+    requires probe_index < count
+    ensures !result.found || result.bucket_index < count
+{
+    match sorted_buckets[probe_index].cause_id == target_cause_id {
+        true -> BucketLookup { found: true, bucket_index: probe_index },
+        false -> binary_search_crash_bucket_loop(sorted_buckets, count, target_cause_id, 0u64, count)
+    }
+}
+
+machine lookup_crash_bucket(
+    sorted_buckets: @[CrashRouteBucket],
+    count: u64,
+    target_cause_id: u32
+) -> BucketLookup
+    requires count <= sorted_buckets.length
+    ensures !result.found || result.bucket_index < count
+{
+    let missing: BucketLookup = BucketLookup { found: false, bucket_index: 0u64 };
+    match count == 0u64 {
+        true -> missing,
+        false -> {
+            let first_id: u32 = sorted_buckets[0u64].cause_id;
+            match target_cause_id < first_id {
+                true -> missing,
+                false ->
+                    match target_cause_id == first_id {
+                        true -> BucketLookup { found: true, bucket_index: 0u64 },
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            let last_id: u32 = sorted_buckets[last_index].cause_id;
+                            match target_cause_id > last_id {
+                                true -> missing,
+                                false ->
+                                    match target_cause_id == last_id {
+                                        true -> BucketLookup { found: true, bucket_index: last_index },
+                                        false -> {
+                                            let offset: u64 = (target_cause_id - first_id) as u64;
+                                            match offset < count {
+                                                true -> probe_crash_bucket_at(sorted_buckets, count, offset, target_cause_id),
+                                                false -> binary_search_crash_bucket_loop(sorted_buckets, count, target_cause_id, 0u64, count)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine evaluate_bucket_alternatives_loop(
     alternatives: @[CrashRouteAlternative],
     alternative_index: u64,
@@ -215,7 +273,7 @@ public machine validate_boundary_crash_outcome(
             match arguments_valid {
                 false -> CRASH_OUTCOME_INVALID_ARGUMENTS,
                 true -> {
-                    let lookup: BucketLookup = binary_search_crash_bucket_loop(buckets, bucket_count, target_cause_id, 0u64, bucket_count);
+                    let lookup: BucketLookup = lookup_crash_bucket(buckets, bucket_count, target_cause_id);
                     match lookup.found {
                         false -> CRASH_OUTCOME_UNDECLARED_CAUSE,
                         true -> {

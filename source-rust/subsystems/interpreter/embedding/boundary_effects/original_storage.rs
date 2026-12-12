@@ -143,6 +143,18 @@ impl TerminalOriginalStorageLoan {
         view_path: &[CanonicalStructuralPathSegment],
     ) -> Option<Vec<CanonicalStructuralPathSegment>> {
         if let Some(projection) = &self.scalar_projection {
+            let first = projection.first()?;
+            match view_path.cmp(first.0.as_slice()) {
+                std::cmp::Ordering::Less => return None,
+                std::cmp::Ordering::Equal => return Some(first.1.clone()),
+                std::cmp::Ordering::Greater => {}
+            }
+            let last = projection.last()?;
+            match view_path.cmp(last.0.as_slice()) {
+                std::cmp::Ordering::Greater => return None,
+                std::cmp::Ordering::Equal => return Some(last.1.clone()),
+                std::cmp::Ordering::Less => {}
+            }
             let position = projection
                 .binary_search_by(|(path, _)| path.as_slice().cmp(view_path))
                 .ok()?;
