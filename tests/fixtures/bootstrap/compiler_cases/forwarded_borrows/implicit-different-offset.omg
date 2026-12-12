@@ -1,0 +1,16 @@
+data Pair {
+    first: u8;
+    second: u8;
+}
+machine read(
+    input: @Pair
+) -> u8 {
+    input.second
+}
+machine main(
+) -> u8 {
+    mutable pair: Pair;
+    pair.first = 7;
+    pair.second = 42;
+    read(pair)
+}
