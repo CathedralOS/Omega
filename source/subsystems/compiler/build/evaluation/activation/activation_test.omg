@@ -311,6 +311,8 @@ public machine test_project_destination_and_provider_installation()
         |project_and_providers|::SortedProviderCandidate { requirement_identity: 20u64, candidate_id: 201u64 },
         |project_and_providers|::SortedProviderCandidate { requirement_identity: 30u64, candidate_id: 300u64 }
     ];
+    let hit_head: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 10u64);
+    require_true(hit_head.status == |project_and_providers|::CANDIDATE_LOOKUP_UNIQUE && hit_head.candidate_id == 100u64);
     let hit_unique: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(
         @candidates[..],
         4u64,
@@ -323,12 +325,16 @@ public machine test_project_destination_and_provider_installation()
         20u64
     );
     require_true(hit_ambiguous.status == |project_and_providers|::CANDIDATE_LOOKUP_AMBIGUOUS);
+    let hit_below: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 5u64);
+    require_true(hit_below.status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
     let hit_missing: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(
         @candidates[..],
         4u64,
         25u64
     );
     require_true(hit_missing.status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
+    let hit_above: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 99u64);
+    require_true(hit_above.status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
 }
 
 public machine test_activation_lifecycle_and_project_coordinator()

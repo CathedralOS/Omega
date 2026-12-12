@@ -500,7 +500,7 @@ impl TerminalBuildHost {
             .map_err(describe)?;
         }
         for boundary in instance.unbound_imports() {
-            if self.providers.awaited.binary_search(&boundary).is_ok() {
+            if contains_sorted(&self.providers.awaited, &boundary) {
                 continue;
             }
             let operation = module
@@ -975,6 +975,28 @@ fn validate_query_dependency_ordinals(
         }
     }
     Ok(())
+}
+
+fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
+    let Some(first) = slice.first() else {
+        return false;
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Greater => {
+            last_index > 1 && slice[1..last_index].binary_search(target).is_ok()
+        }
+    }
 }
 
 fn describe(error: impl std::fmt::Debug) -> String {
