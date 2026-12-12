@@ -144,27 +144,33 @@ machine bsearch_u64_slice(
     base: u64,
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> bool
-    terminates by fuel
+    terminates by span
 {
-    match fuel == 0u64 || lo >= hi {
+    match span == 0u64 {
         true -> false,
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            let pos: u64 = base +% mid;
-            match pos < sorted.length {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 {
                 false -> false,
                 true -> {
-                    let cur: u64 = sorted[pos];
-                    match cur == target {
-                        true -> true,
-                        false ->
-                            match cur < target {
-                                true -> bsearch_u64_slice(sorted, base, target, mid +% 1u64, hi, fuel - 1u64),
-                                false -> bsearch_u64_slice(sorted, base, target, lo, mid, fuel - 1u64)
+                    let mid: u64 = lo +% half;
+                    let pos: u64 = base +% mid;
+                    match pos < sorted.length {
+                        false -> false,
+                        true -> {
+                            let cur: u64 = sorted[pos];
+                            match cur == target {
+                                true -> true,
+                                false ->
+                                    match cur < target {
+                                        true -> bsearch_u64_slice(sorted, base, target, mid +% 1u64, span_m1 - half),
+                                        false -> bsearch_u64_slice(sorted, base, target, lo, half)
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -209,7 +215,7 @@ machine check_parents_in_row_loop(
             match pi < parent_ids.length {
                 false -> false,
                 true ->
-                    match bsearch_u64_slice(row, row_start, parent_ids[pi], 0u64, row_len, 64u64) {
+                    match bsearch_u64_slice(row, row_start, parent_ids[pi], 0u64, row_len) {
                         false -> false,
                         true -> check_parents_in_row_loop(row, row_start, row_len, parent_ids, p_start, p_len, off + 1u64)
                     }
@@ -483,6 +489,26 @@ machine push_incoming_edges_loop(
     }
 }
 
+machine checked_pow_u64(
+    base: u64,
+    exp: u64,
+    acc: u64
+) -> LookupU64
+    requires base >= 2u64
+    terminates by exp
+{
+    match exp == 0u64 {
+        true -> LookupU64 { found: true, value: acc },
+        false -> {
+            let max_acc: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 / base;
+            match acc <= max_acc {
+                false -> LookupU64 { found: false, value: 0u64 },
+                true -> checked_pow_u64(base, exp - 1u64, acc *% base)
+            }
+        }
+    }
+}
+
 machine trace_received_dfs(
     formals: @[u64],
     blocks: @[BlockRow],
@@ -494,22 +520,25 @@ machine trace_received_dfs(
     stack_len: u64,
     has_origin: bool,
     origin_val: u64,
-    fuel: u64
+    base: u64,
+    stack_weight: u64
 ) -> LookupU64
-    terminates by fuel
+    requires base >= 2u64 && base <= 33u64
+    terminates by stack_weight
 {
     match stack_len == 0u64 {
         true -> LookupU64 { found: has_origin, value: origin_val },
-        false ->
-            match fuel == 0u64 {
-                true -> LookupU64 { found: false, value: 0u64 },
-                false -> {
-                    let top: u64 = stack_len - 1u64;
-                    match top < stack_val.length && top < stack_bud.length {
-                        false -> LookupU64 { found: false, value: 0u64 },
-                        true -> {
-                            let val: u64 = stack_val[top];
-                            let bud: u64 = stack_bud[top];
+        false -> {
+            let top: u64 = stack_len - 1u64;
+            match top < stack_val.length && top < stack_bud.length {
+                false -> LookupU64 { found: false, value: 0u64 },
+                true -> {
+                    let val: u64 = stack_val[top];
+                    let bud: u64 = stack_bud[top];
+                    let w_cur: LookupU64 = checked_pow_u64(base, bud, 1u64);
+                    match !w_cur.found || w_cur.value == 0u64 || w_cur.value > stack_weight {
+                        true -> LookupU64 { found: false, value: 0u64 },
+                        false ->
                             match is_formal_value_loop(formals, val, 0u64) {
                                 true ->
                                     match has_origin && origin_val != val {
@@ -526,7 +555,8 @@ machine trace_received_dfs(
                                                 top,
                                                 true,
                                                 val,
-                                                fuel - 1u64
+                                                base,
+                                                stack_weight - w_cur.value
                                             )
                                     },
                                 false ->
@@ -549,32 +579,48 @@ machine trace_received_dfs(
                                                         false,
                                                         0u64
                                                     );
-                                                    match pushed.ok {
+                                                    match pushed.ok && pushed.stack_len >= top {
                                                         false -> LookupU64 { found: false, value: 0u64 },
-                                                        true ->
-                                                            trace_received_dfs(
-                                                                formals,
-                                                                blocks,
-                                                                block_params,
-                                                                edges,
-                                                                edge_args,
-                                                                stack_val,
-                                                                stack_bud,
-                                                                pushed.stack_len,
-                                                                has_origin,
-                                                                origin_val,
-                                                                fuel - 1u64
-                                                            )
+                                                        true -> {
+                                                            let pushed_k: u64 = pushed.stack_len - top;
+                                                            let w_child: LookupU64 = checked_pow_u64(base, bud - 1u64, 1u64);
+                                                            match w_child.found && pushed_k < base && w_child.value <= 0xFFFF_FFFF_FFFF_FFFFu64 / base {
+                                                                false -> LookupU64 { found: false, value: 0u64 },
+                                                                true -> {
+                                                                    let added: u64 = pushed_k *% w_child.value;
+                                                                    match added < w_cur.value {
+                                                                        false -> LookupU64 { found: false, value: 0u64 },
+                                                                        true -> {
+                                                                            let diff: u64 = w_cur.value - added;
+                                                                            trace_received_dfs(
+                                                                                formals,
+                                                                                blocks,
+                                                                                block_params,
+                                                                                edges,
+                                                                                edge_args,
+                                                                                stack_val,
+                                                                                stack_bud,
+                                                                                pushed.stack_len,
+                                                                                has_origin,
+                                                                                origin_val,
+                                                                                base,
+                                                                                stack_weight - diff
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
                             }
-                        }
                     }
                 }
             }
+        }
     }
 }
 
@@ -657,7 +703,33 @@ public machine trace_received_value(
     ];
     stack_val[0u64] = value_id;
     stack_bud[0u64] = budget;
-    trace_received_dfs(formals, blocks, block_params, edges, edge_args, @mutable stack_val[..], @mutable stack_bud[..], 1u64, false, 0u64, 256u64)
+    let base: u64 = match edges.length == 0u64 {
+        true -> 2u64,
+        false ->
+            match edges.length < 32u64 {
+                true -> edges.length + 1u64,
+                false -> 33u64
+            }
+    };
+    let init_w: LookupU64 = checked_pow_u64(base, budget, 1u64);
+    match init_w.found {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true ->
+            trace_received_dfs(
+                formals,
+                blocks,
+                block_params,
+                edges,
+                edge_args,
+                @mutable stack_val[..],
+                @mutable stack_bud[..],
+                1u64,
+                false,
+                0u64,
+                base,
+                init_w.value
+            )
+    }
 }
 
 machine check_ext_args_loop(

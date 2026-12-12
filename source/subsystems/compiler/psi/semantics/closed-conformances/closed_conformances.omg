@@ -383,22 +383,25 @@ machine lower_bound_dispatch_loop(
     commitment: u64,
     fingerprint: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
-    terminates by fuel
+    requires lo <= apps.length && span <= apps.length - lo
+    terminates by span
 {
-    match fuel == 0u64 || lo >= hi {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < apps.length {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < apps.length - lo {
                 false -> lo,
-                true ->
+                true -> {
+                    let mid: u64 = lo + half;
                     match app_key_lt(apps[mid], owner, commitment, fingerprint) {
-                        true -> lower_bound_dispatch_loop(apps, owner, commitment, fingerprint, mid +% 1u64, hi, fuel - 1u64),
-                        false -> lower_bound_dispatch_loop(apps, owner, commitment, fingerprint, lo, mid, fuel - 1u64)
+                        true -> lower_bound_dispatch_loop(apps, owner, commitment, fingerprint, mid + 1u64, span_m1 - half),
+                        false -> lower_bound_dispatch_loop(apps, owner, commitment, fingerprint, lo, half)
                     }
+                }
             }
         }
     }
@@ -415,7 +418,7 @@ public machine dispatch_application_lookup(
     match callee == realization {
         false -> LookupResult { status: ERR_DISPATCH_CALLEE, value: 0u64 },
         true -> {
-            let pos: u64 = lower_bound_dispatch_loop(sorted_apps, caller, commitment, fingerprint, 0u64, sorted_apps.length, 64u64);
+            let pos: u64 = lower_bound_dispatch_loop(sorted_apps, caller, commitment, fingerprint, 0u64, sorted_apps.length);
             match pos < sorted_apps.length {
                 false -> LookupResult { status: ERR_DISPATCH_APP_NOT_UNIQUE, value: 0u64 },
                 true -> {
@@ -458,22 +461,25 @@ machine lower_bound_clause_loop(
     owner: u64,
     decl_id: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
-    terminates by fuel
+    requires lo <= entries.length && span <= entries.length - lo
+    terminates by span
 {
-    match fuel == 0u64 || lo >= hi {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < entries.length {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
                 false -> lo,
-                true ->
+                true -> {
+                    let mid: u64 = lo + half;
                     match clause_key_lt(entries[mid], owner, decl_id) {
-                        true -> lower_bound_clause_loop(entries, owner, decl_id, mid +% 1u64, hi, fuel - 1u64),
-                        false -> lower_bound_clause_loop(entries, owner, decl_id, lo, mid, fuel - 1u64)
+                        true -> lower_bound_clause_loop(entries, owner, decl_id, mid + 1u64, span_m1 - half),
+                        false -> lower_bound_clause_loop(entries, owner, decl_id, lo, half)
                     }
+                }
             }
         }
     }
@@ -484,7 +490,7 @@ public machine resolve_clause_operation(
     owner: u64,
     decl_id: u64
 ) -> LookupResult {
-    let pos: u64 = lower_bound_clause_loop(sorted_entries, owner, decl_id, 0u64, sorted_entries.length, 64u64);
+    let pos: u64 = lower_bound_clause_loop(sorted_entries, owner, decl_id, 0u64, sorted_entries.length);
     match pos < sorted_entries.length {
         false -> LookupResult { status: ERR_CLAUSE_MISSING, value: 0u64 },
         true -> {

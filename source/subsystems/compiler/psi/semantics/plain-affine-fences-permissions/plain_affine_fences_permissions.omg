@@ -184,15 +184,17 @@ machine callable_formal_dfs_loop(
     visited: @mutable [bool],
     pending: @mutable [u64],
     stack_len: u64,
-    fuel: u64
+    rem_unvisited: u64,
+    steps: u64,
+    max_steps: u64
 ) -> bool
-    requires stack_len <= pending.length
-    terminates by fuel
+    requires stack_len <= pending.length && pending.length <= 1024u64 && rem_unvisited <= 1024u64
+    terminates by 1025u64 * rem_unvisited + stack_len
 {
     match stack_len == 0u64 {
         true -> false,
         false ->
-            match fuel == 0u64 {
+            match steps >= max_steps {
                 true -> true,
                 false -> {
                     let top: u64 = stack_len - 1u64;
@@ -201,38 +203,57 @@ machine callable_formal_dfs_loop(
                         false -> true,
                         true ->
                             match visited[cur] {
-                                true -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, fuel - 1u64),
-                                false -> {
-                                    visited[cur] = true;
-                                    let node: TypePermNodeRow = nodes[cur];
-                                    match node.shape_kind {
-                                        0u64 -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, fuel - 1u64),
-                                        1u64 -> true,
-                                        2u64 -> true,
-                                        7u64 -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, fuel - 1u64),
-                                        6u64 ->
-                                            match node.field_start <= fields.length && node.field_len <= fields.length - node.field_start {
-                                                false -> true,
-                                                true -> {
-                                                    let scan: PushFieldsResult = scan_callable_fields_loop(
-                                                        fields,
-                                                        node.field_start,
-                                                        node.field_start + node.field_len,
-                                                        pending,
-                                                        top
-                                                    );
-                                                    match scan.found_callable {
-                                                        true -> true,
-                                                        false -> callable_formal_dfs_loop(nodes, fields, visited, pending, scan.stack_len, fuel - 1u64)
-                                                    }
+                                true -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, rem_unvisited, steps +% 1u64, max_steps),
+                                false ->
+                                    match rem_unvisited == 0u64 {
+                                        true -> true,
+                                        false -> {
+                                            visited[cur] = true;
+                                            let next_rem: u64 = rem_unvisited - 1u64;
+                                            let node: TypePermNodeRow = nodes[cur];
+                                            match node.shape_kind {
+                                                0u64 -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, next_rem, steps +% 1u64, max_steps),
+                                                1u64 -> true,
+                                                2u64 -> true,
+                                                7u64 -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, next_rem, steps +% 1u64, max_steps),
+                                                6u64 ->
+                                                    match node.field_start <= fields.length && node.field_len <= fields.length - node.field_start {
+                                                        false -> true,
+                                                        true -> {
+                                                            let scan: PushFieldsResult = scan_callable_fields_loop(
+                                                                fields,
+                                                                node.field_start,
+                                                                node.field_start + node.field_len,
+                                                                pending,
+                                                                top
+                                                            );
+                                                            match scan.found_callable {
+                                                                true -> true,
+                                                                false ->
+                                                                    match scan.stack_len <= pending.length && 1025u64 * next_rem + scan.stack_len < 1025u64 * rem_unvisited + stack_len {
+                                                                        true ->
+                                                                            callable_formal_dfs_loop(
+                                                                                nodes,
+                                                                                fields,
+                                                                                visited,
+                                                                                pending,
+                                                                                scan.stack_len,
+                                                                                next_rem,
+                                                                                steps +% 1u64,
+                                                                                max_steps
+                                                                            ),
+                                                                        false -> true
+                                                                    }
+                                                            }
+                                                        }
+                                                    },
+                                                _ -> {
+                                                    pending[top] = node.child_slot;
+                                                    callable_formal_dfs_loop(nodes, fields, visited, pending, stack_len, next_rem, steps +% 1u64, max_steps)
                                                 }
-                                            },
-                                        _ -> {
-                                            pending[top] = node.child_slot;
-                                            callable_formal_dfs_loop(nodes, fields, visited, pending, stack_len, fuel - 1u64)
+                                            }
                                         }
                                     }
-                                }
                             }
                     }
                 }
@@ -269,11 +290,16 @@ public machine any_structural_formal_may_hold_callable(
 ) -> bool {
     match formal_types.length == 0u64 {
         true -> false,
-        false -> {
-            clear_bool_loop(visited, 0u64);
-            let seeded: u64 = seed_formals_loop(formal_types, 0u64, pending, 0u64);
-            callable_formal_dfs_loop(nodes, fields, visited, pending, seeded, fuel)
-        }
+        false ->
+            match pending.length <= 1024u64 && visited.length <= 1024u64 {
+                false -> true,
+                true -> {
+                    clear_bool_loop(visited, 0u64);
+                    let vlen: u64 = visited.length;
+                    let seeded: u64 = seed_formals_loop(formal_types, 0u64, pending, 0u64);
+                    callable_formal_dfs_loop(nodes, fields, visited, pending, seeded, vlen, 0u64, fuel)
+                }
+            }
     }
 }
 
@@ -338,17 +364,40 @@ machine spread_fence_to_callers_loop(
     }
 }
 
+machine count_unfenced_u64_loop(
+    fences_out: @[u64],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires fences_out.length <= 1024u64 && idx <= fences_out.length && acc <= idx
+    ensures result <= 1024u64
+    terminates by fences_out.length - idx
+{
+    match idx == fences_out.length {
+        true -> acc,
+        false -> {
+            let inc: u64 = match fences_out[idx] == FENCE_NONE {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_unfenced_u64_loop(fences_out, idx + 1u64, acc + inc)
+        }
+    }
+}
+
 machine propagate_fences_worklist_loop(
     edges: @[CallEdgeRow],
     fences_out: @mutable [u64],
     pending: @mutable [u64],
     stack_len: u64,
-    fuel: u64
+    rem_unfenced: u64,
+    steps: u64,
+    max_steps: u64
 )
-    requires stack_len <= pending.length
-    terminates by fuel
+    requires stack_len <= pending.length && pending.length <= 1024u64 && fences_out.length <= 1024u64 && rem_unfenced <= 1024u64
+    terminates by 1025u64 * rem_unfenced + stack_len
 {
-    match stack_len == 0u64 || fuel == 0u64 {
+    match stack_len == 0u64 || steps >= max_steps {
         true -> {
         },
         false -> {
@@ -359,8 +408,18 @@ machine propagate_fences_worklist_loop(
                 },
                 true -> {
                     let fence: u64 = fences_out[callee];
-                    let next_len: u64 = spread_fence_to_callers_loop(edges, 0u64, callee, fence, fences_out, pending, top);
-                    propagate_fences_worklist_loop(edges, fences_out, pending, next_len, fuel - 1u64)
+                    match fence == FENCE_NONE {
+                        true -> propagate_fences_worklist_loop(edges, fences_out, pending, top, rem_unfenced, steps +% 1u64, max_steps),
+                        false -> {
+                            let next_len: u64 = spread_fence_to_callers_loop(edges, 0u64, callee, fence, fences_out, pending, top);
+                            let next_unf: u64 = count_unfenced_u64_loop(@fences_out[..], 0u64, 0u64);
+                            match next_len <= pending.length && 1025u64 * next_unf + next_len < 1025u64 * rem_unfenced + stack_len {
+                                true -> propagate_fences_worklist_loop(edges, fences_out, pending, next_len, next_unf, steps +% 1u64, max_steps),
+                                false -> {
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -376,10 +435,13 @@ public machine propagate_machine_fences(
 ) {
     clear_u64_loop(fences_out, 0u64);
     let seeded: u64 = seed_fenced_machines_loop(local_fences, 0u64, fences_out, pending, 0u64);
-    match seeded == 0u64 || edges.length == 0u64 {
+    match seeded == 0u64 || edges.length == 0u64 || pending.length > 1024u64 || fences_out.length > 1024u64 {
         true -> {
         },
-        false -> propagate_fences_worklist_loop(edges, fences_out, pending, seeded, fuel)
+        false -> {
+            let init_unf: u64 = count_unfenced_u64_loop(@fences_out[..], 0u64, 0u64);
+            propagate_fences_worklist_loop(edges, fences_out, pending, seeded, init_unf, 0u64, fuel)
+        }
     }
 }
 
