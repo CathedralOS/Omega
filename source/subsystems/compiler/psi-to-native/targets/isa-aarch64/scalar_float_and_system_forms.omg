@@ -368,7 +368,7 @@ public machine word_cset(
 }
 
 // ---------------------------------------------------------------------------
-// Canonical movz / movn + movk 64-bit immediate materialization
+// Canonical move-wide or logical seed and MOVK repairs
 // Mirrors `core_encoding/movn_materialization.rs`.
 // ---------------------------------------------------------------------------
 
@@ -391,7 +391,7 @@ machine append_movk_tail(
     pos: u64,
     reg: u8,
     value: u64,
-    skip_val: u16,
+    seed: u64,
     shift: u8
 ) -> |io|::AppendBytesResult
     requires pos <= out.length && reg < 32u8 && shift <= 4u8
@@ -401,15 +401,15 @@ machine append_movk_tail(
     transition shift < 4u8 {
         true -> {
             let ch: u16 = u64_chunk(value, shift);
-            transition ch != skip_val {
+            transition ch != u64_chunk(seed, shift) {
                 true -> {
                     let rw: |io|::AppendBytesResult = push_w(out, pos, word_movk(reg, ch, shift));
                     transition rw.ok && rw.next_len <= out.length {
-                        true -> append_movk_tail(out, rw.next_len, reg, value, skip_val, shift + 1u8),
+                        true -> append_movk_tail(out, rw.next_len, reg, value, seed, shift + 1u8),
                         _ -> fail_at(pos)
                     }
                 },
-                _ -> append_movk_tail(out, pos, reg, value, skip_val, shift + 1u8)
+                _ -> append_movk_tail(out, pos, reg, value, seed, shift + 1u8)
             }
         },
         _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
@@ -466,9 +466,21 @@ public machine append_canonical_materialization(
             };
             let nonzero: u8 = nz0 + nz1 + nz2 + nz3;
             let non_ones: u8 = no0 + no1 + no2 + no3;
-            let shortcut: |logical|::OptionalU32 = |logical|::aarch64_materialization_shortcut(value, reg as u32, nonzero as u32, non_ones as u32);
+            let shortcut: |logical|::MaterializationSeed = |logical|::aarch64_materialization_shortcut(value, reg as u32, nonzero as u32, non_ones as u32);
             transition shortcut.present {
-                true -> push_w(out, pos, shortcut.value),
+                true -> {
+                    let initial: |io|::AppendBytesResult = push_w(out, pos, shortcut.word);
+                    transition initial.ok && initial.next_len <= out.length {
+                        true -> {
+                            let tail: |io|::AppendBytesResult = append_movk_tail(out, initial.next_len, reg, value, shortcut.seed, 0u8);
+                            match tail.ok {
+                                true -> tail,
+                                _ -> fail_at(pos)
+                            }
+                        },
+                        _ -> fail_at(pos)
+                    }
+                },
                 _ -> {
                     let use_movn: bool = non_ones < nonzero;
                     let skip_val: u16 = match use_movn {
@@ -499,7 +511,11 @@ public machine append_canonical_materialization(
                     let r0: |io|::AppendBytesResult = push_w(out, pos, first_word);
                     transition r0.ok && r0.next_len <= out.length {
                         true -> {
-                            let res: |io|::AppendBytesResult = append_movk_tail(out, r0.next_len, reg, value, skip_val, first + 1u8);
+                            let fill: u64 = match use_movn {
+                                true -> 0xFFFFFFFFFFFFFFFFu64,
+                                _ -> 0u64
+                            };
+                            let res: |io|::AppendBytesResult = append_movk_tail(out, r0.next_len, reg, value, fill, first + 1u8);
                             transition res.ok && res.next_len <= out.length {
                                 true -> res,
                                 _ -> fail_at(pos)

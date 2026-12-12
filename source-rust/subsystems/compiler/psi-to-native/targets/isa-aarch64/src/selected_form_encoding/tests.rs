@@ -3309,8 +3309,6 @@ fn materialize_i64_uses_minimal_movz_and_movn_sequences() {
         (0xffff_1234_ffff_5678_u64, 2), // movn + 1 movk
         (0x1234_0000_5678_0000_u64, 2), // shifted movz + 1 movk
         (0x1234_0000_5678_9abc_u64, 3), // movz + 2 movk
-        (0x0000_0001_5555_5555_u64, 3), // W writes would discard bit 32
-        (0x0000_0001_ffff_1234_u64, 3), // MOVN W would discard bit 32
         (0x0123_4567_89ab_cdef_u64, 4), // full 4-chunk constant
     ] {
         let kind = Kind::MaterializeI64 {
@@ -3352,10 +3350,7 @@ fn materialize_i64_uses_minimal_movz_and_movn_sequences() {
     assert_eq!(neg_one.bytes(), le(&[0x9280_0005])); // movn x5, #0
 }
 
-#[test]
-fn arm64_materialization_covers_all_logical_masks_and_zero_extended_movn() {
-    use super::movn_materialization::canonical_materialization_words;
-
+fn arm64_reference_seeds(include_w_aliases: bool) -> Vec<(u64, u32)> {
     // Generate every element width, run length and right rotation. Logical W
     // constants with a single nonwrapping run are already in the X set.
     let mut candidates = Vec::new();
@@ -3372,7 +3367,8 @@ fn arm64_materialization_covers_all_logical_masks_and_zero_extended_movn() {
                             value |= 1u64 << bit;
                         }
                     }
-                    if width == 32
+                    if !include_w_aliases
+                        && width == 32
                         && (value >> value.trailing_zeros()).trailing_ones() == value.count_ones()
                     {
                         continue;
@@ -3392,7 +3388,8 @@ fn arm64_materialization_covers_all_logical_masks_and_zero_extended_movn() {
             }
         }
     }
-    assert_eq!(candidates.len(), 6109);
+    let logical_count = if include_w_aliases { 6636 } else { 6109 };
+    assert_eq!(candidates.len(), logical_count);
     for halfword in 0..=1 {
         let first = if halfword == 0 { 0 } else { 1 };
         for immediate in first..0xffffu32 {
@@ -3400,7 +3397,130 @@ fn arm64_materialization_covers_all_logical_masks_and_zero_extended_movn() {
             candidates.push((value, 0x1280_0002 | halfword << 21 | immediate << 5));
         }
     }
-    assert_eq!(candidates.len(), 6109 + 131_069);
+    assert_eq!(candidates.len(), logical_count + 131_069);
+    candidates
+}
+
+#[test]
+fn arm64_materialization_repairs_are_minimal_for_each_seed_and_lane_pattern() {
+    use super::movn_materialization::canonical_materialization_words;
+    use selected_instructions::instructions::aarch64_materialization;
+
+    // Independent oracle. Project every possible ORR X/W and MOVN W value
+    // on every subset of at least two retained halfwords. The complement
+    // costs one MOVK per lane. One retained lane can only tie MOVZ X.
+    let mut seeds = arm64_reference_seeds(true);
+    let mut masks = Vec::new();
+    for subset in 0..16u32 {
+        if subset.count_ones() < 2 {
+            continue;
+        }
+        let mut mask = 0u64;
+        for lane in 0..4 {
+            if subset & (1 << lane) != 0 {
+                mask |= 0xffffu64 << (lane * 16);
+            }
+        }
+        let mut values: Vec<u64> = seeds.iter().map(|&(seed, _)| seed & mask).collect();
+        values.sort_unstable();
+        values.dedup();
+        masks.push((mask, 5 - subset.count_ones() as usize, values));
+    }
+    seeds.sort_unstable_by_key(|entry| entry.1);
+    let check = |value: u64| {
+        let differing = |fill: u16| {
+            (0..4)
+                .filter(|lane| (value >> (16 * lane)) as u16 != fill)
+                .count()
+        };
+        let wide = differing(0).min(differing(u16::MAX)).max(1);
+        let mut expected = wide;
+        for (mask, cost, values) in &masks {
+            if *cost < expected && values.binary_search(&(value & mask)).is_ok() {
+                expected = *cost;
+            }
+        }
+        let (instructions, count) = canonical_materialization_words(2, value);
+        assert_eq!(count, expected, "constant {value:#018x}");
+        assert_eq!(
+            usize::from(aarch64_materialization(value, 2).word_count()),
+            count
+        );
+        let first = instructions[0];
+        let immediate = u64::from((first >> 5) & 65535) << (((first >> 21) & 3) * 16);
+        let mut decoded = if expected == wide {
+            // A tie must stay a move-wide X sequence.
+            assert_eq!(first & 31, 2);
+            match first & 0xff80_0000 {
+                0xd280_0000 => immediate,
+                0x9280_0000 => !immediate,
+                _ => panic!("lost wide tie for {value:#018x}"),
+            }
+        } else {
+            let index = seeds
+                .binary_search_by_key(&first, |entry| entry.1)
+                .expect("legal seed");
+            seeds[index].0
+        };
+        let mut previous_shift = None;
+        for word in &instructions[1..count] {
+            assert_eq!(word & 0xff80_001f, 0xf280_0002);
+            let shift = ((word >> 21) & 3) * 16;
+            assert!(previous_shift.is_none_or(|previous| previous < shift));
+            previous_shift = Some(shift);
+            decoded = (decoded & !(0xffffu64 << shift)) | (u64::from((word >> 5) & 65535) << shift);
+        }
+        assert_eq!(decoded, value, "constant {value:#018x}");
+        assert_eq!(canonical_materialization_words(31, value).1, wide);
+        count
+    };
+
+    // Try each singleton and pair of changed lanes on every logical seed
+    // and each upper halfword on every narrow move seed.
+    for &(seed, word) in &seeds {
+        if word & 0xff80_0000 == 0x1280_0000 {
+            check(seed | 0x1234_0000_0000);
+            check(seed | 0x5678_0000_0000_0000);
+        } else {
+            for first_lane in 0..4 {
+                let changed = seed ^ (0x1234u64 << (16 * first_lane));
+                check(changed);
+                for second_lane in (first_lane + 1)..4 {
+                    check(changed ^ (0x9abcu64 << (16 * second_lane)));
+                }
+            }
+        }
+    }
+    for (value, words) in [
+        (0x0000_0001_5555_5555, 2),
+        (0x0000_0001_ffff_1234, 2),
+        (0x1234_5555_5555_5555, 2),
+        (0x5555_1234_5555_9abc, 3),
+        (0x0123_4567_89ab_cdef, 4),
+        // Distinct missed constants in the historical compiler and sample graphs.
+        (0x400b_3333_3333_3333, 2),
+        (0x400c_cccc_cccc_cccd, 3),
+        (0x4013_9999_9999_999a, 3),
+        (0x4014_6666_6666_6666, 2),
+        (0x400f_3333_3333_3333, 2),
+        (0x4010_6666_6666_6666, 2),
+        (0x1999_9999_9999_9999, 2),
+        (0x0000_0001_0100_0001, 2),
+        (0x0000_0001_0300_0001, 2),
+        (0x0600_0001_0000_0001, 2),
+        (0x0000_0001_0001_0001, 2),
+        (0x1999_9999_9999_9998, 3),
+        (0x0000_0002_0001_0002, 2),
+        (0x0003_8d7e_a4c6_8000, 3),
+    ] {
+        assert_eq!(check(value), words);
+    }
+}
+
+#[test]
+fn arm64_materialization_covers_all_logical_masks_and_zero_extended_movn() {
+    use super::movn_materialization::canonical_materialization_words;
+    let mut candidates = arm64_reference_seeds(false);
     // Optional GNU as replay in the same order. Check every alternative,
     // including masks which tie the existing MOVZ or MOVN forms.
     let generated: Vec<u8> = candidates
