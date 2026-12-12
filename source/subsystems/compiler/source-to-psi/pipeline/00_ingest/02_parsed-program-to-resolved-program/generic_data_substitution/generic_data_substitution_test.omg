@@ -1,5 +1,6 @@
 use generic_data_substitution.omg as gds;
 use synthesis_and_arguments.omg as gdsa;
+use const_fact_and_initializer_fold.omg as gdc;
 
 public trait GenericDataSubstitutionTests {
     machine run()
@@ -267,4 +268,665 @@ public machine test_closed_instance_rewrite_planning()
     );
     assert_true(disambig.needs_const_eval_maps);
     assert_true(disambig.needs_fact_evaluation);
+}
+
+public machine test_forest_constant_unique_binary_search()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let keys: [u64; 5] = [10u64, 20u64, 20u64, 35u64, 50u64];
+    let hit_first: |gdc|::FoundOrdinal = |gdc|::find_forest_constant(@keys[..], 10u64);
+    assert_true(hit_first.found && hit_first.ordinal == 0u64);
+
+    let hit_mid: |gdc|::FoundOrdinal = |gdc|::find_forest_constant(@keys[..], 35u64);
+    assert_true(hit_mid.found && hit_mid.ordinal == 3u64);
+
+    let duplicate: |gdc|::FoundOrdinal = |gdc|::find_forest_constant(@keys[..], 20u64);
+    assert_true(!duplicate.found);
+
+    let missing: |gdc|::FoundOrdinal = |gdc|::find_forest_constant(@keys[..], 42u64);
+    assert_true(!missing.found);
+}
+
+public machine test_closed_const_expr_eval_and_anonymous_gating()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    // 0: anonymous 10
+    // 1: anonymous 5
+    // 2: (0) + (1) = 15 (stays anonymous!)
+    // 3: const_ref 0 (FixedI64 = 7)
+    // 4: (2) * (3) = 105 (lands because right is const ref!)
+    // 5: landed u64 3 (mismatched carrier when dest is FixedI64)
+    let nodes: [|gdc|::ConstExprNode; 6] = [
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::AnonymousInt,
+            int_val: 10i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 0u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::AnonymousInt,
+            int_val: 5i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 0u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::ExactAdd,
+            int_val: 0i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 0u64,
+            left: 0u64,
+            right: 1u64
+        },
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::ConstRef,
+            int_val: 0i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 0u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::ExactMul,
+            int_val: 0i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 0u64,
+            left: 2u64,
+            right: 3u64
+        },
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::LandedInt,
+            int_val: 3i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedU64,
+            target_const: 0u64,
+            left: 0u64,
+            right: 0u64
+        }
+    ];
+    let const_vals: [i64; 1] = [7i64];
+    let const_carriers: [|gdc|::ConstCarrier; 1] = [|gdc|::ConstCarrier::FixedI64];
+
+    mutable step_apply: [bool; 16];
+    mutable step_node: [u64; 16];
+    mutable op_anon: [bool; 16];
+    mutable op_val: [i64; 16];
+
+    let anon_res: |gdc|::EvalConstResult = |gdc|::evaluate_closed_const_expr(
+        @nodes[..],
+        2u64,
+        |gdc|::ConstCarrier::FixedI64,
+        @const_vals[..],
+        @const_carriers[..],
+        @mutable step_apply[..],
+        @mutable step_node[..],
+        @mutable op_anon[..],
+        @mutable op_val[..]
+    );
+    assert_true(
+        match anon_res.status {
+            |gdc|::EvalConstStatus::OkValue -> true,
+            _ -> false
+        }
+    );
+    assert_true(anon_res.value == 15i64 && anon_res.stayed_anonymous);
+
+    let landed_res: |gdc|::EvalConstResult = |gdc|::evaluate_closed_const_expr(
+        @nodes[..],
+        4u64,
+        |gdc|::ConstCarrier::FixedI64,
+        @const_vals[..],
+        @const_carriers[..],
+        @mutable step_apply[..],
+        @mutable step_node[..],
+        @mutable op_anon[..],
+        @mutable op_val[..]
+    );
+    assert_true(
+        match landed_res.status {
+            |gdc|::EvalConstStatus::OkValue -> true,
+            _ -> false
+        }
+    );
+    assert_true(landed_res.value == 105i64 && !landed_res.stayed_anonymous);
+
+    let mismatch_res: |gdc|::EvalConstResult = |gdc|::evaluate_closed_const_expr(
+        @nodes[..],
+        5u64,
+        |gdc|::ConstCarrier::FixedI64,
+        @const_vals[..],
+        @const_carriers[..],
+        @mutable step_apply[..],
+        @mutable step_node[..],
+        @mutable op_anon[..],
+        @mutable op_val[..]
+    );
+    assert_true(
+        match mismatch_res.status {
+            |gdc|::EvalConstStatus::ErrCarrierMismatch -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_fold_const_forest_dependency_cycle_and_private()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    // Forest 1: C0 = C1 + 2, C1 = 10 (literal), C2 = C3 (call custody -> carried)
+    // Nodes:
+    // 0: ConstRef(1)
+    // 1: AnonymousInt(2)
+    // 2: ExactAdd(0, 1)
+    // 3: ConstRef(3)
+    let nodes: [|gdc|::ConstExprNode; 4] = [
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::ConstRef,
+            int_val: 0i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 1u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::AnonymousInt,
+            int_val: 2i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 0u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::ExactAdd,
+            int_val: 0i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 0u64,
+            left: 0u64,
+            right: 1u64
+        },
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::ConstRef,
+            int_val: 0i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 3u64,
+            left: 0u64,
+            right: 0u64
+        }
+    ];
+    let decls: [|gdc|::ConstDeclRow; 4] = [
+        |gdc|::ConstDeclRow {
+            span_key: 1u64,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            root_expr: 2u64,
+            requires_eval: true,
+            already_normalized: false,
+            pending_target_observation: false,
+            is_public: true,
+            same_package: true,
+            has_call_custody: false,
+            initial_value: 0i64
+        },
+        |gdc|::ConstDeclRow {
+            span_key: 2u64,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            root_expr: 1u64,
+            requires_eval: false,
+            already_normalized: false,
+            pending_target_observation: false,
+            is_public: true,
+            same_package: true,
+            has_call_custody: false,
+            initial_value: 10i64
+        },
+        |gdc|::ConstDeclRow {
+            span_key: 3u64,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            root_expr: 3u64,
+            requires_eval: true,
+            already_normalized: false,
+            pending_target_observation: false,
+            is_public: true,
+            same_package: true,
+            has_call_custody: false,
+            initial_value: 0i64
+        },
+        |gdc|::ConstDeclRow {
+            span_key: 4u64,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            root_expr: 1u64,
+            requires_eval: false,
+            already_normalized: true,
+            pending_target_observation: false,
+            is_public: true,
+            same_package: true,
+            has_call_custody: true,
+            initial_value: 99i64
+        }
+    ];
+    mutable folds: [|gdc|::FoldState; 4] = [
+        |gdc|::FoldState::Unvisited,
+        |gdc|::FoldState::Unvisited,
+        |gdc|::FoldState::Unvisited,
+        |gdc|::FoldState::Unvisited
+    ];
+    mutable resolved_vals: [i64; 4];
+    mutable resolved_carriers: [|gdc|::ConstCarrier; 4] = [
+        |gdc|::ConstCarrier::FixedI64,
+        |gdc|::ConstCarrier::FixedI64,
+        |gdc|::ConstCarrier::FixedI64,
+        |gdc|::ConstCarrier::FixedI64
+    ];
+    mutable dfs_stack: [u64; 8];
+    mutable scan_work: [u64; 8];
+    mutable step_apply: [bool; 16];
+    mutable step_node: [u64; 16];
+    mutable op_anon: [bool; 16];
+    mutable op_val: [i64; 16];
+
+    let summary: |gdc|::FoldForestSummary = |gdc|::fold_const_forest(
+        @decls[..],
+        @nodes[..],
+        @mutable folds[..],
+        @mutable resolved_vals[..],
+        @mutable resolved_carriers[..],
+        @mutable dfs_stack[..],
+        @mutable scan_work[..],
+        @mutable step_apply[..],
+        @mutable step_node[..],
+        @mutable op_anon[..],
+        @mutable op_val[..]
+    );
+    assert_true(
+        match summary.outcome {
+            |gdc|::FoldOutcome::SettledOk -> true,
+            _ -> false
+        }
+    );
+    assert_true(summary.closed_count == 3u64 && summary.carried_count == 1u64);
+    assert_true(resolved_vals[0u64] == 12i64);
+
+    // Forest 2: cycle C0 -> C1 -> C0
+    let cycle_nodes: [|gdc|::ConstExprNode; 2] = [
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::ConstRef,
+            int_val: 0i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 1u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |gdc|::ConstExprNode {
+            kind: |gdc|::ConstExprKind::ConstRef,
+            int_val: 0i64,
+            bool_val: false,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            target_const: 0u64,
+            left: 0u64,
+            right: 0u64
+        }
+    ];
+    let cycle_decls: [|gdc|::ConstDeclRow; 2] = [
+        |gdc|::ConstDeclRow {
+            span_key: 1u64,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            root_expr: 0u64,
+            requires_eval: true,
+            already_normalized: false,
+            pending_target_observation: false,
+            is_public: true,
+            same_package: true,
+            has_call_custody: false,
+            initial_value: 0i64
+        },
+        |gdc|::ConstDeclRow {
+            span_key: 2u64,
+            carrier: |gdc|::ConstCarrier::FixedI64,
+            root_expr: 1u64,
+            requires_eval: true,
+            already_normalized: false,
+            pending_target_observation: false,
+            is_public: true,
+            same_package: true,
+            has_call_custody: false,
+            initial_value: 0i64
+        }
+    ];
+    mutable cyc_folds: [|gdc|::FoldState; 2] = [|gdc|::FoldState::Unvisited, |gdc|::FoldState::Unvisited];
+    mutable cyc_vals: [i64; 2];
+    mutable cyc_carriers: [|gdc|::ConstCarrier; 2] = [|gdc|::ConstCarrier::FixedI64, |gdc|::ConstCarrier::FixedI64];
+    let cyc_summary: |gdc|::FoldForestSummary = |gdc|::fold_const_forest(
+        @cycle_decls[..],
+        @cycle_nodes[..],
+        @mutable cyc_folds[..],
+        @mutable cyc_vals[..],
+        @mutable cyc_carriers[..],
+        @mutable dfs_stack[..],
+        @mutable scan_work[..],
+        @mutable step_apply[..],
+        @mutable step_node[..],
+        @mutable op_anon[..],
+        @mutable op_val[..]
+    );
+    assert_true(
+        match cyc_summary.outcome {
+            |gdc|::FoldOutcome::ErrCycle -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_const_fact_and_domain_alias_evaluation()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    // Fact nodes:
+    // 0: SelfRef
+    // 1: IntLit(0)
+    // 2: self > 0
+    // 3: ParamRef(0) (N = 10)
+    // 4: self < N
+    // 5: NonExactBinary
+    let fact_nodes: [|gdc|::ConstFactNode; 6] = [
+        |gdc|::ConstFactNode {
+            kind: |gdc|::ConstFactNodeKind::SelfRef,
+            int_val: 0i64,
+            bool_val: false,
+            param_id: 0u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |gdc|::ConstFactNode {
+            kind: |gdc|::ConstFactNodeKind::IntLit,
+            int_val: 0i64,
+            bool_val: false,
+            param_id: 0u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |gdc|::ConstFactNode {
+            kind: |gdc|::ConstFactNodeKind::Gt,
+            int_val: 0i64,
+            bool_val: false,
+            param_id: 0u64,
+            left: 0u64,
+            right: 1u64
+        },
+        |gdc|::ConstFactNode {
+            kind: |gdc|::ConstFactNodeKind::ParamRef,
+            int_val: 0i64,
+            bool_val: false,
+            param_id: 0u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |gdc|::ConstFactNode {
+            kind: |gdc|::ConstFactNodeKind::Lt,
+            int_val: 0i64,
+            bool_val: false,
+            param_id: 0u64,
+            left: 0u64,
+            right: 3u64
+        },
+        |gdc|::ConstFactNode {
+            kind: |gdc|::ConstFactNodeKind::NonExactBinary,
+            int_val: 0i64,
+            bool_val: false,
+            param_id: 0u64,
+            left: 0u64,
+            right: 1u64
+        }
+    ];
+    let param_present: [bool; 1] = [true];
+    let param_values: [i64; 1] = [10i64];
+
+    // Domains:
+    // 0: Positive (FixedI64, self > 0)
+    // 1: BelowN (FixedI64, self < N)
+    // 2: PositiveBelowN = alias of [0, 1]
+    // 3: AccessPolicyDomain (has_access_policy = true -> Undecided)
+    // 4: GenericCarrierDomain (is_generic_carrier = true, self > 0 -> Undecided because self shadowed)
+    let domains: [|gdc|::DomainSpecRow; 5] = [
+        |gdc|::DomainSpecRow {
+            domain_id: 10u32,
+            has_access_policy: false,
+            is_generic_carrier: false,
+            requires_copy_carrier: false,
+            target_carrier: |gdc|::ConstCarrier::FixedI64,
+            alias_start: 0u64,
+            alias_len: 0u64,
+            fact_root: 2u64,
+            has_fact: true
+        },
+        |gdc|::DomainSpecRow {
+            domain_id: 11u32,
+            has_access_policy: false,
+            is_generic_carrier: false,
+            requires_copy_carrier: false,
+            target_carrier: |gdc|::ConstCarrier::FixedI64,
+            alias_start: 0u64,
+            alias_len: 0u64,
+            fact_root: 4u64,
+            has_fact: true
+        },
+        |gdc|::DomainSpecRow {
+            domain_id: 12u32,
+            has_access_policy: false,
+            is_generic_carrier: false,
+            requires_copy_carrier: false,
+            target_carrier: |gdc|::ConstCarrier::FixedI64,
+            alias_start: 0u64,
+            alias_len: 2u64,
+            fact_root: 0u64,
+            has_fact: false
+        },
+        |gdc|::DomainSpecRow {
+            domain_id: 13u32,
+            has_access_policy: true,
+            is_generic_carrier: false,
+            requires_copy_carrier: false,
+            target_carrier: |gdc|::ConstCarrier::FixedI64,
+            alias_start: 0u64,
+            alias_len: 0u64,
+            fact_root: 2u64,
+            has_fact: true
+        },
+        |gdc|::DomainSpecRow {
+            domain_id: 14u32,
+            has_access_policy: false,
+            is_generic_carrier: true,
+            requires_copy_carrier: false,
+            target_carrier: |gdc|::ConstCarrier::FixedI64,
+            alias_start: 0u64,
+            alias_len: 0u64,
+            fact_root: 2u64,
+            has_fact: true
+        }
+    ];
+    let alias_targets: [u64; 2] = [0u64, 1u64];
+
+    mutable dom_stack: [u64; 8];
+    mutable visiting: [u32; 8];
+    mutable step_apply: [bool; 16];
+    mutable step_node: [u64; 16];
+    mutable val_tag: [|gdc|::FactEvalTag; 16] = [
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided,
+        |gdc|::FactEvalTag::Undecided
+    ];
+    mutable val_int: [i64; 16];
+    mutable val_bool: [bool; 16];
+
+    // 5 satisfies PositiveBelowN (0 < 5 < 10)
+    assert_true(
+        match |gdc|::evaluate_selected_domain(
+                @domains[..],
+                @alias_targets[..],
+                @fact_nodes[..],
+                2u64,
+                |gdc|::ConstCarrier::FixedI64,
+                true,
+                5i64,
+                @param_present[..],
+                @param_values[..],
+                @mutable dom_stack[..],
+                @mutable visiting[..],
+                @mutable step_apply[..],
+                @mutable step_node[..],
+                @mutable val_tag[..],
+                @mutable val_int[..],
+                @mutable val_bool[..]
+            ) {
+            |gdc|::DomainFactProof::Holds -> true,
+            _ -> false
+        }
+    );
+
+    // 12 is refuted by PositiveBelowN (12 >= 10)
+    assert_true(
+        match |gdc|::evaluate_selected_domain(
+                @domains[..],
+                @alias_targets[..],
+                @fact_nodes[..],
+                2u64,
+                |gdc|::ConstCarrier::FixedI64,
+                true,
+                12i64,
+                @param_present[..],
+                @param_values[..],
+                @mutable dom_stack[..],
+                @mutable visiting[..],
+                @mutable step_apply[..],
+                @mutable step_node[..],
+                @mutable val_tag[..],
+                @mutable val_int[..],
+                @mutable val_bool[..]
+            ) {
+            |gdc|::DomainFactProof::Refuted -> true,
+            _ -> false
+        }
+    );
+
+    // AccessPolicy domain -> Undecided
+    assert_true(
+        match |gdc|::evaluate_selected_domain(
+                @domains[..],
+                @alias_targets[..],
+                @fact_nodes[..],
+                3u64,
+                |gdc|::ConstCarrier::FixedI64,
+                true,
+                5i64,
+                @param_present[..],
+                @param_values[..],
+                @mutable dom_stack[..],
+                @mutable visiting[..],
+                @mutable step_apply[..],
+                @mutable step_node[..],
+                @mutable val_tag[..],
+                @mutable val_int[..],
+                @mutable val_bool[..]
+            ) {
+            |gdc|::DomainFactProof::Undecided -> true,
+            _ -> false
+        }
+    );
+
+    // Generic carrier domain shadows `self` -> Undecided
+    assert_true(
+        match |gdc|::evaluate_selected_domain(
+                @domains[..],
+                @alias_targets[..],
+                @fact_nodes[..],
+                4u64,
+                |gdc|::ConstCarrier::FixedI64,
+                true,
+                5i64,
+                @param_present[..],
+                @param_values[..],
+                @mutable dom_stack[..],
+                @mutable visiting[..],
+                @mutable step_apply[..],
+                @mutable step_node[..],
+                @mutable val_tag[..],
+                @mutable val_int[..],
+                @mutable val_bool[..]
+            ) {
+            |gdc|::DomainFactProof::Undecided -> true,
+            _ -> false
+        }
+    );
+
+    // Carrier mismatch: FixedU64 passed to FixedI64 domain -> ErrCarrierMismatch
+    assert_true(
+        match |gdc|::evaluate_selected_domain(
+                @domains[..],
+                @alias_targets[..],
+                @fact_nodes[..],
+                0u64,
+                |gdc|::ConstCarrier::FixedU64,
+                true,
+                5i64,
+                @param_present[..],
+                @param_values[..],
+                @mutable dom_stack[..],
+                @mutable visiting[..],
+                @mutable step_apply[..],
+                @mutable step_node[..],
+                @mutable val_tag[..],
+                @mutable val_int[..],
+                @mutable val_bool[..]
+            ) {
+            |gdc|::DomainFactProof::ErrCarrierMismatch -> true,
+            _ -> false
+        }
+    );
+
+    // NonExactBinary fact -> Undecided
+    let non_exact: |gdc|::FactEvalValue = |gdc|::evaluate_const_fact_tree(
+        @fact_nodes[..],
+        5u64,
+        |gdc|::FactSubjectMode::FixedScalar,
+        5i64,
+        @param_present[..],
+        @param_values[..],
+        @mutable step_apply[..],
+        @mutable step_node[..],
+        @mutable val_tag[..],
+        @mutable val_int[..],
+        @mutable val_bool[..]
+    );
+    assert_true(
+        match non_exact.tag {
+            |gdc|::FactEvalTag::Undecided -> true,
+            _ -> false
+        }
+    );
 }

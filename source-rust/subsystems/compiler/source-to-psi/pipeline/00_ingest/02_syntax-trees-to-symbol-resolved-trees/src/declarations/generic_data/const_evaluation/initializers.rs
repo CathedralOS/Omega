@@ -292,10 +292,10 @@ fn advance(
     let Some(shape) = closed_shape(syntax, selection, definition) else {
         return Ok(Advance::Settled(Fold::Carried));
     };
-    let mut dependencies = Vec::with_capacity(shape.references.len());
+    let mut dependencies = Vec::new();
     for (reference, name) in &shape.references {
         let header = selection
-            .const_header(syntax, &Identifier::new(name.clone(), *reference))
+            .const_header(syntax, &Identifier::new(name.as_str(), *reference))
             .map_err(|diagnostic| vec![diagnostic])?;
         let Some(header) = header else {
             return Ok(Advance::Settled(Fold::Carried));
@@ -361,6 +361,9 @@ fn advance(
         if closed.custodies.has_calls() {
             return Ok(Advance::Settled(Fold::Carried));
         }
+        if dependencies.is_empty() {
+            dependencies.reserve(shape.references.len());
+        }
         dependencies.push(Dependency {
             reference: *reference,
             name: name.clone(),
@@ -378,6 +381,28 @@ fn advance(
         shape,
         dependencies,
     })
+}
+
+/* The source range of one authored name path without allocating its joined spelling. */
+fn name_reference_span(syntax: &SyntaxTrees, expression: ExpressionHandle) -> Option<SourceSpan> {
+    let ExpressionNode::Name {
+        members,
+        application,
+    } = syntax.expressions.expression(expression)
+    else {
+        return None;
+    };
+    if !application.is_none() {
+        return None;
+    }
+    let members = syntax
+        .expressions
+        .identifier_path_members(members.to_owned());
+    let (first, last) = (members.first()?, members.last()?);
+    Some(SourceSpan::new(
+        first.source_span().source_id,
+        Span::new(first.source_span().span.start, last.source_span().span.end),
+    ))
 }
 
 /* The source range and spelling of one authored name path. */
@@ -530,7 +555,7 @@ fn evaluate(
     let integer = match shape.carrier {
         Carrier::Integer(integer) => integer,
         Carrier::Boolean => {
-            let (reference, _) = name_reference(syntax, definition.value())
+            let reference = name_reference_span(syntax, definition.value())
                 .ok_or("a Boolean constant folds only another Boolean constant")?;
             return operand(dependencies, reference, shape.carrier);
         }
@@ -580,7 +605,7 @@ fn evaluate(
                     }
                 },
                 ExpressionNode::Name { .. } => {
-                    let (reference, _) = name_reference(syntax, expression)
+                    let reference = name_reference_span(syntax, expression)
                         .ok_or("an operand lost its authored name")?;
                     let Scalar::Integer(value) = operand(dependencies, reference, shape.carrier)?
                     else {
@@ -604,7 +629,11 @@ fn evaluate(
                     return Err("an operator lost an operand".to_owned());
                 };
                 validate_anonymous_remainder(syntax, binary)?;
-                if anonymous_numeric_expression(syntax, expression) {
+                if matches!(
+                    (&left, &right),
+                    (Operand::Anonymous(_), Operand::Anonymous(_))
+                ) && anonymous_numeric_expression(syntax, expression)
+                {
                     operands.push(Operand::Anonymous(expression));
                     continue;
                 }

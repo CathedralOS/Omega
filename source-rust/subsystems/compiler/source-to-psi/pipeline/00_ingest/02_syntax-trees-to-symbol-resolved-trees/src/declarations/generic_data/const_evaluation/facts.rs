@@ -18,6 +18,7 @@ use crate::tables::syntax_expressions;
 use crate::tables::syntax_items;
 use crate::tables::syntax_type_references;
 use arena::HandleSpan;
+use std::borrow::Cow;
 use syntax_trees::expression::UnaryOperator;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::identifier::JoinedSyntaxPath;
@@ -39,6 +40,21 @@ use crate::declarations::generic_data::source_modules::module_path;
 use language_core::Multiplicity;
 use numeric_literals::LandedIntegerType;
 use syntax_trees::item::DomainDefinition;
+
+fn syntax_path_cow<'a>(syntax: &'a SyntaxTrees, members: &'a [Identifier]) -> Cow<'a, str> {
+    match members {
+        [single] => Cow::Borrowed(single.as_str(syntax)),
+        _ => Cow::Owned(members.joined_path_in(syntax)),
+    }
+}
+
+fn domain_name_matches(name: &str, carrier: &str, authored: &str) -> bool {
+    name == authored
+        || name
+            .strip_prefix(carrier)
+            .and_then(|rest| rest.strip_prefix("::"))
+            == Some(authored)
+}
 
 /*
     Evaluate a proof expression exactly when every operand is known at generic
@@ -115,11 +131,13 @@ fn evaluate_const_fact_expression_at(
             application: path_application,
         } if path_application.is_none() => {
             let members = syntax.expressions.identifier_path_members(path.to_owned());
-            let name = members.joined_path_in(syntax);
-            if let Some(subject) = subject.filter(|subject| subject.matches(syntax, expression)) {
+            if let Some(subject) =
+                subject.filter(|subject| subject.matches_members(syntax, members))
+            {
                 return Ok(subject.scalar().map(ConstScalarValue::into_fact_value));
             }
-            if let Some(value) = parameter_values.get(&name) {
+            let name = syntax_path_cow(syntax, members);
+            if let Some(value) = parameter_values.get(name.as_ref()) {
                 return Ok(Some(value.clone().into().into_fact_value()));
             }
             if let Some(selection) = selection {
@@ -133,7 +151,7 @@ fn evaluate_const_fact_expression_at(
                     .source_span()
                     .span
                     .end;
-                let identifier = Identifier::new(&name, span);
+                let identifier = Identifier::new(name.as_ref(), span);
                 let Some(definition) = selection
                     .select(syntax, &identifier)
                     .map_err(|diagnostic| diagnostic.message)?
@@ -237,7 +255,7 @@ pub(crate) fn evaluate_const_membership_fact(
         return Ok(None);
     };
     let members = syntax.items.identifier_path_members(membership.domain);
-    let domain_path = members.joined_path_in(syntax);
+    let domain_path = syntax_path_cow(syntax, members);
     evaluate_named_const_domain(
         syntax,
         &domain_path,
@@ -283,17 +301,9 @@ enum ConstFactSubject<'a> {
 }
 
 impl<'a> ConstFactSubject<'a> {
-    fn matches(self, syntax: &SyntaxTrees, expression: ExpressionHandle) -> bool {
+    fn matches_members(self, syntax: &SyntaxTrees, members: &[Identifier]) -> bool {
         let Self::Value { .. } = self;
-        let ExpressionNode::Name {
-            members: path,
-            application: path_application,
-        } = syntax.expressions.expression(expression)
-        else {
-            return false;
-        };
-        path_application.is_none()
-            && matches!(syntax.expressions.identifier_path_members(path.to_owned()), [name] if name.as_str(syntax) == "self")
+        matches!(members, [name] if name.as_str(syntax) == "self")
     }
 
     fn scalar(self) -> Option<ConstScalarValue> {
@@ -351,7 +361,7 @@ fn evaluate_selected_const_fact(
     };
     let nested_carrier = nested_carrier.as_ref();
     let members = syntax.items.identifier_path_members(membership.domain);
-    let path = members.joined_path_in(syntax);
+    let path = syntax_path_cow(syntax, members);
     let reference = members
         .first()
         .map(|member| member.source_span())
@@ -420,11 +430,9 @@ fn evaluate_named_const_domain(
                     .map(|(_, definition)| definition)
             }),
         None => {
-            let expanded = format!("{carrier}::{authored}");
             let mut matches = syntax.root_items().filter_map(|item| {
                 let domain = item.as_domain()?;
-                (domain.name.as_str(syntax) == authored || domain.name.as_str(syntax) == expanded)
-                    .then_some(domain)
+                domain_name_matches(domain.name.as_str(syntax), carrier, authored).then_some(domain)
             });
             matches.next().filter(|_| matches.next().is_none())
         }
@@ -460,14 +468,14 @@ fn evaluate_named_const_domain(
     declared name. This label alone is not declaration identity: distinct
     packages can publish identical logical paths.
 */
-fn module_domain_key(
-    syntax: &SyntaxTrees,
-    domain: &DomainDefinition,
+fn module_domain_key<'a>(
+    syntax: &'a SyntaxTrees,
+    domain: &'a DomainDefinition,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
-) -> String {
+) -> Cow<'a, str> {
     match module_path(selection, domain.name.source_span().source_id) {
-        Some(module) => format!("{module}::{}", domain.name.as_str(syntax)),
-        None => domain.name.as_str(syntax).to_owned(),
+        Some(module) => Cow::Owned(format!("{module}::{}", domain.name.as_str(syntax))),
+        None => Cow::Borrowed(domain.name.as_str(syntax)),
     }
 }
 
@@ -500,7 +508,7 @@ fn carrier_satisfies_declared_bounds(
 fn evaluate_selected_domain_facts(
     syntax: &SyntaxTrees,
     domain: &DomainDefinition,
-    domain_key: String,
+    domain_key: Cow<'_, str>,
     carrier: &str,
     subject_binding: ConstSubjectBinding,
     parameter_values: &SortedMap<String, ConstScalarValue>,
@@ -508,13 +516,12 @@ fn evaluate_selected_domain_facts(
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<DomainFactProof>, String> {
-    if visiting
-        .iter()
-        .any(|(span, name)| *span == domain.name.source_span() && name == &domain_key)
-    {
+    if domain.access_policy.is_some() {
         return Ok(None);
     }
-    if domain.access_policy.is_some() {
+    if visiting.iter().any(|(span, name)| {
+        *span == domain.name.source_span() && name.as_str() == domain_key.as_ref()
+    }) {
         return Ok(None);
     }
     let domain_target_name = match syntax.type_references.type_reference(domain.target_type) {
@@ -537,16 +544,16 @@ fn evaluate_selected_domain_facts(
         None
     } else {
         let domain_carrier = match syntax.type_references.type_reference(domain.target_type) {
-            TypeReferenceNode::Named(name) => name.as_str(syntax).to_owned(),
+            TypeReferenceNode::Named(name) => Cow::Borrowed(name.as_str(syntax)),
             TypeReferenceNode::FixedArray { .. } => {
                 match syntax_type_identity(syntax, domain.target_type) {
-                    Ok(identity) => identity,
+                    Ok(identity) => Cow::Owned(identity),
                     Err(_) => return Ok(None),
                 }
             }
             _ => return Ok(None),
         };
-        if domain_carrier != carrier {
+        if domain_carrier.as_ref() != carrier {
             return Err(format!(
                 "domain `{domain_key}` applies to `{domain_carrier}`, not `{carrier}`",
             ));
@@ -555,7 +562,7 @@ fn evaluate_selected_domain_facts(
     };
     let subject = Some(ConstFactSubject::Value { binding });
     let warning_start = warnings.len();
-    visiting.push((domain.name.source_span(), domain_key));
+    visiting.push((domain.name.source_span(), domain_key.into_owned()));
     let result = (|| {
         if let Some(alias) = &domain.alias {
             if alias.constituents.is_empty() {
@@ -566,7 +573,7 @@ fn evaluate_selected_domain_facts(
                 let Some(first) = members.first() else {
                     return Ok(None);
                 };
-                let path = members.joined_path_in(syntax);
+                let path = syntax_path_cow(syntax, members);
                 match evaluate_named_const_domain(
                     syntax,
                     &path,
@@ -683,11 +690,9 @@ fn evaluate_indexed_const_domain(
             .domain_family(syntax, authored, reference, Some(carrier))
             .map(|(_, definition)| definition),
         None => {
-            let expanded = format!("{carrier}::{authored}");
             let mut matches = syntax.root_items().filter_map(|item| match item {
                 Item::Domain(domain)
-                    if domain.name.as_str(syntax) == authored
-                        || domain.name.as_str(syntax) == expanded =>
+                    if domain_name_matches(domain.name.as_str(syntax), carrier, authored) =>
                 {
                     Some(domain)
                 }
@@ -1126,7 +1131,7 @@ fn evaluate_const_domain_expression(
             };
             let nested_carrier = nested_carrier.as_ref();
             let members = syntax_expressions(syntax).identifier_path_members(membership.domain);
-            let path = members.joined_path_in(syntax);
+            let path = syntax_path_cow(syntax, members);
             evaluate_named_const_domain(
                 syntax,
                 &path,
