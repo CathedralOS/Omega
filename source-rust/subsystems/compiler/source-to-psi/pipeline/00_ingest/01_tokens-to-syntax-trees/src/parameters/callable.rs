@@ -106,20 +106,17 @@ fn parse_parameter_type_reference<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> Result<(TypeReferenceHandle, bool, Input<'tokens, 'source>), ParseError> {
-    if !input.at_punctuation(PunctuationKind::At) {
-        let (type_reference, input) = parse_binding_type_reference(syntax_trees, input)?;
-        return Ok((type_reference, false, input));
-    }
-
+    let starts_with_at = input.at_punctuation(PunctuationKind::At);
     let (type_reference, input) = parse_binding_type_reference(syntax_trees, input)?;
-    let borrowed_mutable = matches!(
-        syntax_trees.type_references.type_reference(type_reference),
-        syntax_trees::types::TypeReferenceNode::Reference {
-            access: language_core::ReferenceAccess::Mutable
-                | language_core::ReferenceAccess::WriteOnly,
-            ..
-        }
-    );
+    let borrowed_mutable = starts_with_at
+        && matches!(
+            syntax_trees.type_references.type_reference(type_reference),
+            syntax_trees::types::TypeReferenceNode::Reference {
+                access: language_core::ReferenceAccess::Mutable
+                    | language_core::ReferenceAccess::WriteOnly,
+                ..
+            }
+        );
     Ok((type_reference, borrowed_mutable, input))
 }
 pub(crate) fn parse_callable_signature<'tokens, 'source>(

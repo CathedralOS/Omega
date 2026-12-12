@@ -1,0 +1,100 @@
+use generic_parameters.omg as gp;
+
+public data Trap {}
+
+public trait Stage01GenericParametersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_generic_syntax_colon_and_bracket_rules()
+    satisfies Stage01GenericParametersTests::run
+    crashes? Trap
+{
+    assert_true(|gp|::classify_type_binder_colon(|gp|::SYNTAX_TRAIT_REQUIREMENTS, true) == |gp|::COLON_OUTCOME_ERR_CONFORMANCE_SUBJECT);
+    assert_true(|gp|::classify_type_binder_colon(|gp|::SYNTAX_TRAIT_REQUIREMENTS, false) == |gp|::COLON_OUTCOME_RELATION_FAMILY);
+    assert_true(|gp|::classify_type_binder_colon(|gp|::SYNTAX_MACHINE_DECL, false) == |gp|::COLON_OUTCOME_VALUE_PARAM);
+    assert_true(|gp|::classify_type_binder_colon(|gp|::SYNTAX_DATA_DECL, false) == |gp|::COLON_OUTCOME_VALUE_PARAM);
+    assert_true(|gp|::classify_type_binder_colon(|gp|::SYNTAX_TYPE_AND_CONST, false) == |gp|::COLON_OUTCOME_ERR_USE_BRACKETS);
+
+    assert_true(|gp|::classify_binder_property_brackets(|gp|::BINDER_KIND_TYPE) == |gp|::BRACKET_OUTCOME_ALLOWED);
+    assert_true(|gp|::classify_binder_property_brackets(|gp|::BINDER_KIND_MACHINE) == |gp|::BRACKET_OUTCOME_ERR_MACHINE);
+    assert_true(|gp|::classify_binder_property_brackets(|gp|::BINDER_KIND_PROPOSITION) == |gp|::BRACKET_OUTCOME_ERR_PROPOSITION);
+
+    assert_true(!|gp|::parameter_is_mutable_reference(|gp|::REF_ACCESS_NONE, false, |gp|::REF_ACCESS_MUTABLE));
+    assert_true(!|gp|::parameter_is_mutable_reference(|gp|::REF_ACCESS_NONE, true, |gp|::REF_ACCESS_SHARED));
+    assert_true(|gp|::parameter_is_mutable_reference(|gp|::REF_ACCESS_NONE, true, |gp|::REF_ACCESS_MUTABLE));
+    assert_true(|gp|::parameter_is_mutable_reference(|gp|::REF_ACCESS_NONE, true, |gp|::REF_ACCESS_WRITE_ONLY));
+    assert_true(|gp|::parameter_is_mutable_reference(|gp|::REF_ACCESS_MUTABLE, false, |gp|::REF_ACCESS_NONE));
+}
+
+public machine test_generic_binder_list_ordering_and_uniqueness()
+    satisfies Stage01GenericParametersTests::run
+    crashes? Trap
+{
+    let valid_data_binders: [|gp|::GenericBinderEntry; 3] = [
+        |gp|::GenericBinderEntry {
+            name_hash: 1u64,
+            kind: |gp|::BINDER_KIND_LIFETIME,
+            is_inferred_machine: false
+        },
+        |gp|::GenericBinderEntry {
+            name_hash: 2u64,
+            kind: |gp|::BINDER_KIND_TYPE,
+            is_inferred_machine: false
+        },
+        |gp|::GenericBinderEntry {
+            name_hash: 3u64,
+            kind: |gp|::BINDER_KIND_SOME_TYPE,
+            is_inferred_machine: false
+        }
+    ];
+    assert_true(|gp|::validate_generic_binder_list(@valid_data_binders[..], |gp|::SYNTAX_DATA_DECL) == |gp|::LIST_STATUS_OK);
+    assert_true(|gp|::validate_generic_binder_list(@valid_data_binders[..], |gp|::SYNTAX_MACHINE_DECL) == |gp|::LIST_STATUS_SOME_OUTSIDE_DATA);
+
+    let late_lifetime: [|gp|::GenericBinderEntry; 2] = [
+        |gp|::GenericBinderEntry {
+            name_hash: 1u64,
+            kind: |gp|::BINDER_KIND_TYPE,
+            is_inferred_machine: false
+        },
+        |gp|::GenericBinderEntry {
+            name_hash: 2u64,
+            kind: |gp|::BINDER_KIND_LIFETIME,
+            is_inferred_machine: false
+        }
+    ];
+    assert_true(|gp|::validate_generic_binder_list(@late_lifetime[..], |gp|::SYNTAX_DATA_DECL) == |gp|::LIST_STATUS_LIFETIME_AFTER_RUNTIME);
+
+    let duplicate_name: [|gp|::GenericBinderEntry; 2] = [
+        |gp|::GenericBinderEntry {
+            name_hash: 9u64,
+            kind: |gp|::BINDER_KIND_LIFETIME,
+            is_inferred_machine: false
+        },
+        |gp|::GenericBinderEntry {
+            name_hash: 9u64,
+            kind: |gp|::BINDER_KIND_TYPE,
+            is_inferred_machine: false
+        }
+    ];
+    assert_true(|gp|::validate_generic_binder_list(@duplicate_name[..], |gp|::SYNTAX_DATA_DECL) == |gp|::LIST_STATUS_DUPLICATE_NAME);
+
+    let inferred_machine: [|gp|::GenericBinderEntry; 1] = [|gp|::GenericBinderEntry { name_hash: 5u64, kind: |gp|::BINDER_KIND_MACHINE, is_inferred_machine: true }];
+    assert_true(|gp|::validate_generic_binder_list(@inferred_machine[..], |gp|::SYNTAX_MACHINE_DECL) == |gp|::LIST_STATUS_OK);
+    assert_true(|gp|::validate_generic_binder_list(@inferred_machine[..], |gp|::SYNTAX_TYPE_AND_CONST) == |gp|::LIST_STATUS_MACHINE_DISALLOWED);
+}

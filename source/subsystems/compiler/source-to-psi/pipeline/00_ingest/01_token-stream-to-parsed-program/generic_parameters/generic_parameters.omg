@@ -1,0 +1,155 @@
+// Stage 01 generic parameter syntax rules, binder ordering/uniqueness,
+// colon-suffix disambiguation, and callable parameter mutability classification.
+// Mirrors `01_tokens-to-syntax-trees/src/parameters/{generics,callable}.rs`.
+
+public const SYNTAX_TYPE_AND_CONST: u8 = 0u8;
+public const SYNTAX_STATIC_BINDERS: u8 = 1u8;
+public const SYNTAX_PROPOSITION_DECL: u8 = 2u8;
+public const SYNTAX_CALLABLE_SIGNATURE: u8 = 3u8;
+public const SYNTAX_TRAIT_REQUIREMENTS: u8 = 4u8;
+public const SYNTAX_REQUIREMENT_SIGNATURE: u8 = 5u8;
+public const SYNTAX_MACHINE_DECL: u8 = 6u8;
+public const SYNTAX_DATA_DECL: u8 = 7u8;
+public const SYNTAX_MATH_DEFINITION: u8 = 8u8;
+
+public const BINDER_KIND_LIFETIME: u8 = 0u8;
+public const BINDER_KIND_TYPE: u8 = 1u8;
+public const BINDER_KIND_SOME_TYPE: u8 = 2u8;
+public const BINDER_KIND_CONST: u8 = 3u8;
+public const BINDER_KIND_MACHINE: u8 = 4u8;
+public const BINDER_KIND_PROPOSITION: u8 = 5u8;
+public const BINDER_KIND_VALUE: u8 = 6u8;
+
+public const COLON_OUTCOME_RELATION_FAMILY: u8 = 1u8;
+public const COLON_OUTCOME_VALUE_PARAM: u8 = 2u8;
+public const COLON_OUTCOME_ERR_CONFORMANCE_SUBJECT: u8 = 3u8;
+public const COLON_OUTCOME_ERR_USE_BRACKETS: u8 = 4u8;
+
+public const BRACKET_OUTCOME_ALLOWED: u8 = 0u8;
+public const BRACKET_OUTCOME_ERR_MACHINE: u8 = 1u8;
+public const BRACKET_OUTCOME_ERR_PROPOSITION: u8 = 2u8;
+
+public const REF_ACCESS_NONE: u8 = 0u8;
+public const REF_ACCESS_SHARED: u8 = 1u8;
+public const REF_ACCESS_MUTABLE: u8 = 2u8;
+public const REF_ACCESS_WRITE_ONLY: u8 = 3u8;
+
+public const LIST_STATUS_OK: u8 = 0u8;
+public const LIST_STATUS_LIFETIME_AFTER_RUNTIME: u8 = 1u8;
+public const LIST_STATUS_DUPLICATE_NAME: u8 = 2u8;
+public const LIST_STATUS_SOME_OUTSIDE_DATA: u8 = 3u8;
+public const LIST_STATUS_MACHINE_DISALLOWED: u8 = 4u8;
+
+public data GenericBinderEntry [copy] {
+    name_hash: u64;
+    kind: u8;
+    is_inferred_machine: bool;
+}
+
+public data GenericSyntaxCapabilities [copy] {
+    allow_inferred_machine: bool;
+    allow_proposition: bool;
+    allow_value: bool;
+    allow_some_type: bool;
+}
+
+// Mirrors capability flag derivation in `parse_generic_parameters`.
+public machine generic_syntax_capabilities(
+    syntax_kind: u8
+) -> GenericSyntaxCapabilities {
+    GenericSyntaxCapabilities {
+        allow_inferred_machine: syntax_kind != SYNTAX_TYPE_AND_CONST && syntax_kind != SYNTAX_MATH_DEFINITION,
+        allow_proposition: syntax_kind == SYNTAX_TRAIT_REQUIREMENTS,
+        allow_value: syntax_kind == SYNTAX_REQUIREMENT_SIGNATURE || syntax_kind == SYNTAX_CALLABLE_SIGNATURE || syntax_kind == SYNTAX_MACHINE_DECL
+            || syntax_kind == SYNTAX_MATH_DEFINITION || syntax_kind == SYNTAX_DATA_DECL,
+        allow_some_type: syntax_kind == SYNTAX_DATA_DECL
+    }
+}
+
+// Mirrors consolidated `:` handling after a `Type` binder in `parse_generic_parameters`.
+public machine classify_type_binder_colon(
+    syntax_kind: u8,
+    after_colon_is_ident_satisfies: bool
+) -> u8 {
+    let caps: GenericSyntaxCapabilities = generic_syntax_capabilities(syntax_kind);
+    match {
+        after_colon_is_ident_satisfies -> COLON_OUTCOME_ERR_CONFORMANCE_SUBJECT,
+        caps.allow_proposition -> COLON_OUTCOME_RELATION_FAMILY,
+        caps.allow_value -> COLON_OUTCOME_VALUE_PARAM,
+        _ -> COLON_OUTCOME_ERR_USE_BRACKETS
+    }
+}
+
+// Mirrors consolidated `[` handling after a generic binder in `parse_generic_parameters`.
+public machine classify_binder_property_brackets(
+    binder_kind: u8
+) -> u8 {
+    match {
+        binder_kind == BINDER_KIND_MACHINE -> BRACKET_OUTCOME_ERR_MACHINE,
+        binder_kind == BINDER_KIND_PROPOSITION -> BRACKET_OUTCOME_ERR_PROPOSITION,
+        _ -> BRACKET_OUTCOME_ALLOWED
+    }
+}
+
+machine contains_name_hash_loop(
+    entries: @[GenericBinderEntry],
+    limit: u64,
+    scan_index: u64,
+    target_hash: u64
+) -> bool
+    requires scan_index <= limit, limit <= entries.length
+    terminates by (limit - scan_index)
+{
+    transition scan_index < limit {
+        false -> false,
+        true ->
+            match entries[scan_index].name_hash == target_hash {
+                true -> true,
+                false -> contains_name_hash_loop(entries, limit, scan_index + 1u64, target_hash)
+            }
+    }
+}
+
+machine validate_generic_list_loop(
+    entries: @[GenericBinderEntry],
+    entry_index: u64,
+    syntax_kind: u8,
+    saw_runtime_parameter: bool
+) -> u8
+    requires entry_index <= entries.length
+    terminates by (entries.length - entry_index)
+{
+    transition entry_index < entries.length {
+        false -> LIST_STATUS_OK,
+        true -> {
+            let item: GenericBinderEntry = entries[entry_index];
+            let caps: GenericSyntaxCapabilities = generic_syntax_capabilities(syntax_kind);
+            match {
+                item.kind == BINDER_KIND_LIFETIME && saw_runtime_parameter -> LIST_STATUS_LIFETIME_AFTER_RUNTIME,
+                contains_name_hash_loop(entries, entry_index, 0u64, item.name_hash) -> LIST_STATUS_DUPLICATE_NAME,
+                item.kind == BINDER_KIND_SOME_TYPE && !caps.allow_some_type -> LIST_STATUS_SOME_OUTSIDE_DATA,
+                item.kind == BINDER_KIND_MACHINE && item.is_inferred_machine && !caps.allow_inferred_machine -> LIST_STATUS_MACHINE_DISALLOWED,
+                _ -> validate_generic_list_loop(entries, entry_index + 1u64, syntax_kind, saw_runtime_parameter || item.kind != BINDER_KIND_LIFETIME)
+            }
+        }
+    }
+}
+
+// Mirrors ordering, duplicate-name, `some`, and inferred-machine checks across a generic list.
+public machine validate_generic_binder_list(
+    entries: @[GenericBinderEntry],
+    syntax_kind: u8
+) -> u8 {
+    validate_generic_list_loop(entries, 0u64, syntax_kind, false)
+}
+
+// Mirrors `parse_parameter` and `parse_parameter_type_reference` mutability flag calculation.
+public machine parameter_is_mutable_reference(
+    receiver_access: u8,
+    type_starts_with_at: bool,
+    ref_type_access: u8
+) -> bool {
+    let receiver_exclusive: bool = receiver_access == REF_ACCESS_MUTABLE || receiver_access == REF_ACCESS_WRITE_ONLY;
+    let borrowed_exclusive: bool = type_starts_with_at && (ref_type_access == REF_ACCESS_MUTABLE || ref_type_access == REF_ACCESS_WRITE_ONLY);
+    receiver_exclusive || borrowed_exclusive
+}
