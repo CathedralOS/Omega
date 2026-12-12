@@ -158,8 +158,14 @@ impl SharedBacking {
     }
 
     pub(crate) fn attach(path: &Path, extent: usize) -> io::Result<Self> {
+        if extent == 0 || extent > isize::MAX as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "native backing differs from the admitted exact extent",
+            ));
+        }
         let file = OpenOptions::new().read(true).write(true).open(path)?;
-        if extent == 0 || extent > isize::MAX as usize || file.metadata()?.len() != extent as u64 {
+        if file.metadata()?.len() != extent as u64 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "native backing differs from the admitted exact extent",

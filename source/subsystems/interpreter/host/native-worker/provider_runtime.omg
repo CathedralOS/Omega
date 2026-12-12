@@ -1,0 +1,418 @@
+/*
+provider_runtime.omg:
+1:1 Omega port of core admission, framing, geometry, shared-backing range, and
+quarantine-accounting logic from:
+- `runtime/native_provider_runtime/native_provider_runtime.rs`
+- `ipc/shared_backing.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const MAXIMUM_SPONSOR_TIMEOUT_MILLIS: u64 = 3600000u64;
+public const MAXIMUM_PACKET_BYTES: u64 = 16777216u64;
+public const MAXIMUM_BACKING_EXTENT: u64 = 9223372036854775807u64;
+
+public machine is_power_of_two_u64(
+    value: u64
+) -> bool {
+    value > 0u64 && (value & (value - 1u64)) == 0u64
+}
+
+// Mirrors `NativeProviderProcess::from_sponsor` timeout deadline bounds.
+public machine validate_sponsor_timeout(
+    timeout_millis: u64
+) -> bool {
+    timeout_millis > 0u64 && timeout_millis <= MAXIMUM_SPONSOR_TIMEOUT_MILLIS
+}
+
+// Mirrors `SharedBacking::create` / `attach` extent validation.
+public machine validate_shared_backing_extent(
+    requested_extent: u64,
+    check_file_length: bool,
+    actual_file_length: u64
+) -> bool {
+    match requested_extent == 0u64 || requested_extent > MAXIMUM_BACKING_EXTENT {
+        true -> false,
+        false ->
+            match check_file_length {
+                false -> true,
+                true -> actual_file_length == requested_extent
+            }
+    }
+}
+
+public data BackingRangeStatus [copy] {
+    case Valid;
+    case OutOfBoundsOrBadAlignment;
+    case MisalignedAddress;
+}
+
+// Mirrors `SharedBacking::pointer` range, overflow, and alignment validation.
+public machine validate_shared_backing_range(
+    base_address: u64,
+    backing_extent: u64,
+    offset: u64,
+    range_extent: u64,
+    alignment: u64
+) -> BackingRangeStatus {
+    transition alignment > 0u64 && (alignment & (alignment - 1u64)) == 0u64 && offset <= backing_extent && range_extent <= backing_extent - offset {
+        false -> BackingRangeStatus::OutOfBoundsOrBadAlignment,
+        true -> {
+            transition base_address <= 18446744073709551615u64 - offset {
+                false -> BackingRangeStatus::OutOfBoundsOrBadAlignment,
+                true -> {
+                    let effective_address: u64 = base_address + offset;
+                    match (effective_address & (alignment - 1u64)) == 0u64 {
+                        true -> BackingRangeStatus::Valid,
+                        false -> BackingRangeStatus::MisalignedAddress
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data ProviderValueClass [copy] {
+    case Integer;
+    case Floating;
+    case Aggregate;
+    case BorrowedReference;
+    case BorrowedScalarReference;
+}
+
+public data ProviderValueShape [copy] {
+    value_class: ProviderValueClass;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data ParameterStorageMode [copy] {
+    case Value;
+    case OriginalReference;
+    case OriginalByteView;
+}
+
+public data BorrowGeometryMode [copy] {
+    case None;
+    case Fixed;
+    case ByteView;
+}
+
+public data ResolvedParameterGeometry [copy] {
+    valid: bool;
+    extent: u64;
+    alignment: u64;
+    referent_mode: BorrowGeometryMode;
+    referent_extent: u64;
+    referent_alignment: u64;
+}
+
+machine invalid_geometry(
+) -> ResolvedParameterGeometry {
+    ResolvedParameterGeometry {
+        valid: false,
+        extent: 0u64,
+        alignment: 0u64,
+        referent_mode: BorrowGeometryMode::None,
+        referent_extent: 0u64,
+        referent_alignment: 0u64
+    }
+}
+
+machine is_integer_shape(
+    shape: ProviderValueShape,
+    expected_bytes: u32,
+    expected_alignment: u16
+) -> bool {
+    let class_tag: ProviderValueClass = shape.value_class;
+    match class_tag {
+        ProviderValueClass::Integer -> shape.byte_size == expected_bytes && shape.alignment == expected_alignment,
+        ProviderValueClass::Floating -> false,
+        ProviderValueClass::Aggregate -> false,
+        ProviderValueClass::BorrowedReference -> false,
+        ProviderValueClass::BorrowedScalarReference -> false
+    }
+}
+
+machine is_borrowed_reference_class(
+    value_class: ProviderValueClass
+) -> bool {
+    match value_class {
+        ProviderValueClass::BorrowedReference -> true,
+        ProviderValueClass::BorrowedScalarReference -> false,
+        ProviderValueClass::Integer -> false,
+        ProviderValueClass::Floating -> false,
+        ProviderValueClass::Aggregate -> false
+    }
+}
+
+machine is_any_borrowed_class(
+    value_class: ProviderValueClass
+) -> bool {
+    match value_class {
+        ProviderValueClass::BorrowedReference -> true,
+        ProviderValueClass::BorrowedScalarReference -> true,
+        ProviderValueClass::Integer -> false,
+        ProviderValueClass::Floating -> false,
+        ProviderValueClass::Aggregate -> false
+    }
+}
+
+// Mirrors `native_provider_runtime::geometry(shape, storage)` 1:1.
+public machine validate_parameter_geometry(
+    shape: ProviderValueShape,
+    storage_mode: ParameterStorageMode,
+    reference_byte_size: u64,
+    reference_alignment: u64
+) -> ResolvedParameterGeometry {
+    match storage_mode {
+        ParameterStorageMode::OriginalReference -> {
+            let valid_referent_layout: bool = reference_byte_size != 0u64 && is_power_of_two_u64(reference_alignment);
+            let matches_pointer_or_ref: bool = is_integer_shape(shape, 8u32, 8u16) || (is_borrowed_reference_class(shape.value_class) && (shape.byte_size as u64) == reference_byte_size
+                && (shape.alignment as u64) == reference_alignment);
+            match valid_referent_layout && matches_pointer_or_ref {
+                false -> invalid_geometry(),
+                true ->
+                    ResolvedParameterGeometry {
+                        valid: true,
+                        extent: 8u64,
+                        alignment: 8u64,
+                        referent_mode: BorrowGeometryMode::Fixed,
+                        referent_extent: reference_byte_size,
+                        referent_alignment: reference_alignment
+                    }
+            }
+        },
+        ParameterStorageMode::OriginalByteView ->
+            match is_integer_shape(shape, 16u32, 8u16) {
+                false -> invalid_geometry(),
+                true ->
+                    ResolvedParameterGeometry {
+                        valid: true,
+                        extent: 16u64,
+                        alignment: 8u64,
+                        referent_mode: BorrowGeometryMode::ByteView,
+                        referent_extent: 0u64,
+                        referent_alignment: 0u64
+                    }
+            },
+        ParameterStorageMode::Value ->
+            match is_any_borrowed_class(shape.value_class) {
+                true -> invalid_geometry(),
+                false ->
+                    ResolvedParameterGeometry {
+                        valid: true,
+                        extent: shape.byte_size as u64,
+                        alignment: shape.alignment as u64,
+                        referent_mode: BorrowGeometryMode::None,
+                        referent_extent: 0u64,
+                        referent_alignment: 0u64
+                    }
+            }
+    }
+}
+
+public data ResultStorageKind [copy] {
+    case Value;
+    case SharedProviderReference;
+}
+
+// Mirrors `NativeProviderProcess::install_admitted` result carrier validation.
+public machine validate_result_storage_carrier(
+    has_plan_result: bool,
+    result_shape: ProviderValueShape,
+    result_storage_kind: ResultStorageKind,
+    reference_byte_size: u64,
+    reference_alignment: u64
+) -> ResolvedParameterGeometry {
+    match has_plan_result {
+        false ->
+            match result_storage_kind {
+                ResultStorageKind::Value ->
+                    ResolvedParameterGeometry {
+                        valid: true,
+                        extent: 0u64,
+                        alignment: 0u64,
+                        referent_mode: BorrowGeometryMode::None,
+                        referent_extent: 0u64,
+                        referent_alignment: 0u64
+                    },
+                ResultStorageKind::SharedProviderReference -> invalid_geometry()
+            },
+        true ->
+            match result_storage_kind {
+                ResultStorageKind::Value -> validate_parameter_geometry(result_shape, ParameterStorageMode::Value, 0u64, 0u64),
+                ResultStorageKind::SharedProviderReference ->
+                    match is_integer_shape(result_shape, 8u32, 8u16) {
+                        false -> invalid_geometry(),
+                        true -> validate_parameter_geometry(result_shape, ParameterStorageMode::OriginalReference, reference_byte_size, reference_alignment)
+                    }
+            }
+    }
+}
+
+// Mirrors `NativeProviderProcess::create_home` mapping budget & alignment guard.
+public machine validate_create_home_request(
+    extent: u64,
+    alignment: u64
+) -> bool {
+    extent > 0u64 && extent <= MAXIMUM_PACKET_BYTES && is_power_of_two_u64(alignment)
+}
+
+// Mirrors `NativeProviderProcess::{read_home, write_home}` incarnation/fault guard.
+public machine validate_home_access(
+    incarnation_era: u64,
+    incarnation_faulted: bool,
+    installed_home_count: u64,
+    home_era: u64,
+    home_ordinal: u64
+) -> bool {
+    !incarnation_faulted && home_era == incarnation_era && home_ordinal > 0u64 && home_ordinal <= installed_home_count
+}
+
+// Mirrors `NativeProviderProcess::installed_result_storage` era and ordinal check.
+public machine validate_adapter_lookup(
+    incarnation_era: u64,
+    installed_adapter_count: u64,
+    adapter_era: u64,
+    adapter_ordinal: u64
+) -> bool {
+    adapter_era == incarnation_era && adapter_ordinal < installed_adapter_count
+}
+
+public data CallArgumentKind [copy] {
+    case ValuePayload;
+    case BorrowedHome;
+    case ByteViewHome;
+}
+
+public data CallArgumentSummary [copy] {
+    kind: CallArgumentKind;
+    payload_byte_length: u64;
+    home_era: u64;
+    home_ordinal: u64;
+}
+
+public data CallPacketSizingResult [copy] {
+    valid: bool;
+    payload_bytes: u64;
+}
+
+// Mirrors `NativeProviderProcess::call_packet` validation and exact pre-allocated
+// payload byte sizing (header = 16 bytes; Value = 9 + len; Borrowed = 17; ByteView = 25).
+public machine validate_and_size_call_packet(
+    incarnation_era: u64,
+    installed_home_count: u64,
+    arguments: @[CallArgumentSummary]
+) -> CallPacketSizingResult
+    requires arguments.length <= 256u64
+{
+    accumulate(incarnation_era, installed_home_count, arguments, 0u64, 16u64)
+
+    machine accumulate(
+        incarnation_era: u64,
+        installed_home_count: u64,
+        arguments: @[CallArgumentSummary],
+        argument_index: u64,
+        accumulated_bytes: u64
+    ) -> CallPacketSizingResult
+        requires argument_index <= arguments.length
+        requires accumulated_bytes <= MAXIMUM_PACKET_BYTES
+        terminates by arguments.length - argument_index
+    {
+        transition argument_index < arguments.length {
+            false -> CallPacketSizingResult { valid: true, payload_bytes: accumulated_bytes },
+            true -> {
+                let argument: CallArgumentSummary = arguments[argument_index];
+                let kind: CallArgumentKind = argument.kind;
+                match kind {
+                    CallArgumentKind::ValuePayload -> {
+                        transition argument.payload_byte_length <= MAXIMUM_PACKET_BYTES && 9u64 + argument.payload_byte_length <= MAXIMUM_PACKET_BYTES - accumulated_bytes {
+                            false -> CallPacketSizingResult { valid: false, payload_bytes: 0u64 },
+                            true ->
+                                accumulate(
+                                    incarnation_era,
+                                    installed_home_count,
+                                    arguments,
+                                    argument_index + 1u64,
+                                    accumulated_bytes + 9u64 + argument.payload_byte_length
+                                )
+                        }
+                    },
+                    CallArgumentKind::BorrowedHome ->
+                        match argument.home_era == incarnation_era && argument.home_ordinal > 0u64 && argument.home_ordinal <= installed_home_count {
+                            false -> CallPacketSizingResult { valid: false, payload_bytes: 0u64 },
+                            true -> {
+                                transition 17u64 <= MAXIMUM_PACKET_BYTES - accumulated_bytes {
+                                    false -> CallPacketSizingResult { valid: false, payload_bytes: 0u64 },
+                                    true -> accumulate(incarnation_era, installed_home_count, arguments, argument_index + 1u64, accumulated_bytes + 17u64)
+                                }
+                            }
+                        },
+                    CallArgumentKind::ByteViewHome ->
+                        match argument.home_era == incarnation_era && argument.home_ordinal > 0u64 && argument.home_ordinal <= installed_home_count {
+                            false -> CallPacketSizingResult { valid: false, payload_bytes: 0u64 },
+                            true -> {
+                                transition 25u64 <= MAXIMUM_PACKET_BYTES - accumulated_bytes {
+                                    false -> CallPacketSizingResult { valid: false, payload_bytes: 0u64 },
+                                    true -> accumulate(incarnation_era, installed_home_count, arguments, argument_index + 1u64, accumulated_bytes + 25u64)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public data QuarantinedProviderEntry [copy] {
+    reaped: bool;
+    retained_home_bytes: u64;
+}
+
+public data QuarantineSummary [copy] {
+    incarnations: u64;
+    retained_bytes: u64;
+}
+
+// Mirrors `settle_native_provider_quarantine` + `quarantine_summary` accounting:
+// only unreaped incarnations remain charged to the host.
+public machine summarize_unreaped_quarantine(
+    entries: @[QuarantinedProviderEntry]
+) -> QuarantineSummary
+    requires entries.length <= 1024u64
+{
+    accumulate(entries, 0u64, 0u64, 0u64)
+
+    machine accumulate(
+        entries: @[QuarantinedProviderEntry],
+        entry_index: u64,
+        retained_incarnations: u64,
+        retained_bytes: u64
+    ) -> QuarantineSummary
+        requires entries.length <= 1024u64
+        requires entry_index <= entries.length
+        requires retained_incarnations <= entry_index
+        terminates by entries.length - entry_index
+    {
+        transition entry_index < entries.length {
+            false -> QuarantineSummary {
+                    incarnations: retained_incarnations,
+                    retained_bytes: retained_bytes
+                },
+            true -> {
+                let entry: QuarantinedProviderEntry = entries[entry_index];
+                match entry.reaped {
+                    true -> accumulate(entries, entry_index + 1u64, retained_incarnations, retained_bytes),
+                    false -> {
+                        let next_bytes: u64 = match entry.retained_home_bytes <= 18446744073709551615u64 - retained_bytes {
+                            true -> retained_bytes + entry.retained_home_bytes,
+                            false -> 18446744073709551615u64
+                        };
+                        accumulate(entries, entry_index + 1u64, retained_incarnations + 1u64, next_bytes)
+                    }
+                }
+            }
+        }
+    }
+}

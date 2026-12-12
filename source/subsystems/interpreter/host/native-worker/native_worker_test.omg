@@ -8,6 +8,7 @@ use pointer_links_and_occurrences.omg as plo;
 use private_fs_operations.omg as pfo;
 use mapped_host_filesystem.omg as mhf;
 use windows_mapped_filesystem.omg as wmf;
+use provider_runtime.omg as pr;
 
 public trait NativeWorkerTests {
     machine run()
@@ -501,4 +502,122 @@ public machine test_windows_mapped_filesystem_paths_access_and_policy()
         false
     );
     require_true(p_reparse.error_code == |wmf|::WIN32_ERROR_NONE && !p_reparse.requests_write && p_reparse.allow_reparse_metadata);
+}
+
+public machine test_provider_runtime_geometry_backing_and_quarantine()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // Sponsor timeout & shared-backing extent/range validation.
+    require_true(!|pr|::validate_sponsor_timeout(0u64));
+    require_true(|pr|::validate_sponsor_timeout(5000u64));
+    require_true(|pr|::validate_sponsor_timeout(|pr|::MAXIMUM_SPONSOR_TIMEOUT_MILLIS));
+    require_true(!|pr|::validate_sponsor_timeout(|pr|::MAXIMUM_SPONSOR_TIMEOUT_MILLIS + 1u64));
+
+    require_true(|pr|::validate_shared_backing_extent(4096u64, true, 4096u64));
+    require_true(!|pr|::validate_shared_backing_extent(4096u64, true, 2048u64));
+    require_true(!|pr|::validate_shared_backing_extent(0u64, false, 0u64));
+
+    let range_ok: bool = match |pr|::validate_shared_backing_range(65536u64, 4096u64, 16u64, 32u64, 16u64) {
+        |pr|::BackingRangeStatus::Valid -> true,
+        |pr|::BackingRangeStatus::OutOfBoundsOrBadAlignment -> false,
+        |pr|::BackingRangeStatus::MisalignedAddress -> false
+    };
+    let range_misaligned: bool = match |pr|::validate_shared_backing_range(65536u64, 4096u64, 8u64, 16u64, 16u64) {
+        |pr|::BackingRangeStatus::MisalignedAddress -> true,
+        |pr|::BackingRangeStatus::Valid -> false,
+        |pr|::BackingRangeStatus::OutOfBoundsOrBadAlignment -> false
+    };
+    let range_oob: bool = match |pr|::validate_shared_backing_range(65536u64, 4096u64, 4080u64, 32u64, 8u64) {
+        |pr|::BackingRangeStatus::OutOfBoundsOrBadAlignment -> true,
+        |pr|::BackingRangeStatus::Valid -> false,
+        |pr|::BackingRangeStatus::MisalignedAddress -> false
+    };
+    require_true(range_ok && range_misaligned && range_oob);
+
+    // Parameter & result storage geometry validation.
+    let ptr_shape: |pr|::ProviderValueShape = |pr|::ProviderValueShape {
+        value_class: |pr|::ProviderValueClass::Integer,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let view_shape: |pr|::ProviderValueShape = |pr|::ProviderValueShape {
+        value_class: |pr|::ProviderValueClass::Integer,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+    let borrowed_shape: |pr|::ProviderValueShape = |pr|::ProviderValueShape {
+        value_class: |pr|::ProviderValueClass::BorrowedReference,
+        byte_size: 24u32,
+        alignment: 8u16
+    };
+    let orig_ref_geom: |pr|::ResolvedParameterGeometry = |pr|::validate_parameter_geometry(
+        ptr_shape,
+        |pr|::ParameterStorageMode::OriginalReference,
+        24u64,
+        8u64
+    );
+    require_true(orig_ref_geom.valid && orig_ref_geom.extent == 8u64 && orig_ref_geom.referent_extent == 24u64);
+
+    let byte_view_geom: |pr|::ResolvedParameterGeometry = |pr|::validate_parameter_geometry(
+        view_shape,
+        |pr|::ParameterStorageMode::OriginalByteView,
+        0u64,
+        0u64
+    );
+    require_true(byte_view_geom.valid && byte_view_geom.extent == 16u64);
+
+    // Value storage must reject BorrowedReference class.
+    let bad_val_geom: |pr|::ResolvedParameterGeometry = |pr|::validate_parameter_geometry(borrowed_shape, |pr|::ParameterStorageMode::Value, 0u64, 0u64);
+    require_true(!bad_val_geom.valid);
+
+    // Result carrier validation.
+    require_true(|pr|::validate_result_storage_carrier(false, ptr_shape, |pr|::ResultStorageKind::Value, 0u64, 0u64).valid);
+    require_true(!|pr|::validate_result_storage_carrier(false, ptr_shape, |pr|::ResultStorageKind::SharedProviderReference, 16u64, 8u64).valid);
+    require_true(|pr|::validate_result_storage_carrier(true, ptr_shape, |pr|::ResultStorageKind::SharedProviderReference, 16u64, 8u64).valid);
+    require_true(!|pr|::validate_result_storage_carrier(true, view_shape, |pr|::ResultStorageKind::SharedProviderReference, 16u64, 8u64).valid);
+
+    // Home/adapter guards & exact call_packet pre-allocation sizing.
+    require_true(|pr|::validate_create_home_request(4096u64, 16u64));
+    require_true(!|pr|::validate_create_home_request(4096u64, 12u64));
+    require_true(|pr|::validate_home_access(7u64, false, 3u64, 7u64, 2u64));
+    require_true(!|pr|::validate_home_access(7u64, true, 3u64, 7u64, 2u64));
+    require_true(!|pr|::validate_home_access(7u64, false, 3u64, 8u64, 2u64));
+    require_true(|pr|::validate_adapter_lookup(7u64, 4u64, 7u64, 3u64));
+    require_true(!|pr|::validate_adapter_lookup(7u64, 4u64, 7u64, 4u64));
+
+    let call_args: [|pr|::CallArgumentSummary; 3] = [
+        |pr|::CallArgumentSummary {
+            kind: |pr|::CallArgumentKind::ValuePayload,
+            payload_byte_length: 10u64,
+            home_era: 0u64,
+            home_ordinal: 0u64
+        },
+        |pr|::CallArgumentSummary {
+            kind: |pr|::CallArgumentKind::BorrowedHome,
+            payload_byte_length: 0u64,
+            home_era: 7u64,
+            home_ordinal: 1u64
+        },
+        |pr|::CallArgumentSummary {
+            kind: |pr|::CallArgumentKind::ByteViewHome,
+            payload_byte_length: 0u64,
+            home_era: 7u64,
+            home_ordinal: 2u64
+        }
+    ];
+    let sized: |pr|::CallPacketSizingResult = |pr|::validate_and_size_call_packet(7u64, 2u64, @call_args[..]);
+    // 16 + (9+10) + 17 + 25 = 77
+    require_true(sized.valid && sized.payload_bytes == 77u64);
+    let bad_era_sized: |pr|::CallPacketSizingResult = |pr|::validate_and_size_call_packet(8u64, 2u64, @call_args[..]);
+    require_true(!bad_era_sized.valid);
+
+    // Quarantine summary accounting.
+    let quarantined: [|pr|::QuarantinedProviderEntry; 3] = [
+        |pr|::QuarantinedProviderEntry { reaped: true, retained_home_bytes: 4096u64 },
+        |pr|::QuarantinedProviderEntry { reaped: false, retained_home_bytes: 8192u64 },
+        |pr|::QuarantinedProviderEntry { reaped: false, retained_home_bytes: 2048u64 }
+    ];
+    let summary: |pr|::QuarantineSummary = |pr|::summarize_unreaped_quarantine(@quarantined[..]);
+    require_true(summary.incarnations == 2u64 && summary.retained_bytes == 10240u64);
 }
