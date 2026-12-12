@@ -51,14 +51,28 @@ impl<'a> FragmentInstructionIndex<'a> {
             .map(|block| block.instructions.len())
             .sum();
         let mut spans = Vec::with_capacity(estimated);
-        let mut by_id = Vec::with_capacity(estimated);
-        for (row_index, span) in fragment.instructions().enumerate() {
+        let mut spans_sorted = true;
+        let mut prev_id: Option<selected_instructions::SelectedInstructionId> = None;
+        for span in fragment.instructions() {
+            if let Some(previous) = prev_id
+                && span.instruction < previous
+            {
+                spans_sorted = false;
+            }
+            prev_id = Some(span.instruction);
             spans.push(span);
-            by_id.push((span.instruction, row_index));
         }
-        if !by_id.is_sorted_by_key(|(id, _)| *id) {
-            by_id.sort_unstable_by_key(|(id, _)| *id);
-        }
+        let by_id = if spans_sorted {
+            Vec::new()
+        } else {
+            let mut entries: Vec<_> = spans
+                .iter()
+                .enumerate()
+                .map(|(row_index, span)| (span.instruction, row_index))
+                .collect();
+            entries.sort_unstable_by_key(|(id, _)| *id);
+            entries
+        };
         Self { spans, by_id }
     }
 
@@ -66,6 +80,23 @@ impl<'a> FragmentInstructionIndex<'a> {
         &self,
         id: selected_instructions::SelectedInstructionId,
     ) -> Result<(usize, &'a machine_code::FunctionFragmentInstructionSpan), Error> {
+        if self.by_id.is_empty() {
+            let position = self.spans.partition_point(|span| span.instruction < id);
+            let Some(&span) = self.spans.get(position) else {
+                return Err(Error::Mismatch("Unit call has no instruction span"));
+            };
+            if span.instruction != id {
+                return Err(Error::Mismatch("Unit call has no instruction span"));
+            }
+            if self
+                .spans
+                .get(position + 1)
+                .is_some_and(|next| next.instruction == id)
+            {
+                return Err(Error::Mismatch("Unit call has duplicate instruction spans"));
+            }
+            return Ok((position, span));
+        }
         let position = self.by_id.partition_point(|(entry_id, _)| *entry_id < id);
         let Some(&(found_id, row_index)) = self.by_id.get(position) else {
             return Err(Error::Mismatch("Unit call has no instruction span"));
@@ -158,14 +189,14 @@ fn argument_extent(
     call: &machine_code::FunctionFragmentInstructionSpan,
 ) -> Result<(usize, usize), Error> {
     let index = FragmentInstructionIndex::new(fragment);
-    let mut scratch = ArgumentExtentScratch::new(index.spans.len());
+    let mut scratch = None;
     argument_extent_with_index(fragment, &index, &mut scratch, plan, call)
 }
 
 fn argument_extent_with_index(
     fragment: &machine_code::FunctionFragment,
     index: &FragmentInstructionIndex<'_>,
-    scratch: &mut ArgumentExtentScratch,
+    scratch: &mut Option<ArgumentExtentScratch>,
     plan: &PhysicalArgumentSpan,
     call: &machine_code::FunctionFragmentInstructionSpan,
 ) -> Result<(usize, usize), Error> {
@@ -181,17 +212,44 @@ fn argument_extent_with_index(
     };
     let invalid =
         || Error::Mismatch("owned argument copy differs from physical memory obligations");
+    if extent.len() == 1 && transfers.len() == 1 {
+        let (_, ext_span) = index.lookup(extent[0])?;
+        let start = host(ext_span.offset)?;
+        let end = start
+            .checked_add(ext_span.bytes.len())
+            .ok_or(Error::Overflow)?;
+        let (_, tr_span) = index.lookup(transfers[0]).map_err(|_| invalid())?;
+        if tr_span.bytes.is_empty() {
+            return Err(invalid());
+        }
+        let tr_start = host(tr_span.offset)?;
+        let tr_end = tr_start
+            .checked_add(tr_span.bytes.len())
+            .ok_or(Error::Overflow)?;
+        if tr_start != start || tr_end != end {
+            return Err(invalid());
+        }
+        return Ok((start, ext_span.bytes.len()));
+    }
+    let scratch = scratch.get_or_insert_with(|| ArgumentExtentScratch::new(index.spans.len()));
     scratch.spans.clear();
     scratch.spans.reserve(extent.len());
     scratch.seen_rows.clear();
+    let mut spans_sorted = true;
     for id in extent {
         let (row_index, span) = index.lookup(*id)?;
         if !scratch.seen_rows.mark(row_index) {
             return Err(invalid());
         }
-        scratch.spans.push((host(span.offset)?, span.bytes.len()));
+        let entry = (host(span.offset)?, span.bytes.len());
+        if let Some(&prev) = scratch.spans.last()
+            && entry < prev
+        {
+            spans_sorted = false;
+        }
+        scratch.spans.push(entry);
     }
-    if !scratch.spans.is_sorted() {
+    if !spans_sorted {
         scratch.spans.sort_unstable();
     }
     let start = scratch.spans.first().ok_or_else(invalid)?.0;
@@ -205,19 +263,22 @@ fn argument_extent_with_index(
     // Read/write transports independently delimit the publication interval.
     scratch.transfer_rows.clear();
     scratch.transfer_rows.reserve(transfers.len());
+    let mut transfers_sorted = true;
     for id in transfers {
         let (row_index, span) = index.lookup(*id).map_err(|_| invalid())?;
         if span.bytes.is_empty() {
             return Err(invalid());
         }
+        if let Some(&(prev_row, _, _)) = scratch.transfer_rows.last()
+            && row_index < prev_row
+        {
+            transfers_sorted = false;
+        }
         scratch
             .transfer_rows
             .push((row_index, host(span.offset)?, span.bytes.len()));
     }
-    if !scratch
-        .transfer_rows
-        .is_sorted_by_key(|(row_index, _, _)| *row_index)
-    {
+    if !transfers_sorted {
         scratch
             .transfer_rows
             .sort_unstable_by_key(|(row_index, _, _)| *row_index);
@@ -253,7 +314,8 @@ pub(super) fn place_calls(
         return Ok(Vec::new());
     }
     let index = FragmentInstructionIndex::new(fragment);
-    let mut scratch = ArgumentExtentScratch::new(index.spans.len());
+    let mut scratch = None;
+    let mut row_hint = 0usize;
     let mut placed = Vec::with_capacity(plan.calls.len());
     for plan in &plan.calls {
         let site = match plan.owner {
@@ -266,10 +328,17 @@ pub(super) fn place_calls(
             }
             _ => return Err(Error::Mismatch("Unit call has no attributed span")),
         };
-        let attribution = rows
-            .iter()
-            .find(|row| row.site == site)
-            .ok_or(Error::Mismatch("Unit call has no attributed span"))?;
+        let attribution = if let Some(offset) =
+            rows[row_hint..].iter().position(|row| row.site == site)
+        {
+            row_hint += offset;
+            &rows[row_hint]
+        } else if let Some(position) = rows[..row_hint].iter().position(|row| row.site == site) {
+            row_hint = position;
+            &rows[row_hint]
+        } else {
+            return Err(Error::Mismatch("Unit call has no attributed span"));
+        };
         let (_, call) = index.lookup(plan.instruction)?;
         if call
             .internal_machine_fixup

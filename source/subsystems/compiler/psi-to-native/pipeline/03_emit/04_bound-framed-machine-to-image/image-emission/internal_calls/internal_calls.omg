@@ -63,6 +63,11 @@ data TransferCheck [copy] {
     end_offset: u64;
 }
 
+data GatherStatus [copy] {
+    status: u64;
+    sorted: bool;
+}
+
 machine partition_point_loop(
     entries: @[InstructionSpanEntry],
     instruction_id: u64,
@@ -147,28 +152,32 @@ machine gather_extents_loop(
     extent_ids: @[u64],
     index: u64,
     seen_mask: u64,
+    prev_span: ByteSpan,
+    sorted: bool,
     out_spans: @mutable [ByteSpan]
-) -> u64
+) -> GatherStatus
     requires index <= extent_ids.length
     requires extent_ids.length <= out_spans.length
     terminates by extent_ids.length - index
 {
     match index >= extent_ids.length {
-        true -> STATUS_OK,
+        true -> GatherStatus { status: STATUS_OK, sorted: sorted },
         false -> {
             let hit: LookupResult = lookup_unique_instruction(sorted_entries, extent_ids[index]);
             match hit.status != STATUS_OK {
-                true -> hit.status,
+                true -> GatherStatus { status: hit.status, sorted: false },
                 false ->
                     match hit.row_index >= 64u64 {
-                        true -> ERR_OVERFLOW,
+                        true -> GatherStatus { status: ERR_OVERFLOW, sorted: false },
                         false -> {
                             let bit: u64 = 1u64 << hit.row_index;
                             match (seen_mask & bit) != 0u64 {
-                                true -> ERR_INVALID_COPY,
+                                true -> GatherStatus { status: ERR_INVALID_COPY, sorted: false },
                                 false -> {
-                                    out_spans[index] = ByteSpan { offset: hit.code_offset, size: hit.byte_count };
-                                    gather_extents_loop(sorted_entries, extent_ids, index + 1u64, seen_mask | bit, out_spans)
+                                    let entry: ByteSpan = ByteSpan { offset: hit.code_offset, size: hit.byte_count };
+                                    let next_sorted: bool = sorted && (index == 0u64 || !byte_span_lt(entry, prev_span));
+                                    out_spans[index] = entry;
+                                    gather_extents_loop(sorted_entries, extent_ids, index + 1u64, seen_mask | bit, entry, next_sorted, out_spans)
                                 }
                             }
                         }
@@ -260,25 +269,28 @@ machine gather_transfers_loop(
     sorted_entries: @[InstructionSpanEntry],
     transfer_ids: @[u64],
     index: u64,
+    prev_row_index: u64,
+    sorted: bool,
     out_transfers: @mutable [TransferRow]
-) -> u64
+) -> GatherStatus
     requires index <= transfer_ids.length
     requires transfer_ids.length <= out_transfers.length
     terminates by transfer_ids.length - index
 {
     match index >= transfer_ids.length {
-        true -> STATUS_OK,
+        true -> GatherStatus { status: STATUS_OK, sorted: sorted },
         false -> {
             let hit: LookupResult = lookup_unique_instruction(sorted_entries, transfer_ids[index]);
             match hit.status != STATUS_OK || hit.byte_count == 0u64 {
-                true -> ERR_INVALID_COPY,
+                true -> GatherStatus { status: ERR_INVALID_COPY, sorted: false },
                 false -> {
+                    let next_sorted: bool = sorted && (index == 0u64 || hit.row_index >= prev_row_index);
                     out_transfers[index] = TransferRow {
                         row_index: hit.row_index,
                         offset: hit.code_offset,
                         size: hit.byte_count
                     };
-                    gather_transfers_loop(sorted_entries, transfer_ids, index + 1u64, out_transfers)
+                    gather_transfers_loop(sorted_entries, transfer_ids, index + 1u64, hit.row_index, next_sorted, out_transfers)
                 }
             }
         }
@@ -401,11 +413,23 @@ public machine compute_copy_argument_extent(
                         byte_count: 0u64
                     },
                 false -> {
-                    let g1: u64 = gather_extents_loop(sorted_entries, extent_ids, 0u64, 0u64, scratch_extents);
-                    match g1 != STATUS_OK {
-                        true -> ExtentResult { status: g1, start_offset: 0u64, byte_count: 0u64 },
+                    let g1: GatherStatus = gather_extents_loop(
+                        sorted_entries,
+                        extent_ids,
+                        0u64,
+                        0u64,
+                        ByteSpan { offset: 0u64, size: 0u64 },
+                        true,
+                        scratch_extents
+                    );
+                    match g1.status != STATUS_OK {
+                        true -> ExtentResult { status: g1.status, start_offset: 0u64, byte_count: 0u64 },
                         false -> {
-                            sort_spans_loop(scratch_extents, extent_ids.length, 0u64);
+                            match g1.sorted {
+                                true -> {
+                                },
+                                false -> sort_spans_loop(scratch_extents, extent_ids.length, 0u64)
+                            };
                             let start: u64 = scratch_extents[0u64].offset;
                             let ext_check: BoundCheck = check_monotone_spans_loop(scratch_extents, extent_ids.length, 0u64, start);
                             match ext_check.status != STATUS_OK {
@@ -415,11 +439,15 @@ public machine compute_copy_argument_extent(
                                         byte_count: 0u64
                                     },
                                 false -> {
-                                    let g2: u64 = gather_transfers_loop(sorted_entries, transfer_ids, 0u64, scratch_transfers);
-                                    match g2 != STATUS_OK {
-                                        true -> ExtentResult { status: g2, start_offset: 0u64, byte_count: 0u64 },
+                                    let g2: GatherStatus = gather_transfers_loop(sorted_entries, transfer_ids, 0u64, 0u64, true, scratch_transfers);
+                                    match g2.status != STATUS_OK {
+                                        true -> ExtentResult { status: g2.status, start_offset: 0u64, byte_count: 0u64 },
                                         false -> {
-                                            sort_transfers_loop(scratch_transfers, transfer_ids.length, 0u64);
+                                            match g2.sorted {
+                                                true -> {
+                                                },
+                                                false -> sort_transfers_loop(scratch_transfers, transfer_ids.length, 0u64)
+                                            };
                                             let tr_check: TransferCheck = check_transfers_loop(
                                                 scratch_transfers,
                                                 transfer_ids.length,
