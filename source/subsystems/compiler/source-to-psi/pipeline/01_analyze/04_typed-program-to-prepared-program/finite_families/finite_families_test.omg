@@ -1,0 +1,244 @@
+// Parity and behavioral tests for `stage04_finite_families`.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/src/passes/specialization/finite_families.rs`.
+
+use finite_families.omg as families;
+
+public data Trap {}
+
+public trait Stage04FiniteFamiliesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_contract_table_and_identity_deduplication()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable slots: [|families|::ContractSlotRow; 16];
+    let count_one: u64 = |families|::contract_table_insert(@mutable slots[..], 0u64, 3u64, 100u64, 0u64, 2u64);
+    let count_two: u64 = |families|::contract_table_insert(@mutable slots[..], count_one, 12u64, 200u64, 2u64, 4u64);
+    let count_overwrite: u64 = |families|::contract_table_insert(@mutable slots[..], count_two, 3u64, 150u64, 0u64, 3u64);
+    assert_true(count_overwrite == 2u64);
+    assert_true(|families|::contract_table_contains(@slots[..], 3u64));
+    assert_true(|families|::contract_table_contains(@slots[..], 12u64));
+    assert_true(!|families|::contract_table_contains(@slots[..], 5u64));
+    assert_true(slots[3u64].record_id == 150u64 && slots[12u64].record_id == 200u64);
+
+    mutable identities: [|families|::IdentityEntryRow; 16];
+    let miss_first: |families|::IdentityLookupOutcome = |families|::lookup_lowered_identity(@identities[..], 0u64, 500u64);
+    assert_true(!miss_first.found && miss_first.insert_slot == 0u64);
+    let id_count_one: u64 = |families|::insert_lowered_identity(@mutable identities[..], 0u64, miss_first.insert_slot, 500u64, 10u64);
+
+    let miss_second: |families|::IdentityLookupOutcome = |families|::lookup_lowered_identity(@identities[..], id_count_one, 200u64);
+    assert_true(!miss_second.found && miss_second.insert_slot == 0u64);
+    let id_count_two: u64 = |families|::insert_lowered_identity(@mutable identities[..], id_count_one, miss_second.insert_slot, 200u64, 20u64);
+    assert_true(id_count_two == 2u64);
+
+    let hit_first: |families|::IdentityLookupOutcome = |families|::lookup_lowered_identity(@identities[..], id_count_two, 500u64);
+    assert_true(hit_first.found && hit_first.record_id == 10u64);
+    let hit_second: |families|::IdentityLookupOutcome = |families|::lookup_lowered_identity(@identities[..], id_count_two, 200u64);
+    assert_true(hit_second.found && hit_second.record_id == 20u64);
+}
+
+public machine test_unwrap_callable_contract_chains_and_cycles()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable nodes: [|families|::TypeReferenceNodeRow; 8];
+    nodes[0u64] = |families|::TypeReferenceNodeRow {
+        kind: |families|::TYPE_REF_CALLABLE,
+        base_type_index: 0u64,
+        contract_id: 77u64
+    };
+    nodes[1u64] = |families|::TypeReferenceNodeRow {
+        kind: |families|::TYPE_REF_CONSTRAINED,
+        base_type_index: 0u64,
+        contract_id: 0u64
+    };
+    nodes[2u64] = |families|::TypeReferenceNodeRow {
+        kind: |families|::TYPE_REF_CONSTRAINED,
+        base_type_index: 1u64,
+        contract_id: 0u64
+    };
+    // Cycle between 3 and 4.
+    nodes[3u64] = |families|::TypeReferenceNodeRow {
+        kind: |families|::TYPE_REF_CONSTRAINED,
+        base_type_index: 4u64,
+        contract_id: 0u64
+    };
+    nodes[4u64] = |families|::TypeReferenceNodeRow {
+        kind: |families|::TYPE_REF_CONSTRAINED,
+        base_type_index: 3u64,
+        contract_id: 0u64
+    };
+    nodes[5u64] = |families|::TypeReferenceNodeRow {
+        kind: |families|::TYPE_REF_OTHER,
+        base_type_index: 0u64,
+        contract_id: 0u64
+    };
+
+    let unwrapped: |families|::CallableContractLookup = |families|::unwrap_callable_contract(@nodes[..], 6u64, 2u64);
+    assert_true(unwrapped.found && unwrapped.contract_id == 77u64);
+
+    let cyclic: |families|::CallableContractLookup = |families|::unwrap_callable_contract(@nodes[..], 6u64, 3u64);
+    assert_true(!cyclic.found);
+
+    let other: |families|::CallableContractLookup = |families|::unwrap_callable_contract(@nodes[..], 6u64, 5u64);
+    assert_true(!other.found);
+}
+
+public machine test_classify_finite_family_call_static_runtime_and_refusals()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable params: [|families|::FamilyParameterSpec; 4];
+    params[0u64] = |families|::FamilyParameterSpec { is_const: true };
+    params[1u64] = |families|::FamilyParameterSpec { is_const: false };
+
+    mutable roster: [u64; 16];
+    // Row 0: (16, 1), Row 1: (32, 2), Row 2: (64, 4)
+    roster[0u64] = 16u64;
+    roster[1u64] = 1u64;
+    roster[2u64] = 32u64;
+    roster[3u64] = 2u64;
+    roster[4u64] = 64u64;
+    roster[5u64] = 4u64;
+
+    mutable enclosing: [u64; 4];
+    enclosing[0u64] = 88u64;
+
+    mutable args: [|families|::CallArgumentSpec; 4];
+    args[0u64] = |families|::CallArgumentSpec {
+        has_static_value: true,
+        static_value: 32u64,
+        symbol_id: 0u64,
+        has_const_expression: false
+    };
+    args[1u64] = |families|::CallArgumentSpec {
+        has_static_value: true,
+        static_value: 2u64,
+        symbol_id: 0u64,
+        has_const_expression: false
+    };
+
+    let static_hit: |families|::ClassifyCallOutcome = |families|::classify_finite_family_call(
+        @params[..],
+        2u64,
+        @args[..],
+        2u64,
+        @enclosing[..],
+        1u64,
+        @roster[..],
+        3u64
+    );
+    assert_true(static_hit.kind == |families|::DISPATCH_STATIC_ROW && static_hit.row_index == 1u64);
+
+    // Arity mismatch.
+    let arity_err: |families|::ClassifyCallOutcome = |families|::classify_finite_family_call(
+        @params[..],
+        2u64,
+        @args[..],
+        1u64,
+        @enclosing[..],
+        1u64,
+        @roster[..],
+        3u64
+    );
+    assert_true(arity_err.kind == |families|::REFUSE_ARITY_MISMATCH);
+
+    // Static tuple not in roster.
+    args[1u64] = |families|::CallArgumentSpec {
+        has_static_value: true,
+        static_value: 99u64,
+        symbol_id: 0u64,
+        has_const_expression: false
+    };
+    let not_in_roster: |families|::ClassifyCallOutcome = |families|::classify_finite_family_call(
+        @params[..],
+        2u64,
+        @args[..],
+        2u64,
+        @enclosing[..],
+        1u64,
+        @roster[..],
+        3u64
+    );
+    assert_true(not_in_roster.kind == |families|::REFUSE_NOT_IN_ROSTER);
+
+    // Runtime value passed to const parameter without enclosing static param -> refused.
+    args[0u64] = |families|::CallArgumentSpec {
+        has_static_value: false,
+        static_value: 0u64,
+        symbol_id: 55u64,
+        has_const_expression: false
+    };
+    let runtime_const_err: |families|::ClassifyCallOutcome = |families|::classify_finite_family_call(
+        @params[..],
+        2u64,
+        @args[..],
+        2u64,
+        @enclosing[..],
+        1u64,
+        @roster[..],
+        3u64
+    );
+    assert_true(runtime_const_err.kind == |families|::REFUSE_RUNTIME_FOR_CONST);
+
+    // Enclosing static param (88) passed to const param + runtime second arg -> RuntimeValues dispatch.
+    args[0u64] = |families|::CallArgumentSpec {
+        has_static_value: false,
+        static_value: 0u64,
+        symbol_id: 88u64,
+        has_const_expression: false
+    };
+    args[1u64] = |families|::CallArgumentSpec {
+        has_static_value: false,
+        static_value: 0u64,
+        symbol_id: 0u64,
+        has_const_expression: true
+    };
+    let runtime_ok: |families|::ClassifyCallOutcome = |families|::classify_finite_family_call(
+        @params[..],
+        2u64,
+        @args[..],
+        2u64,
+        @enclosing[..],
+        1u64,
+        @roster[..],
+        3u64
+    );
+    assert_true(runtime_ok.kind == |families|::DISPATCH_RUNTIME_VALUES);
+
+    // Runtime arg with neither symbol nor const expression -> refused.
+    args[1u64] = |families|::CallArgumentSpec {
+        has_static_value: false,
+        static_value: 0u64,
+        symbol_id: 0u64,
+        has_const_expression: false
+    };
+    let invalid_runtime: |families|::ClassifyCallOutcome = |families|::classify_finite_family_call(
+        @params[..],
+        2u64,
+        @args[..],
+        2u64,
+        @enclosing[..],
+        1u64,
+        @roster[..],
+        3u64
+    );
+    assert_true(invalid_runtime.kind == |families|::REFUSE_INVALID_RUNTIME_EXPR);
+}

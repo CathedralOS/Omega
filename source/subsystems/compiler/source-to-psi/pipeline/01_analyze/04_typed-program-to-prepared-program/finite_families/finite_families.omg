@@ -1,0 +1,442 @@
+// Stage 04 (`04_typed-trees-to-prepared-typed-trees`) finite-family specialization & lowering.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/src/passes/specialization/finite_families.rs`.
+
+public const TYPE_REF_OTHER: u64 = 0u64;
+public const TYPE_REF_CONSTRAINED: u64 = 1u64;
+public const TYPE_REF_CALLABLE: u64 = 2u64;
+
+public const DISPATCH_STATIC_ROW: u64 = 0u64;
+public const DISPATCH_RUNTIME_VALUES: u64 = 1u64;
+public const REFUSE_ARITY_MISMATCH: u64 = 2u64;
+public const REFUSE_RUNTIME_FOR_CONST: u64 = 3u64;
+public const REFUSE_NOT_IN_ROSTER: u64 = 4u64;
+public const REFUSE_INVALID_RUNTIME_EXPR: u64 = 5u64;
+
+public data ContractSlotRow [copy] {
+    occupied: bool;
+    record_id: u64;
+    row_start: u64;
+    row_count: u64;
+}
+
+public data IdentityEntryRow [copy] {
+    identity_digest: u64;
+    record_id: u64;
+}
+
+public data IdentityLookupOutcome [copy] {
+    found: bool;
+    insert_slot: u64;
+    record_id: u64;
+}
+
+public data TypeReferenceNodeRow [copy] {
+    kind: u64;
+    base_type_index: u64;
+    contract_id: u64;
+}
+
+public data CallableContractLookup [copy] {
+    found: bool;
+    contract_id: u64;
+}
+
+public data FamilyParameterSpec [copy] {
+    is_const: bool;
+}
+
+public data CallArgumentSpec [copy] {
+    has_static_value: bool;
+    static_value: u64;
+    symbol_id: u64;
+    has_const_expression: bool;
+}
+
+public data ClassifyCallOutcome [copy] {
+    kind: u64;
+    row_index: u64;
+}
+
+public machine contract_table_insert(
+    slots: @mutable [ContractSlotRow],
+    active_count: u64,
+    arena_index: u64,
+    record_id: u64,
+    row_start: u64,
+    row_count: u64
+) -> u64
+    requires arena_index < slots.length
+    requires active_count <= slots.length
+    ensures result <= slots.length
+{
+    let was_occupied: bool = slots[arena_index].occupied;
+    slots[arena_index] = ContractSlotRow {
+        occupied: true,
+        record_id: record_id,
+        row_start: row_start,
+        row_count: row_count
+    };
+    match was_occupied {
+        true -> active_count,
+        false ->
+            match active_count < slots.length {
+                true -> active_count + 1u64,
+                false -> active_count
+            }
+    }
+}
+
+public machine contract_table_contains(
+    slots: @[ContractSlotRow],
+    arena_index: u64
+) -> bool {
+    match arena_index < slots.length {
+        false -> false,
+        true -> slots[arena_index].occupied
+    }
+}
+
+machine identity_partition_point_loop(
+    entries: @[IdentityEntryRow],
+    entry_count: u64,
+    low_index: u64,
+    remaining_span: u64,
+    identity_digest: u64
+) -> u64
+    requires entry_count <= entries.length
+    requires low_index <= entry_count
+    requires remaining_span <= entry_count - low_index
+    ensures result <= entry_count
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < entry_count - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match entries[mid_index].identity_digest < identity_digest {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let right_span: u64 = remaining_minus_one - half_span;
+                            match next_low <= entry_count && right_span <= entry_count - next_low {
+                                true -> identity_partition_point_loop(entries, entry_count, next_low, right_span, identity_digest),
+                                false -> low_index
+                            }
+                        },
+                        false -> identity_partition_point_loop(entries, entry_count, low_index, half_span, identity_digest)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_lowered_identity(
+    entries: @[IdentityEntryRow],
+    entry_count: u64,
+    identity_digest: u64
+) -> IdentityLookupOutcome
+    requires entry_count <= entries.length
+    ensures result.insert_slot <= entry_count
+{
+    let slot: u64 = identity_partition_point_loop(entries, entry_count, 0u64, entry_count, identity_digest);
+    match slot < entry_count {
+        false -> IdentityLookupOutcome { found: false, insert_slot: slot, record_id: 0u64 },
+        true -> {
+            let row: IdentityEntryRow = entries[slot];
+            match row.identity_digest == identity_digest {
+                true -> IdentityLookupOutcome { found: true, insert_slot: slot, record_id: row.record_id },
+                false -> IdentityLookupOutcome { found: false, insert_slot: slot, record_id: 0u64 }
+            }
+        }
+    }
+}
+
+machine shift_identity_rows_right_loop(
+    entries: @mutable [IdentityEntryRow],
+    insert_slot: u64,
+    cursor_index: u64
+)
+    requires cursor_index < entries.length
+    requires insert_slot <= cursor_index
+    terminates by cursor_index - insert_slot
+{
+    match cursor_index > insert_slot {
+        false -> {
+        },
+        true -> {
+            entries[cursor_index] = entries[cursor_index - 1u64];
+            shift_identity_rows_right_loop(entries, insert_slot, cursor_index - 1u64)
+        }
+    }
+}
+
+public machine insert_lowered_identity(
+    entries: @mutable [IdentityEntryRow],
+    entry_count: u64,
+    insert_slot: u64,
+    identity_digest: u64,
+    record_id: u64
+) -> u64
+    requires entry_count < entries.length
+    requires insert_slot <= entry_count
+    ensures result == entry_count + 1u64
+{
+    shift_identity_rows_right_loop(entries, insert_slot, entry_count);
+    entries[insert_slot] = IdentityEntryRow { identity_digest: identity_digest, record_id: record_id };
+    entry_count + 1u64
+}
+
+machine visited_contains_loop(
+    visited: @[u64],
+    visited_count: u64,
+    scan_index: u64,
+    target: u64
+) -> bool
+    requires visited_count <= visited.length
+    requires scan_index <= visited_count
+    terminates by visited_count - scan_index
+{
+    match scan_index < visited_count {
+        false -> false,
+        true ->
+            match visited[scan_index] == target {
+                true -> true,
+                false -> visited_contains_loop(visited, visited_count, scan_index + 1u64, target)
+            }
+    }
+}
+
+machine unwrap_callable_contract_loop(
+    nodes: @[TypeReferenceNodeRow],
+    node_count: u64,
+    carrier_index: u64,
+    visited: @mutable [u64],
+    visited_count: u64,
+    steps_remaining: u64
+) -> CallableContractLookup
+    requires node_count <= nodes.length
+    requires visited_count <= visited.length
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 || carrier_index >= node_count {
+        true -> CallableContractLookup { found: false, contract_id: 0u64 },
+        false ->
+            match visited_contains_loop(visited, visited_count, 0u64, carrier_index) {
+                true -> CallableContractLookup { found: false, contract_id: 0u64 },
+                false -> {
+                    let next_visited_count: u64 = match visited_count < visited.length {
+                        true -> {
+                            visited[visited_count] = carrier_index;
+                            visited_count + 1u64
+                        },
+                        false -> visited_count
+                    };
+                    let node: TypeReferenceNodeRow = nodes[carrier_index];
+                    match node.kind == TYPE_REF_CALLABLE {
+                        true -> CallableContractLookup { found: true, contract_id: node.contract_id },
+                        false ->
+                            match node.kind == TYPE_REF_CONSTRAINED {
+                                true ->
+                                    unwrap_callable_contract_loop(nodes, node_count, node.base_type_index, visited, next_visited_count, steps_remaining - 1u64),
+                                false -> CallableContractLookup { found: false, contract_id: 0u64 }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine unwrap_callable_contract(
+    nodes: @[TypeReferenceNodeRow],
+    node_count: u64,
+    carrier_index: u64
+) -> CallableContractLookup
+    requires node_count <= nodes.length
+{
+    mutable visited: [u64; 32];
+    unwrap_callable_contract_loop(nodes, node_count, carrier_index, @mutable visited[..], 0u64, node_count)
+}
+
+machine symbol_in_slice_loop(
+    symbols: @[u64],
+    symbol_count: u64,
+    scan_index: u64,
+    target_symbol: u64
+) -> bool
+    requires symbol_count <= symbols.length
+    requires scan_index <= symbol_count
+    terminates by symbol_count - scan_index
+{
+    match scan_index < symbol_count {
+        false -> false,
+        true ->
+            match symbols[scan_index] == target_symbol {
+                true -> true,
+                false -> symbol_in_slice_loop(symbols, symbol_count, scan_index + 1u64, target_symbol)
+            }
+    }
+}
+
+machine tuple_equals_roster_row_loop(
+    static_tuple: @[u64],
+    arity: u64,
+    roster_values: @[u64],
+    row_offset: u64,
+    value_index: u64
+) -> bool
+    requires arity <= static_tuple.length
+    requires row_offset <= roster_values.length
+    requires arity <= roster_values.length - row_offset
+    requires value_index <= arity
+    terminates by arity - value_index
+{
+    match value_index < arity {
+        false -> true,
+        true ->
+            match static_tuple[value_index] == roster_values[row_offset + value_index] {
+                false -> false,
+                true -> tuple_equals_roster_row_loop(static_tuple, arity, roster_values, row_offset, value_index + 1u64)
+            }
+    }
+}
+
+machine find_roster_row_loop(
+    static_tuple: @[u64],
+    arity: u64,
+    roster_values: @[u64],
+    roster_row_count: u64,
+    row_index: u64,
+    row_offset: u64
+) -> u64
+    requires arity <= static_tuple.length
+    requires row_index <= roster_row_count
+    requires row_offset <= roster_values.length
+    ensures result <= roster_row_count
+    terminates by roster_row_count - row_index
+{
+    match row_index < roster_row_count {
+        false -> roster_row_count,
+        true ->
+            match arity <= roster_values.length - row_offset {
+                false -> roster_row_count,
+                true ->
+                    match tuple_equals_roster_row_loop(static_tuple, arity, roster_values, row_offset, 0u64) {
+                        true -> row_index,
+                        false -> find_roster_row_loop(static_tuple, arity, roster_values, roster_row_count, row_index + 1u64, row_offset + arity)
+                    }
+            }
+    }
+}
+
+machine classify_arguments_loop(
+    parameters: @[FamilyParameterSpec],
+    arguments: @[CallArgumentSpec],
+    arity: u64,
+    arg_index: u64,
+    enclosing_static_params: @[u64],
+    enclosing_count: u64,
+    static_tuple: @mutable [u64],
+    has_runtime_argument: bool
+) -> u64
+    requires arity <= parameters.length
+    requires arity <= arguments.length
+    requires arity <= static_tuple.length
+    requires arg_index <= arity
+    requires enclosing_count <= enclosing_static_params.length
+    terminates by arity - arg_index
+{
+    match arg_index < arity {
+        false ->
+            match has_runtime_argument {
+                true -> DISPATCH_RUNTIME_VALUES,
+                false -> DISPATCH_STATIC_ROW
+            },
+        true -> {
+            let param: FamilyParameterSpec = parameters[arg_index];
+            let arg: CallArgumentSpec = arguments[arg_index];
+            let is_enclosing: bool = arg.symbol_id > 0u64 && symbol_in_slice_loop(enclosing_static_params, enclosing_count, 0u64, arg.symbol_id);
+            match !arg.has_static_value && param.is_const && !is_enclosing {
+                true -> REFUSE_RUNTIME_FOR_CONST,
+                false ->
+                    match arg.has_static_value {
+                        true -> {
+                            static_tuple[arg_index] = arg.static_value;
+                            classify_arguments_loop(
+                                parameters,
+                                arguments,
+                                arity,
+                                arg_index + 1u64,
+                                enclosing_static_params,
+                                enclosing_count,
+                                static_tuple,
+                                has_runtime_argument
+                            )
+                        },
+                        false ->
+                            match arg.symbol_id > 0u64 || arg.has_const_expression {
+                                false -> REFUSE_INVALID_RUNTIME_EXPR,
+                                true ->
+                                    classify_arguments_loop(
+                                        parameters,
+                                        arguments,
+                                        arity,
+                                        arg_index + 1u64,
+                                        enclosing_static_params,
+                                        enclosing_count,
+                                        static_tuple,
+                                        true
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine classify_finite_family_call(
+    parameters: @[FamilyParameterSpec],
+    parameter_count: u64,
+    arguments: @[CallArgumentSpec],
+    argument_count: u64,
+    enclosing_static_params: @[u64],
+    enclosing_count: u64,
+    roster_values: @[u64],
+    roster_row_count: u64
+) -> ClassifyCallOutcome
+    requires parameter_count <= parameters.length
+    requires parameter_count <= 16u64
+    requires argument_count <= arguments.length
+    requires enclosing_count <= enclosing_static_params.length
+{
+    match argument_count != parameter_count {
+        true -> ClassifyCallOutcome { kind: REFUSE_ARITY_MISMATCH, row_index: 0u64 },
+        false -> {
+            mutable static_tuple: [u64; 16];
+            let classification: u64 = classify_arguments_loop(
+                parameters,
+                arguments,
+                parameter_count,
+                0u64,
+                enclosing_static_params,
+                enclosing_count,
+                @mutable static_tuple[..],
+                false
+            );
+            match classification == DISPATCH_STATIC_ROW {
+                false -> ClassifyCallOutcome { kind: classification, row_index: 0u64 },
+                true -> {
+                    let matched_row: u64 = find_roster_row_loop(@static_tuple[..], parameter_count, roster_values, roster_row_count, 0u64, 0u64);
+                    match matched_row < roster_row_count {
+                        true -> ClassifyCallOutcome { kind: DISPATCH_STATIC_ROW, row_index: matched_row },
+                        false -> ClassifyCallOutcome { kind: REFUSE_NOT_IN_ROSTER, row_index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
