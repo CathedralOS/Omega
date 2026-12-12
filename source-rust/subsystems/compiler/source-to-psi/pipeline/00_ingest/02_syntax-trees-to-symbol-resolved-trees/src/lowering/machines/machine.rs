@@ -51,6 +51,9 @@ mod type_equations {
                 declares_equations: false,
             });
         }
+        for equation in &equations {
+            equation.validate_kind("machine")?;
+        }
         let parameters = syntax.items.type_parameters(machine.type_parameters);
         let requires_argument_recovery = equations
             .iter()
@@ -63,7 +66,6 @@ mod type_equations {
             .collect::<Vec<_>>();
         let mut definitions = Vec::with_capacity(equations.len());
         for equation in equations {
-            equation.validate_kind("machine")?;
             equation.structural_definitions(syntax, &binders, &mut definitions);
         }
         if definitions.is_empty() {
@@ -113,7 +115,7 @@ mod type_equations {
                 members: path,
                 application: path_application,
             } if path_application.is_none() => {
-                let members = syntax.expressions.identifier_path_members(path.to_owned());
+                let members = syntax.expressions.identifier_path_members(*path);
                 TypeReference::Named {
                     supplied_operand_owner: Default::default(),
                     symbol: symbols::SymbolHandle::invalid(),
@@ -174,7 +176,7 @@ use crate::lowering::name::lower_name;
 use crate::lowering::name::lower_names;
 use crate::lowering::state::{
     lower_effect_references, lower_machine_signature_contracts, lower_signature_invokes,
-    lower_state_body, lower_state_node,
+    lower_state_body_by_handle, lower_state_node,
 };
 use crate::lowering::type_reference::lower_child_type_references;
 use crate::source_resolved::expression::ExpressionHandle;
@@ -187,7 +189,7 @@ use crate::source_resolved::state::State;
 use crate::source_selections::CompilerDerivedSelectionPartition;
 use arena::{Handle, HandleSpan};
 use diagnostics::Diagnostic;
-use semantic_vocabulary::RankingViewId;
+use semantic_vocabulary::{ExternalBindingId, ExternalBindingMechanism, RankingViewId};
 use std::mem::replace;
 use symbols::SymbolHandle;
 use syntax::expression::BinaryOperator;
@@ -301,9 +303,16 @@ fn lower_lexical_machine_into(
     let owner = crate::names::runtime_callable_scopes::CallableScopeOwner::Machine(
         lowerer.symbol_resolved_trees.machines.len(),
     );
+    let interface_exposure = machine_interface_exposure(machine);
     lowerer.with_runtime_callable_scope(owner, |lowerer| {
-        lowerer.with_authored_expression_exposure(machine_interface_exposure(machine), |lowerer| {
-            lower_lexical_machine_parts(lowerer, syntax_trees, machine, lexical_parent)
+        lowerer.with_authored_expression_exposure(interface_exposure, |lowerer| {
+            lower_lexical_machine_parts(
+                lowerer,
+                syntax_trees,
+                machine,
+                lexical_parent,
+                interface_exposure,
+            )
         })
     })
 }
@@ -313,6 +322,7 @@ fn lower_lexical_machine_parts(
     syntax_trees: &SyntaxTrees,
     machine: &syntax::item::Machine,
     lexical_parent: Handle<Machine>,
+    interface_exposure: AuthoredDeclarationSelectionExposure,
 ) -> Result<(), Diagnostic> {
     if lexical_parent.is_valid()
         && (machine.is_public
@@ -336,7 +346,6 @@ fn lower_lexical_machine_parts(
         machine,
     );
     lowerer.current_compiler_selection_partition = compiler_selection_partition;
-    let interface_exposure = machine_interface_exposure(machine);
     let states = with_machine_body_scope(
         lowerer,
         syntax_trees,
@@ -381,7 +390,8 @@ fn lower_lexical_machine_parts(
         declares_equations,
     } = type_equations::lower(lowerer, syntax_trees, machine)?;
 
-    let satisfies = lower_machine_trait_conformances(lowerer, syntax_trees, machine.satisfies)?;
+    let (satisfies, external_via) =
+        lower_machine_trait_conformances(lowerer, syntax_trees, machine.satisfies)?;
     let conformance_bounds =
         lower_generic_conformance_bounds(lowerer, syntax_trees, &machine.conformance_bounds)?;
     let ranking_subjects =
@@ -420,32 +430,10 @@ fn lower_lexical_machine_parts(
         // typing and receiving still authenticate its full numeric contract.
         source_declarations::MachineSupplyMode::TopLevelRequirement
     } else if machine.bodyless {
-        let mut via_binding = None;
-        let mut has_via_expression = false;
-        for clause in syntax_items(syntax_trees).satisfies_clauses(machine.satisfies) {
-            if via_binding.is_none()
-                && let Some(binding) = &clause.via
-            {
-                via_binding = Some(binding);
-            }
-            if clause.via_expression.is_valid() {
-                has_via_expression = true;
-            }
-            if via_binding.is_some() && has_via_expression {
-                break;
-            }
-        }
-        if via_binding.is_some() || has_via_expression {
-            let (binding, mechanism) = via_binding
-                .map(|value| {
-                    let identity = external_binding_identity(syntax_trees, value);
-                    let mechanism = identity.mechanism();
-                    let binding = lowerer
-                        .symbol_resolved_trees
-                        .external_bindings
-                        .intern(identity);
-                    (Some(binding), Some(mechanism))
-                })
+        if external_via.first_binding.is_some() || external_via.has_via_expression {
+            let (binding, mechanism) = external_via
+                .first_binding
+                .map(|(binding, mechanism)| (Some(binding), Some(mechanism)))
                 .unwrap_or((None, None));
             source_declarations::MachineSupplyMode::ExternalRealization { binding, mechanism }
         } else if machine.boundary {
@@ -588,14 +576,10 @@ pub(crate) fn complete_machine_body(
     let inputs = crate::lowering::type_inputs::TypeInputScope::new(lowerer);
     with_pending_machine_scope(lowerer, syntax, pending, |lowerer| {
         for &(state_handle, syntax_state) in pending.states.iter() {
-            let state = lowerer
-                .symbol_resolved_trees
-                .machine_state(state_handle)
-                .clone();
-            let statements = lower_state_body(
+            let statements = lower_state_body_by_handle(
                 lowerer,
                 syntax,
-                &state,
+                state_handle,
                 syntax.items.state(syntax_state).statements,
             )?;
             lowerer
@@ -799,7 +783,7 @@ fn render_ranked_subject(
             members: path,
             application: path_application,
         } if path_application.is_none() => syntax_expressions(syntax_trees)
-            .identifier_path_members(path.to_owned())
+            .identifier_path_members(*path)
             .joined_path_with_in(syntax_trees, "."),
         ExpressionNode::Member(member) => format!(
             "{}.{}",
@@ -872,30 +856,43 @@ fn lower_ranking_expressions(
     Ok(expression_table(lowerer).insert_expression_handles(lowered))
 }
 
+#[derive(Default)]
+struct FirstExternalVia {
+    first_binding: Option<(ExternalBindingId, ExternalBindingMechanism)>,
+    has_via_expression: bool,
+}
+
 fn lower_machine_trait_conformances(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
     satisfies: HandleSpan<SatisfiesClause>,
-) -> Result<HandleSpan<TraitConformance>, Diagnostic> {
+) -> Result<(HandleSpan<TraitConformance>, FirstExternalVia), Diagnostic> {
     if satisfies.is_empty() {
-        return Ok(HandleSpan::empty());
+        return Ok((HandleSpan::empty(), FirstExternalVia::default()));
     }
     let mut span = HandleSpan::empty();
+    let mut external_via = FirstExternalVia::default();
 
     for clause in syntax_trees.items.satisfies_clauses(satisfies) {
         let arguments = lower_child_type_references(lowerer, syntax_trees, clause.arguments)?;
         let external_binding = clause.via.as_ref().map(|binding| {
-            lowerer
+            let identity = external_binding_identity(syntax_trees, binding);
+            let mechanism = identity.mechanism();
+            let interned = lowerer
                 .symbol_resolved_trees
                 .external_bindings
-                .intern(external_binding_identity(syntax_trees, binding))
+                .intern(identity);
+            if external_via.first_binding.is_none() {
+                external_via.first_binding = Some((interned, mechanism));
+            }
+            interned
         });
-        let via_expression = clause
-            .via_expression
-            .is_valid()
-            .then(|| lower_expression_into_table(lowerer, syntax_trees, clause.via_expression))
-            .transpose()?
-            .unwrap_or_else(ExpressionHandle::invalid);
+        let via_expression = if clause.via_expression.is_valid() {
+            external_via.has_via_expression = true;
+            lower_expression_into_table(lowerer, syntax_trees, clause.via_expression)?
+        } else {
+            ExpressionHandle::invalid()
+        };
         lowerer
             .symbol_resolved_trees
             .tables
@@ -923,7 +920,7 @@ fn lower_machine_trait_conformances(
             );
     }
 
-    Ok(span)
+    Ok((span, external_via))
 }
 
 fn external_binding_identity(
@@ -953,6 +950,9 @@ fn lower_machine_states(
     states: HandleSpan<StateHandle>,
     is_public: bool,
 ) -> Result<HandleSpan<Handle<State>>, Diagnostic> {
+    if states.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let mut span = HandleSpan::empty();
 
     for (ordinal, state) in syntax_trees.items.state_handles(states).iter().enumerate() {

@@ -511,3 +511,39 @@ public machine test_origin_cursor_linear_matching()
     assert_equal_u32(m3.origin_id, 300u32);
     assert_equal_u32(m3.next_cursor, 2u32);
 }
+
+// 8. Single-pass satisfies external-via summary retains the first binding and detects via expressions.
+public machine test_single_pass_external_via_summary()
+    satisfies Stage02MachineLoweringTests::run
+    crashes? Trap
+{
+    let empty_ids: [u32; 0] = [];
+    let empty_exprs: [bool; 0] = [];
+    let s_empty: |ml|::ExternalViaSummary = |ml|::collect_first_external_via(@empty_ids[..], @empty_exprs[..]);
+    assert_equal_bool(s_empty.has_binding, false);
+    assert_equal_u32(s_empty.first_binding_id, |ml|::NO_EXTERNAL_BINDING_ID);
+    assert_equal_bool(s_empty.has_via_expression, false);
+
+    let ids: [u32; 3] = [|ml|::NO_EXTERNAL_BINDING_ID, 42u32, 99u32];
+    let exprs: [bool; 3] = [false, false, true];
+    let s_mixed: |ml|::ExternalViaSummary = |ml|::collect_first_external_via(@ids[..], @exprs[..]);
+    assert_equal_bool(s_mixed.has_binding, true);
+    assert_equal_u32(s_mixed.first_binding_id, 42u32);
+    assert_equal_bool(s_mixed.has_via_expression, true);
+
+    let expr_only_ids: [u32; 2] = [|ml|::NO_EXTERNAL_BINDING_ID, |ml|::NO_EXTERNAL_BINDING_ID];
+    let expr_only_flags: [bool; 2] = [true, false];
+    let s_expr: |ml|::ExternalViaSummary = |ml|::collect_first_external_via(@expr_only_ids[..], @expr_only_flags[..]);
+    assert_equal_bool(s_expr.has_binding, false);
+    assert_equal_bool(s_expr.has_via_expression, true);
+}
+
+// 9. Empty-body states skip entering state scope and copying boundary parameter names.
+public machine test_state_body_scope_empty_fast_path()
+    satisfies Stage02MachineLoweringTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|ml|::should_enter_state_scope_for_body(0u64), false);
+    assert_equal_bool(|ml|::should_enter_state_scope_for_body(1u64), true);
+    assert_equal_bool(|ml|::should_enter_state_scope_for_body(5u64), true);
+}
