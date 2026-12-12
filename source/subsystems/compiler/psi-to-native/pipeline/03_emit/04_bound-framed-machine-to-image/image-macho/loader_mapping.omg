@@ -212,7 +212,11 @@ machine align_checked(
     match alignment == 0u64 {
         true -> AlignResult { ok: false, value: 0u64 },
         false -> {
-            let rem: u64 = value % alignment;
+            let mask: u64 = alignment - 1u64;
+            let rem: u64 = match (alignment & mask) == 0u64 {
+                true -> value & mask,
+                false -> value % alignment
+            };
             match rem == 0u64 {
                 true -> AlignResult { ok: true, value: value },
                 false -> {
@@ -234,26 +238,7 @@ machine pow2_u64(
 {
     match shift >= 64u32 {
         true -> AlignResult { ok: false, value: 0u64 },
-        false -> AlignResult { ok: true, value: loop (1u64, 0u32, shift) }
-    }
-
-    machine loop(
-        acc: u64,
-        i: u32,
-        target: u32
-    ) -> u64
-        requires i <= target && target < 64u32
-        reaches none
-        terminates by target -i
-    {
-        transition i < target {
-            false -> acc,
-            true ->
-                match acc <= 9223372036854775807u64 {
-                    true -> loop (acc * 2u64, i + 1u32, target),
-                    false -> 0u64
-                }
-        }
+        false -> AlignResult { ok: true, value: 1u64 << (shift as u64) }
     }
 }
 
@@ -264,7 +249,7 @@ machine read_segment(
     protection: u32,
     page_size: u64
 ) -> SegmentInfo
-    requires cmd_size <= bytes.length && cmd_start <= bytes.length - cmd_size && page_size >= 1u64
+    requires cmd_size <= bytes.length && cmd_start <= bytes.length - cmd_size && (page_size == 0x4000u64 || page_size == 0x1000u64)
     reaches none
 {
     match cmd_size < 72u64 || bytes.length < 72u64 || cmd_start > bytes.length - 72u64 {
@@ -283,8 +268,9 @@ machine read_segment(
                             let mem_sz: u64 = read_le_u64(bytes, cmd_start + 32u64);
                             let file_off: u64 = read_le_u64(bytes, cmd_start + 40u64);
                             let file_sz: u64 = read_le_u64(bytes, cmd_start + 48u64);
-                            match (addr % page_size) != 0u64 || (mem_sz % page_size) != 0u64 || (file_off % page_size) != 0u64 || file_sz > mem_sz
-                                    || file_sz > bytes.length || file_off > bytes.length - file_sz || mem_sz > 18446744073709551615u64 - addr {
+                            let page_mask: u64 = page_size - 1u64;
+                            match ((addr | mem_sz | file_off) & page_mask) != 0u64 || file_sz > mem_sz || file_sz > bytes.length || file_off > bytes.length - file_sz
+                                    || mem_sz > 18446744073709551615u64 - addr {
                                 true -> empty_segment(),
                                 false ->
                                     SegmentInfo {
@@ -356,7 +342,7 @@ public machine validate_macho_executable_mapping(
                 false -> {
                     let cmd_count: u64 = read_le_u32(bytes, 16u64) as u64;
                     let cmds_size: u64 = read_le_u32(bytes, 20u64) as u64;
-                    match cmds_size > bytes.length - 32u64 || cmd_count > cmds_size / 8u64 {
+                    match cmds_size > bytes.length - 32u64 || cmd_count >(cmds_size >> 3u64) {
                         true -> MAP_ERR_INVALID,
                         false -> {
                             let cmds_end: u64 = 32u64 + cmds_size;
@@ -393,7 +379,7 @@ public machine validate_macho_executable_mapping(
         page_size: u64,
         st: ScanState
     ) -> ScanState
-        requires idx <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length && page_size >= 1u64
+        requires idx <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length && (page_size == 0x4000u64 || page_size == 0x1000u64)
         reaches none
         terminates by cmd_count - idx
     {
@@ -456,55 +442,61 @@ public machine validate_macho_executable_mapping(
                 && cursor <= bytes.length - sz
                 && bytes.length >= 8u64
                 && cursor <= bytes.length - 8u64
-                && page_size >= 1u64
+                && (page_size == 0x4000u64 || page_size == 0x1000u64)
             reaches none
         {
-            let name_off: u64 = cursor + 8u64;
-            let is_pz: bool = bytes_eq_at(bytes, name_off, "__PAGEZERO\0\0\0\0\0\0", 0u64, 16u64);
-            let is_tx: bool = bytes_eq_at(bytes, name_off, "__TEXT\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64);
-            let is_da: bool = bytes_eq_at(bytes, name_off, "__DATA\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64);
-            let is_le: bool = bytes_eq_at(bytes, name_off, "__LINKEDIT\0\0\0\0\0\0", 0u64, 16u64);
-            match is_pz {
-                true -> {
-                    let seg: SegmentInfo = read_segment(bytes, cursor, sz, 0u32, page_size);
-                    match !seg.present || st.pagezero.present {
-                        true -> fail_state(),
-                        false ->
-                            ScanState {
-                                ok: true,
-                                pagezero: seg,
-                                text: st.text,
-                                data_seg: st.data_seg,
-                                linkedit: st.linkedit,
-                                singletons: st.singletons,
-                                dylib_count: st.dylib_count,
-                                has_entry: st.has_entry,
-                                entry_file_offset: st.entry_file_offset
-                            }
-                    }
-                },
-                false ->
-                    match is_tx {
-                        true -> {
-                            let seg: SegmentInfo = read_segment(bytes, cursor, sz, 5u32, page_size);
-                            match !seg.present || st.text.present {
-                                true -> fail_state(),
-                                false ->
-                                    ScanState {
-                                        ok: true,
-                                        pagezero: st.pagezero,
-                                        text: seg,
-                                        data_seg: st.data_seg,
-                                        linkedit: st.linkedit,
-                                        singletons: st.singletons,
-                                        dylib_count: st.dylib_count,
-                                        has_entry: st.has_entry,
-                                        entry_file_offset: st.entry_file_offset
+            match sz < 24u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
+                true -> fail_state(),
+                false -> {
+                    let name_off: u64 = cursor + 8u64;
+                    match bytes[name_off + 2u64] {
+                        0x50u8 ->
+                            match bytes_eq_at(bytes, name_off, "__PAGEZERO\0\0\0\0\0\0", 0u64, 16u64) {
+                                false -> fail_state(),
+                                true -> {
+                                    let seg: SegmentInfo = read_segment(bytes, cursor, sz, 0u32, page_size);
+                                    match !seg.present || st.pagezero.present {
+                                        true -> fail_state(),
+                                        false ->
+                                            ScanState {
+                                                ok: true,
+                                                pagezero: seg,
+                                                text: st.text,
+                                                data_seg: st.data_seg,
+                                                linkedit: st.linkedit,
+                                                singletons: st.singletons,
+                                                dylib_count: st.dylib_count,
+                                                has_entry: st.has_entry,
+                                                entry_file_offset: st.entry_file_offset
+                                            }
                                     }
-                            }
-                        },
-                        false ->
-                            match is_da {
+                                }
+                            },
+                        0x54u8 ->
+                            match bytes_eq_at(bytes, name_off, "__TEXT\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64) {
+                                false -> fail_state(),
+                                true -> {
+                                    let seg: SegmentInfo = read_segment(bytes, cursor, sz, 5u32, page_size);
+                                    match !seg.present || st.text.present {
+                                        true -> fail_state(),
+                                        false ->
+                                            ScanState {
+                                                ok: true,
+                                                pagezero: st.pagezero,
+                                                text: seg,
+                                                data_seg: st.data_seg,
+                                                linkedit: st.linkedit,
+                                                singletons: st.singletons,
+                                                dylib_count: st.dylib_count,
+                                                has_entry: st.has_entry,
+                                                entry_file_offset: st.entry_file_offset
+                                            }
+                                    }
+                                }
+                            },
+                        0x44u8 ->
+                            match bytes_eq_at(bytes, name_off, "__DATA\0\0\0\0\0\0\0\0\0\0", 0u64, 16u64) {
+                                false -> fail_state(),
                                 true -> {
                                     let seg: SegmentInfo = read_segment(bytes, cursor, sz, 3u32, page_size);
                                     match !seg.present || st.data_seg.present {
@@ -522,31 +514,33 @@ public machine validate_macho_executable_mapping(
                                                 entry_file_offset: st.entry_file_offset
                                             }
                                     }
-                                },
-                                false ->
-                                    match is_le {
-                                        true -> {
-                                            let seg: SegmentInfo = read_segment(bytes, cursor, sz, 1u32, page_size);
-                                            match !seg.present || st.linkedit.present {
-                                                true -> fail_state(),
-                                                false ->
-                                                    ScanState {
-                                                        ok: true,
-                                                        pagezero: st.pagezero,
-                                                        text: st.text,
-                                                        data_seg: st.data_seg,
-                                                        linkedit: seg,
-                                                        singletons: st.singletons,
-                                                        dylib_count: st.dylib_count,
-                                                        has_entry: st.has_entry,
-                                                        entry_file_offset: st.entry_file_offset
-                                                    }
+                                }
+                            },
+                        0x4cu8 ->
+                            match bytes_eq_at(bytes, name_off, "__LINKEDIT\0\0\0\0\0\0", 0u64, 16u64) {
+                                false -> fail_state(),
+                                true -> {
+                                    let seg: SegmentInfo = read_segment(bytes, cursor, sz, 1u32, page_size);
+                                    match !seg.present || st.linkedit.present {
+                                        true -> fail_state(),
+                                        false ->
+                                            ScanState {
+                                                ok: true,
+                                                pagezero: st.pagezero,
+                                                text: st.text,
+                                                data_seg: st.data_seg,
+                                                linkedit: seg,
+                                                singletons: st.singletons,
+                                                dylib_count: st.dylib_count,
+                                                has_entry: st.has_entry,
+                                                entry_file_offset: st.entry_file_offset
                                             }
-                                        },
-                                        false -> fail_state()
                                     }
-                            }
+                                }
+                            },
+                        _ -> fail_state()
                     }
+                }
             }
         }
 
@@ -606,7 +600,7 @@ public machine validate_macho_executable_mapping(
                                     match nsyms == 0u64 {
                                         true -> symoff == 0u64 && stroff == 0u64 && strsize == 0u64,
                                         false -> {
-                                            let sym_bytes: u64 = nsyms * 16u64;
+                                            let sym_bytes: u64 = nsyms << 4u64;
                                             sym_bytes <= bytes.length && symoff <= bytes.length - sym_bytes && strsize <= bytes.length && stroff <= bytes.length - strsize
                                         }
                                     }
@@ -697,8 +691,8 @@ public machine validate_macho_executable_mapping(
                         0x80000400u32
                     ) || bytes.length < 56u64 || tx.sections_start > bytes.length - 56u64 || read_le_u32(bytes, tx.sections_start + 52u64) != 2u32
                         || !bytes_eq_at(bytes, text_file, final_text, 0u64, final_text.length) || !st.has_entry || st.entry_file_offset < text_file
-                        || final_text.length > 18446744073709551615u64 - text_file || st.entry_file_offset >= text_file + final_text.length || entry_align == 0u64
-                        || (st.entry_file_offset % entry_align) != 0u64 || tx.memory_size > 18446744073709551615u64 - tx.address {
+                        || final_text.length > 18446744073709551615u64 - text_file || st.entry_file_offset >= text_file + final_text.length || (st.entry_file_offset & (entry_align - 1u64)) != 0u64
+                        || tx.memory_size > 18446744073709551615u64 - tx.address {
                     true -> MAP_ERR_INVALID,
                     false -> {
                         let text_end: u64 = tx.address + tx.memory_size;

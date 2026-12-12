@@ -7,7 +7,6 @@ with SHA-256 and binding the caller-supplied signing identifier.
 
 use wire::crypto::sha256::Sha256;
 
-use crate::file_layout::bytes::{write_be_u32, write_be_u64};
 use crate::file_layout::layout::align_to;
 use crate::isa::MachoIsa;
 
@@ -77,73 +76,101 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
     let layout = CodeSignatureLayout::for_code_limit(code_limit, identifier, isa);
 
     let mut bytes = Vec::with_capacity(layout.blob_length());
-    macro_rules! write32 {
-        ($value:expr $(,)?) => {
-            write_be_u32(&mut bytes, $value)
-        };
-    }
-    write_be_u32(&mut bytes, 0xfade0cc0);
-    write32!(u32::try_from(layout.super_blob_length).expect("code signature size overflow"));
-    write_be_u32(&mut bytes, 3);
-    write_be_u32(&mut bytes, 0);
-    write32!(u32::try_from(layout.code_directory_offset).expect("CodeDirectory offset overflow"));
-    write_be_u32(&mut bytes, 2);
-    write32!(u32::try_from(layout.requirements_offset).expect("requirements offset overflow"));
-    write_be_u32(&mut bytes, 0x10000);
-    write32!(u32::try_from(layout.entitlements_offset).expect("entitlements offset overflow"));
+    let mut header = [0u8; 36 + CODE_DIRECTORY_HEADER_SIZE];
+    header[0..4].copy_from_slice(&0xfade_0cc0u32.to_be_bytes());
+    header[4..8].copy_from_slice(
+        &u32::try_from(layout.super_blob_length)
+            .expect("code signature size overflow")
+            .to_be_bytes(),
+    );
+    header[8..12].copy_from_slice(&3u32.to_be_bytes());
+    header[16..20].copy_from_slice(
+        &u32::try_from(layout.code_directory_offset)
+            .expect("CodeDirectory offset overflow")
+            .to_be_bytes(),
+    );
+    header[20..24].copy_from_slice(&2u32.to_be_bytes());
+    header[24..28].copy_from_slice(
+        &u32::try_from(layout.requirements_offset)
+            .expect("requirements offset overflow")
+            .to_be_bytes(),
+    );
+    header[28..32].copy_from_slice(&0x1_0000u32.to_be_bytes());
+    header[32..36].copy_from_slice(
+        &u32::try_from(layout.entitlements_offset)
+            .expect("entitlements offset overflow")
+            .to_be_bytes(),
+    );
 
-    let code_directory_start = bytes.len();
-    write_be_u32(&mut bytes, 0xfade0c02);
-    write32!(u32::try_from(layout.code_directory_length).expect("CodeDirectory size overflow"));
-    write_be_u32(&mut bytes, 0x20400);
-    write_be_u32(&mut bytes, 0x2);
-    write32!(u32::try_from(layout.hash_offset).expect("CodeDirectory hash offset overflow"));
-    write32!(
-        u32::try_from(layout.identifier_offset).expect("CodeDirectory identifier offset overflow")
+    let code_directory_start = 36usize;
+    header[36..40].copy_from_slice(&0xfade_0c02u32.to_be_bytes());
+    header[40..44].copy_from_slice(
+        &u32::try_from(layout.code_directory_length)
+            .expect("CodeDirectory size overflow")
+            .to_be_bytes(),
     );
-    write32!(u32::try_from(SPECIAL_SLOT_COUNT).expect("CodeDirectory special slot count overflow"));
-    write32!(u32::try_from(layout.page_count).expect("CodeDirectory page count overflow"));
-    write32!(u32::try_from(code_limit).expect("CodeDirectory code limit overflow"));
-    bytes.push(32);
-    bytes.push(2);
-    bytes.push(0);
-    bytes.push(isa.code_signature_page_power());
-    write_be_u32(&mut bytes, 0);
-    write_be_u32(&mut bytes, 0);
-    write_be_u32(&mut bytes, 0);
-    write_be_u32(&mut bytes, 0);
-    write_be_u64(
-        &mut bytes,
-        u64::try_from(code_limit).expect("CodeDirectory code limit overflow"),
+    header[44..48].copy_from_slice(&0x2_0400u32.to_be_bytes());
+    header[48..52].copy_from_slice(&0x2u32.to_be_bytes());
+    header[52..56].copy_from_slice(
+        &u32::try_from(layout.hash_offset)
+            .expect("CodeDirectory hash offset overflow")
+            .to_be_bytes(),
     );
-    write_be_u64(&mut bytes, 0);
-    write_be_u64(
-        &mut bytes,
-        u64::try_from(executable_segment_limit).expect("CodeDirectory exec segment limit overflow"),
+    header[56..60].copy_from_slice(
+        &u32::try_from(layout.identifier_offset)
+            .expect("CodeDirectory identifier offset overflow")
+            .to_be_bytes(),
     );
-    write_be_u64(&mut bytes, u64::from(main_binary));
+    header[60..64].copy_from_slice(
+        &u32::try_from(SPECIAL_SLOT_COUNT)
+            .expect("CodeDirectory special slot count overflow")
+            .to_be_bytes(),
+    );
+    header[64..68].copy_from_slice(
+        &u32::try_from(layout.page_count)
+            .expect("CodeDirectory page count overflow")
+            .to_be_bytes(),
+    );
+    header[68..72].copy_from_slice(
+        &u32::try_from(code_limit)
+            .expect("CodeDirectory code limit overflow")
+            .to_be_bytes(),
+    );
+    header[72] = 32;
+    header[73] = 2;
+    header[75] = isa.code_signature_page_power();
+    header[92..100].copy_from_slice(
+        &u64::try_from(code_limit)
+            .expect("CodeDirectory code limit overflow")
+            .to_be_bytes(),
+    );
+    header[108..116].copy_from_slice(
+        &u64::try_from(executable_segment_limit)
+            .expect("CodeDirectory exec segment limit overflow")
+            .to_be_bytes(),
+    );
+    header[116..124].copy_from_slice(&u64::from(main_binary).to_be_bytes());
+    bytes.extend_from_slice(&header);
     debug_assert_eq!(bytes.len(), code_directory_start + layout.identifier_offset);
 
-    bytes.extend(identifier.as_bytes());
+    bytes.extend_from_slice(identifier.as_bytes());
     bytes.push(0);
     bytes.resize(code_directory_start + layout.special_hash_offset, 0);
 
     let requirements = requirements_blob();
-    bytes.extend(EMPTY_REQUIREMENTS_SHA256);
-    bytes.extend([0u8; 32]);
+    bytes.extend_from_slice(&EMPTY_REQUIREMENTS_SHA256);
+    bytes.extend_from_slice(&[0u8; 32]);
     debug_assert_eq!(bytes.len(), code_directory_start + layout.hash_offset);
 
-    for page_index in 0..layout.page_count {
-        let start = page_index * layout.page_size;
-        let end = (start + layout.page_size).min(code_limit);
-        let digest = Sha256::digest(&code_bytes[start..end]);
-        bytes.extend(digest);
+    for page in code_bytes.chunks(layout.page_size) {
+        let digest = Sha256::digest(page);
+        bytes.extend_from_slice(&digest);
     }
     debug_assert_eq!(bytes.len(), layout.requirements_offset);
 
-    bytes.extend(requirements);
+    bytes.extend_from_slice(requirements);
     debug_assert_eq!(bytes.len(), layout.entitlements_offset);
-    bytes.extend(empty_entitlements_blob());
+    bytes.extend_from_slice(empty_entitlements_blob());
     bytes.resize(layout.blob_length(), 0);
     bytes
 }
