@@ -1968,6 +1968,29 @@ machine lower_qualified_domain_membership(
     require_true(!lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && !ir.ok);
 }
 
+machine lower_qualified_guard_before_arms(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine compare(steps: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping) -> bool { transition steps > best { true -> true, _ -> false } }";
+    require_true(|index|::scan_file(valid, ts, prog));
+    let valid_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(valid, prog, mono, valid_id, ts, ir) && ir.ok);
+    mutable checker: |cst|::CheckState;
+    require_true(|chk|::check_machine(prog, ir, @mutable checker));
+
+    let invalid: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine compare(steps: u64 in |numeric_policy|::Wrapping, best: u32 in |numeric_policy|::Wrapping) -> bool { transition steps > best { true -> true, _ -> false } }";
+    require_true(|index|::scan_file(invalid, ts, prog));
+    let invalid_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(invalid, prog, mono, invalid_id, ts, ir) && !ir.ok);
+}
+
 machine lower_contract_wrapping_arithmetic(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

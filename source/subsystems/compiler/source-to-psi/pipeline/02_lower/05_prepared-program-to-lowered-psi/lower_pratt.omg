@@ -7493,8 +7493,10 @@ machine pratt_expect_atom(
             ts,
             i
         ) == |lex|::TOK_BLOCKS) && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LPAREN;
-        let is_var_ref: bool = is_plain_id && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LBRACE && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_DOT
-            && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LBRACKET && |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i)) > 0;
+        // A local before the opening brace of transition arms still has
+        // its declared type. Only an unresolved name can start a record here.
+        let is_var_ref: bool = is_plain_id && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_DOT && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LBRACKET
+            && |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i)) > 0;
         let a_exp: u16 = match is_var_ref {
             true -> |psi|::TY_NONE,
             _ ->

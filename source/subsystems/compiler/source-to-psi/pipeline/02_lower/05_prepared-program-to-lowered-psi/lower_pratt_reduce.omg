@@ -448,7 +448,9 @@ public machine pratt_reduce_frame(
         let l_mask: u64 = |psi|::type_domain_mask(prog, lty);
         let r_mask: u64 = |psi|::type_domain_mask(prog, rty);
         let comb: u64 = l_mask | r_mask;
-        let same_or_int: bool = l_base == r_base || (|lcor|::is_int_type(l_base) && |lcor|::is_int_type(r_base));
+        // Cross-carrier integer comparisons are builtins only for plain
+        // operands. Core policy overloads require the same carrier.
+        let same_or_int: bool = l_base == r_base || (comb == 0 && |lcor|::is_int_type(l_base) && |lcor|::is_int_type(r_base));
         same_or_int && !|arena|::has_policy_conflict(comb) && (l_mask == 0 || r_mask == 0 || l_mask == r_mask)
     }
 
