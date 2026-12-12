@@ -2365,6 +2365,26 @@ public machine x64_alu_rr(
     |xops|::push_u8(out, |xops|::x64_rex_w(src, dst)) && |xops|::push_u8(out, op_byte) && |xops|::push_u8(out, |xops|::x64_modrm_rr(src, dst))
 }
 
+public machine x64_imul_ri(
+    out: @mutable |obuf|::OutputBuffer,
+    destination: u8,
+    source: u8,
+    factor: u64
+) -> bool {
+    let short: bool = |ra|::fits_simm8(factor);
+    let opcode: u8 = match short {
+        true -> 107,
+        _ -> 105
+    };
+    |ra|::fits_simm32(factor) && |xops|::push_u8(out, |xops|::x64_rex_w(destination, source)) && |xops|::push_u8(out, opcode) && |xops|::push_u8(
+        out,
+        |xops|::x64_modrm_rr(destination, source)
+    ) && match short {
+        true -> |xops|::push_u8(out, (factor & 255) as u8),
+        _ -> |xops|::push_u32_le(out, (factor & 4294967295) as u32)
+    }
+}
+
 public machine x64_imul_rr(
     out: @mutable |obuf|::OutputBuffer,
     dst: u8,
