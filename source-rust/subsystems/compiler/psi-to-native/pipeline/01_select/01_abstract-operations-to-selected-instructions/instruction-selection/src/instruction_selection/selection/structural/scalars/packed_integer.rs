@@ -1930,6 +1930,9 @@ pub(crate) fn emit(
         .map_err(|_| invalid())?;
     let mut inputs = Vec::with_capacity(input_specs.len());
     for (index, (argument, expected_bytes)) in input_specs.into_iter().enumerate() {
+        if argument.access != StructuralAccess::SharedBorrow || argument.place == result.place {
+            return Err(invalid());
+        }
         let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
         let (_, selected) =
             terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
@@ -2030,10 +2033,7 @@ pub(crate) fn emit(
             _ => unreachable!(),
         }
         let shape = geometry.shape(selected.id).map_err(|_| invalid())?;
-        if argument.access != StructuralAccess::SharedBorrow
-            || argument.place == result.place
-            || shape.byte_size != expected_bytes
-        {
+        if shape.byte_size != expected_bytes {
             return Err(invalid());
         }
         if argument.path.is_empty()
@@ -2089,17 +2089,26 @@ pub(crate) fn emit(
         && all_inputs_loadable
         && let Some((reg_kind, reg_key)) = packed_reg_equivalent(kind, &builder.constraints.keys)
     {
-        let keys = builder.constraints.keys.clone();
+        let packed_load_128 = builder.constraints.keys.packed_load_128;
+        let packed_load_64_zero_extend = builder.constraints.keys.packed_load_64_zero_extend;
+        let packed_load_32_zero_extend = builder.constraints.keys.packed_load_32_zero_extend;
+        let packed_store_128 = builder.constraints.keys.packed_store_128;
+        let packed_store_64 = builder.constraints.keys.packed_store_64;
+        let packed_store_32 = builder.constraints.keys.packed_store_32;
+        let packed_to_gpr64 = builder.constraints.keys.packed_to_gpr64;
+        let packed_high_to_gpr64 = builder.constraints.keys.packed_high_to_gpr64;
+        let gpr_store = builder.constraints.keys.store;
+        let copy_i64 = builder.constraints.keys.copy_i64;
         let can_load_all = inputs.iter().all(|input| match input {
             PackedInput::Vector(_) => true,
-            PackedInput::Memory { bytes: 16, .. } => keys.packed_load_128.is_some(),
-            PackedInput::Memory { bytes: 8, .. } => keys.packed_load_64_zero_extend.is_some(),
-            PackedInput::Memory { bytes: 4, .. } => keys.packed_load_32_zero_extend.is_some(),
+            PackedInput::Memory { bytes: 16, .. } => packed_load_128.is_some(),
+            PackedInput::Memory { bytes: 8, .. } => packed_load_64_zero_extend.is_some(),
+            PackedInput::Memory { bytes: 4, .. } => packed_load_32_zero_extend.is_some(),
             PackedInput::Memory { .. } => false,
         });
         let returns_in_gprs = can_load_all
-            && keys.packed_to_gpr64.is_some()
-            && (result_shape.byte_size != 16 || keys.packed_high_to_gpr64.is_some())
+            && packed_to_gpr64.is_some()
+            && (result_shape.byte_size != 16 || packed_high_to_gpr64.is_some())
             && builder
                 .transport
                 .place_aliasing
@@ -2114,12 +2123,12 @@ pub(crate) fn emit(
             && result_shape.byte_size == 16
             && result.claims.is_empty()
             && result.qualification_establishments.is_empty()
-            && keys.packed_load_128.is_some()
-            && keys.packed_load_64_zero_extend.is_some()
-            && keys.packed_load_32_zero_extend.is_some()
-            && keys.packed_store_128.is_some()
-            && keys.packed_store_64.is_some()
-            && keys.packed_store_32.is_some()
+            && packed_load_128.is_some()
+            && packed_load_64_zero_extend.is_some()
+            && packed_load_32_zero_extend.is_some()
+            && packed_store_128.is_some()
+            && packed_store_64.is_some()
+            && packed_store_32.is_some()
             && builder
                 .transport
                 .place_aliasing
@@ -2132,15 +2141,15 @@ pub(crate) fn emit(
                             inst,
                             target,
                             result_shape.byte_size,
-                            &keys,
+                            &builder.constraints.keys,
                             target_env,
                         )
                     },
                 );
         let store_key = match result_shape.byte_size {
-            16 => keys.packed_store_128,
-            8 => keys.packed_store_64,
-            4 => keys.packed_store_32,
+            16 => packed_store_128,
+            8 => packed_store_64,
+            4 => packed_store_32,
             _ => None,
         };
         let force_register_path = matches!(
@@ -2218,10 +2227,14 @@ pub(crate) fn emit(
             || ((any_vector_input || force_register_path) && can_load_all && store_key.is_some())
         {
             let vec_ty = vec_u128_scalar_type();
-            let mut vec_operands = Vec::with_capacity(inputs.len() + 1);
+            let mut vec_operands = [VirtualRegisterId(0); 4];
+            let mut vec_len = 0usize;
             for input in &inputs {
                 match *input {
-                    PackedInput::Vector(v) => vec_operands.push(v),
+                    PackedInput::Vector(v) => {
+                        vec_operands[vec_len] = v;
+                        vec_len += 1;
+                    }
                     PackedInput::Memory {
                         pointer,
                         place,
@@ -2231,15 +2244,15 @@ pub(crate) fn emit(
                         let (load_kind, load_key) = match bytes {
                             16 => (
                                 SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                                keys.packed_load_128.ok_or_else(invalid)?,
+                                packed_load_128.ok_or_else(invalid)?,
                             ),
                             8 => (
                                 SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset: 0 },
-                                keys.packed_load_64_zero_extend.ok_or_else(invalid)?,
+                                packed_load_64_zero_extend.ok_or_else(invalid)?,
                             ),
                             4 => (
                                 SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset: 0 },
-                                keys.packed_load_32_zero_extend.ok_or_else(invalid)?,
+                                packed_load_32_zero_extend.ok_or_else(invalid)?,
                             ),
                             _ => return Err(invalid()),
                         };
@@ -2253,15 +2266,17 @@ pub(crate) fn emit(
                             SelectedMemoryAccessRole::ReadPlace,
                         )?;
                         builder.emit(load_kind, load_key, &[pointer, v], provenance(row))?;
-                        vec_operands.push(v);
+                        vec_operands[vec_len] = v;
+                        vec_len += 1;
                     }
                 }
             }
             if matches!(reg_kind, SelectedInstructionKind::PackedReduceIntReg { .. }) {
                 let gpr_ty = gpr_u64_scalar_type();
-                let gpr_out = push_typed_scratch(builder, reg_key, vec_operands.len(), gpr_ty)?;
-                vec_operands.push(gpr_out);
-                builder.emit(reg_kind, reg_key, &vec_operands, provenance(row))?;
+                let gpr_out = push_typed_scratch(builder, reg_key, vec_len, gpr_ty)?;
+                vec_operands[vec_len] = gpr_out;
+                vec_len += 1;
+                builder.emit(reg_kind, reg_key, &vec_operands[..vec_len], provenance(row))?;
                 if returns_in_gprs {
                     builder
                         .transport
@@ -2281,7 +2296,7 @@ pub(crate) fn emit(
                     result_shape.alignment,
                 );
                 let destination = local_storage::address(builder, row, slot, 0, 4, false)?;
-                let gpr_store_key = keys.store.ok_or_else(invalid)?;
+                let gpr_store_key = gpr_store.ok_or_else(invalid)?;
                 memory(
                     builder,
                     row,
@@ -2302,12 +2317,13 @@ pub(crate) fn emit(
                 builder.transport.pointers.push((result.place, destination));
                 return Ok(());
             }
-            let vout = push_typed_scratch(builder, reg_key, vec_operands.len(), vec_ty)?;
-            vec_operands.push(vout);
-            builder.emit(reg_kind, reg_key, &vec_operands, provenance(row))?;
+            let vout = push_typed_scratch(builder, reg_key, vec_len, vec_ty)?;
+            vec_operands[vec_len] = vout;
+            vec_len += 1;
+            builder.emit(reg_kind, reg_key, &vec_operands[..vec_len], provenance(row))?;
             if returns_in_gprs {
                 let gpr_ty = gpr_u64_scalar_type();
-                let to_gpr_lo = keys.packed_to_gpr64.ok_or_else(invalid)?;
+                let to_gpr_lo = packed_to_gpr64.ok_or_else(invalid)?;
                 let lo = push_typed_scratch(builder, to_gpr_lo, 1, gpr_ty)?;
                 builder.emit(
                     SelectedInstructionKind::PackedToGpr64,
@@ -2317,7 +2333,7 @@ pub(crate) fn emit(
                 )?;
                 match result_shape.byte_size {
                     16 => {
-                        let to_gpr_hi = keys.packed_high_to_gpr64.ok_or_else(invalid)?;
+                        let to_gpr_hi = packed_high_to_gpr64.ok_or_else(invalid)?;
                         let hi = push_typed_scratch(builder, to_gpr_hi, 1, gpr_ty)?;
                         builder.emit(
                             SelectedInstructionKind::PackedHighToGpr64,
@@ -2362,7 +2378,7 @@ pub(crate) fn emit(
                         let lo32 = transport_register(builder, result.place, 0)?;
                         builder.emit(
                             SelectedInstructionKind::ZeroExtendU32,
-                            keys.copy_i64,
+                            copy_i64,
                             &[lo, lo32],
                             provenance(row),
                         )?;
@@ -2430,8 +2446,10 @@ pub(crate) fn emit(
     {
         return Err(invalid());
     }
-    let mut operands = Vec::with_capacity(inputs.len() + 2);
-    let mut reads = Vec::with_capacity(inputs.len());
+    let mut operands = [VirtualRegisterId(0); 5];
+    let mut operand_count = 0usize;
+    let mut reads = [(result.place, 0u32, 0u32); 3];
+    let mut read_count = 0usize;
     for input in inputs {
         let PackedInput::Memory {
             pointer,
@@ -2442,8 +2460,10 @@ pub(crate) fn emit(
         else {
             return Err(invalid());
         };
-        operands.push(pointer);
-        reads.push((place, offset, bytes));
+        operands[operand_count] = pointer;
+        operand_count += 1;
+        reads[read_count] = (place, offset, bytes);
+        read_count += 1;
     }
 
     let slot = builder.transport.push_structural_local_slot(
@@ -2453,7 +2473,8 @@ pub(crate) fn emit(
         result_shape.alignment,
     );
     let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
-    operands.push(destination);
+    operands[operand_count] = destination;
+    operand_count += 1;
     let scratch_count = match kind {
         SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
         | SelectedInstructionKind::PackedMovemaskU8x16
@@ -2462,7 +2483,7 @@ pub(crate) fn emit(
         _ => 0,
     };
     for _ in 0..scratch_count {
-        let scratch_operand = operands.len();
+        let scratch_operand = operand_count;
         let instruction = SelectedInstructionId(
             builder
                 .instructions
@@ -2484,9 +2505,10 @@ pub(crate) fn emit(
                 scratch_operand as u16,
             )
             .ok_or_else(invalid)?;
-        operands.push(scratch);
+        operands[operand_count] = scratch;
+        operand_count += 1;
     }
-    for (place, offset, bytes) in reads {
+    for &(place, offset, bytes) in &reads[..read_count] {
         memory(
             builder,
             row,
@@ -2504,7 +2526,7 @@ pub(crate) fn emit(
         result_shape.byte_size,
         SelectedMemoryAccessRole::WritePlace,
     )?;
-    builder.emit(kind, key, &operands, provenance(row))?;
+    builder.emit(kind, key, &operands[..operand_count], provenance(row))?;
     builder.transport.pointers.push((result.place, destination));
     Ok(())
 }

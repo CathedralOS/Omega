@@ -267,6 +267,9 @@ pub(super) fn emit_int256(
         .copied()
         .enumerate()
     {
+        if argument.access != StructuralAccess::SharedBorrow || argument.place == result.place {
+            return Err(invalid());
+        }
         let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
         let (_, selected) =
             terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
@@ -311,11 +314,7 @@ pub(super) fn emit_int256(
             _ => unreachable!(),
         };
         let shape = geometry.shape(selected.id).map_err(|_| invalid())?;
-        if !valid_type
-            || argument.access != StructuralAccess::SharedBorrow
-            || argument.place == result.place
-            || shape.byte_size != expected_bytes
-        {
+        if !valid_type || shape.byte_size != expected_bytes {
             return Err(invalid());
         }
         let projected = leaf_copy::project_operand(source, row, builder, argument, &[])?;
@@ -362,14 +361,16 @@ pub(super) fn emit_int256(
             MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16,
         );
     }
-    let keys = builder.constraints.keys.clone();
     let vec_ty = vec_u128_scalar_type();
     let vec256_ty = vec_u256_scalar_type();
 
     let vnni_encoding = builder.vnni_encoding;
 
     // x86-64 AVX2 path: emit 256-bit VECTOR256 register instructions directly.
-    let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) else {
+    let (Some(load256), Some(store256)) = (
+        builder.constraints.keys.packed_load_256,
+        builder.constraints.keys.packed_store_256,
+    ) else {
         return emit_integer_chunks_128(
             builder,
             row,
@@ -380,7 +381,9 @@ pub(super) fn emit_int256(
         );
     };
     for byte_offset in (0..vector_bytes).step_by(32) {
-        let mut emit_load256 = |idx: usize| -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let emit_load256 = |builder: &mut Builder<'_>,
+                            idx: usize|
+         -> Result<VirtualRegisterId, SelectedInstructionError> {
             let (ptr, place, base_off, bytes) = input_ptrs[idx];
             let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
             memory(
@@ -417,10 +420,14 @@ pub(super) fn emit_int256(
                         MachineSemanticKind::PackedUsdotAddU8I8x32ToI32x8Reg,
                     )
                 };
-                let key = keys.for_semantic(semantic).ok_or_else(invalid)?;
-                let left = emit_load256(0)?;
-                let right = emit_load256(1)?;
-                let accumulator = emit_load256(2)?;
+                let key = builder
+                    .constraints
+                    .keys
+                    .for_semantic(semantic)
+                    .ok_or_else(invalid)?;
+                let left = emit_load256(builder, 0)?;
+                let right = emit_load256(builder, 1)?;
+                let accumulator = emit_load256(builder, 2)?;
                 let destination = push_typed_scratch(builder, key, 3, vec256_ty)?;
                 if matches!(
                     kind,
@@ -453,8 +460,14 @@ pub(super) fn emit_int256(
             }
             LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
                 if *operation == Float::ConvertF16x8ToF32x8 {
-                    let load128 = keys.packed_load_128.ok_or_else(invalid)?;
-                    let key = keys
+                    let load128 = builder
+                        .constraints
+                        .keys
+                        .packed_load_128
+                        .ok_or_else(invalid)?;
+                    let key = builder
+                        .constraints
+                        .keys
                         .for_semantic(MachineSemanticKind::PackedConvertF16x8ToF32x8Reg)
                         .ok_or_else(invalid)?;
                     let (ptr, place, off, bytes) = input_ptrs[0];
@@ -482,11 +495,17 @@ pub(super) fn emit_int256(
                     )?;
                     out
                 } else {
-                    let store128 = keys.packed_store_128.ok_or_else(invalid)?;
-                    let key = keys
+                    let store128 = builder
+                        .constraints
+                        .keys
+                        .packed_store_128
+                        .ok_or_else(invalid)?;
+                    let key = builder
+                        .constraints
+                        .keys
                         .for_semantic(MachineSemanticKind::PackedConvertF32x8ToF16x8Reg)
                         .ok_or_else(invalid)?;
-                    let input = emit_load256(0)?;
+                    let input = emit_load256(builder, 0)?;
                     let out = push_typed_scratch(builder, key, 1, vec_ty)?;
                     builder.emit(
                         SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg,
@@ -519,8 +538,14 @@ pub(super) fn emit_int256(
                 // Load each 128-bit half via `PackedLoad128` so `vec128_promotion`
                 // forwards upstream `xmm` values directly into `vinserti128`
                 // with zero stack spills or store-forwarding stalls.
-                let load128 = keys.packed_load_128.ok_or_else(invalid)?;
-                let insert_key = keys
+                let load128 = builder
+                    .constraints
+                    .keys
+                    .packed_load_128
+                    .ok_or_else(invalid)?;
+                let insert_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::PackedInsertHigh128Of256Reg)
                     .ok_or_else(invalid)?;
                 let mut halves = [VirtualRegisterId(0); 2];
@@ -559,7 +584,9 @@ pub(super) fn emit_int256(
                 // Broadcast each half from memory (a pure load, no shuffle uop),
                 // then keep the low lane of the first and the high lane of the
                 // second with a dword blend.
-                let blend_key = keys
+                let blend_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::PackedBlendHalvesI256Reg)
                     .ok_or_else(invalid)?;
                 let mut halves = [VirtualRegisterId(0); 2];
@@ -601,7 +628,11 @@ pub(super) fn emit_int256(
                     | Un::HighHalfI32x8),
                 ..
             } => {
-                let store128 = keys.packed_store_128.ok_or_else(invalid)?;
+                let store128 = builder
+                    .constraints
+                    .keys
+                    .packed_store_128
+                    .ok_or_else(invalid)?;
                 let (reg_kind, sem) =
                     if matches!(op, Un::LowHalfU8x32 | Un::LowHalfI16x16 | Un::LowHalfI32x8) {
                         (
@@ -614,8 +645,12 @@ pub(super) fn emit_int256(
                             MachineSemanticKind::PackedExtractHigh128Of256Reg,
                         )
                     };
-                let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
-                let vsrc = emit_load256(0)?;
+                let reg_key = builder
+                    .constraints
+                    .keys
+                    .for_semantic(sem)
+                    .ok_or_else(invalid)?;
+                let vsrc = emit_load256(builder, 0)?;
                 let half = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
                 builder.emit(reg_kind, reg_key, &[vsrc, half], provenance(row))?;
                 memory(
@@ -821,9 +856,13 @@ pub(super) fn emit_int256(
                     ),
                     _ => unreachable!(),
                 };
-                let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
-                let vl = emit_load256(0)?;
-                let vr = emit_load256(1)?;
+                let reg_key = builder
+                    .constraints
+                    .keys
+                    .for_semantic(sem)
+                    .ok_or_else(invalid)?;
+                let vl = emit_load256(builder, 0)?;
+                let vr = emit_load256(builder, 1)?;
                 let out = push_typed_scratch(builder, reg_key, 2, vec256_ty)?;
                 builder.emit(reg_kind, reg_key, &[vl, vr, out], provenance(row))?;
                 out
@@ -831,10 +870,12 @@ pub(super) fn emit_int256(
             LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => match operation
             {
                 Un::ShiftRightArithmeticI16x16 { count } => {
-                    let reg_key = keys
+                    let reg_key = builder
+                        .constraints
+                        .keys
                         .for_semantic(MachineSemanticKind::PackedSraI16x16Reg)
                         .ok_or_else(invalid)?;
-                    let vsrc = emit_load256(0)?;
+                    let vsrc = emit_load256(builder, 0)?;
                     let out = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
                     builder.emit(
                         SelectedInstructionKind::PackedSraI16x16Reg { count: *count },
@@ -845,10 +886,12 @@ pub(super) fn emit_int256(
                     out
                 }
                 Un::ShiftLeftI16x16 { count } => {
-                    let reg_key = keys
+                    let reg_key = builder
+                        .constraints
+                        .keys
                         .for_semantic(MachineSemanticKind::PackedSllI16x16Reg)
                         .ok_or_else(invalid)?;
-                    let vsrc = emit_load256(0)?;
+                    let vsrc = emit_load256(builder, 0)?;
                     let out = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
                     builder.emit(
                         SelectedInstructionKind::PackedSllI16x16Reg { count: *count },
@@ -859,10 +902,12 @@ pub(super) fn emit_int256(
                     out
                 }
                 Un::ShiftRightArithmeticI32x8 { count } => {
-                    let reg_key = keys
+                    let reg_key = builder
+                        .constraints
+                        .keys
                         .for_semantic(MachineSemanticKind::PackedSraI32x8Reg)
                         .ok_or_else(invalid)?;
-                    let vsrc = emit_load256(0)?;
+                    let vsrc = emit_load256(builder, 0)?;
                     let out = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
                     builder.emit(
                         SelectedInstructionKind::PackedSraI32x8Reg { count: *count },
@@ -873,10 +918,12 @@ pub(super) fn emit_int256(
                     out
                 }
                 Un::ShiftRightLogicalI32x8 { count } => {
-                    let reg_key = keys
+                    let reg_key = builder
+                        .constraints
+                        .keys
                         .for_semantic(MachineSemanticKind::PackedSrlI32x8Reg)
                         .ok_or_else(invalid)?;
-                    let vsrc = emit_load256(0)?;
+                    let vsrc = emit_load256(builder, 0)?;
                     let out = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
                     builder.emit(
                         SelectedInstructionKind::PackedSrlI32x8Reg { count: *count },
@@ -887,7 +934,7 @@ pub(super) fn emit_int256(
                     out
                 }
                 Un::BitcastI32x8ToU8x32 | Un::LoadLeI32x8 | Un::BitcastI16x16ToU8x32 => {
-                    emit_load256(0)?
+                    emit_load256(builder, 0)?
                 }
                 Un::WidenLowInLanesU8x32ToI16x16 | Un::WidenHighInLanesU8x32ToI16x16 => {
                     let (reg_kind, sem) = if matches!(operation, Un::WidenLowInLanesU8x32ToI16x16) {
@@ -901,14 +948,22 @@ pub(super) fn emit_int256(
                             MachineSemanticKind::PackedWidenHighInLanesU8x32Reg,
                         )
                     };
-                    let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
-                    let vsrc = emit_load256(0)?;
+                    let reg_key = builder
+                        .constraints
+                        .keys
+                        .for_semantic(sem)
+                        .ok_or_else(invalid)?;
+                    let vsrc = emit_load256(builder, 0)?;
                     let out = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
                     builder.emit(reg_kind, reg_key, &[vsrc, out], provenance(row))?;
                     out
                 }
                 Un::WidenU8x16ToI16x16 | Un::WidenI16x8ToI32x8 => {
-                    let load128 = keys.packed_load_128.ok_or_else(invalid)?;
+                    let load128 = builder
+                        .constraints
+                        .keys
+                        .packed_load_128
+                        .ok_or_else(invalid)?;
                     let (reg_kind, sem) = match operation {
                         Un::WidenU8x16ToI16x16 => (
                             SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg,
@@ -920,7 +975,11 @@ pub(super) fn emit_int256(
                         ),
                         _ => unreachable!(),
                     };
-                    let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
+                    let reg_key = builder
+                        .constraints
+                        .keys
+                        .for_semantic(sem)
+                        .ok_or_else(invalid)?;
                     let (ptr, place, base_off, bytes) = input_ptrs[0];
                     let v_xmm = push_typed_scratch(builder, load128, 1, vec_ty)?;
                     memory(
@@ -942,8 +1001,14 @@ pub(super) fn emit_int256(
                     out
                 }
                 Un::WidenU8x8ToI32x8 => {
-                    let load64 = keys.packed_load_64_zero_extend.ok_or_else(invalid)?;
-                    let reg_key = keys
+                    let load64 = builder
+                        .constraints
+                        .keys
+                        .packed_load_64_zero_extend
+                        .ok_or_else(invalid)?;
+                    let reg_key = builder
+                        .constraints
+                        .keys
                         .for_semantic(MachineSemanticKind::PackedWidenU8x8ToI32x8Reg)
                         .ok_or_else(invalid)?;
                     let (ptr, place, base_off, bytes) = input_ptrs[0];
@@ -1002,10 +1067,17 @@ fn emit_integer_chunks_128(
     destination: VirtualRegisterId,
     vector_bytes: u32,
 ) -> Result<(), SelectedInstructionError> {
-    let keys = builder.constraints.keys.clone();
     let vec_ty = vec_u128_scalar_type();
-    let load128 = keys.packed_load_128.ok_or_else(invalid)?;
-    let store128 = keys.packed_store_128.ok_or_else(invalid)?;
+    let load128 = builder
+        .constraints
+        .keys
+        .packed_load_128
+        .ok_or_else(invalid)?;
+    let store128 = builder
+        .constraints
+        .keys
+        .packed_store_128
+        .ok_or_else(invalid)?;
 
     let emit_load128 = |builder: &mut Builder<'_>,
                         (ptr, place, base_off, _): (VirtualRegisterId, PlaceId, u32, u32),
@@ -1061,7 +1133,11 @@ fn emit_integer_chunks_128(
                     MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4Reg,
                 )
             };
-            let key = keys.for_semantic(sem).ok_or_else(invalid)?;
+            let key = builder
+                .constraints
+                .keys
+                .for_semantic(sem)
+                .ok_or_else(invalid)?;
             for off in (0..vector_bytes).step_by(16) {
                 let a = emit_load128(builder, input_ptrs[0], off)?;
                 let b = emit_load128(builder, input_ptrs[1], off)?;
@@ -1084,11 +1160,19 @@ fn emit_integer_chunks_128(
                     MachineSemanticKind::PackedConvertF32x4ToF16x4Reg,
                 )
             };
-            let key = keys.for_semantic(sem).ok_or_else(invalid)?;
+            let key = builder
+                .constraints
+                .keys
+                .for_semantic(sem)
+                .ok_or_else(invalid)?;
             for half in [0u32, 1] {
                 let (ptr, place, off, _) = input_ptrs[0];
                 let input = if widen {
-                    let load64 = keys.packed_load_64_zero_extend.ok_or_else(invalid)?;
+                    let load64 = builder
+                        .constraints
+                        .keys
+                        .packed_load_64_zero_extend
+                        .ok_or_else(invalid)?;
                     let input = push_typed_scratch(builder, load64, 1, vec_ty)?;
                     memory(
                         builder,
@@ -1115,7 +1199,11 @@ fn emit_integer_chunks_128(
                 if widen {
                     emit_store128(builder, out, 16 * half)?;
                 } else {
-                    let store64 = keys.packed_store_64.ok_or_else(invalid)?;
+                    let store64 = builder
+                        .constraints
+                        .keys
+                        .packed_store_64
+                        .ok_or_else(invalid)?;
                     memory(
                         builder,
                         row,
@@ -1362,7 +1450,11 @@ fn emit_integer_chunks_128(
                     ),
                     _ => unreachable!(),
                 };
-                let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
+                let reg_key = builder
+                    .constraints
+                    .keys
+                    .for_semantic(sem)
+                    .ok_or_else(invalid)?;
                 for half in [0u32, 16u32] {
                     let vl = emit_load128(builder, input_ptrs[0], half)?;
                     let vr = emit_load128(builder, input_ptrs[1], half)?;
@@ -1373,8 +1465,14 @@ fn emit_integer_chunks_128(
             }
             Bin::BroadcastPairI16x4ToI16x16 => {
                 // Each 128-bit half holds one input repeated in both quadwords.
-                let load64 = keys.packed_load_64_zero_extend.ok_or_else(invalid)?;
-                let reg_key = keys
+                let load64 = builder
+                    .constraints
+                    .keys
+                    .packed_load_64_zero_extend
+                    .ok_or_else(invalid)?;
+                let reg_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::PackedShuffleI16x8Reg)
                     .ok_or_else(invalid)?;
                 for (input_idx, dst_off) in [(0usize, 0u32), (1usize, 16u32)] {
@@ -1419,7 +1517,9 @@ fn emit_integer_chunks_128(
                         if let Some(z) = zero_vreg {
                             z
                         } else {
-                            let xor_key = keys
+                            let xor_key = builder
+                                .constraints
+                                .keys
                                 .for_semantic(MachineSemanticKind::PackedBitXorU64x2Reg)
                                 .ok_or_else(invalid)?;
                             let src = emit_load128(builder, input_ptrs[0], 0)?;
@@ -1442,15 +1542,21 @@ fn emit_integer_chunks_128(
                 }
             }
             Bin::PermuteVarI32x8 => {
-                let load32 = keys.load32.ok_or_else(invalid)?;
-                let store_key = keys.store.ok_or_else(invalid)?;
-                let and_imm = keys
+                let load32 = builder.constraints.keys.load32.ok_or_else(invalid)?;
+                let store_key = builder.constraints.keys.store.ok_or_else(invalid)?;
+                let and_imm = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::BitwiseAndI64Immediate)
                     .ok_or_else(invalid)?;
-                let shl_imm = keys
+                let shl_imm = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::ShiftLeftI64Immediate)
                     .ok_or_else(invalid)?;
-                let add_key = keys
+                let add_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::WrappingAddI64)
                     .ok_or_else(invalid)?;
                 let u64_ty = ScalarType::Integer(
@@ -1544,7 +1650,11 @@ fn emit_integer_chunks_128(
                     ),
                     _ => unreachable!(),
                 };
-                let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
+                let reg_key = builder
+                    .constraints
+                    .keys
+                    .for_semantic(sem)
+                    .ok_or_else(invalid)?;
                 for (input_idx, dst_off) in [(0usize, 0u32), (1usize, 16u32)] {
                     let vlo = emit_load128(builder, input_ptrs[input_idx], 0)?;
                     let vhi = emit_load128(builder, input_ptrs[input_idx], 16)?;
@@ -1583,7 +1693,11 @@ fn emit_integer_chunks_128(
                     ),
                     _ => unreachable!(),
                 };
-                let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
+                let reg_key = builder
+                    .constraints
+                    .keys
+                    .for_semantic(sem)
+                    .ok_or_else(invalid)?;
                 for half in [0u32, 16u32] {
                     let vsrc = emit_load128(builder, input_ptrs[0], half)?;
                     let vout = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
@@ -1598,8 +1712,14 @@ fn emit_integer_chunks_128(
                 }
             }
             Un::WidenU8x16ToI16x16 => {
-                let load64 = keys.packed_load_64_zero_extend.ok_or_else(invalid)?;
-                let reg_key = keys
+                let load64 = builder
+                    .constraints
+                    .keys
+                    .packed_load_64_zero_extend
+                    .ok_or_else(invalid)?;
+                let reg_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::PackedWidenU8x8ToI16x8Reg)
                     .ok_or_else(invalid)?;
                 let (ptr, place, base_off, _) = input_ptrs[0];
@@ -1632,8 +1752,14 @@ fn emit_integer_chunks_128(
                 }
             }
             Un::WidenLowInLanesU8x32ToI16x16 | Un::WidenHighInLanesU8x32ToI16x16 => {
-                let load64 = keys.packed_load_64_zero_extend.ok_or_else(invalid)?;
-                let reg_key = keys
+                let load64 = builder
+                    .constraints
+                    .keys
+                    .packed_load_64_zero_extend
+                    .ok_or_else(invalid)?;
+                let reg_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::PackedWidenU8x8ToI16x8Reg)
                     .ok_or_else(invalid)?;
                 let (ptr, place, base_off, _) = input_ptrs[0];
@@ -1689,10 +1815,14 @@ fn emit_integer_chunks_128(
                 emit_store128(builder, v, 0)?;
             }
             Un::WidenI16x8ToI32x8 => {
-                let low_key = keys
+                let low_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::PackedWidenLowI16x8ToI32x4Reg)
                     .ok_or_else(invalid)?;
-                let high_key = keys
+                let high_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg)
                     .ok_or_else(invalid)?;
                 let vsrc = emit_load128(builder, input_ptrs[0], 0)?;
@@ -1714,14 +1844,24 @@ fn emit_integer_chunks_128(
                 emit_store128(builder, vhi, 16)?;
             }
             Un::WidenU8x8ToI32x8 => {
-                let load64 = keys.packed_load_64_zero_extend.ok_or_else(invalid)?;
-                let widen8_key = keys
+                let load64 = builder
+                    .constraints
+                    .keys
+                    .packed_load_64_zero_extend
+                    .ok_or_else(invalid)?;
+                let widen8_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::PackedWidenU8x8ToI16x8Reg)
                     .ok_or_else(invalid)?;
-                let low_key = keys
+                let low_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::PackedWidenLowI16x8ToI32x4Reg)
                     .ok_or_else(invalid)?;
-                let high_key = keys
+                let high_key = builder
+                    .constraints
+                    .keys
                     .for_semantic(MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg)
                     .ok_or_else(invalid)?;
                 let (ptr, place, base_off, _) = input_ptrs[0];

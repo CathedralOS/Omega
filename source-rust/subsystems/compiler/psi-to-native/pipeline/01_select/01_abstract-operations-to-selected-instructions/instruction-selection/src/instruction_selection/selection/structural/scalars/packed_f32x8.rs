@@ -226,6 +226,9 @@ pub(super) fn emit_f32x8(
         .copied()
         .enumerate()
     {
+        if argument.access != StructuralAccess::SharedBorrow || argument.place == result.place {
+            return Err(invalid());
+        }
         let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
         let (_, selected) =
             terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
@@ -261,11 +264,7 @@ pub(super) fn emit_f32x8(
             _ => unreachable!(),
         };
         let shape = geometry.shape(selected.id).map_err(|_| invalid())?;
-        if !valid_type
-            || argument.access != StructuralAccess::SharedBorrow
-            || argument.place == result.place
-            || shape.byte_size != expected_bytes
-        {
+        if !valid_type || shape.byte_size != expected_bytes {
             return Err(invalid());
         }
         let projected = leaf_copy::project_operand(source, row, builder, argument, &[])?;
@@ -337,16 +336,20 @@ pub(super) fn emit_f32x8(
             semantic,
         );
     }
-    let keys = builder.constraints.keys.clone();
     let vec_ty = vec_u128_scalar_type();
     let vec256_ty = vec_u256_scalar_type();
 
     // x86-64 path: lower directly to 256-bit VECTOR256 AVX2/FMA register instructions.
-    let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) else {
+    let (Some(load256), Some(store256)) = (
+        builder.constraints.keys.packed_load_256,
+        builder.constraints.keys.packed_store_256,
+    ) else {
         return emit_f32_chunks_128(builder, row, result, &input_ptrs, destination, vector_bytes);
     };
     for byte_offset in (0..vector_bytes).step_by(32) {
-        let mut emit_load256 = |idx: usize| -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let emit_load256 = |builder: &mut Builder<'_>,
+                            idx: usize|
+         -> Result<VirtualRegisterId, SelectedInstructionError> {
             let (ptr, place, base_off, bytes) = input_ptrs[idx];
             let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
             memory(
@@ -370,8 +373,16 @@ pub(super) fn emit_f32x8(
                 operation: Un::SplatF32x8,
                 ..
             } => {
-                let load32 = keys.packed_load_32_zero_extend.ok_or_else(invalid)?;
-                let splat_key = keys.packed_splat_f32x8_reg.ok_or_else(invalid)?;
+                let load32 = builder
+                    .constraints
+                    .keys
+                    .packed_load_32_zero_extend
+                    .ok_or_else(invalid)?;
+                let splat_key = builder
+                    .constraints
+                    .keys
+                    .packed_splat_f32x8_reg
+                    .ok_or_else(invalid)?;
                 let (ptr, place, base_off, bytes) = input_ptrs[0];
                 let v_xmm = push_typed_scratch(builder, load32, 1, vec_ty)?;
                 memory(
@@ -414,9 +425,17 @@ pub(super) fn emit_f32x8(
                 operation: Un::HsumF32x8,
                 ..
             } => {
-                let hsum_key = keys.packed_hsum_f32x8_to_f32_reg.ok_or_else(invalid)?;
-                let store32 = keys.packed_store_32.ok_or_else(invalid)?;
-                let v_ymm = emit_load256(0)?;
+                let hsum_key = builder
+                    .constraints
+                    .keys
+                    .packed_hsum_f32x8_to_f32_reg
+                    .ok_or_else(invalid)?;
+                let store32 = builder
+                    .constraints
+                    .keys
+                    .packed_store_32
+                    .ok_or_else(invalid)?;
+                let v_ymm = emit_load256(builder, 0)?;
                 let v_dst = push_typed_scratch(builder, hsum_key, 1, vec_ty)?;
                 builder.emit(
                     SelectedInstructionKind::PackedHsumF32x8ToF32Reg,
@@ -454,8 +473,12 @@ pub(super) fn emit_f32x8(
                 ),
                 _ => unreachable!(),
             };
-                let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
-                let vsrc = emit_load256(0)?;
+                let reg_key = builder
+                    .constraints
+                    .keys
+                    .for_semantic(sem)
+                    .ok_or_else(invalid)?;
+                let vsrc = emit_load256(builder, 0)?;
                 let vout = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
                 builder.emit(reg_kind, reg_key, &[vsrc, vout], provenance(row))?;
                 memory(
@@ -477,34 +500,52 @@ pub(super) fn emit_f32x8(
                 let (reg_kind, reg_key) = match operation {
                     Bin::AddF32x8 | Bin::AddF32x16 => (
                         SelectedInstructionKind::PackedAddF32x8Reg,
-                        keys.packed_add_f32x8_reg.ok_or_else(invalid)?,
+                        builder
+                            .constraints
+                            .keys
+                            .packed_add_f32x8_reg
+                            .ok_or_else(invalid)?,
                     ),
                     Bin::SubF32x8 => (
                         SelectedInstructionKind::PackedSubF32x8Reg,
-                        keys.packed_sub_f32x8_reg.ok_or_else(invalid)?,
+                        builder
+                            .constraints
+                            .keys
+                            .packed_sub_f32x8_reg
+                            .ok_or_else(invalid)?,
                     ),
                     Bin::MulF32x8 | Bin::MulF32x16 => (
                         SelectedInstructionKind::PackedMulF32x8Reg,
-                        keys.packed_mul_f32x8_reg.ok_or_else(invalid)?,
+                        builder
+                            .constraints
+                            .keys
+                            .packed_mul_f32x8_reg
+                            .ok_or_else(invalid)?,
                     ),
                     Bin::MinF32x8 => (
                         SelectedInstructionKind::PackedMinF32x8Reg,
-                        keys.for_semantic(
-                            selected_instructions::MachineSemanticKind::PackedMinF32x8Reg,
-                        )
-                        .ok_or_else(invalid)?,
+                        builder
+                            .constraints
+                            .keys
+                            .for_semantic(
+                                selected_instructions::MachineSemanticKind::PackedMinF32x8Reg,
+                            )
+                            .ok_or_else(invalid)?,
                     ),
                     Bin::MaxF32x8 => (
                         SelectedInstructionKind::PackedMaxF32x8Reg,
-                        keys.for_semantic(
-                            selected_instructions::MachineSemanticKind::PackedMaxF32x8Reg,
-                        )
-                        .ok_or_else(invalid)?,
+                        builder
+                            .constraints
+                            .keys
+                            .for_semantic(
+                                selected_instructions::MachineSemanticKind::PackedMaxF32x8Reg,
+                            )
+                            .ok_or_else(invalid)?,
                     ),
                     _ => unreachable!(),
                 };
-                let vl = emit_load256(0)?;
-                let vr = emit_load256(1)?;
+                let vl = emit_load256(builder, 0)?;
+                let vr = emit_load256(builder, 1)?;
                 let vout = push_typed_scratch(builder, reg_key, 2, vec256_ty)?;
                 builder.emit(reg_kind, reg_key, &[vl, vr, vout], provenance(row))?;
                 memory(
@@ -526,10 +567,14 @@ pub(super) fn emit_f32x8(
                 operation: Tern::FmaF32x8 | Tern::FmaF32x16,
                 ..
             } => {
-                let fma_key = keys.packed_fma_f32x8_reg.ok_or_else(invalid)?;
-                let vacc = emit_load256(0)?;
-                let va = emit_load256(1)?;
-                let vb = emit_load256(2)?;
+                let fma_key = builder
+                    .constraints
+                    .keys
+                    .packed_fma_f32x8_reg
+                    .ok_or_else(invalid)?;
+                let vacc = emit_load256(builder, 0)?;
+                let va = emit_load256(builder, 1)?;
+                let vb = emit_load256(builder, 2)?;
                 let vout = push_typed_scratch(builder, fma_key, 3, vec256_ty)?;
                 builder.emit(
                     SelectedInstructionKind::PackedFmaF32x8Reg,
@@ -571,11 +616,18 @@ fn emit_f32_chunks_128(
         PackedFloatBinaryOperation as Bin, PackedFloatTernaryOperation as Tern,
         PackedFloatUnaryOperation as Un,
     };
-    let keys = builder.constraints.keys.clone();
     let vec_ty = vec_u128_scalar_type();
-    let load128 = keys.packed_load_128.ok_or_else(invalid)?;
-    let store128 = keys.packed_store_128.ok_or_else(invalid)?;
-    let load32_gpr = keys.load32.ok_or_else(invalid)?;
+    let load128 = builder
+        .constraints
+        .keys
+        .packed_load_128
+        .ok_or_else(invalid)?;
+    let store128 = builder
+        .constraints
+        .keys
+        .packed_store_128
+        .ok_or_else(invalid)?;
+    let load32_gpr = builder.constraints.keys.load32.ok_or_else(invalid)?;
     let gpr_ty = gpr_u64_scalar_type();
     match &row.kind {
         LegalizedScalarInstructionKind::PackedFloatUnary {
@@ -640,7 +692,9 @@ fn emit_f32_chunks_128(
                 operation: selected_instructions::IeeeFloatArithmeticOperation::Add,
                 format: semantic_vocabulary::IeeeFloatFormat::Binary32,
             };
-            let add_key = keys
+            let add_key = builder
+                .constraints
+                .keys
                 .for_semantic(
                     selected_instructions::MachineSemanticKind::NearestIeeeFloatArithmetic(form),
                 )
@@ -682,12 +736,19 @@ fn emit_f32_chunks_128(
             let (reg_kind, reg_key) = match op {
                 Un::ConvertF32x8ToI32x8Saturating => (
                     SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg,
-                    keys.packed_convert_f32x4_to_i32x4_saturating_reg
+                    builder
+                        .constraints
+                        .keys
+                        .packed_convert_f32x4_to_i32x4_saturating_reg
                         .ok_or_else(invalid)?,
                 ),
                 Un::ConvertI32x8ToF32x8 => (
                     SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg,
-                    keys.packed_convert_i32x4_to_f32x4_reg.ok_or_else(invalid)?,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_convert_i32x4_to_f32x4_reg
+                        .ok_or_else(invalid)?,
                 ),
                 _ => unreachable!(),
             };
@@ -730,23 +791,43 @@ fn emit_f32_chunks_128(
             let (reg_kind, reg_key) = match operation {
                 Bin::AddF32x8 | Bin::AddF32x16 => (
                     SelectedInstructionKind::PackedAddF32x4Reg,
-                    keys.packed_add_f32x4_reg.ok_or_else(invalid)?,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_f32x4_reg
+                        .ok_or_else(invalid)?,
                 ),
                 Bin::SubF32x8 => (
                     SelectedInstructionKind::PackedSubF32x4Reg,
-                    keys.packed_sub_f32x4_reg.ok_or_else(invalid)?,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sub_f32x4_reg
+                        .ok_or_else(invalid)?,
                 ),
                 Bin::MulF32x8 | Bin::MulF32x16 => (
                     SelectedInstructionKind::PackedMulF32x4Reg,
-                    keys.packed_mul_f32x4_reg.ok_or_else(invalid)?,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_f32x4_reg
+                        .ok_or_else(invalid)?,
                 ),
                 Bin::MinF32x8 => (
                     SelectedInstructionKind::PackedMinF32x4Reg,
-                    keys.packed_min_f32x4_reg.ok_or_else(invalid)?,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_min_f32x4_reg
+                        .ok_or_else(invalid)?,
                 ),
                 Bin::MaxF32x8 => (
                     SelectedInstructionKind::PackedMaxF32x4Reg,
-                    keys.packed_max_f32x4_reg.ok_or_else(invalid)?,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_max_f32x4_reg
+                        .ok_or_else(invalid)?,
                 ),
                 _ => unreachable!(),
             };
@@ -805,7 +886,11 @@ fn emit_f32_chunks_128(
             operation: Tern::FmaF32x8 | Tern::FmaF32x16,
             ..
         } => {
-            let fma_key = keys.packed_fma_f32x4_reg.ok_or_else(invalid)?;
+            let fma_key = builder
+                .constraints
+                .keys
+                .packed_fma_f32x4_reg
+                .ok_or_else(invalid)?;
             let (acc_ptr, acc_place, acc_off, _) = input_ptrs[0];
             let (a_ptr, a_place, a_off, _) = input_ptrs[1];
             let (b_ptr, b_place, b_off, _) = input_ptrs[2];
@@ -912,7 +997,8 @@ pub(super) fn emit_zmm_operation(
         semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 512)
             .expect("u512 integer type"),
     );
-    let mut operands = Vec::with_capacity(inputs.len() + 1);
+    let mut operands = [VirtualRegisterId(0); 4];
+    let mut operand_count = 0usize;
     for &(pointer, place, byte_offset, byte_count) in inputs {
         memory(
             builder,
@@ -929,15 +1015,16 @@ pub(super) fn emit_zmm_operation(
             &[pointer, input],
             provenance(row),
         )?;
-        operands.push(input);
+        operands[operand_count] = input;
+        operand_count += 1;
     }
     // Both destructive forms tie the result to the last input.
     if kind == SelectedInstructionKind::PackedFmaF32x16 {
-        operands.rotate_left(1);
+        operands[..operand_count].rotate_left(1);
     }
     // A cached load can have later users. Give a destructive instruction a
     // single-use accumulator that the allocator can coalesce with its source.
-    if operands.len() == 3 {
+    if operand_count == 3 {
         let copy_key = builder
             .constraints
             .keys
@@ -952,9 +1039,10 @@ pub(super) fn emit_zmm_operation(
         )?;
         operands[2] = accumulator;
     }
-    let output = push_typed_scratch(builder, key, operands.len(), vector_type)?;
-    operands.push(output);
-    builder.emit(kind, key, &operands, provenance(row))?;
+    let output = push_typed_scratch(builder, key, operand_count, vector_type)?;
+    operands[operand_count] = output;
+    operand_count += 1;
+    builder.emit(kind, key, &operands[..operand_count], provenance(row))?;
     memory(
         builder,
         row,
