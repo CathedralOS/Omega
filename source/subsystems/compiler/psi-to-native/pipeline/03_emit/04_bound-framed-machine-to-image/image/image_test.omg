@@ -4,6 +4,7 @@ use relocations.omg as rel;
 use region_extent.omg as re;
 use imports_and_thunks.omg as it;
 use symbol_digest_and_builder.omg as sdb;
+use final_image_exports_and_layout.omg as fel;
 
 public data ImageTestBufs {
     enc: |de|::DomainDigestEncoder;
@@ -489,4 +490,109 @@ public machine test_imports_thunks_digest_and_builder(
     ];
     let rel_count: u64 = |sdb|::copy_object_relocations_validated(@isyms[..], @raw_rels[..], @mutable bufs.out_relocs[..]);
     require_ok(rel_count == 2u64 && bufs.out_relocs[0u64].symbol_handle.valid && !bufs.out_relocs[1u64].symbol_handle.valid);
+}
+
+public machine test_final_image_exports_layout_and_state_digests(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+{
+    let layout: |fel|::FinalImageLayoutRecord = |fel|::FinalImageLayoutRecord {
+        text_address: 4096u64,
+        data_address: 8192u64,
+        bss_address: 12288u64
+    };
+    let text_addr: |fel|::SectionAddressLookup = |fel|::layout_section_address(layout, |sdb|::BUILD_SEC_TEXT);
+    let data_addr: |fel|::SectionAddressLookup = |fel|::layout_section_address(layout, |sdb|::BUILD_SEC_DATA);
+    let bss_addr: |fel|::SectionAddressLookup = |fel|::layout_section_address(layout, |sdb|::BUILD_SEC_BSS);
+    let none_addr: |fel|::SectionAddressLookup = |fel|::layout_section_address(layout, |sdb|::BUILD_SEC_NONE);
+    require_ok(text_addr.has_address && text_addr.address == 4096u64);
+    require_ok(data_addr.has_address && data_addr.address == 8192u64);
+    require_ok(bss_addr.has_address && bss_addr.address == 12288u64);
+    require_ok(!none_addr.has_address);
+
+    let fn_handle: |it|::ImportSymbolHandle = |it|::ImportSymbolHandle { valid: true, slot: 0u32, generation: 1u32 };
+    let data_handle: |it|::ImportSymbolHandle = |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 1u32 };
+    let bss_handle: |it|::ImportSymbolHandle = |it|::ImportSymbolHandle { valid: true, slot: 2u32, generation: 1u32 };
+    let syms: [|sdb|::DigestSymbolRow; 3] = [
+        |sdb|::DigestSymbolRow {
+            handle: fn_handle,
+            name_start: 0u64,
+            name_len: 5u64,
+            section: |sdb|::BUILD_SEC_TEXT,
+            offset: 0u64,
+            size: 16u64,
+            kind: |sdb|::BUILD_SYM_FUNCTION
+        },
+        |sdb|::DigestSymbolRow {
+            handle: data_handle,
+            name_start: 5u64,
+            name_len: 5u64,
+            section: |sdb|::BUILD_SEC_DATA,
+            offset: 0u64,
+            size: 8u64,
+            kind: |sdb|::BUILD_SYM_OBJECT
+        },
+        |sdb|::DigestSymbolRow {
+            handle: bss_handle,
+            name_start: 10u64,
+            name_len: 3u64,
+            section: |sdb|::BUILD_SEC_BSS,
+            offset: 0u64,
+            size: 8u64,
+            kind: |sdb|::BUILD_SYM_OBJECT
+        }
+    ];
+    let name_pool: [u8; 15] = "alphatablebss\0x";
+    let valid_exports: [|fel|::SharedLibraryExportRow; 2] = [
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: fn_handle,
+            name_start: 0u64,
+            name_length: 5u64,
+            has_ordinal: true,
+            ordinal: 1u16
+        },
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: data_handle,
+            name_start: 5u64,
+            name_length: 5u64,
+            has_ordinal: true,
+            ordinal: 2u16
+        }
+    ];
+    require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @valid_exports[..], @name_pool[..], true) == |fel|::EXPORT_VALID);
+    require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @valid_exports[..], @name_pool[..], false) == |fel|::EXPORT_ERR_INVALID_ORDINAL);
+
+    let nul_name_export: [|fel|::SharedLibraryExportRow; 1] = [|fel|::SharedLibraryExportRow { symbol_handle: fn_handle, name_start: 10u64, name_length: 5u64, has_ordinal: false, ordinal: 0u16 }];
+    require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @nul_name_export[..], @name_pool[..], false) == |fel|::EXPORT_ERR_NUL_IN_NAME);
+
+    let bss_export: [|fel|::SharedLibraryExportRow; 1] = [|fel|::SharedLibraryExportRow { symbol_handle: bss_handle, name_start: 10u64, name_length: 3u64, has_ordinal: false, ordinal: 0u16 }];
+    require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @bss_export[..], @name_pool[..], false) == |fel|::EXPORT_ERR_INVALID_SYMBOL_SPAN);
+
+    let dup_name_exports: [|fel|::SharedLibraryExportRow; 2] = [
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: fn_handle,
+            name_start: 0u64,
+            name_length: 5u64,
+            has_ordinal: false,
+            ordinal: 0u16
+        },
+        |fel|::SharedLibraryExportRow {
+            symbol_handle: data_handle,
+            name_start: 0u64,
+            name_length: 5u64,
+            has_ordinal: false,
+            ordinal: 0u16
+        }
+    ];
+    require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @dup_name_exports[..], @name_pool[..], false) == |fel|::EXPORT_ERR_DUPLICATE_NAME);
+
+    let regs_a: [|fel|::RegisterWireEntry; 2] = [
+        |fel|::RegisterWireEntry { register_class: 1u8, register_index: 0u8 },
+        |fel|::RegisterWireEntry { register_class: 1u8, register_index: 1u8 }
+    ];
+    |fel|::state_footprint_evidence_digest(@mutable bufs.enc, @regs_a[..], 3u32, @mutable bufs.digest_a[..]);
+    |fel|::state_effects_evidence_digest(@mutable bufs.enc, @bufs.digest_a[..], @regs_a[..], 1u32, @mutable bufs.digest_b[..]);
+    require_ok(bufs.digest_a[0u64] != bufs.digest_b[0u64] || bufs.digest_a[1u64] != bufs.digest_b[1u64]);
 }

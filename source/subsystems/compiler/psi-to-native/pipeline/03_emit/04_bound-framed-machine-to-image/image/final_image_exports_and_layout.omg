@@ -1,0 +1,372 @@
+/*
+final_image_exports_and_layout.omg:
+1:1 Omega port of:
+- `final_image/layout.rs` (`FinalImageLayout::section_address`)
+- `final_image/exports.rs` (`validate_shared_library_exports`)
+- `final_image/executable_regions.rs` (`state_footprint_evidence_digest`,
+  `state_effects_evidence_digest`, and origin tags)
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use {wire}/digest_encoder.omg as de;
+use imports_and_thunks.omg as it;
+use symbol_digest_and_builder.omg as sdb;
+
+public const EXPORT_VALID: u64 = 0u64;
+public const EXPORT_ERR_EMPTY_ROSTER: u64 = 1u64;
+public const EXPORT_ERR_INVALID_ORDINAL: u64 = 2u64;
+public const EXPORT_ERR_EMPTY_NAME: u64 = 3u64;
+public const EXPORT_ERR_NUL_IN_NAME: u64 = 4u64;
+public const EXPORT_ERR_INVALID_HANDLE: u64 = 5u64;
+public const EXPORT_ERR_INVALID_SYMBOL_SPAN: u64 = 6u64;
+public const EXPORT_ERR_DUPLICATE_ORDINAL: u64 = 7u64;
+public const EXPORT_ERR_DUPLICATE_NAME: u64 = 8u64;
+
+public const EXEC_ORIGIN_COMPILER_FUNCTION: u8 = 1u8;
+public const EXEC_ORIGIN_IMPORT_THUNK: u8 = 2u8;
+public const EXEC_ORIGIN_COMPILER_READONLY_DATA: u8 = 3u8;
+
+public const DATA_ORIGIN_COMPILER_DATA: u8 = 1u8;
+public const DATA_ORIGIN_IMPORT_BINDING_SLOT: u8 = 2u8;
+public const DATA_ORIGIN_ALIGNMENT_PADDING: u8 = 3u8;
+
+public data FinalImageLayoutRecord [copy] {
+    text_address: u64;
+    data_address: u64;
+    bss_address: u64;
+}
+
+public data SectionAddressLookup [copy] {
+    has_address: bool;
+    address: u64;
+}
+
+public data SharedLibraryExportRow [copy] {
+    symbol_handle: |it|::ImportSymbolHandle;
+    name_start: u64;
+    name_length: u64;
+    has_ordinal: bool;
+    ordinal: u16;
+}
+
+public data RegisterWireEntry [copy] {
+    register_class: u8;
+    register_index: u8;
+}
+
+public machine layout_section_address(
+    image_layout: FinalImageLayoutRecord,
+    section_kind: u8
+) -> SectionAddressLookup
+    reaches none
+{
+    match section_kind == |sdb|::BUILD_SEC_TEXT {
+        true -> SectionAddressLookup { has_address: true, address: image_layout.text_address },
+        false ->
+            match section_kind == |sdb|::BUILD_SEC_DATA {
+                true -> SectionAddressLookup { has_address: true, address: image_layout.data_address },
+                false ->
+                    match section_kind == |sdb|::BUILD_SEC_BSS {
+                        true -> SectionAddressLookup { has_address: true, address: image_layout.bss_address },
+                        false -> SectionAddressLookup { has_address: false, address: 0u64 }
+                    }
+            }
+    }
+}
+
+public machine validate_shared_library_exports(
+    symbols: @[|sdb|::DigestSymbolRow],
+    text_byte_length: u64,
+    data_byte_length: u64,
+    exports: @[SharedLibraryExportRow],
+    name_pool: @[u8],
+    allow_ordinals: bool
+) -> u64
+    reaches none
+{
+    match exports.length == 0u64 {
+        true -> EXPORT_ERR_EMPTY_ROSTER,
+        false -> check_entries(symbols, text_byte_length, data_byte_length, exports, name_pool, allow_ordinals, 0u64)
+    }
+
+    machine slice_contains_zero(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= bytes.length
+        reaches none
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length {
+            false -> false,
+            true ->
+                match bytes[byte_index] == 0u8 {
+                    true -> true,
+                    false -> slice_contains_zero(bytes, byte_index + 1u64)
+                }
+        }
+    }
+
+    machine slices_equal(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left_bytes.length == right_bytes.length
+        requires byte_index <= left_bytes.length
+        reaches none
+        terminates by left_bytes.length - byte_index
+    {
+        transition byte_index < left_bytes.length {
+            false -> true,
+            true ->
+                match left_bytes[byte_index] == right_bytes[byte_index] {
+                    false -> false,
+                    true -> slices_equal(left_bytes, right_bytes, byte_index + 1u64)
+                }
+        }
+    }
+
+    machine symbol_span_valid(
+        symbol_row: |sdb|::DigestSymbolRow,
+        text_length: u64,
+        data_length: u64
+    ) -> bool
+        reaches none
+    {
+        match symbol_row.kind == |sdb|::BUILD_SYM_FUNCTION && symbol_row.section == |sdb|::BUILD_SEC_TEXT {
+            true -> symbol_row.size > 0u64 && symbol_row.size <= text_length && symbol_row.offset <= text_length - symbol_row.size,
+            false ->
+                match symbol_row.kind == |sdb|::BUILD_SYM_OBJECT && symbol_row.section == |sdb|::BUILD_SEC_DATA {
+                    true -> symbol_row.size > 0u64 && symbol_row.size <= data_length && symbol_row.offset <= data_length - symbol_row.size,
+                    false -> false
+                }
+        }
+    }
+
+    machine check_prior_duplicates(
+        export_rows: @[SharedLibraryExportRow],
+        pool: @[u8],
+        current_index: u64,
+        prior_index: u64
+    ) -> u64
+        requires current_index < export_rows.length
+        requires prior_index <= current_index
+        reaches none
+        terminates by current_index - prior_index
+    {
+        transition prior_index < current_index {
+            false -> EXPORT_VALID,
+            true -> {
+                let current_row: SharedLibraryExportRow = export_rows[current_index];
+                let prior_row: SharedLibraryExportRow = export_rows[prior_index];
+                let ordinal_clash: bool = current_row.has_ordinal && prior_row.has_ordinal && current_row.ordinal == prior_row.ordinal;
+                match ordinal_clash {
+                    true -> EXPORT_ERR_DUPLICATE_ORDINAL,
+                    false -> {
+                        let both_named: bool = current_row.name_length > 0u64 && prior_row.name_length == current_row.name_length && current_row.name_length <= pool.length
+                            && current_row.name_start <= pool.length - current_row.name_length && prior_row.name_start <= pool.length - prior_row.name_length;
+                        let name_clash: bool = match both_named {
+                            true ->
+                                slices_equal(
+                                    @pool[prior_row.name_start..prior_row.name_start + prior_row.name_length],
+                                    @pool[current_row.name_start..current_row.name_start + current_row.name_length],
+                                    0u64
+                                ),
+                            false -> false
+                        };
+                        match name_clash {
+                            true -> EXPORT_ERR_DUPLICATE_NAME,
+                            false -> check_prior_duplicates(export_rows, pool, current_index, prior_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_entries(
+        symbol_rows: @[|sdb|::DigestSymbolRow],
+        text_length: u64,
+        data_length: u64,
+        export_rows: @[SharedLibraryExportRow],
+        pool: @[u8],
+        ordinals_allowed: bool,
+        export_index: u64
+    ) -> u64
+        requires export_index <= export_rows.length
+        reaches none
+        terminates by export_rows.length - export_index
+    {
+        transition export_index < export_rows.length {
+            false -> EXPORT_VALID,
+            true -> {
+                let row: SharedLibraryExportRow = export_rows[export_index];
+                let bad_ordinal: bool = row.has_ordinal && (!ordinals_allowed || row.ordinal == 0u16);
+                let name_status: u64 = match bad_ordinal {
+                    true -> EXPORT_ERR_INVALID_ORDINAL,
+                    false ->
+                        match row.name_length == 0u64 {
+                            true ->
+                                match ordinals_allowed && row.has_ordinal {
+                                    false -> EXPORT_ERR_EMPTY_NAME,
+                                    true -> EXPORT_VALID
+                                },
+                            false ->
+                                match row.name_length <= pool.length && row.name_start <= pool.length - row.name_length {
+                                    false -> EXPORT_ERR_NUL_IN_NAME,
+                                    true ->
+                                        match slice_contains_zero(@pool[row.name_start..row.name_start + row.name_length], 0u64) {
+                                            true -> EXPORT_ERR_NUL_IN_NAME,
+                                            false -> EXPORT_VALID
+                                        }
+                                }
+                        }
+                };
+                match name_status == EXPORT_VALID {
+                    false -> name_status,
+                    true -> {
+                        let slot_index: u64 = row.symbol_handle.slot as u64;
+                        let handle_valid: bool = row.symbol_handle.valid && slot_index < symbol_rows.length && symbol_rows[slot_index].handle.valid
+                            && symbol_rows[slot_index].handle.slot == row.symbol_handle.slot && symbol_rows[slot_index].handle.generation == row.symbol_handle.generation;
+                        match handle_valid {
+                            false -> EXPORT_ERR_INVALID_HANDLE,
+                            true ->
+                                match symbol_span_valid(symbol_rows[slot_index], text_length, data_length) {
+                                    false -> EXPORT_ERR_INVALID_SYMBOL_SPAN,
+                                    true -> {
+                                        let dup_status: u64 = check_prior_duplicates(export_rows, pool, export_index, 0u64);
+                                        match dup_status == EXPORT_VALID {
+                                            false -> dup_status,
+                                            true ->
+                                                check_entries(symbol_rows, text_length, data_length, export_rows, pool, ordinals_allowed, export_index + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Byte-for-byte mirror of `state_footprint_evidence_digest` in `final_image/executable_regions.rs`.
+public machine state_footprint_evidence_digest(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    registers: @[RegisterWireEntry],
+    machine_state_bits: u32,
+    out_digest: @mutable [u8]
+)
+    requires out_digest.length >= 32u64
+    reaches none
+{
+    let domain: [u8; 41] = "omega.state-footprint-evidence.blake3.v1\0";
+    |de|::dde_init(encoder, @domain[..]);
+    |de|::dde_u64(encoder, registers.length);
+    feed_registers(encoder, registers, 0u64);
+    |de|::dde_u32(encoder, machine_state_bits);
+    let finished: [u8; 32] = |de|::dde_finish(encoder);
+    copy_digest_bytes(@finished[..], out_digest, 0u64);
+
+    machine feed_registers(
+        enc: @mutable |de|::DomainDigestEncoder,
+        regs: @[RegisterWireEntry],
+        register_index: u64
+    )
+        requires register_index <= regs.length
+        reaches none
+        terminates by regs.length - register_index
+    {
+        transition register_index < regs.length {
+            false -> {
+            },
+            true -> {
+                |de|::dde_byte(enc, regs[register_index].register_class);
+                |de|::dde_byte(enc, regs[register_index].register_index);
+                feed_registers(enc, regs, register_index + 1u64)
+            }
+        }
+    }
+
+    machine copy_digest_bytes(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64
+    )
+        requires source.length == 32u64 && destination.length >= 32u64 && byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> {
+            },
+            true -> {
+                destination[byte_index] = source[byte_index];
+                copy_digest_bytes(source, destination, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+// Byte-for-byte mirror of `state_effects_evidence_digest` in `final_image/executable_regions.rs`.
+public machine state_effects_evidence_digest(
+    encoder: @mutable |de|::DomainDigestEncoder,
+    footprint_digest: @[u8],
+    registers_read: @[RegisterWireEntry],
+    clobbered_state_bits: u32,
+    out_digest: @mutable [u8]
+)
+    requires footprint_digest.length == 32u64
+    requires out_digest.length >= 32u64
+    reaches none
+{
+    let domain: [u8; 36] = "omega.entry-state-effects.blake3.v1\0";
+    |de|::dde_init(encoder, @domain[..]);
+    |de|::dde_raw(encoder, footprint_digest);
+    |de|::dde_u64(encoder, registers_read.length);
+    feed_read_registers(encoder, registers_read, 0u64);
+    |de|::dde_u32(encoder, clobbered_state_bits);
+    let finished: [u8; 32] = |de|::dde_finish(encoder);
+    copy_digest_bytes(@finished[..], out_digest, 0u64);
+
+    machine feed_read_registers(
+        enc: @mutable |de|::DomainDigestEncoder,
+        regs: @[RegisterWireEntry],
+        register_index: u64
+    )
+        requires register_index <= regs.length
+        reaches none
+        terminates by regs.length - register_index
+    {
+        transition register_index < regs.length {
+            false -> {
+            },
+            true -> {
+                |de|::dde_byte(enc, regs[register_index].register_class);
+                |de|::dde_byte(enc, regs[register_index].register_index);
+                feed_read_registers(enc, regs, register_index + 1u64)
+            }
+        }
+    }
+
+    machine copy_digest_bytes(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64
+    )
+        requires source.length == 32u64 && destination.length >= 32u64 && byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> {
+            },
+            true -> {
+                destination[byte_index] = source[byte_index];
+                copy_digest_bytes(source, destination, byte_index + 1u64)
+            }
+        }
+    }
+}
