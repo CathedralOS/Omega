@@ -1,0 +1,177 @@
+/*
+psi-to-native/driver/driver_dispatch_and_runtime/driver_dispatch_and_runtime.omg:
+1:1 Omega port of native driver top-level engine dispatch, containment & producer
+authorization gating, optimization work budget ceilings, image request metadata
+classification, and runtime foreign-adapter policies from:
+- `source-rust/subsystems/compiler/psi-to-native/driver/driver.rs`
+- `source-rust/subsystems/compiler/psi-to-native/driver/request.rs`
+- `source-rust/subsystems/compiler/psi-to-native/driver/runtime/runtime.rs`
+- `source-rust/subsystems/compiler/psi-to-native/driver/runtime/foreign_adapters.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const ENGINE_PSI: u64 = 0u64;
+public const ENGINE_NATIVE: u64 = 1u64;
+
+public const PRODUCE_ROUTE_RUNTIME_CONTAINED: u64 = 0u64;
+public const PRODUCE_ROUTE_RUNTIME_NATIVE_ADAPTERS: u64 = 1u64;
+public const PRODUCE_ROUTE_WASM_IMAGE: u64 = 2u64;
+public const PRODUCE_ROUTE_NATIVE_COHORT: u64 = 3u64;
+public const PRODUCE_ROUTE_NATIVE_IMAGE: u64 = 4u64;
+public const PRODUCE_REFUSE_CONTAINED_COMPONENTS: u64 = 5u64;
+public const PRODUCE_REFUSE_MISSING_RUNTIME_ENTRY: u64 = 6u64;
+public const PRODUCE_REFUSE_PRODUCER_AUTH_REQUIRED: u64 = 7u64;
+public const PRODUCE_REFUSE_WASM_COHORT_UNSUPPORTED: u64 = 8u64;
+
+public const ADMIT_ENTRY_SHARED_LIBRARY_NONE: u64 = 0u64;
+public const ADMIT_ENTRY_REFUSE_MISSING_ROOT: u64 = 1u64;
+public const ADMIT_ENTRY_SETTLE_WITHOUT_RUNTIME: u64 = 2u64;
+public const ADMIT_ENTRY_SETTLE_WITH_RUNTIME: u64 = 3u64;
+
+public const METADATA_OK: u64 = 0u64;
+public const METADATA_ERR_SUBSYSTEM_MISMATCH: u64 = 1u64;
+public const METADATA_ERR_IDENTIFIER_MISMATCH: u64 = 2u64;
+public const METADATA_ERR_MISSING_GUI_IDENTIFIER: u64 = 3u64;
+
+public const IMAGE_REQ_FOREIGN_SHARED_LIBRARY: u64 = 0u64;
+public const IMAGE_REQ_DIRECT_EXECUTABLE: u64 = 1u64;
+public const IMAGE_REQ_REFUSE_METADATA: u64 = 2u64;
+
+public const ADAPTER_ACTION_COMPILE_PIPELINE: u64 = 0u64;
+public const ADAPTER_ACTION_REFUSE_CONTAINED: u64 = 1u64;
+
+public data NativeOptimizationBudgetSpec [copy] {
+    max_pass_traversals: u64;
+    max_rewrites: u64;
+    max_validation_steps: u64;
+    max_block_budget: u64;
+    max_total_work: u64;
+}
+
+public machine native_optimization_budget_spec(
+) -> NativeOptimizationBudgetSpec
+    reaches none
+{
+    NativeOptimizationBudgetSpec {
+        max_pass_traversals: 1000000u64,
+        max_rewrites: 100000u64,
+        max_validation_steps: 64000000u64,
+        max_block_budget: 100000u64,
+        max_total_work: 1000000u64
+    }
+}
+
+public machine should_check_saved_policy_source(
+    engine_kind: u64,
+    is_contained: bool,
+    is_saved_psi: bool
+) -> bool
+    reaches none
+{
+    engine_kind == ENGINE_NATIVE && !is_contained && is_saved_psi
+}
+
+public machine contained_forbids_components(
+    is_contained: bool,
+    export_count: u64,
+    supplier_count: u64
+) -> bool
+    reaches none
+{
+    is_contained && (export_count > 0u64 || supplier_count > 0u64)
+}
+
+public machine decide_produce_route(
+    engine_kind: u64,
+    is_contained: bool,
+    is_authorized: bool,
+    export_count: u64,
+    supplier_count: u64,
+    is_wasm_target: bool,
+    is_cohort: bool,
+    has_runtime_provisions: bool
+) -> u64
+    reaches none
+{
+    match contained_forbids_components(is_contained, export_count, supplier_count) {
+        true -> PRODUCE_REFUSE_CONTAINED_COMPONENTS,
+        false ->
+            match engine_kind == ENGINE_PSI {
+                true ->
+                    match !has_runtime_provisions {
+                        true -> PRODUCE_REFUSE_MISSING_RUNTIME_ENTRY,
+                        false ->
+                            match is_contained {
+                                true -> PRODUCE_ROUTE_RUNTIME_CONTAINED,
+                                false -> PRODUCE_ROUTE_RUNTIME_NATIVE_ADAPTERS
+                            }
+                    },
+                false ->
+                    match !is_authorized {
+                        true -> PRODUCE_REFUSE_PRODUCER_AUTH_REQUIRED,
+                        false ->
+                            match is_wasm_target {
+                                true ->
+                                    match is_cohort {
+                                        true -> PRODUCE_REFUSE_WASM_COHORT_UNSUPPORTED,
+                                        false -> PRODUCE_ROUTE_WASM_IMAGE
+                                    },
+                                false ->
+                                    match is_cohort {
+                                        true -> PRODUCE_ROUTE_NATIVE_COHORT,
+                                        false -> PRODUCE_ROUTE_NATIVE_IMAGE
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine decide_admit_realization_entry_action(
+    is_shared_library_root: bool,
+    has_program_entry: bool,
+    has_checked_entry: bool
+) -> u64
+    reaches none
+{
+    match is_shared_library_root {
+        true -> ADMIT_ENTRY_SHARED_LIBRARY_NONE,
+        false ->
+            match !has_program_entry {
+                true -> ADMIT_ENTRY_REFUSE_MISSING_ROOT,
+                false ->
+                    match has_checked_entry {
+                        true -> ADMIT_ENTRY_SETTLE_WITH_RUNTIME,
+                        false -> ADMIT_ENTRY_SETTLE_WITHOUT_RUNTIME
+                    }
+            }
+    }
+}
+
+public machine classify_image_request_mode(
+    has_foreign_shared_library: bool,
+    metadata_status: u64
+) -> u64
+    reaches none
+{
+    match has_foreign_shared_library {
+        true -> IMAGE_REQ_FOREIGN_SHARED_LIBRARY,
+        false ->
+            match metadata_status == METADATA_OK {
+                true -> IMAGE_REQ_DIRECT_EXECUTABLE,
+                false -> IMAGE_REQ_REFUSE_METADATA
+            }
+    }
+}
+
+public machine decide_runtime_adapter_action(
+    is_contained: bool
+) -> u64
+    reaches none
+{
+    match is_contained {
+        true -> ADAPTER_ACTION_REFUSE_CONTAINED,
+        false -> ADAPTER_ACTION_COMPILE_PIPELINE
+    }
+}
