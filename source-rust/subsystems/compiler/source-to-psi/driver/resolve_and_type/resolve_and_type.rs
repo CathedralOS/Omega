@@ -722,8 +722,12 @@ fn next_demand_batch_for_request(
             .filter_map(|&symbol| symbols.symbol_provenance_source_span(symbol))
             .map(|span| span.source_id)
             .collect();
-        files.sort_unstable_by_key(|id| id.0);
-        files.dedup();
+        if files.len() > 1 {
+            if !files.is_sorted_by_key(|id| id.0) {
+                files.sort_unstable_by_key(|id| id.0);
+            }
+            files.dedup();
+        }
         let mut in_batch = CompletedRoots::default();
         for &symbol in &batch {
             in_batch.insert(symbol);

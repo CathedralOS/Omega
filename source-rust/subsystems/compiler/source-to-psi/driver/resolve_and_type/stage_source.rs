@@ -172,8 +172,12 @@ impl<'a> StageSource<'a> {
             .iter()
             .map(|profile| profile.name.to_owned())
             .collect();
-        target_profiles.sort_unstable();
-        target_profiles.dedup();
+        if target_profiles.len() > 1 {
+            if !target_profiles.is_sorted() {
+                target_profiles.sort_unstable();
+            }
+            target_profiles.dedup();
+        }
         request.core_scope = super::PrecheckedCoreScope {
             optimizations: self.product.optimizations.clone(),
             target_profiles,

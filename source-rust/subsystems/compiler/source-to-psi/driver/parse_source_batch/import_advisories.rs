@@ -34,9 +34,28 @@ fn upsert_import_ref<'a>(
     source: &Arc<str>,
     alias: impl FnOnce() -> String,
 ) -> &'a mut (String, bool) {
-    match entries.binary_search_by(|(existing, _)| {
-        compare_import_identity(existing, path, offset, source.as_ref())
-    }) {
+    let index = if let Some((last, _)) = entries.last() {
+        match compare_import_identity(last, path, offset, source.as_ref()) {
+            Ordering::Less => {
+                entries.push((
+                    (path.to_path_buf(), offset, Arc::clone(source)),
+                    (alias(), false),
+                ));
+                let last_index = entries.len() - 1;
+                return &mut entries[last_index].1;
+            }
+            Ordering::Equal => {
+                let last_index = entries.len() - 1;
+                return &mut entries[last_index].1;
+            }
+            Ordering::Greater => entries[..entries.len() - 1].binary_search_by(|(existing, _)| {
+                compare_import_identity(existing, path, offset, source.as_ref())
+            }),
+        }
+    } else {
+        Err(0)
+    };
+    match index {
         Ok(index) => &mut entries[index].1,
         Err(index) => {
             entries.insert(
@@ -74,8 +93,12 @@ impl FileImportAdvisories {
                     .map(span_key)
             })
             .collect();
-        deferred.sort_unstable();
-        deferred.dedup();
+        if deferred.len() > 1 {
+            if !deferred.is_sorted() {
+                deferred.sort_unstable();
+            }
+            deferred.dedup();
+        }
         // A generic declaration counts as used if any of its instantiations was compiled.
         if !deferred.is_empty() {
             let mut complete: Vec<_> = program
@@ -89,12 +112,31 @@ impl FileImportAdvisories {
                         .map(span_key)
                 })
                 .collect();
-            complete.sort_unstable();
-            complete.dedup();
-            deferred.retain(|key| complete.binary_search(key).is_err());
+            if complete.len() > 1 {
+                if !complete.is_sorted() {
+                    complete.sort_unstable();
+                }
+                complete.dedup();
+            }
+            if !complete.is_empty() {
+                let mut complete_start = 0;
+                deferred.retain(|key| {
+                    let remaining = &complete[complete_start..];
+                    match remaining.binary_search(key) {
+                        Ok(offset) => {
+                            complete_start += offset + 1;
+                            false
+                        }
+                        Err(offset) => {
+                            complete_start += offset;
+                            true
+                        }
+                    }
+                });
+            }
         }
         self.observe(stage, DependencyScope::Build, |owner| {
-            deferred.binary_search(&span_key(owner)).is_err()
+            deferred.is_empty() || deferred.binary_search(&span_key(owner)).is_err()
         });
     }
 
@@ -211,6 +253,10 @@ impl FileImportAdvisories {
     }
 
     pub fn extend(&mut self, other: &Self) {
+        if self.0.is_empty() {
+            self.0.clone_from(&other.0);
+            return;
+        }
         for (key, (alias, used)) in &other.0 {
             upsert_import_ref(&mut self.0, &key.0, key.1, &key.2, || alias.clone()).1 |= used;
         }

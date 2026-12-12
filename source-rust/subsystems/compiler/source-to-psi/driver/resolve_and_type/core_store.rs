@@ -273,8 +273,12 @@ fn non_toolchain_packages(sources: &SourceMap) -> Vec<PackageKeyIdentity> {
         .filter(|file| !file.origin.is_toolchain())
         .filter_map(|file| file.package_identity)
         .collect();
-    packages.sort_unstable();
-    packages.dedup();
+    if packages.len() > 1 {
+        if !packages.is_sorted() {
+            packages.sort_unstable();
+        }
+        packages.dedup();
+    }
     packages
 }
 
@@ -501,10 +505,16 @@ pub(super) fn prechecked_core_key_with_sources_digest(
     let toolchain_id = core_store::toolchain_identity()?;
     let vocab_version = core_store::CORE_VOCABULARY_VERSION.to_le_bytes();
     let opt_bytes = scope.optimizations.encode();
-    let mut sorted_targets = scope.target_profiles.clone();
-    sorted_targets.sort_unstable();
-    sorted_targets.dedup();
-    let targets_bytes = record_storage::encode(&sorted_targets, core_record_limits()).ok()?;
+    let targets_bytes = if scope.target_profiles.windows(2).all(|w| w[0] < w[1]) {
+        record_storage::encode(&scope.target_profiles, core_record_limits()).ok()?
+    } else {
+        let mut sorted_targets = scope.target_profiles.clone();
+        if !sorted_targets.is_sorted() {
+            sorted_targets.sort_unstable();
+        }
+        sorted_targets.dedup();
+        record_storage::encode(&sorted_targets, core_record_limits()).ok()?
+    };
     let purpose_byte = match context.purpose {
         DependencyScope::Build => [0u8],
         DependencyScope::Product => [1u8],
@@ -567,10 +577,16 @@ pub(super) fn prechecked_base_key(
     let toolchain_id = core_store::toolchain_identity()?;
     let vocab_version = core_store::CORE_VOCABULARY_VERSION.to_le_bytes();
     let opt_bytes = scope.optimizations.encode();
-    let mut sorted_targets = scope.target_profiles.clone();
-    sorted_targets.sort_unstable();
-    sorted_targets.dedup();
-    let targets_bytes = record_storage::encode(&sorted_targets, core_record_limits()).ok()?;
+    let targets_bytes = if scope.target_profiles.windows(2).all(|w| w[0] < w[1]) {
+        record_storage::encode(&scope.target_profiles, core_record_limits()).ok()?
+    } else {
+        let mut sorted_targets = scope.target_profiles.clone();
+        if !sorted_targets.is_sorted() {
+            sorted_targets.sort_unstable();
+        }
+        sorted_targets.dedup();
+        record_storage::encode(&sorted_targets, core_record_limits()).ok()?
+    };
     let purpose_byte = match purpose {
         DependencyScope::Build => [0u8],
         DependencyScope::Product => [1u8],
