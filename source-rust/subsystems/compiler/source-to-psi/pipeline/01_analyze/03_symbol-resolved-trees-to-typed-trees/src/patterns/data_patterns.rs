@@ -141,17 +141,27 @@ pub(crate) fn defined_record<'program>(
     definition: &'program DataDefinition,
 ) -> Result<Record<'program>, NoRecord<'program>> {
     // Two definitions under one symbol give a place no single field.
-    let mut matches = 0usize;
-    for other in &program.data_definitions {
-        if other.symbol == definition.symbol {
-            matches += 1;
-            if matches > 1 {
-                return Err(NoRecord::UnknownType);
+    if definition.symbol.is_valid() {
+        let Some((_, has_duplicate)) = program.data_definitions.symbol_position(definition.symbol)
+        else {
+            return Err(NoRecord::UnknownType);
+        };
+        if has_duplicate {
+            return Err(NoRecord::UnknownType);
+        }
+    } else {
+        let mut matches = 0usize;
+        for other in &program.data_definitions {
+            if other.symbol == definition.symbol {
+                matches += 1;
+                if matches > 1 {
+                    return Err(NoRecord::UnknownType);
+                }
             }
         }
-    }
-    if matches != 1 {
-        return Err(NoRecord::UnknownType);
+        if matches != 1 {
+            return Err(NoRecord::UnknownType);
+        }
     }
     let members = program.data_members(definition.members);
     let mut fields = Vec::with_capacity(members.len());
@@ -554,7 +564,8 @@ pub(crate) fn check_head<'program>(
     };
     if symbol.is_valid() && program.symbols.get(symbol).kind == symbols::SymbolKind::Variant {
         let mut found = None;
-        for definition in &program.data_definitions {
+        let parent = program.symbols.get(symbol).parent;
+        if let Some(definition) = program.data_definitions.unique_by_symbol(parent) {
             for member in program.data_members(definition.members) {
                 if let DataMember::Variant(variant) = member
                     && variant.symbol == symbol
@@ -564,6 +575,21 @@ pub(crate) fn check_head<'program>(
                         TypingRefusalKind::PatternHeadNotRecord,
                         format!("`{name}` resolves to more than one case declaration"),
                     );
+                }
+            }
+        }
+        if found.is_none() {
+            for definition in &program.data_definitions {
+                for member in program.data_members(definition.members) {
+                    if let DataMember::Variant(variant) = member
+                        && variant.symbol == symbol
+                        && found.replace((definition, variant)).is_some()
+                    {
+                        return refused(
+                            TypingRefusalKind::PatternHeadNotRecord,
+                            format!("`{name}` resolves to more than one case declaration"),
+                        );
+                    }
                 }
             }
         }
@@ -625,10 +651,7 @@ pub(crate) fn check_head<'program>(
             })),
         };
     }
-    let definition = program
-        .data_definitions
-        .iter()
-        .find(|definition| symbol.is_valid() && definition.symbol == symbol);
+    let definition = program.data_definitions.by_symbol(symbol);
     let named = match definition
         .ok_or(NoRecord::NotData)
         .and_then(|definition| defined_record(program, definition))
