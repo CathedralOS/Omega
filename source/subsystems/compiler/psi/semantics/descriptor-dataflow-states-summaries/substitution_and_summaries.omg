@@ -53,29 +53,46 @@ public machine specialization_narrows_result(
     }
 }
 
-// Cache state: 0 = Absent, 1 = Ready, 2 = Preparing, 3 = Failed.
-// Mirrors `adopted_summary` depth bound (`depth + height < 128`) and fast-path check.
-public data AdoptionCheckInput [copy] {
-    depth: u64;
-    has_height: bool;
-    height: u64;
-    callee_count: u64;
-    snapshot_state: u64;
+public data SummaryHeight [copy] {
+    case NoStates;
+    case Computed(height: u64);
 }
 
-// Result: 0 = Refused, 1 = LeafFastPath, 2 = WalkCallees.
+public data SnapshotState [copy] {
+    case Absent;
+    case Ready;
+    case Preparing;
+    case Failed;
+}
+
+public data SummaryAdoption [copy] {
+    case Refused;
+    case Reuse;
+    case WalkCallees;
+}
+
+// A summary that required no state analysis consumes no call depth.
 public machine classify_summary_adoption(
-    input: AdoptionCheckInput
-) -> u64 {
-    transition (input.has_height && (input.depth >= 128u64 || input.height >= 128u64 || input.depth + input.height >= 128u64)) {
-        true -> 0u64,
+    depth: u64,
+    summary_height: SummaryHeight,
+    callee_count: u64,
+    snapshot: SnapshotState
+) -> SummaryAdoption {
+    let exceeds_budget: bool = match summary_height {
+        SummaryHeight::NoStates -> false,
+        SummaryHeight::Computed { height as nested_calls } -> depth >= 128u64 || nested_calls >= 128u64 - depth
+    };
+    transition exceeds_budget {
+        true -> SummaryAdoption::Refused,
         false -> {
-            transition (input.snapshot_state == 2u64 || input.snapshot_state == 3u64) {
-                true -> 0u64,
-                false -> {
-                    transition (input.callee_count == 0u64 || input.snapshot_state == 1u64) {
-                        true -> 1u64,
-                        false -> 2u64
+            match snapshot {
+                SnapshotState::Preparing -> SummaryAdoption::Refused,
+                SnapshotState::Failed -> SummaryAdoption::Refused,
+                SnapshotState::Ready -> SummaryAdoption::Reuse,
+                SnapshotState::Absent -> {
+                    transition callee_count == 0u64 {
+                        true -> SummaryAdoption::Reuse,
+                        false -> SummaryAdoption::WalkCallees
                     }
                 }
             }
