@@ -235,7 +235,7 @@ impl Analysis<'_> {
     ) -> Option<()> {
         if self
             .retry_region
-            .is_some_and(|blocks| blocks.binary_search(&target).is_err())
+            .is_some_and(|blocks| !contains_block_id(blocks, target))
         {
             // The caller continues through this exit, including its calls and writes.
             self.returned = true;
@@ -343,7 +343,7 @@ pub(super) fn leading_retry(
     let region = crate::control_graph::control_cycle_members(machine)
         .ok()?
         .into_iter()
-        .find(|blocks| blocks.binary_search(&header).is_ok())?;
+        .find(|blocks| contains_block_id(blocks, header))?;
     derive_region(module, machine, Some(&region))
 }
 
@@ -417,7 +417,7 @@ fn derive_with<'a>(
     // Count reachable arrivals after cutting only backedges to the original
     // header. Any other cycle or changing resource falls outside this summary.
     let internal_edge = |target| {
-        target != header && retry_region.is_none_or(|blocks| blocks.binary_search(&target).is_ok())
+        target != header && retry_region.is_none_or(|blocks| contains_block_id(blocks, target))
     };
     let header_block = machine.block(&header)?;
     let single_block = match &header_block.terminator {
@@ -440,7 +440,7 @@ fn derive_with<'a>(
                 if !internal_edge(target) {
                     continue;
                 }
-                match incoming.binary_search_by_key(&target, |&(block, _)| block) {
+                match find_incoming_block_slot(&incoming, target) {
                     Ok(index) => {
                         if incoming[index].1 == 0 {
                             pending.push(target);
@@ -448,7 +448,11 @@ fn derive_with<'a>(
                         incoming[index].1 += 1;
                     }
                     Err(index) => {
-                        incoming.insert(index, (target, 1));
+                        if index == incoming.len() {
+                            incoming.push((target, 1));
+                        } else {
+                            incoming.insert(index, (target, 1));
+                        }
                         pending.push(target);
                     }
                 }
@@ -464,9 +468,7 @@ fn derive_with<'a>(
                 if !internal_edge(target) {
                     continue;
                 }
-                let index = incoming
-                    .binary_search_by_key(&target, |&(block, _)| block)
-                    .ok()?;
+                let index = find_incoming_block_slot(&incoming, target).ok()?;
                 incoming[index].1 -= 1;
                 if incoming[index].1 == 0 {
                     ready.push_back(target);
@@ -479,4 +481,66 @@ fn derive_with<'a>(
     }
     (analysis.returned && analysis.predicate.retry != NEVER && analysis.predicate.retry != ALWAYS)
         .then_some((analysis.first_read?, analysis.predicate))
+}
+
+fn contains_block_id(blocks: &[BlockId], target: BlockId) -> bool {
+    let Some(&first) = blocks.first() else {
+        return false;
+    };
+    if target <= first {
+        return target == first;
+    }
+    let last_index = blocks.len() - 1;
+    let last = blocks[last_index];
+    if target >= last {
+        return target == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && blocks.get(slot) == Some(&target)
+    {
+        return true;
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && blocks.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    blocks[1..last_index].binary_search(&target).is_ok()
+}
+
+fn find_incoming_block_slot(
+    incoming: &[(BlockId, usize)],
+    target: BlockId,
+) -> Result<usize, usize> {
+    let Some(&(last, _)) = incoming.last() else {
+        return Err(0);
+    };
+    let last_index = incoming.len() - 1;
+    match last.cmp(&target) {
+        std::cmp::Ordering::Less => return Err(incoming.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    let first = incoming[0].0;
+    match target.cmp(&first) {
+        std::cmp::Ordering::Less => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match incoming[1..last_index].binary_search_by_key(&target, |&(block, _)| block) {
+        Ok(offset) => Ok(1 + offset),
+        Err(offset) => Err(1 + offset),
+    }
 }

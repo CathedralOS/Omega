@@ -438,21 +438,18 @@ pub(super) fn bind_constraints(
                 if !before.can_pair(first, &after, second) {
                     continue;
                 }
-                if let Err(pos) = combined.binary_search_by(|existing| {
-                    existing
-                        .before
-                        .cmp(first)
-                        .then_with(|| existing.after.cmp(second))
-                }) {
-                    combined.insert(
-                        pos,
-                        LockOrderEdge {
-                            before: first.clone(),
-                            after: second.clone(),
-                            machine: edge.machine,
-                            operation: edge.operation,
-                        },
-                    );
+                if let Err(pos) = find_sorted_edge_slot(combined, first, second) {
+                    let item = LockOrderEdge {
+                        before: first.clone(),
+                        after: second.clone(),
+                        machine: edge.machine,
+                        operation: edge.operation,
+                    };
+                    if pos == combined.len() {
+                        combined.push(item);
+                    } else {
+                        combined.insert(pos, item);
+                    }
                 }
             }
         }
@@ -468,21 +465,44 @@ pub fn find_cycle<R: Ord + ConflictCheck>(
     crate::storage::synchronization::sync_model::check_lock_order_acyclic(edges)
 }
 
-pub(super) fn insert_edge<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>, edge: LockOrderEdge<R>) {
-    if edges
-        .last()
-        .is_none_or(|last| (&last.before, &last.after) < (&edge.before, &edge.after))
-    {
-        edges.push(edge);
-        return;
+fn find_sorted_edge_slot<R: Ord>(
+    edges: &[LockOrderEdge<R>],
+    before: &R,
+    after: &R,
+) -> Result<usize, usize> {
+    let Some(last) = edges.last() else {
+        return Err(0);
+    };
+    let last_index = edges.len() - 1;
+    match (&last.before, &last.after).cmp(&(before, after)) {
+        std::cmp::Ordering::Less => return Err(edges.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
     }
-    match edges.binary_search_by(|existing| {
+    let first = &edges[0];
+    match (before, after).cmp(&(&first.before, &first.after)) {
+        std::cmp::Ordering::Less => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match edges[1..last_index].binary_search_by(|existing| {
         existing
             .before
-            .cmp(&edge.before)
-            .then_with(|| existing.after.cmp(&edge.after))
+            .cmp(before)
+            .then_with(|| existing.after.cmp(after))
     }) {
+        Ok(pos) => Ok(1 + pos),
+        Err(pos) => Err(1 + pos),
+    }
+}
+
+pub(super) fn insert_edge<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>, edge: LockOrderEdge<R>) {
+    match find_sorted_edge_slot(edges, &edge.before, &edge.after) {
         Ok(_) => {}
+        Err(pos) if pos == edges.len() => edges.push(edge),
         Err(pos) => edges.insert(pos, edge),
     }
 }
@@ -493,7 +513,9 @@ pub(super) fn dedup_edges<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>) {
             .windows(2)
             .any(|pair| (&pair[0].before, &pair[0].after) >= (&pair[1].before, &pair[1].after))
     {
-        edges.sort_by(|a, b| a.before.cmp(&b.before).then_with(|| a.after.cmp(&b.after)));
+        if !edges.is_sorted_by(|a, b| (&a.before, &a.after) <= (&b.before, &b.after)) {
+            edges.sort_by(|a, b| a.before.cmp(&b.before).then_with(|| a.after.cmp(&b.after)));
+        }
         edges.dedup_by(|a, b| a.before == b.before && a.after == b.after);
     }
 }
@@ -513,11 +535,34 @@ pub(super) fn insert_unmasked<R: Ord>(
     machine: MachineId,
     operation: OperationId,
 ) {
-    if entries.last().is_some_and(|(last, _, _)| *last < resource) {
+    let Some((last, _, _)) = entries.last() else {
         entries.push((resource, machine, operation));
         return;
+    };
+    match last.cmp(&resource) {
+        std::cmp::Ordering::Less => {
+            entries.push((resource, machine, operation));
+            return;
+        }
+        std::cmp::Ordering::Equal => return,
+        std::cmp::Ordering::Greater => {}
     }
-    if let Err(pos) = entries.binary_search_by(|(existing, _, _)| existing.cmp(&resource)) {
-        entries.insert(pos, (resource, machine, operation));
+    match resource.cmp(&entries[0].0) {
+        std::cmp::Ordering::Less => {
+            entries.insert(0, (resource, machine, operation));
+            return;
+        }
+        std::cmp::Ordering::Equal => return,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index <= 1 {
+        entries.insert(1, (resource, machine, operation));
+        return;
+    }
+    if let Err(pos) =
+        entries[1..last_index].binary_search_by(|(existing, _, _)| existing.cmp(&resource))
+    {
+        entries.insert(1 + pos, (resource, machine, operation));
     }
 }

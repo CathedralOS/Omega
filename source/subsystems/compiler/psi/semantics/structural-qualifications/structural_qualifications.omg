@@ -296,7 +296,63 @@ public machine declared_find_row(
     count: u64,
     place: u64
 ) -> u64 {
-    declared_find_row_loop(rows, count, place, 0u64)
+    let eff: u64 = match count < rows.length {
+        true -> count,
+        false -> rows.length
+    };
+    match eff == 0u64 {
+        true -> count,
+        false ->
+            match rows[0u64].place == place {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = eff - 1u64;
+                    match last_index == 0u64 {
+                        true -> count,
+                        false ->
+                            match rows[last_index].place == place {
+                                true -> last_index,
+                                false ->
+                                    match last_index <= 1u64 {
+                                        true -> count,
+                                        false -> {
+                                            let dense_hit: bool = match place >= 1u64 {
+                                                true -> {
+                                                    let slot: u64 = place - 1u64;
+                                                    match slot < last_index && slot < rows.length {
+                                                        true -> rows[slot].place == place,
+                                                        false -> false
+                                                    }
+                                                },
+                                                false -> false
+                                            };
+                                            match dense_hit && place >= 1u64 {
+                                                true -> place - 1u64,
+                                                false -> {
+                                                    let first_place: u64 = rows[0u64].place;
+                                                    let base_hit: bool = match place > first_place {
+                                                        true -> {
+                                                            let offset: u64 = place - first_place;
+                                                            match offset < last_index && offset < rows.length {
+                                                                true -> rows[offset].place == place,
+                                                                false -> false
+                                                            }
+                                                        },
+                                                        false -> false
+                                                    };
+                                                    match base_hit && place > first_place {
+                                                        true -> place - first_place,
+                                                        false -> declared_find_row_loop(rows, count, place, 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
 }
 
 public machine memberships_has_any_at_loop(

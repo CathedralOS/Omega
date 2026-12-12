@@ -21,6 +21,32 @@ fn is_partial_affine_path(
         && crate::runtime_structural_path_tip(types.iter(), root, path).is_some()
 }
 
+fn contains_sorted_path(
+    sorted: &[Vec<StructuralPathSegment>],
+    target: &[StructuralPathSegment],
+) -> bool {
+    let Some(first) = sorted.first() else {
+        return false;
+    };
+    match target.cmp(first.as_slice()) {
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    match target.cmp(sorted[last_index].as_slice()) {
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    sorted[1..last_index]
+        .binary_search_by(|entry| entry.as_slice().cmp(target))
+        .is_ok()
+}
+
 /// Tests typed coverage of a receiving region, not allocation or access
 /// authority. A live sibling or missing ancestor cannot be erased by a
 /// store into this region. Callers retain their own home and loan checks.
@@ -40,10 +66,7 @@ pub(crate) fn structural_region_is_vacant(
     }) {
         return false;
     }
-    if missing
-        .binary_search_by(|entry| entry.as_slice().cmp(region))
-        .is_ok()
-    {
+    if contains_sorted_path(missing, region) {
         return true;
     }
     let children: Vec<&[StructuralPathSegment]> = missing

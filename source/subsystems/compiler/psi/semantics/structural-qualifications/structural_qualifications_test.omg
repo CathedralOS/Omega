@@ -100,6 +100,21 @@ machine test_memberships_and_formal_coverage()
     assert_true(!|sq|::operation_writes_default_storage(@effects_read[..], 1u64, @acc_shared[..], 1u64));
     assert_true(|sq|::operation_writes_default_storage(@effects_write[..], 1u64, @acc_shared[..], 1u64));
     assert_true(|sq|::operation_writes_default_storage(@effects_read[..], 1u64, @acc_mut[..], 1u64));
+
+    // Declared root row lookup: empty, endpoints, dense 1-based, shifted base-offset, and miss.
+    let declared_rows: [|sq|::DeclaredRootRow; 4] = [
+        |sq|::DeclaredRootRow { place: 10u64, carrier: 1u64, memberships: m },
+        |sq|::DeclaredRootRow { place: 11u64, carrier: 1u64, memberships: m },
+        |sq|::DeclaredRootRow { place: 12u64, carrier: 1u64, memberships: m },
+        |sq|::DeclaredRootRow { place: 30u64, carrier: 1u64, memberships: m }
+    ];
+    assert_true(|sq|::declared_find_row(@declared_rows[..], 0u64, 10u64) == 0u64);
+    assert_true(|sq|::declared_find_row(@declared_rows[..], 4u64, 10u64) == 0u64);
+    assert_true(|sq|::declared_find_row(@declared_rows[..], 4u64, 11u64) == 1u64);
+    assert_true(|sq|::declared_find_row(@declared_rows[..], 4u64, 12u64) == 2u64);
+    assert_true(|sq|::declared_find_row(@declared_rows[..], 4u64, 30u64) == 3u64);
+    assert_true(|sq|::declared_find_row(@declared_rows[..], 4u64, 99u64) == 4u64);
+    assert_true(|sq|::declared_find_row(@declared_rows[..], 2u64, 99u64) == 2u64);
 }
 
 machine test_default_requirements_and_operations()
