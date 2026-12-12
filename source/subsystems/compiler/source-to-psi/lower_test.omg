@@ -5,6 +5,8 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use driver/driver.omg;
+use pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as optimizer;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_foundation}/check_state.omg as cst;
 use representations/ingest.omg as ing;
@@ -314,6 +316,29 @@ machine lower_named_fixed_record_layout(
     require_true(|index|::scan_file_append(@files[..], 5, 5, 35, 152, ts, prog));
     require_true(|index|::resolve_layouts(@files[..], prog) && prog.fixed_data_layout[3] && prog.decls[3].byte_size == 4);
     require_true(lower_plain(@files[..], prog, mono, 5, ts, ir) && |chk|::check_machine(prog, ir, @mutable cs));
+}
+
+machine lower_boolean_pattern_edges(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Rechecking a comparison after propagation must still prove that
+    // the opposite arm exhausts the original immutable Boolean.
+    let source: @[u8] = "machine equal(x:u64) -> u64 { match x == 7 { true -> 1, false -> 2 } } machine before(x:u64) -> u64 { match x < 7 { false -> 1, true -> 2 } } machine partial(x:u64) -> u64 { match x == 7 { false -> 2 } }";
+    mutable state: |cst|::CheckState;
+    require_true(|index|::scan_file(source, ts, prog));
+    require_true(lower_plain(source, prog, mono, 1, ts, ir));
+    require_true(|driver|::run_psi_opt_pipeline(prog, ir, @mutable state, |optimizer|::OPT_ALL_CORE, false).ok);
+    require_true(lower_plain(source, prog, mono, 2, ts, ir));
+    require_true(|driver|::run_psi_opt_pipeline(prog, ir, @mutable state, |optimizer|::OPT_SCCP, false).ok);
+    require_true(lower_plain(source, prog, mono, 3, ts, ir));
+    require_true(!|driver|::run_psi_opt_pipeline(prog, ir, @mutable state, |optimizer|::OPT_ALL_CORE, false).ok && state.err_kind == |cst|::CHK_NON_EXHAUSTIVE);
 }
 
 machine lower_fixed_layout_integer_policies(
