@@ -263,3 +263,175 @@ fn hosted_aarch64_cpu_queries_link_the_target_os_probe() {
         );
     }
 }
+
+#[test]
+fn arch_x86_64_missing_feature_precondition_is_refused_at_compile_time() {
+    let build = include_str!("../../fixtures/arch_x86_64/negative/missing_feature_guard/build.omg");
+    let avx2_main =
+        include_str!("../../fixtures/arch_x86_64/negative/missing_feature_guard/main.omg");
+    let ssse3_main = r#"use {arch}/x86_64/ssse3.omg as ssse3;
+use {arch}/x86_64/x86_64.omg as reg;
+
+machine main() {
+    let input: |reg|::M128i = |reg|::mm_set1_epi32(-5i32);
+    _ = |ssse3|::mm_abs_epi32(@input);
+}
+"#;
+    let pclmul_main = r#"use {arch}/x86_64/pclmulqdq.omg as pclmul;
+use {arch}/x86_64/x86_64.omg as reg;
+
+machine main() {
+    let left: |reg|::M128i = |reg|::mm_setr_epi64x(3i64, 0i64);
+    let right: |reg|::M128i = |reg|::mm_setr_epi64x(5i64, 0i64);
+    _ = |pclmul|::mm_clmul_fold_si128(@left, @right);
+}
+"#;
+    let avx512_main = r#"use {arch}/x86_64/avx512.omg as avx512;
+use {arch}/x86_64/x86_64.omg as reg;
+
+machine main() {
+    let left: |reg|::M512 = |reg|::mm512_set1_ps(1.0f32);
+    let right: |reg|::M512 = |reg|::mm512_set1_ps(2.0f32);
+    _ = |avx512|::mm512_add_ps(@left, @right);
+}
+"#;
+    for (case_name, source) in [
+        ("arch-x86-64-missing-avx2", avx2_main),
+        ("arch-x86-64-missing-ssse3", ssse3_main),
+        ("arch-x86-64-missing-pclmulqdq", pclmul_main),
+        ("arch-x86-64-missing-avx512f", avx512_main),
+    ] {
+        let (compiled, report) = project::check(
+            case_name,
+            &[("main.omg", source), ("build.omg", build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert!(
+            !compiled,
+            "{case_name} should be refused without CPU feature precondition: {report}"
+        );
+    }
+}
+
+#[test]
+fn arch_x86_64_simd_dispatch_and_guaranteed_policy_check() {
+    let dispatch_build =
+        include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/build.omg");
+    let dispatch_main = include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/main.omg");
+    let guaranteed_build =
+        include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/build.omg");
+    let guaranteed_main =
+        include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/main.omg");
+    for target in ["linux_x86_64", "windows_x86_64"] {
+        let (dispatch_ok, dispatch_report) = project::check(
+            &format!("arch-x86-64-dispatch-{target}"),
+            &[("main.omg", dispatch_main), ("build.omg", dispatch_build)],
+            &["--check", "--target", target, "build.omg"],
+        );
+        assert!(dispatch_ok, "{target} dispatch failed: {dispatch_report}");
+
+        let (guaranteed_ok, guaranteed_report) = project::check(
+            &format!("arch-x86-64-guaranteed-{target}"),
+            &[
+                ("main.omg", guaranteed_main),
+                ("build.omg", guaranteed_build),
+            ],
+            &["--check", "--target", target, "build.omg"],
+        );
+        assert!(
+            guaranteed_ok,
+            "{target} guaranteed failed: {guaranteed_report}"
+        );
+    }
+}
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "windows"),
+    target_arch = "x86_64"
+))]
+#[test]
+fn arch_x86_64_simd_wrappers_agree_between_psi_and_native() {
+    let host_target = if cfg!(target_os = "windows") {
+        "windows_x86_64"
+    } else {
+        "linux_x86_64"
+    };
+
+    let dispatch_scratch = project::stage(
+        "arch-x86-64-simd-dispatch",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("../../fixtures/arch_x86_64/positive/simd_dispatch/main.omg"),
+            ),
+        ],
+    );
+    let dispatch_output = project::omega(
+        dispatch_scratch.path(),
+        &[
+            "build",
+            "--compare-tests",
+            "--target",
+            host_target,
+            "build.omg",
+        ],
+    );
+    let dispatch_report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&dispatch_output.stdout),
+        String::from_utf8_lossy(&dispatch_output.stderr)
+    );
+    assert!(dispatch_output.status.success(), "{dispatch_report}");
+    assert!(
+        dispatch_report.lines().any(|line| {
+            line.contains("test `layer1_x86_64_simd_dispatch`")
+                && line.contains("passed on Psi interpreter, native")
+                && line.contains("native/Psi comparison agrees")
+        }),
+        "{dispatch_report}"
+    );
+
+    if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+        let guaranteed_scratch = project::stage(
+            "arch-x86-64-guaranteed-avx2",
+            &[
+                (
+                    "build.omg",
+                    include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/build.omg"),
+                ),
+                (
+                    "main.omg",
+                    include_str!("../../fixtures/arch_x86_64/positive/guaranteed_avx2/main.omg"),
+                ),
+            ],
+        );
+        let guaranteed_output = project::omega(
+            guaranteed_scratch.path(),
+            &[
+                "build",
+                "--compare-tests",
+                "--target",
+                host_target,
+                "build.omg",
+            ],
+        );
+        let guaranteed_report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&guaranteed_output.stdout),
+            String::from_utf8_lossy(&guaranteed_output.stderr)
+        );
+        assert!(guaranteed_output.status.success(), "{guaranteed_report}");
+        assert!(
+            guaranteed_report.lines().any(|line| {
+                line.contains("test `guaranteed_avx2_and_fma`")
+                    && line.contains("passed on Psi interpreter, native")
+                    && line.contains("native/Psi comparison agrees")
+            }),
+            "{guaranteed_report}"
+        );
+    }
+}

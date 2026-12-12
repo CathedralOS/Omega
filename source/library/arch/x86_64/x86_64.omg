@@ -1,0 +1,1348 @@
+use {omega}/language/core/float/float.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+
+// Layer 1 x86-64 SIMD core register types, constructors, zero-cost register views,
+// lane-view helpers, and checked-slice memory bridges.
+// All register types are `[copy]` value types with zero `Unsafe`.
+
+public data M128i [copy] {
+    bytes: [u8; 16];
+}
+
+public data M128 [copy] {
+    lanes: [f32; 4];
+}
+
+public data M128d [copy] {
+    lanes: [f64; 2];
+}
+
+public data M256i [copy] {
+    bytes: [u8; 32];
+}
+
+public data M256 [copy] {
+    lanes: [f32; 8];
+}
+
+public data M256d [copy] {
+    lanes: [f64; 4];
+}
+
+public data M512i [copy] {
+    bytes: [u8; 64];
+}
+
+public data M512 [copy] {
+    lanes: [f32; 16];
+}
+
+public data M512d [copy] {
+    lanes: [f64; 8];
+}
+
+// --- Zero-cost lane-view helpers (128-bit baseline SSE2) ---
+
+public machine m128i_to_i16x8(
+    vector: @M128i
+) -> [i16; 8] {
+    mutable output: [i16; 8];
+    asm { vload_le_i16x8 output, vector.bytes }
+    output
+}
+
+public machine i16x8_to_m128i(
+    lanes: @[i16; 8]
+) -> M128i {
+    mutable bytes: [u8; 16];
+    asm { vstore_le_i16x8 bytes, lanes }
+    M128i { bytes: bytes }
+}
+
+public machine m128i_to_u16x8(
+    vector: @M128i
+) -> [u16; 8] {
+    mutable output: [u16; 8];
+    asm { vload_le_u16x8 output, vector.bytes }
+    output
+}
+
+public machine u16x8_to_m128i(
+    lanes: @[u16; 8]
+) -> M128i {
+    mutable bytes: [u8; 16];
+    asm { vstore_le_u16x8 bytes, lanes }
+    M128i { bytes: bytes }
+}
+
+public machine m128i_to_u32x4(
+    vector: @M128i
+) -> [u32; 4] {
+    mutable output: [u32; 4];
+    asm { vload_le_u32x4 output, vector.bytes }
+    output
+}
+
+public machine u32x4_to_m128i(
+    lanes: @[u32; 4]
+) -> M128i {
+    mutable bytes: [u8; 16];
+    asm { vstore_le_u32x4 bytes, lanes }
+    M128i { bytes: bytes }
+}
+
+public machine m128i_to_i32x4(
+    vector: @M128i
+) -> [i32; 4] {
+    mutable output: [i32; 4];
+    asm { vload_le_i32x4 output, vector.bytes }
+    output
+}
+
+public machine i32x4_to_m128i(
+    lanes: @[i32; 4]
+) -> M128i {
+    mutable bytes: [u8; 16];
+    asm { vstore_le_i32x4 bytes, lanes }
+    M128i { bytes: bytes }
+}
+
+public machine m128i_to_u64x2(
+    vector: @M128i
+) -> [u64; 2] {
+    mutable output: [u64; 2];
+    asm { vcast_u8x16_to_u64x2 output, vector.bytes }
+    output
+}
+
+public machine u64x2_to_m128i(
+    lanes: @[u64; 2]
+) -> M128i {
+    mutable bytes: [u8; 16];
+    asm { vcast_u64x2_to_u8x16 bytes, lanes }
+    M128i { bytes: bytes }
+}
+
+public machine m128i_to_i8x16(
+    vector: @M128i
+) -> [i8; 16] {
+    [
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[0]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[1]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[2]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[3]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[4]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[5]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[6]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[7]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[8]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[9]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[10]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[11]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[12]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[13]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[14]),
+        |convert|::narrow_u8_to_i8_wrapping(vector.bytes[15])
+    ]
+}
+
+// --- 256-bit lane-view helpers (baseline SSE2 halves, usable without AVX2) ---
+
+public machine m256i_low_bytes(
+    vector: @M256i
+) -> [u8; 16] {
+    [
+        vector.bytes[0],
+        vector.bytes[1],
+        vector.bytes[2],
+        vector.bytes[3],
+        vector.bytes[4],
+        vector.bytes[5],
+        vector.bytes[6],
+        vector.bytes[7],
+        vector.bytes[8],
+        vector.bytes[9],
+        vector.bytes[10],
+        vector.bytes[11],
+        vector.bytes[12],
+        vector.bytes[13],
+        vector.bytes[14],
+        vector.bytes[15]
+    ]
+}
+
+public machine m256i_high_bytes(
+    vector: @M256i
+) -> [u8; 16] {
+    [
+        vector.bytes[16],
+        vector.bytes[17],
+        vector.bytes[18],
+        vector.bytes[19],
+        vector.bytes[20],
+        vector.bytes[21],
+        vector.bytes[22],
+        vector.bytes[23],
+        vector.bytes[24],
+        vector.bytes[25],
+        vector.bytes[26],
+        vector.bytes[27],
+        vector.bytes[28],
+        vector.bytes[29],
+        vector.bytes[30],
+        vector.bytes[31]
+    ]
+}
+
+public machine m256i_from_halves(
+    low: @M128i,
+    high: @M128i
+) -> M256i {
+    M256i {
+        bytes: [
+            low.bytes[0],
+            low.bytes[1],
+            low.bytes[2],
+            low.bytes[3],
+            low.bytes[4],
+            low.bytes[5],
+            low.bytes[6],
+            low.bytes[7],
+            low.bytes[8],
+            low.bytes[9],
+            low.bytes[10],
+            low.bytes[11],
+            low.bytes[12],
+            low.bytes[13],
+            low.bytes[14],
+            low.bytes[15],
+            high.bytes[0],
+            high.bytes[1],
+            high.bytes[2],
+            high.bytes[3],
+            high.bytes[4],
+            high.bytes[5],
+            high.bytes[6],
+            high.bytes[7],
+            high.bytes[8],
+            high.bytes[9],
+            high.bytes[10],
+            high.bytes[11],
+            high.bytes[12],
+            high.bytes[13],
+            high.bytes[14],
+            high.bytes[15]
+        ]
+    }
+}
+
+public machine m256i_to_i16x16(
+    vector: @M256i
+) -> [i16; 16] {
+    let low_bytes: [u8; 16] = m256i_low_bytes(vector);
+    let high_bytes: [u8; 16] = m256i_high_bytes(vector);
+    mutable low_lanes: [i16; 8];
+    mutable high_lanes: [i16; 8];
+    asm { vload_le_i16x8 low_lanes, low_bytes }
+    asm { vload_le_i16x8 high_lanes, high_bytes }
+    [
+        low_lanes[0],
+        low_lanes[1],
+        low_lanes[2],
+        low_lanes[3],
+        low_lanes[4],
+        low_lanes[5],
+        low_lanes[6],
+        low_lanes[7],
+        high_lanes[0],
+        high_lanes[1],
+        high_lanes[2],
+        high_lanes[3],
+        high_lanes[4],
+        high_lanes[5],
+        high_lanes[6],
+        high_lanes[7]
+    ]
+}
+
+public machine i16x16_to_m256i(
+    lanes: @[i16; 16]
+) -> M256i {
+    let low_lanes: [i16; 8] = [
+        lanes[0],
+        lanes[1],
+        lanes[2],
+        lanes[3],
+        lanes[4],
+        lanes[5],
+        lanes[6],
+        lanes[7]
+    ];
+    let high_lanes: [i16; 8] = [
+        lanes[8],
+        lanes[9],
+        lanes[10],
+        lanes[11],
+        lanes[12],
+        lanes[13],
+        lanes[14],
+        lanes[15]
+    ];
+    let low: M128i = i16x8_to_m128i(@low_lanes);
+    let high: M128i = i16x8_to_m128i(@high_lanes);
+    m256i_from_halves(@low, @high)
+}
+
+public machine m256i_to_i32x8(
+    vector: @M256i
+) -> [i32; 8] {
+    let low_bytes: [u8; 16] = m256i_low_bytes(vector);
+    let high_bytes: [u8; 16] = m256i_high_bytes(vector);
+    mutable low_lanes: [i32; 4];
+    mutable high_lanes: [i32; 4];
+    asm { vload_le_i32x4 low_lanes, low_bytes }
+    asm { vload_le_i32x4 high_lanes, high_bytes }
+    [
+        low_lanes[0],
+        low_lanes[1],
+        low_lanes[2],
+        low_lanes[3],
+        high_lanes[0],
+        high_lanes[1],
+        high_lanes[2],
+        high_lanes[3]
+    ]
+}
+
+public machine i32x8_to_m256i(
+    lanes: @[i32; 8]
+) -> M256i {
+    let low_lanes: [i32; 4] = [lanes[0], lanes[1], lanes[2], lanes[3]];
+    let high_lanes: [i32; 4] = [lanes[4], lanes[5], lanes[6], lanes[7]];
+    let low: M128i = i32x4_to_m128i(@low_lanes);
+    let high: M128i = i32x4_to_m128i(@high_lanes);
+    m256i_from_halves(@low, @high)
+}
+
+public machine m256i_to_i8x32(
+    vector: @M256i
+) -> [i8; 32] {
+    let low: M128i = M128i { bytes: m256i_low_bytes(vector) };
+    let high: M128i = M128i { bytes: m256i_high_bytes(vector) };
+    let low_signed: [i8; 16] = m128i_to_i8x16(@low);
+    let high_signed: [i8; 16] = m128i_to_i8x16(@high);
+    [
+        low_signed[0],
+        low_signed[1],
+        low_signed[2],
+        low_signed[3],
+        low_signed[4],
+        low_signed[5],
+        low_signed[6],
+        low_signed[7],
+        low_signed[8],
+        low_signed[9],
+        low_signed[10],
+        low_signed[11],
+        low_signed[12],
+        low_signed[13],
+        low_signed[14],
+        low_signed[15],
+        high_signed[0],
+        high_signed[1],
+        high_signed[2],
+        high_signed[3],
+        high_signed[4],
+        high_signed[5],
+        high_signed[6],
+        high_signed[7],
+        high_signed[8],
+        high_signed[9],
+        high_signed[10],
+        high_signed[11],
+        high_signed[12],
+        high_signed[13],
+        high_signed[14],
+        high_signed[15]
+    ]
+}
+
+// --- 512-bit lane-view helpers ---
+
+public machine m512i_to_i32x16(
+    vector: @M512i
+) -> [i32; 16] {
+    let q0_bytes: [u8; 16] = [
+        vector.bytes[0],
+        vector.bytes[1],
+        vector.bytes[2],
+        vector.bytes[3],
+        vector.bytes[4],
+        vector.bytes[5],
+        vector.bytes[6],
+        vector.bytes[7],
+        vector.bytes[8],
+        vector.bytes[9],
+        vector.bytes[10],
+        vector.bytes[11],
+        vector.bytes[12],
+        vector.bytes[13],
+        vector.bytes[14],
+        vector.bytes[15]
+    ];
+    let q1_bytes: [u8; 16] = [
+        vector.bytes[16],
+        vector.bytes[17],
+        vector.bytes[18],
+        vector.bytes[19],
+        vector.bytes[20],
+        vector.bytes[21],
+        vector.bytes[22],
+        vector.bytes[23],
+        vector.bytes[24],
+        vector.bytes[25],
+        vector.bytes[26],
+        vector.bytes[27],
+        vector.bytes[28],
+        vector.bytes[29],
+        vector.bytes[30],
+        vector.bytes[31]
+    ];
+    let q2_bytes: [u8; 16] = [
+        vector.bytes[32],
+        vector.bytes[33],
+        vector.bytes[34],
+        vector.bytes[35],
+        vector.bytes[36],
+        vector.bytes[37],
+        vector.bytes[38],
+        vector.bytes[39],
+        vector.bytes[40],
+        vector.bytes[41],
+        vector.bytes[42],
+        vector.bytes[43],
+        vector.bytes[44],
+        vector.bytes[45],
+        vector.bytes[46],
+        vector.bytes[47]
+    ];
+    let q3_bytes: [u8; 16] = [
+        vector.bytes[48],
+        vector.bytes[49],
+        vector.bytes[50],
+        vector.bytes[51],
+        vector.bytes[52],
+        vector.bytes[53],
+        vector.bytes[54],
+        vector.bytes[55],
+        vector.bytes[56],
+        vector.bytes[57],
+        vector.bytes[58],
+        vector.bytes[59],
+        vector.bytes[60],
+        vector.bytes[61],
+        vector.bytes[62],
+        vector.bytes[63]
+    ];
+    mutable q0: [i32; 4];
+    mutable q1: [i32; 4];
+    mutable q2: [i32; 4];
+    mutable q3: [i32; 4];
+    asm { vload_le_i32x4 q0, q0_bytes }
+    asm { vload_le_i32x4 q1, q1_bytes }
+    asm { vload_le_i32x4 q2, q2_bytes }
+    asm { vload_le_i32x4 q3, q3_bytes }
+    [
+        q0[0],
+        q0[1],
+        q0[2],
+        q0[3],
+        q1[0],
+        q1[1],
+        q1[2],
+        q1[3],
+        q2[0],
+        q2[1],
+        q2[2],
+        q2[3],
+        q3[0],
+        q3[1],
+        q3[2],
+        q3[3]
+    ]
+}
+
+public machine i32x16_to_m512i(
+    lanes: @[i32; 16]
+) -> M512i {
+    let q0_lanes: [i32; 4] = [lanes[0], lanes[1], lanes[2], lanes[3]];
+    let q1_lanes: [i32; 4] = [lanes[4], lanes[5], lanes[6], lanes[7]];
+    let q2_lanes: [i32; 4] = [lanes[8], lanes[9], lanes[10], lanes[11]];
+    let q3_lanes: [i32; 4] = [lanes[12], lanes[13], lanes[14], lanes[15]];
+    let q0: M128i = i32x4_to_m128i(@q0_lanes);
+    let q1: M128i = i32x4_to_m128i(@q1_lanes);
+    let q2: M128i = i32x4_to_m128i(@q2_lanes);
+    let q3: M128i = i32x4_to_m128i(@q3_lanes);
+    M512i {
+        bytes: [
+            q0.bytes[0],
+            q0.bytes[1],
+            q0.bytes[2],
+            q0.bytes[3],
+            q0.bytes[4],
+            q0.bytes[5],
+            q0.bytes[6],
+            q0.bytes[7],
+            q0.bytes[8],
+            q0.bytes[9],
+            q0.bytes[10],
+            q0.bytes[11],
+            q0.bytes[12],
+            q0.bytes[13],
+            q0.bytes[14],
+            q0.bytes[15],
+            q1.bytes[0],
+            q1.bytes[1],
+            q1.bytes[2],
+            q1.bytes[3],
+            q1.bytes[4],
+            q1.bytes[5],
+            q1.bytes[6],
+            q1.bytes[7],
+            q1.bytes[8],
+            q1.bytes[9],
+            q1.bytes[10],
+            q1.bytes[11],
+            q1.bytes[12],
+            q1.bytes[13],
+            q1.bytes[14],
+            q1.bytes[15],
+            q2.bytes[0],
+            q2.bytes[1],
+            q2.bytes[2],
+            q2.bytes[3],
+            q2.bytes[4],
+            q2.bytes[5],
+            q2.bytes[6],
+            q2.bytes[7],
+            q2.bytes[8],
+            q2.bytes[9],
+            q2.bytes[10],
+            q2.bytes[11],
+            q2.bytes[12],
+            q2.bytes[13],
+            q2.bytes[14],
+            q2.bytes[15],
+            q3.bytes[0],
+            q3.bytes[1],
+            q3.bytes[2],
+            q3.bytes[3],
+            q3.bytes[4],
+            q3.bytes[5],
+            q3.bytes[6],
+            q3.bytes[7],
+            q3.bytes[8],
+            q3.bytes[9],
+            q3.bytes[10],
+            q3.bytes[11],
+            q3.bytes[12],
+            q3.bytes[13],
+            q3.bytes[14],
+            q3.bytes[15]
+        ]
+    }
+}
+
+public machine m512i_to_i8x64(
+    vector: @M512i
+) -> [i8; 64] {
+    let low_half: M256i = M256i {
+        bytes: [
+            vector.bytes[0],
+            vector.bytes[1],
+            vector.bytes[2],
+            vector.bytes[3],
+            vector.bytes[4],
+            vector.bytes[5],
+            vector.bytes[6],
+            vector.bytes[7],
+            vector.bytes[8],
+            vector.bytes[9],
+            vector.bytes[10],
+            vector.bytes[11],
+            vector.bytes[12],
+            vector.bytes[13],
+            vector.bytes[14],
+            vector.bytes[15],
+            vector.bytes[16],
+            vector.bytes[17],
+            vector.bytes[18],
+            vector.bytes[19],
+            vector.bytes[20],
+            vector.bytes[21],
+            vector.bytes[22],
+            vector.bytes[23],
+            vector.bytes[24],
+            vector.bytes[25],
+            vector.bytes[26],
+            vector.bytes[27],
+            vector.bytes[28],
+            vector.bytes[29],
+            vector.bytes[30],
+            vector.bytes[31]
+        ]
+    };
+    let high_half: M256i = M256i {
+        bytes: [
+            vector.bytes[32],
+            vector.bytes[33],
+            vector.bytes[34],
+            vector.bytes[35],
+            vector.bytes[36],
+            vector.bytes[37],
+            vector.bytes[38],
+            vector.bytes[39],
+            vector.bytes[40],
+            vector.bytes[41],
+            vector.bytes[42],
+            vector.bytes[43],
+            vector.bytes[44],
+            vector.bytes[45],
+            vector.bytes[46],
+            vector.bytes[47],
+            vector.bytes[48],
+            vector.bytes[49],
+            vector.bytes[50],
+            vector.bytes[51],
+            vector.bytes[52],
+            vector.bytes[53],
+            vector.bytes[54],
+            vector.bytes[55],
+            vector.bytes[56],
+            vector.bytes[57],
+            vector.bytes[58],
+            vector.bytes[59],
+            vector.bytes[60],
+            vector.bytes[61],
+            vector.bytes[62],
+            vector.bytes[63]
+        ]
+    };
+    let low_signed: [i8; 32] = m256i_to_i8x32(@low_half);
+    let high_signed: [i8; 32] = m256i_to_i8x32(@high_half);
+    [
+        low_signed[0],
+        low_signed[1],
+        low_signed[2],
+        low_signed[3],
+        low_signed[4],
+        low_signed[5],
+        low_signed[6],
+        low_signed[7],
+        low_signed[8],
+        low_signed[9],
+        low_signed[10],
+        low_signed[11],
+        low_signed[12],
+        low_signed[13],
+        low_signed[14],
+        low_signed[15],
+        low_signed[16],
+        low_signed[17],
+        low_signed[18],
+        low_signed[19],
+        low_signed[20],
+        low_signed[21],
+        low_signed[22],
+        low_signed[23],
+        low_signed[24],
+        low_signed[25],
+        low_signed[26],
+        low_signed[27],
+        low_signed[28],
+        low_signed[29],
+        low_signed[30],
+        low_signed[31],
+        high_signed[0],
+        high_signed[1],
+        high_signed[2],
+        high_signed[3],
+        high_signed[4],
+        high_signed[5],
+        high_signed[6],
+        high_signed[7],
+        high_signed[8],
+        high_signed[9],
+        high_signed[10],
+        high_signed[11],
+        high_signed[12],
+        high_signed[13],
+        high_signed[14],
+        high_signed[15],
+        high_signed[16],
+        high_signed[17],
+        high_signed[18],
+        high_signed[19],
+        high_signed[20],
+        high_signed[21],
+        high_signed[22],
+        high_signed[23],
+        high_signed[24],
+        high_signed[25],
+        high_signed[26],
+        high_signed[27],
+        high_signed[28],
+        high_signed[29],
+        high_signed[30],
+        high_signed[31]
+    ]
+}
+
+// --- Constructors (128-bit, 256-bit, 512-bit) ---
+
+public machine mm_setzero_si128(
+) -> M128i {
+    M128i {
+        bytes: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ]
+    }
+}
+
+public machine mm_set1_epi8(
+    value: i8
+) -> M128i {
+    let byte: u8 = |convert|::narrow_i8_to_u8_wrapping(value);
+    M128i {
+        bytes: [
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte,
+            byte
+        ]
+    }
+}
+
+public machine mm_set1_epi16(
+    value: i16
+) -> M128i {
+    let lanes: [i16; 8] = [value, value, value, value, value, value, value, value];
+    i16x8_to_m128i(@lanes)
+}
+
+public machine mm_set1_epi32(
+    value: i32
+) -> M128i {
+    let lanes: [i32; 4] = [value, value, value, value];
+    i32x4_to_m128i(@lanes)
+}
+
+public machine mm_setr_epi32(
+    lane0: i32,
+    lane1: i32,
+    lane2: i32,
+    lane3: i32
+) -> M128i {
+    let lanes: [i32; 4] = [lane0, lane1, lane2, lane3];
+    i32x4_to_m128i(@lanes)
+}
+
+public machine mm_set1_epi64x(
+    value: i64
+) -> M128i {
+    let word: u64 = |convert|::narrow_i64_to_u64_wrapping(value);
+    let lanes: [u64; 2] = [word, word];
+    u64x2_to_m128i(@lanes)
+}
+
+public machine mm_setr_epi64x(
+    lane0: i64,
+    lane1: i64
+) -> M128i {
+    let lanes: [u64; 2] = [
+        |convert|::narrow_i64_to_u64_wrapping(lane0),
+        |convert|::narrow_i64_to_u64_wrapping(lane1)
+    ];
+    u64x2_to_m128i(@lanes)
+}
+
+public machine mm_setzero_ps(
+) -> M128 {
+    M128 { lanes: [0.0f32, 0.0f32, 0.0f32, 0.0f32] }
+}
+
+public machine mm_set1_ps(
+    value: f32
+) -> M128 {
+    M128 { lanes: [value, value, value, value] }
+}
+
+public machine mm_set_ps(
+    lane3: f32,
+    lane2: f32,
+    lane1: f32,
+    lane0: f32
+) -> M128 {
+    M128 { lanes: [lane0, lane1, lane2, lane3] }
+}
+
+public machine mm_setr_ps(
+    lane0: f32,
+    lane1: f32,
+    lane2: f32,
+    lane3: f32
+) -> M128 {
+    M128 { lanes: [lane0, lane1, lane2, lane3] }
+}
+
+public machine mm_setzero_pd(
+) -> M128d {
+    M128d { lanes: [0.0f64, 0.0f64] }
+}
+
+public machine mm_set1_pd(
+    value: f64
+) -> M128d {
+    M128d { lanes: [value, value] }
+}
+
+public machine mm_set_pd(
+    lane1: f64,
+    lane0: f64
+) -> M128d {
+    M128d { lanes: [lane0, lane1] }
+}
+
+public machine mm_setr_pd(
+    lane0: f64,
+    lane1: f64
+) -> M128d {
+    M128d { lanes: [lane0, lane1] }
+}
+
+public machine mm256_setzero_si256(
+) -> M256i {
+    let zero: M128i = mm_setzero_si128();
+    m256i_from_halves(@zero, @zero)
+}
+
+public machine mm256_set1_epi8(
+    value: i8
+) -> M256i {
+    let half: M128i = mm_set1_epi8(value);
+    m256i_from_halves(@half, @half)
+}
+
+public machine mm256_set1_epi16(
+    value: i16
+) -> M256i {
+    let half: M128i = mm_set1_epi16(value);
+    m256i_from_halves(@half, @half)
+}
+
+public machine mm256_set1_epi32(
+    value: i32
+) -> M256i {
+    let half: M128i = mm_set1_epi32(value);
+    m256i_from_halves(@half, @half)
+}
+
+public machine mm256_setr_epi32(
+    lane0: i32,
+    lane1: i32,
+    lane2: i32,
+    lane3: i32,
+    lane4: i32,
+    lane5: i32,
+    lane6: i32,
+    lane7: i32
+) -> M256i {
+    let low: M128i = mm_setr_epi32(lane0, lane1, lane2, lane3);
+    let high: M128i = mm_setr_epi32(lane4, lane5, lane6, lane7);
+    m256i_from_halves(@low, @high)
+}
+
+public machine mm256_setzero_ps(
+) -> M256 {
+    M256 {
+        lanes: [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+    }
+}
+
+public machine mm256_setr_ps(
+    lane0: f32,
+    lane1: f32,
+    lane2: f32,
+    lane3: f32,
+    lane4: f32,
+    lane5: f32,
+    lane6: f32,
+    lane7: f32
+) -> M256 {
+    M256 {
+        lanes: [lane0, lane1, lane2, lane3, lane4, lane5, lane6, lane7]
+    }
+}
+
+public machine mm256_setzero_pd(
+) -> M256d {
+    M256d { lanes: [0.0f64, 0.0f64, 0.0f64, 0.0f64] }
+}
+
+public machine mm256_set1_pd(
+    value: f64
+) -> M256d {
+    M256d { lanes: [value, value, value, value] }
+}
+
+public machine mm512_setzero_ps(
+) -> M512 {
+    M512 {
+        lanes: [
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32
+        ]
+    }
+}
+
+public machine mm512_set1_ps(
+    value: f32
+) -> M512 {
+    M512 {
+        lanes: [
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value
+        ]
+    }
+}
+
+public machine mm512_setzero_si512(
+) -> M512i {
+    let lanes: [i32; 16] = [
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32,
+        0i32
+    ];
+    i32x16_to_m512i(@lanes)
+}
+
+// --- Zero-instruction register-view casts ---
+
+public machine mm_castps_si128(
+    vector: @M128
+) -> M128i {
+    mutable bytes: [u8; 16];
+    asm { vstore_le_f32x4 bytes, vector.lanes }
+    M128i { bytes: bytes }
+}
+
+public machine mm_castsi128_ps(
+    vector: @M128i
+) -> M128 {
+    mutable lanes: [f32; 4];
+    asm { vload_le_f32x4 lanes, vector.bytes }
+    M128 { lanes: lanes }
+}
+
+public machine mm_castpd_si128(
+    vector: @M128d
+) -> M128i {
+    mutable bytes: [u8; 16];
+    asm { vstore_le_f64x2 bytes, vector.lanes }
+    M128i { bytes: bytes }
+}
+
+public machine mm_castsi128_pd(
+    vector: @M128i
+) -> M128d {
+    mutable lanes: [f64; 2];
+    asm { vload_le_f64x2 lanes, vector.bytes }
+    M128d { lanes: lanes }
+}
+
+public machine mm_castps_pd(
+    vector: @M128
+) -> M128d {
+    let raw: M128i = mm_castps_si128(vector);
+    mm_castsi128_pd(@raw)
+}
+
+public machine mm_castpd_ps(
+    vector: @M128d
+) -> M128 {
+    let raw: M128i = mm_castpd_si128(vector);
+    mm_castsi128_ps(@raw)
+}
+
+public machine mm256_castsi256_si128(
+    vector: @M256i
+) -> M128i {
+    M128i { bytes: m256i_low_bytes(vector) }
+}
+
+public machine mm256_castsi128_si256(
+    vector: @M128i
+) -> M256i {
+    let zero: M128i = mm_setzero_si128();
+    m256i_from_halves(vector, @zero)
+}
+
+public machine mm256_castps256_ps128(
+    vector: @M256
+) -> M128 {
+    M128 {
+        lanes: [
+            vector.lanes[0],
+            vector.lanes[1],
+            vector.lanes[2],
+            vector.lanes[3]
+        ]
+    }
+}
+
+public machine mm256_castps128_ps256(
+    vector: @M128
+) -> M256 {
+    M256 {
+        lanes: [
+            vector.lanes[0],
+            vector.lanes[1],
+            vector.lanes[2],
+            vector.lanes[3],
+            0.0f32,
+            0.0f32,
+            0.0f32,
+            0.0f32
+        ]
+    }
+}
+
+public machine mm256_castps_si256(
+    vector: @M256
+) -> M256i {
+    let low_float: M128 = M128 {
+        lanes: [
+            vector.lanes[0],
+            vector.lanes[1],
+            vector.lanes[2],
+            vector.lanes[3]
+        ]
+    };
+    let high_float: M128 = M128 {
+        lanes: [
+            vector.lanes[4],
+            vector.lanes[5],
+            vector.lanes[6],
+            vector.lanes[7]
+        ]
+    };
+    let low_int: M128i = mm_castps_si128(@low_float);
+    let high_int: M128i = mm_castps_si128(@high_float);
+    m256i_from_halves(@low_int, @high_int)
+}
+
+public machine mm256_castsi256_ps(
+    vector: @M256i
+) -> M256 {
+    let low_int: M128i = M128i { bytes: m256i_low_bytes(vector) };
+    let high_int: M128i = M128i { bytes: m256i_high_bytes(vector) };
+    let low_float: M128 = mm_castsi128_ps(@low_int);
+    let high_float: M128 = mm_castsi128_ps(@high_int);
+    M256 {
+        lanes: [
+            low_float.lanes[0],
+            low_float.lanes[1],
+            low_float.lanes[2],
+            low_float.lanes[3],
+            high_float.lanes[0],
+            high_float.lanes[1],
+            high_float.lanes[2],
+            high_float.lanes[3]
+        ]
+    }
+}
+
+public machine mm_f32x4_from_u32_bits(
+    bits: @[u32; 4]
+) -> M128 {
+    M128 {
+        lanes: [
+            |float|::from_bits(bits[0]),
+            |float|::from_bits(bits[1]),
+            |float|::from_bits(bits[2]),
+            |float|::from_bits(bits[3])
+        ]
+    }
+}
+
+public machine mm_f64x2_from_u64_bits(
+    bits: @[u64; 2]
+) -> M128d {
+    M128d {
+        lanes: [|float|::from_bits(bits[0]), |float|::from_bits(bits[1])]
+    }
+}
+
+// --- Checked-slice and fixed-array memory bridges (zero `Unsafe`) ---
+
+public machine mm_load_si128(
+    source: @[u8; 16]
+) -> M128i {
+    M128i { bytes: $source }
+}
+
+public machine mm_store_si128(
+    destination: @mutable [u8; 16],
+    value: @M128i
+) {
+    $destination = value.bytes;
+}
+
+public machine mm_loadu_si128(
+    source: @[u8],
+    offset: u64
+) -> M128i
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
+    let slice_array: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
+    M128i { bytes: $slice_array }
+}
+
+public machine mm_storeu_si128(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @M128i
+)
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
+    let slice_array: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
+    $slice_array = value.bytes;
+}
+
+public machine mm_loadu_ps(
+    source: @[f32],
+    offset: u64
+) -> M128
+    requires source.length >= 4u64 && offset <= source.length - 4u64
+{
+    let slice_array: @[f32; 4] = @source[offset..(offset + 4u64)] as @[f32; 4];
+    M128 { lanes: $slice_array }
+}
+
+public machine mm_storeu_ps(
+    destination: @mutable [f32],
+    offset: u64,
+    value: @M128
+)
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
+{
+    let slice_array: @mutable [f32; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [f32; 4];
+    $slice_array = value.lanes;
+}
+
+public machine mm_loadu_pd(
+    source: @[f64],
+    offset: u64
+) -> M128d
+    requires source.length >= 2u64 && offset <= source.length - 2u64
+{
+    let slice_array: @[f64; 2] = @source[offset..(offset + 2u64)] as @[f64; 2];
+    M128d { lanes: $slice_array }
+}
+
+public machine mm_storeu_pd(
+    destination: @mutable [f64],
+    offset: u64,
+    value: @M128d
+)
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64
+{
+    let slice_array: @mutable [f64; 2] = @mutable destination[offset..(offset + 2u64)] as @mutable [f64; 2];
+    $slice_array = value.lanes;
+}
+
+public machine mm256_load_si256(
+    source: @[u8; 32]
+) -> M256i {
+    M256i { bytes: $source }
+}
+
+public machine mm256_store_si256(
+    destination: @mutable [u8; 32],
+    value: @M256i
+) {
+    $destination = value.bytes;
+}
+
+public machine mm256_loadu_si256(
+    source: @[u8],
+    offset: u64
+) -> M256i
+    requires source.length >= 32u64 && offset <= source.length - 32u64
+{
+    let slice_array: @[u8; 32] = @source[offset..(offset + 32u64)] as @[u8; 32];
+    M256i { bytes: $slice_array }
+}
+
+public machine mm256_storeu_si256(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @M256i
+)
+    requires destination.length >= 32u64 && offset <= destination.length - 32u64
+{
+    let slice_array: @mutable [u8; 32] = @mutable destination[offset..(offset + 32u64)] as @mutable [u8; 32];
+    $slice_array = value.bytes;
+}
+
+public machine mm256_loadu_ps(
+    source: @[f32],
+    offset: u64
+) -> M256
+    requires source.length >= 8u64 && offset <= source.length - 8u64
+{
+    let slice_array: @[f32; 8] = @source[offset..(offset + 8u64)] as @[f32; 8];
+    M256 { lanes: $slice_array }
+}
+
+public machine mm256_storeu_ps(
+    destination: @mutable [f32],
+    offset: u64,
+    value: @M256
+)
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64
+{
+    let slice_array: @mutable [f32; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [f32; 8];
+    $slice_array = value.lanes;
+}
+
+public machine mm256_loadu_pd(
+    source: @[f64],
+    offset: u64
+) -> M256d
+    requires source.length >= 4u64 && offset <= source.length - 4u64
+{
+    let slice_array: @[f64; 4] = @source[offset..(offset + 4u64)] as @[f64; 4];
+    M256d { lanes: $slice_array }
+}
+
+public machine mm256_storeu_pd(
+    destination: @mutable [f64],
+    offset: u64,
+    value: @M256d
+)
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
+{
+    let slice_array: @mutable [f64; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [f64; 4];
+    $slice_array = value.lanes;
+}
+
+public machine mm512_loadu_si512(
+    source: @[u8],
+    offset: u64
+) -> M512i
+    requires source.length >= 64u64 && offset <= source.length - 64u64
+{
+    let slice_array: @[u8; 64] = @source[offset..(offset + 64u64)] as @[u8; 64];
+    M512i { bytes: $slice_array }
+}
+
+public machine mm512_storeu_si512(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @M512i
+)
+    requires destination.length >= 64u64 && offset <= destination.length - 64u64
+{
+    let slice_array: @mutable [u8; 64] = @mutable destination[offset..(offset + 64u64)] as @mutable [u8; 64];
+    $slice_array = value.bytes;
+}
+
+public machine mm512_loadu_ps(
+    source: @[f32],
+    offset: u64
+) -> M512
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
+    let slice_array: @[f32; 16] = @source[offset..(offset + 16u64)] as @[f32; 16];
+    M512 { lanes: $slice_array }
+}
+
+public machine mm512_storeu_ps(
+    destination: @mutable [f32],
+    offset: u64,
+    value: @M512
+)
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
+    let slice_array: @mutable [f32; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [f32; 16];
+    $slice_array = value.lanes;
+}

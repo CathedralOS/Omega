@@ -1,0 +1,56 @@
+use {omega}/language/core/hardware/x86_64.omg;
+use x86_64/x86_64.omg as reg;
+
+// Layer 1 x86-64 AVX-512F 512-bit vector instructions.
+// Every wrapper requires `|x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)` with zero `Unsafe`.
+// Under the ISA implication graph, `Avx512f` implies `Avx2`, `Fma`, and `Avx`.
+
+public machine mm512_add_ps(
+    left: @|reg|::M512,
+    right: @|reg|::M512
+) -> |reg|::M512
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
+{
+    mutable output: [f32; 16];
+    asm { add_f32x16 output, left.lanes, right.lanes }
+    |reg|::M512 { lanes: output }
+}
+
+public machine mm512_mul_ps(
+    left: @|reg|::M512,
+    right: @|reg|::M512
+) -> |reg|::M512
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
+{
+    mutable output: [f32; 16];
+    asm { mul_f32x16 output, left.lanes, right.lanes }
+    |reg|::M512 { lanes: output }
+}
+
+// 512-bit fused multiply-add: `multiplicand * multiplier + addend` (Intel operand order).
+public machine mm512_fmadd_ps(
+    multiplicand: @|reg|::M512,
+    multiplier: @|reg|::M512,
+    addend: @|reg|::M512
+) -> |reg|::M512
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
+{
+    mutable output: [f32; 16];
+    asm { fma_f32x16 output, addend.lanes, multiplicand.lanes, multiplier.lanes }
+    |reg|::M512 { lanes: output }
+}
+
+// 512-bit unsigned-byte by signed-byte 4-way dot-product accumulate into sixteen i32 lanes.
+public machine mm512_dpbusd_epi32(
+    accumulator: @|reg|::M512i,
+    unsigned_bytes: @|reg|::M512i,
+    signed_bytes: @|reg|::M512i
+) -> |reg|::M512i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx512f)
+{
+    let accumulator_lanes: [i32; 16] = |reg|::m512i_to_i32x16(accumulator);
+    let signed_lanes: [i8; 64] = |reg|::m512i_to_i8x64(signed_bytes);
+    mutable output_lanes: [i32; 16];
+    asm { vusdot_add_u8_i8_x64 output_lanes, unsigned_bytes.bytes, signed_lanes, accumulator_lanes }
+    |reg|::i32x16_to_m512i(@output_lanes)
+}

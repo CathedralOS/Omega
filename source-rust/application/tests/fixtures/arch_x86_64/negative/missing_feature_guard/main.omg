@@ -1,0 +1,10 @@
+use {arch}/x86_64/avx2.omg;
+use {arch}/x86_64/x86_64.omg as reg;
+
+// Negative twin: calls `|avx2|::mm256_add_epi32` under Runtime policy without
+// proving `|x86_64|::cpu_supports(|x86_64|::Feature::Avx2)`.
+machine main() {
+    let left: |reg|::M256i = |reg|::mm256_set1_epi32(1i32);
+    let right: |reg|::M256i = |reg|::mm256_set1_epi32(2i32);
+    _ = |avx2|::mm256_add_epi32(@left, @right);
+}

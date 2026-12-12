@@ -1,0 +1,45 @@
+use {omega}/language/core/hardware/x86_64.omg;
+use x86_64/x86_64.omg as reg;
+
+// Layer 1 x86-64 F16C half-precision float conversion instructions.
+// Every wrapper requires `|x86_64|::cpu_supports(|x86_64|::Feature::F16c)` with zero `Unsafe`.
+
+public machine mm_cvtph_ps(
+    source: @[u16; 4]
+) -> |reg|::M128
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
+{
+    mutable output: [f32; 4];
+    asm { vcvtph2ps output, source }
+    |reg|::M128 { lanes: output }
+}
+
+public machine mm_cvtps_ph(
+    source: @|reg|::M128
+) -> [u16; 4]
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
+{
+    mutable output: [u16; 4];
+    asm { vcvtps2ph output, source.lanes }
+    output
+}
+
+public machine mm256_cvtph_ps(
+    source: @[u16; 8]
+) -> |reg|::M256
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
+{
+    mutable output: [f32; 8];
+    asm { vcvtph2ps_f16x8 output, source }
+    |reg|::M256 { lanes: output }
+}
+
+public machine mm256_cvtps_ph(
+    source: @|reg|::M256
+) -> [u16; 8]
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
+{
+    mutable output: [u16; 8];
+    asm { vcvtps2ph_f32x8 output, source.lanes }
+    output
+}

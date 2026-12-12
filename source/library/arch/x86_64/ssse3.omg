@@ -1,0 +1,84 @@
+use {omega}/language/core/hardware/x86_64.omg;
+use x86_64/x86_64.omg as reg;
+
+// Layer 1 x86-64 SSSE3 vector instructions.
+// Every wrapper requires `|x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)` with zero `Unsafe`.
+
+public machine mm_shuffle_epi8(
+    table: @|reg|::M128i,
+    indices: @|reg|::M128i
+) -> |reg|::M128i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
+{
+    mutable output: [u8; 16];
+    asm { vpshufb output, table.bytes, indices.bytes }
+    |reg|::M128i { bytes: output }
+}
+
+public machine mm_abs_epi8(
+    source: @|reg|::M128i
+) -> |reg|::M128i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
+{
+    mutable output: [u8; 16];
+    asm { vpabsb output, source.bytes }
+    |reg|::M128i { bytes: output }
+}
+
+public machine mm_abs_epi16(
+    source: @|reg|::M128i
+) -> |reg|::M128i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
+{
+    let lanes: [i16; 8] = |reg|::m128i_to_i16x8(source);
+    mutable output: [i16; 8];
+    asm { vpabsw output, lanes }
+    |reg|::i16x8_to_m128i(@output)
+}
+
+public machine mm_abs_epi32(
+    source: @|reg|::M128i
+) -> |reg|::M128i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
+{
+    let lanes: [i32; 4] = |reg|::m128i_to_i32x4(source);
+    mutable output: [i32; 4];
+    asm { vpabsd output, lanes }
+    |reg|::i32x4_to_m128i(@output)
+}
+
+public machine mm_alignr_epi8<const Count: u64>(
+    high: @|reg|::M128i,
+    low: @|reg|::M128i
+) -> |reg|::M128i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3) && Count < 16u64
+{
+    mutable output: [u8; 16];
+    asm { vpalignr output, high.bytes, low.bytes, Count }
+    |reg|::M128i { bytes: output }
+}
+
+public machine mm_mulhrs_epi16(
+    left: @|reg|::M128i,
+    right: @|reg|::M128i
+) -> |reg|::M128i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
+{
+    let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
+    let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
+    mutable output: [i16; 8];
+    asm { vpmulhrsw output, left_lanes, right_lanes }
+    |reg|::i16x8_to_m128i(@output)
+}
+
+public machine mm_maddubs_epi16(
+    unsigned_bytes: @|reg|::M128i,
+    signed_bytes: @|reg|::M128i
+) -> |reg|::M128i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Ssse3)
+{
+    let signed_lanes: [i8; 16] = |reg|::m128i_to_i8x16(signed_bytes);
+    mutable output: [i16; 8];
+    asm { vpmaddubsw output, unsigned_bytes.bytes, signed_lanes }
+    |reg|::i16x8_to_m128i(@output)
+}
