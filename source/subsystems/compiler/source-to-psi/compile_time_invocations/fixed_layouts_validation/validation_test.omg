@@ -1,0 +1,233 @@
+use validation.omg as fv;
+
+public trait CompileTimeFixedLayoutsValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_header_and_direct_record_validation()
+    satisfies CompileTimeFixedLayoutsValidationTests::run
+    crashes? Trap
+{
+    require_true(|fv|::validate_returned_plan_header(2u64, 64u64, false, 16u64, 8u64) == |fv|::VAL_ERR_NONE);
+    require_true(|fv|::validate_returned_plan_header(2u64, 32u64, false, 16u64, 8u64) == |fv|::VAL_ERR_ENTRY_ARRAY_LEN);
+    require_true(|fv|::validate_returned_plan_header(65u64, 64u64, false, 16u64, 8u64) == |fv|::VAL_ERR_ENTRY_COUNT_RANGE);
+    require_true(|fv|::validate_returned_plan_header(2u64, 64u64, true, 16u64, 8u64) == |fv|::VAL_ERR_DYNAMIC_SIZE);
+    require_true(|fv|::validate_returned_plan_header(2u64, 64u64, false, 12u64, 8u64) == |fv|::VAL_ERR_UNALIGNED_STORAGE);
+
+    // Direct record: 2 fields, out-of-order entries -> offsets restored in schema order.
+    let schema: [|fv|::RecordSchemaField; 2] = [
+        |fv|::record_schema_field(10u64, 4u64, 4u64, true, 32u64),
+        |fv|::record_schema_field(20u64, 2u64, 2u64, true, 16u64)
+    ];
+    let entries: [|fv|::ReturnedRecordEntry; 2] = [
+        |fv|::returned_record_at(20u64, 4u64),
+        |fv|::returned_record_at(10u64, 0u64)
+    ];
+    mutable out_offsets: [u64; 4];
+    mutable out_ov_keys: [u64; 4];
+    mutable out_ov_groups: [u64; 4];
+    let res: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+        |fv|::ReturnedRecordHeader { size: 8u64, align: 4u64, entry_count: 2u64 },
+        @entries[..],
+        @schema[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(res.error == |fv|::VAL_ERR_NONE);
+    require_true(res.has_all_direct_offsets);
+    require_true(!res.is_overlay);
+    require_true(out_offsets[0u64] == 0u64);
+    require_true(out_offsets[1u64] == 4u64);
+
+    // Alignment violation: field 10 requires align 4, placed at offset 2.
+    let bad_align: [|fv|::ReturnedRecordEntry; 2] = [
+        |fv|::returned_record_at(10u64, 2u64),
+        |fv|::returned_record_at(20u64, 6u64)
+    ];
+    let r_align: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+        |fv|::ReturnedRecordHeader { size: 8u64, align: 4u64, entry_count: 2u64 },
+        @bad_align[..],
+        @schema[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r_align.error == |fv|::VAL_ERR_ALIGNMENT && r_align.first_key == 10u64);
+
+    // Extent violation: field 10 (4 bytes) placed at offset 6 in size-8 record.
+    let bad_ext: [|fv|::ReturnedRecordEntry; 2] = [
+        |fv|::returned_record_at(10u64, 8u64),
+        |fv|::returned_record_at(20u64, 0u64)
+    ];
+    let r_ext: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+        |fv|::ReturnedRecordHeader { size: 8u64, align: 4u64, entry_count: 2u64 },
+        @bad_ext[..],
+        @schema[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r_ext.error == |fv|::VAL_ERR_EXTENT && r_ext.first_key == 10u64);
+}
+
+public machine test_overlays_and_conflict_detection()
+    satisfies CompileTimeFixedLayoutsValidationTests::run
+    crashes? Trap
+{
+    let schema: [|fv|::RecordSchemaField; 2] = [
+        |fv|::record_schema_field(1u64, 4u64, 4u64, true, 32u64),
+        |fv|::record_schema_field(2u64, 4u64, 4u64, true, 32u64)
+    ];
+    mutable out_offsets: [u64; 4];
+    mutable out_ov_keys: [u64; 4];
+    mutable out_ov_groups: [u64; 4];
+
+    // Overlapping without shared overlay group -> VAL_ERR_CONFLICTING_FIELDS.
+    let conflict_entries: [|fv|::ReturnedRecordEntry; 2] = [
+        |fv|::returned_record_at(1u64, 0u64),
+        |fv|::returned_record_at(2u64, 0u64)
+    ];
+    let r_conf: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+        |fv|::ReturnedRecordHeader { size: 4u64, align: 4u64, entry_count: 2u64 },
+        @conflict_entries[..],
+        @schema[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r_conf.error == |fv|::VAL_ERR_CONFLICTING_FIELDS);
+
+    // Overlapping with explicit shared overlay group 7 -> admitted as Overlay!
+    let shared_entries: [|fv|::ReturnedRecordEntry; 4] = [
+        |fv|::returned_record_at(1u64, 0u64),
+        |fv|::returned_record_at(2u64, 0u64),
+        |fv|::returned_record_overlay(1u64, 7u64),
+        |fv|::returned_record_overlay(2u64, 7u64)
+    ];
+    let r_ov: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+        |fv|::ReturnedRecordHeader { size: 4u64, align: 4u64, entry_count: 4u64 },
+        @shared_entries[..],
+        @schema[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r_ov.error == |fv|::VAL_ERR_NONE);
+    require_true(r_ov.is_overlay && r_ov.overlay_member_count == 2u64);
+    require_true(out_ov_keys[0u64] == 1u64 && out_ov_groups[0u64] == 7u64);
+    require_true(out_ov_keys[1u64] == 2u64 && out_ov_groups[1u64] == 7u64);
+
+    // Repeated overlay group for same field -> VAL_ERR_REPEATED_OVERLAY_GROUP.
+    let rep_ov: [|fv|::ReturnedRecordEntry; 5] = [
+        |fv|::returned_record_at(1u64, 0u64),
+        |fv|::returned_record_at(2u64, 0u64),
+        |fv|::returned_record_overlay(1u64, 7u64),
+        |fv|::returned_record_overlay(1u64, 7u64),
+        |fv|::returned_record_overlay(2u64, 7u64)
+    ];
+    let r_rep: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+        |fv|::ReturnedRecordHeader { size: 4u64, align: 4u64, entry_count: 5u64 },
+        @rep_ov[..],
+        @schema[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r_rep.error == |fv|::VAL_ERR_REPEATED_OVERLAY_GROUP && r_rep.first_key == 1u64);
+}
+
+public machine test_numeric_bit_fragments_le_and_be()
+    satisfies CompileTimeFixedLayoutsValidationTests::run
+    crashes? Trap
+{
+    // Two packed bit fields in a single 16-bit container at byte offset 0:
+    // field 1: u8 split into two 4-bit fragments [0..4) and [4..8)
+    // field 2: u8 in [8..16)
+    let schema: [|fv|::RecordSchemaField; 2] = [
+        |fv|::record_schema_field(1u64, 1u64, 1u64, true, 8u64),
+        |fv|::record_schema_field(2u64, 1u64, 1u64, true, 8u64)
+    ];
+    let entries: [|fv|::ReturnedRecordEntry; 3] = [
+        |fv|::returned_record_bits(1u64, 0u64, 16u64, 0u64, 0u64, 4u64),
+        |fv|::returned_record_bits(1u64, 0u64, 16u64, 4u64, 4u64, 4u64),
+        |fv|::returned_record_bits(2u64, 0u64, 16u64, 8u64, 0u64, 8u64)
+    ];
+    mutable out_offsets: [u64; 4];
+    mutable out_ov_keys: [u64; 4];
+    mutable out_ov_groups: [u64; 4];
+
+    let r_le: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+        |fv|::ReturnedRecordHeader { size: 2u64, align: 2u64, entry_count: 3u64 },
+        @entries[..],
+        @schema[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r_le.error == |fv|::VAL_ERR_NONE && !r_le.has_all_direct_offsets && r_le.bit_span_count == 3u64);
+
+    let r_be: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+        |fv|::ReturnedRecordHeader { size: 2u64, align: 2u64, entry_count: 3u64 },
+        @entries[..],
+        @schema[..],
+        false,
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r_be.error == |fv|::VAL_ERR_NONE && !r_be.has_all_direct_offsets && r_be.bit_span_count == 3u64);
+
+    // Incomplete fragment coverage (missing upper 4 bits of field 1) -> VAL_ERR_INCOMPLETE_FRAGMENTS.
+    let incomplete: [|fv|::ReturnedRecordEntry; 2] = [
+        |fv|::returned_record_bits(1u64, 0u64, 16u64, 0u64, 0u64, 4u64),
+        |fv|::returned_record_bits(2u64, 0u64, 16u64, 8u64, 0u64, 8u64)
+    ];
+    let r_inc: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+        |fv|::ReturnedRecordHeader { size: 2u64, align: 2u64, entry_count: 2u64 },
+        @incomplete[..],
+        @schema[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r_inc.error == |fv|::VAL_ERR_INCOMPLETE_FRAGMENTS && r_inc.first_key == 1u64);
+
+    // Non-numeric field placed as bit fragments -> VAL_ERR_NON_NUMERIC_FRAGMENTS.
+    let non_num_schema: [|fv|::RecordSchemaField; 1] = [|fv|::record_schema_field(1u64, 1u64, 1u64, false, 0u64)];
+    let one_frag: [|fv|::ReturnedRecordEntry; 1] = [|fv|::returned_record_bits(1u64, 0u64, 8u64, 0u64, 0u64, 8u64)];
+    let r_nn: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+        |fv|::ReturnedRecordHeader { size: 1u64, align: 1u64, entry_count: 1u64 },
+        @one_frag[..],
+        @non_num_schema[..],
+        true,
+        @mutable out_offsets[..],
+        @mutable out_ov_keys[..],
+        @mutable out_ov_groups[..]
+    );
+    require_true(r_nn.error == |fv|::VAL_ERR_NON_NUMERIC_FRAGMENTS && r_nn.first_key == 1u64);
+}
