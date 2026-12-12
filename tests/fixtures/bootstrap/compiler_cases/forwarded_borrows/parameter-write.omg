@@ -1,0 +1,2 @@
+machine set(number: u8) -> u8 { number = 42; number }
+machine main() -> u8 { set(7) }

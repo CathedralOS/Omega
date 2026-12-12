@@ -232,7 +232,7 @@ machine expr_lit_str(
     |acor|::patch_here(st, p_skip);
     let packed: u64 = ((((sl as + |numeric_policy|::Wrapping) * 4294967296) + str_addr)) as - |numeric_policy|::Wrapping;
     |acor|::emit_imm(st, 0, packed);
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
     |acor|::next_tok(st);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
@@ -267,7 +267,7 @@ machine expr_lit_int(
 {
     let iv: u64 = st.tok_val;
     |acor|::emit_imm(st, 0, iv);
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
     |acor|::next_tok(st);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
@@ -297,7 +297,8 @@ machine expr_borrow(
     terminates by 24 * fuel + 15
 {
     |acor|::next_tok(st);
-    match |acor|::tok_is7(st, 109, 117, 116, 97, 98, 108, 101) {
+    let exclusive: bool = |acor|::tok_is7(st, 109, 117, 116, 97, 98, 108, 101);
+    match exclusive {
         true -> {
             |acor|::next_tok(st);
         },
@@ -309,7 +310,7 @@ machine expr_borrow(
     |acor|::expect(st, |acor|::TK_IDENT);
     let vi: u64 = |acor|::find_var(st, s, l);
     transition vi < |acor|::MAX_VARS {
-        true -> emit_borrow_var_or_slice(st, base, vi, fuel),
+        true -> emit_borrow_var_or_slice(st, base, vi, exclusive, fuel),
         _ -> expr_borrow_err(st, base, fuel)
     }
 }
@@ -332,6 +333,7 @@ machine emit_borrow_var_or_slice(
     st: @mutable |acor|::CompilerState,
     base: u64,
     vi: u64,
+    exclusive: bool,
     fuel: u64
 )
     requires vi < |acor|::MAX_VARS, fuel > 0, fuel <= EXPR_FUEL
@@ -340,9 +342,24 @@ machine emit_borrow_var_or_slice(
     let off: u64 = st.v_off[vi];
     let kind: u64 = st.v_kind[vi];
     let dtype: u64 = st.v_dtype[vi];
+    match exclusive {
+        true -> {
+            let writable: bool = can_write_place(st, vi);
+            require_write(st, writable);
+            // The subset has no representation for nested references or
+            // exclusive slice expressions.
+            match st.v_access[vi] != |acor|::OWNED || st.tok_kind == |acor|::TK_DOT || st.tok_kind == |acor|::TK_LBRACK {
+                true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    };
     transition st.tok_kind == |acor|::TK_DOT {
         true -> emit_borrow_field_slice(st, base, off, kind, dtype, fuel),
-        _ -> emit_borrow_sub_or_var(st, base, vi, off, kind, fuel)
+        _ -> emit_borrow_sub_or_var(st, base, vi, off, kind, exclusive, fuel)
     }
 }
 
@@ -352,6 +369,7 @@ machine emit_borrow_sub_or_var(
     vi: u64,
     off: u64,
     kind: u64,
+    exclusive: bool,
     fuel: u64
 )
     requires vi < |acor|::MAX_VARS, fuel > 0, fuel <= EXPR_FUEL
@@ -359,7 +377,7 @@ machine emit_borrow_sub_or_var(
 {
     transition st.tok_kind == |acor|::TK_LBRACK {
         true -> emit_borrow_subslice(st, base, off, kind, fuel),
-        _ -> emit_borrow_plain(st, base, vi, fuel)
+        _ -> emit_borrow_plain(st, base, vi, exclusive, fuel)
     }
 }
 
@@ -367,12 +385,20 @@ machine emit_borrow_plain(
     st: @mutable |acor|::CompilerState,
     base: u64,
     vi: u64,
+    exclusive: bool,
     fuel: u64
 )
     requires vi < |acor|::MAX_VARS, fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 12
 {
     emit_borrow_var(st, vi);
+    match exclusive {
+        true -> {
+            st.last_expr_kind = |acor|::EXPR_EXCLUSIVE;
+        },
+        _ -> {
+        }
+    };
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -501,7 +527,7 @@ machine emit_borrow_var(
             |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
         }
     };
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
 }
 
 machine expr_want_d6(
@@ -586,7 +612,7 @@ machine expr_qual_read(
     |acor|::expect(st, |acor|::TK_RPAREN);
     st.used_stdin = 1;
     |acor|::emit_r1(st, |acor|::OP_READ, 0);
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -662,7 +688,7 @@ machine expr_lit_bool(
     terminates by 24 * fuel + 12
 {
     |acor|::emit_imm(st, 0, val);
-    st.last_expr_bool = 1;
+    st.last_expr_kind = |acor|::EXPR_BOOL;
     |acor|::next_tok(st);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
@@ -786,7 +812,7 @@ machine emit_const_val(
 {
     let cv: u64 = st.c_val[ci];
     |acor|::emit_imm(st, 0, cv);
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
 }
 
 machine expr_var_access(
@@ -801,6 +827,16 @@ machine expr_var_access(
     let off: u64 = st.v_off[vi];
     let kind: u64 = st.v_kind[vi];
     let dtype: u64 = st.v_dtype[vi];
+    // A bare writable reference forwards its authority. Projection,
+    // indexing, casts, calls and arithmetic produce their own value kind.
+    st.last_expr_kind = 0;
+    match st.v_access[vi] == |acor|::EXCLUSIVE {
+        true -> {
+            st.last_expr_kind = |acor|::EXPR_EXCLUSIVE;
+        },
+        _ -> {
+        }
+    };
     transition kind == 3 {
         true -> expr_slice_access(st, base, off, fuel),
         _ -> expr_non_slice_access(st, base, off, kind, dtype, fuel)
@@ -856,7 +892,7 @@ machine expr_slice_length(
             |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
             |acor|::emit_imm(st, 1, 4294967296);
             |acor|::emit_rr(st, |acor|::OP_DIV, 0, 1);
-            st.last_expr_bool = 0;
+            st.last_expr_kind = 0;
         },
         _ -> {
             |acor|::set_err(st, |acor|::ERR_RESOLUTION);
@@ -909,7 +945,6 @@ machine expr_var_scalar(
 {
     |acor|::emit_slot_addr(st, 1, off);
     |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
-    st.last_expr_bool = 0;
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -985,7 +1020,7 @@ machine expr_field_scalar(
     |acor|::emit_imm(st, 2, foff);
     |acor|::emit_rr(st, |acor|::OP_ADD, 1, 2);
     |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -1196,7 +1231,7 @@ machine expr_end_index(
             };
         }
     };
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -1293,7 +1328,7 @@ machine expr_slice_end(
             |acor|::emit_rr(st, |acor|::OP_ADD, 0, 2);
         }
     };
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -1337,7 +1372,7 @@ machine expr_end_builtin(
             |acor|::emit_r1(st, |acor|::OP_HALT, 0);
         }
     };
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -1354,6 +1389,11 @@ machine expr_end_call(
     requires idx < |acor|::MAX_OPS, fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 15
 {
+    match st.last_expr_kind != |acor|::EXPR_EXCLUSIVE {
+        true -> |acor|::constrain_access(st, fn_idx, argc, |acor|::SHARED),
+        _ -> {
+        }
+    };
     |acor|::emit_push(st, 0);
     let next_argc: u64 = ((argc as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition st.tok_kind == |acor|::TK_COMMA {
@@ -1692,17 +1732,46 @@ machine compile_arm_body(
     };
 }
 
+machine can_write_place(
+    st: @|acor|::CompilerState,
+    vi: u64
+) -> bool
+    requires vi < |acor|::MAX_VARS
+{
+    st.v_access[vi] == |acor|::EXCLUSIVE || (st.v_access[vi] == |acor|::OWNED && st.v_mutable[vi] == 1)
+}
+
+machine require_write(
+    st: @mutable |acor|::CompilerState,
+    allowed: bool
+) {
+    transition allowed {
+        true -> {
+        },
+        _ -> |acor|::set_err(st, |acor|::ERR_CHECKING)
+    }
+}
+
+machine check_initializer(
+    st: @mutable |acor|::CompilerState,
+    exclusive: bool
+) {
+    let allowed: bool = !exclusive || st.last_expr_kind == |acor|::EXPR_EXCLUSIVE;
+    require_write(st, allowed);
+}
+
 machine compile_let(
     st: @mutable |acor|::CompilerState
 ) {
-    |acor|::next_tok(st);
+    mutable writable: u8 = 0;
     match |acor|::tok_is7(st, 109, 117, 116, 97, 98, 108, 101) {
         true -> {
-            |acor|::next_tok(st);
+            writable = 1;
         },
         _ -> {
         }
     };
+    |acor|::next_tok(st);
     let s: u64 = st.tok_start;
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
@@ -1710,16 +1779,19 @@ machine compile_let(
     let encoded: u64 = |acor|::parse_type_and_size(st);
     let kind: u64 = encoded / 1000000;
     let size: u64 = encoded % 1000000;
-    let off: u64 = |acor|::add_var(st, s, l, kind, size, 0);
+    let exclusive: bool = st.last_access == |acor|::EXCLUSIVE;
+    let off: u64 = |acor|::add_var(st, s, l, kind, size, 0, writable);
     match st.tok_kind == |acor|::TK_EQ {
         true -> {
             |acor|::next_tok(st);
             match |acor|::tok_is5(st, 109, 97, 116, 99, 104) {
                 true -> {
+                    require_write(st, !exclusive);
                     compile_match(st, true, off);
                 },
                 _ -> {
                     compile_expr(st);
+                    check_initializer(st, exclusive);
                     |acor|::emit_slot_addr(st, 1, off);
                     |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
                     |acor|::expect(st, |acor|::TK_SEMI);
@@ -1728,6 +1800,7 @@ machine compile_let(
             };
         },
         _ -> {
+            require_write(st, !exclusive);
             |acor|::expect(st, |acor|::TK_SEMI);
             |acor|::finish_binding(st);
         }
@@ -1866,7 +1939,7 @@ machine finish_transition_arm(
 machine emit_machine_return(
     st: @mutable |acor|::CompilerState
 ) {
-    match st.cur_ret_u8 == 1 && st.last_expr_bool == 1 {
+    match st.cur_ret_u8 == 1 && st.last_expr_kind == |acor|::EXPR_BOOL {
         true -> {
             |acor|::set_err(st, |acor|::ERR_TYPING);
         },
@@ -2047,8 +2120,12 @@ machine compile_var_stmt(
     |acor|::next_tok(st);
     match st.tok_kind == |acor|::TK_EQ {
         true -> {
+            let writable: bool = st.v_mutable[vi] == 1;
+            require_write(st, writable);
             |acor|::next_tok(st);
             compile_expr(st);
+            let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
+            check_initializer(st, exclusive);
             |acor|::emit_slot_addr(st, 1, off);
             |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
             |acor|::expect(st, |acor|::TK_SEMI);
@@ -2056,7 +2133,8 @@ machine compile_var_stmt(
         _ -> {
             match st.tok_kind == |acor|::TK_DOT && kind != 3 {
                 true -> {
-                    compile_field_assign(st, off, kind, dtype);
+                    let writable: bool = can_write_place(st, vi);
+                    compile_field_assign(st, off, kind, dtype, writable);
                 },
                 _ -> {
                     st.pos = saved_pos;
@@ -2081,7 +2159,8 @@ machine compile_field_assign(
     st: @mutable |acor|::CompilerState,
     var_off: u64,
     var_kind: u64,
-    var_dtype: u64
+    var_dtype: u64,
+    writable: bool
 ) {
     |acor|::next_tok(st);
     let fs: u64 = st.tok_start;
@@ -2089,7 +2168,7 @@ machine compile_field_assign(
     |acor|::expect(st, |acor|::TK_IDENT);
     let fi: u64 = |acor|::find_field(st, var_dtype, fs, fl);
     transition fi < |acor|::MAX_FIELDS {
-        true -> compile_field_assign_ok(st, var_off, var_kind, fi),
+        true -> compile_field_assign_ok(st, var_off, var_kind, fi, writable),
         _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
     }
 }
@@ -2098,7 +2177,8 @@ machine compile_field_assign_ok(
     st: @mutable |acor|::CompilerState,
     var_off: u64,
     var_kind: u64,
-    fi: u64
+    fi: u64,
+    writable: bool
 )
     requires fi < |acor|::MAX_FIELDS
 {
@@ -2108,6 +2188,7 @@ machine compile_field_assign_ok(
         true -> {
             match st.tok_kind == |acor|::TK_EQ {
                 true -> {
+                    require_write(st, writable);
                     |acor|::next_tok(st);
                     compile_expr(st);
                     |acor|::expect(st, |acor|::TK_SEMI);
@@ -2121,7 +2202,7 @@ machine compile_field_assign_ok(
                     |acor|::emit_imm(st, 2, foff);
                     |acor|::emit_rr(st, |acor|::OP_ADD, 1, 2);
                     |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
-                    st.last_expr_bool = 0;
+                    st.last_expr_kind = 0;
                     let base: u64 = st.op_sp;
                     expr_have_val(st, base, EXPR_FUEL);
                     match st.tok_kind == |acor|::TK_SEMI {
@@ -2152,6 +2233,7 @@ machine compile_field_assign_ok(
             |acor|::emit_rr(st, |acor|::OP_ADD, 1, 0);
             match st.tok_kind == |acor|::TK_EQ {
                 true -> {
+                    require_write(st, writable);
                     |acor|::emit_push(st, 1);
                     |acor|::next_tok(st);
                     compile_expr(st);
@@ -2175,7 +2257,7 @@ machine compile_field_assign_ok(
                             |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
                         }
                     };
-                    st.last_expr_bool = 0;
+                    st.last_expr_kind = 0;
                     let base: u64 = st.op_sp;
                     expr_have_val(st, base, EXPR_FUEL);
                     match st.tok_kind == |acor|::TK_SEMI {
@@ -2658,7 +2740,7 @@ machine parse_machine_decl(
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
     st.cur_body_addr = maddr;
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
     st.pending_nested = 0;
     st.blk_sp = 0;
     blk_push(st, MACHINE_BODY, 0, 0);
@@ -2809,7 +2891,7 @@ machine parse_nested_machine_decl(
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
     st.cur_body_addr = maddr;
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
     st.pending_nested = 0;
     compile_machine_body(st);
     emit_machine_return(st);
@@ -2872,7 +2954,15 @@ machine parse_param_one(
     |acor|::expect(st, |acor|::TK_COLON);
     let encoded: u64 = |acor|::parse_type_and_size(st);
     let kind: u64 = encoded / 1000000;
-    _ = |acor|::add_var(st, s, l, kind, 8, 1);
+    match st.last_access == |acor|::EXCLUSIVE {
+        true -> {
+            let fn_idx: u64 = st.cur_fn;
+            |acor|::constrain_access(st, fn_idx, count, |acor|::EXCLUSIVE);
+        },
+        _ -> {
+        }
+    };
+    _ = |acor|::add_var(st, s, l, kind, 8, 1, 0);
     match st.tok_kind == |acor|::TK_COMMA {
         true -> {
             |acor|::next_tok(st);

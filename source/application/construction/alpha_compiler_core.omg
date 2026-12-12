@@ -27,6 +27,14 @@ public const ERR_LEXICAL: u64 = 251;
 public const ERR_CAPACITY: u64 = 252;
 public const ERR_MALFORMED: u64 = 253;
 
+// A slot's binding and its referent have independent write authority.
+public const OWNED: u8 = 0;
+public const SHARED: u8 = 1;
+public const EXCLUSIVE: u8 = 2;
+
+public const EXPR_BOOL: u64 = 1;
+public const EXPR_EXCLUSIVE: u64 = 2;
+
 // Token kinds.
 public const TK_EOF: u64 = 0;
 public const TK_IDENT: u64 = 1;
@@ -150,6 +158,7 @@ public data CompilerState {
     d_count: u64;
     cur_data: u64;
     last_dtype: u64;
+    last_access: u8;
     f_start: [u64; 128];
     f_len: [u64; 128];
     f_off: [u64; 128];
@@ -162,6 +171,7 @@ public data CompilerState {
     m_addr: [u64; 400];
     m_nparams: [u64; 400];
     m_defined: [u64; 400];
+    m_param_access: [u8; 19200];
     m_parent: [u64; 400];
     m_count: u64;
     fx_pos: [u64; 5120];
@@ -176,6 +186,8 @@ public data CompilerState {
     v_kind: [u64; 48];
     v_dtype: [u64; 48];
     v_visible: [u8; 48];
+    v_mutable: [u8; 48];
+    v_access: [u8; 48];
     v_count: u64;
     op_k: [u64; 64];
     op_a: [u64; 64];
@@ -198,7 +210,7 @@ public data CompilerState {
     cur_ret_u8: u64;
     has_local_struct: u64;
     pending_nested: u64;
-    last_expr_bool: u64;
+    last_expr_kind: u64;
 }
 
 // --- Error & buffer primitives ---
@@ -1668,6 +1680,40 @@ public machine check_arity(
     }
 }
 
+// A call without exclusive access rules out a writable parameter. An
+// exclusive argument can also satisfy a reader. Accumulate the constraint
+// by machine and position so declaration order and intervening calls do
+// not matter. Zero means neither side has constrained this position.
+public machine constrain_access(
+    st: @mutable CompilerState,
+    fn_idx: u64,
+    pos: u64,
+    access: u8
+) {
+    transition fn_idx < MAX_MACHINES && pos < MAX_VARS {
+        true -> record(st, fn_idx, pos, access),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+
+    machine record(
+        st: @mutable CompilerState,
+        fn_idx: u64,
+        pos: u64,
+        access: u8
+    )
+        requires fn_idx < MAX_MACHINES, pos < MAX_VARS
+    {
+        let i: u64 = fn_idx * MAX_VARS + pos;
+        let prior: u8 = st.m_param_access[i];
+        transition prior == 0 || prior == access {
+            true -> {
+                st.m_param_access[i] = access;
+            },
+            _ -> set_err(st, ERR_CHECKING)
+        }
+    }
+}
+
 machine add_fixup(
     st: @mutable CompilerState,
     patch_pos: u64,
@@ -1699,11 +1745,12 @@ public machine add_var(
     l: u64,
     kind: u64,
     size: u64,
-    visible: u8
+    visible: u8,
+    writable: u8
 ) -> u64 {
     let idx: u64 = st.v_count;
     transition idx < MAX_VARS {
-        true -> add_var_ok(st, idx, s, l, kind, size, visible),
+        true -> add_var_ok(st, idx, s, l, kind, size, visible, writable),
         _ -> add_var_full(st)
     }
 }
@@ -1715,13 +1762,15 @@ machine add_var_ok(
     l: u64,
     kind: u64,
     size: u64,
-    visible: u8
+    visible: u8,
+    writable: u8
 ) -> u64
     requires idx < MAX_VARS
 {
     let off: u64 = st.frame_size;
     let dtype: u64 = st.last_dtype;
-    register_binding(st, idx, s, l, off, kind, dtype, visible);
+    let access: u8 = st.last_access;
+    register_binding(st, idx, s, l, off, kind, dtype, visible, writable, access);
     match kind == 2 {
         true -> {
             st.has_local_struct = 1;
@@ -1748,7 +1797,7 @@ public machine bind_var_at(
 ) {
     let idx: u64 = st.v_count;
     transition idx < MAX_VARS {
-        true -> register_binding(st, idx, s, l, off, 0, MAX_DATAS, 1),
+        true -> register_binding(st, idx, s, l, off, 0, MAX_DATAS, 1, 0, OWNED),
         _ -> set_err(st, ERR_CAPACITY)
     }
 }
@@ -1761,7 +1810,9 @@ machine register_binding(
     off: u64,
     kind: u64,
     dtype: u64,
-    visible: u8
+    visible: u8,
+    writable: u8,
+    access: u8
 )
     requires idx < MAX_VARS
 {
@@ -1778,6 +1829,8 @@ machine register_binding(
     st.v_kind[idx] = kind;
     st.v_dtype[idx] = dtype;
     st.v_visible[idx] = visible;
+    st.v_mutable[idx] = writable;
+    st.v_access[idx] = access;
     st.v_count = idx + 1;
 }
 
@@ -1845,12 +1898,15 @@ public machine parse_type_and_size(
     st: @mutable CompilerState
 ) -> u64 {
     st.last_dtype = MAX_DATAS;
+    st.last_access = OWNED;
     mutable res: u64 = 0;
     match st.tok_kind == TK_AT {
         true -> {
             next_tok(st);
+            st.last_access = SHARED;
             match tok_is7(st, 109, 117, 116, 97, 98, 108, 101) {
                 true -> {
+                    st.last_access = EXCLUSIVE;
                     next_tok(st);
                 },
                 _ -> {
@@ -2242,7 +2298,7 @@ machine apply_top_op_ok(
             patch_here(st, p1);
             emit_imm(st, 0, 1);
             patch_here(st, p2);
-            st.last_expr_bool = 1;
+            st.last_expr_kind = EXPR_BOOL;
         },
         _ -> {
         }
@@ -2252,7 +2308,7 @@ machine apply_top_op_ok(
             emit_imm(st, 1, 0);
             emit_rr(st, OP_SUB, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_bool = 0;
+            st.last_expr_kind = 0;
         },
         _ -> {
         }
@@ -2266,7 +2322,7 @@ machine apply_top_op_ok(
             patch_here(st, p2);
             emit_imm(st, 0, 0);
             patch_here(st, pend);
-            st.last_expr_bool = 1;
+            st.last_expr_kind = EXPR_BOOL;
         },
         _ -> {
         }
@@ -2280,7 +2336,7 @@ machine apply_top_op_ok(
             patch_here(st, p2);
             emit_imm(st, 0, 1);
             patch_here(st, pend);
-            st.last_expr_bool = 1;
+            st.last_expr_kind = EXPR_BOOL;
         },
         _ -> {
         }
@@ -2303,7 +2359,7 @@ machine apply_binop(
         true -> {
             emit_rr(st, OP_ADD, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_bool = 0;
+            st.last_expr_kind = 0;
         },
         _ -> {
         }
@@ -2312,7 +2368,7 @@ machine apply_binop(
         true -> {
             emit_rr(st, OP_SUB, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_bool = 0;
+            st.last_expr_kind = 0;
         },
         _ -> {
         }
@@ -2321,7 +2377,7 @@ machine apply_binop(
         true -> {
             emit_rr(st, OP_MUL, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_bool = 0;
+            st.last_expr_kind = 0;
         },
         _ -> {
         }
@@ -2330,7 +2386,7 @@ machine apply_binop(
         true -> {
             emit_rr(st, OP_DIV, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_bool = 0;
+            st.last_expr_kind = 0;
         },
         _ -> {
         }
@@ -2339,7 +2395,7 @@ machine apply_binop(
         true -> {
             emit_rr(st, OP_MOD, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_bool = 0;
+            st.last_expr_kind = 0;
         },
         _ -> {
         }
@@ -2352,7 +2408,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 1);
             patch_here(st, p2);
-            st.last_expr_bool = 1;
+            st.last_expr_kind = EXPR_BOOL;
         },
         _ -> {
         }
@@ -2365,7 +2421,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 0);
             patch_here(st, p2);
-            st.last_expr_bool = 1;
+            st.last_expr_kind = EXPR_BOOL;
         },
         _ -> {
         }
@@ -2378,7 +2434,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 1);
             patch_here(st, p2);
-            st.last_expr_bool = 1;
+            st.last_expr_kind = EXPR_BOOL;
         },
         _ -> {
         }
@@ -2391,7 +2447,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 1);
             patch_here(st, p2);
-            st.last_expr_bool = 1;
+            st.last_expr_kind = EXPR_BOOL;
         },
         _ -> {
         }
@@ -2404,7 +2460,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 0);
             patch_here(st, p2);
-            st.last_expr_bool = 1;
+            st.last_expr_kind = EXPR_BOOL;
         },
         _ -> {
         }
@@ -2417,7 +2473,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 0);
             patch_here(st, p2);
-            st.last_expr_bool = 1;
+            st.last_expr_kind = EXPR_BOOL;
         },
         _ -> {
         }
@@ -2532,7 +2588,7 @@ machine compile_cast_step(
             };
         }
     };
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
 }
 
 public machine emit_finished_call(
@@ -2588,5 +2644,5 @@ machine emit_checked_call(
             };
         }
     };
-    st.last_expr_bool = 0;
+    st.last_expr_kind = 0;
 }
