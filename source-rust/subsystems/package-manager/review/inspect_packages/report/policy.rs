@@ -64,7 +64,7 @@ pub(super) fn render(
                 .ok()
                 .is_some_and(|key| {
                     let digest = crate::digest_encoder::content_identity(&key);
-                    accepted_restricted_domains.binary_search(&digest).is_ok()
+                    contains_sorted_digest(accepted_restricted_domains, &digest)
                 });
         names.domain(output, domain, was_restricted)?;
     }
@@ -229,7 +229,7 @@ fn critical_authority(
         }
         for callable in policy.callables().callables() {
             for service in callable.exposed_services() {
-                if let Ok(position) = exposed_by.binary_search_by_key(&service, |(s, _)| *s) {
+                if let Some(position) = lookup_exposed_by_service(&exposed_by, &service) {
                     exposed_by[position].1.push(callable.identity());
                 }
             }
@@ -247,7 +247,7 @@ fn critical_authority(
                 danger.class(),
                 names.service(danger.service())
             )?;
-            if let Ok(position) = exposed_by.binary_search_by_key(&danger.service(), |(s, _)| *s) {
+            if let Some(position) = lookup_exposed_by_service(&exposed_by, &danger.service()) {
                 for owner in &exposed_by[position].1 {
                     writeln!(output, "      exposed by {}", names.name(owner))?;
                 }
@@ -668,4 +668,53 @@ fn contracts(output: &mut Output, contracts: &[PackageReviewCallableContract]) -
         writeln!(output, "    contract {contract:?}")?;
     }
     Ok(())
+}
+
+fn contains_sorted_digest(digests: &[[u8; 32]], target: &[u8; 32]) -> bool {
+    let Some(first) = digests.first() else {
+        return false;
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = digests.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match digests[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    digests[1..last_index].binary_search(target).is_ok()
+}
+
+fn lookup_exposed_by_service<S: Ord, V>(exposed_by: &[(S, V)], service: &S) -> Option<usize> {
+    let (first, _) = exposed_by.first()?;
+    match first.cmp(service) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = exposed_by.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match exposed_by[last_index].0.cmp(service) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    exposed_by[1..last_index]
+        .binary_search_by(|(existing, _)| existing.cmp(service))
+        .ok()
+        .map(|offset| offset + 1)
 }
