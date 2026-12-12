@@ -301,16 +301,27 @@ impl Record for PackageCompilationSourceRecord {
 }
 
 impl PackageCompilationInputs {
-    pub(crate) fn hash_build_entries(
+    pub(crate) fn hash_source_consumption_graph(
         &self,
-        package: PackageKeyIdentity,
         digest: &mut crate::digest_encoder::DomainDigestEncoder,
     ) {
-        self.source
-            .package(package)
-            .expect("package identity present in compilation inputs")
-            .build_entries
-            .hash_into(digest);
+        digest.u64(
+            u64::try_from(self.source.packages.len()).expect("compiler package count fits u64"),
+        );
+        let mut dependency_count = 0usize;
+        for (package, record) in &self.source.packages {
+            digest.raw(&package.digest());
+            record.build_entries.hash_into(digest);
+            dependency_count += record.dependencies.len();
+        }
+        digest.u64(u64::try_from(dependency_count).expect("compiler dependency count fits u64"));
+        for (requester, record) in &self.source.packages {
+            for (alias, target) in &record.dependencies {
+                digest.raw(&requester.digest());
+                digest.bytes(alias.as_bytes());
+                digest.raw(&target.target.digest());
+            }
+        }
     }
 
     pub(crate) fn source_owners(
