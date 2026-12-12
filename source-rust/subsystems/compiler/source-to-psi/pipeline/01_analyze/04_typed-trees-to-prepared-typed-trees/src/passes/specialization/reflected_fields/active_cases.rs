@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use super::{
     Bound, CallbackSite, Served, Stop, binding_name, callback, context_type, declaration,
-    description_type, expression, field_borrow, field_query_entry, name, named_type,
+    description_type, expression, field_borrow, field_query_entry, name_array, named_type,
     satisfies_binder, unserved,
 };
 use crate::source_state::TypedTrees;
@@ -55,7 +55,7 @@ struct Sum {
 
 pub(super) fn expand(
     program: &mut TypedTrees,
-    holder: &Machine,
+    holder_symbol: SymbolHandle,
     state: &State,
     site: StatementHandle,
     call: &TableCall,
@@ -120,14 +120,20 @@ pub(super) fn expand(
         (context_binder.symbol, Bound::Type(context)),
     ];
     let operation = format!("reflect::{}", program.symbols.name(query));
-    for (binder, visitor, applications) in [
-        (case_binder, &case_visitor, None),
-        (field_binder, &field_visitor, Some([].as_slice())),
+    let case_visitor_machine = program
+        .machine_by_symbol(case_visitor.symbol)
+        .ok_or(unserved("the sum case callback lost its machine"))?;
+    let field_visitor_machine = program
+        .machine_by_symbol(field_visitor.symbol)
+        .ok_or(unserved("the sum field callback lost its machine"))?;
+    for (binder, visitor_machine, applications) in [
+        (case_binder, case_visitor_machine, None),
+        (field_binder, field_visitor_machine, Some([].as_slice())),
     ] {
         satisfies_binder(
             program,
             binder,
-            &visitor.machine,
+            visitor_machine,
             &operation,
             &substitutions,
             applications,
@@ -146,7 +152,7 @@ pub(super) fn expand(
             match satisfies_binder(
                 program,
                 field_binder,
-                &field_visitor.machine,
+                field_visitor_machine,
                 &operation,
                 &substitutions,
                 Some(&case_field_types),
@@ -174,7 +180,7 @@ pub(super) fn expand(
     let subject_reference = reference(program, type_reference, access);
     let dispatcher = GeneratedMachine::new(
         program,
-        holder.symbol,
+        holder_symbol,
         &format!("visit_cases#{}", site.arena_index()),
         &[
             (Cow::Borrowed("value"), subject_reference),
@@ -197,7 +203,7 @@ pub(super) fn expand(
         }));
         let branch = GeneratedMachine::new(
             program,
-            holder.symbol,
+            holder_symbol,
             &format!("visit_case#{}.{}", site.arena_index(), arms.len()),
             &branch_inputs,
         );
@@ -434,10 +440,10 @@ fn field_declaration(
     field: &DataField,
     span: SourceSpan,
 ) -> ExpressionHandle {
-    let declaration = name(
+    let declaration = name_array(
         program,
-        vec![sum.name.clone(), case.name.clone(), field.name.clone()],
-        vec![sum.symbol, case.symbol, field.symbol],
+        [sum.name.clone(), case.name.clone(), field.name.clone()],
+        [sum.symbol, case.symbol, field.symbol],
         span,
     );
     if let Some(mut applied) = application.cloned() {
@@ -534,21 +540,15 @@ impl GeneratedMachine {
     }
 
     fn install(self, program: &mut TypedTrees, purpose: MachinePurpose, body: Vec<StatementNode>) {
-        let mut statement_nodes = arena::HandleSpan::empty();
-        for statement in body {
-            program
-                .statement_table
-                .push_statement(&mut statement_nodes, statement);
-        }
-        let mut entry = State {
+        let statement_nodes = program.statement_table.insert_statements(body);
+        let parameters = program.state_parameters.insert_many(self.parameters);
+        let entry = State {
             symbol: self.entry,
             name: Identifier::generated("entry"),
+            parameters,
             statement_nodes,
             ..Default::default()
         };
-        for parameter in self.parameters {
-            program.push_state_parameter(&mut entry, parameter);
-        }
         let states = program.machine_states.insert_many([entry]);
         program.push_machine(Machine {
             purpose,
@@ -593,10 +593,10 @@ fn case_arm(
     span: SourceSpan,
 ) -> StatementNode {
     let subject = binding_name(program, subject, span);
-    let head = name(
+    let head = name_array(
         program,
-        vec![sum.name.clone(), case.name.clone()],
-        vec![sum.symbol, case.symbol],
+        [sum.name.clone(), case.name.clone()],
+        [sum.symbol, case.symbol],
         span,
     );
     let guard = expression(
@@ -739,19 +739,17 @@ fn case_literal(
         ExpressionNode::Boolean(case.stable_number.is_some()),
         integer(case.stable_number.unwrap_or(0))?,
     ];
-    let fields = schema
-        .fields
-        .iter()
-        .zip(values)
-        .map(|((name, field_symbol), node)| {
-            let value = expression(program, node, span);
-            TableStructLiteralField {
-                name: name.clone(),
-                field_symbol: *field_symbol,
-                value,
-            }
-        })
-        .collect::<Vec<_>>();
+    let mut values_iter = values.into_iter();
+    let fields: [TableStructLiteralField; 7] = std::array::from_fn(|index| {
+        let (name, field_symbol) = &schema.fields[index];
+        let node = values_iter.next().expect("7 CaseInfo values");
+        let value = expression(program, node, span);
+        TableStructLiteralField {
+            name: name.clone(),
+            field_symbol: *field_symbol,
+            value,
+        }
+    });
     let fields = program.expression_table.insert_struct_fields(fields);
     Ok(expression(
         program,
