@@ -3,7 +3,6 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/elf_loader.rs` 1:1.
 
 use target_profile.omg as tp;
-use compatibility_fingerprint.omg as cf;
 
 public const ELF_LOADER_OK: u8 = 0u8;
 public const ELF_LOADER_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
@@ -16,7 +15,6 @@ public data NormalizedElfInterpreterPlan [copy] {
     nul_offset: u64;
     target: u8;
     path_len: u64;
-    non_authoritative_compatibility_fingerprint: u64;
 }
 
 public machine target_supports_elf_interpreter(
@@ -53,49 +51,32 @@ machine find_nul_byte(
     }
 }
 
-machine elf_plan_fingerprint(
-    target: u8,
-    path: @[u8]
-) -> u64 {
-    mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
-    |cf|::cf_bytes(@mutable hash, "omega.elf-interpreter-plan.v1");
-    |cf|::cf_bytes(@mutable hash, |tp|::profile_target_name(target));
-    |cf|::cf_bytes(@mutable hash, path);
-    |cf|::cf_finish(hash)
-}
-
 public machine normalize_elf_interpreter_plan(
     path: @[u8],
     target: u8
 ) -> NormalizedElfInterpreterPlan {
     transition !target_supports_elf_interpreter(target) {
-        true ->
-            NormalizedElfInterpreterPlan {
+        true -> NormalizedElfInterpreterPlan {
                 error: ELF_LOADER_ERR_UNSUPPORTED_TARGET,
                 nul_offset: 0u64,
                 target: target,
-                path_len: 0u64,
-                non_authoritative_compatibility_fingerprint: 0u64
+                path_len: 0u64
             },
         _ -> {
             transition path.length == 0u64 {
-                true ->
-                    NormalizedElfInterpreterPlan {
+                true -> NormalizedElfInterpreterPlan {
                         error: ELF_LOADER_ERR_EMPTY_PATH,
                         nul_offset: 0u64,
                         target: target,
-                        path_len: 0u64,
-                        non_authoritative_compatibility_fingerprint: 0u64
+                        path_len: 0u64
                     },
                 _ -> {
                     transition path[0u64] != 47u8 {
-                        true ->
-                            NormalizedElfInterpreterPlan {
+                        true -> NormalizedElfInterpreterPlan {
                                 error: ELF_LOADER_ERR_RELATIVE_PATH,
                                 nul_offset: 0u64,
                                 target: target,
-                                path_len: path.length,
-                                non_authoritative_compatibility_fingerprint: 0u64
+                                path_len: path.length
                             },
                         _ -> {
                             let nul_pos: u64 = find_nul_byte(path, 0u64);
@@ -105,16 +86,13 @@ public machine normalize_elf_interpreter_plan(
                                         error: ELF_LOADER_ERR_FORBIDDEN_NUL,
                                         nul_offset: nul_pos,
                                         target: target,
-                                        path_len: path.length,
-                                        non_authoritative_compatibility_fingerprint: 0u64
+                                        path_len: path.length
                                     },
-                                _ ->
-                                    NormalizedElfInterpreterPlan {
+                                _ -> NormalizedElfInterpreterPlan {
                                         error: ELF_LOADER_OK,
                                         nul_offset: 0u64,
                                         target: target,
-                                        path_len: path.length,
-                                        non_authoritative_compatibility_fingerprint: elf_plan_fingerprint(target, path)
+                                        path_len: path.length
                                     }
                             }
                         }
@@ -130,13 +108,11 @@ public machine declared_elf_interpreter_default(
 ) -> NormalizedElfInterpreterPlan {
     let default_path: @[u8] = declared_elf_interpreter_default_path(target);
     transition default_path.length == 0u64 {
-        true ->
-            NormalizedElfInterpreterPlan {
+        true -> NormalizedElfInterpreterPlan {
                 error: ELF_LOADER_ERR_UNSUPPORTED_TARGET,
                 nul_offset: 0u64,
                 target: target,
-                path_len: 0u64,
-                non_authoritative_compatibility_fingerprint: 0u64
+                path_len: 0u64
             },
         _ -> normalize_elf_interpreter_plan(default_path, target)
     }

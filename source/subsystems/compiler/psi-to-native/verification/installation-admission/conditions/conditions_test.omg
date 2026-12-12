@@ -126,16 +126,16 @@ machine write_fill32(
     }
 }
 
-// Hand-builds an OMGINST1 review envelope without using the codec, mirroring
-// `previous_review(condition, profile)` in `src/review/tests.rs`.
-machine build_previous_review(
+// Hand-builds an OMGINST2 review envelope without using the codec, mirroring
+// `review_bytes(condition, profile)` in `src/review/tests.rs`.
+machine build_review_bytes(
     condition: u8,
     profile_tag: u16,
     out: @mutable [u8]
 ) -> u64
     requires out.length >= 256u64
 {
-    let r0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "OMGINST1");
+    let r0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "OMGINST2");
     let c1: [u8; 8] = |cb|::u64_to_le_bytes(1u64);
     let r1: |cb|::WriteResult = |cb|::write_bytes(out, r0.next_pos, @c1[..]);
     let cond_b: [u8; 1] = [condition];
@@ -195,7 +195,7 @@ machine verify_case_roundtrip(
     crashes? Trap
 {
     let host: |tp|::NativeTarget = |tp|::target_linux_x64();
-    let len: u64 = build_previous_review(condition, tag, @mutable bufs.raw_in[..]);
+    let len: u64 = build_review_bytes(condition, tag, @mutable bufs.raw_in[..]);
     match len > 16u64 && len <= 512u64 {
         true -> run_checked(bufs, condition, expected_profile, host, len),
         _ -> {
@@ -262,14 +262,14 @@ machine verify_case_roundtrip(
     }
 }
 
-public machine test_old_review_rows_reencode_exactly_and_embed_without_header(
+public machine test_review_rows_reencode_exactly_and_embed_without_header(
     bufs: @mutable ConditionsTestBufs
 )
     satisfies InstallationConditionsTests::run
     crashes? Trap
 {
     verify_case_roundtrip(bufs, 0u8, 5u16, |tp|::PROFILE_UEFI_X64);
-    verify_case_roundtrip(bufs, 1u8, 1u16, |tp|::PROFILE_LINUX_X64);
+    verify_case_roundtrip(bufs, 1u8, 2u16, |tp|::PROFILE_LINUX_X64);
 }
 
 public machine test_reject_foreign_incomplete_and_invalid_review_records(
@@ -280,14 +280,23 @@ public machine test_reject_foreign_incomplete_and_invalid_review_records(
 {
     let host: |tp|::NativeTarget = |tp|::target_linux_x64();
 
+    let old_len: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
+    bufs.raw_in[7] = 0x31u8;
+    let old: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, old_len, host);
+    require_true(old.code == |rev|::REVIEW_ERR_FOREIGN_SCHEMA);
+
+    let zero_len: u64 = build_review_bytes(0u8, 0u16, @mutable bufs.raw_in[..]);
+    let zero: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, zero_len, host);
+    require_true(zero.code == |rev|::REVIEW_ERR_UNKNOWN_PROFILE);
+
     // Corrupt magic header byte.
-    let len0: u64 = build_previous_review(0u8, 5u16, @mutable bufs.raw_in[..]);
+    let len0: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
     bufs.raw_in[0] = 0u8;
     let d0: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len0, host);
     require_true(d0.code == |rev|::REVIEW_ERR_FOREIGN_SCHEMA);
 
     // Trailing byte and truncated input rejected.
-    let len1: u64 = build_previous_review(0u8, 5u16, @mutable bufs.raw_in[..]);
+    let len1: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
     match len1 > 16u64 && len1 < 511u64 {
         true -> {
             bufs.raw_in[len1] = 0u8;
@@ -302,31 +311,31 @@ public machine test_reject_foreign_incomplete_and_invalid_review_records(
     };
 
     // Unknown condition tag 2 rejected.
-    let len3: u64 = build_previous_review(2u8, 1u16, @mutable bufs.raw_in[..]);
+    let len3: u64 = build_review_bytes(2u8, 1u16, @mutable bufs.raw_in[..]);
     let d3: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len3, host);
     require_true(d3.code == |rev|::REVIEW_ERR_UNKNOWN_CONDITION);
 
-    // Non-x86-64 targets rejected for InterruptDelivery: LinuxArm64 (0), AlphaBootstrap (8), WindowsArm64 (9), Wasm32Wasi (10).
-    let len4: u64 = build_previous_review(1u8, 0u16, @mutable bufs.raw_in[..]);
+    // Non-x86-64 targets rejected for InterruptDelivery: LinuxArm64, AlphaBootstrap, WindowsArm64, Wasm32Wasi.
+    let len4: u64 = build_review_bytes(1u8, 1u16, @mutable bufs.raw_in[..]);
     let d4: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len4, host);
     require_true(d4.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION);
     require_true(d4.detail == |env|::DESC_ERR_NON_X86_64_TARGET);
 
-    let len5: u64 = build_previous_review(1u8, 8u16, @mutable bufs.raw_in[..]);
+    let len5: u64 = build_review_bytes(1u8, 8u16, @mutable bufs.raw_in[..]);
     let d5: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len5, host);
     require_true(d5.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION);
     require_true(d5.detail == |env|::DESC_ERR_NON_X86_64_TARGET);
 
-    let len6: u64 = build_previous_review(1u8, 9u16, @mutable bufs.raw_in[..]);
+    let len6: u64 = build_review_bytes(1u8, 10u16, @mutable bufs.raw_in[..]);
     let d6: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len6, host);
     require_true(d6.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION);
 
-    let len7: u64 = build_previous_review(1u8, 10u16, @mutable bufs.raw_in[..]);
+    let len7: u64 = build_review_bytes(1u8, 11u16, @mutable bufs.raw_in[..]);
     let d7: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len7, host);
     require_true(d7.code == |rev|::REVIEW_ERR_INVALID_DESCRIPTION);
 
     // Out-of-bounds profile tag rejected.
-    let len8: u64 = build_previous_review(0u8, |rev|::REVIEW_PROFILE_COUNT, @mutable bufs.raw_in[..]);
+    let len8: u64 = build_review_bytes(0u8, |rev|::REVIEW_PROFILE_COUNT + 1u16, @mutable bufs.raw_in[..]);
     let d8: |rev|::DecodeAssumptionsResult = decode_raw_in(bufs, len8, host);
     require_true(d8.code == |rev|::REVIEW_ERR_UNKNOWN_PROFILE);
 }
@@ -338,9 +347,9 @@ public machine test_review_profile_table_covers_every_target_profile(
     crashes? Trap
 {
     check_all_profiles(0u64);
-    verify_case_roundtrip(bufs, 0u8, 9u16, |tp|::PROFILE_WINDOWS_ARM64);
-    verify_case_roundtrip(bufs, 0u8, 10u16, |tp|::PROFILE_WASM32_WASI);
-    verify_case_roundtrip(bufs, 0u8, 14u16, |tp|::PROFILE_WASM64_FREESTANDING);
+    verify_case_roundtrip(bufs, 0u8, 10u16, |tp|::PROFILE_WINDOWS_ARM64);
+    verify_case_roundtrip(bufs, 0u8, 11u16, |tp|::PROFILE_WASM32_WASI);
+    verify_case_roundtrip(bufs, 0u8, 15u16, |tp|::PROFILE_WASM64_FREESTANDING);
 
     machine check_all_profiles(
         i: u64
@@ -353,7 +362,7 @@ public machine test_review_profile_table_covers_every_target_profile(
             true -> {
                 let p: u8 = |tp|::PROFILE_ALL_ORDER[i];
                 let tag: u16 = |rev|::profile_to_review_tag(p);
-                require_true(tag < |rev|::REVIEW_PROFILE_COUNT);
+                require_true(tag == (|tp|::profile_identity_tag(p) as u16));
                 require_true(|rev|::review_tag_to_profile(tag) == p);
                 check_all_profiles(i + 1u64)
             },

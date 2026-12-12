@@ -1,9 +1,9 @@
 use super::*;
 
-// Older review files use raw fixed-size digests, two-byte target tags and
+// Review files use raw fixed-size digests, two-byte target tags and
 // eight-byte identities and text lengths. Build these bytes without the codec.
-fn previous_review(condition: u8, profile: u16) -> Vec<u8> {
-    let mut bytes = b"OMGINST1".to_vec();
+fn review_bytes(condition: u8, profile: u16) -> Vec<u8> {
+    let mut bytes = b"OMGINST2".to_vec();
     bytes.extend(1u64.to_le_bytes());
     bytes.push(condition);
     bytes.extend(VocabularyMarker::CURRENT.get().to_le_bytes());
@@ -24,12 +24,12 @@ fn previous_review(condition: u8, profile: u16) -> Vec<u8> {
 }
 
 #[test]
-fn old_review_rows_reencode_exactly_and_embed_without_the_file_header() {
+fn review_rows_reencode_exactly_and_embed_without_the_file_header() {
     for (condition, tag, profile) in [
         (0, 5, TargetProfile::UefiX64),
-        (1, 1, TargetProfile::LinuxX64),
+        (1, 2, TargetProfile::LinuxX64),
     ] {
-        let bytes = previous_review(condition, tag);
+        let bytes = review_bytes(condition, tag);
         let rows = decode_installation_assumptions(&bytes).unwrap();
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
@@ -50,38 +50,37 @@ fn old_review_rows_reencode_exactly_and_embed_without_the_file_header() {
 
 #[test]
 fn reject_foreign_incomplete_and_invalid_review_records() {
-    let mut bytes = previous_review(0, 5);
+    let mut bytes = review_bytes(0, 5);
     bytes[0] = 0;
     assert!(decode_installation_assumptions(&bytes).is_err());
-    let mut bytes = previous_review(0, 5);
+    let mut bytes = review_bytes(0, 5);
     bytes.push(0);
     assert!(decode_installation_assumptions(&bytes).is_err());
     bytes.truncate(bytes.len() - 2);
     assert!(decode_installation_assumptions(&bytes).is_err());
-    assert!(decode_installation_assumptions(&previous_review(2, 1)).is_err());
-    assert!(decode_installation_assumptions(&previous_review(1, 0)).is_err()); // AArch64 interrupt delivery.
-    assert!(decode_installation_assumptions(&previous_review(1, 8)).is_err()); // AlphaBootstrap interrupt delivery fails closed without panicking.
-    assert!(decode_installation_assumptions(&previous_review(1, 9)).is_err()); // WindowsArm64 interrupt delivery.
-    assert!(decode_installation_assumptions(&previous_review(1, 10)).is_err()); // Wasm32Wasi interrupt delivery.
-    assert!(decode_installation_assumptions(&previous_review(0, PROFILES.len() as u16)).is_err());
+    assert!(decode_installation_assumptions(&review_bytes(2, 1)).is_err());
+    for tag in [0, 16, u16::MAX] {
+        assert!(decode_installation_assumptions(&review_bytes(0, tag)).is_err());
+    }
+    let mut legacy = review_bytes(0, 5);
+    legacy[..8].copy_from_slice(b"OMGINST1");
+    assert!(decode_installation_assumptions(&legacy).is_err());
+    for profile in [
+        TargetProfile::LinuxArm64,
+        TargetProfile::AlphaBootstrap,
+        TargetProfile::WindowsArm64,
+        TargetProfile::Wasm32Wasi,
+    ] {
+        let tag = u16::from(profile.identity_tag());
+        assert!(decode_installation_assumptions(&review_bytes(1, tag)).is_err());
+    }
 }
 
 #[test]
-fn review_profile_table_covers_every_target_profile_including_windows_arm64() {
-    for profile in TargetProfile::ALL {
-        assert!(
-            PROFILES.contains(&profile),
-            "installation review table is missing {profile:?}"
-        );
-        let tag = profile_tag(profile);
-        assert_eq!(PROFILES[usize::from(tag)], profile);
-    }
-    for (tag, expected) in [
-        (9, TargetProfile::WindowsArm64),
-        (10, TargetProfile::Wasm32Wasi),
-        (14, TargetProfile::Wasm64Freestanding),
-    ] {
-        let bytes = previous_review(0, tag);
+fn review_uses_canonical_identity_tags_for_every_target_profile() {
+    for expected in TargetProfile::ALL {
+        let tag = u16::from(expected.identity_tag());
+        let bytes = review_bytes(0, tag);
         let rows = decode_installation_assumptions(&bytes).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].profile(), expected);

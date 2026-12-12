@@ -6,7 +6,6 @@ Linux target environment's glibc psABI default when no override is configured.
 */
 
 use crate::TargetProfile;
-use crate::compatibility_fingerprint::Fnv1a;
 use std::borrow::Cow;
 use std::fmt;
 
@@ -46,7 +45,6 @@ pub fn declared_elf_interpreter_default(
 pub struct NormalizedElfInterpreterPlan {
     target: TargetProfile,
     interpreter_path: Cow<'static, [u8]>,
-    non_authoritative_compatibility_fingerprint: u64,
 }
 
 impl NormalizedElfInterpreterPlan {
@@ -56,10 +54,6 @@ impl NormalizedElfInterpreterPlan {
 
     pub fn interpreter_path(&self) -> &[u8] {
         &self.interpreter_path
-    }
-
-    pub const fn non_authoritative_compatibility_fingerprint(&self) -> u64 {
-        self.non_authoritative_compatibility_fingerprint
     }
 }
 
@@ -117,24 +111,10 @@ fn normalize_elf_interpreter_plan_cow(
         return Err(ElfInterpreterPlanValidationError::ForbiddenNul { offset });
     }
 
-    let non_authoritative_compatibility_fingerprint =
-        non_authoritative_compatibility_fingerprint(target, &interpreter_path);
     Ok(NormalizedElfInterpreterPlan {
         target,
         interpreter_path,
-        non_authoritative_compatibility_fingerprint,
     })
-}
-
-fn non_authoritative_compatibility_fingerprint(
-    target: TargetProfile,
-    interpreter_path: &[u8],
-) -> u64 {
-    let mut hash = Fnv1a::new();
-    hash.bytes(b"omega.elf-interpreter-plan.v1");
-    hash.bytes(target.target_name().as_bytes());
-    hash.bytes(interpreter_path);
-    hash.finish()
 }
 
 #[cfg(test)]
@@ -156,7 +136,6 @@ mod tests {
 
         assert_eq!(plan.target(), TargetProfile::LinuxX64);
         assert_eq!(plan.interpreter_path(), path);
-        assert_ne!(plan.non_authoritative_compatibility_fingerprint(), 0);
     }
 
     #[test]
@@ -198,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn compatibility_fingerprint_covers_profile_path_bytes_and_length_framing() {
+    fn normalized_plans_distinguish_target_and_exact_path_bytes() {
         let baseline = normalize(b"/ab", TargetProfile::LinuxX64);
         let mutations = [
             normalize(b"/a", TargetProfile::LinuxX64),
@@ -208,10 +187,7 @@ mod tests {
         ];
 
         for mutation in mutations {
-            assert_ne!(
-                baseline.non_authoritative_compatibility_fingerprint(),
-                mutation.non_authoritative_compatibility_fingerprint()
-            );
+            assert_ne!(baseline, mutation);
         }
         assert_eq!(
             baseline,
