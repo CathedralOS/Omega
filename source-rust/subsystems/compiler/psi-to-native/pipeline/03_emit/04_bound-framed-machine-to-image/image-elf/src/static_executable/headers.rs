@@ -1,5 +1,6 @@
-use crate::image_elf::bytes::{write_u16, write_u32, write_u64};
-use crate::image_elf::constants::{ELF_HEADER_SIZE, IMAGE_BASE, PROGRAM_HEADER_COUNT, PROGRAM_HEADER_SIZE};
+use crate::image_elf::constants::{
+    ELF_HEADER_SIZE, IMAGE_BASE, PROGRAM_HEADER_COUNT, PROGRAM_HEADER_SIZE,
+};
 
 pub(crate) fn write_elf_header(
     bytes: &mut Vec<u8>,
@@ -8,25 +9,20 @@ pub(crate) fn write_elf_header(
     text_offset: usize,
     data_offset: usize,
 ) {
-    bytes.extend([0x7f, b'E', b'L', b'F']);
-    bytes.push(2);
-    bytes.push(1);
-    bytes.push(1);
-    bytes.push(0);
-    bytes.extend([0; 8]);
-    write_u16(bytes, 2);
-    write_u16(bytes, machine);
-    write_u32(bytes, 1);
-    write_u64(bytes, entry_address);
-    write_u64(bytes, ELF_HEADER_SIZE as u64);
-    write_u64(bytes, 0);
-    write_u32(bytes, 0);
-    write_u16(bytes, ELF_HEADER_SIZE as u16);
-    write_u16(bytes, PROGRAM_HEADER_SIZE as u16);
-    write_u16(bytes, PROGRAM_HEADER_COUNT as u16);
-    write_u16(bytes, 0);
-    write_u16(bytes, 0);
-    write_u16(bytes, 0);
+    let mut header = [0u8; ELF_HEADER_SIZE];
+    header[0..4].copy_from_slice(&[0x7f, b'E', b'L', b'F']);
+    header[4] = 2;
+    header[5] = 1;
+    header[6] = 1;
+    header[16..18].copy_from_slice(&2u16.to_le_bytes());
+    header[18..20].copy_from_slice(&machine.to_le_bytes());
+    header[20..24].copy_from_slice(&1u32.to_le_bytes());
+    header[24..32].copy_from_slice(&entry_address.to_le_bytes());
+    header[32..40].copy_from_slice(&(ELF_HEADER_SIZE as u64).to_le_bytes());
+    header[52..54].copy_from_slice(&(ELF_HEADER_SIZE as u16).to_le_bytes());
+    header[54..56].copy_from_slice(&(PROGRAM_HEADER_SIZE as u16).to_le_bytes());
+    header[56..58].copy_from_slice(&(PROGRAM_HEADER_COUNT as u16).to_le_bytes());
+    bytes.extend_from_slice(&header);
 
     debug_assert_eq!(bytes.len(), ELF_HEADER_SIZE);
     debug_assert!(text_offset >= bytes.len());
@@ -80,12 +76,14 @@ fn write_program_header(
     memory_size: u64,
     page_size: u64,
 ) {
-    write_u32(bytes, 1);
-    write_u32(bytes, flags);
-    write_u64(bytes, offset);
-    write_u64(bytes, virtual_address);
-    write_u64(bytes, virtual_address);
-    write_u64(bytes, file_size);
-    write_u64(bytes, memory_size);
-    write_u64(bytes, page_size);
+    let mut phdr = [0u8; PROGRAM_HEADER_SIZE];
+    phdr[0..4].copy_from_slice(&1u32.to_le_bytes());
+    phdr[4..8].copy_from_slice(&flags.to_le_bytes());
+    phdr[8..16].copy_from_slice(&offset.to_le_bytes());
+    phdr[16..24].copy_from_slice(&virtual_address.to_le_bytes());
+    phdr[24..32].copy_from_slice(&virtual_address.to_le_bytes());
+    phdr[32..40].copy_from_slice(&file_size.to_le_bytes());
+    phdr[40..48].copy_from_slice(&memory_size.to_le_bytes());
+    phdr[48..56].copy_from_slice(&page_size.to_le_bytes());
+    bytes.extend_from_slice(&phdr);
 }

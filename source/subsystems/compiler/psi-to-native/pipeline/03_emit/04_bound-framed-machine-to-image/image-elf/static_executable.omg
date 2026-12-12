@@ -390,7 +390,6 @@ public machine emit_static_elf_executable(
                                     },
                                 _ -> {
                                     let entry_address: u64 = sections.text_address + entry_offset;
-                                    zero_range(out, 0u64, sections.total_file_size);
                                     let h0: |cb|::WriteResult = write_elf_header(
                                         out,
                                         0u64,
@@ -432,10 +431,22 @@ public machine emit_static_elf_executable(
                                         sections.data_memory_size,
                                         sections.page_size
                                     );
+                                    match h2.next_pos <= sections.text_offset {
+                                        true -> zero_range(out, h2.next_pos, sections.text_offset),
+                                        _ -> {
+                                        }
+                                    };
                                     let wt: |cb|::WriteResult = |cb|::write_bytes(out, sections.text_offset, text);
                                     let wd: |cb|::WriteResult = match
                                     data.length > 0u64 {
-                                        true -> |cb|::write_bytes(out, sections.data_offset, data), _ -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
+                                        true -> {
+                                            match wt.next_pos <= sections.data_offset && sections.data_offset <= out.length {
+                                                true -> zero_range(out, wt.next_pos, sections.data_offset),
+                                                _ -> {
+                                                }
+                                            };
+                                            |cb|::write_bytes(out, sections.data_offset, data)
+                                        }, _ -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
                                     }
                                     ;
                                     match h0.ok && h1.ok && h2.ok && wt.ok && wd.ok {
