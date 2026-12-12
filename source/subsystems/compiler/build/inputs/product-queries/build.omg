@@ -1,0 +1,8 @@
+use product_queries_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_inputs_product_queries" };
+    _ = builder.tests.group::<|test|::ProductQueriesTests::run>();
+}
