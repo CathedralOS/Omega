@@ -1,0 +1,141 @@
+use applied_callable_signatures.omg as acs;
+
+public data Trap {}
+
+public trait Stage03AppliedCallableSignaturesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_refinement_invocation_skip_and_lazy_retention()
+    satisfies Stage03AppliedCallableSignaturesTests::run
+    crashes? Trap
+{
+    let unrefined_bounds: [|acs|::ConformanceBoundDescriptor; 2] = [
+        |acs|::ConformanceBoundDescriptor { trait_arena_index: 1u32, has_refinement_clauses: false },
+        |acs|::ConformanceBoundDescriptor { trait_arena_index: 2u32, has_refinement_clauses: false }
+    ];
+    let refined_bounds: [|acs|::ConformanceBoundDescriptor; 2] = [
+        |acs|::ConformanceBoundDescriptor { trait_arena_index: 1u32, has_refinement_clauses: false },
+        |acs|::ConformanceBoundDescriptor { trait_arena_index: 2u32, has_refinement_clauses: true }
+    ];
+    let empty_arg: |acs|::InvocationArgumentBinding = |acs|::InvocationArgumentBinding { parameter_arena_index: 0u32, type_reference_id: 0u32 };
+    mutable output_arguments: [|acs|::InvocationArgumentBinding; 4] = [empty_arg, empty_arg, empty_arg, empty_arg];
+
+    let ready_bindings: [|acs|::InvocationBindingDescriptor; 3] = [
+        |acs|::InvocationBindingDescriptor {
+            parameter_arena_index: 10u32,
+            kind: |acs|::BINDING_KIND_TYPE,
+            type_reference_valid: true,
+            type_reference_id: 100u32,
+            retained_fallback_type_id: 0u32
+        },
+        |acs|::InvocationBindingDescriptor {
+            parameter_arena_index: 11u32,
+            kind: |acs|::BINDING_KIND_MACHINE,
+            type_reference_valid: true,
+            type_reference_id: 101u32,
+            retained_fallback_type_id: 999u32
+        },
+        |acs|::InvocationBindingDescriptor {
+            parameter_arena_index: 12u32,
+            kind: |acs|::BINDING_KIND_CONFORMANCE,
+            type_reference_valid: true,
+            type_reference_id: 102u32,
+            retained_fallback_type_id: 0u32
+        }
+    ];
+
+    // No refined bounds: skipped without touching bindings.
+    let skipped_plan: |acs|::RefinementInvocationPlan = |acs|::plan_refinement_invocation(
+        @unrefined_bounds[..],
+        @ready_bindings[..],
+        @mutable output_arguments[..]
+    );
+    assert_true(skipped_plan.status == |acs|::PREP_STATUS_OK);
+    assert_true(skipped_plan.skipped);
+    assert_true(!skipped_plan.retained_types);
+    assert_true(skipped_plan.refined_bound_count == 0u64);
+    assert_true(skipped_plan.argument_count == 0u64);
+
+    // Refined bound with already-valid machine operand: zero retention mutation needed.
+    assert_true(!|acs|::bindings_need_type_retention(@ready_bindings[..]));
+    let fast_plan: |acs|::RefinementInvocationPlan = |acs|::plan_refinement_invocation(@refined_bounds[..], @ready_bindings[..], @mutable output_arguments[..]);
+    assert_true(fast_plan.status == |acs|::PREP_STATUS_OK);
+    assert_true(!fast_plan.skipped);
+    assert_true(!fast_plan.retained_types);
+    assert_true(!|acs|::should_rescan_trait_roots(fast_plan.retained_types));
+    assert_true(fast_plan.refined_bound_count == 1u64);
+    assert_true(fast_plan.argument_count == 3u64);
+    assert_true(output_arguments[0u64].type_reference_id == 100u32);
+    assert_true(output_arguments[1u64].type_reference_id == 101u32);
+    assert_true(output_arguments[2u64].type_reference_id == 102u32);
+
+    // Missing machine operand type triggers lazy retention and root rescan.
+    let lazy_bindings: [|acs|::InvocationBindingDescriptor; 2] = [
+        |acs|::InvocationBindingDescriptor {
+            parameter_arena_index: 20u32,
+            kind: |acs|::BINDING_KIND_CONST,
+            type_reference_valid: true,
+            type_reference_id: 200u32,
+            retained_fallback_type_id: 0u32
+        },
+        |acs|::InvocationBindingDescriptor {
+            parameter_arena_index: 21u32,
+            kind: |acs|::BINDING_KIND_MACHINE,
+            type_reference_valid: false,
+            type_reference_id: 0u32,
+            retained_fallback_type_id: 201u32
+        }
+    ];
+    assert_true(|acs|::bindings_need_type_retention(@lazy_bindings[..]));
+    let retained_plan: |acs|::RefinementInvocationPlan = |acs|::plan_refinement_invocation(
+        @refined_bounds[..],
+        @lazy_bindings[..],
+        @mutable output_arguments[..]
+    );
+    assert_true(retained_plan.status == |acs|::PREP_STATUS_OK);
+    assert_true(retained_plan.retained_types);
+    assert_true(|acs|::should_rescan_trait_roots(retained_plan.retained_types));
+    assert_true(retained_plan.argument_count == 2u64);
+    assert_true(output_arguments[1u64].type_reference_id == 201u32);
+}
+
+public machine test_refinement_invocation_refusal_paths()
+    satisfies Stage03AppliedCallableSignaturesTests::run
+    crashes? Trap
+{
+    let refined_bounds: [|acs|::ConformanceBoundDescriptor; 1] = [|acs|::ConformanceBoundDescriptor { trait_arena_index: 5u32, has_refinement_clauses: true }];
+    let empty_arg: |acs|::InvocationArgumentBinding = |acs|::InvocationArgumentBinding { parameter_arena_index: 0u32, type_reference_id: 0u32 };
+    mutable output_arguments: [|acs|::InvocationArgumentBinding; 2] = [empty_arg, empty_arg];
+
+    let bad_conformance: [|acs|::InvocationBindingDescriptor; 1] = [|acs|::InvocationBindingDescriptor { parameter_arena_index: 30u32, kind: |acs|::BINDING_KIND_CONFORMANCE, type_reference_valid: false, type_reference_id: 0u32, retained_fallback_type_id: 0u32 }];
+    let conf_plan: |acs|::RefinementInvocationPlan = |acs|::plan_refinement_invocation(@refined_bounds[..], @bad_conformance[..], @mutable output_arguments[..]);
+    assert_true(conf_plan.status == |acs|::PREP_STATUS_MISSING_CONFORMANCE_TYPE);
+
+    let bad_proof: [|acs|::InvocationBindingDescriptor; 1] = [|acs|::InvocationBindingDescriptor { parameter_arena_index: 31u32, kind: |acs|::BINDING_KIND_PROOF, type_reference_valid: false, type_reference_id: 0u32, retained_fallback_type_id: 0u32 }];
+    let proof_plan: |acs|::RefinementInvocationPlan = |acs|::plan_refinement_invocation(@refined_bounds[..], @bad_proof[..], @mutable output_arguments[..]);
+    assert_true(proof_plan.status == |acs|::PREP_STATUS_MISSING_PROOF_EVIDENCE);
+
+    let bad_runtime_value: [|acs|::InvocationBindingDescriptor; 1] = [|acs|::InvocationBindingDescriptor { parameter_arena_index: 32u32, kind: |acs|::BINDING_KIND_RUNTIME_VALUE, type_reference_valid: false, type_reference_id: 0u32, retained_fallback_type_id: 0u32 }];
+    let runtime_plan: |acs|::RefinementInvocationPlan = |acs|::plan_refinement_invocation(
+        @refined_bounds[..],
+        @bad_runtime_value[..],
+        @mutable output_arguments[..]
+    );
+    assert_true(runtime_plan.status == |acs|::PREP_STATUS_UNRESOLVED_RUNTIME_VALUE);
+}

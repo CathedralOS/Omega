@@ -1,0 +1,220 @@
+// Stage 03 refined invocation scope preparation and lazy binding argument retention.
+// Mirrors `03_symbol-resolved-trees-to-typed-trees/src/declarations/applied_callable_signatures.rs`.
+
+public const BINDING_KIND_TYPE: u8 = 0u8;
+public const BINDING_KIND_CONST: u8 = 1u8;
+public const BINDING_KIND_MACHINE: u8 = 2u8;
+public const BINDING_KIND_CONFORMANCE: u8 = 3u8;
+public const BINDING_KIND_PROOF: u8 = 4u8;
+public const BINDING_KIND_RUNTIME_VALUE: u8 = 5u8;
+
+public const PREP_STATUS_OK: u8 = 0u8;
+public const PREP_STATUS_MISSING_CONFORMANCE_TYPE: u8 = 1u8;
+public const PREP_STATUS_MISSING_PROOF_EVIDENCE: u8 = 2u8;
+public const PREP_STATUS_UNRESOLVED_RUNTIME_VALUE: u8 = 3u8;
+public const PREP_STATUS_OUTPUT_CAPACITY_EXCEEDED: u8 = 4u8;
+
+public data ConformanceBoundDescriptor [copy] {
+    trait_arena_index: u32;
+    has_refinement_clauses: bool;
+}
+
+public data InvocationBindingDescriptor [copy] {
+    parameter_arena_index: u32;
+    kind: u8;
+    type_reference_valid: bool;
+    type_reference_id: u32;
+    retained_fallback_type_id: u32;
+}
+
+public data InvocationArgumentBinding [copy] {
+    parameter_arena_index: u32;
+    type_reference_id: u32;
+}
+
+public data RefinementInvocationPlan [copy] {
+    status: u8;
+    skipped: bool;
+    retained_types: bool;
+    refined_bound_count: u64;
+    argument_count: u64;
+}
+
+machine count_refined_bounds_loop(
+    bounds: @[ConformanceBoundDescriptor],
+    bound_index: u64,
+    refined_count: u64
+) -> u64
+    requires bound_index <= bounds.length, refined_count <= bound_index
+    ensures result <= bounds.length
+    terminates by (bounds.length - bound_index)
+{
+    transition bound_index < bounds.length {
+        false -> refined_count,
+        true ->
+            match bounds[bound_index].has_refinement_clauses {
+                true -> count_refined_bounds_loop(bounds, bound_index + 1u64, refined_count + 1u64),
+                false -> count_refined_bounds_loop(bounds, bound_index + 1u64, refined_count)
+            }
+    }
+}
+
+// Counts conformance bounds whose trait declares refinement clauses without cloning bounds.
+public machine count_refined_bounds(
+    bounds: @[ConformanceBoundDescriptor]
+) -> u64
+    ensures result <= bounds.length
+{
+    count_refined_bounds_loop(bounds, 0u64, 0u64)
+}
+
+machine bindings_need_retention_loop(
+    bindings: @[InvocationBindingDescriptor],
+    binding_index: u64
+) -> bool
+    requires binding_index <= bindings.length
+    terminates by (bindings.length - binding_index)
+{
+    transition binding_index < bindings.length {
+        false -> false,
+        true -> {
+            let item: InvocationBindingDescriptor = bindings[binding_index];
+            match item.kind == BINDING_KIND_MACHINE && !item.type_reference_valid {
+                true -> true,
+                false -> bindings_need_retention_loop(bindings, binding_index + 1u64)
+            }
+        }
+    }
+}
+
+// Fast read-only pre-scan deciding whether bindings need mutable type retention.
+public machine bindings_need_type_retention(
+    bindings: @[InvocationBindingDescriptor]
+) -> bool {
+    bindings_need_retention_loop(bindings, 0u64)
+}
+
+machine collect_arguments_loop(
+    bindings: @[InvocationBindingDescriptor],
+    binding_index: u64,
+    retained_types: bool,
+    refined_bound_count: u64,
+    output_arguments: @mutable [InvocationArgumentBinding]
+) -> RefinementInvocationPlan
+    requires binding_index <= bindings.length, bindings.length <= output_arguments.length
+    ensures result.argument_count <= output_arguments.length
+    terminates by (bindings.length - binding_index)
+{
+    transition binding_index < bindings.length {
+        false ->
+            RefinementInvocationPlan {
+                status: PREP_STATUS_OK,
+                skipped: false,
+                retained_types: retained_types,
+                refined_bound_count: refined_bound_count,
+                argument_count: bindings.length
+            },
+        true -> {
+            let item: InvocationBindingDescriptor = bindings[binding_index];
+            match {
+                item.kind == BINDING_KIND_TYPE || item.kind == BINDING_KIND_CONST -> {
+                    output_arguments[binding_index] = InvocationArgumentBinding {
+                        parameter_arena_index: item.parameter_arena_index,
+                        type_reference_id: item.type_reference_id
+                    };
+                    collect_arguments_loop(bindings, binding_index + 1u64, retained_types, refined_bound_count, output_arguments)
+                },
+                item.kind == BINDING_KIND_MACHINE ->
+                    match item.type_reference_valid {
+                        true -> {
+                            output_arguments[binding_index] = InvocationArgumentBinding {
+                                parameter_arena_index: item.parameter_arena_index,
+                                type_reference_id: item.type_reference_id
+                            };
+                            collect_arguments_loop(bindings, binding_index + 1u64, retained_types, refined_bound_count, output_arguments)
+                        },
+                        false -> {
+                            output_arguments[binding_index] = InvocationArgumentBinding {
+                                parameter_arena_index: item.parameter_arena_index,
+                                type_reference_id: item.retained_fallback_type_id
+                            };
+                            collect_arguments_loop(bindings, binding_index + 1u64, true, refined_bound_count, output_arguments)
+                        }
+                    },
+                item.kind == BINDING_KIND_CONFORMANCE ->
+                    match item.type_reference_valid {
+                        false ->
+                            RefinementInvocationPlan {
+                                status: PREP_STATUS_MISSING_CONFORMANCE_TYPE,
+                                skipped: false,
+                                retained_types: retained_types,
+                                refined_bound_count: refined_bound_count,
+                                argument_count: binding_index
+                            },
+                        true -> {
+                            output_arguments[binding_index] = InvocationArgumentBinding {
+                                parameter_arena_index: item.parameter_arena_index,
+                                type_reference_id: item.type_reference_id
+                            };
+                            collect_arguments_loop(bindings, binding_index + 1u64, retained_types, refined_bound_count, output_arguments)
+                        }
+                    },
+                item.kind == BINDING_KIND_PROOF ->
+                    RefinementInvocationPlan {
+                        status: PREP_STATUS_MISSING_PROOF_EVIDENCE,
+                        skipped: false,
+                        retained_types: retained_types,
+                        refined_bound_count: refined_bound_count,
+                        argument_count: binding_index
+                    },
+                _ ->
+                    RefinementInvocationPlan {
+                        status: PREP_STATUS_UNRESOLVED_RUNTIME_VALUE,
+                        skipped: false,
+                        retained_types: retained_types,
+                        refined_bound_count: refined_bound_count,
+                        argument_count: binding_index
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `refinement_invocation_scopes` for one invocation application.
+public machine plan_refinement_invocation(
+    bounds: @[ConformanceBoundDescriptor],
+    bindings: @[InvocationBindingDescriptor],
+    output_arguments: @mutable [InvocationArgumentBinding]
+) -> RefinementInvocationPlan
+    ensures result.argument_count <= output_arguments.length
+{
+    let refined_bound_count: u64 = count_refined_bounds(bounds);
+    match refined_bound_count == 0u64 {
+        true -> RefinementInvocationPlan {
+                status: PREP_STATUS_OK,
+                skipped: true,
+                retained_types: false,
+                refined_bound_count: 0u64,
+                argument_count: 0u64
+            },
+        false ->
+            match bindings.length <= output_arguments.length {
+                false ->
+                    RefinementInvocationPlan {
+                        status: PREP_STATUS_OUTPUT_CAPACITY_EXCEEDED,
+                        skipped: false,
+                        retained_types: false,
+                        refined_bound_count: refined_bound_count,
+                        argument_count: 0u64
+                    },
+                true -> collect_arguments_loop(bindings, 0u64, false, refined_bound_count, output_arguments)
+            }
+    }
+}
+
+// Mirrors `prepare`: only re-walks program-wide trait roots when retaining operand types mutated bindings.
+public machine should_rescan_trait_roots(
+    added_types: bool
+) -> bool {
+    added_types
+}
