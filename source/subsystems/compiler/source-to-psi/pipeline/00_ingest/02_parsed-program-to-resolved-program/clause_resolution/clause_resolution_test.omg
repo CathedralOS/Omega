@@ -1100,3 +1100,44 @@ public machine test_proof_membership_and_data_fact_scope_gates()
     assert_equal_bool(|domain_fact_expressions|::should_collect_data_fact_scopes(1u64, false), true);
     assert_equal_bool(|domain_fact_expressions|::should_collect_data_fact_scopes(0u64, true), true);
 }
+
+// Ordinary math types skip arrow-binder worklists and single-scope ordering avoids body scope clones.
+public machine test_math_single_scope_order_and_ordinary_skip()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|mathematical_binders_and_clauses|::math_type_needs_arrow_binder_walk(true), false);
+    assert_equal_bool(|mathematical_binders_and_clauses|::math_type_needs_arrow_binder_walk(false), true);
+
+    let with_arrows: |mathematical_binders_and_clauses|::MathDefScopePlan = |mathematical_binders_and_clauses|::math_definition_single_scope_order(true, true);
+    assert_equal_bool(with_arrows.resolve_result_first, true);
+    assert_equal_bool(with_arrows.append_arrow_binders_in_place, true);
+    assert_equal_bool(with_arrows.clone_body_scope, false);
+    assert_equal_bool(with_arrows.resolve_body_term, true);
+
+    let assumption: |mathematical_binders_and_clauses|::MathDefScopePlan = |mathematical_binders_and_clauses|::math_definition_single_scope_order(false, false);
+    assert_equal_bool(assumption.resolve_result_first, true);
+    assert_equal_bool(assumption.append_arrow_binders_in_place, false);
+    assert_equal_bool(assumption.clone_body_scope, false);
+    assert_equal_bool(assumption.resolve_body_term, false);
+}
+
+// Backward math-field cutoff skips declarations without math fields and stops pushing trailing fields.
+public machine test_math_field_last_index_cutoff()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+{
+    let none_math: [bool; 3] = [false, false, false];
+    let c_none: |mathematical_binders_and_clauses|::MathFieldCutoff = |mathematical_binders_and_clauses|::find_last_math_field_cutoff(@none_math[..]);
+    assert_equal_bool(c_none.has_any, false);
+
+    let mid_math: [bool; 5] = [false, true, false, false, false];
+    let c_mid: |mathematical_binders_and_clauses|::MathFieldCutoff = |mathematical_binders_and_clauses|::find_last_math_field_cutoff(@mid_math[..]);
+    assert_equal_bool(c_mid.has_any, true);
+    assert_equal_bool(c_mid.last_index == 1u64, true);
+
+    let tail_math: [bool; 3] = [true, false, true];
+    let c_tail: |mathematical_binders_and_clauses|::MathFieldCutoff = |mathematical_binders_and_clauses|::find_last_math_field_cutoff(@tail_math[..]);
+    assert_equal_bool(c_tail.has_any, true);
+    assert_equal_bool(c_tail.last_index == 2u64, true);
+}

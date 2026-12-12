@@ -332,3 +332,72 @@ public machine select_contract_type_scope_mode(
             }
     }
 }
+
+public data MathDefScopePlan [copy] {
+    resolve_result_first: bool;
+    append_arrow_binders_in_place: bool;
+    clone_body_scope: bool;
+    resolve_body_term: bool;
+}
+
+public data MathFieldCutoff [copy] {
+    has_any: bool;
+    last_index: u64;
+}
+
+/*
+    `MathematicalType::Ordinary` nodes carry no dependent arrow binders and
+    skip worklist allocation in `local_arrow_binders` / `local_arrow_binders_in_type`.
+*/
+public machine math_type_needs_arrow_binder_walk(
+    is_ordinary: bool
+) -> bool {
+    !is_ordinary
+}
+
+/*
+    Resolving `definition.result` before appending `arrow_binders` onto
+    `local_type_parameters` eliminates the cloned `body_type_parameters` scope
+    vector while preserving the rule that return types never see body-local binders.
+*/
+public machine math_definition_single_scope_order(
+    has_arrow_binders: bool,
+    has_term: bool
+) -> MathDefScopePlan {
+    MathDefScopePlan {
+        resolve_result_first: true,
+        append_arrow_binders_in_place: has_arrow_binders,
+        clone_body_scope: false,
+        resolve_body_term: has_term
+    }
+}
+
+machine find_last_math_field_step(
+    field_has_math_type: @[bool],
+    remaining: u64
+) -> MathFieldCutoff
+    requires remaining <= field_has_math_type.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> MathFieldCutoff { has_any: false, last_index: 0u64 },
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            match field_has_math_type[idx] {
+                true -> MathFieldCutoff { has_any: true, last_index: idx },
+                false -> find_last_math_field_step(field_has_math_type, idx)
+            }
+        }
+    }
+}
+
+/*
+    Backward cutoff scan (`rposition`) over data or trait fields: skips
+    declarations without mathematical fields and stops cloning trailing field
+    binders into scope once the last mathematical field has been resolved.
+*/
+public machine find_last_math_field_cutoff(
+    field_has_math_type: @[bool]
+) -> MathFieldCutoff {
+    find_last_math_field_step(field_has_math_type, field_has_math_type.length)
+}
