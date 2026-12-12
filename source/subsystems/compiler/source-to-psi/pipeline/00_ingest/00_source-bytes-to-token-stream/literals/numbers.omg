@@ -52,7 +52,7 @@ machine scan_binary_digits(
 ) -> DigitScanResult
     requires offset <= src.length
     ensures result.offset <= src.length
-    terminates?
+    terminates by src.length - offset
 {
     transition offset < src.length {
         true -> {
@@ -78,7 +78,7 @@ machine scan_octal_digits(
 ) -> DigitScanResult
     requires offset <= src.length
     ensures result.offset <= src.length
-    terminates?
+    terminates by src.length - offset
 {
     transition offset < src.length {
         true -> {
@@ -104,7 +104,7 @@ machine scan_decimal_digits(
 ) -> DigitScanResult
     requires offset <= src.length
     ensures result.offset <= src.length
-    terminates?
+    terminates by src.length - offset
 {
     transition offset < src.length {
         true -> {
@@ -130,7 +130,7 @@ machine scan_hex_digits(
 ) -> DigitScanResult
     requires offset <= src.length
     ensures result.offset <= src.length
-    terminates?
+    terminates by src.length - offset
 {
     transition offset < src.length {
         true -> {
@@ -156,7 +156,6 @@ machine scan_digits_for_base(
 ) -> DigitScanResult
     requires offset <= src.length
     ensures result.offset <= src.length
-    terminates?
 {
     transition base == BASE_BINARY {
         true -> scan_binary_digits(src, offset, false),
@@ -180,7 +179,7 @@ machine scan_suffix_rest(
 ) -> u64
     requires offset <= src.length
     ensures result <= src.length
-    terminates?
+    terminates by src.length - offset
 {
     transition offset < src.length {
         true -> {
@@ -201,7 +200,6 @@ public machine scan_number(
 ) -> ScannedNumericLiteral
     requires start < src.length
     ensures result.end_offset <= src.length
-    terminates?
 {
     let first: u8 = src[start];
     let after_first: u64 = start + 1u64;

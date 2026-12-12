@@ -55,7 +55,7 @@ public machine has_nominal_carrier(
     root_type_node: u32,
     remaining_steps: u32
 ) -> bool
-    terminates?
+    terminates by remaining_steps
 {
     transition remaining_steps == 0u32 || (root_type_node as u64) >= type_nodes.length {
         true -> false,
@@ -78,7 +78,7 @@ public machine same_resolved_carrier(
     right_type_node: u32,
     remaining_steps: u32
 ) -> bool
-    terminates?
+    terminates by remaining_steps
 {
     transition remaining_steps == 0u32 || (left_type_node as u64) >= type_nodes.length || (right_type_node as u64) >= type_nodes.length {
         true -> false,
@@ -109,16 +109,14 @@ public machine classify_canonical_encoding(
     child_indices: @[u32],
     root_value_node: u32,
     work_stack: @mutable [u32]
-) -> EncodingClassification
-    terminates?
-{
+) -> EncodingClassification {
     transition (root_value_node as u64) >= nodes.length || work_stack.length == 0u64 {
         true -> EncodingClassification { has_nominal_carrier: false, is_structured: false },
         false -> {
             let root_node: DecodedConstValueNode = nodes[root_value_node as u64];
             let structured: bool = root_node.value_kind == DECODED_VALUE_ARRAY || root_node.value_kind == DECODED_VALUE_RECORD || root_node.value_kind == DECODED_VALUE_VARIANT;
             work_stack[0u64] = root_value_node;
-            let nominal: bool = scan_for_nominal_carrier(nodes, child_indices, work_stack, 1u64);
+            let nominal: bool = scan_for_nominal_carrier(nodes, child_indices, work_stack, 1u64, 65536u64);
             EncodingClassification { has_nominal_carrier: nominal, is_structured: structured }
         }
     }
@@ -130,13 +128,13 @@ public machine classify_canonical_encoding(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by child_remaining
     {
         transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
             true -> stack_depth,
             false -> {
                 work_stack[stack_depth] = child_indices[child_offset];
-                push_array_children(child_indices, child_offset +% 1u64, child_remaining - 1u64, work_stack, stack_depth +% 1u64)
+                push_array_children(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
             }
         }
     }
@@ -145,11 +143,12 @@ public machine classify_canonical_encoding(
         nodes: @[DecodedConstValueNode],
         child_indices: @[u32],
         work_stack: @mutable [u32],
-        stack_depth: u64
+        stack_depth: u64,
+        fuel: u64
     ) -> bool
-        terminates?
+        terminates by fuel
     {
-        transition stack_depth == 0u64 {
+        transition stack_depth == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
@@ -158,7 +157,7 @@ public machine classify_canonical_encoding(
                     false -> {
                         let value_index: u32 = work_stack[popped_depth];
                         transition (value_index as u64) >= nodes.length {
-                            true -> scan_for_nominal_carrier(nodes, child_indices, work_stack, popped_depth),
+                            true -> scan_for_nominal_carrier(nodes, child_indices, work_stack, popped_depth, fuel - 1u64),
                             false -> {
                                 let node: DecodedConstValueNode = nodes[value_index as u64];
                                 match node.value_kind {
@@ -172,9 +171,9 @@ public machine classify_canonical_encoding(
                                             work_stack,
                                             popped_depth
                                         );
-                                        scan_for_nominal_carrier(nodes, child_indices, work_stack, next_depth)
+                                        scan_for_nominal_carrier(nodes, child_indices, work_stack, next_depth, fuel - 1u64)
                                     },
-                                    _ -> scan_for_nominal_carrier(nodes, child_indices, work_stack, popped_depth)
+                                    _ -> scan_for_nominal_carrier(nodes, child_indices, work_stack, popped_depth, fuel - 1u64)
                                 }
                             }
                         }

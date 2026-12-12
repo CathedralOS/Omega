@@ -45,18 +45,26 @@ machine find_first_constant_name(
     low: u64,
     high: u64
 ) -> u64
-    terminates?
+    requires low <= high && high <= rows.length
+    ensures result <= rows.length
+    terminates by high - low
 {
     transition low >= high {
         true -> low,
         false -> {
-            let middle: u64 = low +% ((high - low) >> 1u64);
-            transition middle >= rows.length {
-                true -> rows.length,
+            let middle: u64 = low + ((high - low) / 2u64);
+            match rows[middle].name_hash < target_name_hash {
+                true -> {
+                    let next_low: u64 = middle + 1u64;
+                    match high - next_low < high - low {
+                        true -> find_first_constant_name(rows, target_name_hash, next_low, high),
+                        false -> low
+                    }
+                },
                 false ->
-                    match rows[middle].name_hash < target_name_hash {
-                        true -> find_first_constant_name(rows, target_name_hash, middle +% 1u64, high),
-                        false -> find_first_constant_name(rows, target_name_hash, low, middle)
+                    match middle - low < high - low {
+                        true -> find_first_constant_name(rows, target_name_hash, low, middle),
+                        false -> low
                     }
             }
         }
@@ -69,18 +77,26 @@ machine find_first_namespace_target(
     low: u64,
     high: u64
 ) -> u64
-    terminates?
+    requires low <= high && high <= rows.length
+    ensures result <= rows.length
+    terminates by high - low
 {
     transition low >= high {
         true -> low,
         false -> {
-            let middle: u64 = low +% ((high - low) >> 1u64);
-            transition middle >= rows.length {
-                true -> rows.length,
+            let middle: u64 = low + ((high - low) / 2u64);
+            match rows[middle].name_hash < target_name_hash {
+                true -> {
+                    let next_low: u64 = middle + 1u64;
+                    match high - next_low < high - low {
+                        true -> find_first_namespace_target(rows, target_name_hash, next_low, high),
+                        false -> low
+                    }
+                },
                 false ->
-                    match rows[middle].name_hash < target_name_hash {
-                        true -> find_first_namespace_target(rows, target_name_hash, middle +% 1u64, high),
-                        false -> find_first_namespace_target(rows, target_name_hash, low, middle)
+                    match middle - low < high - low {
+                        true -> find_first_namespace_target(rows, target_name_hash, low, middle),
+                        false -> low
                     }
             }
         }
@@ -95,7 +111,8 @@ machine has_earlier_duplicate_in_name_run(
     package_identifier: u32,
     scope_identifier: u32
 ) -> bool
-    terminates?
+    requires candidate_index <= sorted_constants.length
+    terminates by sorted_constants.length - candidate_index
 {
     transition candidate_index >= sorted_constants.length {
         true -> false,
@@ -110,7 +127,7 @@ machine has_earlier_duplicate_in_name_run(
                         false ->
                             has_earlier_duplicate_in_name_run(
                                 sorted_constants,
-                                candidate_index +% 1u64,
+                                candidate_index + 1u64,
                                 target_name_hash,
                                 declaration_ordinal,
                                 package_identifier,
@@ -130,7 +147,8 @@ machine has_colliding_namespace_target_in_run(
     package_identifier: u32,
     scope_identifier: u32
 ) -> bool
-    terminates?
+    requires candidate_index <= sorted_targets.length
+    terminates by sorted_targets.length - candidate_index
 {
     transition candidate_index >= sorted_targets.length {
         true -> false,
@@ -145,7 +163,7 @@ machine has_colliding_namespace_target_in_run(
                         false ->
                             has_colliding_namespace_target_in_run(
                                 sorted_targets,
-                                candidate_index +% 1u64,
+                                candidate_index + 1u64,
                                 target_name_hash,
                                 package_identifier,
                                 scope_identifier
@@ -163,9 +181,7 @@ public machine classify_constant_declaration_collision(
     declaration: SortedConstantDeclarationRow,
     sorted_constants: @[SortedConstantDeclarationRow],
     sorted_namespace_targets: @[SortedNamespaceTargetRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let constant_run_start: u64 = find_first_constant_name(sorted_constants, declaration.name_hash, 0u64, sorted_constants.length);
     let duplicate_found: bool = has_earlier_duplicate_in_name_run(
         sorted_constants,

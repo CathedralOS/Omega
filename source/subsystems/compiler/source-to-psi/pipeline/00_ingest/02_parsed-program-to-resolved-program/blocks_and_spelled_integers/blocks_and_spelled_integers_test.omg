@@ -3,8 +3,7 @@ use spelled_integer_carriers.omg;
 
 public trait Stage02BlocksAndSpelledIntegersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -56,7 +55,6 @@ machine assert_equal_bool(
 public machine test_spelled_integer_name_classification()
     satisfies Stage02BlocksAndSpelledIntegersTests::run
     crashes? Trap
-    terminates?
 {
     // "u" -> unsigned family head.
     mutable family_u: [u8; 1];
@@ -104,7 +102,6 @@ public machine test_spelled_integer_name_classification()
 public machine test_sort_and_deduplicate_carrier_keys()
     satisfies Stage02BlocksAndSpelledIntegersTests::run
     crashes? Trap
-    terminates?
 {
     let key_u13: u32 = |spelled_integer_carriers|::encode_carrier_key(false, 13u32);
     let key_u24: u32 = |spelled_integer_carriers|::encode_carrier_key(false, 24u32);
@@ -128,7 +125,6 @@ public machine test_sort_and_deduplicate_carrier_keys()
 public machine test_direct_block_discovery_stops_at_block_boundary()
     satisfies Stage02BlocksAndSpelledIntegersTests::run
     crashes? Trap
-    terminates?
 {
     // Expression 0: ordinary call -> child [1]
     // Expression 1: Block -> child [2] (nested inner Block must NOT be collected by outer scan!)
@@ -185,7 +181,6 @@ public machine test_direct_block_discovery_stops_at_block_boundary()
 public machine test_block_scope_visible_prefix_windows()
     satisfies Stage02BlocksAndSpelledIntegersTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(|block_scope_routing|::visible_prefix_count_in_block(3u32, 0u32), 3u32);
     assert_equal_u32(|block_scope_routing|::visible_prefix_count_in_block(3u32, 2u32), 5u32);

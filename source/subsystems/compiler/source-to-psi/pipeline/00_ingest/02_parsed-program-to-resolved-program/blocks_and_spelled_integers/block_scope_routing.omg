@@ -35,14 +35,15 @@ machine block_already_recorded(
     range_end: u64,
     block_expression: u32
 ) -> bool
-    terminates?
+    requires range_start <= range_end
+    terminates by range_end - range_start
 {
     transition range_start >= range_end || range_start >= recorded.length {
         true -> false,
         false ->
             match recorded[range_start].block_expression == block_expression {
                 true -> true,
-                false -> block_already_recorded(recorded, range_start +% 1u64, range_end, block_expression)
+                false -> block_already_recorded(recorded, range_start + 1u64, range_end, block_expression)
             }
     }
 }
@@ -59,13 +60,14 @@ machine append_direct_blocks_for_operand(
     statement_output_start: u64,
     output_count: u64
 ) -> u64
-    terminates?
+    requires statement_output_start <= output_count
+    ensures result >= output_count
 {
     transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 {
         true -> output_count,
         false -> {
             work_stack[0u64] = root_expression;
-            drain_operand_stack(expressions, child_indices, statement_ordinal, work_stack, 1u64, output_blocks, statement_output_start, output_count)
+            drain_operand_stack(expressions, child_indices, statement_ordinal, work_stack, 1u64, output_blocks, statement_output_start, output_count, 65536u64)
         }
     }
 
@@ -76,13 +78,13 @@ machine append_direct_blocks_for_operand(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by child_remaining
     {
         transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
             true -> stack_depth,
             false -> {
                 work_stack[stack_depth] = child_indices[child_offset];
-                push_expression_children(child_indices, child_offset +% 1u64, child_remaining - 1u64, work_stack, stack_depth +% 1u64)
+                push_expression_children(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
             }
         }
     }
@@ -95,11 +97,14 @@ machine append_direct_blocks_for_operand(
         stack_depth: u64,
         output_blocks: @mutable [DiscoveredStatementBlock],
         statement_output_start: u64,
-        output_count: u64
+        output_count: u64,
+        fuel: u64
     ) -> u64
-        terminates?
+        requires statement_output_start <= output_count
+        ensures result >= output_count
+        terminates by fuel
     {
-        transition stack_depth == 0u64 {
+        transition stack_depth == 0u64 || fuel == 0u64 {
             true -> output_count,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
@@ -118,7 +123,8 @@ machine append_direct_blocks_for_operand(
                                     popped_depth,
                                     output_blocks,
                                     statement_output_start,
-                                    output_count
+                                    output_count,
+                                    fuel - 1u64
                                 ),
                             false -> {
                                 let node: BlockExpressionNode = expressions[expression_slot];
@@ -134,7 +140,7 @@ machine append_direct_blocks_for_operand(
                                                             statement_ordinal: statement_ordinal,
                                                             block_expression: expression_index
                                                         };
-                                                        output_count +% 1u64
+                                                        output_count + 1u64
                                                     }
                                                 }
                                         };
@@ -146,7 +152,8 @@ machine append_direct_blocks_for_operand(
                                             popped_depth,
                                             output_blocks,
                                             statement_output_start,
-                                            next_output
+                                            next_output,
+                                            fuel - 1u64
                                         )
                                     },
                                     false -> {
@@ -165,7 +172,8 @@ machine append_direct_blocks_for_operand(
                                             next_depth,
                                             output_blocks,
                                             statement_output_start,
-                                            output_count
+                                            output_count,
+                                            fuel - 1u64
                                         )
                                     }
                                 }
@@ -187,9 +195,7 @@ public machine discover_outer_statement_blocks(
     child_indices: @[u32],
     work_stack: @mutable [u32],
     output_blocks: @mutable [DiscoveredStatementBlock]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let total: u64 = walk_statements(statements, statement_operands, expressions, child_indices, work_stack, output_blocks, 0u64, 0u64);
     clamp_u64_to_u32(total)
 
@@ -205,7 +211,8 @@ public machine discover_outer_statement_blocks(
         statement_output_start: u64,
         output_count: u64
     ) -> u64
-        terminates?
+        requires statement_output_start <= output_count
+        terminates by operand_remaining
     {
         transition operand_remaining == 0u64 || operand_offset >= statement_operands.length {
             true -> output_count,
@@ -226,7 +233,7 @@ public machine discover_outer_statement_blocks(
                     expressions,
                     child_indices,
                     statement_ordinal,
-                    operand_offset +% 1u64,
+                    operand_offset + 1u64,
                     operand_remaining - 1u64,
                     work_stack,
                     output_blocks,
@@ -247,7 +254,8 @@ public machine discover_outer_statement_blocks(
         statement_index: u64,
         output_count: u64
     ) -> u64
-        terminates?
+        requires statement_index <= statements.length
+        terminates by statements.length - statement_index
     {
         transition statement_index >= statements.length {
             true -> output_count,
@@ -265,7 +273,7 @@ public machine discover_outer_statement_blocks(
                     output_count,
                     output_count
                 );
-                walk_statements(statements, statement_operands, expressions, child_indices, work_stack, output_blocks, statement_index +% 1u64, next_output)
+                walk_statements(statements, statement_operands, expressions, child_indices, work_stack, output_blocks, statement_index + 1u64, next_output)
             }
         }
     }

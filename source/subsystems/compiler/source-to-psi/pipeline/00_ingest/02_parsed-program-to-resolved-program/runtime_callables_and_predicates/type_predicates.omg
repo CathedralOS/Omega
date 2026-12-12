@@ -69,9 +69,7 @@ public machine has_type_role(
     expressions: @[PredicateExpressionRow],
     type_parameter_bitmap: @[u64],
     expression_index: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     walk_role(expressions, type_parameter_bitmap, expression_index, 0u32)
 
     machine walk_role(
@@ -80,7 +78,8 @@ public machine has_type_role(
         current_index: u32,
         depth: u32
     ) -> bool
-        terminates?
+        requires depth <= 128u32
+        terminates by 128u32 - depth
     {
         let slot: u64 = current_index as u64;
         transition depth >= 128u32 || current_index == PREDICATE_ABSENT || slot >= expression_table.length {
@@ -108,7 +107,7 @@ public machine has_type_role(
                                 let is_wrapper: bool = row.expression_kind == EXPR_KIND_BORROW || row.expression_kind == EXPR_KIND_SINGLE_ELEMENT_ARRAY;
                                 transition !is_wrapper {
                                     true -> false,
-                                    false -> walk_role(expression_table, bitmap, row.left_child, depth +% 1u32)
+                                    false -> walk_role(expression_table, bitmap, row.left_child, depth + 1u32)
                                 }
                             }
                         }
@@ -124,9 +123,7 @@ public machine retain_type_predicate_operands(
     expressions: @mutable [PredicateExpressionRow],
     candidate_expressions: @[u32],
     type_parameter_bitmap: @[u64]
-) -> TypePredicateRetainResult
-    terminates?
-{
+) -> TypePredicateRetainResult {
     retain_loop(expressions, candidate_expressions, 0u64, type_parameter_bitmap, 0u64)
 
     machine materialize_operand(
@@ -163,7 +160,8 @@ public machine retain_type_predicate_operands(
         bitmap: @[u64],
         materialized_count: u64
     ) -> TypePredicateRetainResult
-        terminates?
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
     {
         transition candidate_index >= candidates.length {
             true ->
@@ -177,17 +175,17 @@ public machine retain_type_predicate_operands(
                 let expression_index: u32 = candidates[candidate_index];
                 let slot: u64 = expression_index as u64;
                 transition slot >= expression_table.length {
-                    true -> retain_loop(expression_table, candidates, candidate_index +% 1u64, bitmap, materialized_count),
+                    true -> retain_loop(expression_table, candidates, candidate_index + 1u64, bitmap, materialized_count),
                     false -> {
                         let row: PredicateExpressionRow = expression_table[slot];
                         let is_equality: bool = row.expression_kind == EXPR_KIND_BINARY_EQUAL || row.expression_kind == EXPR_KIND_BINARY_NOT_EQUAL;
                         transition !is_equality {
-                            true -> retain_loop(expression_table, candidates, candidate_index +% 1u64, bitmap, materialized_count),
+                            true -> retain_loop(expression_table, candidates, candidate_index + 1u64, bitmap, materialized_count),
                             false -> {
                                 let left_is_type: bool = has_type_role(expression_table, bitmap, row.left_child);
                                 let right_is_type: bool = has_type_role(expression_table, bitmap, row.right_child);
                                 transition !left_is_type && !right_is_type {
-                                    true -> retain_loop(expression_table, candidates, candidate_index +% 1u64, bitmap, materialized_count),
+                                    true -> retain_loop(expression_table, candidates, candidate_index + 1u64, bitmap, materialized_count),
                                     false -> {
                                         transition left_is_type && right_is_type {
                                             true -> {
@@ -196,7 +194,7 @@ public machine retain_type_predicate_operands(
                                                 retain_loop(
                                                     expression_table,
                                                     candidates,
-                                                    candidate_index +% 1u64,
+                                                    candidate_index + 1u64,
                                                     bitmap,
                                                     materialized_count +% left_added +% right_added
                                                 )

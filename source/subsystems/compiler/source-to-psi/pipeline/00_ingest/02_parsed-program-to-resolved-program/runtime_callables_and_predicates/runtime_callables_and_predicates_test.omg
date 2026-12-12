@@ -3,8 +3,7 @@ use type_predicates.omg;
 
 public trait Stage02RuntimeCallablesAndPredicatesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -26,7 +25,6 @@ machine assert_equal_u32(
 public machine test_runtime_callable_scope_binding_and_defect_refusal()
     satisfies Stage02RuntimeCallablesAndPredicatesTests::run
     crashes? Trap
-    terminates?
 {
     mutable scopes: [|runtime_callable_scopes_and_types|::CallableScopeRow; 3];
     scopes[0u64] = |runtime_callable_scopes_and_types|::CallableScopeRow {
@@ -88,7 +86,6 @@ public machine test_runtime_callable_scope_binding_and_defect_refusal()
 public machine test_nested_callable_owner_parameter_inheritance_and_cycle_refusal()
     satisfies Stage02RuntimeCallablesAndPredicatesTests::run
     crashes? Trap
-    terminates?
 {
     // Parameter pool: [10 (opened on inner), 20 (outer callable), 30 (machine), 40 (attached data)]
     mutable parameter_pool: [u32; 4];
@@ -198,7 +195,6 @@ public machine test_nested_callable_owner_parameter_inheritance_and_cycle_refusa
 public machine test_type_predicate_operand_materialization_with_bitmap_lookup()
     satisfies Stage02RuntimeCallablesAndPredicatesTests::run
     crashes? Trap
-    terminates?
 {
     // Expression 0: Name(symbol 5, TYPE_PARAMETER -- bit 5 set in bitmap -> type!)
     // Expression 1: Borrow(left_child = 2) -> `@[u64]`
@@ -266,7 +262,6 @@ public machine test_type_predicate_operand_materialization_with_bitmap_lookup()
 public machine test_mixed_type_value_equality_refusal_and_builtin_shadowing()
     satisfies Stage02RuntimeCallablesAndPredicatesTests::run
     crashes? Trap
-    terminates?
 {
     // Expression 0: TypeParameter `T` (symbol 5, bit 5 set)
     // Expression 1: Parameter named `i32` (symbol 9, kind PARAMETER, is_single_builtin_spelling = true)
