@@ -1,0 +1,284 @@
+// Stage 05 witness elaboration rebuild gating, abstract requirement envelope
+// clearing, and displaced-store program-point relocation.
+//
+// Ported 1:1 from:
+//   - `source-rust/.../05_prepared-typed-trees-to-lowered-program/src/elaboration/witnesses.rs`
+//   - `source-rust/.../05_prepared-typed-trees-to-lowered-program/src/elaboration/finish.rs`
+//   - `source-rust/.../05_prepared-typed-trees-to-lowered-program/src/elaboration/storage.rs`
+
+public const WITNESS_BODY_SCOPE_ALL: u8 = 0u8;
+public const WITNESS_BODY_SCOPE_UP_TO_CALLEE: u8 = 1u8;
+
+public data WitnessRefinementScope [copy] {
+    body_scope: u8;
+    installation_bound_refinement: bool;
+}
+
+public data MachineEnvelopeSlot [copy] {
+    present: bool;
+    machine_id: u64;
+}
+
+public data RelocatedProgramPoint [copy] {
+    before_point: u64;
+    after_move_point: u64;
+}
+
+public data ObligationPointRow [copy] {
+    precedes_execution: bool;
+    created_at_point: u64;
+}
+
+public data RelocationSummary [copy] {
+    updated_obligations: u64;
+    updated_contracts: u64;
+}
+
+// Mirrors `prepare_witness` scope selection and `installation_bound_refinement` marking.
+public machine classify_witness_refinement_scope(
+    is_boundary_owner: bool,
+    service_reach_is_installation_bound: bool,
+    has_callee_summaries: bool
+) -> WitnessRefinementScope {
+    let body_scope: u8 = match has_callee_summaries {
+        true -> WITNESS_BODY_SCOPE_UP_TO_CALLEE,
+        false -> WITNESS_BODY_SCOPE_ALL
+    };
+    WitnessRefinementScope {
+        body_scope: body_scope,
+        installation_bound_refinement: is_boundary_owner && service_reach_is_installation_bound
+    }
+}
+
+// Binary search over strictly sorted `u64` IDs using exact `(low_index, remaining_span)` measure.
+public machine sorted_u64_contains(
+    sorted_ids: @[u64],
+    target_id: u64
+) -> bool {
+    search_span(sorted_ids, target_id, 0u64, sorted_ids.length)
+
+    machine search_span(
+        sorted_ids: @[u64],
+        target_id: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> bool
+        requires low_index <= sorted_ids.length && remaining_span <= sorted_ids.length - low_index
+        terminates by remaining_span
+    {
+        transition remaining_span == 0u64 {
+            true -> false,
+            false -> {
+                let remaining_after_mid: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span <= remaining_after_mid && half_span <= sorted_ids.length - low_index {
+                    false -> false,
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        transition middle_index >= sorted_ids.length {
+                            true -> false,
+                            false -> {
+                                let candidate_id: u64 = sorted_ids[middle_index];
+                                match candidate_id == target_id {
+                                    true -> true,
+                                    false ->
+                                        match candidate_id < target_id {
+                                            true -> search_span(sorted_ids, target_id, middle_index + 1u64, remaining_after_mid - half_span),
+                                            false -> search_span(sorted_ids, target_id, low_index, half_span)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_witness` summary-retry decision: only rebuild without callee
+// summaries when summaries were used, lowered domain types carry operation access
+// rules, and at least one requirement machine used a summarized callee.
+public machine should_rebuild_witness_without_summaries(
+    has_callee_summaries: bool,
+    has_structural_access_rules: bool,
+    has_scalar_access_rules: bool,
+    requirement_ids: @[u64],
+    sorted_summarized_ids: @[u64]
+) -> bool {
+    let has_access_rules: bool = has_structural_access_rules || has_scalar_access_rules;
+    transition !has_callee_summaries || !has_access_rules || sorted_summarized_ids.length == 0u64 {
+        true -> false,
+        false -> scan_requirements(requirement_ids, sorted_summarized_ids, 0u64)
+    }
+
+    machine scan_requirements(
+        requirement_ids: @[u64],
+        sorted_summarized_ids: @[u64],
+        requirement_index: u64
+    ) -> bool
+        requires requirement_index <= requirement_ids.length
+        terminates by requirement_ids.length - requirement_index
+    {
+        transition requirement_index >= requirement_ids.length {
+            true -> false,
+            false ->
+                match sorted_u64_contains(sorted_summarized_ids, requirement_ids[requirement_index]) {
+                    true -> true,
+                    false -> scan_requirements(requirement_ids, sorted_summarized_ids, requirement_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `elaboration/finish.rs`: clear executable machine envelopes for abstract
+// requirement headers using a zero-clone lookup over sorted requirement IDs.
+public machine clear_abstract_requirement_envelopes(
+    sorted_requirements: @[u64],
+    envelope_slots: @mutable [MachineEnvelopeSlot]
+) -> u64 {
+    transition sorted_requirements.length == 0u64 {
+        true -> 0u64,
+        false -> scan_slots(sorted_requirements, envelope_slots, 0u64, 0u64)
+    }
+
+    machine scan_slots(
+        sorted_requirements: @[u64],
+        envelope_slots: @mutable [MachineEnvelopeSlot],
+        slot_index: u64,
+        cleared_count: u64
+    ) -> u64
+        requires slot_index <= envelope_slots.length && cleared_count <= slot_index
+        terminates by envelope_slots.length - slot_index
+    {
+        transition slot_index >= envelope_slots.length {
+            true -> cleared_count,
+            false -> {
+                let slot: MachineEnvelopeSlot = envelope_slots[slot_index];
+                match slot.present && sorted_u64_contains(sorted_requirements, slot.machine_id) {
+                    true -> {
+                        envelope_slots[slot_index] = MachineEnvelopeSlot { present: false, machine_id: slot.machine_id };
+                        scan_slots(sorted_requirements, envelope_slots, slot_index + 1u64, cleared_count + 1u64)
+                    },
+                    false -> scan_slots(sorted_requirements, envelope_slots, slot_index + 1u64, cleared_count)
+                }
+            }
+        }
+    }
+}
+
+machine find_relocated_point(
+    sorted_relocations: @[RelocatedProgramPoint],
+    target_before_point: u64,
+    low_index: u64,
+    remaining_span: u64
+) -> u64
+    requires low_index <= sorted_relocations.length && remaining_span <= sorted_relocations.length - low_index
+    terminates by remaining_span
+{
+    transition remaining_span == 0u64 {
+        true -> sorted_relocations.length,
+        false -> {
+            let remaining_after_mid: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span <= remaining_after_mid && half_span <= sorted_relocations.length - low_index {
+                false -> sorted_relocations.length,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    transition middle_index >= sorted_relocations.length {
+                        true -> sorted_relocations.length,
+                        false -> {
+                            let entry: RelocatedProgramPoint = sorted_relocations[middle_index];
+                            match entry.before_point == target_before_point {
+                                true -> middle_index,
+                                false ->
+                                    match entry.before_point < target_before_point {
+                                        true ->
+                                            find_relocated_point(sorted_relocations, target_before_point, middle_index + 1u64, remaining_after_mid - half_span),
+                                        false -> find_relocated_point(sorted_relocations, target_before_point, low_index, half_span)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `elaboration/storage.rs` displaced-store relocation pass: shift pre-execution
+// obligation creation points and collection contract points past inserted move ops.
+public machine remap_relocated_program_points(
+    sorted_relocations: @[RelocatedProgramPoint],
+    obligations: @mutable [ObligationPointRow],
+    contract_points: @mutable [u64]
+) -> RelocationSummary {
+    transition sorted_relocations.length == 0u64 {
+        true -> RelocationSummary { updated_obligations: 0u64, updated_contracts: 0u64 },
+        false -> {
+            let updated_obligations: u64 = remap_obligations(sorted_relocations, obligations, 0u64, 0u64);
+            let updated_contracts: u64 = remap_contracts(sorted_relocations, contract_points, 0u64, 0u64);
+            RelocationSummary {
+                updated_obligations: updated_obligations,
+                updated_contracts: updated_contracts
+            }
+        }
+    }
+
+    machine remap_obligations(
+        sorted_relocations: @[RelocatedProgramPoint],
+        obligations: @mutable [ObligationPointRow],
+        obligation_index: u64,
+        updated_count: u64
+    ) -> u64
+        requires obligation_index <= obligations.length && updated_count <= obligation_index
+        terminates by obligations.length - obligation_index
+    {
+        transition obligation_index >= obligations.length {
+            true -> updated_count,
+            false -> {
+                let row: ObligationPointRow = obligations[obligation_index];
+                match row.precedes_execution {
+                    false -> remap_obligations(sorted_relocations, obligations, obligation_index + 1u64, updated_count),
+                    true -> {
+                        let match_index: u64 = find_relocated_point(sorted_relocations, row.created_at_point, 0u64, sorted_relocations.length);
+                        transition match_index < sorted_relocations.length {
+                            true -> {
+                                obligations[obligation_index] = ObligationPointRow {
+                                    precedes_execution: row.precedes_execution,
+                                    created_at_point: sorted_relocations[match_index].after_move_point
+                                };
+                                remap_obligations(sorted_relocations, obligations, obligation_index + 1u64, updated_count + 1u64)
+                            },
+                            false -> remap_obligations(sorted_relocations, obligations, obligation_index + 1u64, updated_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine remap_contracts(
+        sorted_relocations: @[RelocatedProgramPoint],
+        contract_points: @mutable [u64],
+        contract_index: u64,
+        updated_count: u64
+    ) -> u64
+        requires contract_index <= contract_points.length && updated_count <= contract_index
+        terminates by contract_points.length - contract_index
+    {
+        transition contract_index >= contract_points.length {
+            true -> updated_count,
+            false -> {
+                let match_index: u64 = find_relocated_point(sorted_relocations, contract_points[contract_index], 0u64, sorted_relocations.length);
+                transition match_index < sorted_relocations.length {
+                    true -> {
+                        contract_points[contract_index] = sorted_relocations[match_index].after_move_point;
+                        remap_contracts(sorted_relocations, contract_points, contract_index + 1u64, updated_count + 1u64)
+                    },
+                    false -> remap_contracts(sorted_relocations, contract_points, contract_index + 1u64, updated_count)
+                }
+            }
+        }
+    }
+}

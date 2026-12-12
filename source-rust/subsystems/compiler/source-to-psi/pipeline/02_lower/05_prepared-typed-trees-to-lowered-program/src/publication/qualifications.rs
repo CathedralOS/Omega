@@ -1276,7 +1276,7 @@ impl Qualifications {
             }
             domains.push(id);
         }
-        if domains.len() > 1 {
+        if domains.len() > 1 && !domains.is_sorted() {
             domains.sort_unstable();
         }
         Ok(domains)
@@ -1314,7 +1314,7 @@ impl Qualifications {
             };
             rows.push(terminal_psi::ResultQualificationEstablishment { domain: *id, route });
         }
-        if rows.len() > 1 {
+        if rows.len() > 1 && !rows.is_sorted() {
             rows.sort_unstable();
         }
         Ok(rows)
@@ -1365,7 +1365,7 @@ impl Qualifications {
         if qualification.policy.is_some() && !matches!(carrier, ScalarType::Integer(_)) {
             return Err(foreign("arithmetic policy on a noninteger carrier"));
         }
-        if domains.len() > 1 {
+        if domains.len() > 1 && !domains.is_sorted() {
             domains.sort_unstable();
         }
         Ok(domains)
@@ -1455,7 +1455,7 @@ impl Qualifications {
             };
             domains.push(id);
         }
-        if domains.len() > 1 {
+        if domains.len() > 1 && !domains.is_sorted() {
             domains.sort_unstable();
         }
         if let Some(set) = self.catalog.sets.iter().find(|set| set.domains == domains) {
