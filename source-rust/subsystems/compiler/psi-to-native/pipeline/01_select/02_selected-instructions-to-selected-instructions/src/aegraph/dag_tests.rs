@@ -296,59 +296,71 @@ fn repeated_live_outputs_charge_the_preservation_copy() {
 }
 
 #[test]
-fn a_rejoined_diamond_emits_one_product_and_two_adds() {
+fn a_rejoined_diamond_compares_shared_and_fused_encodings() {
     use selected_instructions::SelectedInstructionKind::*;
-    let target = NativeTarget::macos_arm64();
-    let environment = baseline_target_register_environment(target).unwrap();
-    let keys = environment.selected_keys();
-    // Two separately computed products become one class during graph construction.
-    let instructions = [
-        (WrappingMultiplyI64, keys.multiply_i64, [0, 1, 4]),
-        (WrappingMultiplyI64, keys.multiply_i64, [0, 1, 5]),
-        (WrappingAddI64, keys.add_i64, [4, 2, 6]),
-        (WrappingAddI64, keys.add_i64, [5, 3, 7]),
-        (BitwiseXorI64, keys.subtract_i64, [6, 7, 8]),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, (kind, constraint, registers))| {
-        let row = environment.constraint(constraint).unwrap();
-        SelectedInstruction {
-            id: SelectedInstructionId(index as u32),
-            kind,
-            constraint,
-            operands: make_operands(row, &registers.map(VirtualRegisterId)),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
-            provenance: SelectedInstructionProvenance::default(),
-        }
-    })
-    .collect();
-    let (mut function, environment, keys, class) =
-        super::tests::build_single_block_fn(target, 4, 5, instructions, VirtualRegisterId(8));
-    assert!(optimize_function_aegraph(
-        &mut function,
-        &environment,
-        &keys,
-        class,
-        None
-    ));
-    selected_instructions::verify_selected_function_invariants(&function).unwrap();
-    let kinds = function.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| &instruction.kind)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        kinds,
-        [
-            &WrappingMultiplyI64,
-            &WrappingAddI64,
-            &WrappingAddI64,
-            &BitwiseXorI64
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        // Two separately computed products become one class during graph construction.
+        let instructions = [
+            (WrappingMultiplyI64, keys.multiply_i64, [0, 1, 4]),
+            (WrappingMultiplyI64, keys.multiply_i64, [0, 1, 5]),
+            (WrappingAddI64, keys.add_i64, [4, 2, 6]),
+            (WrappingAddI64, keys.add_i64, [5, 3, 7]),
+            (BitwiseXorI64, keys.subtract_i64, [6, 7, 8]),
         ]
-    );
+        .into_iter()
+        .enumerate()
+        .map(|(index, (kind, constraint, registers))| {
+            let row = environment.constraint(constraint).unwrap();
+            SelectedInstruction {
+                id: SelectedInstructionId(index as u32),
+                kind,
+                constraint,
+                operands: make_operands(row, &registers.map(VirtualRegisterId)),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        })
+        .collect();
+        let (mut function, environment, keys, class) =
+            super::tests::build_single_block_fn(target, 4, 5, instructions, VirtualRegisterId(8));
+        assert!(optimize_function_aegraph(
+            &mut function,
+            &environment,
+            &keys,
+            class,
+            None
+        ));
+        selected_instructions::verify_selected_function_invariants(&function).unwrap();
+        let kinds = function.blocks[0]
+            .instructions
+            .iter()
+            .map(|instruction| &instruction.kind)
+            .collect::<Vec<_>>();
+        let bytes =
+            byte_cost::sequence_bytes(target.architecture, &function.blocks[0].instructions)
+                .unwrap();
+        if target.architecture == Architecture::Aarch64 {
+            // A shared product has lower summed latency (checked separately
+            // below), but the two fused forms save a word and a dependency.
+            assert_eq!(kinds, [&MultiplyAddI64, &MultiplyAddI64, &BitwiseXorI64]);
+            assert_eq!(bytes, 12);
+        } else {
+            assert_eq!(
+                kinds,
+                [
+                    &WrappingMultiplyI64,
+                    &WrappingAddI64,
+                    &WrappingAddI64,
+                    &BitwiseXorI64
+                ]
+            );
+            assert_eq!(bytes, 7 + 4 + 4 + 6);
+        }
+    }
 }
 
 fn optimum(graph: &AeGraph, model: &TargetCostModel, roots: &[EClassId]) -> u32 {

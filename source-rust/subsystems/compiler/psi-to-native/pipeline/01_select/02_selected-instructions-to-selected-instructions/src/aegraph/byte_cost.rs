@@ -13,6 +13,28 @@ use selected_instructions::{
 };
 use target::NativeTarget;
 
+/// A synthetic definition must be distinct from every source. Canonical
+/// child identities preserve repeated operands when selecting an alias form.
+pub(super) fn node_bytes(graph: &AeGraph, rows: &EmitRows<'_>, node: ENode) -> Option<u32> {
+    if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
+        return Some(0);
+    }
+    let row = rows.build_instruction(
+        node,
+        VirtualRegisterId(u32::MAX),
+        SelectedInstructionId(0),
+        SelectedInstructionProvenance::default(),
+        |child| Some(VirtualRegisterId(graph.find_const(child).0)),
+    )?;
+    encoded_bytes(rows.arch, &row)
+}
+
+pub(super) fn sequence_bytes(arch: Architecture, rows: &[SelectedInstruction]) -> Option<u64> {
+    rows.iter().try_fold(0u64, |total, row| {
+        total.checked_add(u64::from(encoded_bytes(arch, row)?))
+    })
+}
+
 pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstruction) -> Option<u32> {
     // Pure DAG rows have no ABI operands. Use the same baseline environment
     // on every host, including when comparing two targets in one process.
