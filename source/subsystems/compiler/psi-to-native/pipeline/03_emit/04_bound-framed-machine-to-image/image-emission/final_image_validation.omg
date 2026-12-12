@@ -355,7 +355,58 @@ public machine validate_compiler_region_bijection(
     match exp_offsets.length != exp_sizes.length || exp_offsets.length != exp_sym_ids.length || reg_offsets.length != reg_sizes.length || reg_offsets.length != reg_sym_ids.length
             || exp_offsets.length != reg_offsets.length {
         true -> FIV_ERR_REGION_COUNT,
-        false -> check_all(exp_offsets, exp_sizes, exp_sym_ids, reg_offsets, reg_sizes, reg_sym_ids, 0u64)
+        false ->
+            match check_exact_order_and_unique(exp_offsets, exp_sizes, exp_sym_ids, reg_offsets, reg_sizes, reg_sym_ids, 0u64) {
+                true -> FIV_OK,
+                false -> check_all(exp_offsets, exp_sizes, exp_sym_ids, reg_offsets, reg_sizes, reg_sym_ids, 0u64)
+            }
+    }
+
+    machine span_less(
+        a_off: u64,
+        a_sz: u64,
+        a_sym: u32,
+        b_off: u64,
+        b_sz: u64,
+        b_sym: u32
+    ) -> bool
+        reaches none
+    {
+        a_off < b_off || (a_off == b_off && (a_sz < b_sz || (a_sz == b_sz && a_sym < b_sym)))
+    }
+
+    machine check_exact_order_and_unique(
+        e_offs: @[u64],
+        e_szs: @[u64],
+        e_syms: @[u32],
+        r_offs: @[u64],
+        r_szs: @[u64],
+        r_syms: @[u32],
+        idx: u64
+    ) -> bool
+        requires e_offs.length == e_szs.length
+            && e_offs.length == e_syms.length
+            && r_offs.length == r_szs.length
+            && r_offs.length == r_syms.length
+            && e_offs.length == r_offs.length
+            && idx <= e_offs.length
+        reaches none
+        terminates by e_offs.length - idx
+    {
+        transition idx < e_offs.length {
+            false -> true,
+            true -> {
+                let eq: bool = e_offs[idx] == r_offs[idx] && e_szs[idx] == r_szs[idx] && e_syms[idx] == r_syms[idx];
+                let ordered: bool = match idx == 0u64 {
+                    true -> true,
+                    false -> span_less(e_offs[idx - 1u64], e_szs[idx - 1u64], e_syms[idx - 1u64], e_offs[idx], e_szs[idx], e_syms[idx])
+                };
+                match eq && ordered {
+                    true -> check_exact_order_and_unique(e_offs, e_szs, e_syms, r_offs, r_szs, r_syms, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
     }
 
     machine count_hits(
@@ -372,7 +423,7 @@ public machine validate_compiler_region_bijection(
         reaches none
         terminates by r_offs.length - idx
     {
-        transition idx < r_offs.length {
+        transition idx < r_offs.length && acc < 2u64 {
             false -> acc,
             true -> {
                 let next_acc: u64 = match r_offs[idx] == off && r_szs[idx] == sz && r_syms[idx] == sym {
