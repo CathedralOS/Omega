@@ -30,8 +30,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -589,4 +588,96 @@ public machine test_quotients_and_replay_requirements(
     require_ok(!|rreq|::requires_graph_storage_replay(@pure_ops[..]));
     require_ok(|rreq|::requires_graph_storage_replay(@owned_arg_ops[..]));
     require_ok(|rreq|::requires_graph_storage_replay(@cleanup_ops[..]));
+}
+
+public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    bufs.ws.visited_block[0u64] = false;
+    // Sorted trace:
+    //   op 10: NoOrdering store preceded by publish fence (heads publication sequence)
+    //   op 20: NoOrdering RMW reading from 10 (extends sequence)
+    //   op 30: Receive load reading from 20 -> synchronizes with 10!
+    //   op 40: NoOrdering store reading from 20 (breaks sequence)
+    //   op 50: NoOrdering load reading from 40 with receive fence -> does NOT sync with 10, DOES NOT sync with 40 (no publish fence)
+    //   op 60 & 61: cycle of NoOrdering RMWs -> terminates cleanly with false!
+    let trace: [|ac|::PublicationTraceRow; 7] = [
+        |ac|::PublicationTraceRow {
+            operation_id: 10u32,
+            event_kind: |ac|::PUB_EVENT_STORE,
+            ordering: |ac|::ORDER_NO_ORDERING,
+            location_id: 1u32,
+            has_reads_from: false,
+            reads_from: 0u32,
+            preceded_by_publish_fence: true,
+            followed_by_receive_fence: false
+        },
+        |ac|::PublicationTraceRow {
+            operation_id: 20u32,
+            event_kind: |ac|::PUB_EVENT_RMW,
+            ordering: |ac|::ORDER_NO_ORDERING,
+            location_id: 1u32,
+            has_reads_from: true,
+            reads_from: 10u32,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false
+        },
+        |ac|::PublicationTraceRow {
+            operation_id: 30u32,
+            event_kind: |ac|::PUB_EVENT_LOAD,
+            ordering: |ac|::ORDER_RECEIVE,
+            location_id: 1u32,
+            has_reads_from: true,
+            reads_from: 20u32,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false
+        },
+        |ac|::PublicationTraceRow {
+            operation_id: 40u32,
+            event_kind: |ac|::PUB_EVENT_STORE,
+            ordering: |ac|::ORDER_NO_ORDERING,
+            location_id: 1u32,
+            has_reads_from: true,
+            reads_from: 20u32,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false
+        },
+        |ac|::PublicationTraceRow {
+            operation_id: 50u32,
+            event_kind: |ac|::PUB_EVENT_LOAD,
+            ordering: |ac|::ORDER_NO_ORDERING,
+            location_id: 1u32,
+            has_reads_from: true,
+            reads_from: 40u32,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: true
+        },
+        |ac|::PublicationTraceRow {
+            operation_id: 60u32,
+            event_kind: |ac|::PUB_EVENT_RMW,
+            ordering: |ac|::ORDER_NO_ORDERING,
+            location_id: 1u32,
+            has_reads_from: true,
+            reads_from: 61u32,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false
+        },
+        |ac|::PublicationTraceRow {
+            operation_id: 61u32,
+            event_kind: |ac|::PUB_EVENT_RMW,
+            ordering: |ac|::ORDER_RECEIVE,
+            location_id: 1u32,
+            has_reads_from: true,
+            reads_from: 60u32,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false
+        }
+    ];
+    require_ok(|ac|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 30u32));
+    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 50u32));
+    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 40u32, 50u32));
+    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 61u32));
 }

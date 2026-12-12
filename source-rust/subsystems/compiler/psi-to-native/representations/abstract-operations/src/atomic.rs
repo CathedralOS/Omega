@@ -489,10 +489,34 @@ pub fn publication_synchronizes_with(
     publisher: OperationId,
     observer: OperationId,
 ) -> bool {
-    let find = |id: OperationId| trace.iter().find(|entry| entry.id == id);
-    let Some(obs) = find(observer) else {
+    let trace_sorted = trace.is_sorted_by_key(|entry| entry.id);
+    let sorted_index: Vec<(OperationId, usize)> = if trace_sorted {
+        Vec::new()
+    } else {
+        let mut entries = trace
+            .iter()
+            .enumerate()
+            .map(|(trace_index, entry)| (entry.id, trace_index))
+            .collect::<Vec<_>>();
+        entries.sort_unstable();
+        entries
+    };
+    let find_index = |id: OperationId| -> Option<usize> {
+        if trace_sorted {
+            let pos = trace.partition_point(|entry| entry.id < id);
+            trace.get(pos).filter(|entry| entry.id == id).map(|_| pos)
+        } else {
+            let pos = sorted_index.partition_point(|&(entry_id, _)| entry_id < id);
+            sorted_index
+                .get(pos)
+                .filter(|&&(entry_id, _)| entry_id == id)
+                .map(|&(_, trace_index)| trace_index)
+        }
+    };
+    let Some(observer_index) = find_index(observer) else {
         return false;
     };
+    let obs = &trace[observer_index];
     let observer_receives = obs.event.receives_publication()
         || (matches!(
             obs.event,
@@ -507,16 +531,26 @@ pub fn publication_synchronizes_with(
     let Some(location) = obs.event.location() else {
         return false;
     };
-    let mut visited = Vec::new();
+    let mut visited_low = 0u128;
+    let mut visited_high: Vec<usize> = Vec::new();
     let mut current = obs.reads_from;
     while let Some(write_id) = current {
-        if visited.contains(&write_id) {
-            return false;
-        }
-        visited.push(write_id);
-        let Some(entry) = find(write_id) else {
+        let Some(entry_index) = find_index(write_id) else {
             return false;
         };
+        if entry_index < 128 {
+            let bit = 1u128 << entry_index;
+            if (visited_low & bit) != 0 {
+                return false;
+            }
+            visited_low |= bit;
+        } else {
+            match visited_high.binary_search(&entry_index) {
+                Ok(_) => return false,
+                Err(insert_index) => visited_high.insert(insert_index, entry_index),
+            }
+        }
+        let entry = &trace[entry_index];
         if entry.event.location() != Some(location) || !entry.event.joins_modification_order() {
             return false;
         }
