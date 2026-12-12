@@ -159,84 +159,95 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                     )
                 };
                 let mut machine_substitutions = Vec::new();
-                let declared_return = declared_call_return(self.source_trees, target_symbol);
-                let declared_return = declared_return
-            .map(|returned| (target_symbol, returned.clone()))
-            .or_else(|| {
-                self.static_conformance_requirement_return(call)
-            })
-            .or_else(|| {
-                self
-                    .source_trees
-                    .roots
-                    .machines
-                    .iter()
-                    .find_map(|machine| {
-                        self
-                            .source_trees
-                            .machine_type_parameters(machine)
-                            .iter()
-                            .find_map(|parameter| match &parameter.kind {
-                                resolved::data::TypeParameterKind::Machine { contract }
-                                    if parameter.symbol == target_symbol =>
-                                {
-                                    let contract = self
-                                        .source_trees
-                                        .machine_parameter_contract_view(contract)?
-                                        .signature();
-                                    machine_substitutions.extend(
-                                        self
+                let declared_return = declared_call_return(self.source_trees, target_symbol)
+                    .map(|returned| (target_symbol, returned))
+                    .or_else(|| self.static_conformance_requirement_return(call))
+                    .or_else(|| {
+                        if !target_symbol.is_valid()
+                            || self.source_trees.symbols.get(target_symbol).kind
+                                != symbols::SymbolKind::TypeParameter
+                        {
+                            return None;
+                        }
+                        let parent = self.source_trees.symbols.get(target_symbol).parent;
+                        let mut lookup_in_machine = |machine: &'program resolved::machine::Machine| {
+                            self.source_trees
+                                .machine_type_parameters(machine)
+                                .iter()
+                                .find_map(|parameter| match &parameter.kind {
+                                    resolved::data::TypeParameterKind::Machine { contract }
+                                        if parameter.symbol == target_symbol =>
+                                    {
+                                        let contract = self
                                             .source_trees
-                                            .data_type_parameters(contract.type_parameters)
-                                            .iter()
-                                            .filter(|parameter| {
-                                                matches!(
-                                                    parameter.kind,
-                                                    resolved::data::TypeParameterKind::Machine { .. }
-                                                )
-                                            })
-                                            .zip(call.machine_arguments.iter())
-                                            .filter_map(|(parameter, argument)| {
-                                                argument.path.last().map(|name| {
-                                                    (
-                                                        parameter.symbol,
-                                                        argument.symbol,
-                                                        crate::lowerer::name::lower_name(name),
+                                            .machine_parameter_contract_view(contract)?
+                                            .signature();
+                                        machine_substitutions.extend(
+                                            self.source_trees
+                                                .data_type_parameters(contract.type_parameters)
+                                                .iter()
+                                                .filter(|parameter| {
+                                                    matches!(
+                                                        parameter.kind,
+                                                        resolved::data::TypeParameterKind::Machine { .. }
                                                     )
                                                 })
-                                            }),
-                                    );
-                                    contract.return_type.clone().map(|returned| {
-                                        (contract.symbol, returned)
-                                    })
-                                }
-                                _ => None,
+                                                .zip(call.machine_arguments.iter())
+                                                .filter_map(|(parameter, argument)| {
+                                                    argument.path.last().map(|name| {
+                                                        (
+                                                            parameter.symbol,
+                                                            argument.symbol,
+                                                            crate::lowerer::name::lower_name(name),
+                                                        )
+                                                    })
+                                                }),
+                                        );
+                                        contract
+                                            .return_type
+                                            .as_ref()
+                                            .map(|returned| (contract.symbol, returned))
+                                    }
+                                    _ => None,
+                                })
+                        };
+                        self.source_trees
+                            .machines
+                            .by_symbol(parent)
+                            .and_then(&mut lookup_in_machine)
+                            .or_else(|| {
+                                self.source_trees
+                                    .roots
+                                    .machines
+                                    .iter()
+                                    .find_map(lookup_in_machine)
                             })
-                    })
-            });
+                    });
                 let Some((declaration, declared_return)) = declared_return else {
                     return Ok(None);
                 };
                 // The call supplies its operands here. Its declared return type can
                 // name lifetimes bound only in the callee's signature.
-                let declared_return = self.lower_type(declaration, &declared_return)?;
-                let machine_substitutions = machine_substitutions
-                    .into_iter()
-                    .map(|(parameter, symbol, name)| {
-                        let reference = self
-                            .typed_trees
-                            .type_reference_table
-                            .insert(typed::types::TypeReferenceNode::Named { symbol, name });
-                        (parameter, reference)
-                    })
-                    .collect::<Vec<_>>();
-                substitute_call_type_arguments(
-                    self.typed_trees,
-                    declared_return,
-                    &machine_substitutions,
-                    declaration,
-                    self.locals.map_or(self.source_owner, |locals| locals.owner),
-                )?;
+                let declared_return = self.lower_type(declaration, declared_return)?;
+                if !machine_substitutions.is_empty() {
+                    let machine_substitutions = machine_substitutions
+                        .into_iter()
+                        .map(|(parameter, symbol, name)| {
+                            let reference = self
+                                .typed_trees
+                                .type_reference_table
+                                .insert(typed::types::TypeReferenceNode::Named { symbol, name });
+                            (parameter, reference)
+                        })
+                        .collect::<Vec<_>>();
+                    substitute_call_type_arguments(
+                        self.typed_trees,
+                        declared_return,
+                        &machine_substitutions,
+                        declaration,
+                        self.locals.map_or(self.source_owner, |locals| locals.owner),
+                    )?;
+                }
                 self.instantiate_declared_call_result(call, declaration, declared_return)?;
                 return Ok(Some(declared_return));
             }
@@ -273,6 +284,9 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         place: ExpressionHandle,
     ) -> Result<Option<typed::types::TypeReferenceHandle>, Diagnostic> {
         let expressions = self.expressions;
+        if let ExpressionNode::Name(path) = expressions.expression(place) {
+            return self.binding_type(path);
+        }
         let mut steps = Vec::new();
         let mut root = place;
         loop {
@@ -405,7 +419,7 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
     fn static_conformance_requirement_return(
         &self,
         call: &resolved::expression::TableCallExpression,
-    ) -> Option<(symbols::SymbolHandle, TypeReference)> {
+    ) -> Option<(symbols::SymbolHandle, &'program TypeReference)> {
         let ExpressionNode::Name(receiver) = self.expressions.expression(call.receiver) else {
             return None;
         };
@@ -443,7 +457,7 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
             .source_trees
             .roots
             .trait_definition(bound.trait_symbol)?;
-        let mut requirements = Vec::new();
+        let mut matched = None;
         let mut pending = vec![trait_definition];
         let mut visited = Vec::new();
         while let Some(definition) = pending.pop() {
@@ -451,12 +465,16 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                 continue;
             }
             visited.push(definition.symbol);
-            requirements.extend(
-                self.source_trees
-                    .trait_machine_signatures(definition.machines)
-                    .iter()
-                    .filter(|requirement| requirement.name.as_str() == call.target.as_str()),
-            );
+            for requirement in self
+                .source_trees
+                .trait_machine_signatures(definition.machines)
+                .iter()
+                .filter(|requirement| requirement.name.as_str() == call.target.as_str())
+            {
+                if matched.replace(requirement).is_some() {
+                    return None;
+                }
+            }
             pending.extend(
                 self.source_trees
                     .trait_requirements(definition.requires)
@@ -466,12 +484,10 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                     }),
             );
         }
-        let [requirement] = requirements.as_slice() else {
-            return None;
-        };
+        let requirement = matched?;
         requirement
             .return_type
-            .clone()
+            .as_ref()
             .map(|returned| (requirement.symbol, returned))
     }
 
@@ -484,7 +500,7 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         use crate::expressions::call_results::{
             declared_call_parameters, declared_call_type_parameters,
         };
-        let parameters = declared_call_type_parameters(self.source_trees, target).to_vec();
+        let parameters = declared_call_type_parameters(self.source_trees, target);
         if parameters.is_empty() {
             return Ok(());
         }
@@ -493,7 +509,10 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
             .filter(|parameter| matches!(parameter.kind, resolved::data::TypeParameterKind::Type))
             .map(|parameter| parameter.symbol)
             .collect();
-        let mut substitutions = Vec::new();
+        if type_parameters.is_empty() {
+            return Ok(());
+        }
+        let mut substitutions = Vec::with_capacity(type_parameters.len());
         for (parameter, argument) in parameters.iter().zip(call.machine_arguments.iter()) {
             if !matches!(parameter.kind, resolved::data::TypeParameterKind::Type) {
                 continue;
@@ -513,20 +532,25 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                 })?;
             substitutions.push((parameter.symbol, concrete));
         }
-        let formal_parameters = declared_call_parameters(self.source_trees, target).to_vec();
-        let arguments = self.expressions.expression_handles(call.arguments).to_vec();
-        for (formal, argument) in formal_parameters.iter().zip(arguments) {
-            let Some(concrete) = self.infer(argument)? else {
-                continue;
-            };
-            let formal = self.lower_type(target, &formal.type_reference)?;
-            infer_declared_type_arguments(
-                &self.typed_trees.type_reference_table,
-                formal,
-                concrete,
-                &type_parameters,
-                &mut substitutions,
-            );
+        if substitutions.len() < type_parameters.len() {
+            let formal_parameters = declared_call_parameters(self.source_trees, target);
+            let arguments = self.expressions.expression_handles(call.arguments);
+            for (formal, &argument) in formal_parameters.iter().zip(arguments) {
+                let Some(concrete) = self.infer(argument)? else {
+                    continue;
+                };
+                let formal = self.lower_type(target, &formal.type_reference)?;
+                infer_declared_type_arguments(
+                    &self.typed_trees.type_reference_table,
+                    formal,
+                    concrete,
+                    &type_parameters,
+                    &mut substitutions,
+                );
+            }
+        }
+        if substitutions.is_empty() {
+            return Ok(());
         }
         substitute_call_type_arguments(
             self.typed_trees,
@@ -542,13 +566,7 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         atom: symbols::BuiltinTypeAtom,
         spelling: &'static str,
     ) -> Result<Option<typed::types::TypeReferenceHandle>, Diagnostic> {
-        let symbols = &self.source_trees.symbols;
-        let Some(symbol) = symbols
-            .child_handles(symbols.root())
-            .and_then(|mut children| {
-                children.find(|symbol| symbols.builtin_type_atom(*symbol) == Some(atom))
-            })
-        else {
+        let Some(symbol) = self.source_trees.symbols.builtin_atom_symbol(atom) else {
             return Ok(None);
         };
         Ok(Some(self.typed_trees.type_reference_table.insert(
