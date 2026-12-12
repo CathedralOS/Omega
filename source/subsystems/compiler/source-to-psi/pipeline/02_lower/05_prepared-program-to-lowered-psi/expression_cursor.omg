@@ -1,0 +1,339 @@
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/call_emission.omg as commit_call;
+use {omega_source}/lexer.omg as lex;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/match_expression.omg as pm;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/psi.omg;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as ldin;
+
+// The operator stack and suspended match continuations belong to one
+// expression. Atom resolution can require different declaration contexts.
+// advance returns mode 0 to request one atom, 2 for the result or 3 on failure.
+public data Cursor {
+    depth: u64;
+    steps: u64;
+    operators: [|lcor|::ExprStack; 9];
+    matches: [|pm|::Frame; 8];
+}
+
+public machine start(
+    stack: @mutable Cursor
+) {
+    stack.depth = 0;
+    stack.steps = 0;
+    stack.operators[0].sp = 0;
+}
+
+public machine advance(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    st: |lcor|::PrattState,
+    expected_ty: u16,
+    base: u64,
+    stack: @mutable Cursor,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::PrattState
+    terminates?
+{
+    let depth: u64 = stack.depth;
+    let steps: u64 = stack.steps;
+    transition {
+        depth == 0 && st.mode == 2 && st.val_id != 0 -> st,
+        st.mode > 2 || (st.mode != 0 && st.val_id == 0) -> |lcor|::PrattState { mode: 3, .. },
+        steps < 4096 && depth <= 8 -> {
+            stack.steps = steps + 1;
+            let expected: u16 = match depth > 0 && depth <= 8 {
+                true -> |pm|::operand_type(@stack.matches[depth - 1]),
+                _ -> expected_ty
+            };
+            let kind: u16 = |lcor|::tok_kind(ts, st.tok);
+            let prefix: u8 = match st.mode == 0 && st.tok < 4094 {
+                true -> prefix_kind(ts, kind, st.tok),
+                _ -> 0
+            };
+            transition st.mode == 0 && kind != |lex|::TOK_MATCH && prefix == 0 && depth <= 8 {
+                true -> request_atom(src, prog, ts, st.tok, expected, base, @stack.operators[depth], ir),
+                _ -> {
+                    let next: |lcor|::PrattState = match {
+                        st.mode == 2 && depth > 0 && depth <= 8 -> {
+                            let index: u64 = depth - 1;
+                            let resumed: |lcor|::PrattState = |pm|::resume(src, prog, ts, st, base, @mutable stack.matches[index], ir);
+                            match |pm|::joined(@stack.matches[index]) {
+                                true -> {
+                                    stack.depth = index;
+                                    let atom: |lcor|::ExprResult = |lcor|::ExprResult {
+                                        val_id: resumed.val_id,
+                                        type_id: resumed.type_id,
+                                        next_tok: resumed.tok
+                                    };
+                                    accept(src, prog, ts, atom, base, ir)
+                                },
+                                _ -> resumed
+                            }
+                        },
+                        st.mode == 0 && kind == |lex|::TOK_MATCH && depth < 8 -> {
+                            let result_type: u16 = |llfp|::current_expected_ty(prog, @stack.operators[depth], expected);
+                            stack.depth = depth + 1;
+                            stack.operators[depth + 1].sp = 0;
+                            |pm|::begin(src, prog, ts, st.tok, base, result_type, @mutable stack.matches[depth], ir)
+                        },
+                        prefix != 0 && st.tok < 4094 && depth <= 8 -> push_prefix(prog, ts, prefix, st.tok, expected, base, @mutable stack.operators[depth], ir),
+                        st.mode == 1 && depth <= 8 -> reduce(src, prog, ts, st, expected, base, @mutable stack.operators[depth], ir),
+                        _ -> fail(ir, |lcor|::tok_abs_start(ts, st.tok, base))
+                    };
+                    advance(src, prog, ts, next, expected_ty, base, stack, ir)
+                }
+            }
+        },
+        _ -> fail(ir, |lcor|::tok_abs_start(ts, st.tok, base))
+    }
+}
+
+machine fail(
+    ir: @mutable |psi|::TerminalMachine,
+    pos: u64
+) -> |lcor|::PrattState
+    terminates?
+{
+    _ = |psi|::fail_machine_diagnostic(ir, 174, pos);
+    |lcor|::PrattState { mode: 3, .. }
+}
+
+machine prefix_kind(
+    ts: @|lex|::TokenStream,
+    kind: u16,
+    i: u64
+) -> u8
+    requires i < 4094
+    terminates?
+{
+    match {
+        kind == |lex|::TOK_BANG -> |lcor|::FRM_NOT,
+        kind == |lex|::TOK_TILDE -> |lcor|::FRM_BIT_NOT,
+        kind == |lex|::TOK_LPAREN -> |lcor|::FRM_PAREN,
+        kind == |lex|::TOK_MINUS && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_INT && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_FLOAT -> |lcor|::FRM_NEG,
+        _ -> 0
+    }
+}
+
+machine push_prefix(
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    kind: u8,
+    i: u64,
+    outer_exp: u16,
+    base: u64,
+    stk: @mutable |lcor|::ExprStack,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::PrattState
+    requires i < 4094
+    terminates?
+{
+    let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+    let bp: u8 = match kind == |lcor|::FRM_PAREN {
+        true -> 0,
+        _ -> 10
+    };
+    let ty: u16 = match {
+        kind == |lcor|::FRM_NOT -> |psi|::TY_BOOL,
+        kind == |lcor|::FRM_PAREN && |llfp|::paren_followed_by_as(ts, i) -> |psi|::TY_NONE,
+        _ -> |llfp|::current_expected_ty(prog, stk, outer_exp)
+    };
+    transition |llfp|::push_frame(stk, |lcor|::ExprFrame { kind: kind, bp: bp, ty: ty, pos: pos,.. }) {
+        true -> |lcor|::PrattState { mode: 0, tok: i + 1, .. },
+        _ -> fail(ir, pos)
+    }
+}
+
+machine request_atom(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    outer_exp: u16,
+    base: u64,
+    stk: @|lcor|::ExprStack,
+    ir: @|psi|::TerminalMachine
+) -> |lcor|::PrattState
+    terminates?
+{
+    let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+    let is_plain_id: bool = i < 4094 && (|lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, i) == |lex|::TOK_WRITE || |lcor|::tok_kind(ts, i) == |lex|::TOK_BLOCKS)
+        && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LPAREN;
+    // A local before the opening brace of transition arms still has
+    // its declared type. Only an unresolved name can start a record here.
+    let is_var_ref: bool = is_plain_id && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_DOT && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LBRACKET
+        && |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i)) > 0;
+    let a_exp: u16 = match is_var_ref {
+        true -> |psi|::TY_NONE,
+        _ ->
+            match stk.sp == 0 {
+                true ->
+                    match outer_exp == |psi|::TY_BOOL {
+                        true -> |psi|::TY_NONE,
+                        _ -> outer_exp
+                    },
+                _ ->
+                    match is_plain_id && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LBRACE {
+                        true -> |psi|::TY_NONE,
+                        _ -> |llfp|::current_expected_ty(prog, stk, outer_exp)
+                    }
+            }
+    };
+    |lcor|::PrattState { mode: 0, tok: i, type_id: a_exp, .. }
+}
+
+public machine accept(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    raw: |lcor|::ExprResult,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::PrattState
+    terminates?
+{
+    let atom: |lcor|::ExprResult = finish_atom(src, prog, ts, raw, base, ir);
+    |lcor|::PrattState {
+        mode: 1,
+        tok: atom.next_tok,
+        val_id: atom.val_id,
+        type_id: atom.type_id
+    }
+}
+
+public machine finish_atom(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    atom: |lcor|::ExprResult,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    transition atom.val_id > 0 && atom.next_tok < 4093 && |lcor|::tok_kind(ts, atom.next_tok) == |lex|::TOK_AS {
+        true -> |lcst|::apply_cast(src, prog, ts, atom, |psi|::TY_NONE, base, ir),
+        _ -> atom
+    }
+}
+
+machine try_domain_cmp_reduce(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    st: |lcor|::PrattState,
+    stk: @mutable |lcor|::ExprStack,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::PrattState
+    terminates?
+{
+    let k: u16 = |lcor|::tok_kind(ts, st.tok);
+    let ready: bool = stk.sp > 0 && stk.sp <= 32 && k != |lex|::TOK_AS && k != |lex|::TOK_IN && |lcor|::infix_bp(k) < 3;
+    transition ready {
+        true -> chk_top(src, prog, st, stk.sp - 1, stk, ir),
+        _ -> |lcor|::PrattState { mode: 0, tok: 0, val_id: 0, type_id: |psi|::TY_NONE }
+    }
+    machine chk_top(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        st: |lcor|::PrattState,
+        top: u64,
+        stk: @mutable |lcor|::ExprStack,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        requires top < 32
+        terminates?
+    {
+        let f: |lcor|::ExprFrame = stk.frames[top];
+        let is_eq_op: bool = f.kind == |lcor|::FRM_CMP && (f.op == |psi|::OP_CMP_EQ || f.op == |psi|::OP_CMP_NEQ);
+        let want_neq: bool = f.op == |psi|::OP_CMP_NEQ;
+        let direct_did: u64 = match is_eq_op {
+            true -> |ldin|::find_domain_cmp_machine(src, prog, f.ty, st.type_id, want_neq),
+            _ -> 0
+        };
+        let eq_did: u64 = match is_eq_op && direct_did == 0 && want_neq {
+            true -> |ldin|::find_domain_cmp_machine(src, prog, f.ty, st.type_id, false),
+            _ -> 0
+        };
+        let op_did: u64 = match direct_did > 0 {
+            true -> direct_did,
+            _ -> eq_did
+        };
+        let need_not: bool = direct_did == 0 && eq_did > 0;
+        let comparison: u64 = match is_eq_op && op_did == 0 && f.ty == |psi|::TY_SLICE && st.type_id == |psi|::TY_SLICE {
+            true -> fixed_byte_comparison(f.val_id, st.val_id, want_neq, f.pos, ir),
+            _ -> 0
+        };
+        transition {
+            comparison > 0 -> {
+                stk.sp = top;
+                |lcor|::PrattState {
+                    mode: 1,
+                    tok: st.tok,
+                    val_id: comparison,
+                    type_id: |psi|::TY_BOOL
+                }
+            },
+            op_did > 0 && op_did < |arena|::MAX_DECLS -> {
+                stk.sp = top;
+                mutable arg_vals: [u64; 32];
+                arg_vals[0] = f.val_id;
+                arg_vals[1] = st.val_id;
+                let cr: |lcor|::ExprResult = |commit_call|::emit_call_after_args(
+                    src,
+                    prog,
+                    st.tok,
+                    op_did,
+                    0,
+                    @arg_vals,
+                    2,
+                    |psi|::TY_BOOL,
+                    |psi|::TY_NONE,
+                    f.pos,
+                    ir
+                );
+                let final_v: u64 = match cr.val_id > 0 && need_not {
+                    true -> |lcor|::emit_val_inst(|psi|::OP_LOG_NOT, |psi|::TY_BOOL, cr.val_id, 0, 0, f.pos, ir),
+                    _ -> cr.val_id
+                };
+                match final_v > 0 {
+                    true -> |lcor|::PrattState {
+                            mode: 1,
+                            tok: st.tok,
+                            val_id: final_v,
+                            type_id: |psi|::TY_BOOL
+                        },
+                    _ -> |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |psi|::TY_NONE }
+                }
+            },
+            _ -> |lcor|::PrattState { mode: 0, tok: 0, val_id: 0, type_id: |psi|::TY_NONE }
+        }
+    }
+}
+
+machine reduce(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    st: |lcor|::PrattState,
+    expected_ty: u16,
+    base: u64,
+    stk: @mutable |lcor|::ExprStack,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::PrattState
+    terminates?
+{
+    let dom_st: |lcor|::PrattState = match st.mode != 0 && stk.sp > 0 {
+        true -> try_domain_cmp_reduce(src, prog, ts, st, stk, ir),
+        _ -> |lcor|::PrattState { mode: 0, tok: 0, val_id: 0, type_id: |psi|::TY_NONE }
+    };
+    match {
+        dom_st.mode != 0 -> dom_st,
+        _ -> |lcst|::pratt_after_atom(src, prog, ts, st, expected_ty, base, stk, ir)
+    }
+}

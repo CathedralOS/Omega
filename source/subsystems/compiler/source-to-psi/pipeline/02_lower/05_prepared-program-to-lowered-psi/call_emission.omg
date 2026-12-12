@@ -1,0 +1,326 @@
+// Commit already evaluated arguments, contracts and result to the current body.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use representations/mono_core.omg as mcor;
+use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as preparation;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
+
+// A provider with fewer crash effects does not erase the selected trait's
+// contract. Prove the complement of each route on the evaluated arguments.
+machine prove_selected_routes(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    callee: u64,
+    selected: @|mcor|::TypeSubst,
+    first_argument: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let origin: u64 = match callee > 0 && callee < |arena|::MAX_DECLS {
+        true -> prog.decls[callee].mono_origin_decl,
+        _ -> 0
+    };
+    let operation: u64 = |mcor|::forwarded_crash_requirement(src, prog, origin);
+    transition {
+        operation == 0 -> true,
+        operation < |arena|::MAX_DECLS && selected.template_decl == origin && selected.arg_count == 1 && selected.arg_kinds[0] == |arena|::GPARAM_CONST -> {
+            let causes: u8 = prog.effects.decl_crashes[operation];
+            let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[operation];
+            let requirement: u64 = prog.decls[operation].parent_decl;
+            let saved: u8 = ir.erased_mode;
+            ir.erased_mode = 1;
+            let proved: bool = (causes & ~(|arena|::CRASH_TRAP | |arena|::CRASH_ABORT)) == 0 && ((causes & |arena|::CRASH_TRAP) == 0 || exclude_route(
+                src,
+                prog,
+                operation,
+                requirement,
+                guards.trap,
+                selected.arg_consts[0],
+                first_argument,
+                position,
+                ir
+            )) && ((causes & |arena|::CRASH_ABORT) == 0 || exclude_route(
+                src,
+                prog,
+                operation,
+                requirement,
+                guards.abort,
+                selected.arg_consts[0],
+                first_argument,
+                position,
+                ir
+            ));
+            ir.erased_mode = saved;
+            proved
+        },
+        _ -> false
+    }
+    machine exclude_route(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        operation: u64,
+        requirement: u64,
+        guard: |ptab|::CrashGuardSpan,
+        bound: u64,
+        first_argument: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        let start: u64 = guard.start;
+        mutable tokens: |lex|::SmallTokenStream;
+        transition guard.len > 0 && start <= src.length && guard.len <= src.length - start && |lex|::lex_slice_small(
+                @src[start..start + guard.len],
+                @mutable tokens
+            ) && tokens.count == 3 && |lcor|::ctok_kind(@tokens, 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(@tokens, 3) == |lex|::TOK_IDENT {
+            true -> {
+                let actual: u64 = |lcor|::lookup_callee_param_arg(
+                    src,
+                    prog,
+                    ir,
+                    operation,
+                    first_argument,
+                    |lcor|::ctok_abs_start(@tokens, 1, start),
+                    |lcor|::ctok_len(@tokens, 1)
+                );
+                let formal: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, requirement, 0);
+                let operator: u16 = |lcor|::ctok_kind(@tokens, 2);
+                let comparison: u8 = match operator {
+                    |lex|::TOK_LT -> |psi|::OP_CMP_LE,
+                    |lex|::TOK_LE -> |psi|::OP_CMP_LT,
+                    |lex|::TOK_GT -> |psi|::OP_CMP_LE,
+                    |lex|::TOK_GE -> |psi|::OP_CMP_LT,
+                    |lex|::TOK_EQ2 -> |psi|::OP_CMP_NEQ,
+                    |lex|::TOK_NEQ -> |psi|::OP_CMP_EQ,
+                    _ -> 0
+                };
+                let reverse: bool = operator == |lex|::TOK_LT || operator == |lex|::TOK_LE;
+                let limit: u64 = match actual > 0 && actual < |psi|::MAX_VALS && ir.vals[actual].type_id == formal.const_ty_id && comparison != 0
+                        && |lcor|::spans_equal(src, |lcor|::ctok_abs_start(@tokens, 3, start), |lcor|::ctok_len(@tokens, 3), formal.name_start, formal.name_len) {
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, formal.const_ty_id, 0, 0, bound, position, ir),
+                    _ -> 0
+                };
+                let valid: u64 = match {
+                    limit == 0 -> 0,
+                    reverse -> |lcor|::emit_val_inst_local(comparison, |psi|::TY_BOOL, limit, actual, 0, position, ir),
+                    _ -> |lcor|::emit_val_inst_local(comparison, |psi|::TY_BOOL, actual, limit, 0, position, ir)
+                };
+                valid > 0 && |psi|::push_inst(
+                    ir,
+                    |psi|::Inst {
+                        op: |psi|::OP_ASSERT_REQ,
+                        type_id: |psi|::TY_BOOL,
+                        arg0: valid,
+                        imm: |psi|::ASSERT_REQ_FATAL,
+                        src_tok: position,
+                        ..
+                    },
+                    position
+                ) > 0
+            },
+            _ -> false
+        }
+    }
+}
+
+machine emit_call_after_args_mode(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    contract_substitution: @|mcor|::TypeSubst,
+    next_i: u64,
+    callee_id: u64,
+    contract_id: u64,
+    arg_vals: @[u64; 32],
+    p_cnt: u64,
+    rty: u16,
+    r_elem: u16,
+    req_op: u8,
+    call_op: u8,
+    ens_op: u8,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let first_ca: u64 = |lcor|::commit_call_args(arg_vals, p_cnt, pos, ir);
+    let use_mono_c: bool = contract_id > 0 && contract_id < |arena|::MAX_DECLS && callee_id > 0 && callee_id < |arena|::MAX_DECLS && prog.decls[contract_id].gparam_count > 0
+        && prog.decls[callee_id].mono_origin_decl > 0;
+    let eff_c: u64 = match contract_id > 0 && !use_mono_c {
+        true -> contract_id,
+        _ -> callee_id
+    };
+    let req_ok: bool = first_ca > 0 && prove_selected_routes(src, prog, callee_id, contract_substitution, first_ca, pos, ir) && |lcon|::emit_decl_contracts_imm_sub(
+        src,
+        prog,
+        eff_c,
+        |arena|::CONTRACT_REQUIRES,
+        req_op,
+        0,
+        eff_c,
+        first_ca,
+        0,
+        contract_substitution,
+        pos,
+        ir
+    ) && |lcst|::emit_call_rank_check(src, prog, callee_id, first_ca, pos, ir);
+    let prev_oc: u64 = ir.old_snap_count;
+    let snap_ok: bool = req_ok && ((ens_op != |psi|::OP_ASSUME && ens_op != |psi|::OP_PROOF_ASSUME) || |lcst|::capture_ensures_old_snaps(
+        src,
+        prog,
+        eff_c,
+        eff_c,
+        first_ca,
+        ir
+    ));
+    let cur_ic: u64 = ir.inst_count;
+    let out: |lcor|::ExprResult = match snap_ok && cur_ic < 1023 {
+        true ->
+            |lcst|::emit_call_val_inst_sub(
+                src,
+                prog,
+                contract_substitution,
+                next_i,
+                cur_ic + 1,
+                callee_id,
+                contract_id,
+                eff_c,
+                first_ca,
+                p_cnt,
+                rty,
+                r_elem,
+                call_op,
+                ens_op,
+                pos,
+                ir
+            ),
+        _ -> |lcor|::err_expr_d(ir, 137, pos)
+    };
+    ir.old_snap_count = prev_oc;
+    out
+}
+
+// Commit collected call args, emit requires/OP_CALL (or OP_LEMMA_CALL)/ensures.
+public machine emit_call_after_args(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    next_i: u64,
+    callee_id: u64,
+    contract_id: u64,
+    arg_vals: @[u64; 32],
+    p_cnt: u64,
+    rty: u16,
+    r_elem: u16,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let empty_substitution: |mcor|::TypeSubst = |mcor|::empty_subst();
+    emit_call_after_args_sub(src, prog, @empty_substitution, next_i, callee_id, contract_id, arg_vals, p_cnt, rty, r_elem, pos, ir)
+}
+
+public machine emit_specialized_call_after_args(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    specializations: @|mcor|::MonoTable,
+    next_token: u64,
+    callee: u64,
+    contract: u64,
+    arguments: @[u64; 32],
+    argument_count: u64,
+    result_type: u16,
+    result_element_type: u16,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let selected: |mcor|::TypeSubst = |preparation|::machine_contract_substitution(prog, specializations, callee);
+    emit_call_after_args_sub(src, prog, @selected, next_token, callee, contract, arguments, argument_count, result_type, result_element_type, position, ir)
+}
+
+machine emit_call_after_args_sub(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    contract_substitution: @|mcor|::TypeSubst,
+    next_i: u64,
+    callee_id: u64,
+    contract_id: u64,
+    arg_vals: @[u64; 32],
+    p_cnt: u64,
+    rty: u16,
+    r_elem: u16,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let is_thm: bool = callee_id > 0 && callee_id < |arena|::MAX_DECLS && (prog.decl_proof_flags[callee_id] & |arena|::FLAG_IS_THEOREM) != 0;
+    transition is_thm {
+        true -> do_lemma(src, prog, contract_substitution, next_i, callee_id, contract_id, arg_vals, p_cnt, rty, r_elem, pos, ir),
+        _ ->
+            emit_call_after_args_mode(
+                src,
+                prog,
+                contract_substitution,
+                next_i,
+                callee_id,
+                contract_id,
+                arg_vals,
+                p_cnt,
+                rty,
+                r_elem,
+                |psi|::OP_ASSERT_REQ,
+                |psi|::OP_CALL,
+                |psi|::OP_ASSUME,
+                pos,
+                ir
+            )
+    }
+    machine do_lemma(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        contract_substitution: @|mcor|::TypeSubst,
+        next_i: u64,
+        callee_id: u64,
+        contract_id: u64,
+        arg_vals: @[u64; 32],
+        p_cnt: u64,
+        rty: u16,
+        r_elem: u16,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let old_em: u8 = ir.erased_mode;
+        ir.erased_mode = |psi|::INST_ERASED;
+        let out: |lcor|::ExprResult = emit_call_after_args_mode(
+            src,
+            prog,
+            contract_substitution,
+            next_i,
+            callee_id,
+            contract_id,
+            arg_vals,
+            p_cnt,
+            rty,
+            r_elem,
+            |psi|::OP_PROOF_ASSERT,
+            |psi|::OP_LEMMA_CALL,
+            |psi|::OP_PROOF_ASSUME,
+            pos,
+            ir
+        );
+        ir.erased_mode = old_em;
+        out
+    }
+}
