@@ -249,16 +249,37 @@ pub fn observed_field_declaration<'a>(
 
 pub type Establishment = RootProducer;
 
+pub(crate) fn sort_and_dedup_strict<T: Ord>(values: &mut Vec<T>) {
+    if values.len() <= 1 {
+        return;
+    }
+    let mut has_duplicate = false;
+    let mut unsorted = false;
+    for pair in values.windows(2) {
+        match pair[0].cmp(&pair[1]) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => has_duplicate = true,
+            std::cmp::Ordering::Greater => {
+                unsorted = true;
+                break;
+            }
+        }
+    }
+    if unsorted {
+        values.sort_unstable();
+        values.dedup();
+    } else if has_duplicate {
+        values.dedup();
+    }
+}
+
 pub fn dominators(
     entry: BlockId,
     block_ids: impl Iterator<Item = BlockId>,
     predecessors: impl Fn(BlockId) -> Option<Vec<BlockId>>,
 ) -> super::DominatorSets {
     let mut blocks: Vec<_> = block_ids.collect();
-    if blocks.len() > 1 && !blocks.is_sorted() {
-        blocks.sort_unstable();
-    }
-    blocks.dedup();
+    sort_and_dedup_strict(&mut blocks);
     let find_block_position = |block: BlockId| -> Option<usize> {
         if let Some(position) = (block.get() as usize).checked_sub(1)
             && blocks.get(position).copied() == Some(block)

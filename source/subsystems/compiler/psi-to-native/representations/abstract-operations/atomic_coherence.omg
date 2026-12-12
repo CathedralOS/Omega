@@ -190,8 +190,13 @@ machine sort_writes_loop(
     transition idx < len {
         true -> {
             let key: ReachingWrite = buf[idx];
-            let pos: u64 = insertion_shift_write(buf, idx, key);
-            buf[pos] = key;
+            match idx > 0u64 && write_lt(key, buf[idx - 1u64]) {
+                true -> {
+                    let pos: u64 = insertion_shift_write(buf, idx, key);
+                    buf[pos] = key;
+                },
+                _ -> {}
+            };
             sort_writes_loop(buf, len, idx + 1u64)
         },
         _ -> len

@@ -677,6 +677,34 @@ fn lookup_block_row<V>(rows: &[(BlockId, V)], block: BlockId) -> Option<&V> {
         .map(|position| &rows[position].1)
 }
 
+fn sort_and_dedup_strict<T: Ord>(values: &mut Vec<T>) {
+    if values.len() <= 1 {
+        return;
+    }
+    let mut has_duplicate = false;
+    let mut unsorted = false;
+    for pair in values.windows(2) {
+        match pair[0].cmp(&pair[1]) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => has_duplicate = true,
+            std::cmp::Ordering::Greater => {
+                unsorted = true;
+                break;
+            }
+        }
+    }
+    if unsorted {
+        values.sort_unstable();
+        values.dedup();
+    } else if has_duplicate {
+        values.dedup();
+    }
+}
+
+fn is_strictly_ascending<T: Ord>(values: &[T]) -> bool {
+    values.windows(2).all(|pair| pair[0] < pair[1])
+}
+
 pub fn happens_before_atomic_coherence_violation(
     blocks: &[(BlockId, Vec<&AbstractOperation>)],
     predecessors: &[(BlockId, Vec<BlockId>)],
@@ -702,15 +730,17 @@ pub fn happens_before_atomic_coherence_violation(
     if block_index.len() > 1 && !block_index.is_sorted_by_key(|(block, _)| *block) {
         block_index.sort_unstable_by_key(|(block, _)| *block);
     }
-    let mut predecessor_index: Vec<(BlockId, Vec<BlockId>)> = predecessors
+    let mut predecessor_index: Vec<(BlockId, std::borrow::Cow<'_, [BlockId]>)> = predecessors
         .iter()
         .map(|(block, incoming)| {
-            let mut sorted = incoming.clone();
-            if sorted.len() > 1 && !sorted.is_sorted() {
-                sorted.sort_unstable();
-            }
-            sorted.dedup();
-            (*block, sorted)
+            let normalized = if is_strictly_ascending(incoming) {
+                std::borrow::Cow::Borrowed(incoming.as_slice())
+            } else {
+                let mut sorted = incoming.clone();
+                sort_and_dedup_strict(&mut sorted);
+                std::borrow::Cow::Owned(sorted)
+            };
+            (*block, normalized)
         })
         .collect();
     if predecessor_index.len() > 1 && !predecessor_index.is_sorted_by_key(|(block, _)| *block) {
@@ -813,7 +843,7 @@ enum ReachingWrite {
 #[allow(clippy::too_many_arguments)]
 fn reaching_writes(
     blocks: &[(BlockId, &[&AbstractOperation])],
-    predecessors: &[(BlockId, Vec<BlockId>)],
+    predecessors: &[(BlockId, std::borrow::Cow<'_, [BlockId]>)],
     entry: BlockId,
     block: BlockId,
     operation_index: usize,
@@ -876,7 +906,7 @@ fn reaching_writes(
         if block == entry {
             scratch.reached.push(ReachingWrite::Initial);
         }
-        let incoming = lookup_block_row(predecessors, block).map(Vec::as_slice);
+        let incoming = lookup_block_row(predecessors, block).map(|entry| entry.as_ref());
         if block != entry && incoming.is_none_or(<[BlockId]>::is_empty) {
             scratch.reached.push(ReachingWrite::Unknown);
         }
@@ -902,10 +932,7 @@ fn reaching_writes(
     if scratch.reached.is_empty() {
         scratch.reached.push(ReachingWrite::Unknown);
     } else {
-        if scratch.reached.len() > 1 && !scratch.reached.is_sorted() {
-            scratch.reached.sort_unstable();
-        }
-        scratch.reached.dedup();
+        sort_and_dedup_strict(&mut scratch.reached);
     }
 }
 
@@ -1034,10 +1061,7 @@ fn residency_edge_violation(
                 };
                 claimed_frontier.push(source);
             }
-            if claimed_frontier.len() > 1 && !claimed_frontier.is_sorted() {
-                claimed_frontier.sort_unstable();
-            }
-            claimed_frontier.dedup();
+            sort_and_dedup_strict(&mut claimed_frontier);
             (claimed_frontier.as_slice() != reached)
                 .then_some(AtomicEdgeViolation::InvalidPathAlternatives)
         }

@@ -10,9 +10,18 @@ pub struct DominatorSets {
     rows: Vec<u64>,
 }
 
+fn find_block_position(blocks: &[BlockId], block: BlockId) -> Option<usize> {
+    if let Some(position) = (block.get() as usize).checked_sub(1)
+        && blocks.get(position).copied() == Some(block)
+    {
+        return Some(position);
+    }
+    blocks.binary_search(&block).ok()
+}
+
 impl DominatorSets {
     pub fn get(&self, block: &BlockId) -> Option<DominatorSet<'_>> {
-        let position = self.blocks.binary_search(block).ok()?;
+        let position = find_block_position(&self.blocks, *block)?;
         let start = position * self.word_count;
         Some(DominatorSet {
             blocks: &self.blocks,
@@ -28,9 +37,8 @@ pub struct DominatorSet<'graph> {
 
 impl DominatorSet<'_> {
     pub fn contains(&self, block: &BlockId) -> bool {
-        self.blocks
-            .binary_search(block)
-            .is_ok_and(|position| self.words[position / 64] & (1 << (position % 64)) != 0)
+        find_block_position(self.blocks, *block)
+            .is_some_and(|position| self.words[position / 64] & (1 << (position % 64)) != 0)
     }
 }
 

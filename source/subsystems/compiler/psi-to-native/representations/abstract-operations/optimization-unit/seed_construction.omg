@@ -110,21 +110,33 @@ machine check_block_order(
     }
 }
 
-machine is_sorted_u64_prefix(
+const PREFIX_ORDER_STRICTLY_ASCENDING: u8 = 0u8;
+const PREFIX_ORDER_SORTED_WITH_DUPLICATES: u8 = 1u8;
+const PREFIX_ORDER_UNSORTED: u8 = 2u8;
+
+machine classify_u64_prefix_order(
     values: @[u64; 64],
     scan_index: u64,
-    count: u64
-) -> bool
+    count: u64,
+    has_duplicate: bool
+) -> u8
     requires count <= MAX_SEED_ENTRIES && count > 1u64 && scan_index <= count - 1u64
     terminates by count - 1u64 - scan_index
 {
     transition scan_index < count - 1u64 {
-        true ->
-            match values[scan_index] > values[scan_index + 1u64] {
-                true -> false,
-                false -> is_sorted_u64_prefix(values, scan_index + 1u64, count)
-            },
-        false -> true
+        true -> {
+            let left_value: u64 = values[scan_index];
+            let right_value: u64 = values[scan_index + 1u64];
+            match left_value > right_value {
+                true -> PREFIX_ORDER_UNSORTED,
+                false -> classify_u64_prefix_order(values, scan_index + 1u64, count, has_duplicate || left_value == right_value)
+            }
+        },
+        false ->
+            match has_duplicate {
+                true -> PREFIX_ORDER_SORTED_WITH_DUPLICATES,
+                false -> PREFIX_ORDER_STRICTLY_ASCENDING
+            }
     }
 }
 
@@ -166,11 +178,15 @@ machine insertion_sort_u64_prefix(
     transition item_index < count {
         true -> {
             let candidate: u64 = values[item_index];
-            insert_u64_sorted(values, item_index, candidate);
+            match item_index > 0u64 && values[item_index - 1u64] > candidate {
+                true -> {
+                    insert_u64_sorted(values, item_index, candidate);
+                },
+                false -> {}
+            };
             insertion_sort_u64_prefix(values, item_index + 1u64, count)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -190,7 +206,12 @@ machine dedup_sorted_u64_prefix(
             match current_value == values[write_index - 1u64] {
                 true -> dedup_sorted_u64_prefix(values, read_index + 1u64, write_index, count),
                 false -> {
-                    values[write_index] = current_value;
+                    match write_index != read_index {
+                        true -> {
+                            values[write_index] = current_value;
+                        },
+                        false -> {}
+                    };
                     dedup_sorted_u64_prefix(values, read_index + 1u64, write_index + 1u64, count)
                 }
             }
@@ -199,8 +220,8 @@ machine dedup_sorted_u64_prefix(
     }
 }
 
-// Guarded sort + dedup over a bounded `u64` prefix, mirroring
-// `if v.len() > 1 && !v.is_sorted() { v.sort_unstable(); } v.dedup();`.
+// Single-pass guarded sort + dedup over a bounded `u64` prefix, mirroring
+// `structural_places.rs::sort_and_dedup_strict`.
 public machine sort_and_dedup_u64_prefix(
     values: @mutable [u64; 64],
     count: u64
@@ -211,14 +232,19 @@ public machine sort_and_dedup_u64_prefix(
     match count <= 1u64 {
         true -> count,
         false -> {
-            match !is_sorted_u64_prefix(values, 0u64, count) {
-                true -> {
-                    insertion_sort_u64_prefix(values, 1u64, count);
-                },
+            let order_kind: u8 = classify_u64_prefix_order(values, 0u64, count, false);
+            match order_kind == PREFIX_ORDER_STRICTLY_ASCENDING {
+                true -> count,
                 false -> {
+                    match order_kind == PREFIX_ORDER_UNSORTED {
+                        true -> {
+                            insertion_sort_u64_prefix(values, 1u64, count);
+                        },
+                        false -> {}
+                    };
+                    dedup_sorted_u64_prefix(values, 1u64, 1u64, count)
                 }
-            };
-            dedup_sorted_u64_prefix(values, 1u64, 1u64, count)
+            }
         }
     }
 }
