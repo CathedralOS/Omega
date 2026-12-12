@@ -18,6 +18,7 @@ public const ERR_ZERO_IDENTITY: u32 = 6u32;
 public const ERR_STRING_TOO_LONG: u32 = 7u32;
 public const ERR_REPEATED_SERVICE_IDENTITY: u32 = 8u32;
 public const ERR_COLLECTION_TOO_LONG: u32 = 9u32;
+public const ERR_INVALID_UTF8: u32 = 10u32;
 
 public const TAG_CARRY_SUSPENSION_FORBIDDEN: u8 = 1u8;
 public const TAG_CARRY_SUSPENSION_ALLOWED: u8 = 2u8;

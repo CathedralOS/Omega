@@ -1,0 +1,90 @@
+// ProgramInterfaces.program_entry_contracts. Target text is a span in the
+// caller's bytes. Schema references and the source commitment need validation
+// against the checked module after decoding.
+use service_schema_wire.omg as wire;
+use {omega}/language/core/collections/byte_observation.omg as observation;
+
+public data ProgramEntryContract [copy] {
+    target: |wire|::ByteSpan;
+    entry: u64;
+    schema_declaration: u32;
+    schema_application: u32;
+    physical_source_digest: [u8; 32];
+}
+
+public data Decoded [copy] {
+    code: u32;
+    offset: u64;
+    value: ProgramEntryContract;
+}
+
+// The machine id, two identity indices and raw digest follow the text.
+const FIXED_FIELDS: u64 = 8 + 4 + 4 + 32;
+
+public machine encode(
+    output: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    contract: @ProgramEntryContract
+) -> |wire|::WireCursor {
+    let start: u64 = contract.target.start;
+    let size: u64 = contract.target.len;
+    transition {
+        size > |wire|::MAX_SERVICE_IDENTITY_BYTES -> |wire|::WireCursor { code: |wire|::ERR_STRING_TOO_LONG, offset: offset },
+        start > text.length || size > text.length - start -> |wire|::WireCursor { code: |wire|::ERR_UNEXPECTED_END, offset: offset },
+        !|observation|::valid_utf8(@text[start..start + size]) -> |wire|::WireCursor { code: |wire|::ERR_INVALID_UTF8, offset: offset },
+        contract.entry == 0 -> |wire|::WireCursor { code: |wire|::ERR_ZERO_IDENTITY, offset: offset },
+        offset > output.length || 4 + size + FIXED_FIELDS > output.length - offset -> |wire|::WireCursor { code: |wire|::ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            let target: |wire|::WireCursor = |wire|::write_wire_bytes(output, offset, @text[start..start + size]);
+            let entry: |wire|::WireCursor = |wire|::write_u64_le(output, target.offset, contract.entry);
+            let declaration: |wire|::WireCursor = |wire|::write_u32_le(output, entry.offset, contract.schema_declaration);
+            let application: |wire|::WireCursor = |wire|::write_u32_le(output, declaration.offset, contract.schema_application);
+            |wire|::copy_bytes_loop(output, application.offset, @contract.physical_source_digest[..], 0)
+        }
+    }
+}
+
+public machine decode(
+    input: @[u8],
+    offset: u64
+) -> Decoded {
+    let length: |wire|::ReadU32 = |wire|::read_u32_le(input, offset);
+    let start: u64 = length.offset;
+    let size: u64 = length.value as u64;
+    transition {
+        length.code != |wire|::OK -> Decoded { code: length.code, offset: offset, .. },
+        size > |wire|::MAX_SERVICE_IDENTITY_BYTES -> Decoded { code: |wire|::ERR_STRING_TOO_LONG, offset: offset, .. },
+        start > 18446744073709551615u64 - size || start > input.length || size > input.length - start ->
+            Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
+        !|observation|::valid_utf8(@input[start..start + size]) -> Decoded { code: |wire|::ERR_INVALID_UTF8, offset: offset, .. },
+        _ -> {
+            let end: u64 = start + size;
+            let entry: |wire|::ReadU64 = |wire|::read_u64_le(input, end);
+            transition {
+                entry.code != |wire|::OK -> Decoded { code: entry.code, offset: offset, .. },
+                entry.value == 0 -> Decoded { code: |wire|::ERR_ZERO_IDENTITY, offset: offset, .. },
+                end > 18446744073709551615u64 - FIXED_FIELDS || end > input.length || FIXED_FIELDS > input.length - end ->
+                    Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
+                _ -> {
+                    let declaration: |wire|::ReadU32 = |wire|::read_u32_le(input, entry.offset);
+                    let application: |wire|::ReadU32 = |wire|::read_u32_le(input, declaration.offset);
+                    mutable row: ProgramEntryContract = ProgramEntryContract {
+                        target: |wire|::ByteSpan { start: start, len: size },
+                        entry: entry.value,
+                        schema_declaration: declaration.value,
+                        schema_application: application.value,
+                        ..
+                    };
+                    let digest: |wire|::WireCursor = |wire|::copy_bytes_loop(
+                        @mutable row.physical_source_digest[..],
+                        0,
+                        @input[end + 16..end + FIXED_FIELDS],
+                        0
+                    );
+                    Decoded { code: digest.code, offset: end + FIXED_FIELDS, value: row }
+                }
+            }
+        }
+    }
+}
