@@ -1,0 +1,208 @@
+use boundary_custody_and_writes.omg as bcw;
+
+public trait BoundaryCustodyAndWritesTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_builtin_boundary_and_accessor_lowering()
+    satisfies BoundaryCustodyAndWritesTests::run
+    crashes? Trap
+    reaches none
+{
+    // LinuxWriteLine on ELF x86_64 passes; Mach-O fails closed.
+    mutable linux_wl: |bcw|::BuiltinBoundaryCallSpec;
+    linux_wl.realization = |bcw|::REAL_LINUX_WRITE_LINE;
+    linux_wl.arch = |bcw|::ARCH_X86_64;
+    linux_wl.obj_format = |bcw|::OBJ_ELF;
+    linux_wl.result_kind = |bcw|::RES_UNIT;
+    linux_wl.decl_result_kind = |bcw|::RES_UNIT;
+    linux_wl.struct_arg_count = 1u64;
+    linux_wl.decl_struct_param_count = 1u64;
+    linux_wl.all_struct_paths_empty = true;
+    linux_wl.linux_literal_matches = true;
+    require_true(|bcw|::validate_builtin_boundary_call(@linux_wl) == |bcw|::ERR_OK);
+
+    linux_wl.obj_format = |bcw|::OBJ_MACHO;
+    require_true(|bcw|::validate_builtin_boundary_call(@linux_wl) == |bcw|::ERR_LINUX_WRITE_LINE_INVALID);
+
+    // DirectPortReadU8 requires x86_64 + scalar u8 RAX placement.
+    mutable port_read: |bcw|::BuiltinBoundaryCallSpec;
+    port_read.realization = |bcw|::REAL_DIRECT_PORT_READ_U8;
+    port_read.arch = |bcw|::ARCH_X86_64;
+    port_read.result_kind = |bcw|::RES_SCALAR;
+    port_read.decl_result_kind = |bcw|::RES_SCALAR;
+    port_read.all_struct_paths_empty = true;
+    port_read.all_struct_args_known = true;
+    port_read.direct_port_rax_1byte = true;
+    require_true(|bcw|::validate_builtin_boundary_call(@port_read) == |bcw|::ERR_OK);
+
+    port_read.arch = |bcw|::ARCH_AARCH64;
+    require_true(|bcw|::validate_builtin_boundary_call(@port_read) == |bcw|::ERR_REALIZATION_MISMATCH);
+
+    // HostedWriteByteI32 checks target + i32 shape.
+    mutable write_byte: |bcw|::BuiltinBoundaryCallSpec;
+    write_byte.realization = |bcw|::REAL_HOSTED_WRITE_BYTE_I32;
+    write_byte.supports_target = true;
+    write_byte.result_kind = |bcw|::RES_UNIT;
+    write_byte.decl_result_kind = |bcw|::RES_UNIT;
+    write_byte.scalar_arg_count = 1u64;
+    write_byte.decl_scalar_param_count = 1u64;
+    write_byte.i32_arg_and_shape_valid = true;
+    require_true(|bcw|::validate_builtin_boundary_call(@write_byte) == |bcw|::ERR_OK);
+
+    write_byte.supports_target = false;
+    require_true(|bcw|::validate_builtin_boundary_call(@write_byte) == |bcw|::ERR_HOSTED_WRITE_INVALID);
+
+    // Accessor scalar swap + structural swap receipt checks.
+    mutable acc: |bcw|::AccessorAccessSpec;
+    acc.operation = |bcw|::ACC_SWAP;
+    acc.arg_access = |bcw|::ACCESS_MUTABLE_BORROW;
+    acc.demand_access = |bcw|::ACCESS_MUTABLE_BORROW;
+    acc.source_type = 50u64;
+    acc.demand_accessor_type = 50u64;
+    acc.is_scalar_value = true;
+    acc.demand_value_type = 64u64;
+    acc.scalar_arg_count = 1u64;
+    acc.scalar_arg_type = 64u64;
+    acc.result_kind = |bcw|::RES_SCALAR;
+    acc.result_type = 64u64;
+    require_true(|bcw|::validate_accessor_access(@acc) == |bcw|::ERR_OK);
+
+    // Structural swap requires stable observation and receipt index == 1.
+    acc.is_scalar_value = false;
+    acc.scalar_arg_count = 0u64;
+    acc.uses_stable_observation = true;
+    acc.replacement_count = 1u64;
+    acc.replacement_access = |bcw|::ACCESS_OWNED;
+    acc.replacement_type = 64u64;
+    acc.result_kind = |bcw|::RES_STRUCTURAL;
+    acc.receipt_arg_indices[0u64] = 1u64;
+    acc.receipt_count = 1u64;
+    require_true(|bcw|::validate_accessor_access(@acc) == |bcw|::ERR_OK);
+
+    acc.receipt_arg_indices[0u64] = 2u64;
+    require_true(|bcw|::validate_accessor_access(@acc) == |bcw|::ERR_ACCESSOR_INVALID);
+
+    // Origin view-field rewrite updates only the last matching segment.
+    mutable path_segs: [u64; 16];
+    path_segs[0u64] = 10u64;
+    path_segs[1u64] = 20u64;
+    path_segs[2u64] = 10u64;
+    require_true(|bcw|::rewrite_origin_view_to_schema_field(@mutable path_segs, 3u64, 10u64, 99u64) == |bcw|::ERR_OK);
+    require_true(path_segs[0u64] == 10u64);
+    require_true(path_segs[2u64] == 99u64);
+    require_true(|bcw|::rewrite_origin_view_to_schema_field(@mutable path_segs, 3u64, 77u64, 88u64) == |bcw|::ERR_ORIGIN_FIELD_NOT_FOUND);
+}
+
+public machine test_run_custody_and_byte_writes()
+    satisfies BoundaryCustodyAndWritesTests::run
+    crashes? Trap
+    reaches none
+{
+    // Incremental run_field_offsets without prefix re-walk + overflow guard.
+    let offs: |bcw|::RunFieldOffsets = |bcw|::compute_run_field_offsets(16u64, 8u64, 0u64, 8u64, 24u64);
+    require_true(offs.error == |bcw|::ERR_OK);
+    require_true(offs.base == 24u64);
+    require_true(offs.length == 32u64);
+    require_true(offs.count == 40u64);
+
+    let ovf: |bcw|::RunFieldOffsets = |bcw|::compute_run_field_offsets(|bcw|::U32_MAX, 1u64, 0u64, 0u64, 0u64);
+    require_true(ovf.error == |bcw|::ERR_OFFSET_OVERFLOW);
+
+    // Run custody Split + Merge + ZeroedRun validation.
+    mutable rspec: |bcw|::RunCustodySpec;
+    rspec.op_kind = |bcw|::RUN_SPLIT;
+    rspec.execution_matches = true;
+    rspec.struct_arg_count = 1u64;
+    rspec.scalar_arg_count = 1u64;
+    rspec.first_access = |bcw|::ACCESS_OWNED;
+    rspec.result_type = 42u64;
+    rspec.contract_result_type = 42u64;
+    rspec.result_mult = |bcw|::MULT_AFFINE;
+    rspec.contract_result_mult = |bcw|::MULT_AFFINE;
+    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_OK);
+
+    rspec.op_kind = |bcw|::RUN_ZEROED_TYPED;
+    rspec.scalar_arg_count = 0u64;
+    rspec.element_matches = false;
+    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_RUN_CUSTODY_INVALID);
+    rspec.element_matches = true;
+    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_OK);
+
+    // Byte field membership disjointness: fast-fail whole, fast-pass empty projected,
+    // prefix overlap detected, sibling disjoint passes.
+    mutable proj: [|bcw|::PathRow; 16];
+    proj[0u64].segments[0u64] = 3u64;
+    proj[0u64].segments[1u64] = 7u64;
+    proj[0u64].len = 2u64;
+
+    mutable written: |bcw|::PathRow;
+    written.segments[0u64] = 3u64;
+    written.len = 1u64;
+
+    require_true(|bcw|::check_byte_field_membership_disjoint(true, 1u64, @proj, 0u64, @written) == |bcw|::ERR_MEMBERSHIP_OVERLAP);
+    require_true(|bcw|::check_byte_field_membership_disjoint(true, 0u64, @proj, 0u64, @written) == |bcw|::ERR_OK);
+    require_true(|bcw|::check_byte_field_membership_disjoint(true, 0u64, @proj, 1u64, @written) == |bcw|::ERR_MEMBERSHIP_OVERLAP);
+
+    written.segments[0u64] = 4u64;
+    require_true(|bcw|::check_byte_field_membership_disjoint(true, 0u64, @proj, 1u64, @written) == |bcw|::ERR_OK);
+
+    // Byte sequence write: u8/u32/u64 valid, u16 rejected, BorrowedView(None) requires empty path.
+    mutable bw: |bcw|::ByteWriteSpec;
+    bw.observes_count = true;
+    bw.has_live_backing = true;
+    bw.access = |bcw|::ACCESS_MUTABLE_BORROW;
+    bw.carrier = |bcw|::CARRIER_BORROWED_VIEW_NONE;
+    bw.path_empty = true;
+    bw.index_unsigned = true;
+    bw.index_bits = 64u64;
+    bw.value_unsigned = true;
+    bw.value_bits = 32u64;
+    require_true(|bcw|::validate_byte_sequence_write(@bw) == |bcw|::ERR_OK);
+
+    bw.path_empty = false;
+    require_true(|bcw|::validate_byte_sequence_write(@bw) == |bcw|::ERR_BYTE_WRITE_INVALID);
+    bw.path_empty = true;
+    bw.value_bits = 16u64;
+    require_true(|bcw|::validate_byte_sequence_write(@bw) == |bcw|::ERR_BYTE_WRITE_INVALID);
+
+    // Byte sequence store: self-store rejected, clean bounded-owned passes.
+    mutable bs: |bcw|::ByteStoreSpec;
+    bs.dest_place = 1u64;
+    bs.source_place = 2u64;
+    bs.access = |bcw|::ACCESS_MUTABLE_BORROW;
+    bs.multiplicity = |bcw|::MULT_UNRESTRICTED;
+    bs.is_bounded_owned = true;
+    bs.has_entry_claim = false;
+    bs.length_observes_source_root = true;
+    bs.source_is_live_or_arrival = true;
+    bs.length_is_u64 = true;
+    require_true(|bcw|::validate_byte_sequence_store(@bs) == |bcw|::ERR_OK);
+
+    bs.source_place = 1u64;
+    require_true(|bcw|::validate_byte_sequence_store(@bs) == |bcw|::ERR_BYTE_STORE_INVALID);
+}

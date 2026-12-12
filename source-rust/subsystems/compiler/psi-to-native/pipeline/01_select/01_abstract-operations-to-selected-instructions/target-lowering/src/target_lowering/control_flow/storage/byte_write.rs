@@ -329,16 +329,26 @@ fn writable_byte_field(
         (home.qualifications(), home.projected_qualifications())
     };
     if require_disjoint_memberships {
-        let mut written = path.to_vec();
-        written.push(StructuralPathSegment::Field(selected.identity));
-        if !terminal_semantics::structural_memberships_disjoint_from_write(
-            whole, projected, &written,
-        ) {
+        if !whole.is_empty() {
             return Err(LoweringError::InvalidStructuralValueInput {
                 machine: function.machine,
                 place: root,
                 reason: "byte field write overlaps a standing carrier membership",
             });
+        }
+        if !projected.is_empty() {
+            let mut written = Vec::with_capacity(path.len() + 1);
+            written.extend_from_slice(path);
+            written.push(StructuralPathSegment::Field(selected.identity));
+            if !terminal_semantics::structural_memberships_disjoint_from_write(
+                whole, projected, &written,
+            ) {
+                return Err(LoweringError::InvalidStructuralValueInput {
+                    machine: function.machine,
+                    place: root,
+                    reason: "byte field write overlaps a standing carrier membership",
+                });
+            }
         }
     }
     Ok(terminal_psi::StructuralArgument {
@@ -442,10 +452,10 @@ pub(crate) fn lower(
         *length,
         destination,
         true,
-    ) || !(function.arrival_parameter(destination.place).is_some()
-        || live.block_views.contains(destination.place)
+    ) || !(live.structural_homes.contains_key(&destination.place)
         || live.views.contains_key(&destination.place)
-        || live.structural_homes.contains_key(&destination.place)
+        || live.block_views.contains(destination.place)
+        || function.arrival_parameter(destination.place).is_some()
         || bounded_owner_storage(function, structural_types, live, destination.place))
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));

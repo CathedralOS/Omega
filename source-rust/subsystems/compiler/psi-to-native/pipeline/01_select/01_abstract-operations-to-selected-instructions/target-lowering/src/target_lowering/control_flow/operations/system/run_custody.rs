@@ -57,7 +57,8 @@ pub(crate) fn lower(
         .live
         .structural_observation_type(site.function, source.place)
         .ok_or_else(|| invalid("empty-run release lost its source root"))?;
-    let mut path = source.path.clone();
+    let mut path = Vec::with_capacity(source.path.len() + 1);
+    path.extend_from_slice(&source.path);
     path.push(StructuralPathSegment::Field(contract.storage));
     super::leaf_copy::copy_extent(
         *psi_operation,
@@ -76,7 +77,7 @@ fn run_field_offsets(
     run: terminal_semantics::RunDescriptorFields,
     types: &calling_conventions::terminal_layout::StructuralLayouts<'_>,
 ) -> Result<(u32, u32, u32), LoweringError> {
-    let (_, _, run_offset) = if prefix.is_empty() {
+    let (selected_type, _, run_offset) = if prefix.is_empty() {
         (
             root_type,
             crate::target_lowering::structural_layout::structural_shape(root_type, types)?,
@@ -87,14 +88,15 @@ fn run_field_offsets(
             root_type, prefix, types,
         )?
     };
-    let mut storage_path = prefix.to_vec();
-    storage_path.push(StructuralPathSegment::Field(run.storage));
-    let (_, _, storage_offset) =
+    let (_, _, storage_rel) =
         crate::target_lowering::structural_layout::resolve_structural_projection_path(
-            root_type,
-            &storage_path,
+            selected_type,
+            &[StructuralPathSegment::Field(run.storage)],
             types,
         )?;
+    let storage_offset = run_offset
+        .checked_add(storage_rel)
+        .ok_or(LoweringError::UnknownStructuralType(run.run_type))?;
     let u64_scalar = semantic_vocabulary::ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .map_err(|_| LoweringError::UnknownStructuralType(run.run_type))?,
@@ -514,7 +516,8 @@ pub(crate) fn lower_byte_run(
                 .live
                 .structural_observation_type(site.function, source.place)
                 .ok_or_else(|| invalid("byte-run retirement lost its source root"))?;
-            let mut path = source.path.clone();
+            let mut path = Vec::with_capacity(source.path.len() + 1);
+            path.extend_from_slice(&source.path);
             path.push(StructuralPathSegment::Field(contract.run.storage));
             super::leaf_copy::copy_extent(
                 *psi_operation,

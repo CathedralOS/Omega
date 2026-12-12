@@ -53,8 +53,7 @@ pub(crate) fn lower(
     {
         return Err(invalid!());
     }
-    let location = argument.clone();
-    let backing = super::references::normalized_source(function, live, types, &location)?;
+    let backing = super::references::normalized_source(function, live, types, argument)?;
     let writes = matches!(
         demand.operation,
         TerminalAccessorKind::Write | TerminalAccessorKind::Swap
@@ -159,12 +158,13 @@ pub(crate) fn lower(
             )
         }
     };
+    let indices = super::scalar_sources::projection_indices(function, types, live, argument)?;
     operations.push(TargetUnitOperation::AccessorScalarAccess {
         psi_operation: *psi_operation,
         boundary: *boundary,
         realization,
-        indices: super::scalar_sources::projection_indices(function, types, live, &location)?,
-        location,
+        indices,
+        location: argument.clone(),
         transfer,
         result_home,
     });
