@@ -114,8 +114,10 @@ pub(crate) fn publish_write_frames(
     if !contract_updates.is_empty() {
         // Stable sort + dedup preserves the first matching contract update for
         // any duplicate `(semantic_declaration, old_contract)` key.
-        contract_updates.sort_by_key(|(key, _)| *key);
-        contract_updates.dedup_by_key(|(key, _)| *key);
+        if contract_updates.len() > 1 {
+            contract_updates.sort_by_key(|(key, _)| *key);
+            contract_updates.dedup_by_key(|(key, _)| *key);
+        }
         let lookup = |identity: terminal_psi::TerminalIdentityIndex, old: [u8; 32]| {
             contract_updates
                 .binary_search_by_key(&(identity, old), |(key, _)| *key)
@@ -211,16 +213,20 @@ pub(crate) fn publish_write_frames(
                     "generic declaration has no exact body for write-frame dependency",
                 )
             })?;
-            let callbacks = machine
-                .module_invocations()
-                .filter_map(|invocation| {
-                    let param = static_reach_parameters.iter().find(|row| {
-                        row.owner == generic_decl.machine
-                            && row.requirement == invocation.inputs.callee
-                    })?;
-                    Some((invocation.site, param.parameter, invocation.inputs.callee))
-                })
-                .collect();
+            let callbacks = if static_reach_parameters.is_empty() {
+                Vec::new()
+            } else {
+                machine
+                    .module_invocations()
+                    .filter_map(|invocation| {
+                        let param = static_reach_parameters.iter().find(|row| {
+                            row.owner == generic_decl.machine
+                                && row.requirement == invocation.inputs.callee
+                        })?;
+                        Some((invocation.site, param.parameter, invocation.inputs.callee))
+                    })
+                    .collect()
+            };
             callback_lists.push(callbacks);
         }
         let requests: Vec<_> = generic_callable_declarations
@@ -445,6 +451,7 @@ impl Lowering<'_> {
         &self,
         target: &CallTarget,
         required_contract: Option<semantic_vocabulary::ContractId>,
+        signature: &Signature,
     ) -> Checked<Outcome> {
         let mut outcome = match target {
             CallTarget::Machine(machine) => self.outcome(*machine).cloned(),
@@ -453,9 +460,8 @@ impl Lowering<'_> {
                 let row = self.callables.contracts.get(*contract).ok_or_else(|| {
                     self.internal("selected call has no retained public contract")
                 })?;
-                let signature = self.target_signature(target, None)?;
-                let crash_routes = match signature.crashes {
-                    CrashCeiling::Authored(routes) => routes,
+                let crash_routes = match &signature.crashes {
+                    CrashCeiling::Authored(routes) => routes.clone(),
                     CrashCeiling::DeclaredNone => Vec::new(),
                     CrashCeiling::Inferred => {
                         return Err(self.internal("selected call has an open crash ceiling"));
@@ -467,16 +473,16 @@ impl Lowering<'_> {
                     operational: [row.envelope.suspends, row.envelope.blocks],
                     completes_normally: true,
                     crash_routes,
-                    service_reach: match signature.reaches {
-                        crate::Ceiling::Authored(row) => row,
+                    service_reach: match &signature.reaches {
+                        crate::Ceiling::Authored(row) => row.clone(),
                         crate::Ceiling::Inferred => {
                             return Err(
                                 self.internal("selected callable has no published service ceiling")
                             );
                         }
                     },
-                    synchronous_entries: match signature.invokes {
-                        crate::Ceiling::Authored(row) => row,
+                    synchronous_entries: match &signature.invokes {
+                        crate::Ceiling::Authored(row) => row.clone(),
                         crate::Ceiling::Inferred => {
                             return Err(
                                 self.internal("selected callable has no published entry ceiling")
@@ -491,7 +497,6 @@ impl Lowering<'_> {
         // binder-relaxed published causes. A private body outcome supplies
         // routes only when that ceiling is open, independently of whether this
         // call has a routed public requirement.
-        let signature = self.target_signature(target, required_contract)?;
         if let Some(routes) = signature.declared_crash_routes() {
             outcome.crash_routes = match (required_contract, target) {
                 (None, CallTarget::Machine(machine)) => {
@@ -511,11 +516,11 @@ impl Lowering<'_> {
             // written bounds; only omitted clauses use the completed source.
             outcome.completes_normally = true;
             outcome.operational = signature.operational.published(outcome.operational);
-            if let crate::Ceiling::Authored(row) = signature.reaches {
-                outcome.service_reach = row;
+            if let crate::Ceiling::Authored(row) = &signature.reaches {
+                outcome.service_reach = row.clone();
             }
-            if let crate::Ceiling::Authored(row) = signature.invokes {
-                outcome.synchronous_entries = row;
+            if let crate::Ceiling::Authored(row) = &signature.invokes {
+                outcome.synchronous_entries = row.clone();
             }
         }
         Ok(outcome)
@@ -740,7 +745,8 @@ impl Lowering<'_> {
         // Contracts observe the exact actual subtree, even when no body
         // operation reads that leaf. Naming a leaf supplies no premise; a
         // guarantee will use its independently checked after-call identity.
-        let bindings = evaluated
+        let mut bindings = Vec::with_capacity(evaluated.structural.len());
+        for (lane, actual) in evaluated
             .actuals
             .iter()
             .filter_map(|actual| match actual {
@@ -748,33 +754,36 @@ impl Lowering<'_> {
                 Actual::Value(_) => None,
             })
             .enumerate()
-            .map(|(lane, actual)| {
-                let formal = PlaceId::new(lane as u64 + 1)
-                    .ok_or_else(|| self.internal("structural formal identity overflow"))?;
-                Ok((formal, actual))
-            })
-            .collect::<Checked<Vec<_>>>()?;
+        {
+            let formal = PlaceId::new(lane as u64 + 1)
+                .ok_or_else(|| self.internal("structural formal identity overflow"))?;
+            bindings.push((formal, actual));
+        }
         let result = signature.structural_result_place();
         // A clause that indexes a formal's array by a scalar formal, such as
         // `row.cells[index]`, observes one fixed element where this call
         // passes a literal. Name that element like one the clause wrote out.
-        let operations = &self.draft()?.operations;
-        let literal_scalars: Vec<_> = evaluated
-            .scalars
-            .iter()
-            .enumerate()
-            .filter_map(|(lane, actual)| {
-                let literal = operations.iter().rev().find_map(|operation| {
-                    terminal_semantics::scalar_operation_literal(operation, *actual)
-                });
-                match literal {
-                    Some((semantic_vocabulary::ScalarType::Integer(_), literal)) => {
-                        Some((ValueId::new(lane as u64 + 1)?, literal))
+        let literal_scalars: Vec<_> = if evaluated.scalars.is_empty() {
+            Vec::new()
+        } else {
+            let operations = &self.draft()?.operations;
+            evaluated
+                .scalars
+                .iter()
+                .enumerate()
+                .filter_map(|(lane, actual)| {
+                    let literal = operations.iter().rev().find_map(|operation| {
+                        terminal_semantics::scalar_operation_literal(operation, *actual)
+                    });
+                    match literal {
+                        Some((semantic_vocabulary::ScalarType::Integer(_), literal)) => {
+                            Some((ValueId::new(lane as u64 + 1)?, literal))
+                        }
+                        _ => None,
                     }
-                    _ => None,
-                }
-            })
-            .collect();
+                })
+                .collect()
+        };
         for clause in signature.observing_clauses().chain(extra_clauses.iter()) {
             self.name_call_clause_contents(
                 clause,
@@ -850,6 +859,9 @@ impl Lowering<'_> {
         scalars: &[ValueId],
         structural: &[StructuralArgument],
     ) -> Checked<Vec<terminal_psi::CrashRouteBucket>> {
+        if routes.is_empty() {
+            return Ok(Vec::new());
+        }
         let places = terminal_codec::contract_forms::call_storage(
             self.structural_types,
             |place| self.roots.get(place).map(|(_, root_type)| *root_type),
@@ -923,9 +935,9 @@ impl Lowering<'_> {
         &mut self,
         callable: &CallTarget,
         required_contract: Option<semantic_vocabulary::ContractId>,
+        signature: &Signature,
         arguments: &Arguments,
     ) -> Checked<bool> {
-        let signature = self.target_signature(callable, required_contract)?;
         if signature.operational.must_crash
             || crate::body::inhabitation::excludes_result(
                 &self.records.inhabitation,
@@ -934,7 +946,7 @@ impl Lowering<'_> {
         {
             return Ok(false);
         }
-        if self.published_postcondition_is_false(&signature, arguments)? {
+        if self.published_postcondition_is_false(signature, arguments)? {
             return Ok(false);
         }
         // Requirement routing does not publish the chosen body's outcome.
@@ -964,7 +976,7 @@ impl Lowering<'_> {
         let ids = signature.formal_values();
         let mut relevant = arguments.actuals.iter();
         let mut erased = arguments.erased.iter();
-        let mut bindings = Vec::new();
+        let mut bindings = Vec::with_capacity(signature.parameters.len());
         for (position, ty) in signature.parameters.iter().enumerate() {
             if signature.is_erased(position) {
                 let width = signature
@@ -1006,7 +1018,9 @@ impl Lowering<'_> {
         if relevant.next().is_some() || erased.next().is_some() {
             return Err(self.internal("extra call actuals in postcondition substitution"));
         }
-        bindings.sort_unstable_by_key(|(id, _)| *id);
+        if bindings.len() > 1 {
+            bindings.sort_unstable_by_key(|(id, _)| *id);
+        }
         Ok(terminal_semantics::inhabitation::predicates_are_false_with(
             &signature.ensures,
             |formal| {
@@ -1231,6 +1245,9 @@ impl Lowering<'_> {
             actuals: actuals.to_vec(),
             requirements: Vec::new(),
         });
+        if clauses == 0 {
+            return Ok(Vec::new());
+        }
         let mut requirements = Vec::with_capacity(clauses);
         for clause in 0..clauses {
             let clause = self.position(clause)?;
@@ -1285,7 +1302,7 @@ impl Lowering<'_> {
             return Err(self.internal("designated operands on a call that is no boundary call"));
         }
         let signature = self.target_signature(callee, required_contract)?;
-        let outcome = self.target_outcome(callee, required_contract)?;
+        let outcome = self.target_outcome(callee, required_contract, &signature)?;
         match (result, signature.result) {
             (Some(ValueType::Rigid(actual)), Some(ValueType::Rigid(declared)))
                 if actual == declared => {}
@@ -1308,7 +1325,9 @@ impl Lowering<'_> {
         // Both returning and terminal calls consume this same evaluated plan.
         let target = continuing!(self.evaluated_target(callee));
         let realized_clauses: Vec<semantic_vocabulary::Proposition> =
-            if let EvaluatedCallTarget::Machine(callee_id) = target {
+            if let EvaluatedCallTarget::Machine(callee_id) = target
+                && !self.tables.realized_guarantees.is_empty()
+            {
                 self.tables
                     .realized_guarantees
                     .iter()
@@ -1335,7 +1354,7 @@ impl Lowering<'_> {
             EvaluatedCallTarget::Machine(_) => false,
         };
         if !empty_operation_result
-            && !self.completes_normally(callee, required_contract, &arguments)?
+            && !self.completes_normally(callee, required_contract, &signature, &arguments)?
         {
             if !proof_arguments.is_empty() {
                 return Err(refuse(
@@ -1380,12 +1399,17 @@ impl Lowering<'_> {
         let before = self.here()?;
         let operation = self.operation_identity(source);
         let theorem_count = match callee {
-            CallTarget::Machine(callee) => self
-                .signatures
-                .theorems
-                .iter()
-                .filter(|parameter| parameter.machine == *callee)
-                .count(),
+            CallTarget::Machine(callee) => {
+                if self.signatures.theorems.is_empty() {
+                    0
+                } else {
+                    self.signatures
+                        .theorems
+                        .iter()
+                        .filter(|parameter| parameter.machine == *callee)
+                        .count()
+                }
+            }
             _ if proof_arguments.is_empty() => 0,
             _ => return Err(self.internal("logical arguments require their exact declared callee")),
         };
@@ -1430,7 +1454,17 @@ impl Lowering<'_> {
             source,
             acknowledgement,
         )?;
-        let _ = self.loans(&arguments.loans, before, source);
+        for loan in &arguments.loans {
+            self.obligation(
+                ObligationKind::Loan {
+                    captured: loan.place,
+                    access: loan.formation,
+                    lender: loan.lender,
+                },
+                before,
+                source,
+            );
+        }
         for bucket in &outcome.crash_routes {
             self.obligation(
                 ObligationKind::CrashCoverage {
