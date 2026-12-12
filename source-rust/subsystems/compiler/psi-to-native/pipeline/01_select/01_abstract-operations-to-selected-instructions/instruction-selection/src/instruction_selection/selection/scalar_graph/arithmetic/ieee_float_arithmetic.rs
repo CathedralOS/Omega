@@ -2,7 +2,9 @@ use super::super::{
     Builder, LegalizedScalarInstructionKind, SelectedInstructionKind, VirtualRegisterId,
 };
 use crate::instruction_selection::SelectedInstructionError;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::{
+    obligation_provenance, operation_provenance,
+};
 use crate::instruction_selection::selection::value_transport::{
     RequiredValues, is_dead_elidable_scalar,
 };
@@ -1755,6 +1757,10 @@ pub(crate) fn emit(
                 return Ok(Some(output));
             }
             SupportedFloatOp::Binary | SupportedFloatOp::Unary => {
+                // A scratch result needs a second instruction to define the source
+                // value. Preserve both identities there for exact foreign homes.
+                // Only the arithmetic instruction settles the operation's work.
+                let result_transport = || obligation_provenance(operation, &[result.value], &[]);
                 let (kind, key, dst_operand_index) = match supported {
                     SupportedFloatOp::Binary => (
                         SelectedInstructionKind::ScalarFloatBinaryReg { form },
@@ -1806,7 +1812,7 @@ pub(crate) fn emit(
                                 .vec128_to_float64_key
                                 .expect("non-unified float64 path requires vec128_to_float64_key"),
                             &[dst_vec, f64_out],
-                            super::super::value_provenance(result.value),
+                            result_transport(),
                         )?;
                         dst_vec
                     };
@@ -1837,12 +1843,7 @@ pub(crate) fn emit(
                 let output =
                     state.register(result.value, result.definition_site, result.scalar_type)?;
                 let (to_kind, to_key) = reg_keys.vec_to_gpr_for(result.scalar_type);
-                state.emit(
-                    to_kind,
-                    to_key,
-                    &[dst_vec, output],
-                    super::super::value_provenance(result.value),
-                )?;
+                state.emit(to_kind, to_key, &[dst_vec, output], result_transport())?;
                 state.live_float_registers.insert_with_shadow_cap(
                     result.value,
                     dst_vec,
