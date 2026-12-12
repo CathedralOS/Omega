@@ -107,6 +107,121 @@ mod tests {
     }
 
     #[test]
+    fn no_accepted_three_step_pair_has_a_reachable_deadlock() {
+        // Exhaustively schedule both workers. Two program counters determine
+        // their observed state because publications latch and permits add.
+        fn deadlocks(
+            workers: &[ParticipantProtocol],
+            pc: [usize; 2],
+            free: usize,
+            ready: bool,
+        ) -> bool {
+            let mut stopped = true;
+            for i in 0..2 {
+                let Some(step) = workers[i].steps.get(pc[i]) else {
+                    continue;
+                };
+                let (slots, signal) = match step {
+                    ProtocolStep::AcquireCapacity { permits, .. } if *permits <= free => {
+                        (free - permits, ready)
+                    }
+                    ProtocolStep::ReleaseCapacity { permits, .. } => (free + permits, ready),
+                    ProtocolStep::EnableSignal(_) => (free, true),
+                    ProtocolStep::WaitSignal { .. } if ready => (free, ready),
+                    ProtocolStep::WaitAlternative { .. } if ready || free > 0 => (free, ready),
+                    _ => continue,
+                };
+                stopped = false;
+                let mut next = pc;
+                next[i] += 1;
+                if deadlocks(workers, next, slots, signal) {
+                    return true;
+                }
+            }
+            stopped && pc != [3, 3]
+        }
+
+        let pool = PoolId(0);
+        let signal = SignalId(0);
+        let (machine, operation) = site(1);
+        let acquire = |permits| ProtocolStep::AcquireCapacity {
+            pool,
+            permits,
+            machine,
+            operation,
+        };
+        let release = |permits| ProtocolStep::ReleaseCapacity { pool, permits };
+        let actions = [
+            acquire(1),
+            acquire(2),
+            release(1),
+            release(2),
+            ProtocolStep::EnableSignal(signal),
+            ProtocolStep::WaitSignal {
+                signal,
+                machine,
+                operation,
+            },
+            ProtocolStep::WaitAlternative {
+                signals: vec![signal],
+                timeout_pool: Some(pool),
+                machine,
+                operation,
+            },
+        ];
+        let mut workers = Vec::new();
+        for first in &actions {
+            for second in &actions {
+                for third in &actions {
+                    let mut held = 0usize;
+                    let steps = [first, second, third];
+                    if steps.iter().all(|step| {
+                        match step {
+                            ProtocolStep::AcquireCapacity { permits, .. } => held += permits,
+                            ProtocolStep::ReleaseCapacity { permits, .. } if *permits <= held => {
+                                held -= permits
+                            }
+                            ProtocolStep::ReleaseCapacity { .. } => return false,
+                            _ => {}
+                        }
+                        true
+                    }) {
+                        workers.push(ParticipantProtocol {
+                            steps: steps.map(Clone::clone).into(),
+                        });
+                    }
+                }
+            }
+        }
+        let mut accepted = 0;
+        let mut unsafe_cases = 0;
+        for a in &workers {
+            for b in &workers {
+                let mut pair = ProtocolComposition {
+                    pools: vec![CapacityPool {
+                        id: pool,
+                        capacity: 0,
+                    }],
+                    participants: vec![a.clone(), b.clone()],
+                    ..Default::default()
+                };
+                for capacity in 1..=3 {
+                    pair.pools[0].capacity = capacity;
+                    let stuck = deadlocks(&pair.participants, [0; 2], capacity, false);
+                    let admitted = pair.check().is_none();
+                    assert!(
+                        !(stuck && admitted),
+                        "accepted a reachable deadlock: {pair:?}"
+                    );
+                    unsafe_cases += usize::from(stuck);
+                    accepted += usize::from(admitted);
+                }
+            }
+        }
+        assert!(accepted > 1000 && unsafe_cases > 1000);
+    }
+
+    #[test]
     fn mutually_dependent_completion_promises_reject_while_cyclic_request_reply_passes() {
         let (m1, o1) = site(1);
         let (m2, o2) = site(2);
@@ -253,6 +368,16 @@ mod tests {
             Some(ProgressFailure::CapacityExhausted)
         );
 
+        // Scheduling the child first succeeds, but the parent can still win the slot.
+        let mut child_first = exhausted.clone();
+        child_first.participants.reverse();
+        assert_eq!(
+            child_first.check().map(|f| f.cause),
+            Some(ProgressFailure::CapacityExhausted)
+        );
+        child_first.pools[0].capacity = 2;
+        assert_eq!(child_first.check(), None);
+
         // Releasing the worker slot before waiting allows the child to run and complete.
         let released = exhausted.clone().with_replacement(
             0,
@@ -338,6 +463,14 @@ mod tests {
             }],
         };
         assert_eq!(runnable_timeout.check(), None);
+
+        // A guaranteed publication on an independent worker discharges the
+        // alternative even when the timeout itself cannot run.
+        let mut signaled = stuck_timeout;
+        signaled.participants.push(ParticipantProtocol {
+            steps: vec![ProtocolStep::EnableSignal(child_done)],
+        });
+        assert_eq!(signaled.check(), None);
     }
 
     #[test]

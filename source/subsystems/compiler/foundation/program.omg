@@ -524,6 +524,9 @@ machine reset_program_ex(
 ) {
     prog.has_atomic_types = false;
     prog.private_progress_checked = false;
+    prog.private_image.root = 0;
+    prog.private_image.count = 0;
+    prog.private_image.arg_count = 0;
     prog.index_expansion_terms = 64;
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_files: u64 = prog.file_count;

@@ -1,5 +1,6 @@
 // Shared machine-code output buffer and fixup representation used by x86-64,
 // ARM64, ELF64, Mach-O64, PE64 emitters, and the psi-to-native driver.
+use {compiler_foundation}/check_state.omg as chk;
 use {compiler_foundation}/program.omg as arena;
 
 public const ABI_WIN64: u8 = 1;
@@ -75,6 +76,9 @@ public data OutputBuffer {
     decl_fixup_end: [u16; 4096];
     tracked_code_end: u64; // Contiguous bodies with fully tracked call edges.
     tracked_fixup_end: u64;
+    progress_bound: bool; // Even a root-independent body fixes the assembly mode.
+    progress_root: u64;
+    progress: |chk|::AssemblyProgress;
     scoped_entry: u64; // Entry fixed by scoped relocation, or zero before scoping.
     dirty_decl_max: u64; // High-water DeclId for O(active) reset_output.
     fixups: [Fixup; 2048]; // Pending branch, call, and Win32 IAT/DLL fixups.
@@ -85,6 +89,29 @@ public data OutputBuffer {
     ok: bool; // True only if emission + fixup patching succeeded.
 }
 
+// Bind on the first checked body, independently of any prelude or fixup bytes.
+public machine accepts_progress_root(
+    out: @OutputBuffer,
+    root: u64
+) -> bool {
+    !out.progress_bound || out.progress_root == root
+}
+
+public machine bind_progress_root(
+    out: @mutable OutputBuffer,
+    root: u64
+) {
+    out.progress_bound = true;
+    out.progress_root = root;
+}
+
+public machine progress_entry_matches(
+    out: @OutputBuffer,
+    entry: u64
+) -> bool {
+    out.progress_root == 0 || (out.progress_root == entry && entry < 4096 && out.decl_emitted[entry] == 1)
+}
+
 public machine reset_output(
     out: @mutable OutputBuffer
 ) {
@@ -92,6 +119,8 @@ public machine reset_output(
     out.len = 0;
     out.tracked_code_end = 0;
     out.tracked_fixup_end = 0;
+    out.progress_bound = false;
+    out.progress_root = 0;
     out.scoped_entry = 0;
     out.fixup_count = 0;
     out.has_iat_fixup = 0;

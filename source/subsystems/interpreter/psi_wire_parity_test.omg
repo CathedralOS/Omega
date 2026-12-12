@@ -6,6 +6,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
@@ -76,6 +77,8 @@ public machine reset_clean(
     ir.ret_type = ret_ty;
     ir.ok = true;
     cs.ok = true;
+    cs.open_sync_inst = 0;
+    cs.local_progress.owner = 0;
     cs.err_kind = |cst|::CHK_OK;
     cs.err_pos = 0;
 }
@@ -204,6 +207,53 @@ machine run_host_io_check(
         true -> res.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && env.stdout_len == 1 && env.stdout_buf[0] == expect_byte,
         _ -> res.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && res.host_err == |phost|::CHK_HOST_DENIED
     }
+}
+
+// The wire representation omits synchronization annotations. Require a
+// closed check before appending even the first row of a pending body.
+machine check_wire_requires_closed_verdict(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SIGNAL_WAIT, type_id: |psi|::TY_UNIT, arg0: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    cs.open_sync_inst = 1;
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    require_true(!m.ok && m.err_code == |pw_cod|::PSI_ERR_UNCHECKED && m.machine_count == 0 && m.blk_count == 0 && m.op_count == 0);
+    |pw_cod|::reset_psi_module(m);
+    ir.insts[1].op = |psi|::OP_SIGNAL_COMPLETE;
+    cs.open_sync_inst = 0;
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
+    require_true(|evidence|::publishable(prog, ir, cs));
+    prog.deadlock.thread_unmasked_mask = 32768;
+    prog.deadlock.irq_lock_mask = 2;
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    require_true(!m.ok && m.err_code == |pw_cod|::PSI_ERR_UNCHECKED && m.machine_count == 0 && m.blk_count == 0 && m.op_count == 0);
+    |pw_cod|::reset_psi_module(m);
+    // A mask claim without a provider proof must also retain this edge.
+    prog.deadlock.thread_unmasked_mask = 0;
+    prog.deadlock.thread_mask_claims = 32768;
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    require_true(!m.ok && m.err_code == |pw_cod|::PSI_ERR_UNCHECKED && m.machine_count == 0 && m.blk_count == 0 && m.op_count == 0);
+    |pw_cod|::reset_psi_module(m);
+    prog.deadlock.order_rank[15] = 2;
+    ir.insts[1].op = |psi|::OP_SIGNAL_WAIT;
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    require_true(!m.ok && m.err_code == |pw_cod|::PSI_ERR_UNCHECKED && m.machine_count == 0 && m.blk_count == 0 && m.op_count == 0);
+    |pw_cod|::reset_psi_module(m);
+    ir.insts[1].op = |psi|::OP_SIGNAL_COMPLETE;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m) && m.machine_count == 1);
+    prog.deadlock.thread_mask_claims = 0;
+    prog.deadlock.irq_lock_mask = 0;
+    prog.deadlock.order_rank[15] = 0;
 }
 
 // G1: OP_IO_CALL (`Console::write_byte`) + checked-asm tags (positive & negative).
@@ -473,6 +523,7 @@ machine check_countdown(
     );
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: te, term_inst: te }, 0);
     m.entry_machine_id = 1;
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     let ok_m1: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
 
     |psi|::reset_terminal_machine(ir);
@@ -547,6 +598,7 @@ machine check_countdown(
         0
     );
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 7, inst_count: 4, term_inst: 10 }, 0);
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     let ok_m2: bool = b1_i1 == 1 && b1_t == 4 && b2_t == 6 && b3_t == 10 && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
 
     let r_tail: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 50000, st);
@@ -648,6 +700,7 @@ machine g5_host_ffi_foreign_calls(
     let i_ret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v_sum, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: i_ret, term_inst: i_ret }, 0);
 
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     let ok_app: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     mutable mem: |pmem|::PsiMemArena;
     |pmem|::reset_psi_mem_arena(@mutable mem);
@@ -682,6 +735,7 @@ machine g5_host_ffi_foreign_calls(
     );
     let i_bret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_I32, dst: 0, arg0: v_bw, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: i_bret, term_inst: i_bret }, 0);
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     let ok_bad: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     |pmem|::reset_psi_mem_arena(@mutable mem);
     |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_STDOUT);
@@ -729,6 +783,7 @@ machine g5_host_ffi_foreign_calls(
         0
     );
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     let appended: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     |pmem|::reset_psi_mem_arena(@mutable mem);
     |phost|::reset_psi_host_env(@mutable env, 0);
@@ -848,6 +903,7 @@ machine g6_foreign_address_record(
     );
     let ret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U32, dst: 0, arg0: result, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     let appended: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     mutable mem: |pmem|::PsiMemArena;
     mutable env: |phost|::PsiHostEnv;
@@ -947,6 +1003,7 @@ machine g7_index_stored_view(
     let ret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U8, dst: 0, arg0: observed, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
     m.entry_machine_id = 1;
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     let appended: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     let run: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 1000, st);
     require_true(appended && run.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && run.exit_code == 29);
@@ -1176,6 +1233,7 @@ machine g10_foreign_fill_retains_guest_borrow(
     let ret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: observed, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
     m.entry_machine_id = 1;
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
     let appended: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     transition appended && call > 0 && call < |pw_cod|::PSI_MAX_OPS {
         true -> check_fill(m, st, call, backing, returned),
@@ -1351,6 +1409,7 @@ machine native_provider_record_writeback(
         0
     );
     _ = |psi|::push_block(terminal, |psi|::Block { first_inst: 1, inst_count: return_operation, term_inst: return_operation }, 0);
+    require_true(|evidence|::bind_local(program, terminal, @mutable check_state.local_progress));
     let appended: bool = |psi_wire|::append_checked_ir_to_psi(program, terminal, check_state, module);
     transition appended && call_operation > 0 && call_operation < |pw_cod|::PSI_MAX_OPS && second_call > 0 && second_call < |pw_cod|::PSI_MAX_OPS {
         true -> check_writeback(program, module, state, call_operation, second_call, destination, record_type),
@@ -1448,4 +1507,454 @@ machine native_provider_record_writeback(
             && observed[15] == 72 && |pw_cod|::get_val_agg_size(state, 0, destination) == 16 && returned.outcome == |pw_cod|::PSI_OUTCOME_RETURNED
             && returned.host_calls == 2);
     }
+}
+
+// Decoding for inspection must remain possible. Executing a closed retry
+// without progress evidence must fail before any instruction can run.
+machine check_saved_atomic_retry(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    prog.ok = true;
+    m.ok = true;
+    m.entry_machine_id = 23;
+    m.machine_count = 1;
+    m.machine_ids[1] = 23;
+    m.machine_ret_ty[1] = |psi|::TY_UNIT;
+    m.machine_first_blk[1] = 1;
+    m.machine_blk_count[1] = 2;
+    m.blk_count = 2;
+    m.blk_ids[1] = 11;
+    m.blk_ids[2] = 13;
+    m.blk_first_op[1] = 1;
+    m.blk_op_count[1] = 1;
+    m.blk_term_tag[1] = |pw_cod|::P_TERM_COND;
+    m.blk_term_arg0[1] = 1;
+    m.blk_term_arg1[1] = 13;
+    m.blk_term_arg2[1] = 11;
+    m.blk_first_op[2] = 2;
+    m.blk_term_tag[2] = |pw_cod|::P_TERM_RETURN_UNIT;
+    m.op_count = 1;
+    m.op_tag[1] = |pw_cod|::P_OP_ATOMIC_ACCESS;
+    m.op_res_ty[1] = |psi|::TY_U64;
+    m.op_dst[1] = 1;
+    m.op_arg0[1] = 1;
+    m.op_imm[1] = (1u64 << 8) | 4;
+    mutable bytes: |pw_cod|::PsiBuffer;
+    require_true(|psi_wire|::encode_psi_module(prog, m, @mutable bytes));
+    require_true(|psi_wire|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, m));
+    let retry: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 100, st);
+    require_true(retry.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && retry.steps_used == 0);
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st) && st.frame_depth == 0);
+    mutable host: |pw_cod|::BuildPlanHost;
+    let build_result: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_build_module(m, 100, 7, st, @mutable host);
+    require_true(build_result.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && build_result.steps_used == 0 && host.err_code == |cst|::CHK_PRIVATE_PROGRESS_UNPROVED);
+    m.blk_term_arg2[1] = 13;
+    let once: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 100, st);
+    require_true(once.outcome == |pw_cod|::PSI_OUTCOME_RETURNED);
+    // An unrelated compute-only loop after the read is a scheduling issue.
+    m.blk_term_tag[2] = |pw_cod|::P_TERM_JUMP;
+    m.blk_term_arg0[2] = 13;
+    let looping: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 20, st);
+    require_true(looping.outcome == |pw_cod|::PSI_OUTCOME_PAUSED && looping.steps_used == 20);
+    // Moving the read to a helper cannot hide it on the caller's back edge.
+    m.machine_count = 2;
+    m.machine_blk_count[1] = 1;
+    m.machine_ids[2] = 71;
+    m.machine_first_blk[2] = 2;
+    m.machine_blk_count[2] = 1;
+    m.blk_first_op[1] = 2;
+    m.blk_first_op[2] = 1;
+    m.blk_op_count[2] = 1;
+    m.blk_term_tag[1] = |pw_cod|::P_TERM_JUMP;
+    m.blk_term_arg0[1] = 11;
+    m.blk_term_tag[2] = |pw_cod|::P_TERM_RETURN_UNIT;
+    m.op_count = 2;
+    m.op_tag[2] = |pw_cod|::P_OP_CALL_UNIT;
+    m.op_arg0[2] = 71;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.blk_term_tag[1] = |pw_cod|::P_TERM_RETURN_UNIT;
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.op_arg0[2] = 23;
+    // The unreachable observer in machine 71 must not affect this recursion.
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    // A recursive call that performs a read in its own frame is different.
+    m.blk_first_op[1] = 1;
+    m.blk_op_count[1] = 2;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.op_tag[2] = |pw_cod|::P_OP_CALL_MACHINE;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    // A store alone is not an observation of another worker.
+    m.op_tag[2] = |pw_cod|::P_OP_CALL_UNIT;
+    m.op_imm[1] = (2u64 << 8) | 4;
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+}
+
+// Each caller executes its successor twice. The last machine reads once.
+// Admission must distinguish 2^63 observations from 2^64 without executing them.
+machine check_atomic_bound_overflow(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    m.ok = true;
+    m.machine_count = 65;
+    m.blk_count = 65;
+    m.op_count = 129;
+    fill(m, 1, 1);
+    m.entry_machine_id = 2;
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.entry_machine_id = 1;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st) && st.frame_depth == 0);
+
+    machine fill(
+        m: @mutable |pw_cod|::PsiModule,
+        mid: u64,
+        op: u64
+    )
+        requires mid <= 65, op <= 129
+        terminates by 65u64 - mid
+    {
+        m.machine_ids[mid] = mid;
+        m.machine_ret_ty[mid] = |psi|::TY_UNIT;
+        m.machine_first_blk[mid] = mid;
+        m.machine_blk_count[mid] = 1;
+        m.blk_ids[mid] = mid;
+        m.blk_first_op[mid] = op;
+        m.blk_term_tag[mid] = |pw_cod|::P_TERM_RETURN_UNIT;
+        transition mid < 65 && op <= 127 {
+            true -> {
+                m.blk_op_count[mid] = 2;
+                m.op_tag[op] = |pw_cod|::P_OP_CALL_UNIT;
+                m.op_arg0[op] = mid + 1;
+                m.op_tag[op + 1] = |pw_cod|::P_OP_CALL_UNIT;
+                m.op_arg0[op + 1] = mid + 1;
+                fill(m, mid + 1, op + 2)
+            },
+            false -> {
+                m.blk_op_count[mid] = 1;
+                m.op_tag[op] = |pw_cod|::P_OP_ATOMIC_ACCESS;
+                m.op_res_ty[op] = |psi|::TY_U64;
+                m.op_dst[op] = 1;
+                m.op_arg0[op] = 1;
+                m.op_imm[op] = (1u64 << 8) | 4;
+            }
+        }
+    }
+}
+
+// The order occupies one byte. Bits beyond it must not turn a store into
+// an observing read-modify-write, or change direct into borrowed addressing.
+machine check_wire_atomic_event(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    let place: u64 = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_LOCAL, type_id: |psi|::TY_U64, field_count: 1,.. }, 0);
+    let val: u64 = add_c(ir, |psi|::TY_U64, 7);
+    let order: u64 = 65536u64 | 256u64 | 4;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ATOMIC_STORE, type_id: |psi|::TY_U64, arg0: place, arg1: val, imm: order,.. }, 0);
+    let loaded: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U64);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ATOMIC_LOAD, type_id: |psi|::TY_U64, dst: loaded, arg0: place, imm: order,.. }, 0);
+    let prior: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U64);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ATOMIC_SWAP, type_id: |psi|::TY_U64, dst: prior, arg0: place, arg1: val, imm: order,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 5, term_inst: 5 }, 0);
+    require_true(!|evidence|::publishable(prog, ir, cs));
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
+    ir.inst_flags[3] = |psi|::INST_ERASED;
+    require_true(!|evidence|::publishable(prog, ir, cs));
+    ir.inst_flags[3] = 0;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    require_true(m.op_tag[2] == |pw_cod|::P_OP_ATOMIC_ACCESS && m.op_imm[2] == (131072u64 | (2u64 << 8) | 4));
+    require_true(m.op_tag[3] == |pw_cod|::P_OP_ATOMIC_ACCESS && m.op_imm[3] == (131072u64 | (1u64 << 8) | 4));
+    require_true(m.op_tag[4] == |pw_cod|::P_OP_ATOMIC_ACCESS && m.op_imm[4] == (131072u64 | (4u64 << 8) | 4));
+}
+
+// The callee and argument slice can change independently of the call opcode.
+machine check_replay_argument_identity(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    let one: u64 = add_c(ir, |psi|::TY_U64, 1);
+    let zero: u64 = add_c(ir, |psi|::TY_U64, 0);
+    ir.call_arg_count = 1;
+    ir.call_args[1] = one;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, arg0: 7, arg1: 1, imm: 1,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    require_true(|evidence|::capture(@mutable prog.private_image, ir, 0, 0, 0));
+    prog.private_progress_checked = true;
+    prog.private_image.root = 1;
+    cs.replay_root = 1;
+    cs.replay_decl = 1;
+    prog.private_image.providers.bound = true;
+    cs.progress_providers.bound = true;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    prog.private_image.providers.target = 2;
+    require_true(!|evidence|::publishable(prog, ir, cs));
+    prog.private_image.providers.target = 0;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    ir.call_args[1] = zero;
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m) && m.err_code == |pw_cod|::PSI_ERR_UNCHECKED && m.machine_count == 0);
+    ir.call_args[1] = one;
+    ir.call_arg_offs[1] = 8;
+    require_true(!|evidence|::publishable(prog, ir, cs));
+    ir.call_arg_offs[1] = 0;
+    ir.inst_contract[3] = 8;
+    require_true(!|evidence|::publishable(prog, ir, cs));
+    ir.inst_contract[3] = 0;
+    ir.insts[3].arg0 = 9;
+    require_true(!|evidence|::publishable(prog, ir, cs));
+    ir.insts[3].arg0 = 7;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    prog.private_image.root = 7;
+    require_true(!|evidence|::publishable(prog, ir, cs));
+    prog.private_image.root = 1;
+    // Reusing the first slice must invalidate the previous owner's index.
+    ir.decl_id = 2;
+    require_true(|evidence|::capture(@mutable prog.private_image, ir, 0, 0, 0));
+    prog.private_image.root = 1;
+    ir.decl_id = 1;
+    require_true(!|evidence|::publishable(prog, ir, cs));
+}
+
+// Two valid bodies can share a replay, but only its checked entry can start the program.
+machine check_replay_entry(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    ir.ok = true;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 1, term_inst: 1 }, 0);
+    ir.decl_id = 1;
+    require_true(|evidence|::capture(@mutable prog.private_image, ir, 0, 0, 0));
+    ir.decl_id = 2;
+    require_true(|evidence|::capture(@mutable prog.private_image, ir, 0, 1, 0));
+    prog.private_progress_checked = true;
+    prog.private_image.root = 1;
+    prog.private_image.providers.bound = true;
+    cs.progress_providers.bound = true;
+    cs.replay_root = 1;
+    cs.replay_decl = 1;
+    ir.decl_id = 1;
+
+    // Both declarations still pass their individual checks. Only the
+    // first image can say which helper the entry replay actually used.
+    |pw_cod|::reset_psi_module(m);
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    ir.decl_id = 2;
+    cs.replay_decl = 2;
+    ir.insts[1].imm = 37;
+    prog.private_image.insts[2].imm = 37;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m) && m.machine_count == 1 && m.op_count == 0 && m.blk_count == 1);
+    ir.insts[1].imm = 0;
+    prog.private_image.insts[2].imm = 0;
+    ir.decl_id = 1;
+    cs.replay_decl = 1;
+    |pw_cod|::reset_psi_module(m);
+    prog.deadlock.thread_unmasked_mask = 2;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    ir.decl_id = 2;
+    cs.replay_decl = 2;
+    prog.deadlock.thread_unmasked_mask = 0;
+    prog.deadlock.irq_lock_mask = 2;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m) && m.machine_count == 1);
+    prog.deadlock.irq_lock_mask = 0;
+    ir.decl_id = 1;
+    cs.replay_decl = 1;
+
+    |pw_cod|::reset_psi_module(m);
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    ir.decl_id = 2;
+    cs.replay_decl = 2;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    mutable bytes: |pw_cod|::PsiBuffer;
+    m.entry_machine_id = 1;
+    require_true(|psi_wire|::encode_psi_module(prog, m, @mutable bytes));
+    require_true(|psi_wire|::run_psi_module(m, 100, st).outcome == |pw_cod|::PSI_OUTCOME_RETURNED);
+    m.entry_machine_id = 2;
+    let swapped: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 100, st);
+    require_true(swapped.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && swapped.steps_used == 0);
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st) && st.frame_depth == 0);
+    require_true(!|psi_wire|::encode_psi_module(prog, m, @mutable bytes) && bytes.err_code == |pw_cod|::PSI_ERR_UNCHECKED && bytes.len == 0);
+    m.entry_machine_id = 0;
+    require_true(!|psi_wire|::encode_psi_module(prog, m, @mutable bytes));
+    |pw_cod|::reset_psi_module(m);
+    ir.decl_id = 1;
+    cs.replay_decl = 1;
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    ir.decl_id = 2;
+    cs.replay_decl = 2;
+    prog.private_image.root = 2;
+    cs.replay_root = 2;
+    require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m) && m.machine_count == 1 && m.err_code == |pw_cod|::PSI_ERR_UNCHECKED);
+    |pw_cod|::reset_psi_module(m);
+    require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    m.entry_machine_id = 2;
+    require_true(|psi_wire|::encode_psi_module(prog, m, @mutable bytes));
+}
+
+// Task starts name independent workers. Their reads cannot disappear when
+// the parent itself executes no load and returns immediately.
+machine check_saved_atomic_worker(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    prog.ok = true;
+    m.ok = true;
+    m.entry_machine_id = 23;
+    m.machine_count = 2;
+    m.machine_ids[1] = 23;
+    m.machine_ids[2] = 71;
+    m.machine_ret_ty[1] = |psi|::TY_UNIT;
+    m.machine_ret_ty[2] = |psi|::TY_UNIT;
+    m.machine_first_blk[1] = 1;
+    m.machine_first_blk[2] = 2;
+    m.machine_blk_count[1] = 1;
+    m.machine_blk_count[2] = 1;
+    m.blk_count = 2;
+    m.blk_ids[1] = 11;
+    m.blk_ids[2] = 13;
+    m.blk_first_op[1] = 1;
+    m.blk_first_op[2] = 2;
+    m.blk_op_count[1] = 1;
+    m.blk_op_count[2] = 1;
+    m.blk_term_tag[1] = |pw_cod|::P_TERM_RETURN_UNIT;
+    m.blk_term_tag[2] = |pw_cod|::P_TERM_JUMP;
+    m.blk_term_arg0[2] = 13;
+    m.op_count = 2;
+    m.op_tag[1] = |pw_cod|::P_OP_TASK_START;
+    m.op_res_ty[1] = |psi|::TY_U64;
+    m.op_dst[1] = 1;
+    m.op_arg0[1] = 71;
+    m.op_imm[1] = |arena|::ACT_PLAN_FIXED as u64;
+    m.op_tag[2] = |pw_cod|::P_OP_ATOMIC_ACCESS;
+    m.op_res_ty[2] = |psi|::TY_U64;
+    m.op_dst[2] = 1;
+    m.op_arg0[2] = 1;
+    m.op_imm[2] = (1u64 << 8) | 4;
+    mutable bytes: |pw_cod|::PsiBuffer;
+    require_true(|psi_wire|::encode_psi_module(prog, m, @mutable bytes));
+    require_true(|psi_wire|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, m));
+    require_true(m.op_tag[1] == |pw_cod|::P_OP_TASK_START && m.op_arg0[1] == 71);
+    let retry: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 100, st);
+    require_true(retry.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && retry.steps_used == 0);
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st) && st.frame_depth == 0);
+    mutable host: |pw_cod|::BuildPlanHost;
+    let result: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_build_module(m, 100, 7, st, @mutable host);
+    require_true(result.steps_used == 0 && host.err_code == |cst|::CHK_PRIVATE_PROGRESS_UNPROVED);
+    m.blk_term_tag[2] = |pw_cod|::P_TERM_RETURN_UNIT;
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.op_arg0[1] = 72;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.op_arg0[1] = 71;
+    m.op_tag[1] = |pw_cod|::P_OP_OWNED_ACT;
+    m.op_imm[1] = (|psi|::ACT_OP_PREPARE << 8) | (|arena|::ACT_PLAN_FIXED as u64);
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.op_tag[1] = |pw_cod|::P_OP_TASK_START;
+    m.op_imm[1] = |arena|::ACT_PLAN_FIXED as u64;
+    // Starting the bounded worker repeatedly still needs an overall bound.
+    m.blk_term_tag[1] = |pw_cod|::P_TERM_JUMP;
+    m.blk_term_arg0[1] = 11;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+}
+
+// The module arenas retain old rows across resets. A span that extends
+// beyond the live rows must not bypass the no-observation fast path.
+machine check_live_progress_spans(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    prog.ok = true;
+    m.ok = true;
+    m.entry_machine_id = 1;
+    m.machine_count = 1;
+    m.machine_ids[1] = 1;
+    m.machine_ret_ty[1] = |psi|::TY_UNIT;
+    m.machine_first_blk[1] = 1;
+    m.machine_blk_count[1] = 1;
+    m.blk_count = 1;
+    m.blk_ids[1] = 1;
+    m.blk_first_op[1] = 1;
+    m.blk_op_count[1] = 1;
+    m.blk_term_tag[1] = |pw_cod|::P_TERM_JUMP;
+    m.blk_term_arg0[1] = 1;
+    m.op_count = 0;
+    m.op_tag[1] = |pw_cod|::P_OP_ATOMIC_ACCESS;
+    m.op_res_ty[1] = |psi|::TY_U64;
+    m.op_dst[1] = 1;
+    m.op_arg0[1] = 1;
+    m.op_imm[1] = (1u64 << 8) | 4;
+    let retry: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 100, st);
+    require_true(retry.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && retry.steps_used == 0);
+    mutable bytes: |pw_cod|::PsiBuffer;
+    require_true(!|psi_wire|::encode_psi_module(prog, m, @mutable bytes) && bytes.len == 0);
+    m.blk_first_op[1] = 0;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.blk_first_op[1] = 1;
+    m.blk_op_count[1] = 18446744073709551615u64;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.blk_op_count[1] = 0;
+    m.blk_count = 0;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.blk_count = 1;
+    m.machine_first_blk[1] = 0;
+    require_true(!|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
+    m.machine_first_blk[1] = 1;
+    require_true(|psi_wire|::psi_exec_init_host(m, 100, false, 0, 0, 0, st));
 }

@@ -9,7 +9,7 @@ mod predicates;
 
 pub(in crate::storage::synchronization) use kernel::{
     async_entry_is_enabled, check_lock_order_acyclic, check_protocol_composition,
-    resource_is_async_backed,
+    lock_resource_must_equal, resource_is_async_backed,
 };
 pub(in crate::storage::synchronization) use masked_cycles::{
     MaskedCfgEdge, masked_subgraph_is_acyclic,

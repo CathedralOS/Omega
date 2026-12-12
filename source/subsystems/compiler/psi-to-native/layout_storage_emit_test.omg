@@ -5,8 +5,11 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 use driver/driver.omg as native;
+use representations/target_program.omg as tp;
+use pipeline/03_emit/05_machine-program-to-verified-image/wasm/lower_wasm.omg as wasm;
 use representations/regalloc_plan.omg as ra;
 use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
@@ -204,6 +207,67 @@ machine g2_layout_storage_x64_and_arm64_emit(
     ir.insts[1].op = 255u8; // Unknown operation must fail selection before allocation.
     require_true(!|native|::emit_body_with_plan(2, prog, ir, cs, @mutable plan, out) && plan.plan_runs == plan_runs && out.len == output_length);
     ir.insts[1].op = |psi|::OP_READ;
+
+    // Changing the source place after checking must invalidate both a
+    // fresh plan and one that was already built for the original body.
+    require_true(|evidence|::capture(@mutable prog.private_image, ir, 0, 0, 0));
+    prog.private_image.root = 10;
+    prog.private_progress_checked = true;
+    cs.replay_root = 10;
+    cs.replay_decl = 10;
+    prog.private_image.providers.bound = true;
+    cs.progress_providers.bound = true;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    prog.private_image.providers.target = 2;
+    require_true(!|evidence|::publishable(prog, ir, cs));
+    prog.private_image.providers.target = 0;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    ir.insts[3].arg0 = p_in;
+    require_true(!|native|::emit_body_with_plan(2, prog, ir, cs, @mutable plan, out) && plan.plan_runs == plan_runs && out.len == output_length);
+    require_true(!|native|::emit_body_with_ready_plan(1, prog, ir, cs, @plan, out) && out.len == output_length);
+    require_true(!|native|::emit_body_with_ready_plan(2, prog, ir, cs, @plan, out) && out.len == output_length);
+    ir.insts[3].arg0 = p_loc;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    prog.private_progress_checked = false;
+    cs.replay_root = 0;
+    cs.replay_decl = 0;
+
+    // No replay or synchronization was needed for the original read.
+    // Inserting a wait cannot inherit that verdict, even with a ready plan.
+    ir.insts[1].op = |psi|::OP_SIGNAL_WAIT;
+    require_true(!|evidence|::publishable(prog, ir, cs));
+    require_true(!|native|::emit_body_with_plan(2, prog, ir, cs, @mutable plan, out) && plan.plan_runs == plan_runs && out.len == output_length);
+    require_true(!|native|::emit_body_with_ready_plan(1, prog, ir, cs, @plan, out) && out.len == output_length);
+    require_true(!|native|::emit_body_with_ready_plan(2, prog, ir, cs, @plan, out) && out.len == output_length);
+    ir.insts[1].op = |psi|::OP_READ;
+    require_true(|evidence|::publishable(prog, ir, cs));
+
+    // The interrupt can now request lock 1 while 15 is held. The old
+    // ranks for an empty graph cannot certify this new dependency.
+    prog.deadlock.thread_unmasked_mask = 32768;
+    prog.deadlock.irq_lock_mask = 2;
+    require_true(!|native|::emit_body_with_ready_plan(1, prog, ir, cs, @plan, out) && out.len == output_length);
+    require_true(!|native|::emit_body_with_ready_plan(2, prog, ir, cs, @plan, out) && out.len == output_length);
+    // A mask claim without a provider proof must also retain this edge.
+    prog.deadlock.thread_unmasked_mask = 0;
+    prog.deadlock.thread_mask_claims = 32768;
+    require_true(!|native|::emit_body_with_ready_plan(1, prog, ir, cs, @plan, out) && out.len == output_length);
+    require_true(!|native|::emit_body_with_ready_plan(2, prog, ir, cs, @plan, out) && out.len == output_length);
+    prog.deadlock.order_rank[15] = 2;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    prog.deadlock.thread_mask_claims = 0;
+    prog.deadlock.irq_lock_mask = 0;
+    prog.deadlock.order_rank[15] = 0;
+
+    // A library verdict with a pending obligation cannot be used to
+    // emit a body, even when the caller already has a register plan.
+    cs.open_sync_inst = 1;
+    require_true(!|native|::emit_body_with_plan(2, prog, ir, cs, @mutable plan, out) && plan.plan_runs == plan_runs && out.len == output_length);
+    require_true(!|native|::emit_body_with_ready_plan(1, prog, ir, cs, @plan, out) && out.len == output_length);
+    require_true(!|native|::emit_body_with_ready_plan(2, prog, ir, cs, @plan, out) && out.len == output_length);
+    require_true(!|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out) && out.len == 0);
+    require_true(!|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.len == 0);
+    cs.open_sync_inst = 0;
 
     // Negative twin: unchecked CheckState must refuse emission on both x64 and ARM64.
     cs.ok = false;
@@ -1030,4 +1094,131 @@ machine nested_array_place_extent(
     terminal.places[1].elem_type = |psi|::TY_U16;
     let flat_array: bool = |xops|::place_arr_bytes(program, terminal, 1) == 4;
     require_true(wide_rows && narrow_rows && oversized_rows && missing_shape && flat_array);
+}
+
+machine replay_pair(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    address_bytes: u8
+)
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, address_bytes);
+    prog.decls[1].kind = |arena|::DECL_MACHINE;
+    prog.decls[2].kind = |arena|::DECL_MACHINE;
+    ir.ret_type = |psi|::TY_UNIT;
+    ir.ok = true;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 1, term_inst: 1 }, 0);
+    ir.decl_id = 1;
+    require_true(|evidence|::capture(@mutable prog.private_image, ir, 0, 0, 0));
+    ir.decl_id = 2;
+    require_true(|evidence|::capture(@mutable prog.private_image, ir, 0, 1, 0));
+    prog.private_progress_checked = true;
+    prog.private_image.root = 1;
+    prog.private_image.providers.bound = true;
+    cs.progress_providers.bound = true;
+    cs.replay_root = 1;
+    cs.replay_decl = 1;
+    ir.decl_id = 1;
+}
+
+// Two valid bodies can share a replay, but only its checked entry can start the program.
+machine native_replay_entry(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    replay_pair(prog, ir, cs, 8);
+
+    mutable plan: |ra|::RegAllocPlan;
+    |obuf|::reset_output(out);
+    require_true(|native|::emit_body_with_plan(1, prog, ir, cs, @mutable plan, out) && out.len > 0);
+    ir.decl_id = 2;
+    cs.replay_decl = 2;
+    prog.private_image.root = 2;
+    cs.replay_root = 2;
+    let before: u64 = out.len;
+    require_true(!|native|::emit_body_with_plan(1, prog, ir, cs, @mutable plan, out) && out.len == before);
+    prog.private_image.root = 1;
+    cs.replay_root = 1;
+    // A second valid image with the same root cannot supply a different helper.
+    ir.insts[1].imm = 37;
+    prog.private_image.insts[2].imm = 37;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    require_true(!|native|::emit_body_with_plan(1, prog, ir, cs, @mutable plan, out) && out.len == before && out.decl_emitted[2] == 0);
+    ir.insts[1].imm = 0;
+    prog.private_image.insts[2].imm = 0;
+    prog.private_image.providers.target = 2;
+    cs.progress_providers.target = 2;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    require_true(!|native|::emit_body_with_plan(1, prog, ir, cs, @mutable plan, out) && out.len == before);
+    prog.private_image.providers.target = 0;
+    cs.progress_providers.target = 0;
+    prog.private_scope.readers[0] = 4;
+    require_true(!|native|::emit_body_with_plan(1, prog, ir, cs, @mutable plan, out) && out.len == before);
+    prog.private_scope.readers[0] = 0;
+    require_true(|native|::emit_body_with_plan(1, prog, ir, cs, @mutable plan, out) && out.len > 0);
+    let size: u64 = out.len;
+    require_true(out.decl_emitted[1] == 1 && out.decl_emitted[2] == 1);
+    require_true(!|emit|::patch_linux_entry_calls(out, 2) && |native|::finish_program(1, 2, out) == 0 && out.len == size);
+    require_true(|native|::finish_program(1, 1, out) == 1);
+    |obuf|::reset_output(out);
+    prog.private_image.root = 2;
+    cs.replay_root = 2;
+    require_true(|native|::emit_body_with_plan(2, prog, ir, cs, @mutable plan, out));
+    ir.decl_id = 1;
+    cs.replay_decl = 1;
+    ir.insts[1].imm = 17;
+    prog.private_image.insts[1].imm = 17;
+    let arm_size: u64 = out.len;
+    require_true(!|native|::emit_body_with_plan(2, prog, ir, cs, @mutable plan, out) && out.len == arm_size && out.decl_emitted[1] == 0);
+    require_true(|native|::finish_program(2, 1, out) == 0 && |native|::finish_program(2, 2, out) == 2);
+}
+
+// A replay must not let the Wasm wrapper export a helper as the entry.
+machine wasm_replay_entry(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    replay_pair(prog, ir, cs, 4);
+
+    mutable table: |tp|::WasmProgramTable;
+    mutable ws: |wasm|::WasmLowerWorkspace;
+    mutable data_bytes: [u8; 1024];
+    let target: u8 = |tp|::TARGET_WASM32_WASI;
+    |native|::wasm_begin_program(@mutable table, target, |tp|::WASM_KIND_APP);
+    ir.decl_id = 2;
+    cs.replay_decl = 2;
+    require_true(!|native|::wasm_admit_and_lower_body(target, prog, ir, cs, true, @mutable table, @mutable ws, @mutable out.bytes[..]) && table.func_count == 0);
+    |native|::wasm_begin_program(@mutable table, target, |tp|::WASM_KIND_APP);
+    require_true(|native|::wasm_admit_and_lower_body(target, prog, ir, cs, false, @mutable table, @mutable ws, @mutable out.bytes[..]));
+    require_true(!|wasm|::finalize_wasm_wrappers(@mutable table, @mutable out.bytes[..], @mutable data_bytes[..]) && table.export_count == 0);
+    ir.decl_id = 1;
+    cs.replay_decl = 1;
+    require_true(|native|::wasm_admit_and_lower_body(target, prog, ir, cs, true, @mutable table, @mutable ws, @mutable out.bytes[..]));
+    require_true(|wasm|::finalize_wasm_wrappers(@mutable table, @mutable out.bytes[..], @mutable data_bytes[..]) && table.main_decl_id == 1);
+
+    |native|::wasm_begin_program(@mutable table, target, |tp|::WASM_KIND_APP);
+    require_true(|native|::wasm_admit_and_lower_body(target, prog, ir, cs, true, @mutable table, @mutable ws, @mutable out.bytes[..]));
+    ir.decl_id = 2;
+    cs.replay_decl = 2;
+    ir.insts[1].imm = 7;
+    prog.private_image.insts[2].imm = 7;
+    require_true(|evidence|::publishable(prog, ir, cs));
+    require_true(!|native|::wasm_admit_and_lower_body(target, prog, ir, cs, false, @mutable table, @mutable ws, @mutable out.bytes[..]) && table.func_count == 1);
 }

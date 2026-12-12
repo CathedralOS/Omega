@@ -523,3 +523,125 @@ machine observe(counter: @Counter, bytes: @mutable [u8]) reaches Sink {
 "#;
     expect_unproved_progress_at(&format!("{reader}{writer}"), "read");
 }
+
+const COUNT_DOWN: &str = r#"
+    machine count_down(remaining: u64) terminates by remaining {
+        transition remaining > 0 {
+            true -> count_down(remaining - 1),
+            _ -> done()
+        }
+        machine done() {}
+    }
+"#;
+
+fn after_countdown(steps: u64) -> String {
+    format!(
+        "{AWAIT_CHANGE}
+        {COUNT_DOWN}
+        machine build_entry() terminates? {{
+            mutable signal: Signal;
+            count_down({steps});
+            signal.word.store(1, Publish);
+            await_change(@signal);
+        }}"
+    )
+}
+
+#[test]
+fn analysis_limit_must_not_discharge_a_later_wait() {
+    reject_deadlock(&after_countdown(2));
+    let source = after_countdown(65537);
+    let verdict = crate::tests::build_purpose::judge_build(&source).unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { .. }),
+        "analysis limit hid the final wait"
+    );
+}
+
+#[test]
+fn analysis_limit_at_readiness_cannot_skip_a_wait_after_a_call() {
+    use terminal_semantics::synchronization::{PausedCall, ProgressStart};
+
+    let check = |steps: u64, suffix: &str| {
+        let source = format!(
+            "{AWAIT_CHANGE}
+            boundary trait Gate {{ machine ready(signal: @Signal) reaches none suspends?; }}
+            {COUNT_DOWN}
+            machine build_entry() reaches Gate suspends? terminates? {{
+                mutable signal: Signal;
+                signal.word.store(0, Publish);
+                await_change(@signal);
+                signal.word.store(1, Publish);
+                suspends? Gate::ready(@signal);
+                count_down({steps});
+                {suffix}
+            }}"
+        );
+        // Run the readiness judgment independently. The ordinary entry
+        // judgment can already reject this program for a different reason.
+        use crate::tests::build_purpose::{frontier_of, package, roster, symbol};
+        use source_provenance::DependencyScope;
+        let typed = crate::prepare_fixture(frontier_of("machine product_entry() {}", &source));
+        let entry = symbol(typed.trees(), "build_entry");
+        let lowered = crate::lowering::prepare_compilation(
+            &typed,
+            roster(&[entry], &[Some(package())], DependencyScope::Build),
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .unwrap();
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(program) =
+            lowered.program
+        else {
+            panic!("fixture must lower");
+        };
+        let module = &program.closure.unwrap().module;
+        let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry else {
+            panic!("missing entry");
+        };
+        let (parked, boundary) = module
+            .machine(entry)
+            .unwrap()
+            .blocks
+            .iter()
+            .find_map(|block| {
+                block.operations.iter().find_map(|op| {
+                    op.suspension_crossing?;
+                    let terminal_psi::TargetMachineCallable::Boundary(boundary) =
+                        op.declared_invocation()?.callee
+                    else {
+                        return None;
+                    };
+                    Some((
+                        PausedCall {
+                            machine: entry,
+                            block: block.id,
+                            operation: op.id,
+                        },
+                        boundary,
+                    ))
+                })
+            })
+            .unwrap();
+        private_wait_failure(
+            module,
+            ProgressStart::Readiness {
+                entry,
+                callers: &[],
+                parked,
+                boundary,
+            },
+            ProgressScope::Executable,
+            |_| None,
+        )
+        .map(|failure| failure.cause)
+    };
+
+    // A repeated block in the countdown can stop exact exploration. The
+    // caller still needs an enabler for the private wait after it returns.
+    assert!(check(0, "await_change(@signal);").is_some());
+    assert_eq!(
+        check(4, "await_change(@signal);"),
+        Some(ProgressFailure::UnprovedContinuation)
+    );
+    assert_eq!(check(4, ""), None);
+}

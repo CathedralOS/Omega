@@ -158,14 +158,25 @@ impl ObservedSpinState {
 pub(super) enum MaskState {
     /// Maskable interrupts are disabled on every path reaching this point.
     Masked,
-    /// Maskable interrupts may be enabled on at least one path reaching this point.
+    /// Maskable interrupts are enabled on every path reaching this point.
+    Unmasked,
+    /// An unknown or mixed state is enough to expose locks, never to prove a wake.
     MayUnmasked,
 }
 
 impl MaskState {
     pub(super) fn join(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Masked, Self::Masked) => Self::Masked,
+        if self == other {
+            self
+        } else {
+            Self::MayUnmasked
+        }
+    }
+
+    pub(super) fn on_return(masked: bool, unmasked: bool) -> Self {
+        match (masked, unmasked) {
+            (true, false) => Self::Masked,
+            (false, true) => Self::Unmasked,
             _ => Self::MayUnmasked,
         }
     }
@@ -320,7 +331,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 .next()
                 .map(|o| o.id);
             if let Some((subject, condition)) = exclusive_acquisition(&wait) {
-                let held_while_unmasked = if entry_mask == MaskState::MayUnmasked
+                let held_while_unmasked = if entry_mask != MaskState::Masked
                     && let Some(op_id) = first_op
                 {
                     vec![(subject.clone(), id, op_id)]
@@ -355,6 +366,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         held_while_unmasked,
                         protocol_events,
                         masks_on_return: entry_mask == MaskState::Masked,
+                        unmasked_on_return: entry_mask == MaskState::Unmasked,
                         observed_atomics: Some(vec![subject]),
                         ..LockOrderSummary::default()
                     },
@@ -378,6 +390,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             operation: op_id,
                         }],
                         masks_on_return: entry_mask == MaskState::Masked,
+                        unmasked_on_return: entry_mask == MaskState::Unmasked,
                         observed_atomics: Some(vec![subject.clone()]),
                         ..LockOrderSummary::default()
                     },
@@ -484,7 +497,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut block_guaranteed_write_effects: Vec<Option<Vec<(LockResource, WriteEffect)>>> =
             vec![None; block_count];
         let mut block_may_have_crashed = vec![false; block_count];
-        let mut block_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
         let mut block_saw_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
         let mut block_incoming_predicate: Vec<
             Option<Option<(LockResource, ValuePredicate, bool)>>,
@@ -501,8 +513,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         block_guaranteed_writes[entry_idx] = Some(Vec::new());
         block_path_writes[entry_idx] = Some(Vec::new());
         block_guaranteed_write_effects[entry_idx] = Some(Vec::new());
-        block_must_unmasked[entry_idx] = Some(entry_mask == MaskState::MayUnmasked);
-        block_saw_must_unmasked[entry_idx] = Some(entry_mask == MaskState::MayUnmasked);
+        // An incoming mask describes the caller. A helper must establish
+        // its own enable effect on every returning path.
+        block_saw_must_unmasked[entry_idx] = Some(false);
         block_incoming_predicate[entry_idx] = Some(None);
 
         let mut worklist = vec![entry_idx];
@@ -610,11 +623,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let mut guaranteed_write_effects = block_guaranteed_write_effects[b_idx]
                 .clone()
                 .unwrap_or_default();
-            let mut must_unmasked =
-                block_must_unmasked[b_idx].unwrap_or(entry_mask == MaskState::MayUnmasked);
-            let mut saw_must_unmasked = must_unmasked;
-            let mut saw_must_unmasked_path =
-                block_saw_must_unmasked[b_idx].unwrap_or(entry_mask == MaskState::MayUnmasked);
+            let mut saw_must_unmasked = mask == MaskState::Unmasked;
+            let mut saw_must_unmasked_path = block_saw_must_unmasked[b_idx].unwrap_or(false);
             let mut scalars: Facts<ValueId, Scalar> = Facts::default();
             let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
             let mut may_have_crashed = block_may_have_crashed[b_idx];
@@ -687,9 +697,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if call_definitely_enables {
                         saw_must_unmasked = true;
                         saw_must_unmasked_path = true;
-                        must_unmasked = mask == MaskState::MayUnmasked;
-                    } else if mask == MaskState::Masked {
-                        must_unmasked = false;
                     }
                     if may_have_crashed {
                         for ev in &mut events[prev_len..] {
@@ -785,9 +792,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 {
                                     saw_must_unmasked = true;
                                     saw_must_unmasked_path = true;
-                                    must_unmasked = !callee.summary.masks_on_return;
-                                } else if callee.summary.masks_on_return {
-                                    must_unmasked = false;
                                 }
                                 callee_may_diverge |= callee.summary.may_diverge;
                                 machine_may_crash |= callee.summary.may_crash;
@@ -932,12 +936,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     } => match kind {
                         AsmInterruptControlKind::Disable => {
                             mask = MaskState::Masked;
-                            must_unmasked = false;
                         }
                         AsmInterruptControlKind::Enable => {
-                            mask = MaskState::MayUnmasked;
+                            mask = MaskState::Unmasked;
                             enables_interrupts = true;
-                            must_unmasked = true;
                             saw_must_unmasked = true;
                             saw_must_unmasked_path = true;
                             for (resource, _) in &held {
@@ -962,7 +964,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         // preemption) or clear IF (so it cannot prove Must-unmasked).
                         mask = MaskState::MayUnmasked;
                         enables_interrupts = true;
-                        must_unmasked = false;
                         for (resource, _) in &held {
                             insert_unmasked(&mut all_unmasked, resource.clone(), machine.id, op.id);
                         }
@@ -1454,8 +1455,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         });
                                     }
                                 } else {
-                                    def_stores
-                                        .retain(|(lock, _)| !target.resources().contains(lock));
+                                    def_stores.retain(|(lock, _)| !target.may_write(lock));
                                     for lock in target.resources() {
                                         events.push(ProtocolEvent::MayResetSignal {
                                             subject: lock.clone(),
@@ -1756,17 +1756,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if crash_changed {
                             block_may_have_crashed[successor] = true;
                         }
-                        let must_unmasked_changed = match block_must_unmasked[successor] {
-                            None => {
-                                block_must_unmasked[successor] = Some(must_unmasked);
-                                true
-                            }
-                            Some(prev) => {
-                                let next = prev && must_unmasked;
-                                block_must_unmasked[successor] = Some(next);
-                                next != prev
-                            }
-                        };
                         let saw_unmasked_changed = match block_saw_must_unmasked[successor] {
                             None => {
                                 block_saw_must_unmasked[successor] = Some(saw_must_unmasked_path);
@@ -1784,7 +1773,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             || enabling_changed
                             || incoming_pred_changed
                             || crash_changed
-                            || must_unmasked_changed
                             || saw_unmasked_changed)
                             && !in_queue[successor]
                         {
@@ -1963,7 +1951,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         {
                                             let Some(mapped_lock) = mapped.exact() else {
                                                 remapped_stores.retain(|(resource, _)| {
-                                                    !mapped.resources().contains(resource)
+                                                    !mapped.may_write(resource)
                                                 });
                                                 continue;
                                             };
@@ -2419,6 +2407,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 enables_interrupts,
                 definitely_enables_interrupts: exit_saw_must_unmasked.unwrap_or(false),
                 masks_on_return: exit_mask == Some(MaskState::Masked),
+                unmasked_on_return: exit_mask == Some(MaskState::Unmasked),
                 returned_guard,
                 returned_references: self.returned_references(machine),
                 protocol_events: formal_protocol_events,

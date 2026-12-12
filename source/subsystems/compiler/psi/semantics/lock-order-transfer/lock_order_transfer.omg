@@ -47,6 +47,7 @@ public data DefStore [copy] {
 public data SetOpOut [copy] {
     new_len: u64;
     changed: bool;
+    overflow: bool; // A partial output cannot certify a join or a fixed point.
 }
 
 public data BlockSpec [copy] {
@@ -147,6 +148,7 @@ public machine union_held_locks(
     src: @[HeldLock]
 ) -> SetOpOut
     requires dst_len <= dst.length
+    ensures result.new_len <= dst.length
 {
     union_held_loop(dst, dst_len, src, 0u64, false)
 }
@@ -161,11 +163,11 @@ public machine intersect_sorted_stores(
     requires dst_len <= dst.length
 {
     match src.length == 0u64 {
-        true -> SetOpOut { new_len: 0u64, changed: dst_len > 0u64 },
+        true -> SetOpOut { new_len: 0u64, changed: dst_len > 0u64, overflow: false },
         _ ->
             match dst_len <= 1000000u64 && src.length <= 1000000u64 {
                 true -> intersect_loop(dst, dst_len, src, 0u64, 0u64, 0u64),
-                _ -> SetOpOut { new_len: 0u64, changed: false }
+                _ -> SetOpOut { new_len: 0u64, changed: false, overflow: true }
             }
     }
 }
@@ -411,61 +413,17 @@ machine union_held_loop(
     changed: bool
 ) -> SetOpOut
     requires dst_len <= dst.length && idx <= src.length
+    ensures result.new_len <= dst.length
     terminates by src.length - idx
 {
-    match idx >= src.length {
-        true -> SetOpOut { new_len: dst_len, changed: changed },
+    transition idx >= src.length {
+        true -> SetOpOut { new_len: dst_len, changed: changed, overflow: false },
         _ -> {
-            let item: HeldLock = src[idx];
-            let pos: u64 = lower_bound_held(dst, dst_len, item.resource_id, 0u64);
-            let exists: bool = match pos < dst_len {
-                true -> dst[pos].resource_id == item.resource_id,
-                _ -> false
-            };
-            match !exists && dst_len < dst.length && pos <= dst_len {
-                true -> {
-                    _ = shift_right_held(dst, dst_len, pos);
-                    dst[pos] = item;
-                    union_held_loop(dst, dst_len + 1u64, src, idx + 1u64, true)
-                },
-                _ -> union_held_loop(dst, dst_len, src, idx + 1u64, changed)
+            let step: SetOpOut = insert_held_lock_fast(dst, dst_len, src[idx]);
+            transition step.overflow {
+                true -> SetOpOut { new_len: step.new_len, changed: changed, overflow: true },
+                _ -> union_held_loop(dst, step.new_len, src, idx + 1, changed || step.changed)
             }
-        }
-    }
-}
-
-machine lower_bound_held(
-    arr: @[HeldLock],
-    len: u64,
-    target: u64,
-    idx: u64
-) -> u64
-    requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
-    match idx >= len {
-        true -> len,
-        _ ->
-            match arr[idx].resource_id >= target {
-                true -> idx,
-                _ -> lower_bound_held(arr, len, target, idx + 1u64)
-            }
-    }
-}
-
-machine shift_right_held(
-    arr: @mutable [HeldLock],
-    cur: u64,
-    stop: u64
-) -> u64
-    requires stop <= cur && cur < arr.length
-    terminates by cur - stop
-{
-    match cur <= stop {
-        true -> 0u64,
-        _ -> {
-            arr[cur] = arr[cur - 1u64];
-            shift_right_held(arr, cur - 1u64, stop)
         }
     }
 }
@@ -482,7 +440,7 @@ machine intersect_loop(
     terminates by dst_len - d_idx + (src.length - s_idx)
 {
     match d_idx >= dst_len || s_idx >= src.length {
-        true -> SetOpOut { new_len: w_idx, changed: w_idx != dst_len },
+        true -> SetOpOut { new_len: w_idx, changed: w_idx != dst_len, overflow: false },
         _ -> {
             let d: DefStore = dst[d_idx];
             let s: DefStore = src[s_idx];
@@ -866,9 +824,25 @@ data ResourceSearchOutcome [copy] {
     entry_index: u64;
 }
 
+// A release can discharge only some of the conditions for one resource.
+// Both the insertion and linear merge paths use this lexicographic key.
+machine held_before(
+    a: HeldLock,
+    b: HeldLock
+) -> bool {
+    a.resource_id < b.resource_id || (a.resource_id == b.resource_id && a.condition < b.condition)
+}
+
+machine same_hold(
+    a: HeldLock,
+    b: HeldLock
+) -> bool {
+    a.resource_id == b.resource_id && a.condition == b.condition
+}
+
 machine search_held_lock_binary(
     held: @[HeldLock],
-    target_resource_id: u64,
+    target: HeldLock,
     low_index: u64,
     high_index: u64,
     remaining_steps: u64
@@ -885,13 +859,13 @@ machine search_held_lock_binary(
             transition mid_index >= low_index && mid_index < high_index {
                 false -> ResourceSearchOutcome { found: false, entry_index: low_index },
                 true -> {
-                    let mid_id: u64 = held[mid_index].resource_id;
-                    transition mid_id == target_resource_id {
+                    let mid: HeldLock = held[mid_index];
+                    transition same_hold(mid, target) {
                         true -> ResourceSearchOutcome { found: true, entry_index: mid_index },
                         false -> {
-                            transition mid_id < target_resource_id {
-                                true -> search_held_lock_binary(held, target_resource_id, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                                false -> search_held_lock_binary(held, target_resource_id, low_index, mid_index, remaining_steps - 1u64)
+                            transition held_before(mid, target) {
+                                true -> search_held_lock_binary(held, target, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> search_held_lock_binary(held, target, low_index, mid_index, remaining_steps - 1u64)
                             }
                         }
                     }
@@ -928,52 +902,19 @@ public machine insert_held_lock_fast(
     requires held_count <= held.length
     ensures result.new_len <= held.length
 {
-    transition held_count == 0u64 {
-        true -> {
-            transition held_count < held.length {
-                true -> {
-                    held[0u64] = incoming;
-                    SetOpOut { new_len: 1u64, changed: true }
-                },
-                false -> SetOpOut { new_len: 0u64, changed: false }
-            }
+    let append: bool = held_count == 0 || held_before(held[held_count - 1], incoming);
+    let lookup: ResourceSearchOutcome = match append {
+        true -> ResourceSearchOutcome { found: false, entry_index: held_count },
+        _ -> search_held_lock_binary(@held[..], incoming, 0, held_count, held_count)
+    };
+    transition {
+        lookup.found -> SetOpOut { new_len: held_count, changed: false, overflow: false },
+        held_count < held.length && lookup.entry_index <= held_count -> {
+            shift_held_locks_right(held, lookup.entry_index, held_count);
+            held[lookup.entry_index] = incoming;
+            SetOpOut { new_len: held_count + 1, changed: true, overflow: false }
         },
-        false -> {
-            let tail_index: u64 = held_count - 1u64;
-            let tail_id: u64 = held[tail_index].resource_id;
-            transition tail_id < incoming.resource_id {
-                true -> {
-                    transition held_count < held.length {
-                        true -> {
-                            held[held_count] = incoming;
-                            SetOpOut { new_len: held_count + 1u64, changed: true }
-                        },
-                        false -> SetOpOut { new_len: held_count, changed: false }
-                    }
-                },
-                false -> {
-                    transition tail_id == incoming.resource_id {
-                        true -> SetOpOut { new_len: held_count, changed: false },
-                        false -> {
-                            let lookup: ResourceSearchOutcome = search_held_lock_binary(@held[..], incoming.resource_id, 0u64, held_count, held_count);
-                            transition lookup.found {
-                                true -> SetOpOut { new_len: held_count, changed: false },
-                                false -> {
-                                    transition held_count < held.length && lookup.entry_index <= held_count {
-                                        true -> {
-                                            shift_held_locks_right(held, lookup.entry_index, held_count);
-                                            held[lookup.entry_index] = incoming;
-                                            SetOpOut { new_len: held_count + 1u64, changed: true }
-                                        },
-                                        false -> SetOpOut { new_len: held_count, changed: false }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        _ -> SetOpOut { new_len: held_count, changed: false, overflow: true }
     }
 }
 
@@ -1044,9 +985,9 @@ public machine record_definite_store_fast(
             transition store_count < stores.length {
                 true -> {
                     stores[0u64] = incoming;
-                    SetOpOut { new_len: 1u64, changed: true }
+                    SetOpOut { new_len: 1u64, changed: true, overflow: false }
                 },
-                false -> SetOpOut { new_len: 0u64, changed: false }
+                false -> SetOpOut { new_len: 0u64, changed: false, overflow: true }
             }
         },
         false -> {
@@ -1057,9 +998,9 @@ public machine record_definite_store_fast(
                     transition store_count < stores.length {
                         true -> {
                             stores[store_count] = incoming;
-                            SetOpOut { new_len: store_count + 1u64, changed: true }
+                            SetOpOut { new_len: store_count + 1u64, changed: true, overflow: false }
                         },
-                        false -> SetOpOut { new_len: store_count, changed: false }
+                        false -> SetOpOut { new_len: store_count, changed: false, overflow: true }
                     }
                 },
                 false -> {
@@ -1067,7 +1008,11 @@ public machine record_definite_store_fast(
                         true -> {
                             let scalar_changed: bool = stores[tail_index].scalar != incoming.scalar;
                             stores[tail_index] = incoming;
-                            SetOpOut { new_len: store_count, changed: scalar_changed }
+                            SetOpOut {
+                                new_len: store_count,
+                                changed: scalar_changed,
+                                overflow: false
+                            }
                         },
                         false -> {
                             let lookup: ResourceSearchOutcome = search_def_store_binary(@stores[..], incoming.resource_id, 0u64, store_count, store_count);
@@ -1075,16 +1020,20 @@ public machine record_definite_store_fast(
                                 true -> {
                                     let scalar_changed: bool = stores[lookup.entry_index].scalar != incoming.scalar;
                                     stores[lookup.entry_index] = incoming;
-                                    SetOpOut { new_len: store_count, changed: scalar_changed }
+                                    SetOpOut {
+                                        new_len: store_count,
+                                        changed: scalar_changed,
+                                        overflow: false
+                                    }
                                 },
                                 false -> {
                                     transition store_count < stores.length && lookup.entry_index <= store_count {
                                         true -> {
                                             shift_def_stores_right(stores, lookup.entry_index, store_count);
                                             stores[lookup.entry_index] = incoming;
-                                            SetOpOut { new_len: store_count + 1u64, changed: true }
+                                            SetOpOut { new_len: store_count + 1u64, changed: true, overflow: false }
                                         },
-                                        false -> SetOpOut { new_len: store_count, changed: false }
+                                        false -> SetOpOut { new_len: store_count, changed: false, overflow: true }
                                     }
                                 }
                             }
@@ -1138,26 +1087,35 @@ machine merge_held_locks_loop(
     terminates by out_buf.length - out_cursor
 {
     transition out_cursor >= out_buf.length {
-        true -> SetOpOut { new_len: out_cursor, changed: added_any },
+        true -> SetOpOut {
+                new_len: out_cursor,
+                changed: added_any,
+                overflow: existing_cursor < existing_count || incoming_cursor < incoming_count
+            },
         false -> {
             transition existing_cursor >= existing_count {
                 true -> {
                     let final_len: u64 = copy_held_range(incoming, incoming_cursor, incoming_count, out_buf, out_cursor);
                     SetOpOut {
                         new_len: final_len,
-                        changed: added_any || final_len > out_cursor
+                        changed: added_any || final_len > out_cursor,
+                        overflow: incoming_count - incoming_cursor > out_buf.length - out_cursor
                     }
                 },
                 false -> {
                     transition incoming_cursor >= incoming_count {
                         true -> {
                             let final_len: u64 = copy_held_range(existing, existing_cursor, existing_count, out_buf, out_cursor);
-                            SetOpOut { new_len: final_len, changed: added_any }
+                            SetOpOut {
+                                new_len: final_len,
+                                changed: added_any,
+                                overflow: existing_count - existing_cursor > out_buf.length - out_cursor
+                            }
                         },
                         false -> {
                             let cur_existing: HeldLock = existing[existing_cursor];
                             let cur_incoming: HeldLock = incoming[incoming_cursor];
-                            transition cur_existing.resource_id < cur_incoming.resource_id {
+                            transition held_before(cur_existing, cur_incoming) {
                                 true -> {
                                     out_buf[out_cursor] = cur_existing;
                                     merge_held_locks_loop(
@@ -1173,7 +1131,7 @@ machine merge_held_locks_loop(
                                     )
                                 },
                                 false -> {
-                                    transition cur_existing.resource_id == cur_incoming.resource_id {
+                                    transition same_hold(cur_existing, cur_incoming) {
                                         true -> {
                                             out_buf[out_cursor] = cur_existing;
                                             merge_held_locks_loop(
@@ -1214,7 +1172,8 @@ machine merge_held_locks_loop(
 }
 
 // O(N+M) two-pointer merge mirroring `lock_order::transfer::union_held`:
-// preserves `existing`'s condition on equal resource IDs and reports whether any new entry was added.
+// Both inputs are sorted sets of (resource, condition) pairs.
+// If overflow is true the output is incomplete and must not be used.
 public machine merge_held_locks_linear(
     existing: @[HeldLock],
     existing_count: u64,

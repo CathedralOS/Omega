@@ -1115,7 +1115,7 @@ machine private_progress(
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> one(src, efid, ens, enl, project, ts, prog, prov, ir, cs, b, mt, did, root),
-            _ -> |chk|::check_closed_progress(prog, b, root, cs)
+            _ -> |chk|::check_closed_progress_prov(prog, b, root, prov, cs)
         }
     }
     machine one(
@@ -1194,8 +1194,9 @@ public machine prepare_private_progress_prov(
     terminates?
 {
     prog.private_progress_checked = false;
+    prog.private_image.root = 0;
     let ok: bool = !prog.has_atomic_types || private_progress(src, efid, ens, enl, project, ts, prog, prov, ir, cs);
-    prog.private_progress_checked = prog.has_atomic_types && ok;
+    prog.private_progress_checked = prog.has_atomic_types && ok && prog.private_image.root != 0;
     ok
 }
 

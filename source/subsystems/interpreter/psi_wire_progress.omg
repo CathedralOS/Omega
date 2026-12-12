@@ -1,0 +1,353 @@
+// Saved Psi has no source-level progress certificate. At execution admission,
+// bound the number of atomic observations along any path through the selected
+// entry. Pure computation can loop. A block pays for every call and for the
+// more expensive branch. Neither a work budget nor a single terminating
+// schedule proves that a retry can make progress.
+use psi_wire_codec.omg as wire;
+
+const UNPROVED: u64 = 18446744073709551615u64;
+
+data Graph {
+    count: u64;
+    queue: [u16; 2048];
+    owner: [u16; 2048];
+    first: [u16; 2048];
+    second: [u16; 2048];
+    callee: [u16; 4096];
+    bound: [u64; 2048];
+}
+
+// Both levels are one-based. Empty slices never dispatch a row. Subtract
+// only after checking the lower bound, so even a malformed length cannot wrap.
+machine live_span(
+    first: u64,
+    count: u64,
+    live: u64
+) -> bool {
+    count == 0 || (first > 0 && first <= live && count - 1 <= live - first)
+}
+
+// The fast path scans just the live operations. Neither execution nor
+// re-encoding may follow a block or operation outside those tables.
+public machine live_layout(
+    module: @|wire|::PsiModule
+) -> bool {
+    module.op_count < |wire|::PSI_MAX_OPS && module.blk_count < |wire|::PSI_MAX_BLKS && module.machine_count < |wire|::PSI_MAX_MACHINES && machines(
+        module,
+        module.machine_count
+    ) && block_spans(module, module.blk_count)
+    machine machines(
+        module: @|wire|::PsiModule,
+        slot: u64
+    ) -> bool
+        requires slot < |wire|::PSI_MAX_MACHINES
+        terminates by slot
+    {
+        transition {
+            slot == 0 -> true,
+            !live_span(module.machine_first_blk[slot], module.machine_blk_count[slot], module.blk_count) -> false,
+            _ -> machines(module, slot - 1)
+        }
+    }
+    machine block_spans(
+        module: @|wire|::PsiModule,
+        slot: u64
+    ) -> bool
+        requires slot < |wire|::PSI_MAX_BLKS
+        terminates by slot
+    {
+        transition {
+            slot == 0 -> true,
+            !live_span(module.blk_first_op[slot], module.blk_op_count[slot], module.op_count) -> false,
+            _ -> block_spans(module, slot - 1)
+        }
+    }
+}
+
+machine observes(
+    module: @|wire|::PsiModule,
+    index: u64
+) -> bool
+    requires index < |wire|::PSI_MAX_OPS
+{
+    module.op_tag[index] == |wire|::P_OP_ATOMIC_ACCESS && ((module.op_imm[index] >> 8) & 15) != 2
+}
+
+machine has_observation(
+    module: @|wire|::PsiModule,
+    count: u64
+) -> bool
+    requires count < |wire|::PSI_MAX_OPS
+    terminates by count
+{
+    transition {
+        count == 0 -> false,
+        observes(module, count) -> true,
+        _ -> has_observation(module, count - 1)
+    }
+}
+
+// Use the interpreter's own lookup rules for sparse machine and block IDs.
+// Zero is reserved for the empty continuation, whose bound is always zero.
+machine schedule(
+    graph: @mutable Graph,
+    owner: u64,
+    block_slot: u64,
+    limit: u64
+) -> u16 {
+    let count: u64 = graph.count;
+    match {
+        owner == 0 || owner >= 2048 || block_slot == 0 || block_slot > limit || block_slot >= 2048 -> 0,
+        graph.owner[block_slot] == owner as u16 -> block_slot as u16,
+        graph.owner[block_slot] != 0 || count >= 2047 -> 0,
+        _ -> {
+            graph.owner[block_slot] = owner as u16;
+            graph.queue[count] = block_slot as u16;
+            graph.count = count + 1;
+            block_slot as u16
+        }
+    }
+}
+
+machine entry(
+    module: @|wire|::PsiModule,
+    graph: @mutable Graph,
+    machine_id: u64
+) -> u16 {
+    let owner: u64 = |wire|::find_machine_slot(module, machine_id);
+    match owner > 0 && owner < 2048 && module.machine_blk_count[owner] > 0 {
+        true -> schedule(graph, owner, module.machine_first_blk[owner], module.blk_count),
+        false -> 0
+    }
+}
+
+// Charge a task's entire body at the start, even when its parent never
+// joins it. This overestimates attempts that fail or are later cancelled.
+machine enters_body(
+    tag: u8
+) -> bool {
+    tag == |wire|::P_OP_CALL || tag == |wire|::P_OP_CALL_UNIT || tag == |wire|::P_OP_TASK_START
+}
+
+machine calls(
+    module: @|wire|::PsiModule,
+    graph: @mutable Graph,
+    start: u64,
+    count: u64
+) -> bool
+    requires count <= 4096
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        start == 0 || start >= 4096 || start > module.op_count -> false,
+        _ -> {
+            let tag: u8 = module.op_tag[start];
+            // The wire format retains no checked set of dynamic targets.
+            let known: bool = match {
+                tag == |wire|::P_OP_CALL_MACHINE -> false,
+                // Activation crossing IDs do not identify checked worker bodies.
+                tag == |wire|::P_OP_OWNED_ACT && ((module.op_imm[start] >> 8) & 255) != 0 -> false,
+                enters_body(tag) -> {
+                    let target: u16 = entry(module, graph, module.op_arg0[start]);
+                    graph.callee[start] = target;
+                    target != 0
+                },
+                _ -> true
+            };
+            transition known {
+                true -> calls(module, graph, start + 1, count - 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine successors(
+    module: @|wire|::PsiModule,
+    graph: @mutable Graph,
+    owner: u64,
+    block_slot: u64
+) -> bool
+    requires owner < 2048, block_slot < 2048
+{
+    let tag: u8 = module.blk_term_tag[block_slot];
+    match {
+        tag == |wire|::P_TERM_JUMP || tag == |wire|::P_TERM_COND -> {
+            let target: u64 = match tag == |wire|::P_TERM_JUMP {
+                true -> module.blk_term_arg0[block_slot],
+                false -> module.blk_term_arg1[block_slot]
+            };
+            let first: u16 = schedule(graph, owner, |wire|::find_block_slot(module, owner, target), module.blk_count);
+            graph.first[block_slot] = first;
+            match tag == |wire|::P_TERM_COND {
+                true -> {
+                    let second: u16 = schedule(graph, owner, |wire|::find_block_slot(module, owner, module.blk_term_arg2[block_slot]), module.blk_count);
+                    graph.second[block_slot] = second;
+                    first != 0 && second != 0
+                },
+                false -> first != 0
+            }
+        },
+        _ -> tag == |wire|::P_TERM_RETURN || tag == |wire|::P_TERM_RETURN_UNIT || tag == |wire|::P_TERM_EXIT || tag == |wire|::P_TERM_CRASH
+    }
+}
+
+machine collect(
+    module: @|wire|::PsiModule,
+    graph: @mutable Graph,
+    index: u64
+) -> bool
+    requires index <= 2048
+    terminates by 2048u64 - index
+{
+    transition {
+        index == graph.count -> true,
+        index >= 2048 -> false,
+        _ -> {
+            let block_slot: u64 = graph.queue[index] as u64;
+            transition block_slot < 2048 {
+                true -> {
+                    let owner: u64 = graph.owner[block_slot] as u64;
+                    let count: u64 = module.blk_op_count[block_slot];
+                    transition count <= 4096 && owner < 2048 && calls(module, graph, module.blk_first_op[block_slot], count) && successors(
+                            module,
+                            graph,
+                            owner,
+                            block_slot
+                        ) {
+                        true -> collect(module, graph, index + 1),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine charge(
+    total: u64,
+    extra: u64
+) -> u64 {
+    match extra < UNPROVED - total {
+        true -> total + extra,
+        false -> UNPROVED
+    }
+}
+
+machine block_cost(
+    module: @|wire|::PsiModule,
+    graph: @Graph,
+    start: u64,
+    count: u64,
+    total: u64
+) -> u64
+    requires count <= 4096
+    terminates by count
+{
+    transition {
+        count == 0 -> total,
+        total == UNPROVED || start >= 4096 -> UNPROVED,
+        _ -> {
+            let target: u64 = graph.callee[start] as u64;
+            let extra: u64 = match {
+                observes(module, start) -> 1,
+                target < 2048 -> graph.bound[target],
+                _ -> UNPROVED
+            };
+            block_cost(module, graph, start + 1, count - 1, charge(total, extra))
+        }
+    }
+}
+
+// Status 0 is stable, 1 requests another pass and 2 refuses admission.
+machine sweep(
+    module: @|wire|::PsiModule,
+    graph: @mutable Graph,
+    remaining: u64,
+    changed: u8
+) -> u8
+    requires remaining <= 2048
+    terminates by remaining
+{
+    transition remaining > 0 {
+        true -> {
+            let block_slot: u64 = graph.queue[remaining - 1] as u64;
+            let total: u64 = cost(module, graph, block_slot);
+            transition {
+                block_slot == 0 || block_slot >= 2048 || total == UNPROVED -> 2,
+                _ -> {
+                    let status: u8 = match total != graph.bound[block_slot] {
+                        true -> 1,
+                        false -> changed
+                    };
+                    graph.bound[block_slot] = total;
+                    sweep(module, graph, remaining - 1, status)
+                }
+            }
+        },
+        false -> changed
+    }
+    machine cost(
+        module: @|wire|::PsiModule,
+        graph: @Graph,
+        block_slot: u64
+    ) -> u64 {
+        transition block_slot < 2048 {
+            true -> {
+                let first: u64 = graph.first[block_slot] as u64;
+                let second: u64 = graph.second[block_slot] as u64;
+                let count: u64 = module.blk_op_count[block_slot];
+                match first < 2048 && second < 2048 && count <= 4096 {
+                    true -> {
+                        let suffix: u64 = match graph.bound[first] > graph.bound[second] {
+                            true -> graph.bound[first],
+                            false -> graph.bound[second]
+                        };
+                        block_cost(module, graph, module.blk_first_op[block_slot], count, suffix)
+                    },
+                    false -> UNPROVED
+                }
+            },
+            false -> UNPROVED
+        }
+    }
+}
+
+machine settle(
+    module: @|wire|::PsiModule,
+    graph: @mutable Graph,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let count: u64 = graph.count;
+    transition count < 2048 {
+        true -> {
+            let status: u8 = sweep(module, graph, count, 0);
+            transition {
+                status == 0 -> true,
+                status == 1 && remaining > 0 -> settle(module, graph, remaining - 1),
+                _ -> false
+            }
+        },
+        false -> false
+    }
+}
+
+public machine observations_bounded(
+    module: @|wire|::PsiModule
+) -> bool {
+    match {
+        module.op_count >= |wire|::PSI_MAX_OPS || !live_layout(module) || !|wire|::progress_entry_matches(module) -> false,
+        !has_observation(module, module.op_count) -> true,
+        _ -> analyze(module)
+    }
+    machine analyze(
+        module: @|wire|::PsiModule
+    ) -> bool {
+        mutable graph: Graph;
+        entry(module, @mutable graph, module.entry_machine_id) != 0 && collect(module, @mutable graph, 0) && settle(module, @mutable graph, module.blk_count)
+    }
+}

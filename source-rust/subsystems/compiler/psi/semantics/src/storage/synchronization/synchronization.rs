@@ -35,7 +35,7 @@ pub use spin::{SpinWait, spin_wait};
 /// Compact, copyable scalar tracked by synchronization and progress analysis.
 /// Atomic cells and synchronization conditions operate on fixed machine-sized
 /// scalars, never on arbitrary-width multiword values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Scalar {
     Boolean(bool),
     Integer {

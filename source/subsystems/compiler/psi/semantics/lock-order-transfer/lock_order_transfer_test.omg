@@ -114,11 +114,12 @@ public machine test_purely_owned_and_sorted_set_ops()
         |lot|::HeldLock { resource_id: 4u64, condition: 15u64 }
     ];
     let u1: |lot|::SetOpOut = |lot|::union_held_locks(@mutable held[..], 2u64, @incoming[..]);
-    require_true(u1.changed && u1.new_len == 4u64);
+    require_true(u1.changed && u1.new_len == 5u64);
     require_true(held[0u64].resource_id == 1u64 && held[1u64].resource_id == 2u64 && held[2u64].resource_id == 4u64 && held[3u64].resource_id == 5u64);
+    require_true(held[3].condition == 20 && held[4].resource_id == 5 && held[4].condition == 99);
     // Re-unioning same slice reports changed == false
-    let u2: |lot|::SetOpOut = |lot|::union_held_locks(@mutable held[..], 4u64, @incoming[..]);
-    require_true(!u2.changed && u2.new_len == 4u64);
+    let u2: |lot|::SetOpOut = |lot|::union_held_locks(@mutable held[..], u1.new_len, @incoming[..]);
+    require_true(!u2.overflow && !u2.changed && u2.new_len == 5u64);
 
     // Sorted two-pointer store intersection
     mutable dst_stores: [|lot|::DefStore; 3] = [
@@ -226,11 +227,13 @@ public machine test_fast_held_store_inserts_and_linear_merge()
     require_true(r2.new_len == 2u64 && r2.changed);
     let r3: |lot|::SetOpOut = |lot|::insert_held_lock_fast(@mutable held[..], r2.new_len, |lot|::HeldLock { resource_id: 10u64, condition: 3u64 });
     require_true(r3.new_len == 3u64 && r3.changed);
-    // Duplicate resource_id preserves original condition and reports changed == false.
+    // A different release condition on the same resource is a new fact.
     let r4: |lot|::SetOpOut = |lot|::insert_held_lock_fast(@mutable held[..], r3.new_len, |lot|::HeldLock { resource_id: 20u64, condition: 99u64 });
-    require_true(r4.new_len == 3u64 && !r4.changed && held[1u64].condition == 1u64);
+    require_true(r4.new_len == 4 && r4.changed && held[1].condition == 1 && held[2].condition == 99);
+    let again: |lot|::SetOpOut = |lot|::insert_held_lock_fast(@mutable held[..], r4.new_len, |lot|::HeldLock { resource_id: 20, condition: 1 });
+    require_true(!again.changed && again.new_len == 4);
 
-    // Linear merge parity with union_held_locks: merges [10, 20, 40] with [5, 20(cond=77), 30, 50].
+    // Linear merge parity with union_held_locks: merges [10, 20, 20, 40] with [5, 20(cond=77), 30, 50].
     let incoming: [|lot|::HeldLock; 4] = [
         |lot|::HeldLock { resource_id: 5u64, condition: 5u64 },
         |lot|::HeldLock { resource_id: 20u64, condition: 77u64 },
@@ -248,10 +251,11 @@ public machine test_fast_held_store_inserts_and_linear_merge()
         zero_held
     ];
     let merge_result: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@held[..], r4.new_len, @incoming[..], 4u64, @mutable merged[..]);
-    require_true(merge_result.new_len == 6u64 && merge_result.changed);
+    require_true(merge_result.new_len == 8u64 && merge_result.changed);
     require_true(merged[0u64].resource_id == 5u64 && merged[1u64].resource_id == 10u64);
     require_true(merged[2u64].resource_id == 20u64 && merged[2u64].condition == 1u64);
-    require_true(merged[3u64].resource_id == 30u64 && merged[4u64].resource_id == 40u64 && merged[5u64].resource_id == 50u64);
+    require_true(merged[3].resource_id == 20 && merged[3].condition == 77 && merged[4].resource_id == 20 && merged[4].condition == 99);
+    require_true(merged[5].resource_id == 30 && merged[6].resource_id == 40 && merged[7].resource_id == 50);
 
     // Merging a subset reports changed == false.
     mutable subset_output: [|lot|::HeldLock; 8] = [
@@ -265,7 +269,7 @@ public machine test_fast_held_store_inserts_and_linear_merge()
         zero_held
     ];
     let subset_result: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@merged[..], merge_result.new_len, @held[..], r4.new_len, @mutable subset_output[..]);
-    require_true(!subset_result.changed && subset_result.new_len == 6u64);
+    require_true(!subset_result.overflow && !subset_result.changed && subset_result.new_len == 8u64);
 
     // record_definite_store_fast: ascending append, out-of-order insert, and in-place scalar overwrite.
     let zero_store: |lot|::DefStore = |lot|::DefStore { resource_id: 0u64, scalar: 0u64 };
@@ -274,4 +278,110 @@ public machine test_fast_held_store_inserts_and_linear_merge()
     let s2: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], s1.new_len, |lot|::DefStore { resource_id: 10u64, scalar: 2u64 });
     let s3: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], s2.new_len, |lot|::DefStore { resource_id: 20u64, scalar: 9u64 });
     require_true(s3.new_len == 2u64 && s3.changed && stores[0u64].resource_id == 10u64 && stores[1u64].scalar == 9u64);
+}
+
+// Reversing the predecessors must preserve both ways this resource can be
+// held. If the buffer is full, a different condition cannot look stable.
+public machine test_held_join_conditions_and_capacity()
+    satisfies LockOrderTransferTests::run
+    crashes? Trap
+{
+    let a: |lot|::HeldLock = |lot|::HeldLock { resource_id: 9, condition: 0 };
+    let b: |lot|::HeldLock = |lot|::HeldLock { resource_id: 9, condition: 1 };
+    let left: [|lot|::HeldLock; 1] = [a];
+    let right: [|lot|::HeldLock; 1] = [b];
+    mutable joined: [|lot|::HeldLock; 2] = [b, b];
+    let first: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@left[..], 1, @right[..], 1, @mutable joined[..]);
+    require_true(!first.overflow && first.changed && first.new_len == 2 && joined[0].condition == 0 && joined[1].condition == 1);
+    let second: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@right[..], 1, @left[..], 1, @mutable joined[..]);
+    require_true(!second.overflow && second.changed && second.new_len == 2 && joined[0].condition == 0 && joined[1].condition == 1);
+    let stable: |lot|::SetOpOut = |lot|::union_held_locks(@mutable joined[..], 2, @left[..]);
+    require_true(!stable.overflow && !stable.changed && stable.new_len == 2);
+    mutable small: [|lot|::HeldLock; 1] = [a];
+    let duplicate: |lot|::SetOpOut = |lot|::insert_held_lock_fast(@mutable small[..], 1, a);
+    require_true(!duplicate.overflow && !duplicate.changed);
+    let dropped: |lot|::SetOpOut = |lot|::union_held_locks(@mutable small[..], 1, @right[..]);
+    require_true(dropped.overflow && small[0].condition == 0);
+    let short: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@right[..], 1, @left[..], 1, @mutable small[..]);
+    require_true(short.overflow);
+    let copy: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@joined[..], 2, @left[..], 0, @mutable small[..]);
+    require_true(copy.overflow);
+    let incoming_tail: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@left[..], 0, @joined[..], 2, @mutable small[..]);
+    require_true(incoming_tail.overflow);
+    mutable stores: [|lot|::DefStore; 1] = [|lot|::DefStore { resource_id: 9, scalar: 0 }];
+    let replace: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], 1, |lot|::DefStore { resource_id: 9, scalar: 1 });
+    require_true(!replace.overflow && replace.changed && stores[0].scalar == 1);
+    let excess: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], 1, |lot|::DefStore { resource_id: 10, scalar: 1 });
+    require_true(excess.overflow && stores[0].resource_id == 9);
+}
+
+// Independent six-bit oracle. Each pair of bits denotes two different
+// conditions on the same cell. Exercise all 64 x 64 predecessor pairs.
+public machine test_held_join_all_subsets()
+    satisfies LockOrderTransferTests::run
+    crashes? Trap
+{
+    check_pair(0)
+    machine check_pair(
+        pair: u64
+    )
+        requires pair <= 4096
+        crashes? Trap
+        terminates by 4096u64 - pair
+    {
+        transition pair < 4096 {
+            true -> {
+                let x: u64 = pair & 63;
+                let y: u64 = pair >> 6;
+                mutable left: [|lot|::HeldLock; 6];
+                mutable right: [|lot|::HeldLock; 6];
+                mutable expected: [|lot|::HeldLock; 6];
+                mutable out: [|lot|::HeldLock; 6];
+                let n: u64 = fill(@mutable left, x, 0, 0);
+                let m: u64 = fill(@mutable right, y, 0, 0);
+                let count: u64 = fill(@mutable expected, x | y, 0, 0);
+                let added: bool = (x | y) != x;
+                let merged: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@left[..], n, @right[..], m, @mutable out[..]);
+                require_true(!merged.overflow && merged.changed == added && merged.new_len == count && agrees(@out, @expected, count));
+                let joined: |lot|::SetOpOut = |lot|::union_held_locks(@mutable left[..], n, @right[0..m]);
+                require_true(!joined.overflow && joined.changed == added && joined.new_len == count && agrees(@left, @expected, count));
+                check_pair(pair + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+    machine fill(
+        items: @mutable [|lot|::HeldLock; 6],
+        bits: u64,
+        i: u64,
+        n: u64
+    ) -> u64
+        requires i <= 6, n <= 6
+        ensures result <= 6
+        terminates by 6u64 - i
+    {
+        transition {
+            i >= 6 || n >= 6 -> n,
+            (bits & 1) == 0 -> fill(items, bits >> 1, i + 1, n),
+            _ -> {
+                items[n] = |lot|::HeldLock { resource_id: i >> 1, condition: i & 1 };
+                fill(items, bits >> 1, i + 1, n + 1)
+            }
+        }
+    }
+    machine agrees(
+        items: @[|lot|::HeldLock; 6],
+        expected: @[|lot|::HeldLock; 6],
+        n: u64
+    ) -> bool
+        requires n <= 6
+        terminates by n
+    {
+        transition {
+            n == 0 -> true,
+            items[n - 1].resource_id != expected[n - 1].resource_id || items[n - 1].condition != expected[n - 1].condition -> false,
+            _ -> agrees(items, expected, n - 1)
+        }
+    }
 }

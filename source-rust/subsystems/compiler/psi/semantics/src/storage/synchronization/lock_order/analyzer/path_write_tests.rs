@@ -358,3 +358,72 @@
             "empty blocked_on (conditional non-blocking write) must reject"
         );
     }
+
+#[test]
+fn possible_entry_does_not_prove_an_interrupt_window_in_a_helper() {
+    let no_boundary = |_: BoundaryMachineId| None;
+    let mut module = fallible_then_store_module(false);
+    let caller = MachineId::new(1).unwrap();
+    let helper = MachineId::new(2).unwrap();
+    let mut analyzer = Analyzer::new(&module, &no_boundary);
+    for id in [helper, caller] {
+        let body = analyzer
+            .summarize_machine(id, MaskState::MayUnmasked)
+            .unwrap();
+        assert!(
+            !body.summary.definitely_enables_interrupts,
+            "an unknown incoming mask cannot stand in for an enable"
+        );
+    }
+
+    let control = |id, kind| {
+        Operation::unsuspended(
+            OperationId::new(id).unwrap(),
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: None,
+                event: RegisterAccessEvent::InterruptControl { kind },
+            },
+        )
+    };
+    module.machines[1].blocks[0]
+        .operations
+        .push(control(4, AsmInterruptControlKind::Enable));
+    let mut analyzer = Analyzer::new(&module, &no_boundary);
+    for id in [helper, caller] {
+        let body = analyzer.summarize_machine(id, MaskState::Masked).unwrap();
+        assert!(body.summary.definitely_enables_interrupts);
+        assert!(body.summary.unmasked_on_return);
+    }
+    module.machines[1].blocks[0]
+        .operations
+        .push(control(5, AsmInterruptControlKind::Disable));
+    let mut analyzer = Analyzer::new(&module, &no_boundary);
+    for id in [helper, caller] {
+        let body = analyzer.summarize_machine(id, MaskState::Masked).unwrap();
+        assert!(body.summary.definitely_enables_interrupts);
+        assert!(body.summary.masks_on_return);
+        assert!(!body.summary.unmasked_on_return);
+    }
+}
+
+#[test]
+fn interrupt_join_and_return_require_unanimous_evidence() {
+    use MaskState::{Masked, MayUnmasked, Unmasked};
+    for left in [Masked, MayUnmasked, Unmasked] {
+        for right in [Masked, MayUnmasked, Unmasked] {
+            let known_off = left == Masked && right == Masked;
+            let known_on = left == Unmasked && right == Unmasked;
+            let joined = left.join(right);
+            assert_eq!(joined == Masked, known_off);
+            assert_eq!(joined == Unmasked, known_on);
+            assert_eq!(MaskState::on_return(known_off, known_on), joined);
+        }
+    }
+    assert_eq!(MaskState::on_return(true, true), MayUnmasked);
+    let only_disables = LockOrderSummary {
+        masks_on_return: true,
+        ..LockOrderSummary::default()
+    };
+    assert!(only_disables.has_nontrivial_summary());
+}

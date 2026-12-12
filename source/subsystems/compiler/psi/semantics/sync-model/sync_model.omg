@@ -27,6 +27,9 @@ public const STEP_ACQUIRE_CAPACITY: u64 = 2u64;
 public const STEP_WAIT_SIGNAL: u64 = 3u64;
 public const STEP_WAIT_ALTERNATIVE: u64 = 4u64;
 public const STEP_OPAQUE_UNKNOWN: u64 = 5u64;
+// The compact protocol interface encodes sets of signal IDs in target_id.
+public const STEP_ENABLE_MASK: u64 = 6u64;
+public const STEP_WAIT_MASK: u64 = 7u64;
 
 public const U64_MAX: u64 = 18446744073709551615u64;
 
@@ -421,6 +424,11 @@ public machine masked_subgraph_is_acyclic(
     }
 }
 
+machine unproved(
+) -> SyncFailure {
+    SyncFailure { cause: CAUSE_UNPROVED, machine_id: 0u64, operation_id: 0u64 }
+}
+
 // --- Lock-order acyclicity over conflict matrix (kernel.rs Check 1) ---
 
 machine nodes_conflict(
@@ -438,10 +446,11 @@ machine nodes_conflict(
                     match node_count <= 256u64 {
                         false -> false,
                         true -> {
-                            let idx: u64 = a * node_count + b;
-                            match idx < conflicts_flat.length {
-                                true -> conflicts_flat[idx],
-                                false -> false
+                            let forward: u64 = a * node_count + b;
+                            let reverse: u64 = b * node_count + a;
+                            match forward < conflicts_flat.length && reverse < conflicts_flat.length {
+                                true -> conflicts_flat[forward] || conflicts_flat[reverse],
+                                false -> true
                             }
                         }
                     }
@@ -462,13 +471,17 @@ machine check_self_conflicts_loop(
         false -> failure_ok(),
         true -> {
             let e: LockOrderEdgeRow = edges[idx];
-            match nodes_conflict(node_count, conflicts_flat, e.before_node, e.after_node) {
-                true -> SyncFailure {
-                        cause: CAUSE_DEADLOCK,
-                        machine_id: e.machine_id,
-                        operation_id: e.operation_id
-                    },
-                false -> check_self_conflicts_loop(node_count, conflicts_flat, edges, idx + 1u64)
+            match e.before_node >= node_count || e.after_node >= node_count {
+                true -> unproved(),
+                false ->
+                    match nodes_conflict(node_count, conflicts_flat, e.before_node, e.after_node) {
+                        true -> SyncFailure {
+                                cause: CAUSE_DEADLOCK,
+                                machine_id: e.machine_id,
+                                operation_id: e.operation_id
+                            },
+                        false -> check_self_conflicts_loop(node_count, conflicts_flat, edges, idx + 1u64)
+                    }
             }
         }
     }
@@ -561,20 +574,24 @@ machine lock_dfs_loop(
     terminates by 256000002u64 * white_count + stack_rem
 {
     match stack_len == 0u64 || stack_rem == 0u64 {
-        true -> failure_ok(),
+        true ->
+            match stack_len == 0u64 {
+                true -> failure_ok(),
+                false -> unproved()
+            },
         false -> {
             let top: u64 = stack_len - 1u64;
             let u: u64 = stack_node[top];
             let cur_edge: u64 = stack_edge[top];
             let cur_alias: u64 = stack_alias[top];
             match cur_edge <= edges.length && cur_alias <= node_count {
-                false -> failure_ok(),
+                false -> unproved(),
                 true -> {
                     let step: LockTargetStep = find_lock_target_loop(node_count, conflicts_flat, edges, u, cur_edge, cur_alias);
                     match step.found {
                         false ->
                             match u < color.length {
-                                false -> failure_ok(),
+                                false -> unproved(),
                                 true -> {
                                     color[u] = 2u64;
                                     lock_dfs_loop(
@@ -596,7 +613,7 @@ machine lock_dfs_loop(
                             stack_alias[top] = step.next_alias;
                             let v: u64 = step.target_node;
                             match v < color.length {
-                                false -> failure_ok(),
+                                false -> unproved(),
                                 true -> {
                                     let cv: u64 = color[v];
                                     match cv == 1u64 {
@@ -609,12 +626,12 @@ machine lock_dfs_loop(
                                             match cv == 0u64 && stack_len < stack_node.length {
                                                 true ->
                                                     match white_count > 0u64 && stack_rem + 256u64 * edges.length <= 66000000000u64 {
-                                                        false -> failure_ok(),
+                                                        false -> unproved(),
                                                         true -> {
                                                             let next_w: u64 = white_count - 1u64;
                                                             let next_s: u64 = stack_rem + 256u64 * edges.length;
                                                             match 256000002u64 * next_w + next_s < 256000002u64 * white_count + stack_rem {
-                                                                false -> failure_ok(),
+                                                                false -> unproved(),
                                                                 true -> {
                                                                     color[v] = 1u64;
                                                                     stack_node[stack_len] = v;
@@ -682,7 +699,7 @@ machine lock_roots_loop(
         false -> failure_ok(),
         true ->
             match start < color.length && stack_node.length > 0u64 {
-                false -> failure_ok(),
+                false -> unproved(),
                 true ->
                     match color[start] != 0u64 {
                         true -> lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, start + 1u64),
@@ -724,20 +741,22 @@ public machine check_lock_order_acyclic(
 ) -> SyncFailure
     requires stack_node.length == stack_edge.length && stack_node.length == stack_alias.length
 {
-    let self_check: SyncFailure = check_self_conflicts_loop(node_count, conflicts_flat, edges, 0u64);
-    match self_check.cause != CAUSE_OK {
-        true -> self_check,
+    match edges.length == 0u64 {
+        true -> failure_ok(),
         false ->
-            match edges.length < 2u64 {
-                true -> failure_ok(),
-                false ->
-                    match node_count <= 256u64 && edges.length <= 1000000u64 {
-                        false -> failure_ok(),
-                        true -> {
+            match node_count <= 256u64 && edges.length <= 1000000u64 && node_count * node_count <= conflicts_flat.length && node_count <= color.length
+                    && node_count <= stack_node.length {
+                false -> unproved(),
+                true -> {
+                    let self_check: SyncFailure = check_self_conflicts_loop(node_count, conflicts_flat, edges, 0u64);
+                    match self_check.cause != CAUSE_OK || edges.length == 1u64 {
+                        true -> self_check,
+                        false -> {
                             clear_u64_loop(color, 0u64);
                             lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, 0u64)
                         }
                     }
+                }
             }
     }
 }
@@ -977,7 +996,7 @@ machine verify_all_waits_loop(
                                 p.wait_start,
                                 p.wait_start + p.wait_len
                             ),
-                        false -> failure_ok()
+                        false -> unproved()
                     };
                     match fail.cause != CAUSE_OK {
                         true -> fail,
@@ -1066,6 +1085,48 @@ machine any_alt_signal_enabled(
     }
 }
 
+machine enable_mask(
+    mask: u64,
+    enabled: @mutable [bool],
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+{
+    match bit < 64u64 && bit < enabled.length && mask != 0u64 {
+        false -> {
+        },
+        true -> {
+            match (mask & 1u64) != 0u64 {
+                true -> {
+                    enabled[bit] = true;
+                },
+                false -> {
+                }
+            };
+            enable_mask(mask >> 1u64, enabled, bit + 1u64)
+        }
+    }
+}
+
+machine mask_ready(
+    mask: u64,
+    enabled: @[bool],
+    bit: u64
+) -> bool
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+{
+    match bit < 64u64 && bit < enabled.length && mask != 0u64 {
+        false -> false,
+        true ->
+            match (mask & 1u64) != 0u64 && enabled[bit] {
+                true -> true,
+                false -> mask_ready(mask >> 1u64, enabled, bit + 1u64)
+            }
+    }
+}
+
 data AdvanceResult [copy] {
     next_pc: u64;
     progressed: bool;
@@ -1130,18 +1191,22 @@ machine advance_participant_loop(
                                 true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true),
                                 false -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
                             },
-                        4u64 -> {
-                            let sig_ready: bool = match st.alt_signal_start <= alt_signals.length && st.alt_signal_len <= alt_signals.length - st.alt_signal_start {
-                                true -> any_alt_signal_enabled(alt_signals, @enabled[..], st.alt_signal_start, st.alt_signal_start + st.alt_signal_len),
-                                false -> false
-                            };
-                            let timeout_ready: bool = st.has_timeout_pool && st.timeout_pool_id < available.length && available[st.timeout_pool_id] > 0u64;
-                            match sig_ready || timeout_ready {
-                                true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true),
-                                false -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
-                            }
+                        6u64 -> {
+                            enable_mask(st.target_id, enabled, 0u64);
+                            advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
                         },
-                        _ -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
+                        _ ->
+                            match st.kind == STEP_WAIT_ALTERNATIVE || st.kind == STEP_WAIT_MASK {
+                                false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
+                                true -> {
+                                    let sig_ready: bool = signal_ready(st, @enabled[..], alt_signals);
+                                    let timeout_ready: bool = st.has_timeout_pool && st.timeout_pool_id < available.length && available[st.timeout_pool_id] > 0u64;
+                                    match sig_ready || timeout_ready {
+                                        true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true),
+                                        false -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
+                                    }
+                                }
+                            }
                     }
                 }
             }
@@ -1242,9 +1307,10 @@ machine classify_stuck_step(
         false -> acc,
         true -> {
             let st: ProtocolStepRow = steps[step_start + cur_pc];
-            let is_cap: bool = st.kind == STEP_ACQUIRE_CAPACITY || (st.kind == STEP_WAIT_ALTERNATIVE && st.has_timeout_pool);
-            let is_circ: bool = st.kind == STEP_WAIT_SIGNAL || (st.kind == STEP_WAIT_ALTERNATIVE && !st.has_timeout_pool);
-            let is_unk: bool = st.kind == STEP_OPAQUE_UNKNOWN;
+            let alternative: bool = st.kind == STEP_WAIT_ALTERNATIVE || st.kind == STEP_WAIT_MASK;
+            let is_cap: bool = st.kind == STEP_ACQUIRE_CAPACITY || (alternative && st.has_timeout_pool);
+            let is_circ: bool = st.kind == STEP_WAIT_SIGNAL || (alternative && !st.has_timeout_pool);
+            let is_unk: bool = !is_cap && !is_circ;
             let next_cap: SyncFailure = match is_cap && acc.cap.cause == CAUSE_OK {
                 true -> SyncFailure {
                         cause: CAUSE_CAPACITY_EXHAUSTED,
@@ -1298,6 +1364,355 @@ machine classify_stuck_loop(
     }
 }
 
+// A single successful sweep cannot exclude a different order of acquisition.
+// At a terminal stop, each peer has either finished or is parked at a wait.
+// Charge its largest possible hold once, including permits retained on exit.
+// Once a pool is proved, its waits cannot be terminal stops for other pools.
+machine released_balance(
+    held: u64,
+    count: u64
+) -> u64 {
+    match held >= count {
+        true -> held - count,
+        false -> 0u64
+    }
+}
+
+machine signal_ready(
+    st: ProtocolStepRow,
+    enabled: @[bool],
+    alt: @[u64]
+) -> bool {
+    match st.kind == STEP_WAIT_SIGNAL {
+        true -> st.target_id < enabled.length && enabled[st.target_id],
+        false ->
+            match st.kind == STEP_WAIT_MASK {
+                true -> mask_ready(st.target_id, enabled, 0u64),
+                false ->
+                    st.kind == STEP_WAIT_ALTERNATIVE && st.alt_signal_start <= alt.length && st.alt_signal_len <= alt.length - st.alt_signal_start
+                        && any_alt_signal_enabled(alt, enabled, st.alt_signal_start, st.alt_signal_start + st.alt_signal_len)
+            }
+    }
+}
+
+data Request [copy] {
+    owner: u64;
+    pc: u64;
+    pool: u64;
+}
+
+// Exclude a peer's suffix only when a mandatory signal cannot have been
+// published before this request. All other participants may have run ahead.
+machine may_publish(
+    parts: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    req: Request,
+    signal: u64,
+    i: u64
+) -> bool
+    requires i <= parts.length
+    terminates by parts.length - i
+{
+    match i < parts.length {
+        false -> false,
+        true -> {
+            let p: ParticipantProtocolRow = parts[i];
+            let end: u64 = match i == req.owner {
+                true -> req.pc,
+                false -> p.step_len
+            };
+            match publishes(steps, p.step_start, end, signal, 0u64) {
+                true -> true,
+                false -> may_publish(parts, steps, req, signal, i + 1u64)
+            }
+        }
+    }
+    machine publishes(
+        steps: @[ProtocolStepRow],
+        start: u64,
+        end: u64,
+        signal: u64,
+        j: u64
+    ) -> bool
+        requires j <= end
+        terminates by end - j
+    {
+        match j < end && start <= steps.length && j < steps.length - start {
+            false -> false,
+            true -> {
+                let st: ProtocolStepRow = steps[start + j];
+                match (st.kind == STEP_ENABLE_SIGNAL && st.target_id == signal) || (st.kind == STEP_ENABLE_MASK && signal < 64u64 && (st.target_id & (1u64 << signal)) != 0u64) {
+                    true -> true,
+                    false -> publishes(steps, start, end, signal, j + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine peak_hold(
+    parts: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    enabled: @[bool],
+    alt: @[u64],
+    proved: @[u64],
+    req: Request,
+    p: ParticipantProtocolRow,
+    j: u64,
+    held: u64,
+    peak: u64
+) -> u64
+    requires j <= p.step_len
+    terminates by p.step_len - j
+{
+    let high: u64 = match held > peak {
+        true -> held,
+        false -> peak
+    };
+    match j < p.step_len && p.step_start <= steps.length && j < steps.length - p.step_start {
+        false -> high,
+        true -> {
+            let st: ProtocolStepRow = steps[p.step_start + j];
+            let acquire: bool = st.kind == STEP_ACQUIRE_CAPACITY && st.permits != 0u64;
+            let waits: bool = (st.kind == STEP_WAIT_SIGNAL || st.kind == STEP_WAIT_ALTERNATIVE || st.kind == STEP_WAIT_MASK) && !signal_ready(st, enabled, alt);
+            let parked: bool = (acquire && !(st.target_id < proved.length && proved[st.target_id] != 0u64)) || (waits && !((st.kind == STEP_WAIT_ALTERNATIVE
+                || st.kind == STEP_WAIT_MASK) && st.has_timeout_pool && st.timeout_pool_id < proved.length && proved[st.timeout_pool_id] != 0u64))
+                || st.kind == STEP_OPAQUE_UNKNOWN;
+            let next_peak: u64 = match parked {
+                true -> high,
+                false -> peak
+            };
+            match waits && st.kind == STEP_WAIT_SIGNAL && !may_publish(parts, steps, req, st.target_id, 0u64) {
+                true -> high,
+                false -> {
+                    let next: u64 = match st.target_id == req.pool {
+                        false -> held,
+                        true ->
+                            match st.kind {
+                                2u64 -> saturating_add(held, st.permits),
+                                1u64 -> released_balance(held, st.permits),
+                                _ -> held
+                            }
+                    };
+                    peak_hold(parts, steps, enabled, alt, proved, req, p, j + 1u64, next, next_peak)
+                }
+            }
+        }
+    }
+}
+
+machine fits_peers(
+    parts: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    enabled: @[bool],
+    alt: @[u64],
+    proved: @[u64],
+    req: Request,
+    i: u64,
+    spare: u64
+) -> bool
+    requires i <= parts.length
+    terminates by parts.length - i
+{
+    match i < parts.length {
+        false -> true,
+        true -> {
+            let peak: u64 = match i == req.owner {
+                true -> 0u64,
+                false -> peak_hold(parts, steps, enabled, alt, proved, req, parts[i], 0u64, 0u64, 0u64)
+            };
+            match peak <= spare {
+                false -> false,
+                true -> fits_peers(parts, steps, enabled, alt, proved, req, i + 1u64, spare - peak)
+            }
+        }
+    }
+}
+
+machine check_requests(
+    parts: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    enabled: @[bool],
+    alt: @[u64],
+    proved: @[u64],
+    pool: u64,
+    capacity: u64,
+    owner: u64,
+    p: ParticipantProtocolRow,
+    j: u64,
+    held: u64
+) -> SyncFailure
+    requires j <= p.step_len
+    terminates by p.step_len - j
+{
+    match j < p.step_len && p.step_start <= steps.length && j < steps.length - p.step_start {
+        false -> failure_ok(),
+        true -> {
+            let st: ProtocolStepRow = steps[p.step_start + j];
+            let acquire: bool = st.kind == STEP_ACQUIRE_CAPACITY && st.target_id == pool;
+            let timeout: bool = (st.kind == STEP_WAIT_ALTERNATIVE || st.kind == STEP_WAIT_MASK) && st.has_timeout_pool && st.timeout_pool_id == pool
+                && !signal_ready(st, enabled, alt);
+            let need: u64 = match acquire {
+                true -> st.permits,
+                false ->
+                    match timeout {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            };
+            let req: Request = Request { owner: owner, pc: j, pool: pool };
+            match need == 0u64 || (held <= capacity && need <= capacity - held && fits_peers(
+                    parts,
+                    steps,
+                    enabled,
+                    alt,
+                    proved,
+                    req,
+                    0u64,
+                    capacity - held - need
+                )) {
+                false -> SyncFailure {
+                        cause: CAUSE_CAPACITY_EXHAUSTED,
+                        machine_id: st.machine_id,
+                        operation_id: st.operation_id
+                    },
+                true -> {
+                    let next: u64 = match st.kind == STEP_RELEASE_CAPACITY && st.target_id == pool {
+                        true -> released_balance(held, st.permits),
+                        false ->
+                            match acquire {
+                                true -> saturating_add(held, need),
+                                false -> held
+                            }
+                    };
+                    check_requests(parts, steps, enabled, alt, proved, pool, capacity, owner, p, j + 1u64, next)
+                }
+            }
+        }
+    }
+}
+
+machine check_pool(
+    parts: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    enabled: @[bool],
+    alt: @[u64],
+    proved: @[u64],
+    pool: u64,
+    capacity: u64,
+    owner: u64
+) -> SyncFailure
+    requires owner <= parts.length
+    terminates by parts.length - owner
+{
+    match owner < parts.length {
+        false -> failure_ok(),
+        true -> {
+            let result: SyncFailure = check_requests(parts, steps, enabled, alt, proved, pool, capacity, owner, parts[owner], 0u64, 0u64);
+            match result.cause == CAUSE_OK {
+                false -> result,
+                true -> check_pool(parts, steps, enabled, alt, proved, pool, capacity, owner + 1u64)
+            }
+        }
+    }
+}
+
+data PoolPass [copy] {
+    changed: bool;
+    failure: SyncFailure;
+}
+
+machine prove_pools(
+    parts: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    enabled: @[bool],
+    alt: @[u64],
+    caps: @[u64],
+    proved: @mutable [u64],
+    i: u64,
+    pass: PoolPass
+) -> PoolPass
+    requires i <= caps.length && caps.length <= proved.length
+    terminates by caps.length - i
+{
+    match i < caps.length {
+        false -> pass,
+        true ->
+            match proved[i] != 0u64 {
+                true -> prove_pools(parts, steps, enabled, alt, caps, proved, i + 1u64, pass),
+                false -> {
+                    let result: SyncFailure = check_pool(parts, steps, enabled, alt, @proved[..], i, caps[i], 0u64);
+                    match result.cause == CAUSE_OK {
+                        true -> {
+                            proved[i] = 1u64;
+                            prove_pools(parts, steps, enabled, alt, caps, proved, i + 1u64, PoolPass { changed: true, failure: pass.failure })
+                        },
+                        false -> {
+                            let first: SyncFailure = match pass.failure.cause == CAUSE_OK {
+                                true -> result,
+                                false -> pass.failure
+                            };
+                            prove_pools(parts, steps, enabled, alt, caps, proved, i + 1u64, PoolPass { changed: pass.changed, failure: first })
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine valid_protocol(
+    parts: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    i: u64
+) -> bool
+    requires i <= parts.length
+    terminates by parts.length - i
+{
+    match i < parts.length {
+        false -> true,
+        true -> {
+            let p: ParticipantProtocolRow = parts[i];
+            match p.step_start <= steps.length && p.step_len <= steps.length - p.step_start {
+                false -> false,
+                true -> valid_protocol(parts, steps, i + 1u64)
+            }
+        }
+    }
+}
+
+machine check_capacity_interleaving(
+    parts: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    enabled: @[bool],
+    alt: @[u64],
+    caps: @[u64],
+    proved: @mutable [u64]
+) -> SyncFailure {
+    clear_u64_loop(proved, 0u64);
+    match caps.length <= proved.length && valid_protocol(parts, steps, 0u64) {
+        false -> SyncFailure { cause: CAUSE_UNPROVED, machine_id: 0u64, operation_id: 0u64 },
+        true -> rounds(parts, steps, enabled, alt, caps, proved, caps.length)
+    }
+    machine rounds(
+        parts: @[ParticipantProtocolRow],
+        steps: @[ProtocolStepRow],
+        enabled: @[bool],
+        alt: @[u64],
+        caps: @[u64],
+        proved: @mutable [u64],
+        left: u64
+    ) -> SyncFailure
+        requires caps.length <= proved.length
+        terminates by left
+    {
+        let pass: PoolPass = prove_pools(parts, steps, enabled, alt, caps, proved, 0u64, PoolPass { changed: false, failure: failure_ok() });
+        match left > 0u64 && pass.changed && pass.failure.cause != CAUSE_OK {
+            false -> pass.failure,
+            true -> rounds(parts, steps, enabled, alt, caps, proved, left - 1u64)
+        }
+    }
+}
+
 public machine check_protocol_composition(
     initial_signals: @[u64],
     pool_caps: @[u64],
@@ -1310,18 +1725,43 @@ public machine check_protocol_composition(
 ) -> SyncFailure {
     clear_u64_loop(pc, 0u64);
     clear_bool_loop(enabled, 0u64);
-    clear_u64_loop(available, 0u64);
     init_signals_loop(initial_signals, enabled, 0u64);
-    copy_u64_loop(pool_caps, available, 0u64);
     let initial_rem: u64 = sum_remaining_protocol_steps(participants, @pc[..], 0u64, 0u64);
-    protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, available, initial_rem);
+    // Signals reachable without a capacity grant survive every possible
+    // exhaustion of the pools. Never reuse a grant from the concrete sweep.
+    match pool_caps.length != 0u64 {
+        true -> {
+            protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, @mutable available[0..0], initial_rem);
+            clear_u64_loop(pc, 0u64);
+        },
+        false -> {
+        }
+    };
+    let proof: SyncFailure = check_capacity_interleaving(participants, steps, @enabled[..], alt_signals, pool_caps, available);
+    clear_u64_loop(available, 0u64);
+    copy_u64_loop(pool_caps, available, 0u64);
+    clear_bool_loop(enabled, 0u64);
+    init_signals_loop(initial_signals, enabled, 0u64);
+    match pool_caps.length <= available.length {
+        true -> protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, @mutable available[0..pool_caps.length], initial_rem),
+        false -> {
+        }
+    };
     let stuck: StuckBuckets = classify_stuck_loop(participants, steps, @pc[..], 0u64, StuckBuckets { cap: failure_ok(), circ: failure_ok(), unk: failure_ok() });
     match stuck.cap.cause != CAUSE_OK {
         true -> stuck.cap,
         false ->
             match stuck.circ.cause != CAUSE_OK {
                 true -> stuck.circ,
-                false -> stuck.unk
+                false ->
+                    match stuck.unk.cause != CAUSE_OK {
+                        true -> stuck.unk,
+                        false ->
+                            match participants.length <= pc.length {
+                                true -> proof,
+                                false -> SyncFailure { cause: CAUSE_UNPROVED, machine_id: 0u64, operation_id: 0u64 }
+                            }
+                    }
             }
     }
 }
@@ -1346,7 +1786,11 @@ machine lock_csr_dfs_loop(
     terminates by remaining_steps
 {
     match remaining_steps == 0u64 || stack_len == 0u64 {
-        true -> failure_ok(),
+        true ->
+            match stack_len == 0u64 {
+                true -> failure_ok(),
+                false -> unproved()
+            },
         false -> {
             let top_slot: u64 = stack_len - 1u64;
             let current_node: u64 = stack_node[top_slot];
@@ -1371,17 +1815,7 @@ machine lock_csr_dfs_loop(
                             let target_row: CsrLockTargetRow = target_rows[edge_cursor];
                             let next_node: u64 = target_row.target_node;
                             match next_node < node_count && next_node < color.length {
-                                false ->
-                                    lock_csr_dfs_loop(
-                                        node_count,
-                                        target_offsets,
-                                        target_rows,
-                                        color,
-                                        stack_node,
-                                        stack_cursor,
-                                        stack_len,
-                                        remaining_steps - 1u64
-                                    ),
+                                false -> unproved(),
                                 true -> {
                                     let next_color: u64 = color[next_node];
                                     match next_color == 1u64 {
@@ -1447,7 +1881,7 @@ machine lock_csr_roots_loop(
         true -> failure_ok(),
         false ->
             match start_node < color.length && stack_node.length > 0u64 {
-                false -> failure_ok(),
+                false -> unproved(),
                 true ->
                     match color[start_node] != 0u64 {
                         true -> lock_csr_roots_loop(node_count, target_offsets, target_rows, color, stack_node, stack_cursor, start_node + 1u64),
@@ -1486,15 +1920,33 @@ public machine check_lock_order_acyclic_csr(
 ) -> SyncFailure
     requires stack_node.length == stack_cursor.length
 {
-    match node_count == 0u64 || target_rows.length == 0u64 {
+    match target_rows.length == 0u64 {
         true -> failure_ok(),
         false ->
-            match node_count < target_offsets.length && node_count <= color.length && stack_node.length > 0u64 {
-                false -> failure_ok(),
+            match node_count < target_offsets.length && node_count <= color.length && node_count <= stack_node.length && target_offsets[0] == 0
+                    && target_offsets[node_count] == target_rows.length && ordered(target_offsets, node_count) {
+                false -> unproved(),
                 true -> {
                     clear_u64_loop(color, 0u64);
                     lock_csr_roots_loop(node_count, target_offsets, target_rows, color, stack_node, stack_cursor, 0u64)
                 }
             }
+    }
+
+    machine ordered(
+        offsets: @[u64],
+        n: u64
+    ) -> bool
+        requires n < offsets.length
+        terminates by n
+    {
+        match n > 0u64 {
+            false -> true,
+            true ->
+                match offsets[n - 1u64] <= offsets[n] {
+                    true -> ordered(offsets, n - 1u64),
+                    false -> false
+                }
+        }
     }
 }

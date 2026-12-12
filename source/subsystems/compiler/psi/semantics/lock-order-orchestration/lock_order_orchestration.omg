@@ -469,24 +469,36 @@ machine edge_exists_loop(
     }
 }
 
+// A full buffer can still represent duplicates. Losing a distinct edge
+// would make a cycle disappear, so the caller must propagate the failure.
 public machine push_edge_dedup(
     edges: @mutable [OrderEdge],
     len: u64,
     edge: OrderEdge
-) -> u64
+) -> PreemptionResult
     requires len <= edges.length
-    ensures result <= edges.length
 {
-    match edge_exists(edges, len, edge.before, edge.after) {
-        true -> len,
-        false ->
-            match len < edges.length {
-                true -> {
-                    edges[len] = edge;
-                    len + 1u64
-                },
-                false -> len
-            }
+    transition {
+        edge_exists(edges, len, edge.before, edge.after) -> PreemptionResult { failure: failure_none(), shared_edge_count: len },
+        len < edges.length -> {
+            edges[len] = edge;
+            PreemptionResult { failure: failure_none(), shared_edge_count: len + 1 }
+        },
+        _ -> missing_edge(edge, len)
+    }
+}
+
+machine missing_edge(
+    edge: OrderEdge,
+    len: u64
+) -> PreemptionResult {
+    PreemptionResult {
+        failure: Failure {
+            kind: FAILURE_UNPROVED,
+            machine_id: edge.machine_id,
+            operation_id: edge.operation_id
+        },
+        shared_edge_count: len
     }
 }
 
@@ -724,9 +736,15 @@ public machine collect_interrupt_preemption(
     match unresolved.kind != FAILURE_NONE {
         true -> PreemptionResult { failure: unresolved, shared_edge_count: shared_len },
         false -> {
-            let n1: u64 = append_edges_loop(combined, 0u64, work_constraints, 0u64);
-            let n2: u64 = append_edges_loop(combined, n1, handler_constraints, 0u64);
-            let cross: PreemptionResult = collect_held_vs_handler_loop(combined, n2, work_held_unmasked, handler_acquires, 0u64);
+            let work: PreemptionResult = append_edges_loop(combined, 0, work_constraints, 0);
+            let handler: PreemptionResult = match work.failure.kind == FAILURE_NONE && work.shared_edge_count <= combined.length {
+                true -> append_edges_loop(combined, work.shared_edge_count, handler_constraints, 0),
+                _ -> work
+            };
+            let cross: PreemptionResult = match handler.failure.kind == FAILURE_NONE && handler.shared_edge_count <= combined.length {
+                true -> collect_held_vs_handler_loop(combined, handler.shared_edge_count, work_held_unmasked, handler_acquires, 0),
+                _ -> handler
+            };
             match cross.failure.kind != FAILURE_NONE {
                 true -> PreemptionResult { failure: cross.failure, shared_edge_count: shared_len },
                 false -> {
@@ -757,8 +775,7 @@ public machine collect_interrupt_preemption(
                                             match cyc.kind != FAILURE_NONE {
                                                 true -> PreemptionResult { failure: cyc, shared_edge_count: shared_len },
                                                 false -> {
-                                                    let out_shared: u64 = export_context_zero_edges_loop(combined, combined_len, shared_edges, shared_len, 0u64);
-                                                    PreemptionResult { failure: failure_none(), shared_edge_count: out_shared }
+                                                    export_context_zero_edges_loop(combined, combined_len, shared_edges, shared_len, 0u64)
                                                 }
                                             }
                                         }
@@ -777,18 +794,20 @@ machine append_edges_loop(
     len: u64,
     src: @[OrderEdge],
     idx: u64
-) -> u64
+) -> PreemptionResult
     requires len <= dest.length
     requires idx <= src.length
-    ensures result <= dest.length
     terminates by src.length - idx
 {
-    match idx >= src.length {
-        true -> len,
-        false -> {
-            let next_len: u64 = push_edge_dedup(dest, len, src[idx]);
-            append_edges_loop(dest, next_len, src, idx + 1u64)
-        }
+    transition idx < src.length {
+        true -> {
+            let added: PreemptionResult = push_edge_dedup(dest, len, src[idx]);
+            transition added.failure.kind == FAILURE_NONE && added.shared_edge_count <= dest.length {
+                true -> append_edges_loop(dest, added.shared_edge_count, src, idx + 1),
+                _ -> added
+            }
+        },
+        _ -> PreemptionResult { failure: failure_none(), shared_edge_count: len }
     }
 }
 
@@ -847,7 +866,7 @@ machine collect_one_held_vs_handler_loop(
                         shared_edge_count: len
                     },
                 false -> {
-                    let next_len: u64 = push_edge_dedup(
+                    let added: PreemptionResult = push_edge_dedup(
                         combined,
                         len,
                         OrderEdge {
@@ -857,7 +876,10 @@ machine collect_one_held_vs_handler_loop(
                             operation_id: held.operation_id
                         }
                     );
-                    collect_one_held_vs_handler_loop(combined, next_len, held, handler_acquires, idx + 1u64)
+                    transition added.failure.kind == FAILURE_NONE && added.shared_edge_count <= combined.length {
+                        true -> collect_one_held_vs_handler_loop(combined, added.shared_edge_count, held, handler_acquires, idx + 1u64),
+                        _ -> added
+                    }
                 }
             }
         }
@@ -870,23 +892,26 @@ machine export_context_zero_edges_loop(
     shared_edges: @mutable [OrderEdge],
     shared_len: u64,
     idx: u64
-) -> u64
+) -> PreemptionResult
     requires combined_len <= combined.length
     requires shared_len <= shared_edges.length
     requires idx <= combined_len
-    ensures result <= shared_edges.length
     terminates by combined_len - idx
 {
-    match idx >= combined_len {
-        true -> shared_len,
-        false -> {
-            let e: OrderEdge = combined[idx];
-            let next_shared: u64 = match e.before.kind == SUBJECT_FORMAL && e.after.kind == SUBJECT_FORMAL && e.before.root_id == 0u64 && e.after.root_id == 0u64 {
-                true -> push_edge_dedup(shared_edges, shared_len, e),
-                false -> shared_len
+    transition idx < combined_len {
+        true -> {
+            let edge: OrderEdge = combined[idx];
+            let added: PreemptionResult = match edge.before.kind == SUBJECT_FORMAL && edge.after.kind == SUBJECT_FORMAL && edge.before.root_id == 0
+                    && edge.after.root_id == 0 {
+                true -> push_edge_dedup(shared_edges, shared_len, edge),
+                _ -> PreemptionResult { failure: failure_none(), shared_edge_count: shared_len }
             };
-            export_context_zero_edges_loop(combined, combined_len, shared_edges, next_shared, idx + 1u64)
-        }
+            transition added.failure.kind == FAILURE_NONE && added.shared_edge_count <= shared_edges.length {
+                true -> export_context_zero_edges_loop(combined, combined_len, shared_edges, added.shared_edge_count, idx + 1),
+                _ -> added
+            }
+        },
+        _ -> PreemptionResult { failure: failure_none(), shared_edge_count: shared_len }
     }
 }
 
@@ -940,8 +965,16 @@ machine bind_participant_constraints_loop(
                         machine_id: e.machine_id,
                         operation_id: e.operation_id
                     };
-                    let next_len: u64 = push_edge_dedup(combined, combined_len, bound);
-                    bind_participant_constraints_loop(combined, next_len, constraints, actuals, idx + 1u64)
+                    transition bound.before.field_id < b_base.field_id || bound.after.field_id < a_base.field_id {
+                        true -> missing_edge(e, combined_len),
+                        _ -> {
+                            let added: PreemptionResult = push_edge_dedup(combined, combined_len, bound);
+                            transition added.failure.kind == FAILURE_NONE && added.shared_edge_count <= combined.length {
+                                true -> bind_participant_constraints_loop(combined, added.shared_edge_count, constraints, actuals, idx + 1u64),
+                                _ -> added
+                            }
+                        }
+                    }
                 },
                 false ->
                     PreemptionResult {

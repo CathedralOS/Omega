@@ -876,15 +876,24 @@ public data DeadlockGraph {
     sig_count: u8; // Max observed completion signal ID (1..=15)
     last_err: u8; // Last CHK_DEADLOCK_* code
     edge_adj: [u16; 16]; // Bit v set in edge_adj[u] iff lock u -> lock v acquisition edge
+    order_rank: [u16; 16]; // Checked against every acquisition edge at publication.
     edge_worker: [u8; 256]; // For a present edge (from * 16 + to), zero means unknown or multiple workers.
     wait_adj: [u16; 16]; // Bit v set in wait_adj[u] iff worker u waits on worker v
     irq_lock_mask: u16; // Locks acquired inside an IRQ handler
-    thread_unmasked_mask: u16; // Locks acquired in thread context with interrupts enabled
-    sig_completed_mask: u16; // Monotone completion signals already published
+    thread_unmasked_mask: u16; // Exposures from unmasked acquisitions, restores and interrupt enable.
+    thread_mask_claims: u16; // Masked acquisitions with no bound provider and placement proof.
+    // At a join a signal may be missing if it is missing on any incoming path.
+    blk_in_missing: [u16; 512];
+    missing: u16; // Per-block transfer scratch, reset before every scan.
+    // A release requires ownership on all paths, unlike a possible wait edge.
+    blk_in_unowned: [u16; 512];
+    unowned: u16;
     sig_reset_mask: u16; // Signals illegally reset
-    blk_in_held: [u16; 128]; // CFG-exact union of held-lock masks entering block b
-    blk_out_held: [u16; 128]; // Held-lock mask leaving block b
-    blk_visited: [u8; 128]; // Block reachability flag during deadlock fixed point
+    // Per-machine scratch spans the full TerminalMachine block table.
+    blk_in_held: [u16; 512]; // CFG-exact union of held-lock masks entering block b
+    blk_out_held: [u16; 512]; // Held-lock mask leaving block b
+    blk_visited: [u8; 512]; // Block reachability flag during deadlock fixed point
+    nested_holds: [u16; 16]; // Extra ranked instances held within a straight-line body.
     held_rank: [u16; 16]; // Dynamic rank ValId of held lock class u (0 = static/unranked)
 }
 

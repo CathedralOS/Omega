@@ -378,7 +378,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     {
                                         let Some(mapped_lock) = mapped.exact() else {
                                             remapped_stores.retain(|(resource, _)| {
-                                                !mapped.resources().contains(resource)
+                                                !mapped.may_write(resource)
                                             });
                                             continue;
                                         };

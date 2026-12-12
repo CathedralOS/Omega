@@ -30,11 +30,100 @@ public data StaticAggregate [copy] {
     values: [u64; 16];
 }
 
+// A successful private execution only supplies evidence for declarations
+// that actually observed a cell on the selected entry path.
+public data ProgressScope [copy] {
+    readers: [u64; 64];
+}
+
+// Rows parallel the private replay tape. A declaration index is a lookup
+// key only. Retain operands and topology so equality never relies on a hash.
+public data ProgressHeader [copy] {
+    first: u16;
+    count: u16;
+    blocks: u16;
+    args: u16;
+    argc: u16;
+    params: u16;
+    places: u16;
+    vals: u16;
+    result: u16;
+    result_elem: u16;
+}
+
+public data ProgressInst [copy] {
+    owner: u16;
+    op: u8;
+    flags: u8;
+    ty: u16;
+    invoke: u8;
+    dst: u64;
+    a: u64;
+    b: u64;
+    imm: u64;
+    contract: u64;
+    source_ty: u16;
+    source_elem: u16;
+    dest_ty: u16;
+    dest_elem: u16;
+}
+
+public data ProgressBlock [copy] {
+    start: u16;
+    len: u16;
+    term: u16;
+    flags: u8;
+}
+
+public data ProgressArg [copy] {
+    value: u64;
+    offset: u64;
+    ty: u16;
+    elem: u16;
+}
+
+// The selection belongs to a particular product. Compare all live rows,
+// including target-specific overrides and fallback providers. No digest of
+// the table can stand in for equality of the selected declarations.
+public data ProgressBinding [copy] {
+    slot: u64;
+    arguments: u64;
+    target: u8;
+    kind: u8;
+    implementation: u64;
+}
+
+public data ProgressProviders [copy] {
+    bound: bool;
+    entry: u64;
+    target: u8;
+    open_slots: bool;
+    plan: u8;
+    domain: u16;
+    task_limit: u64;
+    stack_limit: u64;
+    count: u64;
+    bindings: [ProgressBinding; 64];
+}
+
+public data ProgressImage {
+    providers: ProgressProviders;
+    root: u64;
+    count: u64;
+    arg_count: u64;
+    headers: [ProgressHeader; 4096];
+    insts: [ProgressInst; 2048];
+    blocks: [ProgressBlock; 2048];
+    args: [ProgressArg; 1024];
+}
+
 public data ProgramArena {
     static_aggregates: [StaticAggregate; 128];
     static_aggregate_count: u64;
     has_atomic_types: bool;
     private_progress_checked: bool;
+    private_scope: ProgressScope;
+    private_image: ProgressImage;
     index_expansion_terms: u64;
     // Written by Pass 1, read-only afterward:
     files: [|ptab|::SourceFile; 256]; // :ProgramSentinelZero â€” live entries 1..=file_count.
@@ -2892,7 +2981,9 @@ public machine reset_deadlock_graph(
     g.last_err = 0;
     g.irq_lock_mask = 0;
     g.thread_unmasked_mask = 0;
-    g.sig_completed_mask = 0;
+    g.thread_mask_claims = 0;
+    g.missing = 0;
+    g.unowned = 0;
     g.sig_reset_mask = 0;
     match was_dirty != 0 {
         true -> clear_all(g),
@@ -2927,6 +3018,7 @@ public machine reset_deadlock_graph(
         terminates by 2 * (16 - i)
     {
         g.edge_adj[i] = 0;
+        g.order_rank[i] = 0;
         g.wait_adj[i] = 0;
         g.held_rank[i] = 0;
         transition {

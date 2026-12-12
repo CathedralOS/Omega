@@ -1,4 +1,4 @@
-//! An opaque call can obscure storage needed by a later checked wait. Locate
+//! Losing exact storage facts can obscure a later checked wait. Locate
 //! obligations only in the unfinished suffix of the selected call stack.
 
 use super::super::facts::Facts;
@@ -7,11 +7,36 @@ use super::super::selected::{SelectedCall, Summaries};
 use super::super::spin::AtomicCycleStatus;
 
 use super::activation::Frame;
-use semantic_vocabulary::{BoundaryMachineId, MachineId, PlaceId};
+use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, PlaceId};
 use terminal_psi::{
     StructuralArgument, TargetMachineCallable, TerminalAffineCleanupAction, TerminalModule,
     Terminator,
 };
+
+type Suffix = (MachineId, BlockId, usize);
+type SharedPlaces = Facts<PlaceId, ()>;
+
+// A wait before an offset was never checked with the assumptions at that
+// offset. Only intersect facts from visits that scan the very same suffix.
+fn needs_scan(
+    visited: &mut Facts<Suffix, SharedPlaces>,
+    suffix: Suffix,
+    shared: &mut SharedPlaces,
+) -> bool {
+    if let Some(previous) = visited.get_mut(&suffix) {
+        if previous
+            .entries()
+            .all(|(place, _)| shared.get(place).is_some())
+        {
+            return false;
+        }
+        previous.retain(|place, _| shared.get(place).is_some());
+        *shared = previous.clone();
+    } else {
+        visited.insert(suffix, shared.clone());
+    }
+    true
+}
 
 pub(super) fn unproved(
     module: &TerminalModule,
@@ -38,7 +63,7 @@ pub(super) fn unproved(
             }
             for (place, location) in frame.bindings.places.entries() {
                 if location.is_async_shared(async_shared_allocations)
-                    || (scope == ProgressScope::OpenInterface && location.includes_shared())
+                    || (scope == ProgressScope::OpenInterface && location.only_shared_inputs())
                 {
                     shared_places.insert(*place, ());
                 }
@@ -51,29 +76,20 @@ pub(super) fn unproved(
             )
         })
         .collect();
-    let mut visited: Facts<(MachineId, semantic_vocabulary::BlockId), (usize, Facts<PlaceId, ()>)> =
-        Facts::default();
+    let mut visited = Facts::default();
     let mut definite_async_by_machine: Facts<MachineId, Vec<usize>> = Facts::default();
-    let mut whole_parents_by_machine: Facts<MachineId, Facts<PlaceId, Vec<PlaceId>>> =
-        Facts::default();
+    let mut whole_parents_by_machine: Facts<MachineId, WholeParents> = Facts::default();
     while let Some((machine_id, block_id, first, mut shared_places)) = pending.pop() {
-        if let Some((prev_first, prev_shared)) = visited.get_mut(&(machine_id, block_id)) {
-            if *prev_first <= first
-                && prev_shared
-                    .entries()
-                    .all(|(place, _)| shared_places.get(place).is_some())
-            {
-                continue;
-            }
-            *prev_first = (*prev_first).min(first);
-            prev_shared.retain(|place, _| shared_places.get(place).is_some());
-            shared_places = prev_shared.clone();
-        } else {
-            visited.insert((machine_id, block_id), (first, shared_places.clone()));
+        if !needs_scan(
+            &mut visited,
+            (machine_id, block_id, first),
+            &mut shared_places,
+        ) {
+            continue;
         }
         let machine = module.machine(machine_id)?;
         let block = machine.block(&block_id)?;
-        // Propagate shared-root status across intra-block derived places (borrows/projections).
+        // Only a whole alias inherits the sharing fact.
         propagate_block_shared(block, &mut shared_places);
         if let Some((site, wait)) = summaries.leading_retry(module, machine)
             && block.operations.iter().skip(first).any(|op| op.id == *site)
@@ -90,7 +106,7 @@ pub(super) fn unproved(
                 if let Some(body) = module.machine(callee) {
                     let mut callee_shared = Facts::default();
                     for (formal, arg) in body.structural_parameters.iter().zip(args) {
-                        if shared.get(&arg.place).is_some() {
+                        if shared_borrow(arg, shared) {
                             callee_shared.insert(formal.place, ());
                         }
                     }
@@ -123,7 +139,7 @@ pub(super) fn unproved(
                     AtomicCycleStatus::SharedParameters(params) => {
                         let all_shared = params.iter().all(|&param_idx| {
                             args.get(param_idx)
-                                .is_some_and(|arg| shared.get(&arg.place).is_some())
+                                .is_some_and(|arg| shared_borrow(arg, shared))
                         });
                         if !all_shared {
                             return Some(PrivateWaitFailure {
@@ -190,12 +206,11 @@ pub(super) fn unproved(
                         cause: ProgressFailure::UnprovedContinuation,
                     });
                 };
-                if let Some(failure) = visit(
-                    step.selected.entry_machine,
-                    op.id,
-                    call.structural_arguments,
-                    &shared_places,
-                ) {
+                // The step receives an owner, not the worker's original
+                // captured argument. No alias can be recovered from it.
+                if let Some(failure) =
+                    visit(step.selected.entry_machine, op.id, &[], &shared_places)
+                {
                     return Some(failure);
                 }
                 continue;
@@ -209,6 +224,13 @@ pub(super) fn unproved(
                     });
                 }
                 Some(SelectedCall::Local(id)) => {
+                    // A worker started inside a call can justify sharing
+                    // after it returns, never on entry to that same call.
+                    if let Some(failure) =
+                        visit(id, op.id, call.structural_arguments, &shared_places)
+                    {
+                        return Some(failure);
+                    }
                     if id != machine_id {
                         let definite =
                             if let Some(known) = definite_async_by_machine.get(&id).cloned() {
@@ -230,8 +252,12 @@ pub(super) fn unproved(
                                 .get_or_insert_with(machine_id, || build_whole_parents(machine));
                             let mut marked = false;
                             for &param_idx in definite.iter() {
-                                if let Some(arg) = call.structural_arguments.get(param_idx) {
-                                    mark_with_whole_parents(arg.place, parents, &mut shared_places);
+                                if let Some(arg) = call
+                                    .structural_arguments
+                                    .get(param_idx)
+                                    .and_then(whole_borrow)
+                                {
+                                    mark_with_whole_parents(arg, parents, &mut shared_places);
                                     marked = true;
                                 }
                             }
@@ -239,11 +265,6 @@ pub(super) fn unproved(
                                 propagate_block_shared(block, &mut shared_places);
                             }
                         }
-                    }
-                    if let Some(failure) =
-                        visit(id, op.id, call.structural_arguments, &shared_places)
-                    {
-                        return Some(failure);
                     }
                 }
                 None | Some(SelectedCall::PendingProvider) => {
@@ -262,12 +283,10 @@ pub(super) fn unproved(
                             let mut marked = false;
                             for (_, arg_indices) in async_args {
                                 for idx in arg_indices {
-                                    if let Some(arg) = call.structural_arguments.get(idx) {
-                                        mark_with_whole_parents(
-                                            arg.place,
-                                            parents,
-                                            &mut shared_places,
-                                        );
+                                    if let Some(arg) =
+                                        call.structural_arguments.get(idx).and_then(whole_borrow)
+                                    {
+                                        mark_with_whole_parents(arg, parents, &mut shared_places);
                                         marked = true;
                                     }
                                 }
@@ -328,17 +347,11 @@ pub(super) fn unproved(
                 pending.push((machine_id, target, 0, Facts::default()));
                 return;
             }
-            let mut target_shared = shared_places.clone();
-            if let Some(dest) = machine.block(&target) {
-                for formal in &dest.structural_parameters {
-                    target_shared.remove(&formal.place);
-                }
-                for (formal, arg) in dest.structural_parameters.iter().zip(structural_arguments) {
-                    if shared_places.get(&arg.place).is_some() {
-                        target_shared.insert(formal.place, ());
-                    }
-                }
-            }
+            let target_shared = machine
+                .block(&target)
+                .map_or_else(SharedPlaces::default, |dest| {
+                    edge_shared(dest, structural_arguments, &shared_places)
+                });
             pending.push((machine_id, target, 0, target_shared));
         };
         match &block.terminator {
@@ -362,7 +375,7 @@ pub(super) fn unproved(
             }
             _ => {
                 for target in block.terminator.successor_target_iter() {
-                    pending.push((machine_id, target, 0, shared_places.clone()));
+                    queue_edge(target, &[]);
                 }
             }
         }
@@ -370,60 +383,91 @@ pub(super) fn unproved(
     None
 }
 
-fn propagate_block_shared(block: &terminal_psi::Block, shared_places: &mut Facts<PlaceId, ()>) {
+fn edge_shared(
+    dest: &terminal_psi::Block,
+    args: &[StructuralArgument],
+    shared: &SharedPlaces,
+) -> SharedPlaces {
+    let mut next = shared.clone();
+    for place in super::activation::rebound_places(dest) {
+        next.remove(&place);
+    }
+    // Parallel assignment reads the old bindings, including on a self edge.
+    for (formal, arg) in dest.structural_parameters.iter().zip(args) {
+        if shared_borrow(arg, shared) {
+            next.insert(formal.place, ());
+        }
+    }
+    next
+}
+
+fn whole_borrow(arg: &StructuralArgument) -> Option<PlaceId> {
+    (arg.path.is_empty() && arg.access != terminal_psi::StructuralAccess::Owned)
+        .then_some(arg.place)
+}
+
+fn shared_borrow(arg: &StructuralArgument, shared: &SharedPlaces) -> bool {
+    whole_borrow(arg).is_some_and(|place| shared.get(&place).is_some())
+}
+
+// A structural operation can consume shared inputs and still produce
+// fresh private storage. Propagate only explicit whole aliases.
+fn alias_source(op: &terminal_psi::OperationKind) -> Option<PlaceId> {
+    match op {
+        terminal_psi::OperationKind::EstablishReference {
+            source,
+            storage: None,
+        }
+        | terminal_psi::OperationKind::EstablishAccessReference {
+            source,
+            resident: None,
+        }
+        | terminal_psi::OperationKind::UpgradeMutability { source } => whole_borrow(source),
+        _ => None,
+    }
+}
+
+fn propagate_block_shared(block: &terminal_psi::Block, shared_places: &mut SharedPlaces) {
     if shared_places.entries().next().is_none() {
         return;
     }
     for op in &block.operations {
-        if let Some(res) = op.result.as_structural() {
-            if shared_places.get(&res.place).is_some() {
-                continue;
-            }
-            let mut from_shared = false;
-            op.kind.clone().map_structural_uses(&mut |p| {
-                if shared_places.get(&p).is_some() {
-                    from_shared = true;
-                }
-                p
-            });
-            if from_shared {
-                shared_places.insert(res.place, ());
-            }
+        if let Some(res) = op.result.as_structural()
+            && let Some(parent) = alias_source(&op.kind)
+            && shared_places.get(&parent).is_some()
+        {
+            shared_places.insert(res.place, ());
         }
     }
 }
 
-fn build_whole_parents(machine: &terminal_psi::TerminalMachine) -> Facts<PlaceId, Vec<PlaceId>> {
-    let mut parents = Facts::<PlaceId, Vec<PlaceId>>::default();
-    let mut add_parent = |child: PlaceId, parent: PlaceId| {
-        if child != parent {
-            let entry = parents.get_or_insert_with(child, Vec::new);
-            if !entry.contains(&parent) {
-                entry.push(parent);
-            }
-        }
-    };
+// At a join the worker receives only the selected argument. Retain a
+// parent only when every incoming edge names the same whole borrow.
+type WholeParents = Facts<PlaceId, Option<PlaceId>>;
+
+fn record_parent(parents: &mut WholeParents, child: PlaceId, incoming: Option<PlaceId>) {
+    let parent = parents.get_or_insert_with(child, || incoming);
+    if *parent != incoming {
+        *parent = None;
+    }
+}
+
+fn build_whole_parents(machine: &terminal_psi::TerminalMachine) -> WholeParents {
+    let mut parents = WholeParents::default();
     for block in &machine.blocks {
         for op in &block.operations {
             if let Some(res) = op.result.as_structural() {
-                match &op.kind {
-                    terminal_psi::OperationKind::EstablishReference { source, .. }
-                    | terminal_psi::OperationKind::EstablishAccessReference { source, .. }
-                    | terminal_psi::OperationKind::UpgradeMutability { source }
-                        if source.path.is_empty() =>
-                    {
-                        add_parent(res.place, source.place);
-                    }
-                    _ => {}
-                }
+                record_parent(&mut parents, res.place, alias_source(&op.kind));
             }
         }
-        let mut add_edge = |target: &semantic_vocabulary::BlockId, args: &[StructuralArgument]| {
+        let mut add_edge = |target: &BlockId, args: &[StructuralArgument]| {
             if let Some(dest) = machine.block(target) {
-                for (formal, arg) in dest.structural_parameters.iter().zip(args) {
-                    if arg.path.is_empty() {
-                        add_parent(formal.place, arg.place);
-                    }
+                for (index, formal) in dest.structural_parameters.iter().enumerate() {
+                    record_parent(
+                        &mut parents,
+                        formal.place,
+                        args.get(index).and_then(whole_borrow),
+                    );
                 }
             }
         };
@@ -453,16 +497,137 @@ fn build_whole_parents(machine: &terminal_psi::TerminalMachine) -> Facts<PlaceId
 }
 
 fn mark_with_whole_parents(
-    root: PlaceId,
-    parents: &Facts<PlaceId, Vec<PlaceId>>,
-    shared_places: &mut Facts<PlaceId, ()>,
+    mut place: PlaceId,
+    parents: &WholeParents,
+    shared_places: &mut SharedPlaces,
 ) {
-    let mut stack = vec![root];
-    while let Some(place) = stack.pop() {
-        if shared_places.insert(place, ()).is_none()
-            && let Some(list) = parents.get(&place)
-        {
-            stack.extend(list.iter().copied());
-        }
+    while shared_places.insert(place, ()).is_none() {
+        let Some(&Some(parent)) = parents.get(&place) else {
+            break;
+        };
+        place = parent;
     }
+}
+
+#[test]
+fn later_resume_does_not_weaken_an_earlier_scan() {
+    let machine = MachineId::new(1).unwrap();
+    let block = BlockId::new(1).unwrap();
+    let place = PlaceId::new(1).unwrap();
+    let mut visited = Facts::default();
+    let early = (machine, block, 0);
+    let late = (machine, block, 5);
+    let mut shared = SharedPlaces::default();
+    shared.insert(place, ());
+    assert!(needs_scan(&mut visited, early, &mut shared));
+    assert!(needs_scan(&mut visited, late, &mut SharedPlaces::default()));
+    // A private wait in operations 0..5 still needs checking.
+    assert!(needs_scan(
+        &mut visited,
+        early,
+        &mut SharedPlaces::default()
+    ));
+    assert!(!needs_scan(&mut visited, early, &mut shared));
+    assert!(!needs_scan(
+        &mut visited,
+        late,
+        &mut SharedPlaces::default()
+    ));
+}
+
+#[test]
+fn sharing_a_choice_does_not_share_every_incoming_place() {
+    let left = PlaceId::new(1).unwrap();
+    let right = PlaceId::new(2).unwrap();
+    let joined = PlaceId::new(3).unwrap();
+    let reference = PlaceId::new(4).unwrap();
+    let mut parents = Facts::default();
+    record_parent(&mut parents, joined, Some(left));
+    record_parent(&mut parents, joined, Some(right));
+    record_parent(&mut parents, joined, Some(left));
+    record_parent(&mut parents, reference, Some(joined));
+    let mut shared = SharedPlaces::default();
+    mark_with_whole_parents(reference, &parents, &mut shared);
+    assert!(shared.get(&reference).is_some());
+    assert!(shared.get(&joined).is_some());
+    assert!(shared.get(&left).is_none());
+    assert!(shared.get(&right).is_none());
+}
+
+#[test]
+fn only_identical_whole_borrows_survive_a_join() {
+    use terminal_psi::{StructuralAccess, StructuralPathSegment, TerminalIdentityIndex};
+    let source = PlaceId::new(1).unwrap();
+    let joined = PlaceId::new(2).unwrap();
+    let whole = StructuralArgument::whole(source, StructuralAccess::SharedBorrow);
+    let mut field = whole.clone();
+    field
+        .path
+        .push(StructuralPathSegment::Field(TerminalIdentityIndex(1)));
+    let copy = StructuralArgument::whole(source, StructuralAccess::Owned);
+    for (incoming, expected) in [(&whole, true), (&field, false), (&copy, false)] {
+        let mut parents = WholeParents::default();
+        record_parent(&mut parents, joined, whole_borrow(&whole));
+        record_parent(&mut parents, joined, whole_borrow(incoming));
+        let mut shared = SharedPlaces::default();
+        mark_with_whole_parents(joined, &parents, &mut shared);
+        assert_eq!(shared.get(&source).is_some(), expected);
+    }
+}
+
+#[test]
+fn reentry_forgets_prior_allocations_but_transfers_actual_arguments() {
+    use semantic_vocabulary::{EdgeId, OperationId, StructuralTypeId};
+    use terminal_psi::{
+        Block, Operation, OperationKind, OperationResult, StructuralAccess, StructuralMultiplicity,
+    };
+    let outer = PlaceId::new(1).unwrap();
+    let param = PlaceId::new(2).unwrap();
+    let fresh = PlaceId::new(3).unwrap();
+    let ty = StructuralTypeId::new(1).unwrap();
+    let mut block = Block::plain(
+        BlockId::new(1).unwrap(),
+        vec![],
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: vec![],
+        },
+    );
+    block
+        .structural_parameters
+        .push(terminal_psi::StructuralParameterDeclaration {
+            place: param,
+            position: 0,
+            structural_type: ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+        });
+    block.operations.push(Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Structural(terminal_psi::StructuralOperationResult {
+            place: fresh,
+            structural_type: ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+            qualification_establishments: vec![],
+            claims: vec![],
+        }),
+        OperationKind::EstablishZeroedStructural {},
+    ));
+    let mut shared = SharedPlaces::default();
+    shared.insert(outer, ());
+    shared.insert(fresh, ());
+    let arg = StructuralArgument::whole(fresh, StructuralAccess::SharedBorrow);
+    let next = edge_shared(&block, std::slice::from_ref(&arg), &shared);
+    assert!(next.get(&outer).is_some());
+    assert!(next.get(&param).is_some());
+    assert!(next.get(&fresh).is_none());
+    let later = edge_shared(&block, &[arg], &next);
+    assert!(later.get(&outer).is_some());
+    assert!(later.get(&param).is_none());
 }

@@ -2,6 +2,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/regalloc_plan.omg as ra;
 use representations/regalloc_peephole.omg as peep;
@@ -3786,8 +3787,8 @@ public machine emit_x64_append_plan(
     plan: @mutable |ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
-    transition ir.ok && cs.ok && ir.place_count <= |psi|::MAX_PLACES && ir.val_count <= |psi|::MAX_VALS && ir.block_count > 0 && ir.block_count < |psi|::MAX_BLOCKS
-            && (abi == |obuf|::ABI_WIN64 || |xops|::is_sysv_abi(abi)) {
+    transition ir.ok && |evidence|::publishable(prog, ir, cs) && |obuf|::accepts_progress_root(out, cs.replay_root) && ir.place_count <= |psi|::MAX_PLACES
+            && ir.val_count <= |psi|::MAX_VALS && ir.block_count > 0 && ir.block_count < |psi|::MAX_BLOCKS && (abi == |obuf|::ABI_WIN64 || |xops|::is_sysv_abi(abi)) {
         true -> check_and_plan(prog, ir, cs, abi, plan, out),
         _ -> false
     }
@@ -3847,10 +3848,14 @@ public machine emit_x64_with_ready_plan(
     plan: @|ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
-    // Safety gate: never emit bytes unless Pass 3 returned CheckState.ok == true.
-    transition out.scoped_entry == 0 && ir.ok && cs.ok && ir.place_count <= |psi|::MAX_PLACES && ir.val_count <= |psi|::MAX_VALS && ir.block_count > 0
-            && ir.block_count < |psi|::MAX_BLOCKS && (abi == |obuf|::ABI_WIN64 || |xops|::is_sysv_abi(abi)) {
-        true -> record_decl(prog, ir, abi, plan, out),
+    // Safety gate: never emit bytes with an open synchronization obligation.
+    transition out.scoped_entry == 0 && ir.ok && |evidence|::publishable(prog, ir, cs) && |obuf|::accepts_progress_root(out, cs.replay_root) && ir.place_count <= |psi|::MAX_PLACES
+            && ir.val_count <= |psi|::MAX_VALS && ir.block_count > 0 && ir.block_count < |psi|::MAX_BLOCKS && (abi == |obuf|::ABI_WIN64 || |xops|::is_sysv_abi(abi))
+            && |evidence|::extend_assembly(prog, ir, cs, !out.progress_bound, @mutable out.progress) {
+        true -> {
+            |obuf|::bind_progress_root(out, cs.replay_root);
+            record_decl(prog, ir, abi, plan, out)
+        },
         _ -> false
     }
 
@@ -5243,6 +5248,7 @@ public machine patch_linux_entry_calls(
     entry: u64
 ) -> bool {
     transition {
+        !|obuf|::progress_entry_matches(out, entry) -> false,
         out.scoped_entry != 0 -> (entry == out.scoped_entry && out.ok),
         |xops|::patch_call_fixups(out) -> true,
         out.tracked_code_end == out.len && out.tracked_fixup_end == out.fixup_count && out.len > 0 && entry > 0 && entry < |arena|::MAX_DECLS ->

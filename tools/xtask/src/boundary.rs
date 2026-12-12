@@ -1499,6 +1499,13 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         &["omega", "compiler_foundation"],
         "compiler_math_kernel may only depend on omega and compiler_foundation",
     ),
+    // Match the protocol adapter before its enclosing Psi subsystem. The
+    // standalone model has no dependency on its callers.
+    (
+        "source/subsystems/compiler/psi/semantics/synchronization",
+        &["omega", "sync_model"],
+        "the synchronization adapter may only depend on omega and the portable protocol model",
+    ),
     (
         "source/subsystems/compiler/psi",
         &[
@@ -1587,6 +1594,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "compiler_math_kernel",
     ),
     ("source/subsystems/compiler/psi", "compiler_psi"),
+    (
+        "source/subsystems/compiler/psi/semantics/sync-model",
+        "sync_model",
+    ),
     (
         "source/subsystems/compiler/psi/identities/program",
         "psi_program_identity",
@@ -3188,6 +3199,18 @@ mod tests {
             "use {compiler_foundation}/check_state.omg as chk;\n",
         )
         .unwrap();
+        let adapter = dir.join("source/subsystems/compiler/psi/semantics/synchronization");
+        fs::create_dir_all(&adapter).unwrap();
+        fs::write(
+            adapter.join("kernel.omg"),
+            "use {sync_model}/sync_model.omg as sm;\n",
+        )
+        .unwrap();
+        fs::write(
+            adapter.join("build.omg"),
+            "let s = Source::Path { location: \"../sync-model\" };\n",
+        )
+        .unwrap();
         let clean = source_subsystem_violations(&dir);
         assert!(
             clean.is_empty(),
@@ -3214,9 +3237,31 @@ mod tests {
         )
         .unwrap();
 
+        fs::write(
+            adapter.join("bad_protocol.omg"),
+            "use {omega_source}/lexer.omg as lex;\n",
+        )
+        .unwrap();
+        fs::write(
+            interpreter.join("build.omg"),
+            "let s = Source::Path { location: \"../compiler/psi/semantics/sync-model\" };\n",
+        )
+        .unwrap();
         let violations = source_subsystem_violations(&dir);
         let _ = fs::remove_dir_all(&dir);
 
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_protocol.omg:1") && v.contains("{omega_source}")),
+            "the protocol adapter imported a source layer: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("interpreter/build.omg:1") && v.contains("sync_model")),
+            "the interpreter bypassed the protocol adapter: {violations:?}"
+        );
         assert!(
             violations
                 .iter()

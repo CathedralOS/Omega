@@ -6,9 +6,38 @@ Shared lowered-form checker verdict codes (`CHK_*`), state flags (`FLT_*`,
 `source-to-psi`, `psi-to-native`, and `interpreter`.
 
 Lives in `compiler_foundation` so downstream subsystems (`psi-to-native` and
-`interpreter`) can inspect `cs.ok` and emit standard `CHK_*` diagnostic codes
+`interpreter`) can inspect `closed_verdict` and emit standard `CHK_*` diagnostic codes
 without depending on `compiler_source_to_psi` or `omega_source`.
 */
+use program_ops.omg as pops;
+
+// Each later product can add dependencies, but cannot erase one that
+// contributed to the checked body. Candidate ranks may change freely.
+public data OrderEvidence {
+    bound: bool;
+    edges: [u16; 16];
+    exposed: u16;
+    handlers: u16;
+}
+
+// The output owns the first replay independently of the checker's reusable
+// arena. Its order witness can grow as further bodies are checked.
+public data AssemblyProgress {
+    image: |pops|::ProgressImage;
+    scope: |pops|::ProgressScope;
+    order: OrderEvidence;
+}
+
+// The local verdict needs one body, independent of the retained product.
+// An owner of zero makes every row inaccessible after reset.
+public data LocalProgress {
+    owner: u64;
+    header: |pops|::ProgressHeader;
+    insts: [|pops|::ProgressInst; 1024];
+    blocks: [|pops|::ProgressBlock; 512];
+    args: [|pops|::ProgressArg; 512];
+}
+
 // --- Checker verdict codes (0 = OK / ZII) ---
 
 public const CHK_OK: u8 = 0;
@@ -597,7 +626,13 @@ public data CheckState {
     dirty_vals: u64;
     dirty_loans: u64;
 
-    // Final verdict:
+    // Final verdict. An open fragment may still need a producer or a guard handoff.
+    open_sync_inst: u64;
+    progress_providers: |pops|::ProgressProviders;
+    replay_root: u64;
+    replay_decl: u64;
+    local_progress: LocalProgress;
+    order_evidence: OrderEvidence;
     ok: bool;
     err_kind: u8; // CHK_* constant.
     err_inst: u64; // Failing InstId (0 if header/setup failure).
@@ -677,6 +712,16 @@ public data CheckState {
     nll_uses: NllUses;
     work_scratch: WorkScratch;
     aux: CheckAux;
+}
+
+// Open checking may succeed with a wait or guard transfer still owed by
+// the caller. Do not erase that obligation into Psi or native code.
+public machine closed_verdict(
+    cs: @CheckState
+) -> bool
+    reaches none
+{
+    cs.ok && cs.open_sync_inst == 0
 }
 
 // --- Multi-diagnostic side-table (0 bytes in CheckState / CfgStates) ---

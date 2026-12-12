@@ -62,8 +62,11 @@ impl Storage {
     }
 
     pub(super) fn mark_async_shared(&mut self, location: &Location) {
-        let shared = Rc::make_mut(&mut self.async_shared_allocations);
-        location.collect_local_ids(shared);
+        if let Some(id) = location.whole_local_id()
+            && !self.async_shared_allocations.contains(&id)
+        {
+            Rc::make_mut(&mut self.async_shared_allocations).push(id);
+        }
     }
 
     pub(super) fn join(&mut self, other: &Self, mut arrivals: Arrivals<'_>) {

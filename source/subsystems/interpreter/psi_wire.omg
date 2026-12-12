@@ -5,6 +5,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
+use psi_wire_progress.omg as progress;
 use psi_wire_eval.omg as pw_evl;
 use psi_wire_exec.omg as pw_exe;
 
@@ -17,6 +18,10 @@ public machine encode_psi_module(
     transition {
         m.build_invocation -> {
             out.err_code = |pw_cod|::PSI_ERR_INVOCATION_ONLY;
+            false
+        },
+        !|progress|::live_layout(m) || !|pw_cod|::progress_entry_matches(m) -> {
+            out.err_code = |pw_cod|::PSI_ERR_UNCHECKED;
             false
         },
         prog.ok && m.ok && m.machine_count < |pw_cod|::PSI_MAX_MACHINES -> write_hdr(prog, m, out),
@@ -1601,7 +1606,7 @@ public machine run_psi_module(
     st.steps = 0;
     st.pending_native_provider_step = 0;
     st.retained_provider_home_count = 0;
-    transition m.ok && !m.build_invocation && m.entry_machine_id > 0 {
+    transition m.ok && !m.build_invocation && m.entry_machine_id > 0 && |progress|::observations_bounded(m) {
         true -> start_entry(m, budget, st),
         _ -> |pw_cod|::PsiExecResult {
                 outcome: |pw_cod|::PSI_OUTCOME_FAULTED,
@@ -2116,15 +2121,17 @@ public machine run_psi_build_module(
     st.steps = 0;
     st.pending_native_provider_step = 0;
     st.retained_provider_home_count = 0;
-    transition m.ok && !m.build_invocation && m.entry_machine_id > 0 && ticket != 0 {
-        true -> start_entry(m, budget, ticket, st, host),
-        _ -> fail_start(host)
+    transition {
+        !m.ok || m.build_invocation || m.entry_machine_id == 0 || ticket == 0 -> fail_start(host, |chk|::CHK_BUILD_EVAL_TICKET),
+        !|progress|::observations_bounded(m) -> fail_start(host, |chk|::CHK_PRIVATE_PROGRESS_UNPROVED),
+        _ -> start_entry(m, budget, ticket, st, host)
     }
 
     machine fail_start(
-        host: @mutable |pw_cod|::BuildPlanHost
+        host: @mutable |pw_cod|::BuildPlanHost,
+        reason: u8
     ) -> |pw_cod|::PsiExecResult {
-        host.err_code = |chk|::CHK_BUILD_EVAL_TICKET;
+        host.err_code = reason;
         host.ok = false;
         |pw_cod|::PsiExecResult {
             outcome: |pw_cod|::PSI_OUTCOME_FAULTED,
@@ -2143,7 +2150,7 @@ public machine run_psi_build_module(
         let eslot: u64 = |pw_cod|::find_machine_slot(m, m.entry_machine_id);
         transition eslot > 0 && eslot < |pw_cod|::PSI_MAX_MACHINES {
             true -> init_frame(m, eslot, budget, ticket, st, host),
-            _ -> fail_start(host)
+            _ -> fail_start(host, |chk|::CHK_BUILD_EVAL_TICKET)
         }
     }
 
@@ -2160,7 +2167,7 @@ public machine run_psi_build_module(
         let fblk: u64 = m.machine_first_blk[eslot];
         transition m.machine_blk_count[eslot] > 0 && fblk < |pw_cod|::PSI_MAX_BLKS && |pw_evl|::reserve_frame(m, st, eslot, 0) {
             true -> boot(m, eslot, fblk, budget, ticket, st, host),
-            _ -> fail_start(host)
+            _ -> fail_start(host, |chk|::CHK_BUILD_EVAL_TICKET)
         }
     }
 

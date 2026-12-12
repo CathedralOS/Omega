@@ -384,7 +384,39 @@ data Cell [copy] {
     word: u64;
     observed: bool;
 }
+public machine reads_atomic(
+    op: u8
+) -> bool {
+    op == |psi|::OP_ATOMIC_LOAD || op == |psi|::OP_ATOMIC_SWAP || op == |psi|::OP_ATOMIC_CAS || op == |psi|::OP_ATOMIC_RMW
+}
+
+public machine covers_reader(
+    scope: @|pops|::ProgressScope,
+    did: u64
+) -> bool {
+    let word: u64 = did >> 6;
+    match did > 0 && word < 64 {
+        true -> (scope.readers[word] & (1u64 << (did & 63))) != 0,
+        _ -> false
+    }
+}
+
+machine record_reader(
+    scope: @mutable |pops|::ProgressScope,
+    did: u64
+) {
+    let word: u64 = did >> 6;
+    match did > 0 && word < 64 {
+        true -> {
+            scope.readers[word] = scope.readers[word] | (1u64 << (did & 63));
+        },
+        _ -> {
+        }
+    }
+}
+
 data Memory {
+    scope: |pops|::ProgressScope;
     cells: [Cell; 256];
     count: u64;
     allocations: u64;
@@ -401,6 +433,7 @@ data Frame {
     wait_branch: bool;
 }
 public data Result [copy] {
+    scope: |pops|::ProgressScope;
     error: u8;
     pos: u64;
 }
@@ -1671,6 +1704,11 @@ machine path(
                 step_atom(op, @mutable stack.current, mem),
             _ -> value_op(op, @mutable stack.current)
         };
+        match ok && reads_atomic(op.op) {
+            true -> record_reader(@mutable mem.scope, did),
+            _ -> {
+            }
+        };
         transition ok {
             true -> path_next(did, pc + 1, depth),
             _ -> path_done(fail(mem, UNPROVED, op.src_tok))
@@ -1791,9 +1829,9 @@ public machine verify(
     entry: u64
 ) -> Result {
     transition {
-        !b.needed -> Result { error: 0, pos: 0 },
+        !b.needed -> Result { error: 0, pos: 0, .. },
         entry > 0 && entry < |arena|::MAX_DECLS && b.entry[entry] > 0 && b.params[entry] == 0 -> run(b, entry),
-        _ -> Result { error: UNPROVED, pos: 0 }
+        _ -> Result { error: UNPROVED, pos: 0, .. }
     }
     machine run(
         b: @Bodies,
@@ -1805,6 +1843,7 @@ public machine verify(
         mutable mem: Memory;
         let ok: bool = path(b, did, b.entry[did], @mutable frames, @mutable mem, 0, 8192);
         Result {
+            scope: mem.scope,
             error: match ok {
                 true -> 0,
                 _ ->
