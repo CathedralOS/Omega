@@ -141,6 +141,23 @@ pub(crate) fn forward_fixed_views(
         return;
     }
 
+    // Fast exit before allocating per-vreg analysis tables when no block with
+    // at least 2 instructions contains any copy eligible for forwarding.
+    let has_copy_candidate = function.blocks.iter().any(|block| {
+        block.instructions.len() >= 2
+            && block.instructions.iter().any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::CopyI64
+                        | SelectedInstructionKind::CopyFloat64
+                        | SelectedInstructionKind::PackedCopy128Reg
+                )
+            })
+    });
+    if !has_copy_candidate {
+        return;
+    }
+
     let entry_idx = function
         .blocks
         .iter()
@@ -495,34 +512,64 @@ pub(crate) fn forward_fixed_views(
             }
 
             // Invalidate aliases and fixed sources touched or clobbered by `inst`.
-            if is_call(inst) {
-                aliases.clear();
-                fixed_sources.clear();
-            } else {
-                if !inst.clobbers.is_empty() || !inst.implicit_defs.is_empty() {
-                    aliases.retain(|a| !inst_clobbers_view(physical, inst, a.fixed_view));
-                    fixed_sources.retain(|s| !inst_clobbers_view(physical, inst, s.fixed_view));
-                }
-                for op in &inst.operands {
-                    if let Some(view) = op.fixed_view {
-                        aliases.retain(|a| !views_overlap(physical, a.fixed_view, view));
-                        fixed_sources.retain(|s| !views_overlap(physical, s.fixed_view, view));
-                    }
-                    if matches!(
-                        op.access,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) {
-                        let def_reg = op.virtual_register;
-                        if recorded_copy_reg != Some(def_reg) {
-                            aliases.retain(|a| a.copy_reg != def_reg && a.source_reg != def_reg);
-                            fixed_sources.retain(|s| s.reg != def_reg);
+            if !aliases.is_empty() || !fixed_sources.is_empty() {
+                if is_call(inst) {
+                    aliases.clear();
+                    fixed_sources.clear();
+                } else {
+                    if !inst.clobbers.is_empty() || !inst.implicit_defs.is_empty() {
+                        if !aliases.is_empty() {
+                            aliases.retain(|a| !inst_clobbers_view(physical, inst, a.fixed_view));
                         }
-                        if let Some(views) = vreg_fixed_views.get(def_reg.0 as usize) {
-                            for &fv in views.as_slice() {
-                                if forwarded_view != Some(fv) {
-                                    aliases.retain(|a| !views_overlap(physical, a.fixed_view, fv));
-                                    fixed_sources
-                                        .retain(|s| !views_overlap(physical, s.fixed_view, fv));
+                        if !fixed_sources.is_empty() {
+                            fixed_sources
+                                .retain(|s| !inst_clobbers_view(physical, inst, s.fixed_view));
+                        }
+                    }
+                    for op in &inst.operands {
+                        if aliases.is_empty() && fixed_sources.is_empty() {
+                            break;
+                        }
+                        if let Some(view) = op.fixed_view {
+                            if !aliases.is_empty() {
+                                aliases.retain(|a| !views_overlap(physical, a.fixed_view, view));
+                            }
+                            if !fixed_sources.is_empty() {
+                                fixed_sources
+                                    .retain(|s| !views_overlap(physical, s.fixed_view, view));
+                            }
+                        }
+                        if matches!(
+                            op.access,
+                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                        ) {
+                            let def_reg = op.virtual_register;
+                            if recorded_copy_reg != Some(def_reg) {
+                                if !aliases.is_empty() {
+                                    aliases.retain(|a| {
+                                        a.copy_reg != def_reg && a.source_reg != def_reg
+                                    });
+                                }
+                                if !fixed_sources.is_empty() {
+                                    fixed_sources.retain(|s| s.reg != def_reg);
+                                }
+                            }
+                            if (!aliases.is_empty() || !fixed_sources.is_empty())
+                                && let Some(views) = vreg_fixed_views.get(def_reg.0 as usize)
+                            {
+                                for &fv in views.as_slice() {
+                                    if forwarded_view != Some(fv) {
+                                        if !aliases.is_empty() {
+                                            aliases.retain(|a| {
+                                                !views_overlap(physical, a.fixed_view, fv)
+                                            });
+                                        }
+                                        if !fixed_sources.is_empty() {
+                                            fixed_sources.retain(|s| {
+                                                !views_overlap(physical, s.fixed_view, fv)
+                                            });
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -589,14 +636,23 @@ pub(crate) fn forward_fixed_views(
         return;
     }
 
-    let mut mem_inst_ids: Vec<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|access| access.instruction)
-        .collect();
-    mem_inst_ids.sort_unstable();
+    let mem_inst_ids: Vec<SelectedInstructionId> = if function.memory_accesses.is_empty() {
+        Vec::new()
+    } else {
+        let mut ids: Vec<SelectedInstructionId> = function
+            .memory_accesses
+            .iter()
+            .map(|access| access.instruction)
+            .collect();
+        if !ids.is_sorted() {
+            ids.sort_unstable();
+        }
+        ids
+    };
 
-    candidate_dead_copies.sort_unstable();
+    if !candidate_dead_copies.is_sorted() {
+        candidate_dead_copies.sort_unstable();
+    }
     candidate_dead_copies.dedup();
 
     let has_settlements = !function.boundary_settlements.is_empty();
