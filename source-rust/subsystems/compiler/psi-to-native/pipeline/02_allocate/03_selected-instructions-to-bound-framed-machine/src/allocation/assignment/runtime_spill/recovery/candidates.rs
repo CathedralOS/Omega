@@ -342,34 +342,61 @@ pub(crate) fn compute_loop_topology(
                 body.block_index(id)
             }
         };
-        let mut adj: Vec<Vec<usize>> = Vec::with_capacity(block_count);
-        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-        for src_pos in 0..block_count {
-            let mut succs = Vec::new();
-            for successor in terminator_successors(&body.blocks[src_pos].terminator) {
+        // Build flat CSR successor graph (2 Vecs total instead of `block_count` heap Vecs).
+        let mut succ_offsets = Vec::with_capacity(block_count + 1);
+        let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
+        for block in &body.blocks {
+            let edge_start = succ_targets.len();
+            succ_offsets.push(edge_start);
+            for successor in terminator_successors(&block.terminator) {
                 if let Some(tgt_pos) = position(successor.block)
-                    && !succs.contains(&tgt_pos)
+                    && !succ_targets[edge_start..].contains(&tgt_pos)
                 {
-                    succs.push(tgt_pos);
-                    preds[tgt_pos].push(src_pos);
+                    succ_targets.push(tgt_pos);
                 }
             }
-            adj.push(succs);
         }
+        succ_offsets.push(succ_targets.len());
+
+        // Fast exit: a single block without a self-loop is trivially acyclic.
+        if block_count == 1 && succ_targets.is_empty() {
+            return LoopTopology::default();
+        }
+
+        // Tarjan SCC first: if no cyclic SCC exists, skip predecessor CSR,
+        // dominance, latch CSR, and cold-call discounting completely.
+        let (component, cyclic_nodes) =
+            find_cyclic_sccs_csr(block_count, &succ_offsets, &succ_targets);
+        if cyclic_nodes.is_empty() {
+            return LoopTopology::default();
+        }
+
+        let (pred_offsets, pred_targets) =
+            build_pred_csr(block_count, &succ_offsets, &succ_targets);
         let dominance = crate::allocation::BlockDominance::of_function(0, body).ok();
         let mut exits = Vec::new();
-        let mut depths_by_pos = natural_and_scc_loop_depths(
+        let mut depths_by_pos = natural_and_scc_loop_depths_csr(
             block_count,
-            &adj,
-            &preds,
+            &succ_offsets,
+            &succ_targets,
+            &pred_offsets,
+            &pred_targets,
             dominance.as_ref(),
+            &component,
+            &cyclic_nodes,
             |src, tgt| {
                 exits.push((body.blocks[src].id, body.blocks[tgt].id));
             },
         );
         exits.sort_unstable();
         if let Some(dom) = dominance.as_ref() {
-            discount_conditional_cold_call_blocks(body, &adj, dom, &mut depths_by_pos);
+            discount_conditional_cold_call_blocks_csr(
+                body,
+                &succ_offsets,
+                &succ_targets,
+                dom,
+                &mut depths_by_pos,
+            );
         }
         if depths_by_pos.iter().all(|&d| d == 0) {
             return LoopTopology::default();
@@ -463,15 +490,17 @@ pub(crate) fn compute_loop_topology(
 /// executed only on a conditional side-branch rather than every loop iteration.
 /// Lowering its effective depth by 1 ensures spill recovery spills cold-call
 /// values before hot loop-body accumulators.
-fn discount_conditional_cold_call_blocks(
+fn discount_conditional_cold_call_blocks_csr(
     body: &SelectedFunction,
-    adj: &[Vec<usize>],
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
     dom: &crate::allocation::BlockDominance,
     depths: &mut [u32],
 ) {
+    let block_count = body.blocks.len();
     let mut latches = Vec::new();
-    for (latch, succs) in adj.iter().enumerate() {
-        for &header in succs {
+    for latch in 0..block_count {
+        for &header in &succ_targets[succ_offsets[latch]..succ_offsets[latch + 1]] {
             if dom.dominates(header, latch) {
                 latches.push(latch);
                 break;
@@ -503,73 +532,49 @@ fn discount_conditional_cold_call_blocks(
     }
 }
 
-pub(super) fn natural_and_scc_loop_depths(
+fn build_pred_csr(
     block_count: usize,
-    adj: &[Vec<usize>],
-    preds: &[Vec<usize>],
-    dominance: Option<&crate::allocation::BlockDominance>,
-    mut record_exit: impl FnMut(usize, usize),
-) -> Vec<u32> {
-    let mut depths = vec![0u32; block_count];
-
-    // 1. Exact natural loops: group every back-edge `latch -> header` where
-    //    `header` dominates `latch` into one natural loop per header.
-    if let Some(dom) = dominance {
-        let mut latches_by_header: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-        for (latch, succs) in adj.iter().enumerate() {
-            for &header in succs {
-                if dom.dominates(header, latch) {
-                    latches_by_header[header].push(latch);
-                }
-            }
-        }
-        let mut seen_stamp = vec![0u32; block_count];
-        let mut stamp = 0u32;
-        let mut stack: Vec<usize> = Vec::new();
-        for (header, latches) in latches_by_header.iter().enumerate() {
-            if latches.is_empty() {
-                continue;
-            }
-            let mut members = vec![header];
-            stamp += 1;
-            seen_stamp[header] = stamp;
-            depths[header] += 1;
-            for &latch in latches {
-                if seen_stamp[latch] != stamp {
-                    seen_stamp[latch] = stamp;
-                    depths[latch] += 1;
-                    stack.push(latch);
-                }
-            }
-            while let Some(node) = stack.pop() {
-                members.push(node);
-                for &pred in &preds[node] {
-                    if seen_stamp[pred] != stamp {
-                        seen_stamp[pred] = stamp;
-                        depths[pred] += 1;
-                        stack.push(pred);
-                    }
-                }
-            }
-            for node in members {
-                for &succ in &adj[node] {
-                    if seen_stamp[succ] != stamp {
-                        record_exit(node, succ);
-                    }
-                }
-            }
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+) -> (Vec<usize>, Vec<usize>) {
+    let mut pred_counts = vec![0usize; block_count];
+    for &tgt in succ_targets {
+        pred_counts[tgt] += 1;
+    }
+    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    let mut cursor = 0usize;
+    for &count in &pred_counts {
+        pred_offsets.push(cursor);
+        cursor += count;
+    }
+    pred_offsets.push(cursor);
+    let mut pred_targets = vec![0usize; cursor];
+    let mut write_cursors = pred_offsets[..block_count].to_vec();
+    for src in 0..block_count {
+        for &tgt in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
+            let slot = write_cursors[tgt];
+            pred_targets[slot] = src;
+            write_cursors[tgt] = slot + 1;
         }
     }
+    (pred_offsets, pred_targets)
+}
 
-    // 2. Single-pass Tarjan SCC floor: every block in any cycle (including
-    //    irreducible multi-state Omega state machines) has depth >= 1.
+fn find_cyclic_sccs_csr(
+    block_count: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+) -> (Vec<usize>, Vec<usize>) {
     let mut index_of = vec![u32::MAX; block_count];
     let mut lowlink = vec![0u32; block_count];
     let mut on_stack = vec![false; block_count];
     let mut component = vec![usize::MAX; block_count];
-    let mut tarjan_stack: Vec<usize> = Vec::new();
+    let mut tarjan_stack: Vec<usize> = Vec::with_capacity(block_count);
     let mut call_stack: Vec<(usize, usize)> = Vec::new();
+    let mut scc_scratch: Vec<usize> = Vec::new();
+    let mut cyclic_nodes: Vec<usize> = Vec::new();
     let mut next_idx = 0u32;
+
     for start in 0..block_count {
         if index_of[start] != u32::MAX {
             continue;
@@ -579,19 +584,20 @@ pub(super) fn natural_and_scc_loop_depths(
         next_idx += 1;
         tarjan_stack.push(start);
         on_stack[start] = true;
-        call_stack.push((start, 0));
-        while let Some((u, edge_i)) = call_stack.last_mut() {
+        call_stack.push((start, succ_offsets[start]));
+        while let Some((u, edge_pos)) = call_stack.last_mut() {
             let u = *u;
-            if *edge_i < adj[u].len() {
-                let v = adj[u][*edge_i];
-                *edge_i += 1;
+            let edge_end = succ_offsets[u + 1];
+            if *edge_pos < edge_end {
+                let v = succ_targets[*edge_pos];
+                *edge_pos += 1;
                 if index_of[v] == u32::MAX {
                     index_of[v] = next_idx;
                     lowlink[v] = next_idx;
                     next_idx += 1;
                     tarjan_stack.push(v);
                     on_stack[v] = true;
-                    call_stack.push((v, 0));
+                    call_stack.push((v, succ_offsets[v]));
                 } else if on_stack[v] {
                     lowlink[u] = lowlink[u].min(index_of[v]);
                 }
@@ -601,33 +607,170 @@ pub(super) fn natural_and_scc_loop_depths(
                     lowlink[parent] = lowlink[parent].min(lowlink[u]);
                 }
                 if lowlink[u] == index_of[u] {
-                    let mut scc = Vec::new();
+                    scc_scratch.clear();
                     while let Some(w) = tarjan_stack.pop() {
                         on_stack[w] = false;
                         component[w] = u;
-                        scc.push(w);
+                        scc_scratch.push(w);
                         if w == u {
                             break;
                         }
                     }
-                    let is_loop = scc.len() > 1 || adj[scc[0]].contains(&scc[0]);
+                    let is_loop = scc_scratch.len() > 1
+                        || succ_targets
+                            [succ_offsets[scc_scratch[0]]..succ_offsets[scc_scratch[0] + 1]]
+                            .contains(&scc_scratch[0]);
                     if is_loop {
-                        for &node in &scc {
-                            if depths[node] == 0 {
-                                for &succ in &adj[node] {
-                                    if component[succ] != u {
-                                        record_exit(node, succ);
-                                    }
-                                }
-                            }
-                            depths[node] = depths[node].max(1);
+                        cyclic_nodes.extend_from_slice(&scc_scratch);
+                    }
+                }
+            }
+        }
+    }
+    (component, cyclic_nodes)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn natural_and_scc_loop_depths_csr(
+    block_count: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+    pred_offsets: &[usize],
+    pred_targets: &[usize],
+    dominance: Option<&crate::allocation::BlockDominance>,
+    component: &[usize],
+    cyclic_nodes: &[usize],
+    mut record_exit: impl FnMut(usize, usize),
+) -> Vec<u32> {
+    let mut depths = vec![0u32; block_count];
+    if cyclic_nodes.is_empty() {
+        return depths;
+    }
+
+    // 1. Exact natural loops: group every back-edge `latch -> header` where
+    //    `header` dominates `latch` into one flat CSR bucket per header.
+    if let Some(dom) = dominance {
+        let mut latch_counts = vec![0usize; block_count];
+        let mut total_backedges = 0usize;
+        for latch in 0..block_count {
+            for &header in &succ_targets[succ_offsets[latch]..succ_offsets[latch + 1]] {
+                if dom.dominates(header, latch) {
+                    latch_counts[header] += 1;
+                    total_backedges += 1;
+                }
+            }
+        }
+        if total_backedges > 0 {
+            let mut latch_offsets = Vec::with_capacity(block_count + 1);
+            let mut latch_cursor = 0usize;
+            for &count in &latch_counts {
+                latch_offsets.push(latch_cursor);
+                latch_cursor += count;
+            }
+            latch_offsets.push(latch_cursor);
+            let mut latch_sources = vec![0usize; latch_cursor];
+            let mut latch_write = latch_offsets[..block_count].to_vec();
+            for latch in 0..block_count {
+                for &header in &succ_targets[succ_offsets[latch]..succ_offsets[latch + 1]] {
+                    if dom.dominates(header, latch) {
+                        let slot = latch_write[header];
+                        latch_sources[slot] = latch;
+                        latch_write[header] = slot + 1;
+                    }
+                }
+            }
+
+            let mut seen_stamp = vec![0u32; block_count];
+            let mut stamp = 0u32;
+            let mut stack: Vec<usize> = Vec::new();
+            let mut members: Vec<usize> = Vec::new();
+            for header in 0..block_count {
+                let latches = &latch_sources[latch_offsets[header]..latch_offsets[header + 1]];
+                if latches.is_empty() {
+                    continue;
+                }
+                members.clear();
+                members.push(header);
+                stamp += 1;
+                seen_stamp[header] = stamp;
+                depths[header] += 1;
+                for &latch in latches {
+                    if seen_stamp[latch] != stamp {
+                        seen_stamp[latch] = stamp;
+                        depths[latch] += 1;
+                        stack.push(latch);
+                    }
+                }
+                while let Some(node) = stack.pop() {
+                    members.push(node);
+                    for &pred in &pred_targets[pred_offsets[node]..pred_offsets[node + 1]] {
+                        if seen_stamp[pred] != stamp {
+                            seen_stamp[pred] = stamp;
+                            depths[pred] += 1;
+                            stack.push(pred);
+                        }
+                    }
+                }
+                for &node in &members {
+                    for &succ in &succ_targets[succ_offsets[node]..succ_offsets[node + 1]] {
+                        if seen_stamp[succ] != stamp {
+                            record_exit(node, succ);
                         }
                     }
                 }
             }
         }
     }
+
+    // 2. Apply Tarjan SCC floor (depth >= 1) and record exits for irreducible cycles.
+    for &node in cyclic_nodes {
+        if depths[node] == 0 {
+            let comp = component[node];
+            for &succ in &succ_targets[succ_offsets[node]..succ_offsets[node + 1]] {
+                if component[succ] != comp {
+                    record_exit(node, succ);
+                }
+            }
+            depths[node] = 1;
+        }
+    }
     depths
+}
+
+#[cfg(test)]
+pub(super) fn natural_and_scc_loop_depths(
+    block_count: usize,
+    adj: &[Vec<usize>],
+    preds: &[Vec<usize>],
+    dominance: Option<&crate::allocation::BlockDominance>,
+    record_exit: impl FnMut(usize, usize),
+) -> Vec<u32> {
+    let mut succ_offsets = Vec::with_capacity(block_count + 1);
+    let mut succ_targets = Vec::new();
+    for targets in adj {
+        succ_offsets.push(succ_targets.len());
+        succ_targets.extend_from_slice(targets);
+    }
+    succ_offsets.push(succ_targets.len());
+    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    let mut pred_targets = Vec::new();
+    for sources in preds {
+        pred_offsets.push(pred_targets.len());
+        pred_targets.extend_from_slice(sources);
+    }
+    pred_offsets.push(pred_targets.len());
+    let (component, cyclic_nodes) = find_cyclic_sccs_csr(block_count, &succ_offsets, &succ_targets);
+    natural_and_scc_loop_depths_csr(
+        block_count,
+        &succ_offsets,
+        &succ_targets,
+        &pred_offsets,
+        &pred_targets,
+        dominance,
+        &component,
+        &cyclic_nodes,
+        record_exit,
+    )
 }
 
 /// Computes per-register depth-weighted occurrence counts inside loop blocks.
