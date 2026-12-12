@@ -432,3 +432,34 @@ public machine test_boundary_slot_probe_and_conformance_requirement_plan()
         |result_types|::CONF_REQ_GRAPH_SCAN
     );
 }
+
+// 8. Domain-subject owner guard and SymbolKind-first call-target probe routing.
+public machine test_domain_subject_owner_and_call_target_probe_dispatch()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|call_and_field_queries|::should_probe_domain_subject_owner(false, |call_and_field_queries|::SYMBOL_KIND_DOMAIN), false);
+    assert_equal_bool(|call_and_field_queries|::should_probe_domain_subject_owner(true, |call_and_field_queries|::SYMBOL_KIND_MACHINE), false);
+    assert_equal_bool(|call_and_field_queries|::should_probe_domain_subject_owner(true, |call_and_field_queries|::SYMBOL_KIND_DOMAIN), true);
+
+    assert_equal_u32(
+        |call_and_field_queries|::classify_declared_call_target_probe(false, |call_and_field_queries|::CALL_TARGET_KIND_MACHINE_OR_STATE),
+        |call_and_field_queries|::CALL_PROBE_NONE
+    );
+    assert_equal_u32(
+        |call_and_field_queries|::classify_declared_call_target_probe(true, |call_and_field_queries|::CALL_TARGET_KIND_MACHINE_OR_STATE),
+        |call_and_field_queries|::CALL_PROBE_MACHINE_OR_STATE
+    );
+    assert_equal_u32(
+        |call_and_field_queries|::classify_declared_call_target_probe(true, |call_and_field_queries|::CALL_TARGET_KIND_MATH_OR_PROP),
+        |call_and_field_queries|::CALL_PROBE_MATH_OR_PROP
+    );
+    assert_equal_u32(
+        |call_and_field_queries|::classify_declared_call_target_probe(true, |call_and_field_queries|::CALL_TARGET_KIND_BUILTIN_OR_PARAM),
+        |call_and_field_queries|::CALL_PROBE_BUILTIN_OR_PARAM
+    );
+    assert_equal_u32(
+        |call_and_field_queries|::classify_declared_call_target_probe(true, |call_and_field_queries|::CALL_TARGET_KIND_OTHER),
+        |call_and_field_queries|::CALL_PROBE_FALLBACK_OPERATOR_OR_TRAIT
+    );
+}

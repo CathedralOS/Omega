@@ -303,6 +303,9 @@ impl DeclaredExpressionTypes {
         }
         // Inside a domain declaration, `self` has the domain's target type.
         if matches!(table.expression(expression), ExpressionNode::Name(_))
+            && owner.is_valid()
+            && program.symbols.symbols().nodes().is_valid(owner)
+            && program.symbols.get(owner).kind == SymbolKind::Domain
             && let Some(domain) = program.domain_definition(owner)
             && crate::source_state::domain::domain_subject_reference(program, domain, expression)
         {
@@ -364,24 +367,33 @@ impl DeclaredExpressionTypes {
                 .builtin_function_for_symbol(call.target_symbol)
                 != Some(symbols::BuiltinFunction::ContentOld)
         {
-            let result = program
-                .state_by_symbol(call.target_symbol)
-                .map(|state| state.return_type)
-                .or_else(|| {
-                    program
-                        .machine_by_symbol(call.target_symbol)
-                        .and_then(|machine| {
-                            program
-                                .machine_states(machine)
-                                .first()
-                                .map(|state| state.return_type)
-                        })
-                })
-                .or_else(|| {
-                    program
-                        .trait_machine_signature(call.target_symbol)
-                        .map(|(_, signature)| signature.return_type)
-                })?;
+            let target_kind = program.symbols.get(call.target_symbol).kind;
+            let result = match target_kind {
+                SymbolKind::State => program
+                    .state_by_symbol(call.target_symbol)
+                    .map(|state| state.return_type)
+                    .or_else(|| {
+                        program
+                            .trait_machine_signature(call.target_symbol)
+                            .map(|(_, signature)| signature.return_type)
+                    }),
+                SymbolKind::Machine => program
+                    .machine_by_symbol(call.target_symbol)
+                    .and_then(|machine| {
+                        program
+                            .machine_states(machine)
+                            .first()
+                            .map(|state| state.return_type)
+                    })
+                    .or_else(|| {
+                        program
+                            .trait_machine_signature(call.target_symbol)
+                            .map(|(_, signature)| signature.return_type)
+                    }),
+                _ => program
+                    .trait_machine_signature(call.target_symbol)
+                    .map(|(_, signature)| signature.return_type),
+            }?;
             // Closed return types need no substitution; direct type-parameter returns
             // read the supplied type argument.
             if program.type_reference_table.contains_type_reference(result)
@@ -393,20 +405,36 @@ impl DeclaredExpressionTypes {
             if program.type_reference_table.contains_type_reference(result)
                 && let TypeReferenceNode::Named { symbol: binder, .. } =
                     program.type_reference_table.type_reference(result)
-                && let Some(callee) = program
-                    .machine_by_symbol(call.target_symbol)
-                    .or_else(|| program.machine_holding_state(call.target_symbol))
+                && let Some(callee) = match target_kind {
+                    SymbolKind::Machine => program.machine_by_symbol(call.target_symbol),
+                    SymbolKind::State => program.machine_holding_state(call.target_symbol),
+                    _ => None,
+                }
             {
-                let parameters = program.machine_callable_parameters(callee);
                 let supplied = crate::source_state::references::StaticArgumentCall::Expression(
                     expression, call,
                 )
                 .arguments(program);
-                if parameters.len() == supplied.len()
-                    && let Some(position) = parameters
-                        .iter()
-                        .position(|parameter| parameter.symbol == *binder)
-                {
+                let position = if callee.conformance_bounds.is_empty() {
+                    let parameters = program.machine_type_parameters(callee);
+                    (parameters.len() == supplied.len())
+                        .then(|| {
+                            parameters
+                                .iter()
+                                .position(|parameter| parameter.symbol == *binder)
+                        })
+                        .flatten()
+                } else {
+                    let parameters = program.machine_callable_parameters(callee);
+                    (parameters.len() == supplied.len())
+                        .then(|| {
+                            parameters
+                                .iter()
+                                .position(|parameter| parameter.symbol == *binder)
+                        })
+                        .flatten()
+                };
+                if let Some(position) = position {
                     let argument = &supplied[position];
                     if argument.type_reference.is_valid()
                         && program
@@ -467,6 +495,7 @@ impl DeclaredExpressionTypes {
             // adopt that numeric type, and disagreeing arms yield `None`.
             ExpressionNode::Match(dispatch) => {
                 let mut joined: Option<TypeReferenceHandle> = None;
+                let mut joined_identity = None;
                 let mut has_anonymous = false;
                 for arm in table.match_arms(dispatch.arms) {
                     if crate::source_state::closed_numeric::has_anonymous_numeric_results(
@@ -476,11 +505,14 @@ impl DeclaredExpressionTypes {
                         continue;
                     }
                     let candidate = self.get(program, owner, arm.value)?;
-                    if joined.is_some_and(|previous| {
-                        program.normalized_type_identity(previous)
-                            != program.normalized_type_identity(candidate)
-                    }) {
-                        return None;
+                    if let Some(previous) = joined
+                        && previous != candidate
+                    {
+                        let expected = *joined_identity
+                            .get_or_insert_with(|| program.normalized_type_identity(previous));
+                        if expected != program.normalized_type_identity(candidate) {
+                            return None;
+                        }
                     }
                     joined.get_or_insert(candidate);
                 }

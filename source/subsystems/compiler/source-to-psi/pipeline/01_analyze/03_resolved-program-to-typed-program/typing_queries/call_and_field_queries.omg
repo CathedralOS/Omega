@@ -217,3 +217,41 @@ public machine route_scoped_name_type_source(
             }
     }
 }
+
+public const CALL_PROBE_NONE: u32 = 0u32;
+public const CALL_PROBE_MACHINE_OR_STATE: u32 = 1u32;
+public const CALL_PROBE_MATH_OR_PROP: u32 = 2u32;
+public const CALL_PROBE_BUILTIN_OR_PARAM: u32 = 3u32;
+public const CALL_PROBE_FALLBACK_OPERATOR_OR_TRAIT: u32 = 4u32;
+
+public const CALL_TARGET_KIND_MACHINE_OR_STATE: u32 = 0u32;
+public const CALL_TARGET_KIND_MATH_OR_PROP: u32 = 1u32;
+public const CALL_TARGET_KIND_BUILTIN_OR_PARAM: u32 = 2u32;
+public const CALL_TARGET_KIND_OTHER: u32 = 3u32;
+
+// Mirrors `expression_types::DeclaredExpressionTypes::read`: only probe
+// `domain_definition(owner)` when `owner` is a valid Domain symbol.
+public machine should_probe_domain_subject_owner(
+    owner_is_valid: bool,
+    owner_symbol_kind: u32
+) -> bool {
+    owner_is_valid && owner_symbol_kind == SYMBOL_KIND_DOMAIN
+}
+
+// Mirrors `unbound_calls::DeclaredCallTargets::declares`: dispatch by SymbolKind
+// before probing machine/operator/trait declaration tables.
+public machine classify_declared_call_target_probe(
+    target_is_valid: bool,
+    target_kind: u32
+) -> u32 {
+    transition !target_is_valid {
+        true -> CALL_PROBE_NONE,
+        false ->
+            match target_kind {
+                0u32 -> CALL_PROBE_MACHINE_OR_STATE,
+                1u32 -> CALL_PROBE_MATH_OR_PROP,
+                2u32 -> CALL_PROBE_BUILTIN_OR_PARAM,
+                _ -> CALL_PROBE_FALLBACK_OPERATOR_OR_TRAIT
+            }
+    }
+}
