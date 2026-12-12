@@ -1,0 +1,446 @@
+// 1:1 Omega port of `InstOriginVregs` origin tracking, `extract_conditional_branch`,
+// `materialize_boolean_for_select`, and `lower_arm_shared_defs` from
+// `selected_rewrites/vector_promotion/if_convert.rs`.
+
+use if_convert.omg as ic;
+
+public const MAX_ARM_INSTS: u64 = 16u64;
+public const MAX_VREGS: u64 = 32u64;
+public const MAX_TRACKED_INSTS: u64 = 32u64;
+
+// InstOriginVregs states (mirroring zero-alloc `InstOriginVregs` in Rust).
+public const ORIGIN_EMPTY: u8 = 0u8;
+public const ORIGIN_SINGLE: u8 = 1u8;
+public const ORIGIN_MULTIPLE: u8 = 2u8;
+
+// Terminator + branch instruction tags for `extract_conditional_branch`.
+public const BRANCH_OTHER: u8 = 0u8;
+public const BRANCH_COND_NONZERO: u8 = 1u8;
+public const BRANCH_IF_NONZERO_I64: u8 = 2u8;
+public const BRANCH_COND_ZERO: u8 = 3u8;
+public const BRANCH_IF_ZERO_I64: u8 = 4u8;
+public const BRANCH_U64_LT: u8 = 5u8;
+public const BRANCH_I64_LT: u8 = 6u8;
+public const BRANCH_U64_GE: u8 = 7u8;
+public const BRANCH_I64_GE: u8 = 8u8;
+public const BRANCH_U64_LE: u8 = 9u8;
+public const BRANCH_I64_LE: u8 = 10u8;
+public const BRANCH_U64_GT: u8 = 11u8;
+public const BRANCH_I64_GT: u8 = 12u8;
+
+// MaterializeBoolean tags for `materialize_boolean_for_select`.
+public const MAT_BOOL_NONE: u8 = 0u8;
+public const MAT_BOOL_NE: u8 = 1u8;
+public const MAT_BOOL_EQ: u8 = 2u8;
+public const MAT_BOOL_I64_LT: u8 = 3u8;
+public const MAT_BOOL_I64_GE: u8 = 4u8;
+public const MAT_BOOL_I64_LE: u8 = 5u8;
+public const MAT_BOOL_I64_GT: u8 = 6u8;
+public const MAT_BOOL_U64_LT: u8 = 7u8;
+public const MAT_BOOL_U64_GE: u8 = 8u8;
+public const MAT_BOOL_U64_LE: u8 = 9u8;
+public const MAT_BOOL_U64_GT: u8 = 10u8;
+
+// Arm instruction kind tags for `lower_arm_shared_defs`.
+public const ARM_OP_OTHER: u8 = 0u8;
+public const ARM_OP_COPY_I64: u8 = 1u8;
+
+public data InstOriginVregs [copy] {
+    state: u8;
+    single_vreg: u32;
+}
+
+public data BranchTerminatorDesc [copy] {
+    branch_kind: u8;
+    operand_count: u8;
+    operand_0_vreg: u32;
+    operand_0_is_use: bool;
+    operand_0_has_fixed_view: bool;
+    operand_0_has_tied_to: bool;
+    primary_target: u32;
+    secondary_target: u32;
+}
+
+public data ExtractedBranch [copy] {
+    matched: bool;
+    select_condition: u8;
+    true_target: u32;
+    false_target: u32;
+    has_direct_operand: bool;
+    direct_operand_vreg: u32;
+}
+
+public data LowerArmInstruction [copy] {
+    instruction_id: u32;
+    kind_tag: u8;
+    use_0: u32;
+    has_use_0: bool;
+    use_1: u32;
+    has_use_1: bool;
+    def_vreg: u32;
+    has_def: bool;
+    provenance_mask: u64;
+}
+
+public data LowerArmSharedDefsResult [copy] {
+    out_count: u64;
+    out_instructions: [LowerArmInstruction; 16];
+    remap_valid: [bool; 32];
+    remap_vreg: [u32; 32];
+    elided_count: u64;
+    elided_instruction_ids: [u32; 16];
+    merged_provenance_mask: u64;
+    next_vreg_id: u32;
+}
+
+// =========================================================================
+// Zero-allocation InstOriginVregs tracking
+// =========================================================================
+
+public machine record_origin_vreg(
+    current: InstOriginVregs,
+    vreg: u32
+) -> InstOriginVregs {
+    match current.state == ORIGIN_EMPTY {
+        true -> InstOriginVregs { state: ORIGIN_SINGLE, single_vreg: vreg },
+        false -> {
+            match current.state == ORIGIN_SINGLE && current.single_vreg == vreg {
+                true -> current,
+                false -> InstOriginVregs { state: ORIGIN_MULTIPLE, single_vreg: current.single_vreg }
+            }
+        }
+    }
+}
+
+public machine origin_has_any(
+    entry: InstOriginVregs
+) -> bool {
+    entry.state != ORIGIN_EMPTY
+}
+
+public machine origin_has_other_than(
+    entry: InstOriginVregs,
+    vreg: u32
+) -> bool {
+    match entry.state == ORIGIN_EMPTY {
+        true -> false,
+        false -> {
+            match entry.state == ORIGIN_MULTIPLE {
+                true -> true,
+                false -> entry.single_vreg != vreg
+            }
+        }
+    }
+}
+
+// =========================================================================
+// `materialize_boolean_for_select` & `extract_conditional_branch`
+// =========================================================================
+
+public machine materialize_boolean_for_select(
+    select_condition: u8
+) -> u8 {
+    match select_condition {
+        0u8 -> MAT_BOOL_NE,
+        1u8 -> MAT_BOOL_EQ,
+        2u8 -> MAT_BOOL_I64_LT,
+        3u8 -> MAT_BOOL_I64_GE,
+        4u8 -> MAT_BOOL_I64_LE,
+        5u8 -> MAT_BOOL_I64_GT,
+        6u8 -> MAT_BOOL_U64_LT,
+        7u8 -> MAT_BOOL_U64_GE,
+        8u8 -> MAT_BOOL_U64_LE,
+        9u8 -> MAT_BOOL_U64_GT,
+        _ -> MAT_BOOL_NONE
+    }
+}
+
+public machine extract_conditional_branch(
+    desc: BranchTerminatorDesc
+) -> ExtractedBranch {
+    let none_res: ExtractedBranch = ExtractedBranch {
+        matched: false,
+        select_condition: 0u8,
+        true_target: 0u32,
+        false_target: 0u32,
+        has_direct_operand: false,
+        direct_operand_vreg: 0u32
+    };
+    let direct_op_ok: bool = desc.operand_count == 1u8 && desc.operand_0_is_use && !desc.operand_0_has_fixed_view && !desc.operand_0_has_tied_to;
+    match desc.branch_kind {
+        1u8 ->
+            ExtractedBranch {
+                matched: true,
+                select_condition: |ic|::COND_NE,
+                true_target: desc.primary_target,
+                false_target: desc.secondary_target,
+                has_direct_operand: false,
+                direct_operand_vreg: 0u32
+            },
+        2u8 -> {
+            match direct_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_NE,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: true,
+                        direct_operand_vreg: desc.operand_0_vreg
+                    },
+                false -> none_res
+            }
+        },
+        3u8 ->
+            ExtractedBranch {
+                matched: true,
+                select_condition: |ic|::COND_EQ,
+                true_target: desc.primary_target,
+                false_target: desc.secondary_target,
+                has_direct_operand: false,
+                direct_operand_vreg: 0u32
+            },
+        4u8 -> {
+            match direct_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_EQ,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: true,
+                        direct_operand_vreg: desc.operand_0_vreg
+                    },
+                false -> none_res
+            }
+        },
+        5u8 ->
+            ExtractedBranch {
+                matched: true,
+                select_condition: |ic|::COND_LO,
+                true_target: desc.primary_target,
+                false_target: desc.secondary_target,
+                has_direct_operand: false,
+                direct_operand_vreg: 0u32
+            },
+        6u8 ->
+            ExtractedBranch {
+                matched: true,
+                select_condition: |ic|::COND_LT,
+                true_target: desc.primary_target,
+                false_target: desc.secondary_target,
+                has_direct_operand: false,
+                direct_operand_vreg: 0u32
+            },
+        7u8 ->
+            ExtractedBranch {
+                matched: true,
+                select_condition: |ic|::COND_HS,
+                true_target: desc.primary_target,
+                false_target: desc.secondary_target,
+                has_direct_operand: false,
+                direct_operand_vreg: 0u32
+            },
+        8u8 ->
+            ExtractedBranch {
+                matched: true,
+                select_condition: |ic|::COND_GE,
+                true_target: desc.primary_target,
+                false_target: desc.secondary_target,
+                has_direct_operand: false,
+                direct_operand_vreg: 0u32
+            },
+        9u8 ->
+            ExtractedBranch {
+                matched: true,
+                select_condition: |ic|::COND_LS,
+                true_target: desc.primary_target,
+                false_target: desc.secondary_target,
+                has_direct_operand: false,
+                direct_operand_vreg: 0u32
+            },
+        10u8 ->
+            ExtractedBranch {
+                matched: true,
+                select_condition: |ic|::COND_LE,
+                true_target: desc.primary_target,
+                false_target: desc.secondary_target,
+                has_direct_operand: false,
+                direct_operand_vreg: 0u32
+            },
+        11u8 ->
+            ExtractedBranch {
+                matched: true,
+                select_condition: |ic|::COND_HI,
+                true_target: desc.primary_target,
+                false_target: desc.secondary_target,
+                has_direct_operand: false,
+                direct_operand_vreg: 0u32
+            },
+        12u8 ->
+            ExtractedBranch {
+                matched: true,
+                select_condition: |ic|::COND_GT,
+                true_target: desc.primary_target,
+                false_target: desc.secondary_target,
+                has_direct_operand: false,
+                direct_operand_vreg: 0u32
+            },
+        _ -> none_res
+    }
+}
+
+// =========================================================================
+// `lower_arm_shared_defs` 1:1 port
+// =========================================================================
+
+machine remap_use_vreg(
+    vreg: u32,
+    remap_valid: @[bool; 32],
+    remap_vreg: @[u32; 32]
+) -> u32 {
+    let idx: u64 = vreg as u64;
+    match idx < MAX_VREGS {
+        true -> {
+            match remap_valid[idx] {
+                true -> remap_vreg[idx],
+                false -> vreg
+            }
+        },
+        false -> vreg
+    }
+}
+
+machine bit_if_vreg(
+    idx: u64
+) -> u64 {
+    match idx < MAX_VREGS {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+machine lower_arm_shared_defs_loop(
+    insts: @[LowerArmInstruction; 16],
+    inst_count: u64,
+    inst_index: u64,
+    shared_mdefs_mask: u64,
+    origin_vregs_by_inst: @[InstOriginVregs; 32],
+    out_res: @mutable LowerArmSharedDefsResult,
+    out_count: u64,
+    elided_count: u64,
+    next_vreg_id: u32
+)
+    requires inst_count <= MAX_ARM_INSTS && inst_index <= inst_count && out_count <= inst_index && elided_count <= inst_index
+    terminates by inst_count - inst_index
+{
+    transition inst_index < inst_count {
+        true -> {
+            mutable inst: LowerArmInstruction = insts[inst_index];
+            match inst.has_use_0 {
+                true -> {
+                    inst.use_0 = remap_use_vreg(inst.use_0, @out_res.remap_valid, @out_res.remap_vreg);
+                },
+                _ -> {
+                }
+            };
+            match inst.has_use_1 {
+                true -> {
+                    inst.use_1 = remap_use_vreg(inst.use_1, @out_res.remap_valid, @out_res.remap_vreg);
+                },
+                _ -> {
+                }
+            };
+            let def_idx: u64 = inst.def_vreg as u64;
+            let is_shared_def: bool = inst.has_def && def_idx < MAX_VREGS && (shared_mdefs_mask & bit_if_vreg(def_idx)) != 0u64;
+            match !is_shared_def {
+                true -> {
+                    out_res.out_instructions[out_count] = inst;
+                    lower_arm_shared_defs_loop(
+                        insts,
+                        inst_count,
+                        inst_index + 1u64,
+                        shared_mdefs_mask,
+                        origin_vregs_by_inst,
+                        out_res,
+                        out_count + 1u64,
+                        elided_count,
+                        next_vreg_id
+                    )
+                },
+                false -> {
+                    let inst_id_u64: u64 = inst.instruction_id as u64;
+                    let other_origin_depends: bool = match inst_id_u64 < MAX_TRACKED_INSTS {
+                        true -> origin_has_other_than(origin_vregs_by_inst[inst_id_u64], inst.def_vreg),
+                        false -> false
+                    };
+                    let can_elide_copy: bool = inst.kind_tag == ARM_OP_COPY_I64 && inst.has_use_0 && !inst.has_use_1 && inst.use_0 != inst.def_vreg
+                        && !other_origin_depends;
+                    match can_elide_copy {
+                        true -> {
+                            out_res.elided_instruction_ids[elided_count] = inst.instruction_id;
+                            out_res.merged_provenance_mask = out_res.merged_provenance_mask | inst.provenance_mask;
+                            out_res.remap_valid[def_idx] = true;
+                            out_res.remap_vreg[def_idx] = inst.use_0;
+                            lower_arm_shared_defs_loop(
+                                insts,
+                                inst_count,
+                                inst_index + 1u64,
+                                shared_mdefs_mask,
+                                origin_vregs_by_inst,
+                                out_res,
+                                out_count,
+                                elided_count + 1u64,
+                                next_vreg_id
+                            )
+                        },
+                        false -> {
+                            let fresh_vreg: u32 = next_vreg_id;
+                            let next_vr: u32 = match next_vreg_id < 4294967295u32 {
+                                true -> next_vreg_id + 1u32,
+                                _ -> next_vreg_id
+                            };
+                            inst.def_vreg = fresh_vreg;
+                            out_res.out_instructions[out_count] = inst;
+                            out_res.elided_instruction_ids[elided_count] = inst.instruction_id;
+                            out_res.remap_valid[def_idx] = true;
+                            out_res.remap_vreg[def_idx] = fresh_vreg;
+                            lower_arm_shared_defs_loop(
+                                insts,
+                                inst_count,
+                                inst_index + 1u64,
+                                shared_mdefs_mask,
+                                origin_vregs_by_inst,
+                                out_res,
+                                out_count + 1u64,
+                                elided_count + 1u64,
+                                next_vr
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            out_res.out_count = out_count;
+            out_res.elided_count = elided_count;
+            out_res.next_vreg_id = next_vreg_id;
+        }
+    }
+}
+
+public machine lower_arm_shared_defs(
+    insts: @[LowerArmInstruction; 16],
+    inst_count: u64,
+    shared_mdefs_mask: u64,
+    origin_vregs_by_inst: @[InstOriginVregs; 32],
+    initial_provenance_mask: u64,
+    next_vreg_id: u32
+) -> LowerArmSharedDefsResult
+    requires inst_count <= MAX_ARM_INSTS
+{
+    mutable out_res: LowerArmSharedDefsResult;
+    out_res.merged_provenance_mask = initial_provenance_mask;
+    lower_arm_shared_defs_loop(insts, inst_count, 0u64, shared_mdefs_mask, origin_vregs_by_inst, @mutable out_res, 0u64, 0u64, next_vreg_id);
+    out_res
+}
