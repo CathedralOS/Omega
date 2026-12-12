@@ -135,7 +135,11 @@ pub(super) fn execute(
                         .iter()
                         .map(|(path, bytes)| (path.clone(), std::sync::Arc::clone(bytes)))
                         .collect(),
-                    outputs: expected.files.keys().cloned().collect(),
+                    outputs: expected
+                        .files
+                        .iter()
+                        .map(|(path, _)| path.clone())
+                        .collect(),
                 },
             )
         }),
@@ -143,8 +147,8 @@ pub(super) fn execute(
     )?;
     let files = expected
         .files
-        .keys()
-        .cloned()
+        .iter()
+        .map(|(path, _)| path.clone())
         .zip(files.into_iter().map(FileObservation::from_option))
         .collect();
     Ok(TestObservation {

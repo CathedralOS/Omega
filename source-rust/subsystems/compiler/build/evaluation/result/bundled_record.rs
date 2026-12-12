@@ -48,7 +48,6 @@ use source_declarations::source_selections::{
     RootBinding, ServiceAuditRegistration, TestGroupRegistration, WireCompatibilityDemand,
 };
 use source_text::SourceSpan;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use symbols::SymbolHandle;
 use symbols::root_grants::{AuthoredRootGrant, RootGrantSubject};
@@ -381,12 +380,12 @@ fn read_test_group_config<Context>(
         let providers = read_vec_with(input, read_executed_product_selection)?;
         let private_filesystem = bool::read(input)?;
         let stdin = Option::<Arc<[u8]>>::read(input)?;
-        let input_files = BTreeMap::<Vec<u8>, Arc<[u8]>>::read(input)?;
+        let input_files = normalize_sorted_path_entries(Vec::<(Vec<u8>, Arc<[u8]>)>::read(input)?);
         let stdout = Option::<Arc<[u8]>>::read(input)?;
         let stderr = Option::<Arc<[u8]>>::read(input)?;
         let expected_files = input.record(|input| {
             let len = usize::read(input)?;
-            let mut expected_files = BTreeMap::new();
+            let mut expected_files = Vec::with_capacity(len.min(64));
             for _ in 0..len {
                 let (path, exp) = input.record(|input| {
                     let path = Vec::<u8>::read(input)?;
@@ -398,9 +397,9 @@ fn read_test_group_config<Context>(
                     };
                     Ok((path, exp))
                 })?;
-                expected_files.insert(path, exp);
+                expected_files.push((path, exp));
             }
-            Ok(expected_files)
+            Ok(normalize_sorted_path_entries(expected_files))
         })?;
         let engines = read_vec_with(input, |input| {
             input.record(|input| {
@@ -430,6 +429,25 @@ fn read_test_group_config<Context>(
             engines,
         })
     })
+}
+
+fn normalize_sorted_path_entries<V>(mut entries: Vec<(Vec<u8>, V)>) -> Vec<(Vec<u8>, V)> {
+    if entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        return entries;
+    }
+    // Preserve `BTreeMap::insert` last-wins semantics if a record carried duplicate keys.
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut compacted: Vec<(Vec<u8>, V)> = Vec::with_capacity(entries.len());
+    for (path, value) in entries {
+        if let Some(last) = compacted.last_mut()
+            && last.0 == path
+        {
+            last.1 = value;
+        } else {
+            compacted.push((path, value));
+        }
+    }
+    compacted
 }
 
 fn write_executed_product_selection(
@@ -919,13 +937,14 @@ mod tests {
 
     #[test]
     fn test_group_config_streams_file_expectations_and_engines_round_trip() {
-        let mut expected_files = BTreeMap::new();
-        expected_files.insert(b"obs.txt".to_vec(), TestFileExpectation::Observe);
-        expected_files.insert(b"gone.txt".to_vec(), TestFileExpectation::Missing);
-        expected_files.insert(
-            b"exact.bin".to_vec(),
-            TestFileExpectation::Bytes(Arc::from(b"payload".as_slice())),
-        );
+        let expected_files = vec![
+            (
+                b"exact.bin".to_vec(),
+                TestFileExpectation::Bytes(Arc::from(b"payload".as_slice())),
+            ),
+            (b"gone.txt".to_vec(), TestFileExpectation::Missing),
+            (b"obs.txt".to_vec(), TestFileExpectation::Observe),
+        ];
         let original = TestGroupConfiguration {
             tags: vec!["unit".into(), "streams".into()],
             disabled: false,
@@ -933,7 +952,7 @@ mod tests {
             inputs: TestInvocationInputs {
                 private_filesystem: true,
                 stdin: Some(Arc::from(b"input".as_slice())),
-                files: BTreeMap::from([(b"seed.txt".to_vec(), Arc::from(b"data".as_slice()))]),
+                files: vec![(b"seed.txt".to_vec(), Arc::from(b"data".as_slice()))],
             },
             expected: TestExpectations {
                 stdout: Some(Arc::from(b"ok\n".as_slice())),

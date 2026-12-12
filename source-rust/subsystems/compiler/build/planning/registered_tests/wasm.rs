@@ -156,7 +156,7 @@ pub(super) fn execute(
         standard_input(inputs, target),
     )?;
     let files = if inputs.private_filesystem && is_wasi {
-        collect_wasi_private_filesystem(&working, expected.files.keys())?
+        collect_wasi_private_filesystem(&working, expected.files.iter().map(|(path, _)| path))?
     } else {
         vec![None; expected.files.len()]
     };
@@ -172,8 +172,8 @@ pub(super) fn execute(
 
     let files = expected
         .files
-        .keys()
-        .cloned()
+        .iter()
+        .map(|(path, _)| path.clone())
         .zip(files.into_iter().map(FileObservation::from_option))
         .collect();
     Ok(TestObservation {
@@ -212,9 +212,9 @@ fn validate_private_relative_path(raw_bytes: &[u8]) -> Result<(&str, PathBuf), E
     Ok((raw, clean))
 }
 
-fn seed_wasi_private_filesystem<'a>(
+fn seed_wasi_private_filesystem(
     working: &Path,
-    files: impl IntoIterator<Item = (&'a Vec<u8>, &'a std::sync::Arc<[u8]>)>,
+    files: &[(Vec<u8>, std::sync::Arc<[u8]>)],
 ) -> Result<(), EngineError> {
     for (relative_bytes, contents) in files {
         let (relative, clean) = validate_private_relative_path(relative_bytes)?;

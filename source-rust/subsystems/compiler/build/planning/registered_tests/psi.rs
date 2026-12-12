@@ -376,8 +376,12 @@ fn prepare_filesystem(
     ) {
         return Ok((
             TerminalFilesystemDelegation::Private {
-                initial_files: inputs.files.clone(),
-                output_paths: expected.files.keys().cloned().collect(),
+                initial_files: inputs.files.iter().cloned().collect(),
+                output_paths: expected
+                    .files
+                    .iter()
+                    .map(|(path, _)| path.clone())
+                    .collect(),
                 capture_bytes: TEST_FILE_CAPTURE_BYTES,
             },
             None,
@@ -428,7 +432,12 @@ fn prepare_windows_private_filesystem(
             ));
         }
         for (index, &byte) in path.iter().enumerate() {
-            if byte == b'/' && inputs.files.contains_key(&path[..index]) {
+            if byte == b'/'
+                && inputs
+                    .files
+                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(&path[..index]))
+                    .is_ok()
+            {
                 return Err(EngineError::Failed(
                     "an initial file is also a parent directory".into(),
                 ));
@@ -497,7 +506,7 @@ fn collect_windows_private_files(
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     let mut remaining = TEST_FILE_CAPTURE_BYTES;
     let mut observed = Vec::with_capacity(expected.files.len());
-    for path in expected.files.keys() {
+    for (path, _) in &expected.files {
         let relative = validate_windows_private_path(path).map_err(|err| match err {
             EngineError::Failed(reason)
             | EngineError::Incomplete(reason)
