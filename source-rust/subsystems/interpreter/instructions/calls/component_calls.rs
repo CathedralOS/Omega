@@ -218,16 +218,23 @@ impl<'artifact> TerminalExecution<'artifact> {
                 let domains = &self.program.catalogs.types.structural_domains;
                 let entails = |actual: &[StructuralDomainId], required: &[StructuralDomainId]| {
                     required.iter().all(|identity| {
-                        domains
-                            .binary_search_by_key(identity, |domain| domain.id)
+                        let domain = usize::try_from(identity.get())
                             .ok()
-                            .map(|domain_index| &domains[domain_index])
-                            .is_some_and(|domain| {
-                                domain.carrier == left.structural_type
-                                    && domain
-                                        .missing_membership_requirements(domains, actual)
-                                        .is_some_and(|missing| missing.is_empty())
-                            })
+                            .and_then(|raw| raw.checked_sub(1))
+                            .and_then(|slot| domains.get(slot))
+                            .filter(|domain| domain.id == *identity)
+                            .or_else(|| {
+                                domains
+                                    .binary_search_by_key(identity, |domain| domain.id)
+                                    .ok()
+                                    .map(|domain_index| &domains[domain_index])
+                            });
+                        domain.is_some_and(|domain| {
+                            domain.carrier == left.structural_type
+                                && domain
+                                    .missing_membership_requirements(domains, actual)
+                                    .is_some_and(|missing| missing.is_empty())
+                        })
                     })
                 };
                 let closures_match = if value.qualifications == left.qualifications {

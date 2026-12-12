@@ -180,7 +180,12 @@ impl TerminalExecution<'_> {
                         value.projected_qualifications.push(row.clone());
                     }
                 }
-                if value.projected_qualifications.len() > 1 {
+                if value.projected_qualifications.len() > 1
+                    && !value
+                        .projected_qualifications
+                        .windows(2)
+                        .all(|pair| pair[0] < pair[1])
+                {
                     if !value.projected_qualifications.is_sorted() {
                         value.projected_qualifications.sort_unstable();
                     }
@@ -212,7 +217,20 @@ impl TerminalExecution<'_> {
                             &row.path,
                         )? {
                             let present = if projected_sorted {
-                                value.projected_qualifications.binary_search(row).is_ok()
+                                match (
+                                    value.projected_qualifications.first(),
+                                    value.projected_qualifications.last(),
+                                ) {
+                                    (Some(first), Some(last)) if row >= first && row <= last => {
+                                        row == first
+                                            || row == last
+                                            || value
+                                                .projected_qualifications
+                                                .binary_search(row)
+                                                .is_ok()
+                                    }
+                                    _ => false,
+                                }
                             } else {
                                 value.projected_qualifications.contains(row)
                             };

@@ -58,26 +58,53 @@ machine lower_bound_place(
 }
 
 // Mirrors range-scoped check: `live_affine_frontier.range(frontier_place_start(place)..)`
-// verifies that `place` has NO live frontier rows in O(log N).
+// verifies that `place` has NO live frontier rows in O(1) out-of-range or O(log N).
 public machine destination_frontier_is_vacant(
     rows: [ReturnFrontierRow; 8],
     len: u64,
     place_id: u64
 ) -> bool {
     let clamped: u64 = min_u64(len, MAX_RET_FRONTIER);
-    let raw_start: u64 = lower_bound_place(rows, 0u64, clamped, place_id);
-    let start: u64 = min_u64(raw_start, MAX_RET_FRONTIER);
-    transition (start >= clamped || start >= MAX_RET_FRONTIER) {
+    transition (clamped == 0u64) {
         true -> true,
         false -> {
-            rows[start].place_id != place_id
+            let first: u64 = rows[0u64].place_id;
+            transition (place_id < first) {
+                true -> true,
+                false -> {
+                    transition (place_id == first) {
+                        true -> false,
+                        false -> {
+                            let last: u64 = rows[clamped - 1u64].place_id;
+                            transition (place_id > last) {
+                                true -> true,
+                                false -> {
+                                    transition (place_id == last) {
+                                        true -> false,
+                                        false -> {
+                                            let raw_start: u64 = lower_bound_place(rows, 0u64, clamped, place_id);
+                                            let start: u64 = min_u64(raw_start, MAX_RET_FRONTIER);
+                                            transition (start >= clamped || start >= MAX_RET_FRONTIER) {
+                                                true -> true,
+                                                false -> {
+                                                    rows[start].place_id != place_id
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 // Mirrors range-scoped structural-return frontier check:
 // compares the slice of `live` entries for `source_place` against `expected`
-// in O(log N + K), breaking as soon as `place_id` advances past `source_place`.
+// in O(1) out-of-range or O(log N + K), breaking as soon as `place_id` advances past `source_place`.
 public machine frontier_matches_expected_for_place(
     live: [ReturnFrontierRow; 8],
     live_len: u64,
@@ -87,9 +114,29 @@ public machine frontier_matches_expected_for_place(
 ) -> FrontierMatchResult {
     let clamped_live: u64 = min_u64(live_len, MAX_RET_FRONTIER);
     let clamped_exp: u64 = min_u64(expected_len, MAX_RET_FRONTIER);
-    let raw_start: u64 = lower_bound_place(live, 0u64, clamped_live, source_place);
-    let start: u64 = min_u64(raw_start, MAX_RET_FRONTIER);
-    compare_place_slice(live, start, clamped_live, source_place, expected, 0u64, clamped_exp, 0u64)
+    transition (clamped_live == 0u64) {
+        true -> FrontierMatchResult { matches: clamped_exp == 0u64, rows_inspected: 0u64 },
+        false -> {
+            let first: u64 = live[0u64].place_id;
+            transition (source_place < first) {
+                true -> FrontierMatchResult { matches: clamped_exp == 0u64, rows_inspected: 0u64 },
+                false -> {
+                    let last: u64 = live[clamped_live - 1u64].place_id;
+                    transition (source_place > last) {
+                        true -> FrontierMatchResult { matches: clamped_exp == 0u64, rows_inspected: 0u64 },
+                        false -> {
+                            let raw_start: u64 = match source_place == first {
+                                true -> 0u64,
+                                false -> lower_bound_place(live, 0u64, clamped_live, source_place)
+                            };
+                            let start: u64 = min_u64(raw_start, MAX_RET_FRONTIER);
+                            compare_place_slice(live, start, clamped_live, source_place, expected, 0u64, clamped_exp, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine sat_inc_ret(

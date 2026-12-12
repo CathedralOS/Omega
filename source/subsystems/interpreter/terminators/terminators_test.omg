@@ -139,9 +139,21 @@ machine test_structural_return_range_frontier()
     let z: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 0u64, path_tag: 0u64 };
     let live: [|sr|::ReturnFrontierRow; 8] = [r0, r1, r2, r3, z, z, z, z];
 
-    // Destination place 4 is vacant; place 5 is occupied.
+    // Destination vacancy: empty, below-first, interior vacant, above-last vs first/interior/last occupied.
+    assert_true(|sr|::destination_frontier_is_vacant(live, 0u64, 5u64));
+    assert_true(|sr|::destination_frontier_is_vacant(live, 4u64, 0u64));
+    assert_true(!|sr|::destination_frontier_is_vacant(live, 4u64, 1u64));
     assert_true(|sr|::destination_frontier_is_vacant(live, 4u64, 4u64));
     assert_true(!|sr|::destination_frontier_is_vacant(live, 4u64, 5u64));
+    assert_true(!|sr|::destination_frontier_is_vacant(live, 4u64, 9u64));
+    assert_true(|sr|::destination_frontier_is_vacant(live, 4u64, 12u64));
+
+    // Out-of-range place matches empty expected with 0 rows inspected.
+    let oob_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(live, 4u64, 12u64, live, 0u64);
+    assert_true(oob_hit.matches && oob_hit.rows_inspected == 0u64);
+    let first_exp: [|sr|::ReturnFrontierRow; 8] = [r0, z, z, z, z, z, z, z];
+    let first_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(live, 4u64, 1u64, first_exp, 1u64);
+    assert_true(first_hit.matches && first_hit.rows_inspected == 2u64);
 
     // Range check for place 5 inspects r1, r2, and breaks at r3 (3 rows, skipping r0).
     let exp_ok: [|sr|::ReturnFrontierRow; 8] = [r1, r2, z, z, z, z, z, z];
