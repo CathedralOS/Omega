@@ -353,19 +353,16 @@ impl ModuleSubjectIndex {
 
 fn find_debug_file_index(files: &[DebugSourceFile], target: DebugFileId) -> Option<usize> {
     let first = files.first()?;
-    if target < first.id {
-        return None;
-    }
-    if target == first.id {
-        return Some(0);
+    if target <= first.id {
+        return (target == first.id).then_some(0);
     }
     let last_index = files.len() - 1;
     let last = &files[last_index];
-    if target > last.id {
-        return None;
+    if target >= last.id {
+        return (target == last.id).then_some(last_index);
     }
-    if target == last.id {
-        return Some(last_index);
+    if last_index <= 1 {
+        return None;
     }
     if let Some(slot) = target
         .get()
@@ -383,32 +380,33 @@ fn find_debug_file_index(files: &[DebugSourceFile], target: DebugFileId) -> Opti
     {
         return Some(offset);
     }
-    files.binary_search_by_key(&target, |file| file.id).ok()
+    files[1..last_index]
+        .binary_search_by_key(&target, |file| file.id)
+        .ok()
+        .map(|offset| 1 + offset)
 }
 
 fn contains_id<T: Copy + Ord>(ids: &[T], target: T, raw: u64) -> bool {
     let Some(&first) = ids.first() else {
         return false;
     };
-    if target < first {
+    if target <= first {
+        return target == first;
+    }
+    let last_index = ids.len() - 1;
+    let last = ids[last_index];
+    if target >= last {
+        return target == last;
+    }
+    if last_index <= 1 {
         return false;
-    }
-    if target == first {
-        return true;
-    }
-    let last = ids[ids.len() - 1];
-    if target > last {
-        return false;
-    }
-    if target == last {
-        return true;
     }
     if let Some(slot) = raw.checked_sub(1).and_then(|s| usize::try_from(s).ok())
         && ids.get(slot) == Some(&target)
     {
         return true;
     }
-    ids.binary_search(&target).is_ok()
+    ids[1..last_index].binary_search(&target).is_ok()
 }
 
 fn finalize_sorted<T: Ord>(values: &mut [T]) {

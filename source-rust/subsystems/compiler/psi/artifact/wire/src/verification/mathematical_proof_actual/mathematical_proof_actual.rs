@@ -115,18 +115,16 @@ pub(crate) fn grant_contains(granted: &[u32], sorted: bool, id: u32) -> bool {
         return false;
     };
     if sorted {
-        if id < first {
+        if id <= first {
+            return id == first;
+        }
+        let last_index = granted.len() - 1;
+        let last = granted[last_index];
+        if id >= last {
+            return id == last;
+        }
+        if last_index <= 1 {
             return false;
-        }
-        if id == first {
-            return true;
-        }
-        let last = granted[granted.len() - 1];
-        if id > last {
-            return false;
-        }
-        if id == last {
-            return true;
         }
         if usize::try_from(id)
             .ok()
@@ -140,7 +138,7 @@ pub(crate) fn grant_contains(granted: &[u32], sorted: bool, id: u32) -> bool {
         {
             return true;
         }
-        granted.binary_search(&id).is_ok()
+        granted[1..last_index].binary_search(&id).is_ok()
     } else {
         if usize::try_from(id)
             .ok()
@@ -197,18 +195,16 @@ fn find_carrier_by_id<'a>(
     id: terminal_psi::TerminalIdentityIndex,
 ) -> Option<&'a terminal_psi::TerminalMathematicalCarrier> {
     let &(first_id, first_row) = index.first()?;
-    if id < first_id {
+    if id <= first_id {
+        return (id == first_id).then_some(first_row);
+    }
+    let last_index = index.len() - 1;
+    let (last_id, last_row) = index[last_index];
+    if id >= last_id {
+        return (id == last_id).then_some(last_row);
+    }
+    if last_index <= 1 {
         return None;
-    }
-    if id == first_id {
-        return Some(first_row);
-    }
-    let &(last_id, last_row) = index.last()?;
-    if id > last_id {
-        return None;
-    }
-    if id == last_id {
-        return Some(last_row);
     }
     let offset = (id.0 - first_id.0) as usize;
     if let Some(&(candidate_id, candidate_row)) = index.get(offset)
@@ -216,10 +212,10 @@ fn find_carrier_by_id<'a>(
     {
         return Some(candidate_row);
     }
-    index
+    index[1..last_index]
         .binary_search_by_key(&id, |&(key, _)| key)
         .ok()
-        .map(|slot| index[slot].1)
+        .map(|slot| index[1 + slot].1)
 }
 
 fn index_carriers_by_text(
@@ -247,16 +243,20 @@ fn find_carrier_by_text<'a>(
         std::cmp::Ordering::Equal => return Some(first_row),
         std::cmp::Ordering::Greater => {}
     }
-    let &(last_key, last_row) = index.last()?;
+    let last_index = index.len() - 1;
+    let (last_key, last_row) = index[last_index];
     match identity.cmp(last_key) {
         std::cmp::Ordering::Greater => return None,
         std::cmp::Ordering::Equal => return Some(last_row),
         std::cmp::Ordering::Less => {}
     }
-    index
+    if last_index <= 1 {
+        return None;
+    }
+    index[1..last_index]
         .binary_search_by_key(&identity, |&(key, _)| key)
         .ok()
-        .map(|slot| index[slot].1)
+        .map(|slot| index[1 + slot].1)
 }
 
 /// Ordinal grants authorize declarations in the trusted proof's complete
