@@ -269,6 +269,7 @@ pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> 
 pub(crate) struct Premises {
     // Original input, literal bits, unique defining register before copies.
     pub(crate) literals: Vec<(u32, u64, usize)>,
+    pub(crate) masked: Vec<(u32, u8)>,
     pub(crate) entries: Vec<(u32, i128, i128)>,
     pub(crate) flags: Option<&'static str>,
 }
@@ -332,6 +333,8 @@ pub(crate) fn verify(
     for &(source, _) in &inputs {
         if let Some(&(_, bits, producer)) = premises.literals.iter().find(|item| item.0 == source) {
             known.push((source, bits, Some(producer)));
+        } else if let Some(&(_, width)) = premises.masked.iter().find(|item| item.0 == source) {
+            algebra.range(source, 0, (1i128 << width) - 1);
         } else if use_parameter_ranges
             && let Some(&(_, min, max)) = premises.entries.iter().find(|item| item.0 == source)
         {

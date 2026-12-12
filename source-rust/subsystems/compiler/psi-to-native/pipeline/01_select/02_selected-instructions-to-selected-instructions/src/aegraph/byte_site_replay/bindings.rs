@@ -10,6 +10,7 @@ struct Register {
     uses: usize,
     literal: Option<u64>,
     copy: Option<usize>,
+    unsigned_width: Option<u8>,
     entry_range: Option<(i128, i128)>,
 }
 
@@ -50,6 +51,22 @@ fn bits(text: &str) -> Option<u64> {
     }
 }
 
+// A producer opcode constrains the whole register. A narrow source type
+// by itself would leave the unused carrier bits unspecified.
+fn unsigned_width(kind: &str) -> Option<u8> {
+    match kind {
+        "ZeroExtendU8" => Some(8),
+        "ZeroExtendU16" => Some(16),
+        "ZeroExtendU32" => Some(32),
+        _ => kind
+            .strip_prefix("BitwiseAndI64Mask{width:")?
+            .strip_suffix('}')?
+            .parse::<u8>()
+            .ok()
+            .filter(|width| (1..64).contains(width)),
+    }
+}
+
 impl Input {
     pub(super) fn new(serial: usize, remaining: usize, roster: &str, stream: &str) -> Self {
         let mut parts = stream.split('!');
@@ -74,6 +91,7 @@ impl Input {
                 uses: 0,
                 literal: None,
                 copy: None,
+                unsigned_width: None,
                 entry_range: fields
                     .get(6)
                     .filter(|value| !value.is_empty())
@@ -116,6 +134,9 @@ impl Input {
                 registers[destination].definitions += 1;
                 if writes.len() == 1 {
                     registers[destination].literal = bits(kind);
+                    if reads.len() == 1 {
+                        registers[destination].unsigned_width = unsigned_width(kind);
+                    }
                     if kind == "CopyI64"
                         && let [source] = reads.as_slice()
                     {
@@ -191,6 +212,10 @@ impl Input {
                     }
                     if let Some(bits) = upstream.literal {
                         premises.literals.push((source as u32, bits, producer));
+                        break;
+                    }
+                    if let Some(width) = upstream.unsigned_width {
+                        premises.masked.push((source as u32, width));
                         break;
                     }
                     if let Some((min, max)) = upstream.entry_range {

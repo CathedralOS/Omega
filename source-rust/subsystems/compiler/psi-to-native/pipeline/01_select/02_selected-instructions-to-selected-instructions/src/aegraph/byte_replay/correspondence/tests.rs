@@ -44,6 +44,35 @@ fn extension_proofs_respect_both_endpoints_and_opaque_carriers() {
 }
 
 #[test]
+fn a_unique_mask_producer_bounds_the_carrier_across_regions() {
+    let registers = (0..3)
+        .map(|index| format!("{index}~3~u64~ActivationOwner~None~None~;"))
+        .collect::<String>();
+    let read = |producer: &str, edges: &str| {
+        let mut coverage = Coverage::default();
+        coverage.read(&format!(
+            "DAGPASS2 1 X86_64 7 b0,p1,t2, {registers}!{producer}~0,~1,~;BitwiseAndI64Mask{{width:8}}~1,~2,~;~~~;!u2,{edges}"
+        ));
+        coverage.read(
+            "DAGBYTES4 X86_64 1 0 1 1 3![]!!1~BitwiseAndI64Mask{width:8}~1.3.Use,2.3.Def,~1~5~[]~[]~[]~;!1,!= keep 5 5 0/,0 0 input~0@0",
+        );
+        assert_eq!(coverage.correspondence, [1, 0]);
+    };
+    read("BitwiseAndI64Mask{width:2}", "");
+    read("ZeroExtendU8", "");
+    for (producer, edges) in [
+        ("BitwiseAndI64Mask{width:9}", ""),
+        ("BitwiseAndI64Mask{width:0}", ""),
+        ("BitwiseAndI64Mask{width:64}", ""),
+        ("ZeroExtendU8", "d1,"),
+        ("SignExtendI8", ""),
+        ("CopyI64", ""),
+    ] {
+        assert!(std::panic::catch_unwind(|| read(producer, edges)).is_err());
+    }
+}
+
+#[test]
 fn a_failed_interval_proof_keeps_the_extension() {
     let mut algebra = super::Algebra::default();
     let input = algebra.input(1);
