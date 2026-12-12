@@ -1,0 +1,8 @@
+use fixed_activation_entries_test.omg as fae_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "fixed_activation_entries" };
+    _ = builder.tests.group::<|fae_test|::FixedActivationEntriesTests::run>();
+}
