@@ -3035,12 +3035,18 @@ public machine lower_qualified_atom(
             true -> cur_d + 1,
             _ -> 64
         };
-        let ok_g: bool = |mono|::parse_explicit_gargs(src, prog, mono, tpl_id, args_s, args_e, @cur_s, cur_d, @mutable sub);
-        let cdid: u64 = match ok_g {
-            true -> |mono|::instantiate_decl(src, prog, mono, tpl_id, @sub, next_d),
-            _ -> 0
-        };
-        |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, 0, false, @sub, pos, base, expected_ty, ir)
+        let prefix: |mono|::CallPrefix = |mono|::CallPrefix { start: args_s, end: args_e };
+        transition tpl_id < |arena|::MAX_DECLS && |mono|::needs_call_inference(src, prefix, |mcor|::count_non_lt_gparams(prog, tpl_id)) {
+            true -> |lcal|::lower_call_with_prefix(src, prog, mono, prov, ts, arg_i, tpl_id, 0, prefix, pos, base, expected_ty, ir),
+            _ -> {
+                let ok_g: bool = |mono|::parse_explicit_gargs(src, prog, mono, tpl_id, args_s, args_e, @cur_s, cur_d, @mutable sub);
+                let cdid: u64 = match ok_g {
+                    true -> |mono|::instantiate_decl(src, prog, mono, tpl_id, @sub, next_d),
+                    _ -> 0
+                };
+                |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, 0, false, @sub, pos, base, expected_ty, ir)
+            }
+        }
     }
 
     machine is_float_alias(

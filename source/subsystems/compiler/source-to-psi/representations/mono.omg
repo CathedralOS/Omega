@@ -1846,7 +1846,26 @@ machine tws_step_deliver(
         };
         let inner: |mcor|::ResolvedType = stk.val;
         stk.sp = top;
-        |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: out_ty, elem_type: inner.type_id, array_len: 0, copy_kind: ck, ok: inner.ok });
+        // @Payload with a slice payload has the same descriptor as @[Element].
+        let slice: bool = |psi|::is_borrow_type(out_ty) && inner.type_id == |psi|::TY_SLICE;
+        let carrier: u16 = match slice {
+            true -> |psi|::TY_SLICE,
+            _ -> out_ty
+        };
+        let element: u16 = match slice {
+            true -> inner.elem_type,
+            _ -> inner.type_id
+        };
+        |mcor|::tws_set_val(
+            stk,
+            |mcor|::ResolvedType {
+                type_id: carrier,
+                elem_type: element,
+                array_len: 0,
+                copy_kind: ck,
+                ok: inner.ok && (!slice || element != |psi|::TY_NONE)
+            }
+        );
     }
 
     machine red_alias_pop(
@@ -3383,6 +3402,14 @@ machine scalar_callable_matches(
     }
 }
 
+// A slice's carrier alone cannot distinguish e.g. signed and unsigned elements.
+machine scalar_slice_shape(
+    resolved: |mcor|::ResolvedType
+) -> bool {
+    let width: u64 = |psi|::int_bit_width(resolved.elem_type);
+    resolved.ok && resolved.type_id == |psi|::TY_SLICE && resolved.array_len == 0 && (resolved.elem_type == |psi|::TY_BOOL || (width > 0 && width <= 64))
+}
+
 // Compare the resolved callable family with the closed machine application.
 machine applied_callable_matches(
     src: @[u8],
@@ -3440,8 +3467,10 @@ machine applied_callable_matches(
             actual_substitution,
             depth
         );
+        let independent_slices: bool = expected.lifetime_count == 0 && actual.lifetime_count == 0 && actual.ret_lifetime_origin == 0 && actual_result.type_id != |psi|::TY_SLICE
+            && !|psi|::is_borrow_type(actual_result.type_id);
         transition same_type(expected_result, actual_result) && (!|psi|::is_borrow_type(actual_result.type_id) || actual.ret_lifetime_origin > 0) {
-            true -> compare_parameters(src, prog, mono, expected, expected_substitution, actual, actual_substitution, depth, 0, false),
+            true -> compare_parameters(src, prog, mono, expected, expected_substitution, actual, actual_substitution, depth, 0, false, independent_slices),
             _ -> false
         }
     }
@@ -3456,7 +3485,8 @@ machine applied_callable_matches(
         actual_substitution: @|mcor|::TypeSubst,
         depth: u64,
         parameter_index: u64,
-        has_borrow_parameter: bool
+        has_borrow_parameter: bool,
+        allow_slice_pair: bool
     ) -> bool
         requires parameter_index <= 32
         terminates by 32u64 - parameter_index
@@ -3489,8 +3519,13 @@ machine applied_callable_matches(
                     depth
                 );
                 let is_borrow: bool = |psi|::is_borrow_type(actual_type.type_id) || actual_type.type_id == |psi|::TY_SLICE;
+                // Only one shared scalar slice may precede a distinct mutable
+                // slice. Argument aliasing is checked at the call site.
+                let shared_input: bool = scalar_slice_shape(actual_type) && actual_type.copy_kind == |arena|::COPY_COPY;
+                let paired_output: bool = allow_slice_pair && has_borrow_parameter && scalar_slice_shape(actual_type) && actual_type.copy_kind == |arena|::COPY_AFFINE
+                    && mutable_slice_parameter(src, expected_parameter) && mutable_slice_parameter(src, actual_parameter);
                 transition same_type(expected_type, actual_type) && prog.param_flags[expected_slot] == prog.param_flags[actual_slot] && (!is_borrow
-                        || !has_borrow_parameter) {
+                        || !has_borrow_parameter || paired_output) {
                     true ->
                         compare_parameters(
                             src,
@@ -3502,10 +3537,29 @@ machine applied_callable_matches(
                             actual_substitution,
                             depth,
                             parameter_index + 1,
-                            has_borrow_parameter || is_borrow
+                            has_borrow_parameter || is_borrow,
+                            allow_slice_pair && (!is_borrow || (!has_borrow_parameter && shared_input))
                         ),
                     _ -> false
                 }
+            },
+            _ -> false
+        }
+    }
+
+    // Both mutable and write-only slices have affine copy kind. Require
+    // explicit mutable access on both sides instead of conflating them.
+    machine mutable_slice_parameter(
+        src: @[u8],
+        parameter: |ptab|::Param
+    ) -> bool {
+        let start: u64 = parameter.type_start;
+        let length: u64 = parameter.type_len;
+        transition start < src.length && length > 9 && length <= src.length - start && src[start] == 64 {
+            true -> {
+                let end: u64 = start + length;
+                let mode: u64 = |mcor|::trim_start(src, start + 1, end);
+                mode < end && end - mode > 8 && |mcor|::span_eq_lit(src, mode, 8, "mutable ")
             },
             _ -> false
         }
@@ -3608,6 +3662,10 @@ machine instantiate_callable_application(
 ) -> u64 {
     let count: u64 = |mcor|::count_non_lt_gparams(prog, template);
     transition {
+        template > 0 && template < |arena|::MAX_DECLS && count == 0 && args_s == 0 && args_e == 0 && expected_alias > 0 && expected_alias < |arena|::MAX_DECLS && depth < |mcor|::MAX_MONO_DEPTH - 1 -> {
+            let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
+            compare_application(src, prog, mono, expected_alias, expected_parameter, expected_arguments, template, @empty, depth + 1)
+        },
         template > 0 && template < |arena|::MAX_DECLS && count > 0 && count <= 16 && args_s <= args_e && args_e <= src.length && depth < |mcor|::MAX_MONO_DEPTH - 1 ->
             solve(src, prog, mono, template, args_s, args_e, count, expected_alias, expected_parameter, expected_arguments, enclosing, depth),
         _ -> 0
@@ -3747,12 +3805,15 @@ machine instantiate_callable_application(
             len > 0 && gp.kind == |arena|::GPARAM_TYPE -> {
                 let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, start, len, enclosing, depth);
                 let base_type: u16 = |psi|::strip_domains(prog, rt.type_id);
+                let slice_payload: bool = prog.decls[template].kind == |arena|::DECL_CALLABLE_ALIAS && scalar_slice_shape(rt) && rt.copy_kind == |arena|::COPY_COPY;
                 match rt.ok && rt.type_id != |psi|::TY_NONE && !|mfld|::is_placeholder_ty(prog, rt.type_id) && !|psi|::is_borrow_type(base_type)
-                        && base_type != |psi|::TY_SLICE && rt.elem_type != |psi|::TY_ARRAY && rt.elem_type != |psi|::TY_SLICE && !|psi|::is_borrow_type(rt.elem_type) {
+                        && (base_type != |psi|::TY_SLICE || slice_payload) && rt.elem_type != |psi|::TY_ARRAY && rt.elem_type != |psi|::TY_SLICE
+                        && !|psi|::is_borrow_type(rt.elem_type) {
                     true -> {
                         sub.arg_kinds[k] = gp.kind;
                         sub.arg_types[k] = rt.type_id;
                         sub.arg_consts[k] = match {
+                            slice_payload -> rt.elem_type as u64,
                             base_type == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
                             _ -> 0
                         };
@@ -3867,6 +3928,7 @@ machine parse_one_explicit_garg(
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     target_did: u64,
+    inferred_suffix: bool,
     a_s: u64,
     a_l: u64,
     cur_subst: @|mcor|::TypeSubst,
@@ -3882,7 +3944,7 @@ machine parse_one_explicit_garg(
         gp.kind == |arena|::GPARAM_TYPE -> do_type(src, prog, mono, a_s, a_l, cur_subst, depth, idx, out_subst),
         gp.kind == |arena|::GPARAM_TRAIT_IMPL || gp.kind == |arena|::GPARAM_BOUNDARY ->
             do_trait_impl(src, prog, mono, gp, a_s, a_l, cur_subst, depth, idx, out_subst),
-        gp.kind == |arena|::GPARAM_CALLABLE -> do_callable(src, prog, mono, gp, a_s, a_l, cur_subst, depth, idx, out_subst),
+        gp.kind == |arena|::GPARAM_CALLABLE -> do_callable(src, prog, mono, gp, inferred_suffix, a_s, a_l, cur_subst, depth, idx, out_subst),
         _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_ARITY, a_s)
     }
     machine do_const(
@@ -4017,6 +4079,7 @@ machine parse_one_explicit_garg(
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         gp: |ptab|::GenericParam,
+        inferred_suffix: bool,
         a_s: u64,
         a_l: u64,
         cur_subst: @|mcor|::TypeSubst,
@@ -4112,7 +4175,20 @@ machine parse_one_explicit_garg(
                 },
             _ -> raw_mdid
         };
-        transition mdid > 0 && |mcor|::check_callable_contract_compat(src, prog, req_alias, mdid) {
+        let compatible: bool = match inferred_suffix && !applied && mdid > 0 {
+            true -> {
+                let arguments: |mcor|::TypeSubst = |mcor|::TypeSubst {
+                    template_decl: out_subst.template_decl,
+                    arg_count: out_subst.arg_count,
+                    arg_kinds: out_subst.arg_kinds,
+                    arg_types: out_subst.arg_types,
+                    arg_consts: out_subst.arg_consts
+                };
+                instantiate_callable_application(src, prog, mono, mdid, 0, 0, req_alias, gp, @arguments, cur_subst, depth) == mdid
+            },
+            _ -> |mcor|::check_callable_contract_compat(src, prog, req_alias, mdid)
+        };
+        transition mdid > 0 && compatible {
             true -> write_ti(|arena|::GPARAM_CALLABLE, mdid, idx, out_subst),
             _ -> |mcor|::fail_mono(mono, |arena|::CHK_QUANTIFIER_FAIL, a_s)
         }
@@ -4246,7 +4322,7 @@ public machine parse_explicit_gargs(
                     is_lt && next_c <= end && (end - next_c) < (end - cur) ->
                         walk(src, prog, mono, target_did, next_c, end, cur_subst, depth, idx, want_cnt, out_subst),
                     !is_lt && ae > s && idx < want_cnt -> {
-                        transition parse_one_explicit_garg(src, prog, mono, target_did, s, ae - s, cur_subst, depth, idx, out_subst) && next_c <= end
+                        transition parse_one_explicit_garg(src, prog, mono, target_did, false, s, ae - s, cur_subst, depth, idx, out_subst) && next_c <= end
                                 && (end - next_c) < (end - cur) {
                             true -> walk(src, prog, mono, target_did, next_c, end, cur_subst, depth, idx + 1, want_cnt, out_subst),
                             _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_ARITY, s)
@@ -5822,7 +5898,7 @@ public machine instantiate_decl(
 // --- Call-site generic type inference (acyclic structural unification) ---
 
 // Preserve the exact array shape when a formal binds an ordinary type parameter.
-machine remember_array_shape(
+machine remember_argument_shape(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     callee: u64,
@@ -5832,7 +5908,7 @@ machine remember_array_shape(
 ) -> bool {
     let start: u64 = param.type_start;
     let length: u64 = param.type_len;
-    transition arg.type_id == |psi|::TY_ARRAY && start <= src.length && length <= src.length - start {
+    transition (arg.type_id == |psi|::TY_ARRAY || arg.type_id == |psi|::TY_SLICE) && start <= src.length && length <= src.length - start {
         true -> bind_shape(src, prog, callee, start, start + length, arg.array_shape, subst),
         _ -> true
     }
@@ -5847,7 +5923,11 @@ machine remember_array_shape(
     ) -> bool
         requires start <= end, end <= src.length
     {
-        let s: u64 = |mcor|::trim_start(src, start, end);
+        let first: u64 = |mcor|::trim_start(src, start, end);
+        let s: u64 = match first < end && src[first] == 64 {
+            true -> |mcor|::trim_start(src, first + 1, end),
+            _ -> first
+        };
         let e: u64 = |mcor|::trim_end(src, s, end);
         let idx: u64 = match s < e {
             true -> |mcor|::find_non_lt_gparam(src, prog, callee, |arena|::GPARAM_TYPE, s, e - s),
@@ -6277,11 +6357,140 @@ machine matches_lifetime_only_borrow(
     }
 }
 
+// Only an intact prefix may leave a suffix for call inference. Full applications,
+// extra arguments and malformed spans stay with the strict explicit parser.
+public data CallPrefix [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine needs_call_inference(
+    src: @[u8],
+    prefix: CallPrefix,
+    required: u64
+) -> bool {
+    transition prefix.start < prefix.end && prefix.end <= src.length && required <= 16 {
+        true -> count(src, prefix.start, prefix.end, 0, required),
+        _ -> false
+    }
+    machine count(
+        src: @[u8],
+        cursor: u64,
+        end: u64,
+        supplied: u64,
+        required: u64
+    ) -> bool
+        requires cursor <= end, end <= src.length, required <= 16
+        terminates by end - cursor
+    {
+        let start: u64 = |mcor|::trim_start(src, cursor, end);
+        transition {
+            supplied >= required -> false,
+            start >= end -> (supplied > 0),
+            _ -> {
+                let comma: u64 = |mcor|::find_top_byte(src, start, end, 44);
+                let next: u64 = match comma < end {
+                    true -> comma + 1,
+                    _ -> end
+                };
+                let added: u64 = match src[start] == 39 {
+                    true -> 0,
+                    _ -> 1
+                };
+                transition comma > start && next <= end && end - next < end - cursor && supplied < 16 {
+                    true -> count(src, next, end, supplied + added, required),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+// Applied machine aliases may name trailing payload types. Reserve their
+// slots, then validate their declarations with the completed substitution.
+machine bind_call_prefix(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    callee: u64,
+    prefix: CallPrefix,
+    callbacks: bool,
+    subst: @mutable |mcor|::TypeSubst,
+    state: @mutable |mcor|::UnifyState
+) -> bool {
+    let enclosing: |mcor|::TypeSubst = mono.cur_subst;
+    let depth: u64 = mono.cur_depth;
+    transition prefix.start <= prefix.end && prefix.end <= src.length {
+        true -> walk(src, prog, mono, callee, prefix.start, prefix.end, @enclosing, depth, callbacks, 0, subst, state),
+        _ -> false
+    }
+    machine walk(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        callee: u64,
+        cursor: u64,
+        end: u64,
+        enclosing: @|mcor|::TypeSubst,
+        depth: u64,
+        callbacks: bool,
+        slot: u64,
+        subst: @mutable |mcor|::TypeSubst,
+        state: @mutable |mcor|::UnifyState
+    ) -> bool
+        requires cursor <= end, end <= src.length
+        terminates by end - cursor
+    {
+        let start: u64 = |mcor|::trim_start(src, cursor, end);
+        transition start < end {
+            true -> {
+                let comma: u64 = |mcor|::find_top_byte(src, start, end, 44);
+                let limit: u64 = |mcor|::trim_end(src, start, comma);
+                let next: u64 = match comma < end {
+                    true -> comma + 1,
+                    _ -> end
+                };
+                transition next <= end && end - next < end - cursor && start < limit && slot < 16 && slot < (subst.arg_count as u64) {
+                    true ->
+                        match src[start] == 39 {
+                            true -> walk(src, prog, mono, callee, next, end, enclosing, depth, callbacks, slot, subst, state),
+                            _ -> {
+                                let parameter: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, callee, slot);
+                                let callable: bool = parameter.kind == |arena|::GPARAM_CALLABLE;
+                                let valid: bool = callable != callbacks || parse_one_explicit_garg(
+                                    src,
+                                    prog,
+                                    mono,
+                                    callee,
+                                    true,
+                                    start,
+                                    limit - start,
+                                    enclosing,
+                                    depth,
+                                    slot,
+                                    subst
+                                );
+                                state.bound_mask = state.bound_mask | (1u16 << (slot as u16));
+                                transition valid {
+                                    true -> walk(src, prog, mono, callee, next, end, enclosing, depth, callbacks, slot + 1, subst, state),
+                                    _ -> false
+                                }
+                            }
+                        },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
 public machine infer_call_generic_args(
     src: @[u8],
-    prog: @|pops|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     callee_did: u64,
+    prefix: CallPrefix,
     args: @[CallInferenceArg],
     argc: u64,
     expected_ret_ty: u16,
@@ -6299,7 +6508,20 @@ public machine infer_call_generic_args(
     out_subst.arg_consts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     mutable ust: |mcor|::UnifyState = |mcor|::UnifyState { bound_mask: 0, ok: true };
     transition callee_did > 0 && callee_did <= prog.decl_count && callee_did < |arena|::MAX_DECLS && want_cnt > 0 && want_cnt <= 16 {
-        true -> start_inf(src, prog, mono, callee_did, args, argc, expected_ret_ty, want_cnt, pos, out_subst, @mutable ust),
+        true ->
+            (bind_call_prefix(src, prog, mono, callee_did, prefix, false, out_subst, @mutable ust) && start_inf(
+                src,
+                prog,
+                mono,
+                callee_did,
+                args,
+                argc,
+                expected_ret_ty,
+                want_cnt,
+                pos,
+                out_subst,
+                @mutable ust
+            ) && bind_call_prefix(src, prog, mono, callee_did, prefix, true, out_subst, @mutable ust)),
         _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_INFER_FAIL, pos)
     }
 
@@ -6364,7 +6586,7 @@ public machine infer_call_generic_args(
                 let p: |ptab|::Param = prog.params[fp + k];
                 let carrier_ok: bool = callee_did < |arena|::MAX_DECLS && matches_lifetime_only_borrow(src, prog, callee_did, p, args[k]);
                 transition (carrier_ok || |mcor|::unify_type_span(src, prog, mono, callee_did, p.type_start, p.type_len, args[k].type_id, out_subst, ust))
-                        && remember_array_shape(src, prog, callee_did, p, args[k], out_subst) && infer_borrowed_array_extent(
+                        && remember_argument_shape(src, prog, callee_did, p, args[k], out_subst) && infer_borrowed_array_extent(
                         src,
                         prog,
                         callee_did,

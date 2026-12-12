@@ -4824,6 +4824,29 @@ machine check_generic_ordering_argument(
     require_true(!compile_and_check_mono(wrong_bound, tokens, program, mono, ir, state));
 }
 
+machine check_partial_call_bindings(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "machine start(first:u64, second:u8) -> u8 { pick::<u64>(first, second) } machine pick<Left,Right>(first:Left, second:Right) -> Right { second }";
+    require_true(compile_and_check_mono(valid, tokens, program, mono, ir, state) && state.ok);
+    let conflict: @[u8] = "machine start(first:u64, second:u8) -> u8 { pick::<u16>(first, second) } machine pick<Left,Right>(first:Left, second:Right) -> Right { second }";
+    require_true(!compile_and_check_mono(conflict, tokens, program, mono, ir, state));
+    let excess: @[u8] = "machine start(first:u64, second:u8) -> u8 { pick::<u64,u8,u8>(first, second) } machine pick<Left,Right>(first:Left, second:Right) -> Right { second }";
+    require_true(!compile_and_check_mono(excess, tokens, program, mono, ir, state));
+    let callback: @[u8] = "machine start(count:u64, value:@[u8]) { apply::<read>(count,value); } data Read<Payload> = machine(value:@Payload); machine read(value:@[u8]) {} machine apply<const Action:Read<Payload>,Payload>(count:u64,value:@Payload) { Action(value); }";
+    require_true(compile_and_check_mono(callback, tokens, program, mono, ir, state) && state.ok);
+    let conflict_shape: @[u8] = "machine start(left:@[u8],right:@[u16]) { join::<u64>(left,right); } machine join<Marker,Payload>(left:@Payload,right:@Payload) {}";
+    require_true(!compile_and_check_mono(conflict_shape, tokens, program, mono, ir, state));
+}
+
 machine check_shared_slice_precondition(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
