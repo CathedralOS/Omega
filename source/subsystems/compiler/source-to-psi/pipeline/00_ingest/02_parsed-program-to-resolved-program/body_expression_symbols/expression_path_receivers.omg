@@ -1,0 +1,204 @@
+// Stage 02 expression-path receiver classification, zero-clone receiver symbol
+// stamping, and unique pattern/payload field selection.
+//
+// Mirrors `names/bodies/expression_paths/{calls.rs, receivers.rs, projected_receivers.rs, stamping.rs}`.
+
+public const PATH_NODE_NAME: u8 = 0u8;
+public const PATH_NODE_MEMBER: u8 = 1u8;
+public const PATH_NODE_INDEXED: u8 = 2u8;
+public const PATH_NODE_BORROW: u8 = 3u8;
+public const PATH_NODE_CALL: u8 = 4u8;
+public const PATH_NODE_OTHER: u8 = 5u8;
+
+public const DISPATCH_ORDINARY: u8 = 0u8;
+public const DISPATCH_PROJECTED: u8 = 1u8;
+public const DISPATCH_NEEDS_RESULT_TYPE: u8 = 2u8;
+
+public data ReceiverPathNode [copy] {
+    kind: u8;
+    child: u32;
+    has_case_variant: bool;
+    existing_head_symbol: u32;
+    existing_symbol: u32;
+}
+
+public data StampOutcome [copy] {
+    reached_name: bool;
+    target_node: u32;
+    final_head_symbol: u32;
+    final_symbol: u32;
+    needs_write: bool;
+}
+
+public data UniqueFieldResult [copy] {
+    found_unique: bool;
+    field_ordinal: u32;
+}
+
+// Single-pass receiver chain classification: `Call` anywhere in the spine
+// requires result-type resolution (taking precedence over `Indexed` or
+// `case_variant` projections), otherwise `Indexed` or `case_variant` selects
+// declared projection, and plain chains stay ordinary.
+machine classify_receiver_dispatch_loop(
+    nodes: @[ReceiverPathNode],
+    current: u32,
+    saw_projection: bool,
+    remaining_budget: u32
+) -> u8
+    terminates by remaining_budget
+{
+    match remaining_budget == 0u32 {
+        true -> DISPATCH_ORDINARY,
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false ->
+                    match saw_projection {
+                        true -> DISPATCH_PROJECTED,
+                        false -> DISPATCH_ORDINARY
+                    },
+                true -> {
+                    let node: ReceiverPathNode = nodes[idx];
+                    let next_budget: u32 = remaining_budget - 1u32;
+                    match node.kind == PATH_NODE_CALL {
+                        true -> DISPATCH_NEEDS_RESULT_TYPE,
+                        false ->
+                            match node.kind == PATH_NODE_INDEXED {
+                                true -> classify_receiver_dispatch_loop(nodes, node.child, true, next_budget),
+                                false ->
+                                    match node.kind == PATH_NODE_MEMBER {
+                                        true -> classify_receiver_dispatch_loop(nodes, node.child, saw_projection || node.has_case_variant, next_budget),
+                                        false ->
+                                            match node.kind == PATH_NODE_BORROW {
+                                                true -> classify_receiver_dispatch_loop(nodes, node.child, saw_projection, next_budget),
+                                                false ->
+                                                    match saw_projection {
+                                                        true -> DISPATCH_PROJECTED,
+                                                        false -> DISPATCH_ORDINARY
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_receiver_dispatch_single_pass(
+    nodes: @[ReceiverPathNode],
+    root: u32
+) -> u8 {
+    classify_receiver_dispatch_loop(nodes, root, false, 64u32)
+}
+
+// Iterative receiver-path stamping target resolution: `Indexed` and `Member`
+// collapse the stamped leaf symbol to `head_symbol`, `Borrow` preserves it,
+// and writes are skipped when the terminal `Name` already holds both symbols.
+machine resolve_stamp_target_loop(
+    nodes: @[ReceiverPathNode],
+    current: u32,
+    head_symbol: u32,
+    symbol: u32,
+    remaining_budget: u32
+) -> StampOutcome
+    terminates by remaining_budget
+{
+    match remaining_budget == 0u32 {
+        true -> StampOutcome {
+                reached_name: false,
+                target_node: 0u32,
+                final_head_symbol: 0u32,
+                final_symbol: 0u32,
+                needs_write: false
+            },
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> StampOutcome {
+                        reached_name: false,
+                        target_node: 0u32,
+                        final_head_symbol: 0u32,
+                        final_symbol: 0u32,
+                        needs_write: false
+                    },
+                true -> {
+                    let node: ReceiverPathNode = nodes[idx];
+                    let next_budget: u32 = remaining_budget - 1u32;
+                    match node.kind == PATH_NODE_NAME {
+                        true ->
+                            StampOutcome {
+                                reached_name: true,
+                                target_node: current,
+                                final_head_symbol: head_symbol,
+                                final_symbol: symbol,
+                                needs_write: node.existing_head_symbol != head_symbol || node.existing_symbol != symbol
+                            },
+                        false ->
+                            match node.kind == PATH_NODE_INDEXED || node.kind == PATH_NODE_MEMBER {
+                                true -> resolve_stamp_target_loop(nodes, node.child, head_symbol, head_symbol, next_budget),
+                                false ->
+                                    match node.kind == PATH_NODE_BORROW {
+                                        true -> resolve_stamp_target_loop(nodes, node.child, head_symbol, symbol, next_budget),
+                                        false ->
+                                            StampOutcome {
+                                                reached_name: false,
+                                                target_node: 0u32,
+                                                final_head_symbol: 0u32,
+                                                final_symbol: 0u32,
+                                                needs_write: false
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_receiver_stamp_target(
+    nodes: @[ReceiverPathNode],
+    root: u32,
+    head_symbol: u32,
+    symbol: u32
+) -> StampOutcome {
+    resolve_stamp_target_loop(nodes, root, head_symbol, symbol, 64u32)
+}
+
+// Unique field-name lookup rejecting ambiguous duplicate spellings.
+machine select_unique_field_loop(
+    field_name_ids: @[u32],
+    target_name_id: u32,
+    index: u32,
+    match_count: u32,
+    first_ordinal: u32,
+    remaining: u64
+) -> UniqueFieldResult
+    terminates by remaining
+{
+    let idx: u64 = index as u64;
+    match remaining == 0u64 || idx >= field_name_ids.length {
+        true -> UniqueFieldResult {
+                found_unique: match_count == 1u32,
+                field_ordinal: first_ordinal
+            },
+        false ->
+            match field_name_ids[idx] == target_name_id {
+                true ->
+                    match match_count == 0u32 {
+                        true -> select_unique_field_loop(field_name_ids, target_name_id, index +% 1u32, 1u32, index, remaining - 1u64),
+                        false -> UniqueFieldResult { found_unique: false, field_ordinal: 0u32 }
+                    },
+                false -> select_unique_field_loop(field_name_ids, target_name_id, index +% 1u32, match_count, first_ordinal, remaining - 1u64)
+            }
+    }
+}
+
+public machine select_unique_pattern_field(
+    field_name_ids: @[u32],
+    target_name_id: u32
+) -> UniqueFieldResult {
+    select_unique_field_loop(field_name_ids, target_name_id, 0u32, 0u32, 0u32, field_name_ids.length)
+}

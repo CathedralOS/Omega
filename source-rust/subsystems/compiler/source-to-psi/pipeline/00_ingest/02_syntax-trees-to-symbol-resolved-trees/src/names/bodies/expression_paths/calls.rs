@@ -56,19 +56,20 @@ pub(in crate::names) fn resolve_expression_table_call_target_symbol(
         return SymbolHandle::invalid();
     }
     if call.receiver.is_valid() {
-        if receiver_needs_result_type(expression_table, call.receiver) {
-            return SymbolHandle::invalid();
-        }
-        if super::projected_receivers::needs_declared_projection(expression_table, call.receiver) {
-            return super::projected_receivers::call_target(
-                machine,
-                parameters,
-                state_symbol,
-                call,
-                expression_table,
-                child_type_references,
-                symbols,
-            );
+        match classify_receiver_dispatch(expression_table, call.receiver) {
+            ReceiverDispatchKind::NeedsResultType => return SymbolHandle::invalid(),
+            ReceiverDispatchKind::Projected => {
+                return super::projected_receivers::call_target(
+                    machine,
+                    parameters,
+                    state_symbol,
+                    call,
+                    expression_table,
+                    child_type_references,
+                    symbols,
+                );
+            }
+            ReceiverDispatchKind::Ordinary => {}
         }
         let (_, receiver_symbol) = resolve_expression_table_receiver_path_symbols(
             symbols,
@@ -148,18 +149,39 @@ pub(in crate::names) fn resolve_expression_table_call_target_symbol(
     )
 }
 
-fn receiver_needs_result_type(
+enum ReceiverDispatchKind {
+    Ordinary,
+    Projected,
+    NeedsResultType,
+}
+
+fn classify_receiver_dispatch(
     expressions: &crate::source_resolved::expression::ExpressionTable,
     mut receiver: crate::source_resolved::expression::ExpressionHandle,
-) -> bool {
+) -> ReceiverDispatchKind {
     use crate::source_resolved::expression::ExpressionNode;
+    let mut saw_projection = false;
     loop {
         receiver = match expressions.expression(receiver) {
-            ExpressionNode::Call(_) => return true,
-            ExpressionNode::Member(member) => member.receiver,
-            ExpressionNode::Indexed(indexed) => indexed.collection,
+            ExpressionNode::Call(_) => return ReceiverDispatchKind::NeedsResultType,
+            ExpressionNode::Indexed(indexed) => {
+                saw_projection = true;
+                indexed.collection
+            }
+            ExpressionNode::Member(member) => {
+                if member.case_variant.is_some() {
+                    saw_projection = true;
+                }
+                member.receiver
+            }
             ExpressionNode::Borrow(borrow) => borrow.target,
-            _ => return false,
+            _ => {
+                return if saw_projection {
+                    ReceiverDispatchKind::Projected
+                } else {
+                    ReceiverDispatchKind::Ordinary
+                };
+            }
         };
     }
 }

@@ -196,23 +196,32 @@ pub(in crate::names) fn call_target(
                     } else {
                         None
                     };
-                    let mut fields = members
-                        .iter()
-                        .filter_map(|node| match node {
-                            DataMember::Field(field) if payload.is_none() => Some(field),
-                            _ => None,
-                        })
-                        .chain(payload.into_iter().flat_map(|(_, fields)| fields))
-                        .filter(|field| field.name == member.member);
-                    let field = fields.next()?;
-                    let field_owner = payload.map_or(owner, |(variant, _)| variant);
-                    if fields.next().is_some()
-                        || !field.symbol.is_valid()
-                        || symbols.get(field.symbol).parent != field_owner
-                        || (payload.is_some()
-                            && member.member_symbol.is_valid()
-                            && member.member_symbol != field.symbol)
+                    let (field, field_owner) = if let Some((variant_symbol, payload_fields)) =
+                        payload
                     {
+                        let mut fields = payload_fields
+                            .iter()
+                            .filter(|field| field.name == member.member);
+                        let field = fields.next()?;
+                        if fields.next().is_some()
+                            || (member.member_symbol.is_valid()
+                                && member.member_symbol != field.symbol)
+                        {
+                            return None;
+                        }
+                        (field, variant_symbol)
+                    } else {
+                        let mut fields = members.iter().filter_map(|node| match node {
+                            DataMember::Field(field) if field.name == member.member => Some(field),
+                            _ => None,
+                        });
+                        let field = fields.next()?;
+                        if fields.next().is_some() {
+                            return None;
+                        }
+                        (field, owner)
+                    };
+                    if !field.symbol.is_valid() || symbols.get(field.symbol).parent != field_owner {
                         return None;
                     }
                     ReceiverType::Declared(&field.type_reference)

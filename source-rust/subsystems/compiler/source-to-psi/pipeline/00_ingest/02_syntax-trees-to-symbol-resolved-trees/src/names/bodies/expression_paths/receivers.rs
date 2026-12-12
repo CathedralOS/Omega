@@ -56,16 +56,20 @@ pub(in crate::names) fn assign_pattern_field_symbols(
     expression_table: &mut crate::source_resolved::expression::ExpressionTable,
     pattern: crate::source_resolved::expression::TableDestructurePattern,
 ) {
+    if pattern.fields.is_empty() {
+        return;
+    }
     let head = expression_table
         .name_path_node(pattern.head)
         .map(|path| path.symbol)
         .unwrap_or_default();
-    for field_handle in pattern.fields.handles() {
-        let field = expression_table.match_fields(pattern.fields)
-            [(field_handle.arena_index() - pattern.fields.start().arena_index()) as usize]
-            .clone();
-        expression_table.match_field_mut(field_handle).field_symbol =
-            pattern_field_symbol(symbols, head, field.member.as_str());
+    for offset in 0..pattern.fields.count() {
+        let field = &expression_table.match_fields(pattern.fields)[offset as usize];
+        let field_symbol = pattern_field_symbol(symbols, head, field.member.as_str());
+        if field.field_symbol != field_symbol {
+            let field_handle = pattern.fields.handle_at(offset);
+            expression_table.match_field_mut(field_handle).field_symbol = field_symbol;
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 use body_expression_symbols.omg as bes;
+use expression_path_receivers.omg as epr;
 use statement_scope_routing.omg as ssr;
 
 public trait Stage02BodyExpressionSymbolsTests {
@@ -213,4 +214,140 @@ public machine test_transition_pattern_classification_and_empty_gates()
     assert_equal_bool(|ssr|::should_run_call_machine_argument_resolution(2u64), true);
     assert_equal_bool(|ssr|::should_snapshot_transition_source_guard(0u64), false);
     assert_equal_bool(|ssr|::should_snapshot_transition_source_guard(1u64), true);
+}
+
+// 7. Single-pass receiver dispatch classification gives Call precedence over Indexed/case_variant projections.
+public machine test_single_pass_receiver_dispatch_classification()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|epr|::ReceiverPathNode; 4];
+    // Borrow(0) -> Indexed(1) -> Member(2) -> Name(3): Projected
+    nodes[0u64] = |epr|::ReceiverPathNode {
+        kind: |epr|::PATH_NODE_BORROW,
+        child: 1u32,
+        has_case_variant: false,
+        existing_head_symbol: 0u32,
+        existing_symbol: 0u32
+    };
+    nodes[1u64] = |epr|::ReceiverPathNode {
+        kind: |epr|::PATH_NODE_INDEXED,
+        child: 2u32,
+        has_case_variant: false,
+        existing_head_symbol: 0u32,
+        existing_symbol: 0u32
+    };
+    nodes[2u64] = |epr|::ReceiverPathNode {
+        kind: |epr|::PATH_NODE_MEMBER,
+        child: 3u32,
+        has_case_variant: false,
+        existing_head_symbol: 0u32,
+        existing_symbol: 0u32
+    };
+    nodes[3u64] = |epr|::ReceiverPathNode {
+        kind: |epr|::PATH_NODE_NAME,
+        child: 0u32,
+        has_case_variant: false,
+        existing_head_symbol: 0u32,
+        existing_symbol: 0u32
+    };
+
+    assert_equal_u8(|epr|::classify_receiver_dispatch_single_pass(@nodes[..], 0u32), |epr|::DISPATCH_PROJECTED);
+    assert_equal_u8(|epr|::classify_receiver_dispatch_single_pass(@nodes[..], 2u32), |epr|::DISPATCH_ORDINARY);
+
+    // Case-variant member triggers Projected even without Indexed.
+    nodes[2u64] = |epr|::ReceiverPathNode {
+        kind: |epr|::PATH_NODE_MEMBER,
+        child: 3u32,
+        has_case_variant: true,
+        existing_head_symbol: 0u32,
+        existing_symbol: 0u32
+    };
+    assert_equal_u8(|epr|::classify_receiver_dispatch_single_pass(@nodes[..], 2u32), |epr|::DISPATCH_PROJECTED);
+
+    // Call underneath Indexed/Member takes precedence -> NeedsResultType.
+    nodes[3u64] = |epr|::ReceiverPathNode {
+        kind: |epr|::PATH_NODE_CALL,
+        child: 0u32,
+        has_case_variant: false,
+        existing_head_symbol: 0u32,
+        existing_symbol: 0u32
+    };
+    assert_equal_u8(|epr|::classify_receiver_dispatch_single_pass(@nodes[..], 0u32), |epr|::DISPATCH_NEEDS_RESULT_TYPE);
+}
+
+// 8. Iterative receiver stamping collapses symbol across Member/Indexed, preserves across Borrow, and guards no-op writes.
+public machine test_iterative_receiver_stamping_and_noop_guard()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|epr|::ReceiverPathNode; 3];
+    // Borrow(0) -> Member(1) -> Name(2)
+    nodes[0u64] = |epr|::ReceiverPathNode {
+        kind: |epr|::PATH_NODE_BORROW,
+        child: 1u32,
+        has_case_variant: false,
+        existing_head_symbol: 0u32,
+        existing_symbol: 0u32
+    };
+    nodes[1u64] = |epr|::ReceiverPathNode {
+        kind: |epr|::PATH_NODE_MEMBER,
+        child: 2u32,
+        has_case_variant: false,
+        existing_head_symbol: 0u32,
+        existing_symbol: 0u32
+    };
+    nodes[2u64] = |epr|::ReceiverPathNode {
+        kind: |epr|::PATH_NODE_NAME,
+        child: 0u32,
+        has_case_variant: false,
+        existing_head_symbol: 10u32,
+        existing_symbol: 10u32
+    };
+
+    // Through Member: symbol collapses to head_symbol (10), matching existing (10, 10) -> needs_write == false.
+    let noop: |epr|::StampOutcome = |epr|::resolve_receiver_stamp_target(@nodes[..], 0u32, 10u32, 99u32);
+    assert_equal_bool(noop.reached_name, true);
+    assert_equal_u32(noop.target_node, 2u32);
+    assert_equal_u32(noop.final_head_symbol, 10u32);
+    assert_equal_u32(noop.final_symbol, 10u32);
+    assert_equal_bool(noop.needs_write, false);
+
+    // Direct Borrow -> Name preserves leaf symbol (99) and requires write.
+    nodes[0u64] = |epr|::ReceiverPathNode {
+        kind: |epr|::PATH_NODE_BORROW,
+        child: 2u32,
+        has_case_variant: false,
+        existing_head_symbol: 0u32,
+        existing_symbol: 0u32
+    };
+    let dirty: |epr|::StampOutcome = |epr|::resolve_receiver_stamp_target(@nodes[..], 0u32, 10u32, 99u32);
+    assert_equal_bool(dirty.reached_name, true);
+    assert_equal_u32(dirty.final_symbol, 99u32);
+    assert_equal_bool(dirty.needs_write, true);
+}
+
+// 9. Unique pattern/payload field lookup rejects missing and duplicate field spellings.
+public machine test_unique_pattern_field_selection()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable field_names: [u32; 4];
+    field_names[0u64] = 100u32;
+    field_names[1u64] = 200u32;
+    field_names[2u64] = 300u32;
+    field_names[3u64] = 200u32;
+
+    let unique: |epr|::UniqueFieldResult = |epr|::select_unique_pattern_field(@field_names[..], 300u32);
+    assert_equal_bool(unique.found_unique, true);
+    assert_equal_u32(unique.field_ordinal, 2u32);
+
+    let duplicate: |epr|::UniqueFieldResult = |epr|::select_unique_pattern_field(@field_names[..], 200u32);
+    assert_equal_bool(duplicate.found_unique, false);
+
+    let missing: |epr|::UniqueFieldResult = |epr|::select_unique_pattern_field(@field_names[..], 999u32);
+    assert_equal_bool(missing.found_unique, false);
 }
