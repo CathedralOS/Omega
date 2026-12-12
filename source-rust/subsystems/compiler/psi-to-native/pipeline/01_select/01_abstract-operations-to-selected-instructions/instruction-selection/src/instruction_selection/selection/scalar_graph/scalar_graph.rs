@@ -369,14 +369,17 @@ pub(crate) fn select_function(
         .keys
         .and_then(|keys| keys.compare_flags_key)
         .map(|_| environment.target());
+    let branch_uses = control::BranchUseSummary::analyze(source, |value| {
+        builder.required_values.contains(&value)
+    });
     let mut absorbed_branch_constants = Vec::new();
     let branch_plans: Vec<_> = source
         .blocks
         .iter()
         .map(|block| {
-            control::plan_branch(
+            control::plan_branch_with_uses(
                 &scoped_ranges.boolean_guards,
-                source,
+                &branch_uses,
                 block,
                 float_branch_target,
                 |value| builder.required_values.contains(&value),
@@ -384,7 +387,9 @@ pub(crate) fn select_function(
             )
         })
         .collect();
-    absorbed_branch_constants.sort_unstable();
+    if !absorbed_branch_constants.is_sorted() {
+        absorbed_branch_constants.sort_unstable();
+    }
     absorbed_branch_constants.dedup();
     let branch_suffix_starts: Vec<_> = branch_plans.iter().map(|plan| plan.start).collect();
     let immediate_capabilities = integer_arithmetic::ImmediateCapabilities {

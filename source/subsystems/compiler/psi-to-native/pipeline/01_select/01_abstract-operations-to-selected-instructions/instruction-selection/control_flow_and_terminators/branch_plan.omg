@@ -1,0 +1,785 @@
+// 1:1 port of instruction-selection `selection/scalar_graph/control_flow/control.rs`:
+//   - `BranchUseSummary` (`ValueUseSummary`, `record_instruction_use`,
+//     `record_terminator_use`, `has_external_live_use`, `value_only_consumed_by`)
+//   - `plan_branch_with_uses` (backward conditional-branch suffix fusion over
+//     `BooleanGuard`, `BooleanNot`, integer `Compare`, and fusable float compare)
+//   - `materialized_branch_compare_index` (reusable flags from preceding `<=`)
+//   - `select_live_flag_predicate` (reusing live flags from `MaterializeBoolean*`)
+
+use control_flow_and_terminators.omg as cft;
+
+public const INST_USE_NONE: u8 = 0u8;
+public const INST_USE_ONE: u8 = 1u8;
+public const INST_USE_MULTIPLE: u8 = 2u8;
+
+public const TERM_USE_NONE: u8 = 0u8;
+public const TERM_USE_ONE: u8 = 1u8;
+public const TERM_USE_MULTIPLE: u8 = 2u8;
+
+public const ROW_KIND_OTHER: u8 = 0u8;
+public const ROW_KIND_COMPARE_EQ: u8 = 1u8;
+public const ROW_KIND_COMPARE_LT: u8 = 2u8;
+public const ROW_KIND_COMPARE_LE: u8 = 3u8;
+public const ROW_KIND_FUSABLE_FLOAT_COMPARE: u8 = 4u8;
+public const ROW_KIND_BOOLEAN_NOT: u8 = 5u8;
+public const ROW_KIND_BOOLEAN_GUARD: u8 = 6u8;
+
+public const LAST_EMITTED_OTHER: u8 = 0u8;
+public const LAST_EMITTED_MATERIALIZE_BOOL_EQ: u8 = 1u8;
+public const LAST_EMITTED_MATERIALIZE_BOOL_U64_LT: u8 = 2u8;
+public const LAST_EMITTED_MATERIALIZE_BOOL_I64_LT: u8 = 3u8;
+public const LAST_EMITTED_MATERIALIZE_BOOL_U64_LE: u8 = 4u8;
+
+public data ValueUseSummary [copy] {
+    instruction_state: u8;
+    instruction_block_id: u64;
+    instruction_index: u64;
+    terminator_state: u8;
+    terminator_block_id: u64;
+}
+
+public machine empty_value_use_summary(
+) -> ValueUseSummary {
+    ValueUseSummary {
+        instruction_state: INST_USE_NONE,
+        instruction_block_id: 0u64,
+        instruction_index: 0u64,
+        terminator_state: TERM_USE_NONE,
+        terminator_block_id: 0u64
+    }
+}
+
+public machine record_instruction_use(
+    summaries: @mutable [ValueUseSummary],
+    value_id: u64,
+    block_id: u64,
+    instruction_index: u64
+) {
+    transition (value_id < summaries.length) {
+        false -> {
+        },
+        true -> {
+            let current: ValueUseSummary = summaries[value_id];
+            let same_one: bool = current.instruction_state == INST_USE_ONE && current.instruction_block_id == block_id && current.instruction_index == instruction_index;
+            transition (current.instruction_state == INST_USE_NONE) {
+                true -> {
+                    summaries[value_id] = ValueUseSummary {
+                        instruction_state: INST_USE_ONE,
+                        instruction_block_id: block_id,
+                        instruction_index: instruction_index,
+                        terminator_state: current.terminator_state,
+                        terminator_block_id: current.terminator_block_id
+                    };
+                },
+                false -> {
+                    transition same_one {
+                        true -> {
+                        },
+                        false -> {
+                            summaries[value_id] = ValueUseSummary {
+                                instruction_state: INST_USE_MULTIPLE,
+                                instruction_block_id: current.instruction_block_id,
+                                instruction_index: current.instruction_index,
+                                terminator_state: current.terminator_state,
+                                terminator_block_id: current.terminator_block_id
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine record_terminator_use(
+    summaries: @mutable [ValueUseSummary],
+    value_id: u64,
+    block_id: u64
+) {
+    transition (value_id < summaries.length) {
+        false -> {
+        },
+        true -> {
+            let current: ValueUseSummary = summaries[value_id];
+            let same_one: bool = current.terminator_state == TERM_USE_ONE && current.terminator_block_id == block_id;
+            transition (current.terminator_state == TERM_USE_NONE) {
+                true -> {
+                    summaries[value_id] = ValueUseSummary {
+                        instruction_state: current.instruction_state,
+                        instruction_block_id: current.instruction_block_id,
+                        instruction_index: current.instruction_index,
+                        terminator_state: TERM_USE_ONE,
+                        terminator_block_id: block_id
+                    };
+                },
+                false -> {
+                    transition same_one {
+                        true -> {
+                        },
+                        false -> {
+                            summaries[value_id] = ValueUseSummary {
+                                instruction_state: current.instruction_state,
+                                instruction_block_id: current.instruction_block_id,
+                                instruction_index: current.instruction_index,
+                                terminator_state: TERM_USE_MULTIPLE,
+                                terminator_block_id: current.terminator_block_id
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine has_external_live_use(
+    summaries: @[ValueUseSummary],
+    value_id: u64,
+    block_id: u64,
+    next_live_position: u64,
+    plan_starts_at_end: bool
+) -> bool {
+    transition (value_id < summaries.length) {
+        false -> false,
+        true -> {
+            let slot: ValueUseSummary = summaries[value_id];
+            let has_other_instruction: bool = match slot.instruction_state == INST_USE_NONE {
+                true -> false,
+                false ->
+                    match slot.instruction_state == INST_USE_ONE {
+                        true -> slot.instruction_block_id != block_id || slot.instruction_index != next_live_position,
+                        false -> true
+                    }
+            };
+            match has_other_instruction {
+                true -> true,
+                false ->
+                    match slot.terminator_state == TERM_USE_NONE {
+                        true -> false,
+                        false ->
+                            match slot.terminator_state == TERM_USE_ONE {
+                                true -> !(plan_starts_at_end && slot.terminator_block_id == block_id),
+                                false -> true
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine value_only_consumed_by(
+    summaries: @[ValueUseSummary],
+    block_id: u64,
+    consumer_index: u64,
+    value_id: u64
+) -> bool {
+    transition (value_id < summaries.length) {
+        false -> true,
+        true -> {
+            let slot: ValueUseSummary = summaries[value_id];
+            match slot.terminator_state != TERM_USE_NONE {
+                true -> false,
+                false ->
+                    match slot.instruction_state == INST_USE_NONE {
+                        true -> true,
+                        false ->
+                            match slot.instruction_state == INST_USE_ONE {
+                                true -> slot.instruction_block_id == block_id && slot.instruction_index == consumer_index,
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public data BranchInstructionRow [copy] {
+    operation_id: u64;
+    has_result: bool;
+    result_value_id: u64;
+    result_is_boolean: bool;
+    is_dead_elidable_scalar: bool;
+    row_kind: u8;
+    operand_types_match: bool;
+    operand_bits: u64;
+    guard_operand_value_id: u64;
+    guard_constant_value_id: u64;
+    guard_constant_operation_id: u64;
+    guard_inverts: bool;
+}
+
+public data ConditionalEdgeBinding [copy] {
+    parameter_is_required: bool;
+    argument_value_id: u64;
+    is_boolean_scalar: bool;
+    is_structural_index_use: bool;
+}
+
+public data BranchPlanResult [copy] {
+    suffix_start: u64;
+    has_materialized_compare: bool;
+    materialized_compare_index: u64;
+    has_base_value: bool;
+    base_value_id: u64;
+    inverted: bool;
+    has_comparison: bool;
+    comparison_index: u64;
+    guard_count: u64;
+    absorbed_constant_count: u64;
+}
+
+machine edge_blocks_condition_fusion(
+    edge_bindings: @[ConditionalEdgeBinding],
+    condition_value_id: u64
+) -> bool {
+    scan_bindings(edge_bindings, condition_value_id, 0u64)
+
+    machine scan_bindings(
+        bindings: @[ConditionalEdgeBinding],
+        condition_id: u64,
+        binding_index: u64
+    ) -> bool
+        requires binding_index <= bindings.length
+        terminates by bindings.length - binding_index
+    {
+        transition (binding_index < bindings.length) {
+            false -> false,
+            true -> {
+                let binding: ConditionalEdgeBinding = bindings[binding_index];
+                let blocks_non_boolean: bool = binding.parameter_is_required && binding.argument_value_id == condition_id && !binding.is_boolean_scalar;
+                let blocks_structural: bool = binding.is_structural_index_use && binding.argument_value_id == condition_id;
+                transition (blocks_non_boolean || blocks_structural) {
+                    true -> true,
+                    false -> scan_bindings(bindings, condition_id, binding_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine operation_in_absorbed_prefix(
+    absorbed_constants: @[u64],
+    absorbed_count: u64,
+    operation_id: u64
+) -> bool
+    requires absorbed_count <= absorbed_constants.length
+{
+    scan_absorbed(absorbed_constants, absorbed_count, operation_id, 0u64)
+
+    machine scan_absorbed(
+        constants: @[u64],
+        count: u64,
+        target_operation: u64,
+        absorbed_index: u64
+    ) -> bool
+        requires count <= constants.length && absorbed_index <= count
+        terminates by count - absorbed_index
+    {
+        transition (absorbed_index < count) {
+            false -> false,
+            true -> {
+                transition (constants[absorbed_index] == target_operation) {
+                    true -> true,
+                    false -> scan_absorbed(constants, count, target_operation, absorbed_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public data MaterializedCompareMatch [copy] {
+    found: bool;
+    instruction_index: u64;
+}
+
+public machine materialized_branch_compare_index(
+    instructions: @[BranchInstructionRow],
+    suffix_start: u64,
+    base_value_id: u64,
+    absorbed_constants: @[u64],
+    absorbed_count: u64
+) -> MaterializedCompareMatch
+    requires suffix_start <= instructions.length
+    requires absorbed_count <= absorbed_constants.length
+{
+    scan_backward(instructions, suffix_start, base_value_id, absorbed_constants, absorbed_count)
+
+    machine scan_backward(
+        rows: @[BranchInstructionRow],
+        remaining: u64,
+        base_id: u64,
+        constants: @[u64],
+        count: u64
+    ) -> MaterializedCompareMatch
+        requires remaining <= rows.length
+        requires count <= constants.length
+        terminates by remaining
+    {
+        transition (remaining == 0u64) {
+            true -> MaterializedCompareMatch { found: false, instruction_index: 0u64 },
+            false -> {
+                let instruction_index: u64 = remaining - 1u64;
+                let row: BranchInstructionRow = rows[instruction_index];
+                let skipped: bool = row.is_dead_elidable_scalar || operation_in_absorbed_prefix(constants, count, row.operation_id);
+                transition skipped {
+                    true -> scan_backward(rows, instruction_index, base_id, constants, count),
+                    false -> {
+                        let matches_le: bool = row.row_kind == ROW_KIND_COMPARE_LE && row.operand_types_match && row.has_result && row.result_value_id == base_id;
+                        MaterializedCompareMatch { found: matches_le, instruction_index: instruction_index }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ClassifiedRowStep [copy] {
+    valid: bool;
+    has_preceding: bool;
+    preceding_value_id: u64;
+    has_literal: bool;
+    literal_value_id: u64;
+    literal_operation_id: u64;
+    inverts: bool;
+}
+
+machine classify_branch_row_step(
+    row: BranchInstructionRow,
+    float_branch_fusion_enabled: bool
+) -> ClassifiedRowStep {
+    match row.row_kind == ROW_KIND_BOOLEAN_GUARD {
+        true ->
+            ClassifiedRowStep {
+                valid: true,
+                has_preceding: true,
+                preceding_value_id: row.guard_operand_value_id,
+                has_literal: true,
+                literal_value_id: row.guard_constant_value_id,
+                literal_operation_id: row.guard_constant_operation_id,
+                inverts: row.guard_inverts
+            },
+        false ->
+            match row.row_kind == ROW_KIND_COMPARE_EQ || row.row_kind == ROW_KIND_COMPARE_LT || row.row_kind == ROW_KIND_COMPARE_LE {
+                true ->
+                    match row.operand_types_match && row.operand_bits <= 64u64 {
+                        true ->
+                            ClassifiedRowStep {
+                                valid: true,
+                                has_preceding: false,
+                                preceding_value_id: 0u64,
+                                has_literal: false,
+                                literal_value_id: 0u64,
+                                literal_operation_id: 0u64,
+                                inverts: false
+                            },
+                        false ->
+                            ClassifiedRowStep {
+                                valid: false,
+                                has_preceding: false,
+                                preceding_value_id: 0u64,
+                                has_literal: false,
+                                literal_value_id: 0u64,
+                                literal_operation_id: 0u64,
+                                inverts: false
+                            }
+                    },
+                false ->
+                    match row.row_kind == ROW_KIND_FUSABLE_FLOAT_COMPARE && float_branch_fusion_enabled {
+                        true ->
+                            ClassifiedRowStep {
+                                valid: true,
+                                has_preceding: false,
+                                preceding_value_id: 0u64,
+                                has_literal: false,
+                                literal_value_id: 0u64,
+                                literal_operation_id: 0u64,
+                                inverts: false
+                            },
+                        false ->
+                            match row.row_kind == ROW_KIND_BOOLEAN_NOT && row.result_is_boolean {
+                                true ->
+                                    ClassifiedRowStep {
+                                        valid: true,
+                                        has_preceding: true,
+                                        preceding_value_id: row.guard_operand_value_id,
+                                        has_literal: false,
+                                        literal_value_id: 0u64,
+                                        literal_operation_id: 0u64,
+                                        inverts: true
+                                    },
+                                false ->
+                                    ClassifiedRowStep {
+                                        valid: false,
+                                        has_preceding: false,
+                                        preceding_value_id: 0u64,
+                                        has_literal: false,
+                                        literal_value_id: 0u64,
+                                        literal_operation_id: 0u64,
+                                        inverts: false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine maybe_push_absorbed_constant(
+    absorbed_constants_out: @mutable [u64],
+    absorbed_count: u64,
+    max_absorbed_count: u64,
+    should_push: bool,
+    operation_id: u64
+) -> u64
+    requires max_absorbed_count == absorbed_constants_out.length
+    requires absorbed_count <= max_absorbed_count
+    ensures result <= max_absorbed_count
+{
+    transition (should_push && absorbed_count < max_absorbed_count) {
+        true -> {
+            absorbed_constants_out[absorbed_count] = operation_id;
+            absorbed_count + 1u64
+        },
+        false -> absorbed_count
+    }
+}
+
+machine walk_branch_suffix(
+    block_id: u64,
+    instructions: @[BranchInstructionRow],
+    summaries: @[ValueUseSummary],
+    float_branch_fusion_enabled: bool,
+    absorbed_constants_out: @mutable [u64],
+    max_absorbed_count: u64,
+    remaining: u64,
+    plan_start: u64,
+    next_live_position: u64,
+    required_value_id: u64,
+    inverted: bool,
+    guard_count: u64,
+    absorbed_count: u64
+) -> BranchPlanResult
+    requires max_absorbed_count == absorbed_constants_out.length
+    requires remaining <= instructions.length
+    requires plan_start <= instructions.length
+    requires absorbed_count <= max_absorbed_count
+    ensures result.suffix_start <= instructions.length
+    ensures result.absorbed_constant_count <= max_absorbed_count
+    terminates by remaining
+{
+    let instruction_count: u64 = instructions.length;
+    transition (remaining == 0u64) {
+        true ->
+            BranchPlanResult {
+                suffix_start: plan_start,
+                has_materialized_compare: false,
+                materialized_compare_index: 0u64,
+                has_base_value: true,
+                base_value_id: required_value_id,
+                inverted: inverted,
+                has_comparison: false,
+                comparison_index: 0u64,
+                guard_count: guard_count,
+                absorbed_constant_count: absorbed_count
+            },
+        false -> {
+            let instruction_position: u64 = remaining - 1u64;
+            let row: BranchInstructionRow = instructions[instruction_position];
+            transition (!row.has_result) {
+                true ->
+                    BranchPlanResult {
+                        suffix_start: plan_start,
+                        has_materialized_compare: false,
+                        materialized_compare_index: 0u64,
+                        has_base_value: true,
+                        base_value_id: required_value_id,
+                        inverted: inverted,
+                        has_comparison: false,
+                        comparison_index: 0u64,
+                        guard_count: guard_count,
+                        absorbed_constant_count: absorbed_count
+                    },
+                false -> {
+                    transition (row.result_value_id != required_value_id) {
+                        true -> {
+                            let skip_row: bool = row.is_dead_elidable_scalar || operation_in_absorbed_prefix(
+                                @absorbed_constants_out[..],
+                                absorbed_count,
+                                row.operation_id
+                            );
+                            transition skip_row {
+                                true ->
+                                    walk_branch_suffix(
+                                        block_id,
+                                        instructions,
+                                        summaries,
+                                        float_branch_fusion_enabled,
+                                        absorbed_constants_out,
+                                        max_absorbed_count,
+                                        instruction_position,
+                                        plan_start,
+                                        next_live_position,
+                                        required_value_id,
+                                        inverted,
+                                        guard_count,
+                                        absorbed_count
+                                    ),
+                                false ->
+                                    BranchPlanResult {
+                                        suffix_start: plan_start,
+                                        has_materialized_compare: false,
+                                        materialized_compare_index: 0u64,
+                                        has_base_value: true,
+                                        base_value_id: required_value_id,
+                                        inverted: inverted,
+                                        has_comparison: false,
+                                        comparison_index: 0u64,
+                                        guard_count: guard_count,
+                                        absorbed_constant_count: absorbed_count
+                                    }
+                            }
+                        },
+                        false -> {
+                            let step: ClassifiedRowStep = classify_branch_row_step(row, float_branch_fusion_enabled);
+                            let external_use: bool = has_external_live_use(
+                                summaries,
+                                required_value_id,
+                                block_id,
+                                next_live_position,
+                                plan_start == instruction_count
+                            );
+                            transition (!step.valid || external_use) {
+                                true ->
+                                    BranchPlanResult {
+                                        suffix_start: plan_start,
+                                        has_materialized_compare: false,
+                                        materialized_compare_index: 0u64,
+                                        has_base_value: true,
+                                        base_value_id: required_value_id,
+                                        inverted: inverted,
+                                        has_comparison: false,
+                                        comparison_index: 0u64,
+                                        guard_count: guard_count,
+                                        absorbed_constant_count: absorbed_count
+                                    },
+                                false -> {
+                                    let can_absorb_literal: bool = step.has_literal && value_only_consumed_by(
+                                        summaries,
+                                        block_id,
+                                        instruction_position,
+                                        step.literal_value_id
+                                    );
+                                    let next_absorbed: u64 = maybe_push_absorbed_constant(
+                                        absorbed_constants_out,
+                                        absorbed_count,
+                                        max_absorbed_count,
+                                        can_absorb_literal,
+                                        step.literal_operation_id
+                                    );
+                                    transition (!step.has_preceding) {
+                                        true ->
+                                            BranchPlanResult {
+                                                suffix_start: instruction_position,
+                                                has_materialized_compare: false,
+                                                materialized_compare_index: 0u64,
+                                                has_base_value: true,
+                                                base_value_id: required_value_id,
+                                                inverted: inverted,
+                                                has_comparison: true,
+                                                comparison_index: instruction_position,
+                                                guard_count: guard_count,
+                                                absorbed_constant_count: next_absorbed
+                                            },
+                                        false -> {
+                                            let next_inverted: bool = inverted != step.inverts;
+                                            let next_guards: u64 = match guard_count < instruction_count {
+                                                true -> guard_count + 1u64,
+                                                false -> guard_count
+                                            };
+                                            walk_branch_suffix(
+                                                block_id,
+                                                instructions,
+                                                summaries,
+                                                float_branch_fusion_enabled,
+                                                absorbed_constants_out,
+                                                max_absorbed_count,
+                                                instruction_position,
+                                                instruction_position,
+                                                instruction_position,
+                                                step.preceding_value_id,
+                                                next_inverted,
+                                                next_guards,
+                                                next_absorbed
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_branch_with_uses(
+    block_id: u64,
+    is_conditional: bool,
+    condition_value_id: u64,
+    instructions: @[BranchInstructionRow],
+    edge_bindings: @[ConditionalEdgeBinding],
+    summaries: @[ValueUseSummary],
+    float_branch_fusion_enabled: bool,
+    absorbed_constants_out: @mutable [u64],
+    max_absorbed_count: u64
+) -> BranchPlanResult
+    requires max_absorbed_count == absorbed_constants_out.length
+{
+    let instruction_count: u64 = instructions.length;
+    transition (!is_conditional) {
+        true ->
+            BranchPlanResult {
+                suffix_start: instruction_count,
+                has_materialized_compare: false,
+                materialized_compare_index: 0u64,
+                has_base_value: false,
+                base_value_id: 0u64,
+                inverted: false,
+                has_comparison: false,
+                comparison_index: 0u64,
+                guard_count: 0u64,
+                absorbed_constant_count: 0u64
+            },
+        false -> {
+            transition (edge_blocks_condition_fusion(edge_bindings, condition_value_id)) {
+                true -> {
+                    let mat: MaterializedCompareMatch = materialized_branch_compare_index(
+                        instructions,
+                        instruction_count,
+                        condition_value_id,
+                        @absorbed_constants_out[..],
+                        0u64
+                    );
+                    BranchPlanResult {
+                        suffix_start: instruction_count,
+                        has_materialized_compare: mat.found,
+                        materialized_compare_index: mat.instruction_index,
+                        has_base_value: true,
+                        base_value_id: condition_value_id,
+                        inverted: false,
+                        has_comparison: false,
+                        comparison_index: 0u64,
+                        guard_count: 0u64,
+                        absorbed_constant_count: 0u64
+                    }
+                },
+                false -> {
+                    let walk: BranchPlanResult = walk_branch_suffix(
+                        block_id,
+                        instructions,
+                        summaries,
+                        float_branch_fusion_enabled,
+                        absorbed_constants_out,
+                        max_absorbed_count,
+                        instruction_count,
+                        instruction_count,
+                        instruction_count,
+                        condition_value_id,
+                        false,
+                        0u64,
+                        0u64
+                    );
+                    transition walk.has_comparison {
+                        true -> walk,
+                        false -> {
+                            let mat: MaterializedCompareMatch = materialized_branch_compare_index(
+                                instructions,
+                                walk.suffix_start,
+                                walk.base_value_id,
+                                @absorbed_constants_out[..],
+                                walk.absorbed_constant_count
+                            );
+                            BranchPlanResult {
+                                suffix_start: walk.suffix_start,
+                                has_materialized_compare: mat.found,
+                                materialized_compare_index: mat.instruction_index,
+                                has_base_value: walk.has_base_value,
+                                base_value_id: walk.base_value_id,
+                                inverted: walk.inverted,
+                                has_comparison: false,
+                                comparison_index: 0u64,
+                                guard_count: walk.guard_count,
+                                absorbed_constant_count: walk.absorbed_constant_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data LiveFlagDecision [copy] {
+    reuses_live_flags: bool;
+    predicate: u64;
+    signed: bool;
+    flip_invert: bool;
+}
+
+public machine select_live_flag_predicate(
+    has_last_instruction: bool,
+    last_defined_register_matches_base: bool,
+    last_instruction_kind: u8
+) -> LiveFlagDecision {
+    match has_last_instruction && last_defined_register_matches_base {
+        true ->
+            match last_instruction_kind == LAST_EMITTED_MATERIALIZE_BOOL_EQ {
+                true -> LiveFlagDecision {
+                        reuses_live_flags: true,
+                        predicate: |cft|::BPRED_EQUAL,
+                        signed: false,
+                        flip_invert: false
+                    },
+                false ->
+                    match last_instruction_kind == LAST_EMITTED_MATERIALIZE_BOOL_U64_LT {
+                        true -> LiveFlagDecision {
+                                reuses_live_flags: true,
+                                predicate: |cft|::BPRED_LESS_THAN,
+                                signed: false,
+                                flip_invert: false
+                            },
+                        false ->
+                            match last_instruction_kind == LAST_EMITTED_MATERIALIZE_BOOL_I64_LT {
+                                true -> LiveFlagDecision {
+                                        reuses_live_flags: true,
+                                        predicate: |cft|::BPRED_LESS_THAN,
+                                        signed: true,
+                                        flip_invert: false
+                                    },
+                                false ->
+                                    match last_instruction_kind == LAST_EMITTED_MATERIALIZE_BOOL_U64_LE {
+                                        true ->
+                                            LiveFlagDecision {
+                                                reuses_live_flags: true,
+                                                predicate: |cft|::BPRED_U64_LESS_OR_EQUAL,
+                                                signed: false,
+                                                flip_invert: false
+                                            },
+                                        false -> LiveFlagDecision {
+                                                reuses_live_flags: false,
+                                                predicate: |cft|::BPRED_EQUAL,
+                                                signed: false,
+                                                flip_invert: true
+                                            }
+                                    }
+                            }
+                    }
+            },
+        false -> LiveFlagDecision {
+                reuses_live_flags: false,
+                predicate: |cft|::BPRED_EQUAL,
+                signed: false,
+                flip_invert: true
+            }
+    }
+}
