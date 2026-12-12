@@ -1,0 +1,171 @@
+// Port of Stage 02 generic-data constructor and pattern relabeling decisions from Rust:
+//   - declarations/generic_data/uses/constructors.rs
+//   - declarations/generic_data/uses/patterns.rs
+
+public const EXPR_USE_OTHER: u8 = 0u8;
+public const EXPR_USE_BLOCK: u8 = 1u8;
+public const EXPR_USE_MATCH: u8 = 2u8;
+public const EXPR_USE_ARRAY_LITERAL: u8 = 3u8;
+public const EXPR_USE_NAME: u8 = 4u8;
+public const EXPR_USE_STRUCT_LITERAL: u8 = 5u8;
+
+public const RELABEL_SKIP: u8 = 0u8;
+public const RELABEL_DESCEND_BLOCK_TAIL: u8 = 1u8;
+public const RELABEL_DESCEND_MATCH_ARMS: u8 = 2u8;
+public const RELABEL_DESCEND_ARRAY_ELEMENTS: u8 = 3u8;
+public const RELABEL_NAME_TO_STRUCT_ALIAS: u8 = 4u8;
+public const RELABEL_NAME_TO_CLOSED_SUM: u8 = 5u8;
+public const RELABEL_STRUCT_HEADER_ONLY: u8 = 6u8;
+public const RELABEL_STRUCT_AND_FIELDS: u8 = 7u8;
+
+public machine classify_constructor_relabel_action(
+    expr_kind: u8,
+    has_path_application: bool,
+    captured_by_frontier: bool,
+    expected_is_fixed_array: bool,
+    has_instance: bool,
+    has_alias: bool,
+    has_case: bool,
+    struct_field_count: u32
+) -> u8 {
+    match expr_kind {
+        1u8 -> RELABEL_DESCEND_BLOCK_TAIL,
+        2u8 -> RELABEL_DESCEND_MATCH_ARMS,
+        3u8 ->
+            match expected_is_fixed_array {
+                true -> RELABEL_DESCEND_ARRAY_ELEMENTS,
+                false -> RELABEL_SKIP
+            },
+        4u8 ->
+            match has_path_application || captured_by_frontier {
+                true -> RELABEL_SKIP,
+                false ->
+                    match has_alias && has_case {
+                        true -> RELABEL_NAME_TO_STRUCT_ALIAS,
+                        false ->
+                            match has_instance && has_case {
+                                true -> RELABEL_NAME_TO_CLOSED_SUM,
+                                false -> RELABEL_SKIP
+                            }
+                    }
+            },
+        5u8 ->
+            match struct_field_count > 0u32 {
+                true -> RELABEL_STRUCT_AND_FIELDS,
+                false ->
+                    match has_instance {
+                        true -> RELABEL_STRUCT_HEADER_ONLY,
+                        false -> RELABEL_SKIP
+                    }
+            },
+        _ -> RELABEL_SKIP
+    }
+}
+
+public const TYPE_WRAP_OTHER: u8 = 0u8;
+public const TYPE_WRAP_REFERENCE: u8 = 1u8;
+public const TYPE_WRAP_CONSTRAINED: u8 = 2u8;
+
+public data TypeWrapNode [copy] {
+    kind: u8;
+    inner: u32;
+}
+
+public data PeelTypeOutcome [copy] {
+    valid: bool;
+    resolved: u32;
+}
+
+machine peel_membership_step(
+    nodes: @[TypeWrapNode],
+    current: u32,
+    remaining: u64
+) -> PeelTypeOutcome
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> PeelTypeOutcome { valid: false, resolved: 0u32 },
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> PeelTypeOutcome { valid: false, resolved: 0u32 },
+                true -> {
+                    let node: TypeWrapNode = nodes[idx];
+                    match node.kind {
+                        1u8 -> peel_membership_step(nodes, node.inner, remaining - 1u64),
+                        2u8 -> peel_membership_step(nodes, node.inner, remaining - 1u64),
+                        _ -> PeelTypeOutcome { valid: true, resolved: current }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine peel_membership_subject_type(
+    nodes: @[TypeWrapNode],
+    root: u32
+) -> PeelTypeOutcome {
+    peel_membership_step(nodes, root, nodes.length)
+}
+
+public const MATCH_PATTERN_OTHER: u8 = 0u8;
+public const MATCH_PATTERN_DESTRUCTURE: u8 = 1u8;
+
+machine any_destructure_pattern_step(
+    patterns: @[u8],
+    cursor: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        false ->
+            match cursor < patterns.length {
+                false -> false,
+                true ->
+                    match patterns[cursor] == MATCH_PATTERN_DESTRUCTURE {
+                        true -> true,
+                        false -> any_destructure_pattern_step(patterns, cursor + 1u64, remaining - 1u64)
+                    }
+            }
+    }
+}
+
+public machine match_needs_destructure_relabel(
+    arm_pattern_kinds: @[u8]
+) -> bool {
+    any_destructure_pattern_step(arm_pattern_kinds, 0u64, arm_pattern_kinds.length)
+}
+
+public const EXPECTED_SOURCE_NONE: u8 = 0u8;
+public const EXPECTED_SOURCE_PATTERN_APP: u8 = 1u8;
+public const EXPECTED_SOURCE_SUBJECT: u8 = 2u8;
+
+public machine select_pattern_expected_type_source(
+    is_structural: bool,
+    captured_by_frontier: bool,
+    pattern_has_app_type: bool,
+    subject_has_type: bool
+) -> u8 {
+    match !is_structural && captured_by_frontier {
+        true -> EXPECTED_SOURCE_NONE,
+        false ->
+            match pattern_has_app_type {
+                true -> EXPECTED_SOURCE_PATTERN_APP,
+                false ->
+                    match subject_has_type {
+                        true -> EXPECTED_SOURCE_SUBJECT,
+                        false -> EXPECTED_SOURCE_NONE
+                    }
+            }
+    }
+}
+
+public machine transition_pattern_needs_writeback(
+    old_application_type: u32,
+    new_application_type: u32
+) -> bool {
+    old_application_type != new_application_type
+}
