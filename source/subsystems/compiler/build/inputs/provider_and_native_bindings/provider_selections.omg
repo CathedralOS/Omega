@@ -33,79 +33,93 @@ public data ProviderSeedEntry [copy] {
     has_dep_alias: bool;
 }
 
-machine keys_equal(
-    a: SourceAdmitKey,
-    b: SourceAdmitKey
-) -> bool {
-    a.content_digest == b.content_digest && a.bundle_package == b.bundle_package && a.origin == b.origin && a.stratum == b.stratum && a.package_identity == b.package_identity
-        && a.path_id == b.path_id && a.root_id == b.root_id
-}
-
-machine key_less(
-    a: SourceAdmitKey,
-    b: SourceAdmitKey
-) -> bool {
-    match a.content_digest != b.content_digest {
-        true -> a.content_digest < b.content_digest,
+machine compare_u8(
+    left: u8,
+    right: u8
+) -> i8
+    reaches none
+{
+    match left < right {
+        true -> -1i8,
         false ->
-            match a.bundle_package != b.bundle_package {
-                true -> a.bundle_package < b.bundle_package,
-                false ->
-                    match a.origin != b.origin {
-                        true -> a.origin < b.origin,
-                        false ->
-                            match a.stratum != b.stratum {
-                                true -> a.stratum < b.stratum,
-                                false ->
-                                    match a.package_identity != b.package_identity {
-                                        true -> a.package_identity < b.package_identity,
-                                        false ->
-                                            match a.path_id != b.path_id {
-                                                true -> a.path_id < b.path_id,
-                                                false -> a.root_id < b.root_id
-                                            }
-                                    }
-                            }
-                    }
+            match left > right {
+                true -> 1i8,
+                false -> 0i8
             }
     }
 }
 
-data CacheSearch [copy] {
-    found: bool;
-    slot: u64;
+machine compare_u32(
+    left: u32,
+    right: u32
+) -> i8
+    reaches none
+{
+    match left < right {
+        true -> -1i8,
+        false ->
+            match left > right {
+                true -> 1i8,
+                false -> 0i8
+            }
+    }
 }
 
-machine find_cached_bsearch(
-    cache: @[VerifiedEntry],
-    bound: u64,
-    key: SourceAdmitKey,
-    low: u64,
-    high: u64,
-    remaining: u64
-) -> CacheSearch
-    requires bound <= cache.length
-    requires high <= bound
-    requires low <= high
-    ensures result.slot <= bound
-    ensures !result.found || result.slot < bound
-    terminates by remaining
+machine compare_u64(
+    left: u64,
+    right: u64
+) -> i8
+    reaches none
 {
-    transition low < high && remaining > 0u64 {
-        false -> CacheSearch { found: false, slot: low },
-        true -> {
-            let mid: u64 = low + (high - low) / 2u64;
-            transition low <= mid && mid < high {
-                false -> CacheSearch { found: false, slot: low },
-                true -> {
-                    let mid_key: SourceAdmitKey = cache[mid].key;
-                    match keys_equal(mid_key, key) {
-                        true -> CacheSearch { found: true, slot: mid },
-                        false ->
-                            match key_less(mid_key, key) {
-                                true -> find_cached_bsearch(cache, bound, key, mid + 1u64, high, remaining - 1u64),
-                                false -> find_cached_bsearch(cache, bound, key, low, mid, remaining - 1u64)
+    match left < right {
+        true -> -1i8,
+        false ->
+            match left > right {
+                true -> 1i8,
+                false -> 0i8
+            }
+    }
+}
+
+machine compare_source_admit_key(
+    left: SourceAdmitKey,
+    right: SourceAdmitKey
+) -> i8
+    reaches none
+{
+    // Keep the digest-first ordering of existing cache prefixes.
+    let content_digest_order: i8 = compare_u64(left.content_digest, right.content_digest);
+    match content_digest_order != 0i8 {
+        true -> content_digest_order,
+        false -> {
+            let bundle_package_order: i8 = compare_u32(left.bundle_package, right.bundle_package);
+            match bundle_package_order != 0i8 {
+                true -> bundle_package_order,
+                false -> {
+                    let origin_order: i8 = compare_u8(left.origin, right.origin);
+                    match origin_order != 0i8 {
+                        true -> origin_order,
+                        false -> {
+                            let stratum_order: i8 = compare_u8(left.stratum, right.stratum);
+                            match stratum_order != 0i8 {
+                                true -> stratum_order,
+                                false -> {
+                                    let package_identity_order: i8 = compare_u32(left.package_identity, right.package_identity);
+                                    match package_identity_order != 0i8 {
+                                        true -> package_identity_order,
+                                        false -> {
+                                            let path_id_order: i8 = compare_u32(left.path_id, right.path_id);
+                                            match path_id_order != 0i8 {
+                                                true -> path_id_order,
+                                                false -> {
+                                                    compare_u32(left.root_id, right.root_id)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
+                        }
                     }
                 }
             }
@@ -113,20 +127,51 @@ machine find_cached_bsearch(
     }
 }
 
-machine shift_cache_right(
-    cache: @mutable [VerifiedEntry],
-    target_slot: u64,
-    cursor: u64
+machine find_cached_slot(
+    verified_entries: @[VerifiedEntry],
+    target_key: SourceAdmitKey,
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires cursor < cache.length
-    requires target_slot <= cursor
-    terminates by cursor - target_slot
+    requires low_index <= verified_entries.length && remaining_span <= verified_entries.length - low_index
+    reaches none
+    ensures result <= verified_entries.length
+    terminates by remaining_span
 {
-    transition cursor > target_slot {
-        false -> target_slot,
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < verified_entries.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    transition compare_source_admit_key(verified_entries[middle_index].key, target_key) < 0i8 {
+                        true -> find_cached_slot(verified_entries, target_key, middle_index + 1u64, remaining_minus_one - half_span),
+                        _ -> find_cached_slot(verified_entries, target_key, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine shift_verified_entries_right(
+    verified_entries: @mutable [VerifiedEntry],
+    insert_index: u64,
+    move_index: u64
+)
+    requires insert_index <= move_index && move_index < verified_entries.length
+    reaches none
+    terminates by move_index - insert_index
+{
+    transition move_index > insert_index {
         true -> {
-            cache[cursor] = cache[cursor - 1u64];
-            shift_cache_right(cache, target_slot, cursor - 1u64)
+            verified_entries[move_index] = verified_entries[move_index - 1u64];
+            shift_verified_entries_right(verified_entries, insert_index, move_index - 1u64)
+        },
+        _ -> {
         }
     }
 }
@@ -137,19 +182,30 @@ public machine admit_retained_source_indexed(
     cache: @mutable [VerifiedEntry],
     cache_len: u64
 ) -> AdmitResult {
-    let bound: u64 = match cache_len <= cache.length {
+    let cache_bound: u64 = match cache_len <= cache.length {
         true -> cache_len,
         false -> cache.length
     };
-    let search: CacheSearch = find_cached_bsearch(@cache[..], bound, key, 0u64, bound, bound);
-    match search.found {
+    let slot_index: u64 = match cache_bound > 0u64 {
+        true ->
+            match compare_source_admit_key(cache[cache_bound - 1u64].key, key) < 0i8 {
+                true -> cache_bound,
+                false -> find_cached_slot(@cache[0u64..cache_bound], key, 0u64, cache_bound)
+            },
+        false -> 0u64
+    };
+    let found_existing: bool = match slot_index < cache_bound {
+        true -> compare_source_admit_key(cache[slot_index].key, key) == 0i8,
+        false -> false
+    };
+    match found_existing && slot_index < cache_bound {
         true -> {
-            let e: VerifiedEntry = cache[search.slot];
+            let existing_entry: VerifiedEntry = cache[slot_index];
             AdmitResult {
                 status: 1u8,
-                admitted_path_id: e.admitted_path_id,
-                admitted_stratum: e.admitted_stratum,
-                new_cache_len: bound
+                admitted_path_id: existing_entry.admitted_path_id,
+                admitted_stratum: existing_entry.admitted_stratum,
+                new_cache_len: cache_bound
             }
         },
         false ->
@@ -158,46 +214,43 @@ public machine admit_retained_source_indexed(
                         status: 2u8,
                         admitted_path_id: 0u32,
                         admitted_stratum: 0u8,
-                        new_cache_len: bound
+                        new_cache_len: cache_bound
                     },
                 false -> {
                     let next_stratum: u8 = match key.stratum == 0u8 {
                         true -> 0u8,
                         false -> 2u8
                     };
-                    transition bound < cache.length {
+                    match cache_bound < cache.length {
                         false -> AdmitResult {
                                 status: 3u8,
                                 admitted_path_id: key.path_id,
                                 admitted_stratum: next_stratum,
-                                new_cache_len: bound
+                                new_cache_len: cache_bound
                             },
                         true -> {
-                            let entry: VerifiedEntry = VerifiedEntry {
-                                key: key,
-                                admitted_path_id: key.path_id,
-                                admitted_stratum: next_stratum
-                            };
-                            transition search.slot == bound {
+                            match slot_index < cache_bound {
                                 true -> {
-                                    cache[bound] = entry;
-                                    AdmitResult {
-                                        status: 0u8,
+                                    shift_verified_entries_right(cache, slot_index, cache_bound);
+                                    cache[slot_index] = VerifiedEntry {
+                                        key: key,
                                         admitted_path_id: key.path_id,
-                                        admitted_stratum: next_stratum,
-                                        new_cache_len: bound + 1u64
-                                    }
+                                        admitted_stratum: next_stratum
+                                    };
                                 },
                                 false -> {
-                                    let _shifted: u64 = shift_cache_right(cache, search.slot, bound);
-                                    cache[search.slot] = entry;
-                                    AdmitResult {
-                                        status: 0u8,
+                                    cache[cache_bound] = VerifiedEntry {
+                                        key: key,
                                         admitted_path_id: key.path_id,
-                                        admitted_stratum: next_stratum,
-                                        new_cache_len: bound + 1u64
-                                    }
+                                        admitted_stratum: next_stratum
+                                    };
                                 }
+                            };
+                            AdmitResult {
+                                status: 0u8,
+                                admitted_path_id: key.path_id,
+                                admitted_stratum: next_stratum,
+                                new_cache_len: cache_bound + 1u64
                             }
                         }
                     }
@@ -206,54 +259,182 @@ public machine admit_retained_source_indexed(
     }
 }
 
-machine contains_u32(
-    buf: @[u32],
-    len: u64,
+machine find_u32_slot(
+    values: @[u32],
+    target: u32,
+    low_index: u64,
+    remaining_span: u64
+) -> u64
+    requires low_index <= values.length && remaining_span <= values.length - low_index
+    reaches none
+    ensures result <= values.length
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < values.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    transition values[middle_index] < target {
+                        true -> find_u32_slot(values, target, middle_index + 1u64, remaining_minus_one - half_span),
+                        _ -> find_u32_slot(values, target, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine is_sorted_u32(
+    values: @[u32]
+) -> bool
+    reaches none
+{
+    match values.length <= 1u64 {
+        true -> true,
+        false -> check_sorted(values, 0u64)
+    }
+
+    machine check_sorted(
+        values: @[u32],
+        pair_index: u64
+    ) -> bool
+        requires values.length >= 1u64 && pair_index <= values.length - 1u64
+        reaches none
+        terminates by values.length - pair_index
+    {
+        transition pair_index < values.length - 1u64 {
+            false -> true,
+            true ->
+                match values[pair_index] <= values[pair_index + 1u64] {
+                    false -> false,
+                    true -> check_sorted(values, pair_index + 1u64)
+                }
+        }
+    }
+}
+
+machine contains_u32_linear(
+    values: @[u32],
     target: u32
-) -> bool {
-    let bound: u64 = match len <= buf.length {
-        true -> len,
-        false -> buf.length
-    };
-    walk(buf, bound, target, bound)
+) -> bool
+    reaches none
+{
+    walk(values, target, values.length)
 
     machine walk(
-        buf: @[u32],
-        bound: u64,
+        values: @[u32],
         target: u32,
         remaining: u64
     ) -> bool
-        requires bound <= buf.length
-        requires remaining <= bound
+        requires remaining <= values.length
+        reaches none
         terminates by remaining
     {
         transition remaining > 0u64 {
             false -> false,
             true -> {
-                let idx: u64 = bound - remaining;
-                match buf[idx] == target {
+                let entry_index: u64 = values.length - remaining;
+                match values[entry_index] == target {
                     true -> true,
-                    false -> walk(buf, bound, target, remaining - 1u64)
+                    false -> walk(values, target, remaining - 1u64)
                 }
             }
         }
     }
 }
 
+machine contains_u32_checked(
+    values: @[u32],
+    is_sorted: bool,
+    target: u32
+) -> bool
+    reaches none
+{
+    match is_sorted {
+        true -> {
+            let slot_index: u64 = find_u32_slot(values, target, 0u64, values.length);
+            match slot_index < values.length {
+                true -> values[slot_index] == target,
+                false -> false
+            }
+        },
+        false -> contains_u32_linear(values, target)
+    }
+}
+
+machine shift_u32_right(
+    values: @mutable [u32],
+    insert_index: u64,
+    move_index: u64
+)
+    requires insert_index <= move_index && move_index < values.length
+    reaches none
+    terminates by move_index - insert_index
+{
+    transition move_index > insert_index {
+        true -> {
+            values[move_index] = values[move_index - 1u64];
+            shift_u32_right(values, insert_index, move_index - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
 machine push_unique_path(
-    out: @mutable [u32],
-    out_len: u64,
+    output_seeds: @mutable [u32],
+    output_count: u64,
     path_id: u32
-) -> u64 {
-    match contains_u32(@out[..], out_len, path_id) {
-        true -> out_len,
-        false ->
-            match out_len < out.length {
+) -> u64
+    reaches none
+{
+    let seed_bound: u64 = match output_count <= output_seeds.length {
+        true -> output_count,
+        false -> output_seeds.length
+    };
+    match seed_bound == 0u64 {
+        true ->
+            match seed_bound < output_seeds.length {
                 true -> {
-                    out[out_len] = path_id;
-                    out_len + 1u64
+                    output_seeds[0u64] = path_id;
+                    1u64
                 },
-                false -> out_len
+                false -> 0u64
+            },
+        false ->
+            match output_seeds[seed_bound - 1u64] < path_id {
+                true ->
+                    match seed_bound < output_seeds.length {
+                        true -> {
+                            output_seeds[seed_bound] = path_id;
+                            seed_bound + 1u64
+                        },
+                        false -> seed_bound
+                    },
+                false -> {
+                    let slot_index: u64 = find_u32_slot(@output_seeds[0u64..seed_bound], path_id, 0u64, seed_bound);
+                    let already_present: bool = match slot_index < seed_bound {
+                        true -> output_seeds[slot_index] == path_id,
+                        false -> false
+                    };
+                    match already_present {
+                        true -> seed_bound,
+                        false ->
+                            match seed_bound < output_seeds.length {
+                                true -> {
+                                    shift_u32_right(output_seeds, slot_index, seed_bound);
+                                    output_seeds[slot_index] = path_id;
+                                    seed_bound + 1u64
+                                },
+                                false -> seed_bound
+                            }
+                    }
+                }
             }
     }
 }
@@ -264,43 +445,45 @@ public machine collect_reached_source_seeds(
     selected_paths: @[u32],
     out_seeds: @mutable [u32]
 ) -> u64 {
-    walk(entries, package_sliced, selected_paths, out_seeds, 0u64, entries.length)
+    let selected_paths_sorted: bool = package_sliced && is_sorted_u32(selected_paths);
+    walk(entries, package_sliced, selected_paths, selected_paths_sorted, out_seeds, 0u64, entries.length)
 
     machine walk(
         entries: @[ProviderSeedEntry],
         package_sliced: bool,
         selected_paths: @[u32],
-        out_seeds: @mutable [u32],
-        out_len: u64,
+        selected_paths_sorted: bool,
+        output_seeds: @mutable [u32],
+        output_count: u64,
         remaining: u64
     ) -> u64
         requires remaining <= entries.length
         terminates by remaining
     {
         transition remaining > 0u64 {
-            false -> out_len,
+            false -> output_count,
             true -> {
-                let idx: u64 = entries.length - remaining;
-                let e: ProviderSeedEntry = entries[idx];
-                let reached: bool = !package_sliced || e.has_dep_alias || (e.subject_is_base && contains_u32(
+                let entry_index: u64 = entries.length - remaining;
+                let entry: ProviderSeedEntry = entries[entry_index];
+                let reached: bool = !package_sliced || entry.has_dep_alias || (entry.subject_is_base && contains_u32_checked(
                     selected_paths,
-                    selected_paths.length,
-                    e.subject_path_id
+                    selected_paths_sorted,
+                    entry.subject_path_id
                 ));
-                let next_len: u64 = match reached {
-                    false -> out_len,
+                let next_count: u64 = match reached {
+                    false -> output_count,
                     true -> {
-                        let len1: u64 = match e.subject_is_base {
-                            true -> push_unique_path(out_seeds, out_len, e.subject_path_id),
-                            false -> out_len
+                        let count_after_subject: u64 = match entry.subject_is_base {
+                            true -> push_unique_path(output_seeds, output_count, entry.subject_path_id),
+                            false -> output_count
                         };
-                        match e.provider_is_base {
-                            true -> push_unique_path(out_seeds, len1, e.provider_path_id),
-                            false -> len1
+                        match entry.provider_is_base {
+                            true -> push_unique_path(output_seeds, count_after_subject, entry.provider_path_id),
+                            false -> count_after_subject
                         }
                     }
                 };
-                walk(entries, package_sliced, selected_paths, out_seeds, next_len, remaining - 1u64)
+                walk(entries, package_sliced, selected_paths, selected_paths_sorted, output_seeds, next_count, remaining - 1u64)
             }
         }
     }

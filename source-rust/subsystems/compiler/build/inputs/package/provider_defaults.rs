@@ -12,7 +12,7 @@ use retained_product_selections::{
 use source_admission::RetainedDeclaration;
 use source_admission::SourceFile;
 use source_admission::SourceResolutionStratum;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(super) struct CompletedProviderDefaults<'a> {
     supplier: &'a PackageBuildHandoff,
@@ -42,28 +42,36 @@ impl<'a> CompletedProviderDefaults<'a> {
         selected_paths: Option<&[&Path]>,
         verified_sources: &mut VerifiedSourceTable,
         needed_sources: &mut Vec<source_text::SourceId>,
-        paths: &mut Vec<PathBuf>,
+        seed_indices: &mut Vec<usize>,
     ) -> Result<(), Vec<Diagnostic>> {
-        let filter_by_subject = package_sliced && selected_paths.is_some();
-        let mut subject_paths = Vec::new();
-        let mut selection_paths = Vec::new();
         for selection in self.selections() {
-            subject_paths.clear();
-            selection_paths.clear();
-            for declaration in selection.subject.declarations() {
-                let source = self.admit_source(inputs, declaration.source(), verified_sources)?;
-                if source.resolution_stratum == SourceResolutionStratum::Base {
-                    if filter_by_subject {
-                        subject_paths.push(source.path.clone());
+            // Reachability controls seed emission only. Even an unreached
+            // selection must pass every declaration and application check.
+            let start = seed_indices.len();
+            let mut subject_reached = !package_sliced || selected_paths.is_none();
+            let mut admit = |source: &SourceFile,
+                             is_subject: bool|
+             -> Result<(), Vec<Diagnostic>> {
+                let entry_index = inputs.admit_retained_product_source_entry_index(
+                    self.supplier,
+                    source,
+                    verified_sources,
+                )?;
+                if verified_sources.admitted_stratum(entry_index) == SourceResolutionStratum::Base {
+                    if is_subject && !subject_reached {
+                        let path = verified_sources.admitted_path(entry_index);
+                        subject_reached = selected_paths
+                            .is_some_and(|selected| selected.binary_search(&path).is_ok());
                     }
-                    selection_paths.push(source.path);
+                    seed_indices.push(entry_index);
                 }
+                Ok(())
+            };
+            for declaration in selection.subject.declarations() {
+                admit(declaration.source(), true)?;
             }
             for declaration in selection.record_declarations() {
-                let source = self.admit_source(inputs, declaration.source(), verified_sources)?;
-                if source.resolution_stratum == SourceResolutionStratum::Base {
-                    selection_paths.push(source.path);
-                }
+                admit(declaration.source(), false)?;
             }
             for (is_subject, application) in [
                 (true, selection.subject.application()),
@@ -75,8 +83,8 @@ impl<'a> CompletedProviderDefaults<'a> {
                 needed_sources.clear();
                 needed_sources.extend(application.declaration_spans().map(|span| span.source_id));
                 if needed_sources.len() > 1 {
-                    if !needed_sources.is_sorted_by_key(|id| id.0) {
-                        needed_sources.sort_unstable_by_key(|id| id.0);
+                    if !needed_sources.is_sorted_by_key(|source_id| source_id.0) {
+                        needed_sources.sort_unstable_by_key(|source_id| source_id.0);
                     }
                     needed_sources.dedup();
                 }
@@ -91,23 +99,11 @@ impl<'a> CompletedProviderDefaults<'a> {
                             ),
                         ]
                     })?;
-                    let source = self.admit_source(inputs, file, verified_sources)?;
-                    if source.resolution_stratum == SourceResolutionStratum::Base {
-                        if filter_by_subject && is_subject {
-                            subject_paths.push(source.path.clone());
-                        }
-                        selection_paths.push(source.path);
-                    }
+                    admit(file, is_subject)?;
                 }
             }
-            let reached = !filter_by_subject
-                || selected_paths.is_none_or(|selected| {
-                    subject_paths
-                        .iter()
-                        .any(|path| selected.binary_search(&path.as_path()).is_ok())
-                });
-            if reached {
-                paths.append(&mut selection_paths);
+            if !subject_reached {
+                seed_indices.truncate(start);
             }
         }
         Ok(())
@@ -177,14 +173,5 @@ impl<'a> CompletedProviderDefaults<'a> {
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<RetainedDeclaration, Vec<Diagnostic>> {
         inputs.admit_retained_product_declaration_indexed(self.supplier, anchor, verified_sources)
-    }
-
-    fn admit_source(
-        &self,
-        inputs: &PackageCompilationInputs,
-        original: &SourceFile,
-        verified_sources: &mut VerifiedSourceTable,
-    ) -> Result<SourceFile, Vec<Diagnostic>> {
-        inputs.admit_retained_product_source_indexed(self.supplier, original, verified_sources)
     }
 }

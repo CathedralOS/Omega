@@ -16,25 +16,7 @@ use source_admission::SourceOrigin;
 use source_admission::SourceResolutionStratum;
 use source_symbol_table::source_inputs::SourceMap;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct AdmittedSourceKeyHeader {
-    source_ptr: usize,
-    source_len: usize,
-    bundle_package: PackageKeyIdentity,
-    origin: u8,
-    resolution_stratum: u8,
-    package_identity: Option<PackageKeyIdentity>,
-}
-
-struct AdmittedSourceEntry {
-    path: PathBuf,
-    package_root: PathBuf,
-    admitted_path: PathBuf,
-    admitted_package_root: PathBuf,
-    admitted_stratum: SourceResolutionStratum,
-}
+use std::path::{Path, PathBuf};
 
 const fn source_origin_tag(origin: SourceOrigin) -> u8 {
     match origin {
@@ -53,9 +35,139 @@ const fn resolution_stratum_tag(stratum: SourceResolutionStratum) -> u8 {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct AdmittedSourceKeyHeader {
+    source_ptr: usize,
+    source_len: usize,
+    bundle_package: PackageKeyIdentity,
+    origin: u8,
+    resolution_stratum: u8,
+    package_identity: Option<PackageKeyIdentity>,
+}
+
+#[derive(Clone, Copy)]
+struct AdmittedSourceKeyRef<'a> {
+    header: AdmittedSourceKeyHeader,
+    path: &'a Path,
+    package_root: &'a Path,
+}
+
+impl<'a> AdmittedSourceKeyRef<'a> {
+    fn from_source(
+        bundle_package: PackageKeyIdentity,
+        original: &'a source_admission::SourceFile,
+    ) -> Self {
+        Self {
+            header: AdmittedSourceKeyHeader {
+                source_ptr: original.source.as_ptr() as usize,
+                source_len: original.source.len(),
+                bundle_package,
+                origin: source_origin_tag(original.origin),
+                resolution_stratum: resolution_stratum_tag(original.resolution_stratum),
+                package_identity: original.package_identity,
+            },
+            path: &original.path,
+            package_root: &original.package_root,
+        }
+    }
+}
+
+struct VerifiedSourceEntry {
+    previous_in_bucket: Option<usize>,
+    // Retain a separate lookup path only when admission re-rooted it.
+    original_path: Option<PathBuf>,
+    original_package_root: Option<PathBuf>,
+    admitted_path: PathBuf,
+    admitted_package_root: PathBuf,
+    admitted_stratum: SourceResolutionStratum,
+}
+
 #[derive(Default)]
 pub(super) struct VerifiedSourceTable {
-    verified: BTreeMap<AdmittedSourceKeyHeader, Vec<AdmittedSourceEntry>>,
+    // Bucket heads and links index append-only storage. This keeps indices stable
+    // without allocating a separate vector for each distinct source header.
+    bucket_heads: BTreeMap<AdmittedSourceKeyHeader, usize>,
+    entries: Vec<VerifiedSourceEntry>,
+}
+
+impl VerifiedSourceTable {
+    fn lookup(&self, key: &AdmittedSourceKeyRef<'_>) -> Option<usize> {
+        let mut entry_index = *self.bucket_heads.get(&key.header)?;
+        loop {
+            let entry = &self.entries[entry_index];
+            if entry
+                .original_path
+                .as_deref()
+                .unwrap_or(&entry.admitted_path)
+                == key.path
+                && entry
+                    .original_package_root
+                    .as_deref()
+                    .unwrap_or(&entry.admitted_package_root)
+                    == key.package_root
+            {
+                return Some(entry_index);
+            }
+            entry_index = entry.previous_in_bucket?;
+        }
+    }
+
+    fn insert(
+        &mut self,
+        key: AdmittedSourceKeyRef<'_>,
+        admitted_path: PathBuf,
+        admitted_package_root: PathBuf,
+        admitted_stratum: SourceResolutionStratum,
+    ) -> usize {
+        let entry_index = self.entries.len();
+        self.entries.push(VerifiedSourceEntry {
+            previous_in_bucket: self.bucket_heads.insert(key.header, entry_index),
+            original_path: (key.path != admitted_path).then(|| key.path.to_path_buf()),
+            original_package_root: (key.package_root != admitted_package_root)
+                .then(|| key.package_root.to_path_buf()),
+            admitted_path,
+            admitted_package_root,
+            admitted_stratum,
+        });
+        entry_index
+    }
+
+    fn into_seed_paths(mut self, mut indices: Vec<usize>) -> Vec<PathBuf> {
+        // Sort and deduplicate by admitted path, including aliases across buckets.
+        // Move each surviving path out only after the last custody check.
+        indices.sort_by_key(|&entry_index| self.admitted_path(entry_index));
+        indices.dedup_by_key(|entry_index| self.admitted_path(*entry_index));
+        indices
+            .into_iter()
+            .map(|entry_index| std::mem::take(&mut self.entries[entry_index].admitted_path))
+            .collect()
+    }
+
+    pub(super) fn admitted_path(&self, entry_index: usize) -> &Path {
+        self.entries[entry_index].admitted_path.as_path()
+    }
+
+    pub(super) fn admitted_stratum(&self, entry_index: usize) -> SourceResolutionStratum {
+        self.entries[entry_index].admitted_stratum
+    }
+
+    fn build_source_file(
+        &self,
+        entry_index: usize,
+        original: &source_admission::SourceFile,
+    ) -> source_admission::SourceFile {
+        let entry = &self.entries[entry_index];
+        source_admission::SourceFile {
+            source_id: original.source_id,
+            path: entry.admitted_path.clone(),
+            package_root: entry.admitted_package_root.clone(),
+            package_identity: original.package_identity,
+            dependency_scope: original.dependency_scope,
+            origin: original.origin,
+            resolution_stratum: entry.admitted_stratum,
+            source: std::sync::Arc::clone(&original.source),
+        }
+    }
 }
 
 impl PackageCompilationInputs {
@@ -63,10 +175,10 @@ impl PackageCompilationInputs {
         &self,
         loaded_sources: Option<&SourceMap>,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
-        let mut selected_index = None;
+        let mut selected_index: Option<Option<(Vec<PackageKeyIdentity>, Vec<&Path>)>> = None;
         let mut verified_sources = VerifiedSourceTable::default();
-        let mut paths = Vec::new();
-        let mut needed = Vec::new();
+        let mut seed_indices = Vec::new();
+        let mut needed_sources = Vec::new();
         for (scope, bundle) in self.dependency_build_handoff_instances() {
             if scope != DependencyPurpose::Product {
                 continue;
@@ -77,67 +189,76 @@ impl PackageCompilationInputs {
             }
             let selected = selected_index.get_or_insert_with(|| {
                 loaded_sources.map(|sources| {
-                    let mut packages = Vec::new();
-                    let mut selected_paths = Vec::new();
-                    for file in sources.selected_files() {
+                    let selected_files = sources.selected_files();
+                    let capacity = selected_files.size_hint().0;
+                    let mut selected_packages = Vec::with_capacity(capacity);
+                    let mut selected_paths = Vec::with_capacity(capacity);
+                    for file in selected_files {
                         if let Some(identity) = file.package_identity {
-                            packages.push(identity);
+                            selected_packages.push(identity);
                         }
                         selected_paths.push(file.path.as_path());
                     }
-                    if !packages.is_sorted() {
-                        packages.sort_unstable();
+                    if selected_packages.len() > 1 {
+                        if !selected_packages.is_sorted() {
+                            selected_packages.sort_unstable();
+                        }
+                        selected_packages.dedup();
                     }
-                    packages.dedup();
-                    if !selected_paths.is_sorted() {
-                        selected_paths.sort_unstable();
+                    if selected_paths.len() > 1 {
+                        if !selected_paths.is_sorted() {
+                            selected_paths.sort_unstable();
+                        }
+                        selected_paths.dedup();
                     }
-                    selected_paths.dedup();
-                    (packages, selected_paths)
+                    (selected_packages, selected_paths)
                 })
             });
-            let package_sliced = selected
-                .as_ref()
-                .is_some_and(|(packages, _)| packages.binary_search(&bundle.package()).is_ok());
+            let package_sliced = selected.as_ref().is_some_and(|(selected_packages, _)| {
+                selected_packages.binary_search(&bundle.package()).is_ok()
+            });
             for declaration in bundle.native_declarations() {
-                let source = self.admit_retained_product_source_indexed(
+                let entry_index = self.admit_retained_product_source_entry_index(
                     bundle,
                     declaration.requirement.source(),
                     &mut verified_sources,
                 )?;
-                if source.resolution_stratum == SourceResolutionStratum::Base {
+                if verified_sources.admitted_stratum(entry_index) == SourceResolutionStratum::Base {
+                    let admitted_path = verified_sources.admitted_path(entry_index);
                     let reached = !package_sliced
                         || declaration.dependency_alias.is_some()
                         || selected.as_ref().is_none_or(|(_, selected_paths)| {
-                            selected_paths.binary_search(&source.path.as_path()).is_ok()
+                            selected_paths.binary_search(&admitted_path).is_ok()
                         });
                     if reached {
-                        paths.push(source.path);
+                        seed_indices.push(entry_index);
                         if let Some(application) = &declaration.application {
-                            needed.clear();
-                            needed
+                            needed_sources.clear();
+                            needed_sources
                                 .extend(application.declaration_spans().map(|span| span.source_id));
-                            if needed.len() > 1 {
-                                if !needed.is_sorted_by_key(|id| id.0) {
-                                    needed.sort_unstable_by_key(|id| id.0);
+                            if needed_sources.len() > 1 {
+                                if !needed_sources.is_sorted_by_key(|source_id| source_id.0) {
+                                    needed_sources.sort_unstable_by_key(|source_id| source_id.0);
                                 }
-                                needed.dedup();
+                                needed_sources.dedup();
                             }
-                            for &source_id in &needed {
+                            for &source_id in &needed_sources {
                                 let file =
                                     application.sources.get(source_id).ok_or_else(|| {
                                         vec![Diagnostic::error(
                                             "internal compiler error: native application has a foreign source location",
                                         ).with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]
                                     })?;
-                                let admitted_file = self.admit_retained_product_source_indexed(
-                                    bundle,
-                                    file,
-                                    &mut verified_sources,
-                                )?;
-                                if admitted_file.resolution_stratum == SourceResolutionStratum::Base
+                                let application_entry_index = self
+                                    .admit_retained_product_source_entry_index(
+                                        bundle,
+                                        file,
+                                        &mut verified_sources,
+                                    )?;
+                                if verified_sources.admitted_stratum(application_entry_index)
+                                    == SourceResolutionStratum::Base
                                 {
-                                    paths.push(admitted_file.path);
+                                    seed_indices.push(application_entry_index);
                                 }
                             }
                         }
@@ -159,18 +280,12 @@ impl PackageCompilationInputs {
                     package_sliced,
                     selected_paths,
                     &mut verified_sources,
-                    &mut needed,
-                    &mut paths,
+                    &mut needed_sources,
+                    &mut seed_indices,
                 )?;
             }
         }
-        if paths.len() > 1 {
-            if !paths.is_sorted() {
-                paths.sort();
-            }
-            paths.dedup();
-        }
-        Ok(paths)
+        Ok(verified_sources.into_seed_paths(seed_indices))
     }
 
     pub fn admitted_package_provider_selections(
@@ -288,26 +403,25 @@ impl PackageCompilationInputs {
         application: &RetainedProductApplication,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<RetainedProductApplication, Vec<Diagnostic>> {
-        let mut needed = application
+        let mut needed_sources = application
             .declaration_spans()
             .map(|span| span.source_id)
             .collect::<Vec<_>>();
-        if needed.is_empty() {
+        if needed_sources.is_empty() {
             return Ok(application.clone());
         }
-        if needed.len() > 1 {
-            if !needed.is_sorted_by_key(|id| id.0) {
-                needed.sort_unstable_by_key(|id| id.0);
+        if needed_sources.len() > 1 {
+            if !needed_sources.is_sorted_by_key(|source_id| source_id.0) {
+                needed_sources.sort_unstable_by_key(|source_id| source_id.0);
             }
-            needed.dedup();
+            needed_sources.dedup();
         }
-        let mut admitted = application.clone();
         let files = application
             .sources
             .files()
             .map(|file| {
-                if needed
-                    .binary_search_by_key(&file.source_id.0, |id| id.0)
+                if needed_sources
+                    .binary_search_by_key(&file.source_id.0, |source_id| source_id.0)
                     .is_ok()
                 {
                     self.admit_retained_product_source_indexed(bundle, file, verified_sources)
@@ -316,8 +430,24 @@ impl PackageCompilationInputs {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let mut admitted = application.clone();
         admitted.sources = std::sync::Arc::new(SourceMap::from_files(files));
         Ok(admitted)
+    }
+
+    pub(super) fn admit_retained_product_source_entry_index(
+        &self,
+        bundle: &PackageBuildHandoff,
+        original: &source_admission::SourceFile,
+        verified_sources: &mut VerifiedSourceTable,
+    ) -> Result<usize, Vec<Diagnostic>> {
+        let key = AdmittedSourceKeyRef::from_source(bundle.package(), original);
+        if let Some(entry_index) = verified_sources.lookup(&key) {
+            return Ok(entry_index);
+        }
+        let (path, package_root, stratum) =
+            self.admit_retained_product_source_parts(bundle, original)?;
+        Ok(verified_sources.insert(key, path, package_root, stratum))
     }
 
     pub(super) fn admit_retained_product_source_indexed(
@@ -326,64 +456,29 @@ impl PackageCompilationInputs {
         original: &source_admission::SourceFile,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<source_admission::SourceFile, Vec<Diagnostic>> {
-        let key_header = AdmittedSourceKeyHeader {
-            source_ptr: original.source.as_ptr() as usize,
-            source_len: original.source.len(),
-            bundle_package: bundle.package(),
-            origin: source_origin_tag(original.origin),
-            resolution_stratum: resolution_stratum_tag(original.resolution_stratum),
-            package_identity: original.package_identity,
-        };
-        if let Some(bucket) = verified_sources.verified.get(&key_header)
-            && let Some(entry) = bucket.iter().find(|entry| {
-                entry.path.as_path() == original.path.as_path()
-                    && entry.package_root.as_path() == original.package_root.as_path()
-            })
-        {
-            return Ok(source_admission::SourceFile {
-                source_id: original.source_id,
-                path: entry.admitted_path.clone(),
-                package_root: entry.admitted_package_root.clone(),
-                package_identity: original.package_identity,
-                dependency_scope: original.dependency_scope,
-                origin: original.origin,
-                resolution_stratum: entry.admitted_stratum,
-                source: std::sync::Arc::clone(&original.source),
-            });
-        }
-        let admitted = self.admit_retained_product_source(bundle, original)?;
-        verified_sources
-            .verified
-            .entry(key_header)
-            .or_default()
-            .push(AdmittedSourceEntry {
-                path: original.path.clone(),
-                package_root: original.package_root.clone(),
-                admitted_path: admitted.path.clone(),
-                admitted_package_root: admitted.package_root.clone(),
-                admitted_stratum: admitted.resolution_stratum,
-            });
-        Ok(admitted)
+        let entry_index =
+            self.admit_retained_product_source_entry_index(bundle, original, verified_sources)?;
+        Ok(verified_sources.build_source_file(entry_index, original))
     }
 
-    pub(super) fn admit_retained_product_source(
+    fn admit_retained_product_source_parts(
         &self,
         bundle: &PackageBuildHandoff,
         original: &source_admission::SourceFile,
-    ) -> Result<source_admission::SourceFile, Vec<Diagnostic>> {
+    ) -> Result<(PathBuf, PathBuf, SourceResolutionStratum), Vec<Diagnostic>> {
         let refuse = |reason: String| {
             vec![
                 Diagnostic::error(reason)
                     .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
             ]
         };
-        let relative = original
+        let relative_path = original
             .path
             .strip_prefix(&original.package_root)
             .map_err(|_| refuse("provider source is outside its package root".into()))?;
-        let (path, package_root) = if original.origin == SourceOrigin::Toolchain {
-            let core = crate::source::source_imports::bundled_core_root()?;
-            if !original.path.starts_with(core) {
+        let (admitted_path, admitted_package_root) = if original.origin == SourceOrigin::Toolchain {
+            let core_root = crate::source::source_imports::bundled_core_root()?;
+            if !original.path.starts_with(core_root) {
                 return Err(refuse(
                     "provider anchor is outside the core toolchain".into(),
                 ));
@@ -393,41 +488,32 @@ impl PackageCompilationInputs {
             let owner = original.package_identity.ok_or_else(|| {
                 refuse("provider declaration has no immutable supplying package".into())
             })?;
-            let root = self.package_root(owner).ok_or_else(|| refuse(
+            let package_root = self.package_root(owner).ok_or_else(|| refuse(
                 "internal compiler error: saved provider declaration belongs to a package outside the accepted dependency set".into(),
             ))?;
-            (root.join(relative), root.to_path_buf())
+            (package_root.join(relative_path), package_root.to_path_buf())
         };
-        let mut source = source_admission::SourceFile {
-            source_id: original.source_id,
-            path,
-            package_root,
-            package_identity: original.package_identity,
-            dependency_scope: original.dependency_scope,
-            origin: original.origin,
-            resolution_stratum: original.resolution_stratum,
-            source: std::sync::Arc::clone(&original.source),
-        };
-        match source.resolution_stratum {
+        let admitted_stratum = match original.resolution_stratum {
             SourceResolutionStratum::Base => {
                 let current = self
                     .source_filesystem()
-                    .read_to_string(&source.path)
+                    .read_to_string(&admitted_path)
                     .map_err(|error| {
                         refuse(format!(
                             "cannot load provider source {}: {error}",
-                            source.path.display()
+                            admitted_path.display()
                         ))
                     })?;
-                if current != source.source {
+                if current != original.source {
                     return Err(refuse(
                         "retained provider source differs from immutable supplier custody".into(),
                     ));
                 }
+                SourceResolutionStratum::Base
             }
             SourceResolutionStratum::CurrentActivationExtension
             | SourceResolutionStratum::DependencyActivationExtension => {
-                let owner = source.package_identity.ok_or_else(|| {
+                let owner = original.package_identity.ok_or_else(|| {
                     refuse("generated provider source has no supplying package".into())
                 })?;
                 let supplying_bundle = if owner == bundle.package() {
@@ -438,13 +524,8 @@ impl PackageCompilationInputs {
                         .map(|(_, supplied)| supplied)
                         .ok_or_else(|| refuse("generated provider source has no Build handoff for its supplying package and purpose".into()))?
                 };
-                let relative = source
-                    .path
-                    .strip_prefix(
-                        source
-                            .package_root
-                            .join(source_admission::GENERATED_SOURCE_DIRECTORY),
-                    )
+                let generated_relative = relative_path
+                    .strip_prefix(source_admission::GENERATED_SOURCE_DIRECTORY)
                     .map_err(|_| {
                         refuse(
                             "generated provider source is outside its generated namespace".into(),
@@ -452,7 +533,7 @@ impl PackageCompilationInputs {
                     })?
                     .to_path_buf();
                 let generated = supplying_bundle
-                    .generated_source(&[relative])
+                    .generated_source(&[generated_relative])
                     .map_err(|reason| refuse(reason.into()))?
                     .ok_or_else(|| {
                         refuse(
@@ -460,15 +541,474 @@ impl PackageCompilationInputs {
                                 .into(),
                         )
                     })?;
-                if generated.bytes() != source.source.as_bytes() {
+                if generated.bytes() != original.source.as_bytes() {
                     return Err(refuse(
                         "generated provider declaration does not match its Build source handoff"
                             .into(),
                     ));
                 }
-                source.resolution_stratum = SourceResolutionStratum::DependencyActivationExtension;
+                SourceResolutionStratum::DependencyActivationExtension
             }
+        };
+        Ok((admitted_path, admitted_package_root, admitted_stratum))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build_declarations::DependencyPurpose;
+    use crate::{
+        BuildDeclarationKind, PackageDependencyBinding, PackageSourceBinding,
+        PackageSourceConsumptionCommitment,
+    };
+    use retained_product_selections::RetainedProviderSubject;
+    use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
+    use source_admission::SourceFile;
+    use source_declarations::declaration_selection::BuildSelectionOrigin;
+    use source_provenance::DependencyScope;
+    use source_text::{SourceId, Span};
+    use std::sync::Arc;
+    use symbols::SymbolKind;
+
+    fn make_source_file(
+        source_id: usize,
+        package_root: &Path,
+        path: &Path,
+        package_identity: Option<PackageKeyIdentity>,
+        origin: SourceOrigin,
+        resolution_stratum: SourceResolutionStratum,
+        source: Arc<str>,
+    ) -> SourceFile {
+        SourceFile {
+            source_id: SourceId(source_id),
+            path: path.to_path_buf(),
+            package_root: package_root.to_path_buf(),
+            package_identity,
+            dependency_scope: DependencyScope::Product,
+            origin,
+            resolution_stratum,
+            source,
         }
-        Ok(source)
+    }
+
+    #[test]
+    fn verified_source_table_reuses_entries_and_distinguishes_all_key_fields() {
+        let package_alpha = PackageKeyIdentity::from_digest([1; 32]).unwrap();
+        let package_beta = PackageKeyIdentity::from_digest([2; 32]).unwrap();
+        let shared_text: Arc<str> = Arc::from("machine entry() {}");
+        let distinct_text: Arc<str> = Arc::from("machine entry() {}");
+        let original_root = PathBuf::from("/original/dep");
+        let original_path = original_root.join("alpha.omg");
+        let admitted_root = PathBuf::from("/admitted/dep");
+        let admitted_path = admitted_root.join("alpha.omg");
+
+        let base_source = make_source_file(
+            0,
+            &original_root,
+            &original_path,
+            Some(package_alpha),
+            SourceOrigin::User,
+            SourceResolutionStratum::Base,
+            Arc::clone(&shared_text),
+        );
+        let same_path_source = make_source_file(
+            1,
+            &admitted_root,
+            &admitted_path,
+            Some(package_beta),
+            SourceOrigin::ToolchainLibrary,
+            SourceResolutionStratum::CurrentActivationExtension,
+            Arc::clone(&shared_text),
+        );
+
+        let mut verified_sources = VerifiedSourceTable::default();
+
+        let key_second = AdmittedSourceKeyRef::from_source(package_beta, &same_path_source);
+        let entry_second = verified_sources.insert(
+            key_second,
+            admitted_path.clone(),
+            admitted_root.clone(),
+            SourceResolutionStratum::DependencyActivationExtension,
+        );
+        assert!(
+            verified_sources.entries[entry_second]
+                .original_path
+                .is_none()
+        );
+        assert!(
+            verified_sources.entries[entry_second]
+                .original_package_root
+                .is_none()
+        );
+
+        let key_first = AdmittedSourceKeyRef::from_source(package_alpha, &base_source);
+        let entry_first = verified_sources.insert(
+            key_first,
+            admitted_path.clone(),
+            admitted_root.clone(),
+            SourceResolutionStratum::Base,
+        );
+        assert_eq!(
+            verified_sources.entries[entry_first]
+                .original_path
+                .as_deref(),
+            Some(original_path.as_path())
+        );
+        assert_eq!(
+            verified_sources.entries[entry_first]
+                .original_package_root
+                .as_deref(),
+            Some(original_root.as_path())
+        );
+
+        assert_eq!(verified_sources.lookup(&key_first), Some(entry_first));
+        assert_eq!(verified_sources.lookup(&key_second), Some(entry_second));
+        assert_eq!(
+            verified_sources.admitted_path(entry_first),
+            admitted_path.as_path()
+        );
+        assert_eq!(
+            verified_sources.admitted_stratum(entry_second),
+            SourceResolutionStratum::DependencyActivationExtension
+        );
+
+        let rebuilt = verified_sources.build_source_file(entry_first, &base_source);
+        assert_eq!(rebuilt.path, admitted_path);
+        assert_eq!(rebuilt.package_root, admitted_root);
+        assert_eq!(rebuilt.resolution_stratum, SourceResolutionStratum::Base);
+        assert!(Arc::ptr_eq(&rebuilt.source, &shared_text));
+
+        // Changing any individual key field must miss.
+        let mut diff_bundle = key_first;
+        diff_bundle.header.bundle_package = package_beta;
+        assert!(verified_sources.lookup(&diff_bundle).is_none());
+
+        for origin in [
+            SourceOrigin::Toolchain,
+            SourceOrigin::ToolchainContract,
+            SourceOrigin::ToolchainLibrary,
+        ] {
+            let mut diff_origin = key_first;
+            diff_origin.header.origin = source_origin_tag(origin);
+            assert!(verified_sources.lookup(&diff_origin).is_none());
+        }
+
+        let mut diff_package_none = key_first;
+        diff_package_none.header.package_identity = None;
+        assert!(verified_sources.lookup(&diff_package_none).is_none());
+
+        let mut diff_package_other = key_first;
+        diff_package_other.header.package_identity = Some(package_beta);
+        assert!(verified_sources.lookup(&diff_package_other).is_none());
+
+        let mut diff_stratum = key_first;
+        diff_stratum.header.resolution_stratum =
+            resolution_stratum_tag(SourceResolutionStratum::DependencyActivationExtension);
+        assert!(verified_sources.lookup(&diff_stratum).is_none());
+
+        let other_path = original_root.join("beta.omg");
+        let mut diff_path = key_first;
+        diff_path.path = other_path.as_path();
+        assert!(verified_sources.lookup(&diff_path).is_none());
+
+        let other_root = PathBuf::from("/other/dep");
+        let mut diff_root = key_first;
+        diff_root.package_root = other_root.as_path();
+        assert!(verified_sources.lookup(&diff_root).is_none());
+
+        // Three entries share one header. A path hit must also match its root,
+        // and adding a collision must keep earlier seed indices valid.
+        let other_path_index = verified_sources.insert(
+            diff_path,
+            admitted_root.join("beta.omg"),
+            admitted_root.clone(),
+            SourceResolutionStratum::Base,
+        );
+        let other_root_index = verified_sources.insert(
+            diff_root,
+            admitted_path.clone(),
+            admitted_root.clone(),
+            SourceResolutionStratum::Base,
+        );
+        assert_eq!(verified_sources.lookup(&diff_path), Some(other_path_index));
+        assert_eq!(verified_sources.lookup(&diff_root), Some(other_root_index));
+        assert_eq!(verified_sources.lookup(&key_first), Some(entry_first));
+
+        let mut diff_ptr = key_first;
+        diff_ptr.header.source_ptr = distinct_text.as_ptr() as usize;
+        assert!(verified_sources.lookup(&diff_ptr).is_none());
+
+        let mut diff_len = key_first;
+        diff_len.header.source_len = key_first.header.source_len.saturating_sub(1);
+        assert!(verified_sources.lookup(&diff_len).is_none());
+        assert_eq!(
+            verified_sources.into_seed_paths(vec![
+                other_path_index,
+                entry_first,
+                other_root_index,
+                entry_first
+            ]),
+            vec![admitted_path, admitted_root.join("beta.omg")]
+        );
+    }
+
+    #[test]
+    fn product_selection_source_seeds_sorts_dedups_filters_and_fails_closed() {
+        let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "provider-selection-seeds",
+            false,
+        )
+        .unwrap();
+        let root_package = PackageKeyIdentity::from_digest([10; 32]).unwrap();
+        let dependency_package = PackageKeyIdentity::from_digest([20; 32]).unwrap();
+        let root_dir = temporary.path().join("root");
+        let dependency_dir = temporary.path().join("dep");
+        std::fs::create_dir(&root_dir).unwrap();
+        std::fs::create_dir(&dependency_dir).unwrap();
+
+        let activation_text = "machine build() {}";
+        let alpha_subject_text = "trait Alpha {}";
+        let beta_subject_text = "trait Beta {}";
+        let shared_provider_text = "machine shared_provider() {}";
+        let beta_provider_text = "machine beta_provider() {}";
+        let root_entry_text = "machine main() {}";
+
+        std::fs::write(dependency_dir.join("build.omg"), activation_text).unwrap();
+        std::fs::write(dependency_dir.join("subject_alpha.omg"), alpha_subject_text).unwrap();
+        std::fs::write(dependency_dir.join("subject_beta.omg"), beta_subject_text).unwrap();
+        std::fs::write(
+            dependency_dir.join("provider_shared.omg"),
+            shared_provider_text,
+        )
+        .unwrap();
+        std::fs::write(dependency_dir.join("provider_beta.omg"), beta_provider_text).unwrap();
+        std::fs::write(root_dir.join("main.omg"), root_entry_text).unwrap();
+
+        let base_inputs = PackageCompilationInputs::new(
+            root_package,
+            BuildDeclarationKind::Application,
+            vec![
+                PackageSourceBinding::new(root_package, "root", root_dir.clone()),
+                PackageSourceBinding::new(dependency_package, "dep", dependency_dir.clone()),
+            ],
+            vec![PackageDependencyBinding::for_purpose(
+                root_package,
+                "dep",
+                dependency_package,
+                DependencyPurpose::Product,
+            )],
+        )
+        .unwrap();
+
+        let canonical_root = base_inputs
+            .package_root(root_package)
+            .unwrap()
+            .to_path_buf();
+        let canonical_dep = base_inputs
+            .package_root(dependency_package)
+            .unwrap()
+            .to_path_buf();
+        let dep_file = |source_id: usize, name: &str, text: &str| {
+            make_source_file(
+                source_id,
+                &canonical_dep,
+                &canonical_dep.join(name),
+                Some(dependency_package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                Arc::from(text),
+            )
+        };
+        let make_anchor = |file: SourceFile, kind: SymbolKind| {
+            let end = file.source.len().min(7);
+            RetainedDeclaration::from_retained_parts(file, Span::new(0, end), kind).unwrap()
+        };
+
+        let activation_anchor = make_anchor(
+            dep_file(0, "build.omg", activation_text),
+            SymbolKind::Machine,
+        );
+        let make_origin = |ordinal: u64| {
+            BuildSelectionOrigin::from_retained_parts(
+                activation_anchor.clone(),
+                activation_anchor.clone(),
+                Span::new(0, 7),
+                Some(ordinal),
+            )
+            .unwrap()
+        };
+
+        let alpha_subject = make_anchor(
+            dep_file(1, "subject_alpha.omg", alpha_subject_text),
+            SymbolKind::Trait,
+        );
+        let beta_subject = make_anchor(
+            dep_file(2, "subject_beta.omg", beta_subject_text),
+            SymbolKind::Trait,
+        );
+        let shared_provider = make_anchor(
+            dep_file(3, "provider_shared.omg", shared_provider_text),
+            SymbolKind::Machine,
+        );
+        let beta_provider = make_anchor(
+            dep_file(4, "provider_beta.omg", beta_provider_text),
+            SymbolKind::Machine,
+        );
+
+        let selection_alpha = RetainedProviderSelection {
+            subject: RetainedProviderSubject::Declaration {
+                declaration: alpha_subject.clone(),
+                identity: "dep::Alpha".into(),
+                application: None,
+            },
+            provider: shared_provider.clone(),
+            record_constants: Vec::new(),
+            provider_identity: "dep::shared_provider".into(),
+            provider_application: None,
+            target: Some(ProductTarget::LinuxX86_64),
+            composition_mode: CompositionMode::Fused,
+            origin: make_origin(0),
+        };
+        let selection_beta = RetainedProviderSelection {
+            subject: RetainedProviderSubject::Declaration {
+                declaration: beta_subject,
+                identity: "dep::Beta".into(),
+                application: None,
+            },
+            provider: beta_provider,
+            record_constants: Vec::new(),
+            provider_identity: "dep::beta_provider".into(),
+            provider_application: None,
+            target: Some(ProductTarget::LinuxX86_64),
+            composition_mode: CompositionMode::Fused,
+            origin: make_origin(1),
+        };
+        let selection_duplicate = RetainedProviderSelection {
+            subject: RetainedProviderSubject::Declaration {
+                declaration: alpha_subject,
+                identity: "dep::AlphaDup".into(),
+                application: None,
+            },
+            provider: shared_provider.clone(),
+            record_constants: Vec::new(),
+            provider_identity: "dep::shared_provider".into(),
+            provider_application: None,
+            target: Some(ProductTarget::LinuxX86_64),
+            composition_mode: CompositionMode::Fused,
+            origin: make_origin(2),
+        };
+
+        let make_handoff = |selections: Vec<RetainedProviderSelection>| {
+            PackageBuildHandoff::from_checked(
+                dependency_package,
+                DependencyPurpose::Product,
+                target::TargetProfile::LinuxX64,
+                None,
+                base_inputs.dependency_closure_for(dependency_package),
+                PackageSourceConsumptionCommitment::from_retained_digest([0; 32]),
+                Vec::new(),
+            )
+            .with_retained_provider_selections(selections, Some([0x5a; 32]))
+            .unwrap()
+        };
+
+        let valid_inputs = base_inputs
+            .clone()
+            .with_complete_dependency_build_handoffs(vec![make_handoff(vec![
+                selection_beta.clone(),
+                selection_alpha.clone(),
+                selection_duplicate,
+            ])])
+            .unwrap();
+
+        let expected_all = vec![
+            canonical_dep.join("provider_beta.omg"),
+            canonical_dep.join("provider_shared.omg"),
+            canonical_dep.join("subject_alpha.omg"),
+            canonical_dep.join("subject_beta.omg"),
+        ];
+
+        // Unsliced (`loaded_sources = None`): returns all seeds sorted and deduplicated.
+        assert_eq!(
+            valid_inputs.product_selection_source_seeds(None).unwrap(),
+            expected_all
+        );
+
+        // Sliced to `dep`'s `subject_beta.omg` (with unsorted `selected_files`):
+        // only `selection_beta`'s seeds are returned.
+        let sliced_sources = SourceMap::from_files(vec![
+            make_source_file(
+                10,
+                &canonical_root,
+                &canonical_root.join("main.omg"),
+                Some(root_package),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                Arc::from(root_entry_text),
+            ),
+            dep_file(11, "subject_beta.omg", beta_subject_text),
+        ]);
+        assert_eq!(
+            valid_inputs
+                .product_selection_source_seeds(Some(&sliced_sources))
+                .unwrap(),
+            vec![
+                canonical_dep.join("provider_beta.omg"),
+                canonical_dep.join("subject_beta.omg"),
+            ]
+        );
+
+        // Loaded sources touching only `root` (not `dep`): `dep` is not sliced, so all seeds return.
+        let root_only_sources = SourceMap::from_files(vec![make_source_file(
+            12,
+            &canonical_root,
+            &canonical_root.join("main.omg"),
+            Some(root_package),
+            SourceOrigin::User,
+            SourceResolutionStratum::Base,
+            Arc::from(root_entry_text),
+        )]);
+        assert_eq!(
+            valid_inputs
+                .product_selection_source_seeds(Some(&root_only_sources))
+                .unwrap(),
+            expected_all
+        );
+
+        // Fail-closed custody check: even when `selection_alpha` is unreached under `sliced_sources`,
+        // tampered retained source text MUST still be refused.
+        let tampered_alpha_subject = make_anchor(
+            dep_file(20, "subject_alpha.omg", "trait Tampered {}"),
+            SymbolKind::Trait,
+        );
+        let tampered_selection = RetainedProviderSelection {
+            subject: RetainedProviderSubject::Declaration {
+                declaration: tampered_alpha_subject,
+                identity: "dep::Alpha".into(),
+                application: None,
+            },
+            provider: shared_provider,
+            record_constants: Vec::new(),
+            provider_identity: "dep::shared_provider".into(),
+            provider_application: None,
+            target: Some(ProductTarget::LinuxX86_64),
+            composition_mode: CompositionMode::Fused,
+            origin: make_origin(0),
+        };
+        let tampered_handoff = make_handoff(vec![tampered_selection, selection_beta]);
+        let tampered_inputs = base_inputs
+            .with_complete_dependency_build_handoffs(vec![tampered_handoff])
+            .unwrap();
+        let refusal = tampered_inputs
+            .product_selection_source_seeds(Some(&sliced_sources))
+            .unwrap_err();
+        assert!(refusal.iter().any(|diagnostic| {
+            diagnostic.refusal_kind
+                == Some(diagnostics::BuildRefusalKind::PackageConstructionInvalid.into())
+                && diagnostic
+                    .message
+                    .contains("retained provider source differs from immutable supplier custody")
+        }));
     }
 }

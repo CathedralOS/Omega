@@ -126,14 +126,14 @@ public machine test_provider_source_seed_reachability_and_verified_cache()
         root_id: 10u32,
         content_digest: 20000u64
     };
-    let ins_small: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_small, 500u64, @mutable cache[..], first.new_cache_len);
-    require_true(ins_small.status == 0u8 && ins_small.admitted_stratum == 0u8 && ins_small.new_cache_len == 2u64);
-    let ins_large: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_large, 20000u64, @mutable cache[..], ins_small.new_cache_len);
-    require_true(ins_large.status == 0u8 && ins_large.new_cache_len == 3u64);
+    let insert_small: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_small, 500u64, @mutable cache[..], first.new_cache_len);
+    require_true(insert_small.status == 0u8 && insert_small.admitted_stratum == 0u8 && insert_small.new_cache_len == 2u64);
+    let insert_large: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_large, 20000u64, @mutable cache[..], insert_small.new_cache_len);
+    require_true(insert_large.status == 0u8 && insert_large.new_cache_len == 3u64);
     require_true(cache[0u64].admitted_path_id == 11u32 && cache[1u64].admitted_path_id == 42u32 && cache[2u64].admitted_path_id == 77u32);
-    let hit_small: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_small, 500u64, @mutable cache[..], ins_large.new_cache_len);
-    let hit_mid: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key1, 9999u64, @mutable cache[..], ins_large.new_cache_len);
-    let hit_large: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_large, 20000u64, @mutable cache[..], ins_large.new_cache_len);
+    let hit_small: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_small, 500u64, @mutable cache[..], insert_large.new_cache_len);
+    let hit_mid: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key1, 9999u64, @mutable cache[..], insert_large.new_cache_len);
+    let hit_large: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_large, 20000u64, @mutable cache[..], insert_large.new_cache_len);
     require_true(hit_small.status == 1u8 && hit_small.admitted_path_id == 11u32);
     require_true(hit_mid.status == 1u8 && hit_mid.admitted_path_id == 42u32);
     require_true(hit_large.status == 1u8 && hit_large.admitted_path_id == 77u32);
@@ -170,4 +170,200 @@ public machine test_provider_source_seed_reachability_and_verified_cache()
     let count: u64 = |ps|::collect_reached_source_seeds(@entries[..], true, @selected[..], @mutable seeds[..]);
     require_true(count == 3u64);
     require_true(seeds[0u64] == 10u32 && seeds[1u64] == 20u32 && seeds[2u64] == 50u32);
+}
+
+public machine test_verified_cache_binary_search_order_and_boundaries()
+    satisfies ProviderAndNativeBindingsTests::run
+    crashes? Trap
+{
+    let key_fifty: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
+        bundle_package: 2u32,
+        origin: 1u8,
+        package_identity: 2u32,
+        stratum: 0u8,
+        path_id: 50u32,
+        root_id: 10u32,
+        content_digest: 500u64
+    };
+    let key_ten: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
+        bundle_package: 2u32,
+        origin: 1u8,
+        package_identity: 2u32,
+        stratum: 0u8,
+        path_id: 10u32,
+        root_id: 10u32,
+        content_digest: 100u64
+    };
+    let key_thirty: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
+        bundle_package: 2u32,
+        origin: 1u8,
+        package_identity: 2u32,
+        stratum: 1u8,
+        path_id: 30u32,
+        root_id: 10u32,
+        content_digest: 300u64
+    };
+    let key_twenty: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
+        bundle_package: 2u32,
+        origin: 1u8,
+        package_identity: 2u32,
+        stratum: 0u8,
+        path_id: 20u32,
+        root_id: 10u32,
+        content_digest: 200u64
+    };
+    let blank_entry: |ps|::VerifiedEntry = |ps|::VerifiedEntry { key: key_ten, admitted_path_id: 0u32, admitted_stratum: 0u8 };
+    mutable verified_entries: [|ps|::VerifiedEntry; 4] = [blank_entry, blank_entry, blank_entry, blank_entry];
+
+    // Insert out of order: 50, 10, 30, 20.
+    let insert_fifty: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_fifty, 500u64, @mutable verified_entries[..], 0u64);
+    require_true(insert_fifty.status == 0u8 && insert_fifty.new_cache_len == 1u64);
+    let insert_ten: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_ten, 100u64, @mutable verified_entries[..], insert_fifty.new_cache_len);
+    require_true(insert_ten.status == 0u8 && insert_ten.new_cache_len == 2u64);
+    let insert_thirty: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_thirty, 300u64, @mutable verified_entries[..], insert_ten.new_cache_len);
+    require_true(insert_thirty.status == 0u8 && insert_thirty.admitted_stratum == 2u8 && insert_thirty.new_cache_len == 3u64);
+    let insert_twenty: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_twenty, 200u64, @mutable verified_entries[..], insert_thirty.new_cache_len);
+    require_true(insert_twenty.status == 0u8 && insert_twenty.new_cache_len == 4u64);
+
+    // Table must be strictly sorted by (content_digest, bundle_package, origin, stratum, package_identity, path_id, root_id).
+    require_true(verified_entries[0u64].key.path_id == 10u32);
+    require_true(verified_entries[1u64].key.path_id == 20u32);
+    require_true(verified_entries[2u64].key.path_id == 30u32 && verified_entries[2u64].admitted_stratum == 2u8);
+    require_true(verified_entries[3u64].key.path_id == 50u32);
+
+    // Boundary hits at index 0 (min), middle (1, 2), and index 3 (max).
+    let hit_min: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_ten, 100u64, @mutable verified_entries[..], 4u64);
+    require_true(hit_min.status == 1u8 && hit_min.admitted_path_id == 10u32 && hit_min.new_cache_len == 4u64);
+    let hit_mid_low: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_twenty, 200u64, @mutable verified_entries[..], 4u64);
+    require_true(hit_mid_low.status == 1u8 && hit_mid_low.admitted_path_id == 20u32);
+    let hit_max: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_fifty, 500u64, @mutable verified_entries[..], 4u64);
+    require_true(hit_max.status == 1u8 && hit_max.admitted_path_id == 50u32);
+    let hit_mid_high: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_thirty, 300u64, @mutable verified_entries[..], 4u64);
+    require_true(hit_mid_high.status == 1u8 && hit_mid_high.admitted_path_id == 30u32 && hit_mid_high.admitted_stratum == 2u8);
+
+    // Key-field discrimination on full table: same path_id with different origin, stratum, or digest MUST miss.
+    // On full table: DigestMismatch (status 2) takes precedence over CacheFull (status 3), while valid new key returns CacheFull (status 3).
+    let diff_origin: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
+        bundle_package: 2u32,
+        origin: 2u8,
+        package_identity: 2u32,
+        stratum: 0u8,
+        path_id: 10u32,
+        root_id: 10u32,
+        content_digest: 100u64
+    };
+    let miss_origin_full: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(diff_origin, 100u64, @mutable verified_entries[..], 4u64);
+    require_true(miss_origin_full.status == 3u8 && miss_origin_full.new_cache_len == 4u64);
+
+    let miss_origin_bad_digest: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(diff_origin, 999u64, @mutable verified_entries[..], 4u64);
+    require_true(miss_origin_bad_digest.status == 2u8 && miss_origin_bad_digest.new_cache_len == 4u64);
+
+    let diff_digest: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
+        bundle_package: 2u32,
+        origin: 1u8,
+        package_identity: 2u32,
+        stratum: 0u8,
+        path_id: 10u32,
+        root_id: 10u32,
+        content_digest: 101u64
+    };
+    let miss_digest_full: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(diff_digest, 101u64, @mutable verified_entries[..], 4u64);
+    require_true(miss_digest_full.status == 3u8 && miss_digest_full.new_cache_len == 4u64);
+
+    // Table entries remain untouched after failed/full lookups.
+    require_true(verified_entries[0u64].key.path_id == 10u32 && verified_entries[3u64].key.path_id == 50u32);
+
+    // Zero-capacity slice returns CacheFull (status 3) on valid digest and DigestMismatch (status 2) on bad digest.
+    mutable zero_capacity: [|ps|::VerifiedEntry; 0] = [];
+    let zero_valid: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_ten, 100u64, @mutable zero_capacity[..], 0u64);
+    require_true(zero_valid.status == 3u8 && zero_valid.new_cache_len == 0u64);
+    let zero_bad: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_ten, 999u64, @mutable zero_capacity[..], 0u64);
+    require_true(zero_bad.status == 2u8 && zero_bad.new_cache_len == 0u64);
+}
+
+public machine test_reached_source_seeds_sorted_unsorted_and_non_base_cases()
+    satisfies ProviderAndNativeBindingsTests::run
+    crashes? Trap
+{
+    // Unsorted entries with duplicates, non-base subject, and dep alias.
+    let entries: [|ps|::ProviderSeedEntry; 5] = [
+        |ps|::ProviderSeedEntry {
+            subject_path_id: 50u32,
+            provider_path_id: 20u32,
+            subject_is_base: true,
+            provider_is_base: true,
+            has_dep_alias: false
+        },
+        |ps|::ProviderSeedEntry {
+            subject_path_id: 10u32,
+            provider_path_id: 30u32,
+            subject_is_base: true,
+            provider_is_base: true,
+            has_dep_alias: false
+        },
+        |ps|::ProviderSeedEntry {
+            subject_path_id: 30u32,
+            provider_path_id: 10u32,
+            subject_is_base: true,
+            provider_is_base: true,
+            has_dep_alias: false
+        },
+        |ps|::ProviderSeedEntry {
+            subject_path_id: 40u32,
+            provider_path_id: 60u32,
+            subject_is_base: true,
+            provider_is_base: true,
+            has_dep_alias: true
+        },
+        |ps|::ProviderSeedEntry {
+            subject_path_id: 30u32,
+            provider_path_id: 70u32,
+            subject_is_base: false,
+            provider_is_base: true,
+            has_dep_alias: false
+        }
+    ];
+
+    // 1. Multi-element sorted selected_paths hitting min (10), mid (30), max (50), skipping non-base subject (entry 4 -> 70 skipped).
+    let sorted_selected: [u32; 3] = [10u32, 30u32, 50u32];
+    mutable output_seeds: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let sorted_count: u64 = |ps|::collect_reached_source_seeds(@entries[..], true, @sorted_selected[..], @mutable output_seeds[..]);
+    require_true(sorted_count == 6u64);
+    require_true(output_seeds[0u64] == 10u32 && output_seeds[1u64] == 20u32 && output_seeds[2u64] == 30u32 && output_seeds[3u64] == 40u32 && output_seeds[4u64] == 50u32
+        && output_seeds[5u64] == 60u32);
+
+    // 2. Unsorted selected_paths ([50, 10, 30]) produces the exact same sorted deduplicated seeds via linear fallback.
+    let unsorted_selected: [u32; 3] = [50u32, 10u32, 30u32];
+    mutable fallback_seeds: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let fallback_count: u64 = |ps|::collect_reached_source_seeds(@entries[..], true, @unsorted_selected[..], @mutable fallback_seeds[..]);
+    require_true(fallback_count == 6u64);
+    require_true(fallback_seeds[0u64] == 10u32 && fallback_seeds[1u64] == 20u32 && fallback_seeds[2u64] == 30u32 && fallback_seeds[3u64] == 40u32
+        && fallback_seeds[4u64] == 50u32 && fallback_seeds[5u64] == 60u32);
+
+    // 3. Sorted selected_paths missing below-min (5), between (25), above-max (99): only dep-alias entry (40, 60) is reached.
+    let miss_selected: [u32; 3] = [5u32, 25u32, 99u32];
+    mutable miss_seeds: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let miss_count: u64 = |ps|::collect_reached_source_seeds(@entries[..], true, @miss_selected[..], @mutable miss_seeds[..]);
+    require_true(miss_count == 2u64 && miss_seeds[0u64] == 40u32 && miss_seeds[1u64] == 60u32);
+
+    // 4. Empty selected_paths with package_sliced == true: only dep-alias entry (40, 60) is reached.
+    let empty_selected: [u32; 0] = [];
+    mutable empty_sel_seeds: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let empty_sel_count: u64 = |ps|::collect_reached_source_seeds(@entries[..], true, @empty_selected[..], @mutable empty_sel_seeds[..]);
+    require_true(empty_sel_count == 2u64 && empty_sel_seeds[0u64] == 40u32 && empty_sel_seeds[1u64] == 60u32);
+
+    // 5. package_sliced == false: all base paths reached (including entry 4's provider 70, excluding its non-base subject 30 which is already present from entry 1/2).
+    mutable unsliced_seeds: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let unsliced_count: u64 = |ps|::collect_reached_source_seeds(@entries[..], false, @empty_selected[..], @mutable unsliced_seeds[..]);
+    require_true(unsliced_count == 7u64 && unsliced_seeds[6u64] == 70u32);
+
+    // Capacity limits keep the first two distinct paths, in sorted order.
+    mutable limited: [u32; 2] = [0u32, 0u32];
+    let limited_count: u64 = |ps|::collect_reached_source_seeds(@entries[..], false, @empty_selected[..], @mutable limited[..]);
+    require_true(limited_count == 2u64 && limited[0u64] == 20u32 && limited[1u64] == 50u32);
+
+    // 6. Empty entries slice yields 0 seeds.
+    let empty_entries: [|ps|::ProviderSeedEntry; 0] = [];
+    let empty_count: u64 = |ps|::collect_reached_source_seeds(@empty_entries[..], true, @sorted_selected[..], @mutable output_seeds[..]);
+    require_true(empty_count == 0u64);
 }
