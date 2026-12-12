@@ -1,0 +1,237 @@
+// 1:1 port of Stage 04 `passes/specialization/conformances/{applied_conformances.rs, named_conformances.rs}`:
+// - Conformance application eligibility preflight before cloning nested arguments
+// - Owned realization deduplication across conformance rows (`copied_members` / `missing`)
+// - Capture-group uniqueness lookup (`prepare_conformance_capture_bodies`)
+// - Named conformance call routing (`named_conformances::serve`)
+
+public const CONF_PREFLIGHT_CLOSE: u8 = 0u8;
+public const CONF_PREFLIGHT_SKIP_NON_CONFORMANCE: u8 = 1u8;
+public const CONF_PREFLIGHT_SKIP_LIFETIMES_OR_EMPTY: u8 = 2u8;
+public const CONF_PREFLIGHT_SKIP_ARITY: u8 = 3u8;
+
+public const CAPTURE_GROUP_NONE: u8 = 0u8;
+public const CAPTURE_GROUP_UNIQUE: u8 = 1u8;
+public const CAPTURE_GROUP_AMBIGUOUS: u8 = 2u8;
+
+public const NAMED_ROUTE_SKIP: u8 = 0u8;
+public const NAMED_ROUTE_OPEN_KEEP: u8 = 1u8;
+public const NAMED_ROUTE_ERR_UNOWNED_BODY: u8 = 2u8;
+public const NAMED_ROUTE_REUSE_EXISTING_MEMBER: u8 = 3u8;
+public const NAMED_ROUTE_COPY_INTO_EXISTING_GROUP: u8 = 4u8;
+public const NAMED_ROUTE_CREATE_NEW_GROUP: u8 = 5u8;
+
+public data ConformanceAppPreflight [copy] {
+    is_conformance: bool;
+    conformance_type_param_count: u32;
+    conformance_has_lifetimes: bool;
+    app_has_lifetimes: bool;
+    app_has_member: bool;
+    app_arg_count: u32;
+}
+
+public data ConformanceRowSpec [copy] {
+    realization_machine: u32;
+    owns_realization: bool;
+    already_captured: bool;
+}
+
+public data CaptureGroupEntry [copy] {
+    group_handle: u32;
+    declaration: u32;
+    identity_hash: u64;
+    lexical_owner: u32;
+}
+
+public data CaptureGroupLookup [copy] {
+    status: u8;
+    group_handle: u32;
+}
+
+public data NamedConformanceCallFacts [copy] {
+    receiver_may_be_conformance: bool;
+    holder_in_generic_conformance: bool;
+    has_source_member: bool;
+    conformance_has_type_params: bool;
+    row_owns_realization: bool;
+    qualifier_is_open: bool;
+    has_existing_group: bool;
+    existing_group_has_member: bool;
+    has_valid_requirement_app: bool;
+}
+
+// Mirrors `applied_conformances::{close_type_reference, close_static_arguments}`
+// eligibility preflight before allocating/cloning arguments.
+public machine preflight_conformance_application(
+    spec: ConformanceAppPreflight
+) -> u8 {
+    transition spec.app_has_member || !spec.is_conformance {
+        true -> CONF_PREFLIGHT_SKIP_NON_CONFORMANCE,
+        false -> {
+            transition spec.conformance_type_param_count == 0u32 || spec.conformance_has_lifetimes || spec.app_has_lifetimes {
+                true -> CONF_PREFLIGHT_SKIP_LIFETIMES_OR_EMPTY,
+                false ->
+                    match spec.conformance_type_param_count == spec.app_arg_count {
+                        true -> CONF_PREFLIGHT_CLOSE,
+                        false -> CONF_PREFLIGHT_SKIP_ARITY
+                    }
+            }
+        }
+    }
+}
+
+machine contains_u32_in_prefix(
+    buf: @[u32],
+    len: u64,
+    needle: u32,
+    cursor: u64
+) -> bool
+    requires buf.length <= 1048576u64
+    requires len <= buf.length
+    requires cursor <= len
+    terminates by len - cursor
+{
+    transition cursor == len {
+        true -> false,
+        false -> {
+            transition buf[cursor] == needle {
+                true -> true,
+                false -> contains_u32_in_prefix(buf, len, needle, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine collect_unique_owned_members_loop(
+    rows: @[ConformanceRowSpec],
+    cursor: u64,
+    out: @mutable [u32],
+    out_len: u64
+) -> u64
+    requires rows.length <= 4096u64
+    requires out.length <= 1048576u64
+    requires cursor <= rows.length
+    requires out_len <= out.length
+    terminates by rows.length - cursor
+{
+    transition cursor == rows.length {
+        true -> out_len,
+        false -> {
+            let row: ConformanceRowSpec = rows[cursor];
+            transition row.owns_realization && !row.already_captured {
+                false -> collect_unique_owned_members_loop(rows, cursor + 1u64, out, out_len),
+                true -> {
+                    let already_listed: bool = contains_u32_in_prefix(@out[..], out_len, row.realization_machine, 0u64);
+                    transition !already_listed && out_len < out.length {
+                        false -> collect_unique_owned_members_loop(rows, cursor + 1u64, out, out_len),
+                        true -> {
+                            out[out_len] = row.realization_machine;
+                            collect_unique_owned_members_loop(rows, cursor + 1u64, out, out_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `specialize_conformance` `copied_members` deduplication and
+// `prepare_conformance_capture_bodies` missing owned-member collection.
+public machine collect_missing_owned_members(
+    rows: @[ConformanceRowSpec],
+    missing_out: @mutable [u32]
+) -> u64
+    requires rows.length <= 4096u64
+    requires missing_out.length <= 1048576u64
+{
+    collect_unique_owned_members_loop(rows, 0u64, missing_out, 0u64)
+}
+
+machine scan_capture_groups(
+    groups: @[CaptureGroupEntry],
+    declaration: u32,
+    identity_hash: u64,
+    lexical_owner: u32,
+    cursor: u64,
+    found_any: bool,
+    found_handle: u32
+) -> CaptureGroupLookup
+    requires groups.length <= 4096u64
+    requires cursor <= groups.length
+    terminates by groups.length - cursor
+{
+    transition cursor == groups.length {
+        true ->
+            CaptureGroupLookup {
+                status: match found_any {
+                    true -> CAPTURE_GROUP_UNIQUE,
+                    false -> CAPTURE_GROUP_NONE
+                },
+                group_handle: found_handle
+            },
+        false -> {
+            let g: CaptureGroupEntry = groups[cursor];
+            let matched: bool = g.declaration == declaration && g.identity_hash == identity_hash && g.lexical_owner == lexical_owner;
+            transition matched {
+                false -> scan_capture_groups(groups, declaration, identity_hash, lexical_owner, cursor + 1u64, found_any, found_handle),
+                true -> {
+                    transition found_any {
+                        true -> CaptureGroupLookup { status: CAPTURE_GROUP_AMBIGUOUS, group_handle: 0u32 },
+                        false -> scan_capture_groups(groups, declaration, identity_hash, lexical_owner, cursor + 1u64, true, g.group_handle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_conformance_capture_bodies` unique existing-group lookup
+// (short-circuiting immediately on ambiguity).
+public machine find_unique_capture_group(
+    groups: @[CaptureGroupEntry],
+    declaration: u32,
+    identity_hash: u64,
+    lexical_owner: u32
+) -> CaptureGroupLookup
+    requires groups.length <= 4096u64
+{
+    scan_capture_groups(groups, declaration, identity_hash, lexical_owner, 0u64, false, 0u32)
+}
+
+// Mirrors `named_conformances::serve` routing, distinguishing cache-hit reuse
+// (no parameter cloning needed) from member copying and new group creation.
+public machine route_named_conformance_call(
+    facts: NamedConformanceCallFacts
+) -> u8 {
+    transition !facts.receiver_may_be_conformance && !facts.holder_in_generic_conformance {
+        true -> NAMED_ROUTE_SKIP,
+        false -> {
+            transition !facts.has_source_member || !facts.conformance_has_type_params {
+                true -> NAMED_ROUTE_SKIP,
+                false -> {
+                    transition facts.row_owns_realization {
+                        false -> NAMED_ROUTE_ERR_UNOWNED_BODY,
+                        true -> {
+                            transition facts.qualifier_is_open {
+                                true -> NAMED_ROUTE_OPEN_KEEP,
+                                false -> {
+                                    transition facts.has_existing_group {
+                                        true ->
+                                            match facts.existing_group_has_member {
+                                                true -> NAMED_ROUTE_REUSE_EXISTING_MEMBER,
+                                                false -> NAMED_ROUTE_COPY_INTO_EXISTING_GROUP
+                                            },
+                                        false ->
+                                            match facts.has_valid_requirement_app {
+                                                true -> NAMED_ROUTE_CREATE_NEW_GROUP,
+                                                false -> NAMED_ROUTE_SKIP
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

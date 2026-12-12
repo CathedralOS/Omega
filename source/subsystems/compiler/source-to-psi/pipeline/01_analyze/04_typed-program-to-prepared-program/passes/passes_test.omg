@@ -5,6 +5,7 @@ use conformances_and_binders.omg as cb;
 use headers_sites_and_reflected_fields.omg as hsrf;
 use active_cases.omg as ac;
 use reflected_fields_rewrite.omg as rfr;
+use conformance_specialization.omg as cspec;
 
 public trait Stage04PreparationPassesTests {
     machine run()
@@ -1345,4 +1346,156 @@ public machine test_reflected_statement_replacement_splicing()
     require_true(out[2].stmt_id == 902u32 && out[2].relocate_captures_from_original && out[2].source_stmt_id == 200u32);
     require_true(out[3].stmt_id == 903u32 && !out[3].relocate_captures_from_original);
     require_true(out[4].stmt_id == 300u32 && out[4].relocate_captures_from_original && out[4].source_stmt_id == 300u32);
+}
+
+public machine test_conformance_preflight_and_owned_member_dedup()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. Conformance preflight accepts valid closed-arity lifetime-free conformances and
+    //    rejects non-conformances, lifetime-parameterized apps, and arity mismatches.
+    let ok_spec: |cspec|::ConformanceAppPreflight = |cspec|::ConformanceAppPreflight {
+        is_conformance: true,
+        conformance_type_param_count: 2u32,
+        conformance_has_lifetimes: false,
+        app_has_lifetimes: false,
+        app_has_member: false,
+        app_arg_count: 2u32
+    };
+    require_true(|cspec|::preflight_conformance_application(ok_spec) == |cspec|::CONF_PREFLIGHT_CLOSE);
+
+    let non_conf: |cspec|::ConformanceAppPreflight = |cspec|::ConformanceAppPreflight {
+        is_conformance: false,
+        conformance_type_param_count: 1u32,
+        conformance_has_lifetimes: false,
+        app_has_lifetimes: false,
+        app_has_member: false,
+        app_arg_count: 1u32
+    };
+    require_true(|cspec|::preflight_conformance_application(non_conf) == |cspec|::CONF_PREFLIGHT_SKIP_NON_CONFORMANCE);
+
+    let has_lt: |cspec|::ConformanceAppPreflight = |cspec|::ConformanceAppPreflight {
+        is_conformance: true,
+        conformance_type_param_count: 1u32,
+        conformance_has_lifetimes: true,
+        app_has_lifetimes: false,
+        app_has_member: false,
+        app_arg_count: 1u32
+    };
+    require_true(|cspec|::preflight_conformance_application(has_lt) == |cspec|::CONF_PREFLIGHT_SKIP_LIFETIMES_OR_EMPTY);
+
+    let bad_arity: |cspec|::ConformanceAppPreflight = |cspec|::ConformanceAppPreflight {
+        is_conformance: true,
+        conformance_type_param_count: 2u32,
+        conformance_has_lifetimes: false,
+        app_has_lifetimes: false,
+        app_has_member: false,
+        app_arg_count: 1u32
+    };
+    require_true(|cspec|::preflight_conformance_application(bad_arity) == |cspec|::CONF_PREFLIGHT_SKIP_ARITY);
+
+    // 2. Owned-member collection skips unowned & already-captured rows and deduplicates shared machines.
+    let rows: [|cspec|::ConformanceRowSpec; 5] = [
+        |cspec|::ConformanceRowSpec {
+            realization_machine: 10u32,
+            owns_realization: false,
+            already_captured: false
+        },
+        |cspec|::ConformanceRowSpec {
+            realization_machine: 20u32,
+            owns_realization: true,
+            already_captured: true
+        },
+        |cspec|::ConformanceRowSpec {
+            realization_machine: 30u32,
+            owns_realization: true,
+            already_captured: false
+        },
+        |cspec|::ConformanceRowSpec {
+            realization_machine: 30u32,
+            owns_realization: true,
+            already_captured: false
+        },
+        |cspec|::ConformanceRowSpec {
+            realization_machine: 40u32,
+            owns_realization: true,
+            already_captured: false
+        }
+    ];
+    mutable missing: [u32; 4];
+    let count: u64 = |cspec|::collect_missing_owned_members(@rows[..], @mutable missing[..]);
+    require_true(count == 2u64 && missing[0] == 30u32 && missing[1] == 40u32);
+}
+
+public machine test_capture_group_lookup_and_named_conformance_routing()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. Capture-group lookup finds unique match, reports none on miss, and short-circuits on duplicate.
+    let groups: [|cspec|::CaptureGroupEntry; 3] = [
+        |cspec|::CaptureGroupEntry {
+            group_handle: 1u32,
+            declaration: 100u32,
+            identity_hash: 555u64,
+            lexical_owner: 10u32
+        },
+        |cspec|::CaptureGroupEntry {
+            group_handle: 2u32,
+            declaration: 200u32,
+            identity_hash: 777u64,
+            lexical_owner: 20u32
+        },
+        |cspec|::CaptureGroupEntry {
+            group_handle: 3u32,
+            declaration: 200u32,
+            identity_hash: 777u64,
+            lexical_owner: 20u32
+        }
+    ];
+    let hit: |cspec|::CaptureGroupLookup = |cspec|::find_unique_capture_group(@groups[..], 100u32, 555u64, 10u32);
+    require_true(hit.status == |cspec|::CAPTURE_GROUP_UNIQUE && hit.group_handle == 1u32);
+    let ambig: |cspec|::CaptureGroupLookup = |cspec|::find_unique_capture_group(@groups[..], 200u32, 777u64, 20u32);
+    require_true(ambig.status == |cspec|::CAPTURE_GROUP_AMBIGUOUS);
+    let miss: |cspec|::CaptureGroupLookup = |cspec|::find_unique_capture_group(@groups[..], 999u32, 1u64, 10u32);
+    require_true(miss.status == |cspec|::CAPTURE_GROUP_NONE);
+
+    // 2. Named conformance routing separates cache-hit reuse, copy-into-existing, and new-group creation.
+    let reuse: |cspec|::NamedConformanceCallFacts = |cspec|::NamedConformanceCallFacts {
+        receiver_may_be_conformance: true,
+        holder_in_generic_conformance: false,
+        has_source_member: true,
+        conformance_has_type_params: true,
+        row_owns_realization: true,
+        qualifier_is_open: false,
+        has_existing_group: true,
+        existing_group_has_member: true,
+        has_valid_requirement_app: true
+    };
+    require_true(|cspec|::route_named_conformance_call(reuse) == |cspec|::NAMED_ROUTE_REUSE_EXISTING_MEMBER);
+
+    let new_group: |cspec|::NamedConformanceCallFacts = |cspec|::NamedConformanceCallFacts {
+        receiver_may_be_conformance: true,
+        holder_in_generic_conformance: false,
+        has_source_member: true,
+        conformance_has_type_params: true,
+        row_owns_realization: true,
+        qualifier_is_open: false,
+        has_existing_group: false,
+        existing_group_has_member: false,
+        has_valid_requirement_app: true
+    };
+    require_true(|cspec|::route_named_conformance_call(new_group) == |cspec|::NAMED_ROUTE_CREATE_NEW_GROUP);
+
+    let unowned: |cspec|::NamedConformanceCallFacts = |cspec|::NamedConformanceCallFacts {
+        receiver_may_be_conformance: false,
+        holder_in_generic_conformance: true,
+        has_source_member: true,
+        conformance_has_type_params: true,
+        row_owns_realization: false,
+        qualifier_is_open: false,
+        has_existing_group: false,
+        existing_group_has_member: false,
+        has_valid_requirement_app: false
+    };
+    require_true(|cspec|::route_named_conformance_call(unowned) == |cspec|::NAMED_ROUTE_ERR_UNOWNED_BODY);
 }
