@@ -309,7 +309,7 @@ public machine cleanup_at_point(
     requires write_count <= writes.length
 {
     let is_cleanup_point: bool = point.kind == POINT_BEFORE_CLEANUP || point.kind == POINT_AFTER_CLEANUP || point.kind == POINT_EDGE;
-    match is_cleanup_point && point.block_id == block_id {
+    match write_count > 0u64 && is_cleanup_point && point.block_id == block_id {
         false -> REACHED_NONE,
         true -> cleanup_at_point_step(writes, write_count, 0u64, asked, watched, point, segments, false)
     }
@@ -454,25 +454,18 @@ machine cleanup_arrival_step(
             },
         true -> {
             let w: CleanupWriteRow = writes[idx];
-            let hit: u64 = edge_targets_block_idx(edges, edge_count, 0u64, w.edge, target_block);
-            match hit < edge_count {
+            match w.backing.root == watched.root {
                 false -> cleanup_arrival_step(writes, write_count, idx + 1u64, asked, watched, edges, edge_count, target_block, segments, restored, changed),
                 true -> {
-                    let overlaps: bool = backings_overlap(watched, w.backing, segments);
-                    let skip: bool = !overlaps || (w.content == CONTENT_VACATED && w.only_carrier_above_referent);
-                    match skip {
-                        true ->
+                    let hit: u64 = edge_targets_block_idx(edges, edge_count, 0u64, w.edge, target_block);
+                    match hit < edge_count {
+                        false ->
                             cleanup_arrival_step(writes, write_count, idx + 1u64, asked, watched, edges, edge_count, target_block, segments, restored, changed),
-                        false -> {
-                            let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
-                            let unestablished: bool = w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends);
-                            match unestablished {
-                                true -> REACHED_UNESTABLISHED,
-                                false -> {
-                                    let _m: u64 = match ends && asked == ASKED_WINDOW {
-                                        true -> mark_matching_target_edges(edges, edge_count, 0u64, w.edge, target_block, restored),
-                                        false -> 0u64
-                                    };
+                        true -> {
+                            let overlaps: bool = backings_overlap(watched, w.backing, segments);
+                            let skip: bool = !overlaps || (w.content == CONTENT_VACATED && w.only_carrier_above_referent);
+                            match skip {
+                                true ->
                                     cleanup_arrival_step(
                                         writes,
                                         write_count,
@@ -484,8 +477,33 @@ machine cleanup_arrival_step(
                                         target_block,
                                         segments,
                                         restored,
-                                        changed || ends
-                                    )
+                                        changed
+                                    ),
+                                false -> {
+                                    let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
+                                    let unestablished: bool = w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends);
+                                    match unestablished {
+                                        true -> REACHED_UNESTABLISHED,
+                                        false -> {
+                                            let _m: u64 = match ends && asked == ASKED_WINDOW {
+                                                true -> mark_matching_target_edges(edges, edge_count, 0u64, w.edge, target_block, restored),
+                                                false -> 0u64
+                                            };
+                                            cleanup_arrival_step(
+                                                writes,
+                                                write_count,
+                                                idx + 1u64,
+                                                asked,
+                                                watched,
+                                                edges,
+                                                edge_count,
+                                                target_block,
+                                                segments,
+                                                restored,
+                                                changed || ends
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -511,10 +529,13 @@ public machine cleanup_arrival(
     requires edge_count <= edges.length
     requires edge_count <= restored_scratch.length
 {
-    match write_count == 0u64 {
+    match write_count == 0u64 || edge_count == 0u64 {
         true -> REACHED_NONE,
         false -> {
-            let _z: u64 = zero_bool_slice(restored_scratch, edge_count, 0u64);
+            let _z: u64 = match asked == ASKED_WINDOW {
+                true -> zero_bool_slice(restored_scratch, edge_count, 0u64),
+                false -> 0u64
+            };
             cleanup_arrival_step(writes, write_count, 0u64, asked, watched, edges, edge_count, target_block, segments, restored_scratch, false)
         }
     }
