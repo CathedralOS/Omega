@@ -1,4 +1,5 @@
 use clobbers.omg as cs;
+use instruction_contracts.omg as ic;
 
 public data Stage02AssemblyBufs [copy] {
     block_a: |cs|::ClobberSet;
@@ -96,5 +97,83 @@ public machine test_assembly_clobber_set_union_and_contract_validation(
     let ok: bool = ins0 && ins1 && !dup && bufs.realized.len == 4u64 && v_ok.ok && v_ok.missing_count == 0u64 && v_ok.extra_count == 0u64 && !v_bad.ok
         && v_bad.missing_count == 2u64 && v_bad.extra_count == 1u64;
 
+    require_true(ok);
+}
+
+public machine test_assembly_register_move_control_routing(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+    terminates?
+{
+    |cs|::clobber_reset(@mutable bufs.block_a);
+    let write_cr3: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_CR3, |ic|::MOV_REG_ORDINARY);
+    let read_cr2: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_ORDINARY, |ic|::MOV_REG_CR2);
+    let read_cr3: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_ORDINARY, |ic|::MOV_REG_CR3);
+    let err_cr2: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_CR2, |ic|::MOV_REG_ORDINARY);
+    let err_cr_to_cr: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_CR3, |ic|::MOV_REG_CR2);
+    let err_zf: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_ZF, |ic|::MOV_REG_ORDINARY);
+    let ordinary: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_ORDINARY, |ic|::MOV_REG_ORDINARY);
+
+    let ok: bool = write_cr3 == |ic|::MOV_ROUTE_WRITE_CR3 && read_cr2 == |ic|::MOV_ROUTE_READ_CR2 && read_cr3 == |ic|::MOV_ROUTE_READ_CR3 && err_cr2 == |ic|::MOV_ROUTE_ERR_WRITE_CR2
+        && err_cr_to_cr == |ic|::MOV_ROUTE_ERR_CR_TO_CR && err_zf == |ic|::MOV_ROUTE_ERR_WRITE_ZF && ordinary == |ic|::MOV_ROUTE_ORDINARY;
+    require_true(ok);
+}
+
+public machine test_assembly_targets_and_arithmetic_immediates(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+    terminates?
+{
+    |cs|::clobber_reset(@mutable bufs.block_a);
+    let t_any_x86: u8 = |ic|::intersect_asm_target(|ic|::TARGET_ANY, |ic|::TARGET_X86_64);
+    let t_x86_arm: u8 = |ic|::intersect_asm_target(|ic|::TARGET_X86_64, |ic|::TARGET_AARCH64);
+    let prod_sub3: u8 = |ic|::select_arithmetic_flag_producer(|ic|::SHAPE_SUBTRACT_THREE_OP);
+    let prod_test: u8 = |ic|::select_arithmetic_flag_producer(|ic|::SHAPE_TEST);
+    let clob_arm: u8 = |ic|::select_compare_clobber_kind(|ic|::TARGET_AARCH64);
+    let clob_x86: u8 = |ic|::select_compare_clobber_kind(|ic|::TARGET_X86_64);
+
+    // AArch64 accepts 12-bit (4095) and shifted 12-bit (4096 = 1 << 12), rejects 4097; x86 accepts 4097, rejects > u32::MAX.
+    let arm_small: bool = |ic|::admits_arithmetic_immediate(4095u64, |ic|::TARGET_AARCH64);
+    let arm_shifted: bool = |ic|::admits_arithmetic_immediate(4096u64, |ic|::TARGET_AARCH64);
+    let arm_unshifted_bad: bool = |ic|::admits_arithmetic_immediate(4097u64, |ic|::TARGET_AARCH64);
+    let x86_mid: bool = |ic|::admits_arithmetic_immediate(4097u64, |ic|::TARGET_X86_64);
+    let x86_overflow: bool = |ic|::admits_arithmetic_immediate(4294967296u64, |ic|::TARGET_X86_64);
+
+    let ok: bool = t_any_x86 == |ic|::TARGET_X86_64 && t_x86_arm == |ic|::TARGET_INCOMPATIBLE && prod_sub3 == |ic|::PRODUCER_SUBTRACT && prod_test == |ic|::PRODUCER_BITWISE_AND
+        && clob_arm == |ic|::CLOBBER_NZCV && clob_x86 == |ic|::CLOBBER_RFLAGS && arm_small && arm_shifted && !arm_unshifted_bad && x86_mid && !x86_overflow;
+    require_true(ok);
+}
+
+public machine test_assembly_privilege_flags_and_packed_contracts(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+    terminates?
+{
+    |cs|::clobber_reset(@mutable bufs.block_a);
+    let iret_5: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_INTERRUPT_RETURN, 5u32);
+    let iret_3: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_INTERRUPT_RETURN, 3u32);
+    let sysret_4: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_SYSTEM_RETURN, 4u32);
+    let sysret_5: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_SYSTEM_RETURN, 5u32);
+
+    let place_name: bool = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_NAME, false, false);
+    let place_applied_name: bool = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_NAME, true, false);
+    let place_deref: bool = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_UNARY, false, true);
+    let place_other_unary: bool = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_UNARY, false, false);
+
+    let load_dst_first: bool = |ic|::memory_transfer_destination_is_first(|ic|::TRANSFER_LOAD);
+    let store_dst_first: bool = |ic|::memory_transfer_destination_is_first(|ic|::TRANSFER_STORE);
+
+    let packed_ok: u8 = |ic|::validate_packed_integer_operand(false, false);
+    let packed_brack: u8 = |ic|::validate_packed_integer_operand(true, false);
+    let packed_reg: u8 = |ic|::validate_packed_integer_operand(false, true);
+
+    let ok: bool = iret_5 && !iret_3 && sysret_4 && !sysret_5 && place_name && !place_applied_name && place_deref && !place_other_unary && load_dst_first
+        && !store_dst_first && packed_ok == |ic|::PACKED_OP_OK && packed_brack == |ic|::PACKED_OP_ERR_BRACKETED && packed_reg == |ic|::PACKED_OP_ERR_SCRATCH_REG;
     require_true(ok);
 }
