@@ -1,0 +1,8 @@
+use reviewed_host_packages_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_reviewed_host_packages" };
+    _ = builder.tests.group::<|tests|::ReviewedHostPackagesTests::run>();
+}

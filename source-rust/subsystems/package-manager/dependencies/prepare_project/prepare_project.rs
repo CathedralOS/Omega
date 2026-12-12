@@ -574,7 +574,7 @@ impl LocalProjectPreparation {
     ) -> build_consent::source_acquisition::SourceCaptureRequest {
         use build_consent::source_acquisition::selection::source_snapshot_path_is_canonical;
         use build_consent::source_acquisition::{SourceCaptureObligation, SourceCaptureRequest};
-        use std::collections::{BTreeMap, VecDeque};
+        use std::collections::VecDeque;
         use syntax_trees::item::{Item, UseItem};
 
         let entry_rel = self.entry_relative.to_string_lossy().replace('\\', "/");
@@ -582,17 +582,19 @@ impl LocalProjectPreparation {
             return SourceCaptureRequest::entire_tree();
         }
 
-        let mut selected: BTreeMap<Vec<u8>, SourceCaptureObligation> = BTreeMap::new();
+        let mut selected: Vec<(Vec<u8>, SourceCaptureObligation)> = Vec::new();
         let mut queue: VecDeque<String> = VecDeque::new();
-        let insert_selected = |entries: &mut BTreeMap<Vec<u8>, SourceCaptureObligation>,
+        let insert_selected = |entries: &mut Vec<(Vec<u8>, SourceCaptureObligation)>,
                                path: &[u8],
                                obligation: SourceCaptureObligation|
          -> bool {
-            if entries.contains_key(path) {
-                return false;
+            match entries.binary_search_by(|(existing, _)| existing.as_slice().cmp(path)) {
+                Ok(_) => false,
+                Err(insert_position) => {
+                    entries.insert(insert_position, (path.to_vec(), obligation));
+                    true
+                }
             }
-            entries.insert(path.to_vec(), obligation);
-            true
         };
 
         insert_selected(
@@ -670,12 +672,17 @@ impl LocalProjectPreparation {
             for segment in text.split('"').skip(1).step_by(2) {
                 if segment.ends_with(".omg")
                     && source_snapshot_path_is_canonical(segment.as_bytes(), false)
-                    && !selected.contains_key(segment.as_bytes())
+                    && let Err(insert_position) = selected.binary_search_by(|(existing, _)| {
+                        existing.as_slice().cmp(segment.as_bytes())
+                    })
                     && self.canonical_root.join(segment).is_file()
                 {
                     selected.insert(
-                        segment.as_bytes().to_vec(),
-                        SourceCaptureObligation::Optional,
+                        insert_position,
+                        (
+                            segment.as_bytes().to_vec(),
+                            SourceCaptureObligation::Optional,
+                        ),
                     );
                     queue.push_back(segment.to_owned());
                 }

@@ -10,7 +10,6 @@ use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisit
 use build_consent::source_acquisition::{
     GitCommitId, GitSourceRequest, GitTreeId, ImmutableSourceResolution,
 };
-use std::collections::BTreeSet;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -88,8 +87,8 @@ impl<'a> GitDependencyPins<'a> {
         acquisition: GitExactRevisionAcquisition,
     ) -> Result<Self, GitDependencyPinsError> {
         let mut updates_strictly_ascending = true;
-        let mut seen_updates: Option<BTreeSet<&PackageKey>> = None;
-        for (index, package) in updates.iter().enumerate() {
+        let mut seen_updates: Vec<&PackageKey> = Vec::new();
+        for (update_index, package) in updates.iter().enumerate() {
             if !accepted
                 .execution_source_graphs()
                 .any(|graph| ResolvedSourceIdentity::index_in(graph.packages(), package).is_some())
@@ -98,7 +97,7 @@ impl<'a> GitDependencyPins<'a> {
             }
             if is_duplicate_package(
                 updates,
-                index,
+                update_index,
                 &mut updates_strictly_ascending,
                 &mut seen_updates,
             ) {
@@ -169,15 +168,15 @@ impl<'a> GitDependencyPins<'a> {
 
 fn is_duplicate_package<'a, K: Ord>(
     items: &'a [K],
-    index: usize,
+    item_index: usize,
     strictly_ascending: &mut bool,
-    seen: &mut Option<BTreeSet<&'a K>>,
+    seen: &mut Vec<&'a K>,
 ) -> bool {
-    if index == 0 {
+    if item_index == 0 {
         return false;
     }
-    let previous = &items[index - 1];
-    let current = &items[index];
+    let previous = &items[item_index - 1];
+    let current = &items[item_index];
     if *strictly_ascending && previous < current {
         return false;
     }
@@ -186,10 +185,20 @@ fn is_duplicate_package<'a, K: Ord>(
     }
     *strictly_ascending = false;
     if items.len() > 16 {
-        let seen_set = seen.get_or_insert_with(|| items[..index].iter().collect());
-        !seen_set.insert(current)
+        if seen.is_empty() {
+            seen.reserve(items.len());
+            seen.extend(items[..item_index].iter());
+            seen.sort_unstable();
+        }
+        match seen.binary_search(&current) {
+            Ok(_) => true,
+            Err(insert_position) => {
+                seen.insert(insert_position, current);
+                false
+            }
+        }
     } else {
-        items[..index].contains(current)
+        items[..item_index].contains(current)
     }
 }
 
@@ -262,9 +271,9 @@ mod tests {
     fn duplicate_package_check_handles_sorted_and_large_unsorted_slices() {
         let first_dup = |keys: &[u32]| {
             let mut strictly_ascending = true;
-            let mut seen = None;
-            (0..keys.len()).find(|&index| {
-                is_duplicate_package(keys, index, &mut strictly_ascending, &mut seen)
+            let mut seen = Vec::new();
+            (0..keys.len()).find(|&item_index| {
+                is_duplicate_package(keys, item_index, &mut strictly_ascending, &mut seen)
             })
         };
 

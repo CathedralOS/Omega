@@ -92,7 +92,7 @@ impl ReviewedHostPackages {
         let root_grants =
             root_grants.ok_or_else(|| PackageLockError::OccurrenceCoverage.to_string())?;
         let mut previous_role = None;
-        let mut seen_roles: Option<std::collections::BTreeSet<_>> = None;
+        let mut seen_roles = Vec::new();
         for (grant_index, binding) in root_grants.iter().enumerate() {
             if !declarations.allows_declaration_selection(binding.package(), binding.package()) {
                 return Err(
@@ -100,23 +100,31 @@ impl ReviewedHostPackages {
                 );
             }
             let role = binding.role();
-            if let Some(role_set) = seen_roles.as_mut() {
-                if !role_set.insert(role) {
-                    return Err("host application supplies a semantic role more than once".into());
+            if !seen_roles.is_empty() {
+                match seen_roles.binary_search(&role) {
+                    Ok(_) => {
+                        return Err(
+                            "host application supplies a semantic role more than once".into()
+                        );
+                    }
+                    Err(insert_position) => seen_roles.insert(insert_position, role),
                 }
             } else if previous_role.is_none_or(|previous| previous < role) {
                 previous_role = Some(role);
             } else if previous_role == Some(role) {
                 return Err("host application supplies a semantic role more than once".into());
             } else {
-                let mut role_set: std::collections::BTreeSet<_> = root_grants[..grant_index]
-                    .iter()
-                    .map(|prior| prior.role())
-                    .collect();
-                if !role_set.insert(role) {
-                    return Err("host application supplies a semantic role more than once".into());
+                seen_roles.reserve(root_grants.len());
+                seen_roles.extend(root_grants[..grant_index].iter().map(|prior| prior.role()));
+                seen_roles.sort_unstable();
+                match seen_roles.binary_search(&role) {
+                    Ok(_) => {
+                        return Err(
+                            "host application supplies a semantic role more than once".into()
+                        );
+                    }
+                    Err(insert_position) => seen_roles.insert(insert_position, role),
                 }
-                seen_roles = Some(role_set);
             }
         }
         Ok(host_provider_inputs::InstalledPackageProviders::new(
