@@ -21,3 +21,19 @@ pub(super) fn footprint_bucket(footprint: &SelectedFormDecodedFootprint) -> [u8;
     selected_instructions::encode_machine_encoded_effects_identity(&mut hasher, &footprint.encoded);
     hasher.finish()
 }
+
+pub(super) fn footprint_bucket_parts(
+    register_reads: &[register_model::RegisterViewId],
+    register_writes: &[register_model::RegisterViewId],
+    encoded: &selected_instructions::MachineEncodedEffects,
+) -> [u8; 32] {
+    let mut hasher = crate::digest_encoder::DomainDigestEncoder::new(
+        b"omega.selected-form-decoded-footprint.storage.v1",
+    );
+    encode_views(&mut hasher, register_reads);
+    encode_views(&mut hasher, register_writes);
+    encode_units(&mut hasher, &encoded.implicit_unit_defs);
+    encode_units(&mut hasher, &encoded.implicit_unit_clobbers);
+    selected_instructions::encode_machine_encoded_effects_identity(&mut hasher, encoded);
+    hasher.finish()
+}

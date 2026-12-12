@@ -2,25 +2,31 @@
 
 use super::*;
 
-macro_rules! selected_unresolved_fixup {
-    ($encoded:expr, $fixup:expr, $kind:expr, $state:expr, $callbacks:expr) => {
-        (
-            $encoded.bytes().to_vec(),
-            $encoded.effects().clone(),
-            SelectedFormNormalizedForeignCallFixup {
-                kind: $kind,
-                state: $state,
-                boundary: $fixup.boundary,
-                ordinal: $fixup.ordinal,
-                opcode_row_offset: $fixup.opcode_byte_offset,
-                patch_row_offset: $fixup.patch_byte_offset,
-                reference_row_offset: $fixup.reference_byte_offset,
-                patch_byte_width: $fixup.patch_byte_width,
-                addend: 0,
-                callbacks: $callbacks,
+macro_rules! intern_unresolved_fixup {
+    ($store:expr, $instruction:expr, $machine:expr, $encoded:expr, $fixup:expr, $kind:expr, $state:expr, $callbacks:expr) => {{
+        let fixup = SelectedFormNormalizedForeignCallFixup {
+            kind: $kind,
+            state: $state,
+            boundary: $fixup.boundary,
+            ordinal: $fixup.ordinal,
+            opcode_row_offset: $fixup.opcode_byte_offset,
+            patch_row_offset: $fixup.patch_byte_offset,
+            reference_row_offset: $fixup.reference_byte_offset,
+            patch_byte_width: $fixup.patch_byte_width,
+            addend: 0,
+            callbacks: $callbacks,
+        };
+        intern_validated_call_row(
+            $store,
+            $instruction,
+            $machine,
+            $encoded.effects(),
+            $encoded.bytes(),
+            SelectedFormEncodingState::UnresolvedNormalizedForeignCall {
+                fixup: Box::new(fixup),
             },
         )
-    };
+    }};
 }
 
 pub(super) fn encode_scalar_call(
@@ -29,8 +35,10 @@ pub(super) fn encode_scalar_call(
     kind: SelectedInstructionKind,
     machine: &PostAllocationMachineInstruction,
     physical: &ValidatedPhysicalRegisterModel,
-) -> Result<SelectedFormEncodedRowDraft, Error> {
+    store: &mut SelectedFormEncodedRowStore,
+) -> Result<EncodedRowOutcome, Error> {
     let views = operand_views(machine);
+    let views = views.as_slice();
     if kind
         .call_target()
         .is_some_and(|target| target.indirect_code_offset().is_some())
@@ -41,7 +49,7 @@ pub(super) fn encode_scalar_call(
                 physical,
                 kind,
                 machine.alternative.key,
-                &views,
+                views,
                 &machine.alternative.encoded,
             )
             .map_err(Error::Aarch64ScalarCall)?,
@@ -50,28 +58,29 @@ pub(super) fn encode_scalar_call(
                 physical,
                 kind,
                 machine.alternative.key,
-                &views,
+                views,
                 &machine.alternative.encoded,
             )
             .map_err(Error::X86_64ScalarCall)?,
             Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
-        return validated_encoded_draft(
+        return intern_validated_call_row(
+            store,
             instruction,
             machine,
             &effects,
-            bytes,
+            &bytes,
             SelectedFormEncodingState::Encoded,
         );
     }
-    let (bytes, effects, fixup) = match target.architecture {
+    match target.architecture {
         Architecture::X86_64 => {
             let encoded = encode_x86_64_selected_scalar_call_template(
                 target,
                 physical,
                 kind,
                 machine.alternative.key,
-                &views,
+                views,
                 &machine.alternative.encoded,
             )
             .map_err(Error::X86_64ScalarCall)?;
@@ -89,18 +98,24 @@ pub(super) fn encode_scalar_call(
                     SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1
                 }
             };
-            (
-                encoded.bytes().to_vec(),
-                encoded.effects().clone(),
-                SelectedFormInternalMachineFixup {
-                    kind,
-                    state,
-                    callee: target_fixup.callee,
-                    opcode_row_offset: target_fixup.opcode_byte_offset,
-                    patch_row_offset: target_fixup.patch_byte_offset,
-                    reference_row_offset: target_fixup.reference_byte_offset,
-                    patch_byte_width: target_fixup.patch_byte_width,
-                    addend: 0,
+            let fixup = SelectedFormInternalMachineFixup {
+                kind,
+                state,
+                callee: target_fixup.callee,
+                opcode_row_offset: target_fixup.opcode_byte_offset,
+                patch_row_offset: target_fixup.patch_byte_offset,
+                reference_row_offset: target_fixup.reference_byte_offset,
+                patch_byte_width: target_fixup.patch_byte_width,
+                addend: 0,
+            };
+            intern_validated_call_row(
+                store,
+                instruction,
+                machine,
+                encoded.effects(),
+                encoded.bytes(),
+                SelectedFormEncodingState::UnresolvedInternalMachineCall {
+                    fixup: Box::new(fixup),
                 },
             )
         }
@@ -110,7 +125,7 @@ pub(super) fn encode_scalar_call(
                 physical,
                 kind,
                 machine.alternative.key,
-                &views,
+                views,
                 &machine.alternative.encoded,
             )
             .map_err(Error::Aarch64ScalarCall)?;
@@ -128,32 +143,29 @@ pub(super) fn encode_scalar_call(
                     SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1
                 }
             };
-            (
-                encoded.bytes().to_vec(),
-                encoded.effects().clone(),
-                SelectedFormInternalMachineFixup {
-                    kind,
-                    state,
-                    callee: target_fixup.callee,
-                    opcode_row_offset: target_fixup.opcode_byte_offset,
-                    patch_row_offset: target_fixup.patch_byte_offset,
-                    reference_row_offset: target_fixup.reference_byte_offset,
-                    patch_byte_width: target_fixup.patch_byte_width,
-                    addend: 0,
+            let fixup = SelectedFormInternalMachineFixup {
+                kind,
+                state,
+                callee: target_fixup.callee,
+                opcode_row_offset: target_fixup.opcode_byte_offset,
+                patch_row_offset: target_fixup.patch_byte_offset,
+                reference_row_offset: target_fixup.reference_byte_offset,
+                patch_byte_width: target_fixup.patch_byte_width,
+                addend: 0,
+            };
+            intern_validated_call_row(
+                store,
+                instruction,
+                machine,
+                encoded.effects(),
+                encoded.bytes(),
+                SelectedFormEncodingState::UnresolvedInternalMachineCall {
+                    fixup: Box::new(fixup),
                 },
             )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
-    };
-    validated_encoded_draft(
-        instruction,
-        machine,
-        &effects,
-        bytes,
-        SelectedFormEncodingState::UnresolvedInternalMachineCall {
-            fixup: Box::new(fixup),
-        },
-    )
+        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+    }
 }
 
 pub(super) fn encode_normalized_foreign_call(
@@ -163,64 +175,56 @@ pub(super) fn encode_normalized_foreign_call(
     machine: &PostAllocationMachineInstruction,
     physical: &ValidatedPhysicalRegisterModel,
     foreign_calls: &[SelectedNormalizedForeignCall],
-) -> Result<SelectedFormEncodedRowDraft, Error> {
+    store: &mut SelectedFormEncodedRowStore,
+) -> Result<EncodedRowOutcome, Error> {
     let record = normalized_foreign_call_record(target, instruction, kind, foreign_calls)?;
     let views = operand_views(machine);
-    let accesses = machine
-        .operands
-        .iter()
-        .map(|operand| operand.access)
-        .collect::<Vec<_>>();
+    let views = views.as_slice();
+    let accesses = InlineAccesses::from_machine(machine);
+    let accesses = accesses.as_slice();
+    let mismatch_err = Error::ImplicitFootprintMismatch(instruction);
     if record.call.binding.table_dispatch().is_some() {
-        let (bytes, reads, writes, effects) = match target.architecture {
+        return match target.architecture {
             Architecture::X86_64 => {
                 let encoded = isa_x86_64::encode_x86_64_selected_table_call_form(
                     record,
                     machine.alternative.key,
-                    &views,
-                    &accesses,
+                    views,
+                    accesses,
                 )
                 .map_err(Error::X86_64)?;
-                selected_encoded_parts!(encoded)
+                intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
             }
             Architecture::Aarch64 => {
                 let encoded = isa_aarch64::encode_aarch64_selected_table_call_form(
                     record,
                     machine.alternative.key,
-                    &views,
-                    &accesses,
+                    views,
+                    accesses,
                 )
                 .map_err(Error::Aarch64)?;
-                selected_encoded_parts!(encoded)
+                intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
             }
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
+            Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
         };
-        validate_operand_footprint(instruction, machine, &effects, &reads, &writes)?;
-        return validated_encoded_draft(
-            instruction,
-            machine,
-            &effects,
-            bytes,
-            SelectedFormEncodingState::Encoded,
-        );
     }
     if let Some(binding) = record.call.binding.system_call() {
         if !record.call.callbacks.is_empty() {
             return Err(Error::ArtifactMismatch);
         }
-        let (bytes, reads, writes, effects) = match target.architecture {
+        return match target.architecture {
             Architecture::X86_64 => {
                 let encoded = isa_x86_64::encode_x86_64_selected_system_call_form(
                     target,
                     physical,
                     kind,
                     machine.alternative.key,
-                    &views,
-                    &accesses,
+                    views,
+                    accesses,
                     binding.number,
                 )
                 .map_err(|_| Error::ArtifactMismatch)?;
-                selected_encoded_parts!(encoded)
+                intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
             }
             Architecture::Aarch64 => {
                 let encoded = isa_aarch64::encode_aarch64_selected_system_call_form(
@@ -228,26 +232,18 @@ pub(super) fn encode_normalized_foreign_call(
                     physical,
                     kind,
                     machine.alternative.key,
-                    &views,
-                    &accesses,
+                    views,
+                    accesses,
                     binding.number,
                 )
                 .map_err(|_| Error::ArtifactMismatch)?;
-                selected_encoded_parts!(encoded)
+                intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
             }
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
+            Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
         };
-        validate_operand_footprint(instruction, machine, &effects, &reads, &writes)?;
-        return validated_encoded_draft(
-            instruction,
-            machine,
-            &effects,
-            bytes,
-            SelectedFormEncodingState::Encoded,
-        );
     }
     let destinations = callback_destinations(record)?;
-    let (bytes, effects, fixup) = match target.architecture {
+    match target.architecture {
         Architecture::X86_64 => {
             let destinations = destinations
                 .iter()
@@ -274,8 +270,8 @@ pub(super) fn encode_normalized_foreign_call(
                 physical,
                 kind,
                 machine.alternative.key,
-                &views,
-                &accesses,
+                views,
+                accesses,
                 &machine.alternative.encoded,
                 &destinations,
                 record,
@@ -321,7 +317,16 @@ pub(super) fn encode_normalized_foreign_call(
                     },
                 })
                 .collect();
-            selected_unresolved_fixup!(encoded, target_fixup, kind, state, callbacks)
+            intern_unresolved_fixup!(
+                store,
+                instruction,
+                machine,
+                encoded,
+                target_fixup,
+                kind,
+                state,
+                callbacks
+            )
         }
         Architecture::Aarch64 => {
             let destinations = destinations
@@ -347,8 +352,8 @@ pub(super) fn encode_normalized_foreign_call(
                 physical,
                 kind,
                 machine.alternative.key,
-                &views,
-                &accesses,
+                views,
+                accesses,
                 &machine.alternative.encoded,
                 &destinations,
                 record,
@@ -392,19 +397,19 @@ pub(super) fn encode_normalized_foreign_call(
                     },
                 })
                 .collect();
-            selected_unresolved_fixup!(encoded, target_fixup, kind, state, callbacks)
+            intern_unresolved_fixup!(
+                store,
+                instruction,
+                machine,
+                encoded,
+                target_fixup,
+                kind,
+                state,
+                callbacks
+            )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
-    };
-    validated_encoded_draft(
-        instruction,
-        machine,
-        &effects,
-        bytes,
-        SelectedFormEncodingState::UnresolvedNormalizedForeignCall {
-            fixup: Box::new(fixup),
-        },
-    )
+        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+    }
 }
 
 fn callback_destinations(

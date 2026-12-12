@@ -20,12 +20,8 @@ pub(crate) fn encode_target_frame_protocols<Origin>(
     {
         return Err(TargetFrameProtocolEncodingError::RootMismatch);
     }
-    let recipes: Vec<_> = prepared
-        .functions()
-        .iter()
-        .map(|function| (function.machine(), function.recipe()))
-        .collect();
-    let encode_one = |(machine, recipe): (_, &FrameRecipe)| {
+    let planned = prepared.functions();
+    let encode_one = |machine, recipe: &FrameRecipe| {
         let encoded = match recipe {
             FrameRecipe::X86(recipe) => isa_x86_64::encode_planned_system_v_amd64_frame_protocol(
                 environment.physical(),
@@ -39,20 +35,28 @@ pub(crate) fn encode_target_frame_protocols<Origin>(
         };
         Ok::<_, TargetFrameProtocolEncodingError>((machine, encoded))
     };
-    let encoded_functions = if worker_budget::current_workers() > 1 && recipes.len() >= 2 {
+    let encoded_functions = if worker_budget::current_workers() > 1 && planned.len() >= 2 {
         use worker_budget::prelude::*;
-        recipes
-            .into_par_iter()
-            .map(encode_one)
+        planned
+            .par_iter()
+            .map(|function| encode_one(function.machine(), function.recipe()))
             .collect::<Result<Vec<_>, _>>()?
     } else {
-        recipes
-            .into_iter()
-            .map(encode_one)
+        planned
+            .iter()
+            .map(|function| encode_one(function.machine(), function.recipe()))
             .collect::<Result<Vec<_>, _>>()?
     };
-    let mut bytes = Vec::new();
-    let mut steps = Vec::new();
+    let total_bytes: usize = encoded_functions
+        .iter()
+        .map(|(_, encoded)| encoded.prologue.len() + encoded.epilogue.len())
+        .sum();
+    let total_steps: usize = encoded_functions
+        .iter()
+        .map(|(_, encoded)| encoded.prologue_steps.len() + encoded.epilogue_steps.len())
+        .sum();
+    let mut bytes = Vec::with_capacity(total_bytes);
+    let mut steps = Vec::with_capacity(total_steps);
     let mut functions = Vec::with_capacity(encoded_functions.len());
     for (machine, encoded) in encoded_functions {
         functions.push(FunctionTargetFrameProtocolEncoding {

@@ -1,0 +1,478 @@
+// Self-host Omega port of encoding-and-layout/src/encoding/body/{frame_protocol.rs,
+// row_encoding/{row_encoding.rs, instructions.rs, calls.rs}} and
+// machine-code/src/encoding/encoding.rs::SelectedFormEncodedRowStore::intern_parts.
+
+public const MAX_U32: u64 = 0xffffffffu64;
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const BE_OK: u8 = 0u8;
+public const BE_ERR_ARTIFACT_MISMATCH: u8 = 1u8;
+public const BE_ERR_OPERAND_FOOTPRINT: u8 = 2u8;
+public const BE_ERR_IMPLICIT_FOOTPRINT: u8 = 3u8;
+public const BE_ERR_SIZE_MISMATCH: u8 = 4u8;
+public const BE_ERR_ARENA_OVERFLOW: u8 = 5u8;
+public const BE_ERR_CAPACITY: u8 = 6u8;
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_WASM64: u8 = 3u8;
+
+// Row routes mirrored from row_encoding::RowRoute.
+public const ROUTE_RESOLVED_ADDRESS: u8 = 0u8;
+public const ROUTE_INTERNAL_CALL: u8 = 1u8;
+public const ROUTE_FOREIGN_CALL: u8 = 2u8;
+public const ROUTE_BYTE_LITERAL_ADDRESS: u8 = 3u8;
+public const ROUTE_DEFERRED_CONTROL: u8 = 4u8;
+public const ROUTE_ORDINARY: u8 = 5u8;
+
+// Hosted channels mirrored from row_encoding::HostedChannel.
+public const HOSTED_NONE: u8 = 0u8;
+public const HOSTED_WRITE_BYTE_I32: u8 = 1u8;
+public const HOSTED_READ_BYTE: u8 = 2u8;
+public const HOSTED_EXIT_PROCESS_I32: u8 = 3u8;
+
+// Selected instruction kind families routed by route_of.
+public const KIND_FRAME_OR_MEMORY: u8 = 0u8;
+public const KIND_HOSTED_READ_BYTE: u8 = 1u8;
+public const KIND_HOSTED_WRITE_BYTE: u8 = 2u8;
+public const KIND_INTERNAL_CALL: u8 = 3u8;
+public const KIND_FOREIGN_CALL: u8 = 4u8;
+public const KIND_IMAGE_ADDRESS: u8 = 5u8;
+public const KIND_CONTROL_BRANCH: u8 = 6u8;
+public const KIND_HOSTED_EXIT_PROCESS: u8 = 7u8;
+public const KIND_SCALAR_ORDINARY: u8 = 8u8;
+
+// Image address field layouts mirrored from row_encoding::image_address_fields.
+public const IMG_FIELDS_NONE: u8 = 0u8;
+public const IMG_FIELDS_X86_REL32: u8 = 1u8;
+public const IMG_FIELDS_AARCH64_PAGE_ADDR: u8 = 2u8;
+
+public const X86_BYTE_LITERAL_FIELD_OFFSET: u64 = 3u64;
+public const AARCH64_BYTE_LITERAL_PAGE_OFFSET: u64 = 0u64;
+public const AARCH64_BYTE_LITERAL_PAGEOFF_OFFSET: u64 = 4u64;
+
+// Callback destination placement kinds mirrored from calls::callback_destinations.
+public const PLACE_PARAMETER: u8 = 0u8;
+public const PLACE_FIELD: u8 = 1u8;
+public const LOC_REGISTER: u8 = 0u8;
+public const LOC_STACK: u8 = 1u8;
+
+public const CB_DEST_INVALID: u8 = 0u8;
+public const CB_DEST_REGISTER: u8 = 1u8;
+public const CB_DEST_OUTGOING_STACK: u8 = 2u8;
+public const CB_DEST_RECORD_FIELD: u8 = 3u8;
+
+public data RowRouteInfo [copy] {
+    route: u8;
+    channel: u8;
+}
+
+public data ImageAddressFieldSpec [copy] {
+    error: u8;
+    kind: u8;
+    patch_offset: u64;
+    page_offset_patch: u64;
+}
+
+public data CallbackDestSpec [copy] {
+    error: u8;
+    dest_kind: u8;
+    reg_or_offset: u64;
+}
+
+public data ArenaSpan [copy] {
+    offset: u32;
+    length: u32;
+}
+
+public data ProtocolSpanPair [copy] {
+    error: u8;
+    machine_id: u64;
+    prologue: ArenaSpan;
+    epilogue: ArenaSpan;
+    prologue_steps: ArenaSpan;
+    epilogue_steps: ArenaSpan;
+}
+
+public data ProtocolPackSummary [copy] {
+    error: u8;
+    byte_len: u64;
+    step_len: u64;
+    function_count: u64;
+}
+
+public data EncodedFootprintKey [copy] {
+    read_count: u8;
+    read0: u32;
+    read1: u32;
+    read2: u32;
+    write_count: u8;
+    write0: u32;
+    write1: u32;
+    implicit_defs_mask: u64;
+    implicit_clobbers_mask: u64;
+    declared_effects_hash: u64;
+}
+
+public data InternStoreState [copy] {
+    byte_len: u64;
+    footprint_count: u64;
+}
+
+public data InternRowResult [copy] {
+    error: u8;
+    code_span: ArenaSpan;
+    footprint_handle: u32;
+    next_state: InternStoreState;
+}
+
+// 1:1 port of row_encoding::route_of.
+public machine route_of_kind(
+    kind: u8
+) -> RowRouteInfo {
+    match kind == KIND_FRAME_OR_MEMORY {
+        true -> RowRouteInfo { route: ROUTE_RESOLVED_ADDRESS, channel: HOSTED_NONE },
+        _ ->
+            match kind == KIND_HOSTED_READ_BYTE {
+                true -> RowRouteInfo { route: ROUTE_RESOLVED_ADDRESS, channel: HOSTED_READ_BYTE },
+                _ ->
+                    match kind == KIND_HOSTED_WRITE_BYTE {
+                        true -> RowRouteInfo {
+                                route: ROUTE_RESOLVED_ADDRESS,
+                                channel: HOSTED_WRITE_BYTE_I32
+                            },
+                        _ ->
+                            match kind == KIND_INTERNAL_CALL {
+                                true -> RowRouteInfo { route: ROUTE_INTERNAL_CALL, channel: HOSTED_NONE },
+                                _ ->
+                                    match kind == KIND_FOREIGN_CALL {
+                                        true -> RowRouteInfo { route: ROUTE_FOREIGN_CALL, channel: HOSTED_NONE },
+                                        _ ->
+                                            match kind == KIND_IMAGE_ADDRESS {
+                                                true -> RowRouteInfo { route: ROUTE_BYTE_LITERAL_ADDRESS, channel: HOSTED_NONE },
+                                                _ ->
+                                                    match kind == KIND_CONTROL_BRANCH {
+                                                        true -> RowRouteInfo { route: ROUTE_DEFERRED_CONTROL, channel: HOSTED_NONE },
+                                                        _ ->
+                                                            match kind == KIND_HOSTED_EXIT_PROCESS {
+                                                                true -> RowRouteInfo { route: ROUTE_ORDINARY, channel: HOSTED_EXIT_PROCESS_I32 },
+                                                                _ -> RowRouteInfo { route: ROUTE_ORDINARY, channel: HOSTED_NONE }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of row_encoding::image_address_fields.
+public machine image_address_fields_for_arch(
+    arch: u8
+) -> ImageAddressFieldSpec {
+    match arch == ARCH_X86_64 {
+        true -> ImageAddressFieldSpec {
+                error: BE_OK,
+                kind: IMG_FIELDS_X86_REL32,
+                patch_offset: X86_BYTE_LITERAL_FIELD_OFFSET,
+                page_offset_patch: 0u64
+            },
+        _ ->
+            match arch == ARCH_AARCH64 {
+                true ->
+                    ImageAddressFieldSpec {
+                        error: BE_OK,
+                        kind: IMG_FIELDS_AARCH64_PAGE_ADDR,
+                        patch_offset: AARCH64_BYTE_LITERAL_PAGE_OFFSET,
+                        page_offset_patch: AARCH64_BYTE_LITERAL_PAGEOFF_OFFSET
+                    },
+                _ -> ImageAddressFieldSpec {
+                        error: BE_ERR_ARTIFACT_MISMATCH,
+                        kind: IMG_FIELDS_NONE,
+                        patch_offset: 0u64,
+                        page_offset_patch: 0u64
+                    }
+            }
+    }
+}
+
+// 1:1 port of calls::callback_destinations (per-callback placement classification).
+public machine classify_callback_destination(
+    place_kind: u8,
+    location_count: u64,
+    loc_kind: u8,
+    reg_or_offset: u64,
+    has_field_placements: bool
+) -> CallbackDestSpec {
+    match location_count != 1u64 {
+        true -> CallbackDestSpec {
+                error: BE_ERR_ARTIFACT_MISMATCH,
+                dest_kind: CB_DEST_INVALID,
+                reg_or_offset: 0u64
+            },
+        _ ->
+            match place_kind == PLACE_PARAMETER && loc_kind == LOC_REGISTER {
+                true -> CallbackDestSpec {
+                        error: BE_OK,
+                        dest_kind: CB_DEST_REGISTER,
+                        reg_or_offset: reg_or_offset
+                    },
+                _ ->
+                    match place_kind == PLACE_PARAMETER && loc_kind == LOC_STACK {
+                        true -> CallbackDestSpec {
+                                error: BE_OK,
+                                dest_kind: CB_DEST_OUTGOING_STACK,
+                                reg_or_offset: reg_or_offset
+                            },
+                        _ ->
+                            match place_kind == PLACE_FIELD && loc_kind == LOC_REGISTER && has_field_placements {
+                                true -> CallbackDestSpec {
+                                        error: BE_OK,
+                                        dest_kind: CB_DEST_RECORD_FIELD,
+                                        reg_or_offset: reg_or_offset
+                                    },
+                                _ -> CallbackDestSpec {
+                                        error: BE_ERR_ARTIFACT_MISMATCH,
+                                        dest_kind: CB_DEST_INVALID,
+                                        reg_or_offset: 0u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of frame_protocol::append / append_steps arena packing.
+machine copy_u8_loop(
+    src: @[u8],
+    src_off: u64,
+    dst: @mutable [u8],
+    dst_off: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires src_off <= src.length && len <= src.length - src_off && dst_off <= dst.length && len <= dst.length - dst_off && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            dst[dst_off + idx] = src[src_off + idx];
+            copy_u8_loop(src, src_off, dst, dst_off, len, idx + 1u64)
+        },
+        _ -> true
+    }
+}
+
+public data AppendArenaResult [copy] {
+    error: u8;
+    span: ArenaSpan;
+    next_len: u64;
+}
+
+public machine append_protocol_bytes(
+    src: @[u8],
+    src_off: u64,
+    src_len: u64,
+    arena: @mutable [u8],
+    arena_len: u64
+) -> AppendArenaResult {
+    let empty: ArenaSpan = ArenaSpan { offset: 0u32, length: 0u32 };
+    transition arena_len <= MAX_U32 && src_len <= MAX_U32 && arena_len <= MAX_U64 - src_len {
+        true -> {
+            transition src_off <= src.length && src_len <= src.length - src_off && arena_len <= arena.length && src_len <= arena.length - arena_len {
+                true -> {
+                    _ = copy_u8_loop(src, src_off, arena, arena_len, src_len, 0u64);
+                    AppendArenaResult {
+                        error: BE_OK,
+                        span: ArenaSpan { offset: arena_len as u32, length: src_len as u32 },
+                        next_len: arena_len + src_len
+                    }
+                },
+                _ -> AppendArenaResult { error: BE_ERR_CAPACITY, span: empty, next_len: arena_len }
+            }
+        },
+        _ -> AppendArenaResult {
+                error: BE_ERR_ARENA_OVERFLOW,
+                span: empty,
+                next_len: arena_len
+            }
+    }
+}
+
+// 1:1 port of instructions::validate_operand_slices (zero-alloc validation against machine operand views).
+machine validate_operand_list_loop(
+    machine_views: @[u32],
+    operand_indices: @[u16],
+    expected_views: @[u32],
+    idx: u64
+) -> bool
+    requires operand_indices.length == expected_views.length && idx <= operand_indices.length
+    terminates by operand_indices.length - idx
+{
+    transition idx < operand_indices.length {
+        true -> {
+            let op_idx: u64 = operand_indices[idx] as u64;
+            transition op_idx < machine_views.length {
+                true ->
+                    match machine_views[op_idx] == expected_views[idx] {
+                        true -> validate_operand_list_loop(machine_views, operand_indices, expected_views, idx + 1u64),
+                        _ -> false
+                    },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine validate_operand_footprint_slices(
+    machine_views: @[u32],
+    external_reads: @[u16],
+    external_writes: @[u16],
+    actual_reads: @[u32],
+    actual_writes: @[u32]
+) -> u8 {
+    transition external_reads.length == actual_reads.length && external_writes.length == actual_writes.length {
+        true ->
+            match validate_operand_list_loop(machine_views, external_reads, actual_reads, 0u64) && validate_operand_list_loop(
+                    machine_views,
+                    external_writes,
+                    actual_writes,
+                    0u64
+                ) {
+                true -> BE_OK,
+                _ -> BE_ERR_OPERAND_FOOTPRINT
+            },
+        _ -> BE_ERR_OPERAND_FOOTPRINT
+    }
+}
+
+// 1:1 port of instructions::intern_validated_form + SharedFootprints::intern_parts.
+machine footprint_key_eq(
+    a: EncodedFootprintKey,
+    b: EncodedFootprintKey
+) -> bool {
+    a.read_count == b.read_count && a.read0 == b.read0 && a.read1 == b.read1 && a.read2 == b.read2 && a.write_count == b.write_count && a.write0 == b.write0
+        && a.write1 == b.write1 && a.implicit_defs_mask == b.implicit_defs_mask && a.implicit_clobbers_mask == b.implicit_clobbers_mask && a.declared_effects_hash == b.declared_effects_hash
+}
+
+machine find_interned_footprint(
+    table: @[EncodedFootprintKey],
+    count: u64,
+    key: EncodedFootprintKey,
+    idx: u64
+) -> u64
+    requires count <= table.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true ->
+            match footprint_key_eq(table[idx], key) {
+                true -> idx,
+                _ -> find_interned_footprint(table, count, key, idx + 1u64)
+            },
+        _ -> count
+    }
+}
+
+public machine intern_validated_row_parts(
+    machine_views: @[u32],
+    external_reads: @[u16],
+    external_writes: @[u16],
+    actual_reads: @[u32],
+    actual_writes: @[u32],
+    actual_effects_hash: u64,
+    declared_effects_hash: u64,
+    declared_size: u64,
+    mismatch_err: u8,
+    encoded_bytes: @[u8],
+    key: EncodedFootprintKey,
+    state: InternStoreState,
+    byte_arena: @mutable [u8],
+    footprint_table: @mutable [EncodedFootprintKey]
+) -> InternRowResult {
+    let empty_span: ArenaSpan = ArenaSpan { offset: 0u32, length: 0u32 };
+    let op_status: u8 = validate_operand_footprint_slices(machine_views, external_reads, external_writes, actual_reads, actual_writes);
+    match op_status != BE_OK {
+        true -> InternRowResult {
+                error: op_status,
+                code_span: empty_span,
+                footprint_handle: 0u32,
+                next_state: state
+            },
+        _ ->
+            match actual_effects_hash != declared_effects_hash {
+                true -> InternRowResult {
+                        error: mismatch_err,
+                        code_span: empty_span,
+                        footprint_handle: 0u32,
+                        next_state: state
+                    },
+                _ ->
+                    match encoded_bytes.length != declared_size {
+                        true -> InternRowResult {
+                                error: BE_ERR_SIZE_MISMATCH,
+                                code_span: empty_span,
+                                footprint_handle: 0u32,
+                                next_state: state
+                            },
+                        _ -> {
+                            let app: AppendArenaResult = append_protocol_bytes(encoded_bytes, 0u64, encoded_bytes.length, byte_arena, state.byte_len);
+                            match app.error != BE_OK {
+                                true -> InternRowResult {
+                                        error: app.error,
+                                        code_span: empty_span,
+                                        footprint_handle: 0u32,
+                                        next_state: state
+                                    },
+                                _ -> {
+                                    let fp_count: u64 = state.footprint_count;
+                                    transition fp_count <= footprint_table.length && fp_count < MAX_U32 {
+                                        true -> {
+                                            let hit: u64 = find_interned_footprint(@footprint_table[..], fp_count, key, 0u64);
+                                            transition hit < fp_count {
+                                                true ->
+                                                    InternRowResult {
+                                                        error: BE_OK,
+                                                        code_span: app.span,
+                                                        footprint_handle: (hit + 1u64) as u32,
+                                                        next_state: InternStoreState { byte_len: app.next_len, footprint_count: fp_count }
+                                                    },
+                                                _ -> {
+                                                    transition fp_count < footprint_table.length {
+                                                        true -> {
+                                                            footprint_table[fp_count] = key;
+                                                            InternRowResult {
+                                                                error: BE_OK,
+                                                                code_span: app.span,
+                                                                footprint_handle: (fp_count + 1u64) as u32,
+                                                                next_state: InternStoreState { byte_len: app.next_len, footprint_count: fp_count + 1u64 }
+                                                            }
+                                                        },
+                                                        _ ->
+                                                            InternRowResult {
+                                                                error: BE_ERR_CAPACITY,
+                                                                code_span: empty_span,
+                                                                footprint_handle: 0u32,
+                                                                next_state: state
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> InternRowResult {
+                                                error: BE_ERR_CAPACITY,
+                                                code_span: empty_span,
+                                                footprint_handle: 0u32,
+                                                next_state: state
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
