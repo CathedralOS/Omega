@@ -675,6 +675,93 @@ machine finalize_rows_loop(
     }
 }
 
+machine has_any_conditional_branch(
+    rows: @[InstructionRow],
+    row_count: u64,
+    row_index: u64
+) -> bool
+    requires row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count && row_index < rows.length {
+        false -> false,
+        true ->
+            match rows[row_index].is_cond_branch {
+                true -> true,
+                false -> has_any_conditional_branch(rows, row_count, row_index + 1u64)
+            }
+    }
+}
+
+public data MachineProtocolEntry [copy] {
+    machine_id: u32;
+    protocol_index: u32;
+}
+
+public const PROTOCOL_LOOKUP_MISSING: u64 = 18446744073709551615u64;
+public const PROTOCOL_LOOKUP_DUPLICATE: u64 = 18446744073709551614u64;
+
+// 1:1 port of `lookup_unique_protocol` in `validate.rs`: O(log F) binary search
+// over sorted `(machine_id, protocol_index)` rows with neighbor duplicate check.
+public machine lookup_unique_protocol_sorted(
+    entries: @[MachineProtocolEntry],
+    entry_count: u64,
+    target_machine_id: u32
+) -> u64 {
+    match entry_count == 0u64 || entry_count > entries.length {
+        true -> PROTOCOL_LOOKUP_MISSING,
+        false -> search_protocol_entry(entries, entry_count, target_machine_id, 0u64, entry_count)
+    }
+
+    machine search_protocol_entry(
+        entries: @[MachineProtocolEntry],
+        entry_count: u64,
+        target_machine_id: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
+        terminates by span_length
+    {
+        match span_length == 0u64 {
+            true -> PROTOCOL_LOOKUP_MISSING,
+            false -> {
+                let max_half: u64 = span_length - 1u64;
+                let half_span: u64 = span_length / 2u64;
+                match half_span <= max_half && half_span < entry_count - low_index {
+                    false -> PROTOCOL_LOOKUP_MISSING,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let candidate: MachineProtocolEntry = entries[mid_index];
+                        match candidate.machine_id == target_machine_id {
+                            true -> {
+                                let dup_left: bool = match mid_index > 0u64 {
+                                    true -> entries[mid_index - 1u64].machine_id == target_machine_id,
+                                    false -> false
+                                };
+                                let right_index: u64 = mid_index + 1u64;
+                                let dup_right: bool = match right_index < entry_count && right_index < entries.length {
+                                    true -> entries[right_index].machine_id == target_machine_id,
+                                    false -> false
+                                };
+                                match dup_left || dup_right {
+                                    true -> PROTOCOL_LOOKUP_DUPLICATE,
+                                    false -> candidate.protocol_index as u64
+                                }
+                            },
+                            false ->
+                                match candidate.machine_id < target_machine_id {
+                                    true -> search_protocol_entry(entries, entry_count, target_machine_id, mid_index + 1u64, max_half - half_span),
+                                    false -> search_protocol_entry(entries, entry_count, target_machine_id, low_index, half_span)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine apply_frame_layout(
     blocks: @[BlockRange],
     block_count: u64,
@@ -698,23 +785,50 @@ public machine apply_frame_layout(
             },
         false -> {
             init_row_widths(rows, widths, row_count, 0u64);
-            let max_rounds: u64 = match row_count < 1000000u64 {
-                true -> row_count + 2u64,
-                false -> 1000002u64
+            let relax_status: u8 = match has_any_conditional_branch(rows, row_count, 0u64) {
+                false -> {
+                    let end_cursor: u64 = compute_layout_pass_blocks(
+                        blocks,
+                        block_count,
+                        rows,
+                        widths,
+                        epilogue_len,
+                        block_offsets,
+                        row_offsets,
+                        0u64,
+                        prologue_len
+                    );
+                    match end_cursor == 18446744073709551615u64 {
+                        true -> FRAME_ERR_OFFSET_OVERFLOW,
+                        false -> {
+                            sort_block_offsets(block_offsets, block_count);
+                            match has_duplicate_block_ids(block_offsets, block_count) {
+                                true -> FRAME_ERR_ARTIFACT_MISMATCH,
+                                false -> FRAME_OK
+                            }
+                        }
+                    }
+                },
+                true -> {
+                    let max_rounds: u64 = match row_count < 1000000u64 {
+                        true -> row_count + 2u64,
+                        false -> 1000002u64
+                    };
+                    relax_widths_fixpoint(
+                        blocks,
+                        block_count,
+                        rows,
+                        row_count,
+                        prologue_len,
+                        epilogue_len,
+                        widths,
+                        block_offsets,
+                        row_offsets,
+                        0u64,
+                        max_rounds
+                    )
+                }
             };
-            let relax_status: u8 = relax_widths_fixpoint(
-                blocks,
-                block_count,
-                rows,
-                row_count,
-                prologue_len,
-                epilogue_len,
-                widths,
-                block_offsets,
-                row_offsets,
-                0u64,
-                max_rounds
-            );
             match relax_status != FRAME_OK {
                 true -> FrameLayoutSummary {
                         status: relax_status,

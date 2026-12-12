@@ -28,7 +28,17 @@ pub(crate) fn validate_frame_protocol_application(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    frame_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
+    if !frame_by_machine.is_sorted_by_key(|(machine, _)| *machine) {
+        frame_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
+    }
+    let mut protocol_by_machine: Vec<_> = protocol
+        .functions
+        .iter()
+        .map(|row| (row.machine, row))
+        .collect();
+    if !protocol_by_machine.is_sorted_by_key(|(machine, _)| *machine) {
+        protocol_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
+    }
     for (((source_function, candidate_function), application), controls) in source
         .functions
         .iter()
@@ -36,7 +46,7 @@ pub(crate) fn validate_frame_protocol_application(
         .zip(&candidate.functions)
         .zip(controls)
     {
-        let protocol_row = unique_protocol(protocol, source_function.machine)?;
+        let protocol_row = lookup_unique_protocol(&protocol_by_machine, source_function.machine)?;
         let prologue = protocol_row.prologue.bytes(&protocol.bytes).ok_or(
             FunctionFragmentFrameApplicationError::InvalidProtocolSpan(source_function.machine),
         )?;
@@ -77,6 +87,22 @@ fn same_plan_roots(
         && source.functions.len() == candidate.functions.len()
 }
 
+fn lookup_unique_protocol<'a>(
+    sorted_protocols: &[(MachineId, &'a FunctionTargetFrameProtocolEncoding)],
+    machine: MachineId,
+) -> Result<&'a FunctionTargetFrameProtocolEncoding, FunctionFragmentFrameApplicationError> {
+    let pos = sorted_protocols
+        .binary_search_by_key(&machine, |&(candidate, _)| candidate)
+        .map_err(|_| FunctionFragmentFrameApplicationError::MissingFunction(machine))?;
+    if (pos > 0 && sorted_protocols[pos - 1].0 == machine)
+        || (pos + 1 < sorted_protocols.len() && sorted_protocols[pos + 1].0 == machine)
+    {
+        return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
+    }
+    Ok(sorted_protocols[pos].1)
+}
+
+#[cfg(test)]
 pub(crate) fn unique_protocol(
     protocol: &TargetFrameProtocolEncodingPlan,
     machine: MachineId,
@@ -353,42 +379,42 @@ fn validate_widths(
     controls: &crate::pgo_layout::ResolvedControls,
     loop_headers: &[bool],
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    let mut widths = source
+    let block_count = source.blocks.len();
+    let total_rows: usize = source
         .blocks
         .iter()
-        .map(|block| {
-            block
-                .instructions
-                .iter()
-                .map(|row| (row.alternative, row.bytes.len()))
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let mut blocks = Vec::with_capacity(source.blocks.len());
-    let mut offsets: Vec<Vec<u64>> = source
-        .blocks
-        .iter()
-        .map(|block| Vec::with_capacity(block.instructions.len()))
-        .collect();
-    loop {
+        .map(|block| block.instructions.len())
+        .sum();
+    let mut has_conditional_branch = false;
+    for block in &source.blocks {
+        for row in &block.instructions {
+            if matches!(
+                row.branch.as_deref(),
+                Some(FunctionFragmentBranchEvidence::Conditional(_))
+            ) {
+                has_conditional_branch = true;
+                break;
+            }
+        }
+        if has_conditional_branch {
+            break;
+        }
+    }
+
+    // Fast path when no conditional branches exist: verify offsets + duplicate
+    // block IDs and compare widths directly without allocating row tables.
+    if !has_conditional_branch {
         let mut cursor = prologue as u64;
-        blocks.clear();
-        for (block_index, ((block, row_widths), rows)) in source
-            .blocks
-            .iter()
-            .zip(&widths)
-            .zip(&mut offsets)
-            .enumerate()
-        {
+        let mut block_ids = Vec::with_capacity(block_count);
+        for (block_index, block) in source.blocks.iter().enumerate() {
             if loop_headers.get(block_index).copied().unwrap_or(false) {
                 let pad = (16 - (cursor % 16)) % 16;
                 cursor = cursor
                     .checked_add(pad)
                     .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
             }
-            blocks.push((block.block, cursor));
-            rows.clear();
-            for (row, (_, width)) in block.instructions.iter().zip(row_widths) {
+            block_ids.push(block.block);
+            for row in &block.instructions {
                 if matches!(
                     row.control,
                     FunctionFragmentControlProvenance::Return { .. }
@@ -398,59 +424,157 @@ fn validate_widths(
                         .checked_add(epilogue as u64)
                         .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
                 }
-                rows.push(cursor);
                 cursor = cursor
-                    .checked_add(*width as u64)
+                    .checked_add(row.bytes.len() as u64)
                     .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
             }
         }
-        blocks.sort_unstable_by_key(|&(id, _)| id);
-        if blocks.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        if block_ids.len() > 1 {
+            if !block_ids.is_sorted() {
+                block_ids.sort_unstable();
+            }
+            if block_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+            }
+        }
+        if source.blocks.len() != candidate.blocks.len()
+            || source
+                .blocks
+                .iter()
+                .zip(&candidate.blocks)
+                .any(|(src_block, cand_block)| {
+                    src_block.instructions.len() != cand_block.instructions.len()
+                        || src_block
+                            .instructions
+                            .iter()
+                            .zip(&cand_block.instructions)
+                            .any(|(src_row, cand_row)| {
+                                src_row.alternative != cand_row.alternative
+                                    || src_row.bytes.len() != cand_row.bytes.len()
+                            })
+                })
+        {
             return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
         }
-        let mut changed = false;
+        return Ok(());
+    }
+
+    let mut widths: Vec<(MachineAlternativeKey, usize)> = Vec::with_capacity(total_rows);
+    for block in &source.blocks {
+        for row in &block.instructions {
+            widths.push((row.alternative, row.bytes.len()));
+        }
+    }
+    let mut block_offsets = vec![0u64; block_count];
+    let mut row_offsets = vec![0u64; total_rows];
+
+    // Pre-sort `(block_id, block_index)` once outside the relaxation loop.
+    let mut sorted_block_indices: Vec<(SelectedBlockId, usize)> = source
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(block_index, block)| (block.block, block_index))
+        .collect();
+    if sorted_block_indices.len() > 1 && !sorted_block_indices.is_sorted_by_key(|&(id, _)| id) {
+        sorted_block_indices.sort_unstable_by_key(|&(id, _)| id);
+    }
+    let has_duplicate_block_id = sorted_block_indices
+        .windows(2)
+        .any(|pair| pair[0].0 == pair[1].0);
+
+    // Pre-resolved conditional branches `(flat_row_index, instruction_id, target_block_index)`,
+    // populated on the first pass after offset-overflow and duplicate-ID checks.
+    let mut conditional_branches: Vec<(usize, SelectedInstructionId, usize)> = Vec::new();
+    let mut branches_resolved = false;
+
+    loop {
+        let mut cursor = prologue as u64;
+        let mut flat_index = 0usize;
         for (block_index, block) in source.blocks.iter().enumerate() {
-            for (row_index, row) in block.instructions.iter().enumerate() {
-                let Some(FunctionFragmentBranchEvidence::Conditional(branch)) =
-                    row.branch.as_deref()
-                else {
-                    continue;
-                };
-                let target_pos = blocks
-                    .binary_search_by_key(&branch.when_taken_block, |&(id, _)| id)
-                    .map_err(|_| {
-                        FunctionFragmentFrameApplicationError::MissingTargetBlock(
-                            branch.when_taken_block,
-                        )
-                    })?;
-                let target = blocks[target_pos].1;
-                let (key, width) = widths[block_index][row_index];
-                if let Some(form) = required_widening(
-                    controls,
-                    row.instruction,
-                    key,
-                    width,
-                    offsets[block_index][row_index],
-                    target,
-                )? {
-                    widths[block_index][row_index] = (form.alternative, form.bytes.len());
-                    changed = true;
+            if loop_headers.get(block_index).copied().unwrap_or(false) {
+                let pad = (16 - (cursor % 16)) % 16;
+                cursor = cursor
+                    .checked_add(pad)
+                    .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+            }
+            block_offsets[block_index] = cursor;
+            for row in &block.instructions {
+                if matches!(
+                    row.control,
+                    FunctionFragmentControlProvenance::Return { .. }
+                        | FunctionFragmentControlProvenance::TailCall { .. }
+                ) {
+                    cursor = cursor
+                        .checked_add(epilogue as u64)
+                        .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
                 }
+                row_offsets[flat_index] = cursor;
+                cursor = cursor
+                    .checked_add(widths[flat_index].1 as u64)
+                    .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+                flat_index += 1;
+            }
+        }
+        if has_duplicate_block_id {
+            return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+        }
+        if !branches_resolved {
+            let mut row_cursor = 0usize;
+            for block in &source.blocks {
+                for row in &block.instructions {
+                    if let Some(FunctionFragmentBranchEvidence::Conditional(branch)) =
+                        row.branch.as_deref()
+                    {
+                        let target_pos = sorted_block_indices
+                            .binary_search_by_key(&branch.when_taken_block, |&(id, _)| id)
+                            .map_err(|_| {
+                                FunctionFragmentFrameApplicationError::MissingTargetBlock(
+                                    branch.when_taken_block,
+                                )
+                            })?;
+                        conditional_branches.push((
+                            row_cursor,
+                            row.instruction,
+                            sorted_block_indices[target_pos].1,
+                        ));
+                    }
+                    row_cursor += 1;
+                }
+            }
+            branches_resolved = true;
+        }
+        let mut changed = false;
+        for &(row_flat_index, instruction_id, target_block_index) in &conditional_branches {
+            let target = block_offsets[target_block_index];
+            let (key, width) = widths[row_flat_index];
+            if let Some(form) = required_widening(
+                controls,
+                instruction_id,
+                key,
+                width,
+                row_offsets[row_flat_index],
+                target,
+            )? {
+                widths[row_flat_index] = (form.alternative, form.bytes.len());
+                changed = true;
             }
         }
         if !changed {
-            if source.blocks.len() != candidate.blocks.len()
-                || widths.iter().zip(&candidate.blocks).any(|(widths, block)| {
-                    widths.len() != block.instructions.len()
-                        || widths
-                            .iter()
-                            .zip(&block.instructions)
-                            .any(|((key, width), row)| {
-                                *key != row.alternative || *width != row.bytes.len()
-                            })
-                })
-            {
+            if source.blocks.len() != candidate.blocks.len() {
                 return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+            }
+            let mut check_index = 0usize;
+            for (src_block, cand_block) in source.blocks.iter().zip(&candidate.blocks) {
+                if src_block.instructions.len() != cand_block.instructions.len() {
+                    return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+                }
+                for cand_row in &cand_block.instructions {
+                    let (key, width) = widths[check_index];
+                    if key != cand_row.alternative || width != cand_row.bytes.len() {
+                        return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+                    }
+                    check_index += 1;
+                }
             }
             return Ok(());
         }
