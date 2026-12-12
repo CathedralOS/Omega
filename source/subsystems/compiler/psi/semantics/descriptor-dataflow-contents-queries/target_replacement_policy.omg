@@ -101,33 +101,29 @@ public machine classify_contents_read(
     }
 }
 
-// Roster origin kinds: 0 = Empty, 1 = Carried, 2 = Other
-machine all_carried_or_empty_loop(
-    kinds: [u64; 8],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= 8u64
-    requires idx <= len
-    terminates by len - idx
-{
-    transition (idx < len) {
-        false -> true,
-        true -> {
-            let k: u64 = kinds[idx];
-            transition (k == 0u64 || k == 1u64) {
-                false -> false,
-                true -> all_carried_or_empty_loop(kinds, len, idx + 1u64)
-            }
-        }
-    }
+public data RosterOriginKind [copy] {
+    case Other;
+    case Empty;
+    case Carried;
 }
 
+// An explicit Empty origin is valid. A missing roster has no evidence.
 public machine is_valid_roster_origins(
-    kinds: [u64; 8],
-    len: u64
-) -> bool
-    requires len <= 8u64
-{
-    (len > 0u64) && all_carried_or_empty_loop(kinds, len, 0u64)
+    origins: @[RosterOriginKind]
+) -> bool {
+    origins.length != 0u64 && all_carried_or_empty(origins, 0u64)
+
+    machine all_carried_or_empty(
+        origins: @[RosterOriginKind],
+        index: u64
+    ) -> bool
+        requires index <= origins.length
+        terminates by origins.length - index
+    {
+        transition {
+            index == origins.length -> true,
+            origins[index] == RosterOriginKind::Empty || origins[index] == RosterOriginKind::Carried -> all_carried_or_empty(origins, index + 1u64),
+            _ -> false
+        }
+    }
 }
