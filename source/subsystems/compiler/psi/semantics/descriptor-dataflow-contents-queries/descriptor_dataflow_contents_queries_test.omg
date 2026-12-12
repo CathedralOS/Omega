@@ -83,6 +83,143 @@ machine is_fixed_index(
     }
 }
 
+machine projection_matches(
+    result: |ra|::ProjectionPath,
+    length: u64,
+    descriptor: |ra|::DescriptorPrefix,
+    exact: bool,
+    capture: u64
+) -> bool {
+    match result {
+        |ra|::ProjectionPath::Invalid -> false,
+        |ra|::ProjectionPath::Ready { count, bound } ->
+            count == length && bound.descriptor == descriptor && bound.exact == exact && bound.capture_position == capture
+    }
+}
+
+public machine test_projection_composition()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let open: |ra|::ProjectionBound = |ra|::ProjectionBound {
+        descriptor: |ra|::DescriptorPrefix::Open,
+        exact: true,
+        indirect: false,
+        native_enclosing_storage: false,
+        capture_position: 0u64
+    };
+    let closed: |ra|::ProjectionBound = |ra|::ProjectionBound {
+        descriptor: |ra|::DescriptorPrefix::Closed,
+        exact: false,
+        indirect: false,
+        native_enclosing_storage: false,
+        capture_position: 7u64
+    };
+    let first: [|ra|::PathSegment; 1] = [fixed_index(3u64)];
+    let second: [|ra|::PathSegment; 1] = [fixed_index(7u64)];
+    mutable output: [|ra|::PathSegment; 2] = [fixed_index(0u64), fixed_index(0u64)];
+    let combined: |ra|::ProjectionPath = |ra|::compose_projection_path(
+        open,
+        @first[..],
+        @first[..],
+        open,
+        @second[..],
+        @second[..],
+        |ra|::ProjectionOperation::Select,
+        @mutable output[..]
+    );
+    assert_true(projection_matches(combined, 2u64, |ra|::DescriptorPrefix::Open, true, 0u64));
+    assert_true(is_fixed_index(output[0u64], 3u64) && is_fixed_index(output[1u64], 7u64));
+    let window: |ra|::ProjectionPath = |ra|::compose_projection_path(
+        open,
+        @first[..],
+        @first[..],
+        closed,
+        @second[..],
+        @second[..],
+        |ra|::ProjectionOperation::Select,
+        @mutable output[..]
+    );
+    assert_true(projection_matches(window, 2u64, |ra|::DescriptorPrefix::Closed, false, 7u64));
+    let nested: |ra|::ProjectionPath = |ra|::compose_projection_path(
+        closed,
+        @first[..],
+        @first[..],
+        open,
+        @second[..],
+        @second[..],
+        |ra|::ProjectionOperation::Select,
+        @mutable output[..1u64]
+    );
+    assert_true(projection_matches(nested, 1u64, |ra|::DescriptorPrefix::Unknown, false, 7u64));
+    let repeated: |ra|::ProjectionPath = |ra|::compose_projection_path(
+        closed,
+        @first[..],
+        @first[..],
+        closed,
+        @second[..0u64],
+        @second[..0u64],
+        |ra|::ProjectionOperation::RepeatedWindow,
+        @mutable output[..]
+    );
+    assert_true(projection_matches(repeated, 1u64, |ra|::DescriptorPrefix::Closed, false, 0u64));
+    assert_true(|ra|::original_descriptor(open, @first[..], @second[..]) == |ra|::DescriptorPrefix::Unknown);
+    let upgraded: |ra|::ProjectionPath = |ra|::compose_projection_path(
+        closed,
+        @first[..],
+        @first[..],
+        open,
+        @second[..0u64],
+        @second[..0u64],
+        |ra|::ProjectionOperation::UpgradeAccess,
+        @mutable output[..]
+    );
+    assert_true(projection_matches(upgraded, 1u64, |ra|::DescriptorPrefix::Closed, false, 7u64));
+    let native: |ra|::ProjectionBound = |ra|::ProjectionBound {
+        descriptor: |ra|::DescriptorPrefix::Open,
+        exact: true,
+        indirect: false,
+        native_enclosing_storage: true,
+        capture_position: 3u64
+    };
+    let enclosed: |ra|::ProjectionPath = |ra|::compose_projection_path(
+        native,
+        @first[..],
+        @first[..],
+        closed,
+        @second[..],
+        @second[..],
+        |ra|::ProjectionOperation::Select,
+        @mutable output[..1u64]
+    );
+    assert_true(projection_matches(enclosed, 1u64, |ra|::DescriptorPrefix::Open, true, 3u64));
+    let indirect: |ra|::ProjectionBound = |ra|::ProjectionBound {
+        descriptor: |ra|::DescriptorPrefix::Open,
+        exact: true,
+        indirect: true,
+        native_enclosing_storage: false,
+        capture_position: 0u64
+    };
+    assert_true(|ra|::original_descriptor(indirect, @first[..], @first[..]) == |ra|::DescriptorPrefix::Unknown);
+    output[0u64] = fixed_index(19u64);
+    assert_true(
+        match |ra|::compose_projection_path(
+                open,
+                @first[..],
+                @first[..],
+                open,
+                @second[..],
+                @second[..],
+                |ra|::ProjectionOperation::Select,
+                @mutable output[..1u64]
+            ) {
+            |ra|::ProjectionPath::Invalid -> true,
+            _ -> false
+        }
+    );
+    assert_true(is_fixed_index(output[0u64], 19u64));
+}
+
 public machine test_view_backing_prefix()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap
