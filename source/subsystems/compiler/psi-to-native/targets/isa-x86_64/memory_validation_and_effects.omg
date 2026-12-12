@@ -1,0 +1,559 @@
+/*
+memory_validation_and_effects.omg:
+1:1 Omega port of x86-64 selected memory-form request validation, frame slot policies,
+operand footprint classification, byte verification, and return-home / alias-partition checks from:
+- `source-rust/subsystems/compiler/psi-to-native/targets/isa-x86_64/src/selected_form_encoding/memory/{memory.rs,frame.rs,indexed.rs,packed.rs}`
+- `source-rust/subsystems/compiler/psi-to-native/targets/isa-x86_64/src/selected_form_encoding/request_validation.rs`
+
+Zero `terminates?`.
+*/
+
+use selected_form_encoding.omg as sfe;
+use memory_and_byte_loops.omg as mbl;
+
+public data FrameSlotClass [copy] {
+    case LocalSlot;
+    case IncomingSlot;
+    case ActivationBaseSlot;
+}
+
+public data FrameAccessKind [copy] {
+    case FrameAddressAccess;
+    case ScalarLoadAccess;
+    case ScalarStoreAccess;
+    case FloatLoad64Access;
+    case FloatStore64Access;
+    case PackedLoad128Access;
+    case PackedStore128Access;
+}
+
+public data MemoryEffectClass [copy] {
+    case EffectNone;
+    case EffectReadPointer;
+    case EffectWritePointer;
+    case EffectReadIndexedPointer;
+    case EffectReadScaledIndex;
+    case EffectWriteIndexedPointer;
+    case EffectReadFrameStorage;
+    case EffectWriteFrameStorage;
+}
+
+public data MemoryValidationStatus [copy] {
+    case ValidatedOk;
+    case MalformedEncoding;
+    case EncodedFormMismatch;
+    case DisplacementOutsideI32;
+    case OperandCountMismatch;
+}
+
+public data SelectedMemoryFootprint [copy] {
+    status: MemoryValidationStatus;
+    encoded_length: u64;
+    read_operand_mask: u8;
+    write_operand_mask: u8;
+    writes_rflags: bool;
+    may_trap: bool;
+    effect_class: MemoryEffectClass;
+    pointer_operand: u8;
+    index_operand: u8;
+    access_bytes: u16;
+}
+
+machine failed_footprint(
+    status: MemoryValidationStatus
+) -> SelectedMemoryFootprint
+    ensures result.encoded_length == 0u64
+{
+    SelectedMemoryFootprint {
+        status: status,
+        encoded_length: 0u64,
+        read_operand_mask: 0u8,
+        write_operand_mask: 0u8,
+        writes_rflags: false,
+        may_trap: false,
+        effect_class: MemoryEffectClass::EffectNone,
+        pointer_operand: 0u8,
+        index_operand: 0u8,
+        access_bytes: 0u16
+    }
+}
+
+machine bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64,
+    byte_count: u64
+) -> bool
+    requires byte_index <= byte_count && byte_count <= left.length && byte_count <= right.length
+    terminates by byte_count - byte_index
+{
+    match byte_index < byte_count {
+        false -> true,
+        true ->
+            match left[byte_index] == right[byte_index] {
+                false -> false,
+                true -> bytes_equal_loop(left, right, byte_index + 1u64, byte_count)
+            }
+    }
+}
+
+// Mirrors `request_validation.rs::validate_return_home`.
+public machine validate_x86_64_return_home(
+    is_aggregate: bool,
+    fragment_count: u8,
+    register_codes: @[u8]
+) -> bool {
+    match !is_aggregate {
+        true -> {
+            register_codes.length == 1u64 && register_codes[0u64] == 0u8
+        },
+        false -> {
+            transition {
+                fragment_count == 1u8 -> {
+                    register_codes.length == 1u64 && register_codes[0u64] == 0u8
+                },
+                fragment_count == 2u8 -> {
+                    register_codes.length == 2u64 && register_codes[0u64] == 0u8 && register_codes[1u64] == 2u8
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors `request_validation.rs::validate_alias_partition`.
+public machine expected_alias_partition_variant(
+    left_reg: u8,
+    right_reg: u8,
+    destination_reg: u8
+) -> u8 {
+    transition {
+        destination_reg == left_reg && destination_reg == right_reg -> 0u8,
+        destination_reg == left_reg -> 1u8,
+        destination_reg == right_reg -> 2u8,
+        _ -> 3u8
+    }
+}
+
+machine frame_slot_policy_ok(
+    is_address: bool,
+    is_store: bool,
+    is_activation_base: bool,
+    is_incoming: bool,
+    member_offset: u32,
+    displacement: i64,
+    alignment_bytes: u16
+) -> bool {
+    transition {
+        is_address -> {
+            !is_activation_base || (member_offset == 0u32 && displacement == 0i64 && alignment_bytes == 1u16)
+        },
+        is_store -> {
+            !is_activation_base && !is_incoming
+        },
+        _ -> !is_activation_base
+    }
+}
+
+// Mirrors `memory/frame.rs::parse_request` + `check_activation_base` + `finish` policy & footprint classification.
+public machine classify_x86_64_frame_memory_request(
+    access: FrameAccessKind,
+    slot_class: FrameSlotClass,
+    scalar_width: u8,
+    member_offset: u32,
+    displacement: i64,
+    alignment_bytes: u16,
+    operand_count: u8,
+    first_operand: u8,
+    second_operand: u8
+) -> SelectedMemoryFootprint
+    ensures result.encoded_length == 0u64
+{
+    let is_address: bool = match access {
+        FrameAccessKind::FrameAddressAccess -> true,
+        _ -> false
+    };
+    let is_store: bool = match access {
+        FrameAccessKind::ScalarStoreAccess -> true,
+        FrameAccessKind::FloatStore64Access -> true,
+        FrameAccessKind::PackedStore128Access -> true,
+        _ -> false
+    };
+    let is_activation_base: bool = match slot_class {
+        FrameSlotClass::ActivationBaseSlot -> true,
+        _ -> false
+    };
+    let is_incoming: bool = match slot_class {
+        FrameSlotClass::IncomingSlot -> true,
+        _ -> false
+    };
+    let slot_policy_ok: bool = frame_slot_policy_ok(is_address, is_store, is_activation_base, is_incoming, member_offset, displacement, alignment_bytes);
+    let disp_in_i32: bool = displacement >= -2147483648i64 && displacement <= 2147483647i64;
+    let width_ok: bool = match access {
+        FrameAccessKind::ScalarLoadAccess -> scalar_width == 1u8 || scalar_width == 2u8 || scalar_width == 4u8 || scalar_width == 8u8,
+        FrameAccessKind::ScalarStoreAccess -> scalar_width == 1u8 || scalar_width == 2u8 || scalar_width == 4u8 || scalar_width == 8u8,
+        _ -> true
+    };
+    transition {
+        !slot_policy_ok || !width_ok -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+        !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
+        _ -> {
+            match access {
+                FrameAccessKind::FrameAddressAccess ->
+                    match operand_count == 1u8 && first_operand < 16u8 {
+                        false -> failed_footprint(MemoryValidationStatus::OperandCountMismatch),
+                        true ->
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: 0u64,
+                                read_operand_mask: 0u8,
+                                write_operand_mask: 1u8,
+                                writes_rflags: alignment_bytes != 1u16,
+                                may_trap: false,
+                                effect_class: MemoryEffectClass::EffectNone,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: 0u16
+                            }
+                    },
+                FrameAccessKind::ScalarLoadAccess ->
+                    match operand_count == 1u8 && first_operand < 16u8 {
+                        false -> failed_footprint(MemoryValidationStatus::OperandCountMismatch),
+                        true ->
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: 0u64,
+                                read_operand_mask: 0u8,
+                                write_operand_mask: 1u8,
+                                writes_rflags: alignment_bytes != 1u16,
+                                may_trap: true,
+                                effect_class: MemoryEffectClass::EffectReadFrameStorage,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: scalar_width as u16
+                            }
+                    },
+                FrameAccessKind::ScalarStoreAccess ->
+                    match operand_count == 2u8 && first_operand < 16u8 && second_operand < 16u8 && first_operand != second_operand {
+                        false -> failed_footprint(MemoryValidationStatus::OperandCountMismatch),
+                        true ->
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: 0u64,
+                                read_operand_mask: 1u8,
+                                write_operand_mask: 2u8,
+                                writes_rflags: alignment_bytes != 1u16,
+                                may_trap: true,
+                                effect_class: MemoryEffectClass::EffectWriteFrameStorage,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: scalar_width as u16
+                            }
+                    },
+                FrameAccessKind::FloatLoad64Access ->
+                    match operand_count == 2u8 && first_operand < 16u8 && second_operand < 16u8 {
+                        false -> failed_footprint(MemoryValidationStatus::OperandCountMismatch),
+                        true ->
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: 0u64,
+                                read_operand_mask: 0u8,
+                                write_operand_mask: 3u8,
+                                writes_rflags: alignment_bytes != 1u16,
+                                may_trap: true,
+                                effect_class: MemoryEffectClass::EffectReadFrameStorage,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: 8u16
+                            }
+                    },
+                FrameAccessKind::FloatStore64Access ->
+                    match operand_count == 2u8 && first_operand < 16u8 && second_operand < 16u8 {
+                        false -> failed_footprint(MemoryValidationStatus::OperandCountMismatch),
+                        true ->
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: 0u64,
+                                read_operand_mask: 1u8,
+                                write_operand_mask: 2u8,
+                                writes_rflags: alignment_bytes != 1u16,
+                                may_trap: true,
+                                effect_class: MemoryEffectClass::EffectWriteFrameStorage,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: 8u16
+                            }
+                    },
+                FrameAccessKind::PackedLoad128Access ->
+                    match operand_count == 2u8 && first_operand < 16u8 && second_operand < 16u8 {
+                        false -> failed_footprint(MemoryValidationStatus::OperandCountMismatch),
+                        true ->
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: 0u64,
+                                read_operand_mask: 0u8,
+                                write_operand_mask: 3u8,
+                                writes_rflags: alignment_bytes != 1u16,
+                                may_trap: true,
+                                effect_class: MemoryEffectClass::EffectReadFrameStorage,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: 16u16
+                            }
+                    },
+                FrameAccessKind::PackedStore128Access ->
+                    match operand_count == 2u8 && first_operand < 16u8 && second_operand < 16u8 {
+                        false -> failed_footprint(MemoryValidationStatus::OperandCountMismatch),
+                        true ->
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: 0u64,
+                                read_operand_mask: 1u8,
+                                write_operand_mask: 2u8,
+                                writes_rflags: alignment_bytes != 1u16,
+                                may_trap: true,
+                                effect_class: MemoryEffectClass::EffectWriteFrameStorage,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: 16u16
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `memory/memory.rs::ordinary_request` + `validate_x86_64_selected_memory_form` byte verification.
+public machine encode_and_validate_ordinary_memory(
+    operation_kind: u8,
+    width: u8,
+    base_reg: u8,
+    data_reg: u8,
+    expected_byte_offset: i32,
+    displacement: i64,
+    has_candidate: bool,
+    candidate_bytes: @[u8],
+    output: @mutable [u8]
+) -> SelectedMemoryFootprint
+    ensures result.encoded_length <= output.length
+{
+    let disp_in_i32: bool = displacement >= -2147483648i64 && displacement <= 2147483647i64;
+    transition {
+        base_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+        !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
+        (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+        _ -> {
+            let encoded: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(operation_kind, width, base_reg, data_reg, expected_byte_offset, output);
+            match encoded.ok {
+                false -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+                true -> {
+                    let verified_status: MemoryValidationStatus = match !has_candidate {
+                        true -> MemoryValidationStatus::ValidatedOk,
+                        false ->
+                            match candidate_bytes.length != encoded.next_len {
+                                true -> MemoryValidationStatus::MalformedEncoding,
+                                false ->
+                                    match bytes_equal_loop(@output[..], candidate_bytes, 0u64, encoded.next_len) {
+                                        true -> MemoryValidationStatus::ValidatedOk,
+                                        false -> MemoryValidationStatus::EncodedFormMismatch
+                                    }
+                            }
+                    };
+                    match verified_status {
+                        MemoryValidationStatus::ValidatedOk -> {
+                            let is_store: bool = operation_kind == |mbl|::MEM_STORE;
+                            let is_addr: bool = operation_kind == |mbl|::MEM_ADDRESS_OFFSET;
+                            let read_mask: u8 = match is_store {
+                                true -> 3u8,
+                                false -> 1u8
+                            };
+                            let write_mask: u8 = match is_store {
+                                true -> 0u8,
+                                false -> 2u8
+                            };
+                            let effect: MemoryEffectClass = match is_store {
+                                true -> MemoryEffectClass::EffectWritePointer,
+                                false ->
+                                    match is_addr {
+                                        true -> MemoryEffectClass::EffectNone,
+                                        false -> MemoryEffectClass::EffectReadPointer
+                                    }
+                            };
+                            let access_bytes: u16 = match is_store || is_addr {
+                                true -> 0u16,
+                                false -> width as u16
+                            };
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: encoded.next_len,
+                                read_operand_mask: read_mask,
+                                write_operand_mask: write_mask,
+                                writes_rflags: false,
+                                may_trap: !is_addr,
+                                effect_class: effect,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: access_bytes
+                            }
+                        },
+                        _ -> failed_footprint(verified_status)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `memory/indexed.rs::request` + `finish` + `validate`.
+public machine encode_and_validate_indexed_memory(
+    is_store: bool,
+    signed: bool,
+    use_scaled_effect: bool,
+    width: u8,
+    scale: u8,
+    base_reg: u8,
+    index_reg: u8,
+    data_reg: u8,
+    expected_byte_offset: i32,
+    displacement: i64,
+    has_candidate: bool,
+    candidate_bytes: @[u8],
+    output: @mutable [u8]
+) -> SelectedMemoryFootprint
+    ensures result.encoded_length <= output.length
+{
+    let disp_in_i32: bool = displacement >= -2147483648i64 && displacement <= 2147483647i64;
+    transition {
+        base_reg >= 16u8 || index_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+        !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
+        (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+        _ -> {
+            let encoded: |sfe|::AppendResult = |mbl|::encode_indexed_memory(
+                is_store,
+                signed,
+                width,
+                scale,
+                base_reg,
+                index_reg,
+                data_reg,
+                expected_byte_offset,
+                output
+            );
+            match encoded.ok {
+                false -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+                true -> {
+                    let verified_status: MemoryValidationStatus = match !has_candidate {
+                        true -> MemoryValidationStatus::ValidatedOk,
+                        false ->
+                            match candidate_bytes.length == 0u64 {
+                                true -> MemoryValidationStatus::MalformedEncoding,
+                                false ->
+                                    match candidate_bytes.length == encoded.next_len && bytes_equal_loop(@output[..], candidate_bytes, 0u64, encoded.next_len) {
+                                        true -> MemoryValidationStatus::ValidatedOk,
+                                        false -> MemoryValidationStatus::EncodedFormMismatch
+                                    }
+                            }
+                    };
+                    match verified_status {
+                        MemoryValidationStatus::ValidatedOk -> {
+                            let read_mask: u8 = match is_store {
+                                true -> 7u8,
+                                false -> 3u8
+                            };
+                            let write_mask: u8 = match is_store {
+                                true -> 0u8,
+                                false -> 4u8
+                            };
+                            let effect: MemoryEffectClass = match is_store {
+                                true -> MemoryEffectClass::EffectWriteIndexedPointer,
+                                false ->
+                                    match use_scaled_effect {
+                                        true -> MemoryEffectClass::EffectReadScaledIndex,
+                                        false -> MemoryEffectClass::EffectReadIndexedPointer
+                                    }
+                            };
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: encoded.next_len,
+                                read_operand_mask: read_mask,
+                                write_operand_mask: write_mask,
+                                writes_rflags: false,
+                                may_trap: true,
+                                effect_class: effect,
+                                pointer_operand: 0u8,
+                                index_operand: 1u8,
+                                access_bytes: width as u16
+                            }
+                        },
+                        _ -> failed_footprint(verified_status)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `memory/packed.rs::request` + `encode` + `validate`.
+public machine encode_and_validate_packed_memory(
+    is_load: bool,
+    width: u8,
+    base_reg: u8,
+    value_reg: u8,
+    scratch_reg: u8,
+    expected_byte_offset: u32,
+    displacement: i64,
+    has_candidate: bool,
+    candidate_bytes: @[u8],
+    output: @mutable [u8]
+) -> SelectedMemoryFootprint
+    ensures result.encoded_length <= output.length
+{
+    let width_ok: bool = width == 3u8 || width == 5u8 || width == 6u8 || width == 7u8;
+    let disp_nonneg: bool = displacement >= 0i64 && displacement <= 2147483647i64;
+    let disp_fits: bool = disp_nonneg && width_ok && (displacement + ((width as i64) - 1i64)) <= 2147483647i64;
+    transition {
+        base_reg >= 16u8 || value_reg >= 16u8 || scratch_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+        !disp_fits || (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+        _ -> {
+            let encoded: |sfe|::AppendResult = |mbl|::encode_packed_memory(is_load, width, base_reg, value_reg, scratch_reg, expected_byte_offset, output);
+            match encoded.ok {
+                false -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+                true -> {
+                    let verified_ok: bool = match !has_candidate {
+                        true -> true,
+                        false -> candidate_bytes.length == encoded.next_len && bytes_equal_loop(@output[..], candidate_bytes, 0u64, encoded.next_len)
+                    };
+                    match verified_ok {
+                        false -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
+                        true -> {
+                            let read_mask: u8 = match is_load {
+                                true -> 1u8,
+                                false -> 3u8
+                            };
+                            let write_mask: u8 = match is_load {
+                                true -> 6u8,
+                                false -> 4u8
+                            };
+                            let effect: MemoryEffectClass = match is_load {
+                                true -> MemoryEffectClass::EffectReadPointer,
+                                false -> MemoryEffectClass::EffectWritePointer
+                            };
+                            SelectedMemoryFootprint {
+                                status: MemoryValidationStatus::ValidatedOk,
+                                encoded_length: encoded.next_len,
+                                read_operand_mask: read_mask,
+                                write_operand_mask: write_mask,
+                                writes_rflags: true,
+                                may_trap: true,
+                                effect_class: effect,
+                                pointer_operand: 0u8,
+                                index_operand: 0u8,
+                                access_bytes: width as u16
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

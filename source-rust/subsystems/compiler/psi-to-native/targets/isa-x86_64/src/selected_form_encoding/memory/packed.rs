@@ -1,4 +1,29 @@
 use super::*;
+use register_model::RegisterUnitId;
+
+fn canonical_condition_flags_units(
+    physical: &ValidatedPhysicalRegisterModel,
+) -> Result<Vec<RegisterUnitId>, Error> {
+    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
+        static CANONICAL_FLAGS_UNITS: std::sync::OnceLock<Vec<RegisterUnitId>> =
+            std::sync::OnceLock::new();
+        return Ok(CANONICAL_FLAGS_UNITS
+            .get_or_init(|| {
+                physical
+                    .model()
+                    .view_named("condition_flags")
+                    .expect("canonical x86-64 condition_flags view")
+                    .units
+                    .clone()
+            })
+            .clone());
+    }
+    physical
+        .model()
+        .view_named("condition_flags")
+        .map(|view| view.units.clone())
+        .ok_or(Error::NonCanonicalPhysicalModel)
+}
 
 fn request(
     physical: &ValidatedPhysicalRegisterModel,
@@ -35,18 +60,22 @@ fn request(
     {
         return Err(Error::EncodedFormMismatch);
     }
-    let regs: [u8; 3] = resolve_registers(physical, operands)?
-        .try_into()
-        .map_err(|_| Error::OperandCountMismatch)?;
+    let mut regs = [0u8; 3];
+    for (slot_index, &operand_id) in operands.iter().enumerate() {
+        let code = resolve_gpr64_code(physical, operand_id)?;
+        if slot_index < regs.len() {
+            regs[slot_index] = code;
+        }
+    }
+    if operands.len() != regs.len() {
+        return Err(Error::OperandCountMismatch);
+    }
     if regs[2] == regs[0] || regs[2] == regs[1] || (load && regs[0] == regs[1]) {
         return Err(Error::EncodedFormMismatch);
     }
     let reads = if load { vec![0u16] } else { vec![0, 1] };
     let writes = if load { vec![1u16, 2] } else { vec![2] };
-    let flags = physical
-        .model()
-        .view_named("condition_flags")
-        .ok_or(Error::NonCanonicalPhysicalModel)?;
+    let implicit_unit_clobbers = canonical_condition_flags_units(physical)?;
     let footprint = X86_64SelectedFormFootprint {
         register_reads: reads.iter().map(|&i| operands[i as usize]).collect(),
         register_writes: writes.iter().map(|&i| operands[i as usize]).collect(),
@@ -56,7 +85,7 @@ fn request(
             external_operand_writes: writes,
             implicit_unit_uses: Vec::new(),
             implicit_unit_defs: Vec::new(),
-            implicit_unit_clobbers: flags.units.clone(),
+            implicit_unit_clobbers,
             memory: if load {
                 MemEff::ReadPointerV1 {
                     pointer_operand: 0,

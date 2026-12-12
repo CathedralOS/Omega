@@ -20,6 +20,37 @@ struct FrameRequest {
     member_offset: u32,
 }
 
+fn canonical_rsp_view_id(
+    physical: &ValidatedPhysicalRegisterModel,
+) -> Result<RegisterViewId, Error> {
+    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
+        static CANONICAL_RSP_VIEW_ID: std::sync::OnceLock<RegisterViewId> =
+            std::sync::OnceLock::new();
+        return Ok(*CANONICAL_RSP_VIEW_ID.get_or_init(|| {
+            physical
+                .model()
+                .view_named("rsp")
+                .expect("canonical x86-64 rsp view")
+                .id
+        }));
+    }
+    physical
+        .model()
+        .view_named("rsp")
+        .map(|view| view.id)
+        .ok_or(Error::EncodedFormMismatch)
+}
+
+fn validate_gpr64_operands(
+    physical: &ValidatedPhysicalRegisterModel,
+    operands: &[RegisterViewId],
+) -> Result<(), Error> {
+    for &operand_id in operands {
+        resolve_gpr64_code(physical, operand_id)?;
+    }
+    Ok(())
+}
+
 fn resolve_xmm_128(
     physical: &ValidatedPhysicalRegisterModel,
     view_id: RegisterViewId,
@@ -170,14 +201,14 @@ fn parse_request(
     }
     let (data_or_addr, scratch) = match access {
         FrameAccess::Address | FrameAccess::Load { .. } => {
-            resolve_registers(physical, operands)?;
+            validate_gpr64_operands(physical, operands)?;
             let &[dst] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
             (dst, None)
         }
         FrameAccess::Store { .. } => {
-            resolve_registers(physical, operands)?;
+            validate_gpr64_operands(physical, operands)?;
             let &[value, scratch] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
@@ -194,7 +225,7 @@ fn parse_request(
                 return Err(Error::OperandCountMismatch);
             };
             resolve_xmm_128(physical, vec_reg)?;
-            resolve_registers(physical, &[scratch])?;
+            resolve_gpr64_code(physical, scratch)?;
             (vec_reg, Some(scratch))
         }
     };
@@ -232,11 +263,7 @@ fn finish(
     let constraint = catalog
         .constraint(req.constraint_key)
         .ok_or(Error::AlternativeMismatch)?;
-    let stack_pointer = physical
-        .model()
-        .view_named("rsp")
-        .ok_or(Error::EncodedFormMismatch)?
-        .id;
+    let stack_pointer = canonical_rsp_view_id(physical)?;
     let (reads, writes, memory, trap) = match req.access {
         FrameAccess::Address => (vec![], vec![0], MemEff::NoneV1, Trap::NeverV1),
         FrameAccess::Load { width } => (
