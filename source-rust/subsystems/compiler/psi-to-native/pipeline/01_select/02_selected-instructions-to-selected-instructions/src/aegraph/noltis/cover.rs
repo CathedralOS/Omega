@@ -510,6 +510,24 @@ fn enumerate(graph: &Graph) -> (u64, usize) {
 }
 
 #[test]
+fn dense_cover_preserves_the_heuristic_beyond_the_retry_bound() {
+    let target = NativeTarget::linux_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+    let (graph, roots, _) = Case {
+        sums: u16::MAX,
+        forced: 0,
+        literals: [5, 11, 17, 23],
+    }
+    .build(&rows);
+    let mut route = Err("unreported");
+    let candidate = super::recorded_plan(&graph, &roots, &rows, Some(&mut route));
+    assert_eq!(route, Err("width"));
+    assert_eq!(candidate, production_plan(&graph, &roots, &rows));
+}
+
+#[test]
 fn expanded_corpus() {
     for (target, literals) in [
         (NativeTarget::linux_arm64(), [5, 11, 17]),
@@ -525,6 +543,9 @@ fn expanded_corpus() {
         let mut shared_misses = 0;
         let mut enumerated = 0;
         let mut worst = 0;
+        let mut certified = [0usize; 4];
+        let mut fallbacks = 0;
+        let mut fallback_excess = 0;
         for sums in 1..512u16 {
             if (0..3)
                 .any(|index| sums & (7 << (3 * index)) == 0 || sums & (0b001001001 << index) == 0)
@@ -545,6 +566,27 @@ fn expanded_corpus() {
                 let reverse = verify(demand, &problem.noltis(true).0).unwrap();
                 let (minimum, combinations) = enumerate(demand);
                 enumerated += combinations;
+                let mut route = Err("unreported");
+                let candidate = super::recorded_plan(&graph, &roots, &rows, Some(&mut route));
+                let candidate_bytes = verify(demand, &candidate).unwrap();
+                match route {
+                    Ok(width) => {
+                        certified[width as usize] += 1;
+                        assert_eq!(candidate_bytes, minimum, "{case:?}");
+                    }
+                    Err(reason) => {
+                        assert_eq!(reason, "width", "{case:?}");
+                        assert_eq!(candidate, plan);
+                        fallbacks += 1;
+                        fallback_excess += candidate_bytes - minimum;
+                        if std::env::var_os("OMEGA_COVER_MISSES").is_some() {
+                            println!(
+                                "FALLBACK {:?} {case:?} {reason} {minimum} {candidate_bytes}",
+                                rows.arch
+                            );
+                        }
+                    }
+                }
                 let mut cover = Cover::reduce(demand).unwrap();
                 let left = cover.orient().unwrap();
                 let cut = cover.cut(&left);
@@ -578,6 +620,12 @@ fn expanded_corpus() {
             rows.arch
         );
         assert_eq!(counts.iter().sum::<usize>(), 16_960);
+        println!(
+            "BOUNDED {:?} {literals:?} certified={certified:?} fallback={fallbacks} excess={fallback_excess}",
+            rows.arch
+        );
+        assert_eq!(certified.iter().sum::<usize>(), 16_960);
+        assert_eq!(certified[3], 10);
         assert_eq!(enumerated, 15_360_192);
         let (expected, miss_limit, excess_limit) = if rows.arch == Architecture::Aarch64 {
             assert_eq!(stages, [5505, 11019, 436]);

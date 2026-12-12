@@ -39,6 +39,9 @@
 
 use target::Architecture;
 
+#[cfg(any(test, feature = "bounded-extraction"))]
+mod bounded;
+
 use super::egraph::{AeGraph, EClassId, ENode, ENodeId, RegFileClass};
 
 /// Calibrated latency (in CPU cycles) and reciprocal throughput (in quarter-cycles:
@@ -340,7 +343,7 @@ impl DpExtraction {
     /// Runs bottom-up Sethi-Ullman register-pressure-aware DP over `eg`.
     #[cfg(any(test, feature = "dag-profile"))]
     pub(crate) fn solve(eg: &AeGraph, model: &TargetCostModel) -> Self {
-        Self::solve_ordered(eg, model, &eg.topological_order(), &[], &|_| true, &[])
+        Self::solve_ordered(eg, model, &eg.topological_order(), &[], &|_| true, &[], &[])
     }
 
     #[cfg(test)]
@@ -358,6 +361,44 @@ impl DpExtraction {
         roots: &[EClassId],
         can_emit: impl Fn(ENode) -> bool,
         price: impl Fn(ENode) -> Option<u32>,
+    ) -> Option<Self> {
+        #[cfg(feature = "bounded-extraction")]
+        {
+            static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+            let mode =
+                *MODE.get_or_init(
+                    || match std::env::var("OMEGA_BOUNDED_EXTRACTION").as_deref() {
+                        Ok("audit") => 2,
+                        Ok("1") => 1,
+                        _ => 0,
+                    },
+                );
+            if mode != 0 {
+                let mut route = Err("no_legal_plan");
+                let result =
+                    Self::solve_recorded(eg, model, roots, can_emit, price, Some(&mut route));
+                match route {
+                    Err(reason) => eprintln!(
+                        "DAG fallback {:?} {reason} classes={} roots={roots:?}",
+                        model.arch,
+                        eg.class_count()
+                    ),
+                    Ok(width) if mode == 2 => eprintln!("DAG certified {:?} {width}", model.arch),
+                    _ => {}
+                }
+                return result;
+            }
+        }
+        Self::solve_recorded(eg, model, roots, can_emit, price, None)
+    }
+
+    pub(crate) fn solve_recorded(
+        eg: &AeGraph,
+        model: &TargetCostModel,
+        roots: &[EClassId],
+        can_emit: impl Fn(ENode) -> bool,
+        price: impl Fn(ENode) -> Option<u32>,
+        mut route: Option<&mut Result<u8, &'static str>>,
     ) -> Option<Self> {
         let order = eg.topological_order();
         let competing = order.iter().any(|&class| eg.class_nodes(class).len() > 1);
@@ -382,7 +423,7 @@ impl DpExtraction {
                 prices[index] = bytes;
             }
         }
-        let tree = Self::solve_ordered(eg, model, &order, &[], &can_emit, &prices);
+        let tree = Self::solve_ordered(eg, model, &order, &[], &can_emit, &prices, &[]);
         // A schedule omits classes with no cover. Reject incomplete plans
         // before comparing costs or recording a partial schedule.
         for &root in roots {
@@ -391,7 +432,16 @@ impl DpExtraction {
         // With only one encoding per value there is nothing to choose, even
         // for a DAG. A single output, on the other hand, can hide a diamond.
         if roots.is_empty() || !competing {
+            if let Some(report) = route {
+                *report = Ok(0);
+            }
             return Some(tree);
+        }
+
+        if prices.is_empty()
+            && let Some(report) = route.take()
+        {
+            *report = Err("unknown_price");
         }
         let mut reachable = vec![false; eg.class_count()];
         let mut shared = vec![false; eg.class_count()];
@@ -425,14 +475,59 @@ impl DpExtraction {
                 }
             }
         }
-        if !shared
-            .iter()
-            .enumerate()
-            .any(|(i, &share)| share && tree.costs[i].is_some_and(|c| c.cycle_cost > 0))
-        {
+        if !shared.iter().enumerate().any(|(i, &share)| {
+            share
+                && tree.costs[i].is_some_and(|cost| {
+                    cost.cycle_cost > 0 || (route.is_some() && cost.subtree_bytes != 0)
+                })
+        }) {
+            if let Some(report) = route {
+                *report = Ok(1);
+            }
             return Some(tree);
         }
-        let proposal = Self::solve_ordered(eg, model, &order, &shared, &can_emit, &prices);
+        #[cfg(any(test, feature = "bounded-extraction"))]
+        if let Some(report) = route {
+            match bounded::extract(eg, roots, &order, &tree, &reachable, &can_emit, &prices) {
+                Ok(plan) => {
+                    // A tied tree already has the preferred latency and pressure
+                    // choices. Avoid recomputing the schedule in that case.
+                    let mut needed = 0u64;
+                    for &root in roots {
+                        needed |= 1 << eg.find_const(root).0;
+                    }
+                    let mut bytes = 0;
+                    for &class in order.iter().rev() {
+                        if needed & (1 << class.0) == 0 {
+                            continue;
+                        }
+                        let chosen = tree.costs[class.0 as usize]?.best_node;
+                        bytes += u64::from(prices[chosen.0 as usize]);
+                        let (children, count) = eg.node(chosen).children();
+                        for &child in &children[..count] {
+                            needed |= 1 << eg.find_const(child).0;
+                        }
+                    }
+                    *report = Ok(plan.width);
+                    if plan.bytes == bytes {
+                        return Some(tree);
+                    }
+                    let result = Self::solve_ordered(
+                        eg,
+                        model,
+                        &order,
+                        &[],
+                        &can_emit,
+                        &prices,
+                        &plan.selected,
+                    );
+                    debug_assert_eq!(result.forest_score(eg, model, roots, &prices).0, plan.bytes);
+                    return Some(result);
+                }
+                Err(reason) => *report = Err(reason),
+            }
+        }
+        let proposal = Self::solve_ordered(eg, model, &order, &shared, &can_emit, &prices, &[]);
         let tree_score = tree.forest_score(eg, model, roots, &prices);
         let proposal_score = proposal.forest_score(eg, model, roots, &prices);
         let (mut winner, mut score) = if proposal_score < tree_score {
@@ -471,7 +566,8 @@ impl DpExtraction {
                 .into_iter()
                 .take(1 + usize::from(has_private_work))
             {
-                let reuse = Self::solve_ordered(eg, model, &order, available, &can_emit, &prices);
+                let reuse =
+                    Self::solve_ordered(eg, model, &order, available, &can_emit, &prices, &[]);
                 let reuse_score = reuse.forest_score(eg, model, roots, &prices);
                 if reuse_score < score {
                     winner = reuse;
@@ -493,7 +589,7 @@ impl DpExtraction {
                         && winner.costs[index].is_some_and(|cost| cost.cycle_cost != 0)
                 }) {
                     let outputs =
-                        Self::solve_ordered(eg, model, &order, &reachable, &can_emit, &prices);
+                        Self::solve_ordered(eg, model, &order, &reachable, &can_emit, &prices, &[]);
                     if outputs.forest_score(eg, model, roots, &prices) < score {
                         return Some(outputs);
                     }
@@ -536,12 +632,17 @@ impl DpExtraction {
         shared: &[bool],
         can_emit: &impl Fn(ENode) -> bool,
         prices: &[u32],
+        selected: &[Option<ENodeId>],
     ) -> Self {
         let mut costs: Vec<Option<ClassCost>> = vec![None; eg.class_count()];
         for &class in order {
             type Rank = (u64, u8, u32, u32, u32, u16, u8);
             let mut best: Option<(Rank, ClassCost)> = None;
-            for &nid in eg.class_nodes(class) {
+            let alternatives = match selected.get(class.0 as usize) {
+                Some(Some(wanted)) => std::slice::from_ref(wanted),
+                _ => eg.class_nodes(class),
+            };
+            for &nid in alternatives {
                 let node = eg.node(nid);
                 if !can_emit(node) {
                     continue;

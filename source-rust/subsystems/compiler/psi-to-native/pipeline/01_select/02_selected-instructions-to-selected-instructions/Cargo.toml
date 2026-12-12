@@ -9,6 +9,7 @@ path = "optimize_selected_instructions.rs"
 
 [features]
 dag-bytes = []
+bounded-extraction = []
 dag-profile = []
 region-lookback = []
 
