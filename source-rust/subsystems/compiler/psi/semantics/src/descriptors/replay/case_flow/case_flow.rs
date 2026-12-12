@@ -250,31 +250,45 @@ pub(crate) fn validate_graph(
     machine: &DescriptorMachine,
 ) -> Option<Vec<DescriptorPosition>> {
     machine.validate_invocation_owners()?;
-    let entry_node = machine.flow.get(&machine.entry)?;
-    let keys: Vec<DescriptorPosition> = machine.flow.keys().copied().collect();
-    let mut entered = vec![false; keys.len()];
-    let entry_idx = keys.binary_search(&machine.entry).ok()?;
-    entered[entry_idx] = true;
-    let mut order = Vec::with_capacity(keys.len());
-    let mut pending = vec![(machine.entry, entry_node.successors.as_slice(), 0usize)];
-    while let Some((position, successors, index)) = pending.last_mut() {
-        let Some(edge) = successors.get(*index) else {
+    // The flow table already owns the sorted positions. A row index identifies
+    // both the successor list and its bit in the traversal's visited set.
+    let rows = machine.flow.as_slice();
+    let row_index = |position| rows.binary_search_by_key(&position, |(key, _)| *key).ok();
+    let entry = row_index(machine.entry)?;
+    let mut inline = 0u64;
+    let mut words;
+    let visited = if rows.len() <= 64 {
+        std::slice::from_mut(&mut inline)
+    } else {
+        words = vec![0u64; rows.len().div_ceil(64)];
+        words.as_mut_slice()
+    };
+    let mut enter = |index: usize| {
+        let word = &mut visited[index / 64];
+        let mask = 1u64 << (index % 64);
+        let first_visit = *word & mask == 0;
+        *word |= mask;
+        first_visit
+    };
+
+    let mut order = Vec::with_capacity(rows.len());
+    let mut pending = Vec::with_capacity(rows.len());
+    enter(entry);
+    pending.push((entry, 0usize));
+    while let Some((index, next_successor)) = pending.last_mut() {
+        let (position, step) = &rows[*index];
+        let Some(edge) = step.successors.get(*next_successor) else {
             order.push(*position);
             pending.pop();
             continue;
         };
-        *index += 1;
-        let target = edge.target;
-        let Ok(target_idx) = keys.binary_search(&target) else {
-            return None;
-        };
-        if !entered[target_idx] {
-            entered[target_idx] = true;
-            let node = machine.flow.get(&target)?;
-            pending.push((target, node.successors.as_slice(), 0));
+        *next_successor += 1;
+        let target = row_index(edge.target)?;
+        if enter(target) {
+            pending.push((target, 0));
         }
     }
-    if order.len() != machine.flow.len() {
+    if order.len() != rows.len() {
         return None;
     }
     for (position, predicates) in &machine.case_constructors {
