@@ -89,48 +89,51 @@ pub(crate) struct BooleanGuard {
 
 impl BooleanGuards {
     pub(crate) fn analyze(source: &super::LegalizedScalarFunction) -> Self {
-        let instructions = || source.blocks.iter().flat_map(|block| &block.instructions);
         let mut literals = Vec::new();
-        for instruction in instructions() {
-            if let LegalizedScalarInstructionKind::Constant(
-                semantic_vocabulary::IntegerValue::Unsigned(raw @ 0..=1),
-            ) = instruction.kind
-                && let Some(result) = instruction.result
-                && result.scalar_type == ClosedScalarType::Boolean
-                && instruction.ownership.is_empty()
-            {
-                literals.push((result.value, raw == 0, instruction.operation));
+        let mut candidate_compares = Vec::new();
+        for block in &source.blocks {
+            for instruction in &block.instructions {
+                if !instruction.ownership.is_empty() {
+                    continue;
+                }
+                let Some(result) = instruction.result else {
+                    continue;
+                };
+                if result.scalar_type != ClosedScalarType::Boolean {
+                    continue;
+                }
+                match instruction.kind {
+                    LegalizedScalarInstructionKind::Constant(
+                        semantic_vocabulary::IntegerValue::Unsigned(raw @ 0..=1),
+                    ) => {
+                        literals.push((result.value, raw == 0, instruction.operation));
+                    }
+                    LegalizedScalarInstructionKind::Compare {
+                        predicate: super::LegalizedScalarComparison::Equal,
+                        operand_type: ClosedScalarType::Boolean,
+                        right_operand_type: ClosedScalarType::Boolean,
+                        left,
+                        right,
+                    } if left != right => {
+                        candidate_compares.push((instruction.operation, left, right));
+                    }
+                    _ => {}
+                }
             }
         }
-        if literals.is_empty() {
+        if literals.is_empty() || candidate_compares.is_empty() {
             return Self::default();
         }
-        literals.sort_unstable_by_key(|entry| entry.0);
-        let mut rows = Vec::new();
-        for instruction in instructions() {
-            let LegalizedScalarInstructionKind::Compare {
-                predicate: super::LegalizedScalarComparison::Equal,
-                operand_type: ClosedScalarType::Boolean,
-                right_operand_type: ClosedScalarType::Boolean,
-                left,
-                right,
-            } = instruction.kind
-            else {
-                continue;
-            };
-            if left == right
-                || !instruction.ownership.is_empty()
-                || instruction
-                    .result
-                    .is_none_or(|result| result.scalar_type != ClosedScalarType::Boolean)
-            {
-                continue;
-            }
+        if !literals.is_sorted_by_key(|entry| entry.0) {
+            literals.sort_unstable_by_key(|entry| entry.0);
+        }
+        let mut rows = Vec::with_capacity(candidate_compares.len());
+        for (operation, left, right) in candidate_compares {
             for (operand, constant) in [(left, right), (right, left)] {
                 if let Ok(index) = literals.binary_search_by_key(&constant, |entry| entry.0) {
                     let (_, invert, constant_operation) = literals[index];
                     rows.push((
-                        instruction.operation,
+                        operation,
                         BooleanGuard {
                             operand,
                             constant,
@@ -142,11 +145,16 @@ impl BooleanGuards {
                 }
             }
         }
-        rows.sort_unstable_by_key(|entry| entry.0);
+        if !rows.is_sorted_by_key(|entry| entry.0) {
+            rows.sort_unstable_by_key(|entry| entry.0);
+        }
         Self { rows }
     }
 
     pub(crate) fn get(&self, instruction: &LegalizedScalarInstruction) -> Option<BooleanGuard> {
+        if self.rows.is_empty() {
+            return None;
+        }
         let index = self
             .rows
             .binary_search_by_key(&instruction.operation, |entry| entry.0)

@@ -1,0 +1,1412 @@
+/*
+scoped_ranges_relations_and_queries.omg:
+1:1 Omega port of:
+- `scalar_graph/arithmetic/scoped_ranges/relations.rs`:
+  - `ValueOrder` 3-bit relational lattice (`LESS`, `EQUAL`, `GREATER`, `reversed`, `negated`, `intersect`, `union`, `decides`)
+  - `CheckedAccess` uninterrupted effect-chain window for sealed index-bound comparisons
+  - `ComparisonFacts` bounded-budget backward CFG order search with simultaneous edge-binding substitution and depth-8 boolean guard unfolding
+- `scalar_graph/arithmetic/scoped_ranges/queries.rs`:
+  - `unchanged_mask_operand` trailing-ones identity query
+  - `BooleanGuards::analyze` single-pass boolean-literal comparison matching
+
+Zero `terminates?`: every traversal and recursive search carries a proved `terminates by` bound.
+*/
+
+public data OrderComparisonPredicate [copy] {
+    case Equal;
+    case LessThan;
+    case LessOrEqual;
+}
+
+public data ThreeValuedDecision [copy] {
+    case Undecided;
+    case DecidedFalse;
+    case DecidedTrue;
+}
+
+public data ValueOrder [copy] {
+    bits: u8;
+}
+
+public machine value_order_less(
+) -> ValueOrder {
+    ValueOrder { bits: 1u8 }
+}
+
+public machine value_order_equal(
+) -> ValueOrder {
+    ValueOrder { bits: 2u8 }
+}
+
+public machine value_order_less_or_equal(
+) -> ValueOrder {
+    ValueOrder { bits: 3u8 }
+}
+
+public machine value_order_any(
+) -> ValueOrder {
+    ValueOrder { bits: 7u8 }
+}
+
+public machine value_order_from_predicate(
+    predicate: OrderComparisonPredicate
+) -> ValueOrder {
+    match predicate {
+        OrderComparisonPredicate::Equal -> value_order_equal(),
+        OrderComparisonPredicate::LessThan -> value_order_less(),
+        OrderComparisonPredicate::LessOrEqual -> value_order_less_or_equal()
+    }
+}
+
+public machine value_order_reversed(
+    order: ValueOrder
+) -> ValueOrder {
+    let low_bit: u8 = (order.bits & 1u8) << 2u8;
+    let middle_bit: u8 = order.bits & 2u8;
+    let high_bit: u8 = (order.bits & 4u8) >> 2u8;
+    ValueOrder { bits: low_bit | middle_bit | high_bit }
+}
+
+public machine value_order_negated(
+    order: ValueOrder
+) -> ValueOrder {
+    ValueOrder { bits: order.bits ^ 7u8 }
+}
+
+public machine value_order_intersect(
+    left: ValueOrder,
+    right: ValueOrder
+) -> ValueOrder {
+    ValueOrder { bits: left.bits & right.bits }
+}
+
+public machine value_order_union(
+    left: ValueOrder,
+    right: ValueOrder
+) -> ValueOrder {
+    ValueOrder { bits: left.bits | right.bits }
+}
+
+public machine value_order_decides(
+    possible: ValueOrder,
+    predicate_order: ValueOrder
+) -> ThreeValuedDecision {
+    match possible.bits == 0u8 {
+        true -> ThreeValuedDecision::Undecided,
+        false -> {
+            let common: u8 = possible.bits & predicate_order.bits;
+            match common == 0u8 {
+                true -> ThreeValuedDecision::DecidedFalse,
+                false ->
+                    match common == possible.bits {
+                        true -> ThreeValuedDecision::DecidedTrue,
+                        false -> ThreeValuedDecision::Undecided
+                    }
+            }
+        }
+    }
+}
+
+public data CheckedAccessKind [copy] {
+    case SealedIndexAccess;
+    case UnsignedMaxConstant;
+    case Unsigned64Compare;
+    case PureEffectChainCarrier;
+    case BarrierOrOther;
+}
+
+public data CheckedAccessObservation [copy] {
+    kind: CheckedAccessKind;
+    effect_input: u64;
+    effect_output: u64;
+    has_ownership: bool;
+    has_result: bool;
+    result_value_id: u32;
+    result_is_boolean: bool;
+    is_sealed_order: bool;
+    index_value_id: u32;
+    length_value_id: u32;
+    fact_identity: u64;
+    compare_left_value_id: u32;
+    compare_right_value_id: u32;
+    compare_predicate: OrderComparisonPredicate;
+}
+
+public data CheckedAccessState [copy] {
+    has_active: bool;
+    index_value_id: u32;
+    length_value_id: u32;
+    effect_token: u64;
+    fact_identity: u64;
+    has_maximum_witness: bool;
+    maximum_witness_value_id: u32;
+}
+
+public data CheckedAccessResult [copy] {
+    next_state: CheckedAccessState;
+    decided: bool;
+    result_value_id: u32;
+    answer: bool;
+    fact_identity: u64;
+}
+
+public machine checked_access_empty(
+) -> CheckedAccessState {
+    CheckedAccessState {
+        has_active: false,
+        index_value_id: 0u32,
+        length_value_id: 0u32,
+        effect_token: 0u64,
+        fact_identity: 0u64,
+        has_maximum_witness: false,
+        maximum_witness_value_id: 0u32
+    }
+}
+
+machine no_checked_access_decision(
+    state: CheckedAccessState
+) -> CheckedAccessResult {
+    CheckedAccessResult {
+        next_state: state,
+        decided: false,
+        result_value_id: 0u32,
+        answer: false,
+        fact_identity: 0u64
+    }
+}
+
+// Mirrors `CheckedAccess::observe` in `relations.rs`.
+public machine observe_checked_access_instruction(
+    state: CheckedAccessState,
+    observation: CheckedAccessObservation
+) -> CheckedAccessResult {
+    match observation.kind {
+        CheckedAccessKind::SealedIndexAccess ->
+            match observation.is_sealed_order {
+                false -> no_checked_access_decision(checked_access_empty()),
+                true ->
+                    no_checked_access_decision(CheckedAccessState {
+                        has_active: true,
+                        index_value_id: observation.index_value_id,
+                        length_value_id: observation.length_value_id,
+                        effect_token: observation.effect_output,
+                        fact_identity: observation.fact_identity,
+                        has_maximum_witness: false,
+                        maximum_witness_value_id: 0u32
+                    })
+            },
+        CheckedAccessKind::BarrierOrOther -> no_checked_access_decision(checked_access_empty()),
+        CheckedAccessKind::PureEffectChainCarrier -> advance_chain_only(state, observation),
+        CheckedAccessKind::UnsignedMaxConstant -> advance_with_maximum_witness(state, observation),
+        CheckedAccessKind::Unsigned64Compare -> advance_and_evaluate_compare(state, observation)
+    }
+
+    machine advance_chain_only(
+        state: CheckedAccessState,
+        observation: CheckedAccessObservation
+    ) -> CheckedAccessResult {
+        match state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
+            false -> no_checked_access_decision(checked_access_empty()),
+            true ->
+                no_checked_access_decision(CheckedAccessState {
+                    has_active: true,
+                    index_value_id: state.index_value_id,
+                    length_value_id: state.length_value_id,
+                    effect_token: observation.effect_output,
+                    fact_identity: state.fact_identity,
+                    has_maximum_witness: state.has_maximum_witness,
+                    maximum_witness_value_id: state.maximum_witness_value_id
+                })
+        }
+    }
+
+    machine advance_with_maximum_witness(
+        state: CheckedAccessState,
+        observation: CheckedAccessObservation
+    ) -> CheckedAccessResult {
+        match state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
+            false -> no_checked_access_decision(checked_access_empty()),
+            true -> {
+                let witness_present: bool = match observation.has_result {
+                    true -> true,
+                    false -> state.has_maximum_witness
+                };
+                let witness_value_id: u32 = match observation.has_result {
+                    true -> observation.result_value_id,
+                    false -> state.maximum_witness_value_id
+                };
+                no_checked_access_decision(CheckedAccessState {
+                    has_active: true,
+                    index_value_id: state.index_value_id,
+                    length_value_id: state.length_value_id,
+                    effect_token: observation.effect_output,
+                    fact_identity: state.fact_identity,
+                    has_maximum_witness: witness_present,
+                    maximum_witness_value_id: witness_value_id
+                })
+            }
+        }
+    }
+
+    machine advance_and_evaluate_compare(
+        state: CheckedAccessState,
+        observation: CheckedAccessObservation
+    ) -> CheckedAccessResult {
+        match state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
+            false -> no_checked_access_decision(checked_access_empty()),
+            true -> {
+                let updated: CheckedAccessState = CheckedAccessState {
+                    has_active: true,
+                    index_value_id: state.index_value_id,
+                    length_value_id: state.length_value_id,
+                    effect_token: observation.effect_output,
+                    fact_identity: state.fact_identity,
+                    has_maximum_witness: state.has_maximum_witness,
+                    maximum_witness_value_id: state.maximum_witness_value_id
+                };
+                match observation.has_result && observation.result_is_boolean {
+                    false -> no_checked_access_decision(updated),
+                    true -> {
+                        let left_is_above: bool = observation.compare_left_value_id == state.length_value_id || (state.has_maximum_witness && observation.compare_left_value_id == state.maximum_witness_value_id);
+                        let right_is_above: bool = observation.compare_right_value_id == state.length_value_id || (state.has_maximum_witness && observation.compare_right_value_id == state.maximum_witness_value_id);
+                        let forward_match: bool = observation.compare_left_value_id == state.index_value_id && right_is_above;
+                        let reverse_match: bool = observation.compare_right_value_id == state.index_value_id && left_is_above;
+                        match forward_match {
+                            true -> decide_from_order(updated, observation, value_order_less()),
+                            false ->
+                                match reverse_match {
+                                    true -> decide_from_order(updated, observation, value_order_reversed(value_order_less())),
+                                    false -> no_checked_access_decision(updated)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decide_from_order(
+        updated: CheckedAccessState,
+        observation: CheckedAccessObservation,
+        possible: ValueOrder
+    ) -> CheckedAccessResult {
+        match value_order_decides(possible, value_order_from_predicate(observation.compare_predicate)) {
+            ThreeValuedDecision::Undecided -> no_checked_access_decision(updated),
+            ThreeValuedDecision::DecidedFalse ->
+                CheckedAccessResult {
+                    next_state: updated,
+                    decided: true,
+                    result_value_id: observation.result_value_id,
+                    answer: false,
+                    fact_identity: updated.fact_identity
+                },
+            ThreeValuedDecision::DecidedTrue ->
+                CheckedAccessResult {
+                    next_state: updated,
+                    decided: true,
+                    result_value_id: observation.result_value_id,
+                    answer: true,
+                    fact_identity: updated.fact_identity
+                }
+        }
+    }
+}
+
+public data ConditionDefinitionKind [copy] {
+    case Compare;
+    case BooleanNot;
+    case BooleanAnd;
+    case BooleanOr;
+}
+
+public data ConditionDefinition [copy] {
+    result_value_id: u32;
+    kind: ConditionDefinitionKind;
+    predicate: OrderComparisonPredicate;
+    left_value_id: u32;
+    right_value_id: u32;
+}
+
+public data EdgeParameterBinding [copy] {
+    parameter_value_id: u32;
+    argument_value_id: u32;
+}
+
+public data IncomingEdgeRecord [copy] {
+    predecessor_block_index: u32;
+    bindings_start: u32;
+    bindings_length: u32;
+    has_boolean_guard: bool;
+    guard_condition_value_id: u32;
+    guard_expected_value: bool;
+}
+
+public data BlockIncomingSpan [copy] {
+    edges_start: u32;
+    edges_length: u32;
+}
+
+public data ParameterOrderContract [copy] {
+    left_value_id: u32;
+    right_value_id: u32;
+    order: ValueOrder;
+}
+
+public data PossibleOrderResult [copy] {
+    order: ValueOrder;
+    remaining_budget: u64;
+}
+
+machine lookup_parameter_order_contract(
+    contracts: @[ParameterOrderContract],
+    left_value_id: u32,
+    right_value_id: u32,
+    contract_index: u64
+) -> ValueOrder
+    requires contract_index <= contracts.length
+    terminates by contracts.length - contract_index
+{
+    transition contract_index < contracts.length {
+        false -> value_order_any(),
+        true -> {
+            let entry: ParameterOrderContract = contracts[contract_index];
+            match entry.left_value_id == left_value_id && entry.right_value_id == right_value_id {
+                true -> entry.order,
+                false ->
+                    match entry.left_value_id == right_value_id && entry.right_value_id == left_value_id {
+                        true -> value_order_reversed(entry.order),
+                        false -> lookup_parameter_order_contract(contracts, left_value_id, right_value_id, contract_index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine substitute_edge_parameter(
+    bindings: @[EdgeParameterBinding],
+    start_position: u64,
+    end_position: u64,
+    parameter_value_id: u32
+) -> u32
+    requires start_position <= end_position
+    requires end_position <= bindings.length
+    terminates by end_position - start_position
+{
+    transition start_position < end_position {
+        false -> parameter_value_id,
+        true -> {
+            let binding: EdgeParameterBinding = bindings[start_position];
+            match binding.parameter_value_id == parameter_value_id {
+                true -> binding.argument_value_id,
+                false -> substitute_edge_parameter(bindings, start_position + 1u64, end_position, parameter_value_id)
+            }
+        }
+    }
+}
+
+public data OrderSearchFrame [copy] {
+    left_value_id: u32;
+    right_value_id: u32;
+    entry_order: ValueOrder;
+    edge_cursor: u64;
+    edge_end: u64;
+    has_arrivals: bool;
+    arrivals_order: ValueOrder;
+    pending_has_guard: bool;
+    pending_guard_condition_value_id: u32;
+    pending_guard_expected_value: bool;
+    pending_source_left_value_id: u32;
+    pending_source_right_value_id: u32;
+}
+
+public machine empty_order_search_frame(
+) -> OrderSearchFrame {
+    OrderSearchFrame {
+        left_value_id: 0u32,
+        right_value_id: 0u32,
+        entry_order: value_order_any(),
+        edge_cursor: 0u64,
+        edge_end: 0u64,
+        has_arrivals: false,
+        arrivals_order: value_order_any(),
+        pending_has_guard: false,
+        pending_guard_condition_value_id: 0u32,
+        pending_guard_expected_value: false,
+        pending_source_left_value_id: 0u32,
+        pending_source_right_value_id: 0u32
+    }
+}
+
+data GuardWorkItem [copy] {
+    condition_value_id: u32;
+    expected_value: bool;
+    depth: u64;
+}
+
+machine find_condition_definition_index(
+    conditions: @[ConditionDefinition],
+    target_value_id: u32,
+    condition_index: u64
+) -> u64
+    requires condition_index <= conditions.length
+    ensures result <= conditions.length
+    terminates by conditions.length - condition_index
+{
+    transition condition_index < conditions.length {
+        false -> conditions.length,
+        true ->
+            match conditions[condition_index].result_value_id == target_value_id {
+                true -> condition_index,
+                false -> find_condition_definition_index(conditions, target_value_id, condition_index + 1u64)
+            }
+    }
+}
+
+machine refine_order_with_guard(
+    conditions: @[ConditionDefinition],
+    root_condition_value_id: u32,
+    root_expected_value: bool,
+    source_left_value_id: u32,
+    source_right_value_id: u32,
+    initial_order: ValueOrder
+) -> ValueOrder {
+    let empty_item: GuardWorkItem = GuardWorkItem { condition_value_id: 0u32, expected_value: false, depth: 0u64 };
+    mutable work_stack: [GuardWorkItem; 16] = [
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item,
+        empty_item
+    ];
+    work_stack[0u64] = GuardWorkItem {
+        condition_value_id: root_condition_value_id,
+        expected_value: root_expected_value,
+        depth: 0u64
+    };
+    drain_guard_stack(conditions, @mutable work_stack[..], 1u64, source_left_value_id, source_right_value_id, initial_order, 64u64)
+
+    machine drain_guard_stack(
+        conditions: @[ConditionDefinition],
+        work_stack: @mutable [GuardWorkItem],
+        stack_length: u64,
+        source_left_value_id: u32,
+        source_right_value_id: u32,
+        current_order: ValueOrder,
+        remaining_steps: u64
+    ) -> ValueOrder
+        requires stack_length <= work_stack.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 {
+            false -> current_order,
+            true -> {
+                transition stack_length > 0u64 {
+                    false -> current_order,
+                    true -> {
+                        let top_index: u64 = stack_length - 1u64;
+                        let item: GuardWorkItem = work_stack[top_index];
+                        transition item.depth > 8u64 {
+                            true ->
+                                drain_guard_stack(
+                                    conditions,
+                                    work_stack,
+                                    top_index,
+                                    source_left_value_id,
+                                    source_right_value_id,
+                                    current_order,
+                                    remaining_steps - 1u64
+                                ),
+                            false -> {
+                                let found_index: u64 = find_condition_definition_index(conditions, item.condition_value_id, 0u64);
+                                transition found_index < conditions.length {
+                                    false ->
+                                        drain_guard_stack(
+                                            conditions,
+                                            work_stack,
+                                            top_index,
+                                            source_left_value_id,
+                                            source_right_value_id,
+                                            current_order,
+                                            remaining_steps - 1u64
+                                        ),
+                                    true -> {
+                                        let definition: ConditionDefinition = conditions[found_index];
+                                        match definition.kind {
+                                            ConditionDefinitionKind::Compare -> {
+                                                let base_order: ValueOrder = value_order_from_predicate(definition.predicate);
+                                                let effective_order: ValueOrder = match item.expected_value {
+                                                    true -> base_order,
+                                                    false -> value_order_negated(base_order)
+                                                };
+                                                let next_order: ValueOrder = match definition.left_value_id == source_left_value_id && definition.right_value_id == source_right_value_id {
+                                                    true -> value_order_intersect(current_order, effective_order),
+                                                    false ->
+                                                        match definition.right_value_id == source_left_value_id && definition.left_value_id == source_right_value_id {
+                                                            true -> value_order_intersect(current_order, value_order_reversed(effective_order)),
+                                                            false -> current_order
+                                                        }
+                                                };
+                                                drain_guard_stack(
+                                                    conditions,
+                                                    work_stack,
+                                                    top_index,
+                                                    source_left_value_id,
+                                                    source_right_value_id,
+                                                    next_order,
+                                                    remaining_steps - 1u64
+                                                )
+                                            },
+                                            ConditionDefinitionKind::BooleanNot -> {
+                                                work_stack[top_index] = GuardWorkItem {
+                                                    condition_value_id: definition.left_value_id,
+                                                    expected_value: !item.expected_value,
+                                                    depth: item.depth + 1u64
+                                                };
+                                                drain_guard_stack(
+                                                    conditions,
+                                                    work_stack,
+                                                    top_index + 1u64,
+                                                    source_left_value_id,
+                                                    source_right_value_id,
+                                                    current_order,
+                                                    remaining_steps - 1u64
+                                                )
+                                            },
+                                            ConditionDefinitionKind::BooleanAnd ->
+                                                match item.expected_value {
+                                                    false ->
+                                                        drain_guard_stack(
+                                                            conditions,
+                                                            work_stack,
+                                                            top_index,
+                                                            source_left_value_id,
+                                                            source_right_value_id,
+                                                            current_order,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    true -> {
+                                                        work_stack[top_index] = GuardWorkItem {
+                                                            condition_value_id: definition.right_value_id,
+                                                            expected_value: true,
+                                                            depth: item.depth + 1u64
+                                                        };
+                                                        transition top_index + 1u64 < work_stack.length {
+                                                            false ->
+                                                                drain_guard_stack(
+                                                                    conditions,
+                                                                    work_stack,
+                                                                    top_index + 1u64,
+                                                                    source_left_value_id,
+                                                                    source_right_value_id,
+                                                                    current_order,
+                                                                    remaining_steps - 1u64
+                                                                ),
+                                                            true -> {
+                                                                work_stack[top_index + 1u64] = GuardWorkItem {
+                                                                    condition_value_id: definition.left_value_id,
+                                                                    expected_value: true,
+                                                                    depth: item.depth + 1u64
+                                                                };
+                                                                drain_guard_stack(
+                                                                    conditions,
+                                                                    work_stack,
+                                                                    top_index + 2u64,
+                                                                    source_left_value_id,
+                                                                    source_right_value_id,
+                                                                    current_order,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            ConditionDefinitionKind::BooleanOr ->
+                                                match item.expected_value {
+                                                    true ->
+                                                        drain_guard_stack(
+                                                            conditions,
+                                                            work_stack,
+                                                            top_index,
+                                                            source_left_value_id,
+                                                            source_right_value_id,
+                                                            current_order,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    false -> {
+                                                        work_stack[top_index] = GuardWorkItem {
+                                                            condition_value_id: definition.right_value_id,
+                                                            expected_value: false,
+                                                            depth: item.depth + 1u64
+                                                        };
+                                                        transition top_index + 1u64 < work_stack.length {
+                                                            false ->
+                                                                drain_guard_stack(
+                                                                    conditions,
+                                                                    work_stack,
+                                                                    top_index + 1u64,
+                                                                    source_left_value_id,
+                                                                    source_right_value_id,
+                                                                    current_order,
+                                                                    remaining_steps - 1u64
+                                                                ),
+                                                            true -> {
+                                                                work_stack[top_index + 1u64] = GuardWorkItem {
+                                                                    condition_value_id: definition.left_value_id,
+                                                                    expected_value: false,
+                                                                    depth: item.depth + 1u64
+                                                                };
+                                                                drain_guard_stack(
+                                                                    conditions,
+                                                                    work_stack,
+                                                                    top_index + 2u64,
+                                                                    source_left_value_id,
+                                                                    source_right_value_id,
+                                                                    current_order,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ImmediateOrderCheck [copy] {
+    resolved: bool;
+    order: ValueOrder;
+    edges_start: u64;
+    edges_end: u64;
+    entry_order: ValueOrder;
+}
+
+machine check_immediate_block_order(
+    entry_block_index: u32,
+    loop_headers: @[bool],
+    block_incoming_spans: @[BlockIncomingSpan],
+    incoming_edges_length: u64,
+    contracts: @[ParameterOrderContract],
+    block_index: u32,
+    left_value_id: u32,
+    right_value_id: u32
+) -> ImmediateOrderCheck {
+    match left_value_id == right_value_id {
+        true -> ImmediateOrderCheck {
+                resolved: true,
+                order: value_order_equal(),
+                edges_start: 0u64,
+                edges_end: 0u64,
+                entry_order: value_order_equal()
+            },
+        false -> {
+            let entry_order: ValueOrder = lookup_parameter_order_contract(contracts, left_value_id, right_value_id, 0u64);
+            let block_position: u64 = block_index as u64;
+            transition block_index == entry_block_index {
+                true -> ImmediateOrderCheck {
+                        resolved: true,
+                        order: entry_order,
+                        edges_start: 0u64,
+                        edges_end: 0u64,
+                        entry_order: entry_order
+                    },
+                false -> {
+                    transition block_position < loop_headers.length && block_position < block_incoming_spans.length {
+                        false -> ImmediateOrderCheck {
+                                resolved: true,
+                                order: entry_order,
+                                edges_start: 0u64,
+                                edges_end: 0u64,
+                                entry_order: entry_order
+                            },
+                        true ->
+                            match loop_headers[block_position] {
+                                true -> ImmediateOrderCheck {
+                                        resolved: true,
+                                        order: entry_order,
+                                        edges_start: 0u64,
+                                        edges_end: 0u64,
+                                        entry_order: entry_order
+                                    },
+                                false -> {
+                                    let span: BlockIncomingSpan = block_incoming_spans[block_position];
+                                    let edges_start: u64 = span.edges_start as u64;
+                                    let edges_length: u64 = span.edges_length as u64;
+                                    transition edges_length > 0u64 && edges_start <= incoming_edges_length && edges_length <= incoming_edges_length - edges_start {
+                                        false ->
+                                            ImmediateOrderCheck {
+                                                resolved: true,
+                                                order: entry_order,
+                                                edges_start: 0u64,
+                                                edges_end: 0u64,
+                                                entry_order: entry_order
+                                            },
+                                        true ->
+                                            ImmediateOrderCheck {
+                                                resolved: false,
+                                                order: entry_order,
+                                                edges_start: edges_start,
+                                                edges_end: edges_start + edges_length,
+                                                entry_order: entry_order
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_binding_checked(
+    edge_bindings: @[EdgeParameterBinding],
+    bindings_start: u64,
+    bindings_length: u64,
+    parameter_value_id: u32
+) -> u32 {
+    transition bindings_start <= edge_bindings.length && bindings_length <= edge_bindings.length - bindings_start {
+        false -> parameter_value_id,
+        true -> substitute_edge_parameter(edge_bindings, bindings_start, bindings_start + bindings_length, parameter_value_id)
+    }
+}
+
+// Mirrors `ComparisonFacts::possible_order` in `relations.rs` with an explicit
+// DFS frame stack and work-budget termination (default budget = 32).
+public machine resolve_possible_order(
+    entry_block_index: u32,
+    loop_headers: @[bool],
+    block_incoming_spans: @[BlockIncomingSpan],
+    incoming_edges: @[IncomingEdgeRecord],
+    edge_bindings: @[EdgeParameterBinding],
+    conditions: @[ConditionDefinition],
+    contracts: @[ParameterOrderContract],
+    frame_stack: @mutable [OrderSearchFrame],
+    block_index: u32,
+    left_value_id: u32,
+    right_value_id: u32,
+    remaining_budget: u64
+) -> PossibleOrderResult
+    requires remaining_budget <= 256u64
+    requires frame_stack.length > remaining_budget
+{
+    let root_check: ImmediateOrderCheck = check_immediate_block_order(
+        entry_block_index,
+        loop_headers,
+        block_incoming_spans,
+        incoming_edges.length,
+        contracts,
+        block_index,
+        left_value_id,
+        right_value_id
+    );
+    match root_check.resolved {
+        true -> PossibleOrderResult { order: root_check.order, remaining_budget: remaining_budget },
+        false -> {
+            frame_stack[0u64] = OrderSearchFrame {
+                left_value_id: left_value_id,
+                right_value_id: right_value_id,
+                entry_order: root_check.entry_order,
+                edge_cursor: root_check.edges_start,
+                edge_end: root_check.edges_end,
+                has_arrivals: false,
+                arrivals_order: value_order_any(),
+                pending_has_guard: false,
+                pending_guard_condition_value_id: 0u32,
+                pending_guard_expected_value: false,
+                pending_source_left_value_id: 0u32,
+                pending_source_right_value_id: 0u32
+            };
+            let step_limit: u64 = remaining_budget * 4u64 + 8u64;
+            run_search_stack(
+                entry_block_index,
+                loop_headers,
+                block_incoming_spans,
+                incoming_edges,
+                edge_bindings,
+                conditions,
+                contracts,
+                frame_stack,
+                1u64,
+                false,
+                value_order_any(),
+                remaining_budget,
+                step_limit
+            )
+        }
+    }
+
+    machine run_search_stack(
+        entry_block_index: u32,
+        loop_headers: @[bool],
+        block_incoming_spans: @[BlockIncomingSpan],
+        incoming_edges: @[IncomingEdgeRecord],
+        edge_bindings: @[EdgeParameterBinding],
+        conditions: @[ConditionDefinition],
+        contracts: @[ParameterOrderContract],
+        frame_stack: @mutable [OrderSearchFrame],
+        stack_length: u64,
+        has_child_result: bool,
+        child_result_order: ValueOrder,
+        remaining_budget: u64,
+        remaining_steps: u64
+    ) -> PossibleOrderResult
+        requires stack_length <= frame_stack.length
+        requires remaining_budget <= 256u64
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 {
+            false -> PossibleOrderResult { order: value_order_any(), remaining_budget: remaining_budget },
+            true -> {
+                transition stack_length > 0u64 {
+                    false -> PossibleOrderResult {
+                            order: child_result_order,
+                            remaining_budget: remaining_budget
+                        },
+                    true -> {
+                        let top_index: u64 = stack_length - 1u64;
+                        let frame: OrderSearchFrame = frame_stack[top_index];
+                        match has_child_result {
+                            true -> {
+                                let refined_path: ValueOrder = match frame.pending_has_guard {
+                                    false -> child_result_order,
+                                    true ->
+                                        refine_order_with_guard(
+                                            conditions,
+                                            frame.pending_guard_condition_value_id,
+                                            frame.pending_guard_expected_value,
+                                            frame.pending_source_left_value_id,
+                                            frame.pending_source_right_value_id,
+                                            child_result_order
+                                        )
+                                };
+                                let combined: ValueOrder = match frame.has_arrivals {
+                                    false -> refined_path,
+                                    true -> value_order_union(frame.arrivals_order, refined_path)
+                                };
+                                match combined.bits == 7u8 {
+                                    true ->
+                                        run_search_stack(
+                                            entry_block_index,
+                                            loop_headers,
+                                            block_incoming_spans,
+                                            incoming_edges,
+                                            edge_bindings,
+                                            conditions,
+                                            contracts,
+                                            frame_stack,
+                                            top_index,
+                                            true,
+                                            frame.entry_order,
+                                            remaining_budget,
+                                            remaining_steps - 1u64
+                                        ),
+                                    false -> {
+                                        frame_stack[top_index] = OrderSearchFrame {
+                                            left_value_id: frame.left_value_id,
+                                            right_value_id: frame.right_value_id,
+                                            entry_order: frame.entry_order,
+                                            edge_cursor: frame.edge_cursor,
+                                            edge_end: frame.edge_end,
+                                            has_arrivals: true,
+                                            arrivals_order: combined,
+                                            pending_has_guard: false,
+                                            pending_guard_condition_value_id: 0u32,
+                                            pending_guard_expected_value: false,
+                                            pending_source_left_value_id: 0u32,
+                                            pending_source_right_value_id: 0u32
+                                        };
+                                        run_search_stack(
+                                            entry_block_index,
+                                            loop_headers,
+                                            block_incoming_spans,
+                                            incoming_edges,
+                                            edge_bindings,
+                                            conditions,
+                                            contracts,
+                                            frame_stack,
+                                            stack_length,
+                                            false,
+                                            value_order_any(),
+                                            remaining_budget,
+                                            remaining_steps - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            false -> {
+                                transition frame.edge_cursor < frame.edge_end && frame.edge_cursor < incoming_edges.length {
+                                    false -> {
+                                        let arrived: ValueOrder = match frame.has_arrivals {
+                                            true -> frame.arrivals_order,
+                                            false -> value_order_any()
+                                        };
+                                        let completed_order: ValueOrder = value_order_intersect(frame.entry_order, arrived);
+                                        run_search_stack(
+                                            entry_block_index,
+                                            loop_headers,
+                                            block_incoming_spans,
+                                            incoming_edges,
+                                            edge_bindings,
+                                            conditions,
+                                            contracts,
+                                            frame_stack,
+                                            top_index,
+                                            true,
+                                            completed_order,
+                                            remaining_budget,
+                                            remaining_steps - 1u64
+                                        )
+                                    },
+                                    true -> {
+                                        let edge: IncomingEdgeRecord = incoming_edges[frame.edge_cursor];
+                                        let bindings_start: u64 = edge.bindings_start as u64;
+                                        let bindings_length: u64 = edge.bindings_length as u64;
+                                        let edge_cost: u64 = 1u64 + bindings_length;
+                                        transition remaining_budget >= edge_cost {
+                                            false ->
+                                                run_search_stack(
+                                                    entry_block_index,
+                                                    loop_headers,
+                                                    block_incoming_spans,
+                                                    incoming_edges,
+                                                    edge_bindings,
+                                                    conditions,
+                                                    contracts,
+                                                    frame_stack,
+                                                    top_index,
+                                                    true,
+                                                    frame.entry_order,
+                                                    remaining_budget,
+                                                    remaining_steps - 1u64
+                                                ),
+                                            true -> {
+                                                let next_budget: u64 = remaining_budget - edge_cost;
+                                                let source_left_value_id: u32 = match bindings_length > 0u64 {
+                                                    false -> frame.left_value_id,
+                                                    true -> lookup_binding_checked(edge_bindings, bindings_start, bindings_length, frame.left_value_id)
+                                                };
+                                                let source_right_value_id: u32 = match bindings_length > 0u64 {
+                                                    false -> frame.right_value_id,
+                                                    true -> lookup_binding_checked(edge_bindings, bindings_start, bindings_length, frame.right_value_id)
+                                                };
+                                                frame_stack[top_index] = OrderSearchFrame {
+                                                    left_value_id: frame.left_value_id,
+                                                    right_value_id: frame.right_value_id,
+                                                    entry_order: frame.entry_order,
+                                                    edge_cursor: frame.edge_cursor + 1u64,
+                                                    edge_end: frame.edge_end,
+                                                    has_arrivals: frame.has_arrivals,
+                                                    arrivals_order: frame.arrivals_order,
+                                                    pending_has_guard: edge.has_boolean_guard,
+                                                    pending_guard_condition_value_id: edge.guard_condition_value_id,
+                                                    pending_guard_expected_value: edge.guard_expected_value,
+                                                    pending_source_left_value_id: source_left_value_id,
+                                                    pending_source_right_value_id: source_right_value_id
+                                                };
+                                                let child_check: ImmediateOrderCheck = check_immediate_block_order(
+                                                    entry_block_index,
+                                                    loop_headers,
+                                                    block_incoming_spans,
+                                                    incoming_edges.length,
+                                                    contracts,
+                                                    edge.predecessor_block_index,
+                                                    source_left_value_id,
+                                                    source_right_value_id
+                                                );
+                                                match child_check.resolved {
+                                                    true ->
+                                                        run_search_stack(
+                                                            entry_block_index,
+                                                            loop_headers,
+                                                            block_incoming_spans,
+                                                            incoming_edges,
+                                                            edge_bindings,
+                                                            conditions,
+                                                            contracts,
+                                                            frame_stack,
+                                                            stack_length,
+                                                            true,
+                                                            child_check.order,
+                                                            next_budget,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    false -> {
+                                                        transition stack_length < frame_stack.length {
+                                                            false ->
+                                                                run_search_stack(
+                                                                    entry_block_index,
+                                                                    loop_headers,
+                                                                    block_incoming_spans,
+                                                                    incoming_edges,
+                                                                    edge_bindings,
+                                                                    conditions,
+                                                                    contracts,
+                                                                    frame_stack,
+                                                                    stack_length,
+                                                                    true,
+                                                                    child_check.entry_order,
+                                                                    next_budget,
+                                                                    remaining_steps - 1u64
+                                                                ),
+                                                            true -> {
+                                                                frame_stack[stack_length] = OrderSearchFrame {
+                                                                    left_value_id: source_left_value_id,
+                                                                    right_value_id: source_right_value_id,
+                                                                    entry_order: child_check.entry_order,
+                                                                    edge_cursor: child_check.edges_start,
+                                                                    edge_end: child_check.edges_end,
+                                                                    has_arrivals: false,
+                                                                    arrivals_order: value_order_any(),
+                                                                    pending_has_guard: false,
+                                                                    pending_guard_condition_value_id: 0u32,
+                                                                    pending_guard_expected_value: false,
+                                                                    pending_source_left_value_id: 0u32,
+                                                                    pending_source_right_value_id: 0u32
+                                                                };
+                                                                run_search_stack(
+                                                                    entry_block_index,
+                                                                    loop_headers,
+                                                                    block_incoming_spans,
+                                                                    incoming_edges,
+                                                                    edge_bindings,
+                                                                    conditions,
+                                                                    contracts,
+                                                                    frame_stack,
+                                                                    stack_length + 1u64,
+                                                                    false,
+                                                                    value_order_any(),
+                                                                    next_budget,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data SignedInterval [copy] {
+    minimum: i64;
+    maximum: i64;
+}
+
+public data UnchangedMaskResult [copy] {
+    unchanged: bool;
+    source_value_id: u32;
+}
+
+machine count_trailing_ones_u64(
+    mask_bits: u64
+) -> u64 {
+    step_count(mask_bits, 0u64, 64u64)
+
+    machine step_count(
+        bits: u64,
+        count: u64,
+        remaining_bits: u64
+    ) -> u64
+        requires count <= 64u64
+        requires remaining_bits <= 64u64
+        requires count + remaining_bits <= 64u64
+        terminates by remaining_bits
+    {
+        transition remaining_bits > 0u64 {
+            false -> count,
+            true ->
+                match (bits & 1u64) == 1u64 {
+                    false -> count,
+                    true -> step_count(bits >> 1u64, count + 1u64, remaining_bits - 1u64)
+                }
+        }
+    }
+}
+
+machine interval_preserved_by_mask(
+    mask_has_constant: bool,
+    mask_bits: u64,
+    source_has_range: bool,
+    source_range: SignedInterval
+) -> bool {
+    match mask_has_constant && source_has_range {
+        false -> false,
+        true -> {
+            transition source_range.minimum >= 0i64 && source_range.maximum >= 0i64 {
+                false -> false,
+                true -> {
+                    let trailing_ones: u64 = count_trailing_ones_u64(mask_bits);
+                    transition trailing_ones >= 63u64 {
+                        true -> true,
+                        false -> {
+                            let limit: u64 = 1u64 << trailing_ones;
+                            let source_max_unsigned: u64 = source_range.maximum as u64;
+                            source_max_unsigned < limit
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScopedValueRanges::unchanged_mask_operand` in `queries.rs`.
+public machine unchanged_mask_operand_query(
+    left_value_id: u32,
+    left_has_constant_mask: bool,
+    left_constant_mask: u64,
+    left_has_range: bool,
+    left_range: SignedInterval,
+    right_value_id: u32,
+    right_has_constant_mask: bool,
+    right_constant_mask: u64,
+    right_has_range: bool,
+    right_range: SignedInterval
+) -> UnchangedMaskResult {
+    match interval_preserved_by_mask(right_has_constant_mask, right_constant_mask, left_has_range, left_range) {
+        true -> UnchangedMaskResult { unchanged: true, source_value_id: left_value_id },
+        false ->
+            match interval_preserved_by_mask(left_has_constant_mask, left_constant_mask, right_has_range, right_range) {
+                true -> UnchangedMaskResult { unchanged: true, source_value_id: right_value_id },
+                false -> UnchangedMaskResult { unchanged: false, source_value_id: 0u32 }
+            }
+    }
+}
+
+public data GuardScanInstructionKind [copy] {
+    case BooleanConstantFalse;
+    case BooleanConstantTrue;
+    case BooleanEqualCompare;
+    case Other;
+}
+
+public data GuardScanInstruction [copy] {
+    operation_id: u32;
+    kind: GuardScanInstructionKind;
+    has_ownership: bool;
+    has_boolean_result: bool;
+    result_value_id: u32;
+    left_value_id: u32;
+    right_value_id: u32;
+}
+
+public data BooleanGuardRow [copy] {
+    operation_id: u32;
+    operand_value_id: u32;
+    constant_value_id: u32;
+    invert: bool;
+    constant_operation_id: u32;
+}
+
+public data BooleanLiteralEntry [copy] {
+    value_id: u32;
+    invert: bool;
+    constant_operation_id: u32;
+}
+
+public data BooleanCompareCandidate [copy] {
+    operation_id: u32;
+    left_value_id: u32;
+    right_value_id: u32;
+}
+
+data LiteralLookupResult [copy] {
+    found: bool;
+    invert: bool;
+    constant_operation_id: u32;
+}
+
+data ScanCounts [copy] {
+    literal_count: u64;
+    candidate_count: u64;
+}
+
+// Mirrors fused single-pass `BooleanGuards::analyze` in `queries.rs`.
+public machine analyze_boolean_guards(
+    instructions: @[GuardScanInstruction],
+    literals_scratch: @mutable [BooleanLiteralEntry],
+    candidates_scratch: @mutable [BooleanCompareCandidate],
+    rows_out: @mutable [BooleanGuardRow]
+) -> u64
+    requires instructions.length <= 256u64
+    requires literals_scratch.length >= instructions.length
+    requires candidates_scratch.length >= instructions.length
+    requires rows_out.length >= instructions.length
+{
+    let counts: ScanCounts = scan_instructions(instructions, literals_scratch, candidates_scratch, 0u64, 0u64, 0u64);
+    transition counts.literal_count == 0u64 || counts.candidate_count == 0u64 {
+        true -> 0u64,
+        false -> resolve_candidates(@literals_scratch[..], counts.literal_count, @candidates_scratch[..], counts.candidate_count, rows_out, 0u64, 0u64)
+    }
+
+    machine scan_instructions(
+        instructions: @[GuardScanInstruction],
+        literals: @mutable [BooleanLiteralEntry],
+        candidates: @mutable [BooleanCompareCandidate],
+        instruction_index: u64,
+        literal_count: u64,
+        candidate_count: u64
+    ) -> ScanCounts
+        requires instructions.length <= 256u64
+        requires literals.length >= instructions.length
+        requires candidates.length >= instructions.length
+        requires instruction_index <= instructions.length
+        requires literal_count <= instruction_index
+        requires candidate_count <= instruction_index
+        ensures result.literal_count <= instructions.length
+        ensures result.candidate_count <= instructions.length
+        terminates by instructions.length - instruction_index
+    {
+        transition instruction_index < instructions.length {
+            false -> ScanCounts {
+                    literal_count: literal_count,
+                    candidate_count: candidate_count
+                },
+            true -> {
+                let instruction: GuardScanInstruction = instructions[instruction_index];
+                match instruction.has_ownership || !instruction.has_boolean_result {
+                    true -> scan_instructions(instructions, literals, candidates, instruction_index + 1u64, literal_count, candidate_count),
+                    false ->
+                        match instruction.kind {
+                            GuardScanInstructionKind::BooleanConstantFalse -> {
+                                literals[literal_count] = BooleanLiteralEntry {
+                                    value_id: instruction.result_value_id,
+                                    invert: true,
+                                    constant_operation_id: instruction.operation_id
+                                };
+                                scan_instructions(instructions, literals, candidates, instruction_index + 1u64, literal_count + 1u64, candidate_count)
+                            },
+                            GuardScanInstructionKind::BooleanConstantTrue -> {
+                                literals[literal_count] = BooleanLiteralEntry {
+                                    value_id: instruction.result_value_id,
+                                    invert: false,
+                                    constant_operation_id: instruction.operation_id
+                                };
+                                scan_instructions(instructions, literals, candidates, instruction_index + 1u64, literal_count + 1u64, candidate_count)
+                            },
+                            GuardScanInstructionKind::BooleanEqualCompare ->
+                                match instruction.left_value_id == instruction.right_value_id {
+                                    true -> scan_instructions(instructions, literals, candidates, instruction_index + 1u64, literal_count, candidate_count),
+                                    false -> {
+                                        candidates[candidate_count] = BooleanCompareCandidate {
+                                            operation_id: instruction.operation_id,
+                                            left_value_id: instruction.left_value_id,
+                                            right_value_id: instruction.right_value_id
+                                        };
+                                        scan_instructions(instructions, literals, candidates, instruction_index + 1u64, literal_count, candidate_count + 1u64)
+                                    }
+                                },
+                            GuardScanInstructionKind::Other ->
+                                scan_instructions(instructions, literals, candidates, instruction_index + 1u64, literal_count, candidate_count)
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_literal(
+        literals: @[BooleanLiteralEntry],
+        literal_count: u64,
+        target_value_id: u32,
+        literal_index: u64
+    ) -> LiteralLookupResult
+        requires literal_count <= literals.length
+        requires literal_index <= literal_count
+        terminates by literal_count - literal_index
+    {
+        transition literal_index < literal_count {
+            false -> LiteralLookupResult { found: false, invert: false, constant_operation_id: 0u32 },
+            true -> {
+                let entry: BooleanLiteralEntry = literals[literal_index];
+                match entry.value_id == target_value_id {
+                    true -> LiteralLookupResult {
+                            found: true,
+                            invert: entry.invert,
+                            constant_operation_id: entry.constant_operation_id
+                        },
+                    false -> find_literal(literals, literal_count, target_value_id, literal_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine resolve_candidates(
+        literals: @[BooleanLiteralEntry],
+        literal_count: u64,
+        candidates: @[BooleanCompareCandidate],
+        candidate_count: u64,
+        rows_out: @mutable [BooleanGuardRow],
+        candidate_index: u64,
+        written_count: u64
+    ) -> u64
+        requires literal_count <= literals.length
+        requires candidate_count <= candidates.length
+        requires candidate_count <= rows_out.length
+        requires candidate_index <= candidate_count
+        requires written_count <= candidate_index
+        terminates by candidate_count - candidate_index
+    {
+        transition candidate_index < candidate_count {
+            false -> written_count,
+            true -> {
+                let candidate: BooleanCompareCandidate = candidates[candidate_index];
+                let right_lookup: LiteralLookupResult = find_literal(literals, literal_count, candidate.right_value_id, 0u64);
+                match right_lookup.found {
+                    true -> {
+                        rows_out[written_count] = BooleanGuardRow {
+                            operation_id: candidate.operation_id,
+                            operand_value_id: candidate.left_value_id,
+                            constant_value_id: candidate.right_value_id,
+                            invert: right_lookup.invert,
+                            constant_operation_id: right_lookup.constant_operation_id
+                        };
+                        resolve_candidates(literals, literal_count, candidates, candidate_count, rows_out, candidate_index + 1u64, written_count + 1u64)
+                    },
+                    false -> {
+                        let left_lookup: LiteralLookupResult = find_literal(literals, literal_count, candidate.left_value_id, 0u64);
+                        match left_lookup.found {
+                            true -> {
+                                rows_out[written_count] = BooleanGuardRow {
+                                    operation_id: candidate.operation_id,
+                                    operand_value_id: candidate.right_value_id,
+                                    constant_value_id: candidate.left_value_id,
+                                    invert: left_lookup.invert,
+                                    constant_operation_id: left_lookup.constant_operation_id
+                                };
+                                resolve_candidates(literals, literal_count, candidates, candidate_count, rows_out, candidate_index + 1u64, written_count + 1u64)
+                            },
+                            false -> resolve_candidates(literals, literal_count, candidates, candidate_count, rows_out, candidate_index + 1u64, written_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
